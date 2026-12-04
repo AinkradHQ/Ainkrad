@@ -14,7 +14,7 @@ ulid.workspace = true
 
 [dev-dependencies]
 # Reads contracts/openapi.yaml in tests/contract.rs.
-serde_norway = "0.9"
+serde_norway.workspace = true
 
 [lints]
 workspace = true

@@ -412,7 +412,7 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Session" } }
-              example: [{ id: "ses_01JF91…", project_id: "prj_01JF8Z…", runner_id: "dev_01JF90…", agent: claude, title: "Fix the login redirect", state: working, branch: "ainkrad/fix-login-redirect", mode: default, pending_ask: null, usage: { input: 0, output: 0, cost_usd: null }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
+              example: [{ id: "ses_01JF91…", project_id: "prj_01JF8Z…", runner_id: "dev_01JF90…", agent: claude, title: "Fix the login redirect", state: asking, branch: "ainkrad/fix-login-redirect", mode: default, pending_ask: { ask_id: "ask_1", tool_call: { toolCallId: "toolu_1", title: "Edit src/auth/redirect.rs", kind: edit }, options: [{ option_id: allow, name: "Allow once", kind: allow_once }, { option_id: reject, name: "Reject", kind: reject_once }] }, usage: { input: 0, output: 0, cost_usd: null }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
     post:
       operationId: createSession
       tags: [Sessions]
@@ -743,7 +743,8 @@ components:
         state: { $ref: "#/components/schemas/SessionState" }
         branch: { type: string }
         mode: { type: [string, "null"] }
-        pending_ask: { type: [object, "null"] }
+        pending_ask:
+          oneOf: [{ $ref: "#/components/schemas/Ask" }, { type: "null" }]
         usage:
           type: object
           required: [input, output, cost_usd]
@@ -754,6 +755,21 @@ components:
         error: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Ask:
+      type: object
+      required: [ask_id, tool_call, options]
+      properties:
+        ask_id: { type: string }
+        tool_call: { type: object, description: "The ACP tool call that needs permission, unchanged" }
+        options:
+          type: array
+          items:
+            type: object
+            required: [option_id, name, kind]
+            properties:
+              option_id: { type: string }
+              name: { type: string }
+              kind: { type: string, description: "allow_once, allow_always, reject_once or reject_always" }
     SessionUpdateRow:
       type: object
       required: [seq, at, kind, data]

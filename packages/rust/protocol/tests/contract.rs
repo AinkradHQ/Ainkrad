@@ -1,5 +1,6 @@
 //! `contracts/openapi.yaml` and these Rust types are written by hand, so this test keeps them in
 //! step: every response example in the schema must parse into the Rust type its schema names.
+#![allow(clippy::expect_used, reason = "a test: a broken schema file should fail loudly")]
 
 use ainkrad_protocol::api;
 use serde::de::DeserializeOwned;
@@ -44,6 +45,7 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "Runner" => parses::<api::Runner>(example),
         "AgentInfo" => parses::<api::AgentInfo>(example),
         "Session" => parses::<api::Session>(example),
+        "Ask" => parses::<api::Ask>(example),
         "SessionState" => parses::<api::SessionState>(example),
         "SessionUpdateRow" => parses::<api::SessionUpdateRow>(example),
         "Event" => parses::<api::Event>(example),
