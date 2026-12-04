@@ -67,7 +67,7 @@ kind_of() {
   local d="$ROOT/$1"
   if   [ -f "$d/project.yml" ];   then echo swift
   elif [ -f "$d/Package.swift" ]; then echo swift-lib
-  elif [ -f "$d/Cargo.toml" ] && [ -f "$d/package.json" ]; then echo laravel
+  elif [ -f "$d/Cargo.toml" ] && grep -q "^laravel-rust" "$d/Cargo.toml"; then echo laravel
   elif [ -f "$d/Cargo.toml" ];    then if [[ $1 == packages/* ]]; then echo rust-lib; else echo rust; fi
   elif [ -f "$d/package.json" ];  then if [[ $1 == packages/* ]]; then echo ts-lib; else echo web; fi
   else echo unknown; fi
