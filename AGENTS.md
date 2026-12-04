@@ -22,7 +22,7 @@ How to work in this repository, for people and AI agents. Read it before your fi
 | `scripts/lib/common.sh` | shared helpers: messages, prompts, part lookup, templates |
 | `scripts/templates/` | `root/`: language config; `kinds/<kind>/`: what each new part starts with |
 
-The root holds only `AGENTS.md`, `LICENSE`, `README.md` and `.gitignore`, plus the language config
+The root holds only `AGENTS.md`, `LICENSE`, `README.md`, `.gitignore` and `.env.example`, plus the language config
 that `scripts/run.sh new` adds when the first part of a language is created. Don't add other root
 files.
 
@@ -53,6 +53,7 @@ When two apps need the same code, move it to `packages/` and depend on that.
 | `scripts/run.sh dev <part>` | run an app |
 | `scripts/run.sh build\|test\|lint\|fmt\|clean [part]` | one part (by name or path), or every part |
 | `scripts/run.sh check` | the dependency rule |
+| `scripts/run.sh env [part]` | write each app's `.env` from the root `.env` |
 
 Kinds: `rust` · `laravel` · `swift` · `web` (apps) and `rust-lib` · `swift-lib` · `ts-lib` (packages).
 Every part has its own `Makefile` with `build test lint fmt dev clean`; `run.sh` calls it.
@@ -67,6 +68,15 @@ Every part has its own `Makefile` with `build test lint fmt dev clean`; `run.sh`
    `fix(mac): keep the window size`, `chore(scripts): …`. Use `!` for breaking changes.
 5. Open a pull request against `development` and fill in the template. Merges use merge commits —
    never squash or rebase. `main` holds releases.
+
+## Settings
+
+One root `.env` (git-ignored) holds every setting of every app. `.env.example` beside it lists
+them all, with comments, and `scripts/run.sh` creates `.env` from it on first use, with a fresh
+`APP_KEY`. An app that takes settings has its own `.env.example`, which lists the keys it reads.
+Before every part command, `scripts/run.sh` writes that app's `.env` from the root one. Edit the
+root `.env` only, because app `.env` files are overwritten. A new setting goes in the app's
+`.env.example` and in the root `.env.example`.
 
 ## Done means
 
@@ -120,4 +130,4 @@ checks every part. The **CI result** check sums them up, and branch protection r
   line up.
 - Don't add files to the repository root.
 - Don't commit generated output: `target/`, `.build/`, `node_modules/`, `*.xcodeproj`, `dist/`.
-- Don't commit secrets. Use local `.env` files, which git ignores.
+- Don't commit secrets. They go in the root `.env`, which git ignores.

@@ -22,6 +22,7 @@ ${BOLD}Work on parts${RESET}  — leave out <part> to run on every part
   clean [part]               remove build output
 
 ${BOLD}Repository${RESET}
+  env [part]                 write each app's .env from the root .env (run before every part command)
   db                         start the dev Postgres (Docker, 127.0.0.1:5432, database 'ainkrad')
   check                      enforce the rule: apps use packages, never each other
   ci-matrix [base-sha]       the parts CI checks (used by the workflow)
@@ -46,7 +47,7 @@ task() {
   local target="$1" dirs d
   if [ -n "${2:-}" ]; then dirs="$(resolve "$2")"; else dirs="$(parts)"; fi
   [ -n "$dirs" ] || { info "no parts yet — add one with: scripts/run.sh new"; return; }
-  for d in $dirs; do step "$target $d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
+  for d in $dirs; do step "$target $d"; sync_env "$d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
 }
 
 list() {
@@ -61,6 +62,12 @@ case "$cmd" in
   help|-h|--help)          help ;;
   setup|new|check|ci-matrix) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
   list)                    list ;;
+  env)
+    if [ -n "${1:-}" ]; then dirs="$(resolve "$1")"; else dirs="$(parts)"; fi
+    for d in $dirs; do
+      [ -f "$ROOT/$d/.env.example" ] || continue
+      sync_env "$d" && ok "$d/.env"
+    done ;;
   db)
     require docker "install Docker Desktop"
     docker start ainkrad-pg >/dev/null 2>&1 || docker run -d --name ainkrad-pg --restart unless-stopped \
@@ -78,7 +85,8 @@ case "$cmd" in
       # shellcheck disable=SC2086 # one option per app
       part="$(choose "Which app" $apps)"
     fi
-    make -C "$ROOT/$(resolve "$part")" --no-print-directory dev ;;
+    part="$(resolve "$part")"; sync_env "$part"
+    make -C "$ROOT/$part" --no-print-directory dev ;;
   build|test|lint|fmt|clean)
     [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: scripts/run.sh $cmd [part]"; exit 0; }
     task "$cmd" "${1:-}" ;;

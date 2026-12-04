@@ -79,3 +79,43 @@ render() {
   mkdir -p "$(dirname "$2")"
   sed -e "s/{{name}}/${NAME}/g" -e "s/{{Name}}/${PASCAL}/g" "$1" > "$2"
 }
+
+# --- Settings: one root .env feeds every app --------------------------------------------------
+# The root .env (git-ignored) holds every setting of every app. An app that takes settings has a
+# committed .env.example: its keys are what the app reads. sync_env writes the app's .env from
+# it, taking each value from the root .env and falling back to the example's default.
+
+# ensure_root_env: create the root .env from .env.example on first use, with a fresh APP_KEY.
+ensure_root_env() {
+  [ -f "$ROOT/.env" ] && return 0
+  [ -f "$ROOT/.env.example" ] || die "no .env.example at the repo root"
+  cp "$ROOT/.env.example" "$ROOT/.env"
+  if grep -q '^APP_KEY=$' "$ROOT/.env"; then
+    sed -i.bak "s|^APP_KEY=$|APP_KEY=base64:$(openssl rand -base64 32)|" "$ROOT/.env" && rm "$ROOT/.env.bak"
+  fi
+  ok "created .env from .env.example — edit it to change any app's settings"
+}
+
+# sync_env <dir>: write <dir>/.env from the root .env, for an app with a .env.example.
+# ponytail: one value per key for all apps; add per-app overrides when two apps need different values.
+sync_env() {
+  local dir="$ROOT/$1" line key
+  [ -f "$dir/.env.example" ] || return 0
+  ensure_root_env
+  {
+    echo "# Written by scripts/run.sh from the root .env. Edit that file; this one is overwritten."
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        [A-Za-z_]*=*)
+          key="${line%%=*}"
+          if grep -q "^$key=" "$ROOT/.env"; then
+            echo "$key=$(grep "^$key=" "$ROOT/.env" | tail -1 | cut -d= -f2-)"
+          else
+            warn "$key is not in the root .env; $1 uses its default from .env.example"
+            echo "$line"
+          fi ;;
+        *) echo "$line" ;;
+      esac
+    done < "$dir/.env.example"
+  } > "$dir/.env.tmp" && mv "$dir/.env.tmp" "$dir/.env"
+}
