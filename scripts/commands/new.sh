@@ -90,8 +90,9 @@ case "$KIND" in
     sed -i.bak -e "s|^exclude = \[|exclude = [\"$DIR\", |" -e "s|, \]|]|" Cargo.toml && rm Cargo.toml.bak
     (cd apps && laravel new "$NAME" --rust)
     rm -rf "$DIR/.git"   # the monorepo owns version control
-    # One AGENTS.md at the repo root; one formatter config; builds go to target/.
-    rm -rf "$DIR"/{.agents,AGENTS.md,CLAUDE.md,.cargo,.gitattributes,.gitignore,rustfmt.toml,storage}
+    # The repo keeps one .gitignore and rustfmt defaults. Its AI files (.agents/, AGENTS.md,
+    # CLAUDE.md), .cargo/ and storage/ stay on disk for local use; the root .gitignore skips them.
+    rm -f "$DIR"/{.gitattributes,.gitignore,rustfmt.toml}
     ;;
   swift)
     require xcodegen "brew install xcodegen"

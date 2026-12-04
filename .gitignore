@@ -25,15 +25,15 @@ dist/
 .env.*
 !.env.example
 
-# AI tools: one AGENTS.md, at the repo root. Generators (laravel new, …) add their own
-# per-folder copies and skills; they stay local.
+# AI tools: only the root AGENTS.md is committed. Generators (laravel new, …) add per-folder
+# copies and skills; they stay on disk for local agents, untracked.
 .claude/
 .agents/
 CLAUDE.md
 AGENTS.md
 !/AGENTS.md
 
-# Per-part Cargo config: every Rust part builds into its own target/
+# Per-part Cargo config (local build settings, such as Laravel Rust's shared build-dir)
 .cargo/
 
 # Laravel Rust runtime files (Core logs to stderr and keeps no files of its own)
