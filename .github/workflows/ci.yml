@@ -97,6 +97,10 @@ jobs:
         if: matrix.kind == 'swift'
         run: brew install xcodegen
 
+      - name: Start Postgres
+        if: matrix.kind == 'laravel'
+        run: scripts/run.sh db
+
       - name: Lint
         run: scripts/run.sh lint "$PART"
 
