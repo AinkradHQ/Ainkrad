@@ -1,0 +1,35 @@
+[package]
+name = "ainkrad-core"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Laravel Rust needs the library to be named `app`.
+[lib]
+name = "app"
+
+# Standalone on purpose: Laravel Rust's discovery is hard-wired to its own crate
+# (laravel/rust-framework#822), so Core is not a member of the root workspace.
+[workspace]
+
+[dependencies]
+ainkrad-protocol = { path = "../../packages/rust/protocol" }
+# Upgrade on purpose, one version at a time, reading the bundled UPGRADE.md.
+laravel-rust = { version = "=0.2.0", default-features = false, features = ["database-postgres"] }
+mimalloc = "0.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
