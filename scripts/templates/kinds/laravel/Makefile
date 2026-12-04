@@ -3,7 +3,7 @@
 
 build: ; cargo build
 test:  ; cargo test
-lint:  ; cargo fmt --check && cargo clippy --all-targets -- -D warnings && npm ci && npm run check
+lint:  ; cargo fmt --check && cargo clippy --all-targets -- -D warnings
 fmt:   ; cargo fmt
-dev:   ; laravel dev
-clean: ; cargo clean && rm -rf node_modules public/build
+dev:   ; cargo run
+clean: ; cargo clean

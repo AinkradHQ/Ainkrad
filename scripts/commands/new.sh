@@ -11,7 +11,7 @@
 # kind | where it goes | what it is
 KINDS=(
   "rust|apps|Rust app — a binary in the Cargo workspace (runner, cli)"
-  "laravel|apps|Laravel Rust app — server with Inertia + React (core)"
+  "laravel|apps|Laravel Rust API server, own Cargo workspace (core)"
   "swift|apps|SwiftUI macOS app — XcodeGen project with tests (mac)"
   "web|apps|Web app — Vite + React + TypeScript"
   "rust-lib|packages/rust|Shared Rust crate, named ainkrad-<name>"
@@ -87,7 +87,7 @@ case "$KIND" in
     require laravel "curl -fsSL https://laravel.com/install.sh | sh"
     ensure_root Cargo.toml rust-toolchain.toml
     # Laravel Rust keeps its own Cargo workspace, so the root workspace must skip it.
-    sed -i.bak "s|^exclude = \[|exclude = [\"$DIR\", |" Cargo.toml && rm Cargo.toml.bak
+    sed -i.bak -e "s|^exclude = \[|exclude = [\"$DIR\", |" -e "s|, \]|]|" Cargo.toml && rm Cargo.toml.bak
     (cd apps && laravel new "$NAME" --rust)
     rm -rf "$DIR/.git"   # the monorepo owns version control
     ;;
