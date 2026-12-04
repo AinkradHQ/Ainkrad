@@ -1,0 +1,104 @@
+# Ainkrad — working guide
+
+How to work in this repository, for people and AI agents. Read it before your first change.
+
+## Start here
+
+1. Run `scripts/run.sh setup` to check your tools.
+2. Run `scripts/run.sh list` to see which parts exist.
+3. Read the part you will change: its folder under `apps/` or `packages/`, and its `Makefile`.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `apps/<name>` | one folder per part that ships: `core` (Laravel Rust server), `runner`, `cli`, `mac` |
+| `packages/rust/<name>` | shared Rust crates, named `ainkrad-<name>` |
+| `packages/swift/<name>` | shared Swift packages, named `Ainkrad<Name>` |
+| `packages/ts/<name>` | shared web packages, named `@ainkrad/<name>` |
+| `contracts/` | the API schema — the single source every client follows |
+| `scripts/run.sh` | the one entry point — run it with no arguments for help |
+| `scripts/commands/` | one file per command: `setup`, `new`, `check`, `ci-matrix` |
+| `scripts/lib/common.sh` | shared helpers: messages, prompts, part lookup, templates |
+| `scripts/templates/` | `root/`: language config; `kinds/<kind>/`: what each new part starts with |
+
+The root holds only `AGENTS.md`, `LICENSE`, `README.md` and `.gitignore`, plus the language config
+that `scripts/run.sh new` adds when the first part of a language is created. Don't add other root
+files.
+
+## The rule
+
+Apps depend on `packages/` only — never on another app. Packages never depend on an app.
+When two apps need the same code, move it to `packages/` and depend on that.
+`scripts/run.sh check` enforces this, and CI runs it on every pull request.
+
+## Where a change goes
+
+| Change | Goes in |
+|---|---|
+| A feature of one app | that app's folder under `apps/` |
+| Code two or more apps need | a package under `packages/<language>/` — create one with `scripts/run.sh new rust-lib <name>` |
+| An API endpoint or message | `contracts/` first, then Core, then the clients |
+| A new app or service | `scripts/run.sh new <kind> <name>` — never create the folder by hand |
+| A repo command or helper | `scripts/commands/` and `scripts/lib/common.sh`, listed in `scripts/run.sh` help |
+| What new parts start with | `scripts/templates/kinds/<kind>/` |
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `scripts/run.sh setup [--check]` | check tools; offers Homebrew installs for missing ones |
+| `scripts/run.sh new [kind] [name]` | add a part — guided when arguments are left out |
+| `scripts/run.sh list` | every part and its kind |
+| `scripts/run.sh dev <part>` | run an app |
+| `scripts/run.sh build\|test\|lint\|fmt\|clean [part]` | one part (by name or path), or every part |
+| `scripts/run.sh check` | the dependency rule |
+
+Kinds: `rust` · `laravel` · `swift` · `web` (apps) and `rust-lib` · `swift-lib` · `ts-lib` (packages).
+Every part has its own `Makefile` with `build test lint fmt dev clean`; `run.sh` calls it.
+
+## How to make a change
+
+1. Branch from `development`: `<type>/<slug>`, for example `feat/runner-queue` or `fix/mac-login`.
+2. Make the change in the right place (see above). Add or update tests for new behaviour.
+3. Run `scripts/run.sh lint <part>` and `scripts/run.sh test <part>` for every part you touched,
+   and `scripts/run.sh check` if you changed dependencies.
+4. Commit with Conventional Commits and the part as scope: `feat(core): add sign-in`,
+   `fix(mac): keep the window size`, `chore(scripts): …`. Use `!` for breaking changes.
+5. Open a pull request against `development` and fill in the template. Merges use merge commits —
+   never squash or rebase. `main` holds releases.
+
+## Done means
+
+- `lint` and `test` pass for every part you touched, and `check` passes.
+- New behaviour has tests.
+- UI changes were run and screenshotted, in light and dark.
+- No secrets, keys or `.env` files are committed.
+
+## Conventions
+
+- **Each language uses its own tools.** One Cargo workspace for Rust apps and crates. Laravel Rust
+  apps keep their own and are listed in the root `Cargo.toml`'s `exclude`. Swift uses Swift
+  Package Manager, and apps use XcodeGen. Web code uses one pnpm workspace.
+- **Rust:** edition 2024, `unsafe_code` forbidden, clippy warnings fail lint.
+- **Swift:** Swift 6 with complete strict concurrency, macOS 14 and later, formatted by
+  `swift format` with the root `.swift-format`.
+- **Generated files stay out of git.** Edit `project.yml`, never the `.xcodeproj`.
+- **Language config is created once.** After `new` copies `Cargo.toml`, `rust-toolchain.toml`,
+  `pnpm-workspace.yaml` or `.swift-format` to the root, edit the root copy. The template only seeds
+  the first one.
+
+## CI
+
+`.github/workflows/ci.yml` runs shellcheck and the dependency rule, then `lint` and `test` for each
+part whose files changed: macOS for Swift parts, Linux for the rest. A change outside `apps/`
+checks every part. The **CI result** check sums them up, and branch protection requires it.
+
+## Don't
+
+- Don't depend on another app, even for "just one type". Move it to `packages/`.
+- Don't create part folders by hand. Use `scripts/run.sh new` so the Makefile, CI and root config
+  line up.
+- Don't add files to the repository root.
+- Don't commit generated output: `target/`, `.build/`, `node_modules/`, `*.xcodeproj`, `dist/`.
+- Don't commit secrets. Use local `.env` files, which git ignores.

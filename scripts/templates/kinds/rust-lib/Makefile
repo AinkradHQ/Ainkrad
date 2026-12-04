@@ -1,0 +1,10 @@
+# packages/rust/{{name}} — shared Rust crate ainkrad-{{name}}.
+PKG := ainkrad-{{name}}
+.PHONY: build test lint fmt dev clean
+
+build: ; cargo build -p $(PKG)
+test:  ; cargo test -p $(PKG)
+lint:  ; cargo fmt -p $(PKG) --check && cargo clippy -p $(PKG) --all-targets -- -D warnings
+fmt:   ; cargo fmt -p $(PKG)
+dev:   ; @echo "$(PKG) is a library: nothing to run"
+clean: ; cargo clean -p $(PKG)

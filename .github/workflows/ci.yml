@@ -1,0 +1,100 @@
+# Checks every pull request and every push to main and development.
+# Only the parts a change touches are checked; see scripts/commands/ci-matrix.sh.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Lint shell scripts
+        run: shellcheck -x scripts/*.sh scripts/commands/*.sh scripts/lib/*.sh
+
+      - name: Dependency rule
+        run: scripts/run.sh check
+
+      - name: Find changed parts
+        id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: echo "matrix=$(scripts/run.sh ci-matrix "$BASE")" >> "$GITHUB_OUTPUT"
+
+  part:
+    name: ${{ matrix.dir }}
+    needs: repo
+    if: needs.repo.outputs.matrix != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.repo.outputs.matrix) }}
+    env:
+      PART: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Rust builds
+        if: contains(fromJson('["rust", "rust-lib", "laravel"]'), matrix.kind)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.kind == 'laravel' && matrix.dir || '.' }}
+
+      - name: Set up Node
+        if: contains(fromJson('["laravel", "web", "ts-lib"]'), matrix.kind)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up pnpm
+        if: contains(fromJson('["web", "ts-lib"]'), matrix.kind)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install XcodeGen
+        if: matrix.kind == 'swift'
+        run: brew install xcodegen
+
+      - name: Lint
+        run: scripts/run.sh lint "$PART"
+
+      - name: Test
+        run: scripts/run.sh test "$PART"
+
+  # One stable check to require in branch protection, whatever parts ran.
+  result:
+    name: CI result
+    needs: [repo, part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All checks passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done

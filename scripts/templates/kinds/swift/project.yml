@@ -1,0 +1,28 @@
+name: Ainkrad{{Name}}
+options:
+  deploymentTarget: { macOS: "14.0" }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+targets:
+  Ainkrad{{Name}}:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ainkrad.{{name}}
+        GENERATE_INFOPLIST_FILE: YES
+  Ainkrad{{Name}}Tests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies: [{ target: Ainkrad{{Name}} }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Ainkrad{{Name}}:
+    build: { targets: { Ainkrad{{Name}}: all } }
+    test: { targets: [Ainkrad{{Name}}Tests] }

@@ -1,0 +1,10 @@
+# Keeps the GitHub Actions used by CI up to date.
+# Add cargo / npm / swift entries here once those parts exist.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(ci)

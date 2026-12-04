@@ -1,0 +1,3 @@
+# shellcheck settings for every script here: follow the sourced helpers.
+source-path=SCRIPTDIR
+external-sources=true

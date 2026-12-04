@@ -1,0 +1,29 @@
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Rust
+target/
+
+# Swift / Xcode (projects are generated from project.yml)
+*.xcodeproj/
+*.xcworkspace/
+!Package.swift
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+
+# Web
+node_modules/
+dist/
+.vite/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local AI tool settings
+.claude/

@@ -1,0 +1,72 @@
+Ainkrad Platform Licence
+
+4 December 2026. Draft for the public beta: have it reviewed before the announcement.
+
+Copyright (c) 2026 Ainkrad. All rights reserved, except as granted below.
+
+1. What this covers. This licence is between you and Ainkrad ("Ainkrad"). It covers the Ainkrad
+   platform (the "Software"):
+   a. the source code in this repository, including its apps, packages, contracts and scripts (the
+      "Source"); and
+   b. every program built from it that Ainkrad publishes, including Core, the runner, the
+      command-line tool and the apps for Mac, mobile, Windows and the web, and the updates Ainkrad
+      delivers for them (the "Programs").
+   By using the Software you accept this licence. If you do not accept it, do not use the Software.
+
+2. Using the Programs. Ainkrad gives you a free, non-exclusive, non-transferable licence to install
+   and use the Programs on devices and servers you own or control, for personal and commercial
+   work.
+
+3. Using the Source. You may read and study the Source, and build and run it on devices and servers
+   you own or control, for your own use and to prepare contributions. Viewing and forking this
+   repository on GitHub, as GitHub's terms allow, is permitted.
+
+4. What you may not do. Except where this licence or the law allows it, you may not:
+   a. copy, publish or redistribute the Software or any part of it, changed or unchanged;
+   b. sell, rent, lease or sublicense the Software, or offer it to others as a hosted or managed
+      service;
+   c. use the Software, or code taken from it, to build a product or service that competes with
+      Ainkrad;
+   d. remove or change its notices, signatures or licence terms; or
+   e. reverse engineer or decompile the Programs, except where the law lets you do so despite this
+      clause.
+
+5. Open-source parts. Parts of the Software come from open-source projects under their own licences.
+   Those licences apply to those parts and are listed with them, in the apps' About screens and in
+   the files they came from.
+
+6. Contributions. If you send Ainkrad a contribution (code, documentation, designs or other
+   material, for example by pull request), you confirm you have the right to do so, and you grant
+   Ainkrad a perpetual, worldwide, free, irrevocable licence to use, change, sublicense and
+   distribute it as part of the Software or otherwise.
+
+7. Updates. The Programs can update themselves. Each update is signed, and a Program installs only
+   updates signed with Ainkrad's key. An update is covered by this licence unless it comes with a
+   newer one.
+
+8. Crash reports. The Programs can send a crash report to Ainkrad's own server: the program and
+   system version, the processor and where it stopped. It holds no names, files, server addresses
+   or anything you typed. It is on by default, and you can turn it off in the Programs' privacy
+   settings or on their first screen.
+
+9. Your data. Your work stays on your Core and your devices. Ainkrad does not receive it. Accounts,
+   keys and other secrets you add belong to you and stay on your Core.
+
+10. Third-party services. If you connect an AI provider or another service, you do so at your own
+    risk and under that provider's terms. Ainkrad is not responsible for what a provider allows or
+    charges.
+
+11. No warranty. The Software is provided "as is", without warranty of any kind, including
+    fitness for a purpose and non-infringement.
+
+12. Limit of liability. To the extent the law allows, Ainkrad is not liable for indirect or
+    consequential loss, lost data or lost profit, and its total liability is limited to what you
+    paid for the Software (nothing, while it is free).
+
+13. Ending. This licence ends if you break it. Then you stop using the Software and delete your
+    copies of it. Clauses 4, 6, 11 and 12 stay in force.
+
+14. Law. The law of the place where Ainkrad is established governs this licence, and its courts
+    decide disputes, unless a mandatory consumer law says otherwise.
+
+Contact: hello@ainkrad.io
