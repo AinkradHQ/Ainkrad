@@ -1,8 +1,13 @@
-//! REST and event bodies (contracts §REST API v1, §Events). Times are RFC 3339 UTC strings.
-//! Readers ignore unknown fields; optional fields are left out when empty.
+//! REST and event bodies (contracts §REST API v1, §Events). Times are RFC 3339 UTC on the wire.
+//!
+//! Forward compatible: readers ignore unknown fields, and every enum has an `Unknown` variant
+//! for values a newer Core may send. Optional fields are left out when empty.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::ids::{DeviceId, ProjectId, SessionId};
 
 /// `GET /api/health`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,41 +53,43 @@ pub enum ErrorCode {
 pub enum DeviceKind {
     App,
     Runner,
+    #[serde(other)]
+    Unknown,
 }
 
 /// An app, a laptop or a machine that holds a token.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Device {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub kind: DeviceKind,
     pub platform: String,
-    pub created_at: String,
+    pub created_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_seen_at: Option<String>,
+    pub last_seen_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
-    pub id: String,
+    pub id: ProjectId,
     pub name: String,
     pub repo_url: Option<String>,
     pub default_branch: Option<String>,
-    pub runner_id: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
+    pub runner_id: Option<DeviceId>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// A machine as apps see it (`GET /runners`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Runner {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub platform: String,
     pub online: bool,
     pub agents: Vec<AgentInfo>,
     pub version: Option<String>,
-    pub last_seen_at: Option<String>,
+    pub last_seen_at: Option<Timestamp>,
 }
 
 /// An agent a machine has configured, from its hello.
@@ -110,13 +117,15 @@ pub enum SessionState {
     Ended,
     /// The agent could not start (see `error`).
     Failed,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
-    pub id: String,
-    pub project_id: String,
-    pub runner_id: String,
+    pub id: SessionId,
+    pub project_id: ProjectId,
+    pub runner_id: DeviceId,
     pub agent: String,
     pub title: String,
     pub state: SessionState,
@@ -126,8 +135,8 @@ pub struct Session {
     pub usage: Usage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -154,6 +163,8 @@ pub enum UpdateKind {
     State,
     /// `{from, to}`: the machine dropped updates.
     Gap,
+    #[serde(other)]
+    Unknown,
 }
 
 /// One entry of a session's history. `seq` starts at 1 per session and has no holes except
@@ -161,7 +172,7 @@ pub enum UpdateKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionUpdateRow {
     pub seq: u64,
-    pub at: String,
+    pub at: Timestamp,
     pub kind: UpdateKind,
     pub data: Value,
 }
@@ -171,7 +182,7 @@ pub struct SessionUpdateRow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub seq: i64,
-    pub at: String,
+    pub at: Timestamp,
     pub kind: String,
     pub subject: String,
     pub data: Value,
@@ -197,7 +208,8 @@ mod tests {
     #[test]
     fn session_matches_contract_example() {
         let body = json!({
-            "id": "ses_01J", "project_id": "prj_01J", "runner_id": "dev_01J",
+            "id": "ses_01JF8Z5Q7K3M9N2P4R6T8V0W1X", "project_id": "prj_01JF8Z5Q7K3M9N2P4R6T8V0W1X",
+            "runner_id": "dev_01JF8Z5Q7K3M9N2P4R6T8V0W1X",
             "agent": "claude", "title": "Fix the login redirect", "state": "asking",
             "branch": "ainkrad/fix-login-redirect", "mode": "default",
             "pending_ask": null, "usage": { "input": 0, "output": 0, "cost_usd": null },
@@ -209,6 +221,16 @@ mod tests {
         let back = serde_json::to_value(&session).unwrap();
         assert!(back.get("error").is_none());
         assert!(back.get("unknown_later_field").is_none());
+    }
+
+    #[test]
+    fn values_from_a_newer_core_parse_as_unknown() {
+        let state: SessionState = serde_json::from_value(json!("paused")).unwrap();
+        assert_eq!(state, SessionState::Unknown);
+        let kind: UpdateKind = serde_json::from_value(json!("summary")).unwrap();
+        assert_eq!(kind, UpdateKind::Unknown);
+        let kind: DeviceKind = serde_json::from_value(json!("phone")).unwrap();
+        assert_eq!(kind, DeviceKind::Unknown);
     }
 
     #[test]

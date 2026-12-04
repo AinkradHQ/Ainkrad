@@ -1,6 +1,7 @@
 //! The machine link (contracts §Runner link): JSON text frames over `GET /api/runner/link`,
 //! `{"t": "<type>", ...}`. `Up` goes machine → Core, `Down` goes Core → machine.
-//! Terminal frames (`term.*`) arrive in M3.
+//! Terminal frames (`term.*`) arrive in M3. A frame type this build does not know parses as
+//! `Unknown`; the receiver skips it, so a newer peer never breaks the link.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{AgentInfo, SessionState, SessionUpdateRow};
+use crate::ids::{DeviceId, SessionId};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
@@ -23,12 +25,12 @@ pub enum Up {
     /// Batches of up to 64 rows, or every 100 ms.
     #[serde(rename = "session.events")]
     SessionEvents {
-        session_id: String,
+        session_id: SessionId,
         events: Vec<SessionUpdateRow>,
     },
     #[serde(rename = "session.state")]
     SessionState {
-        session_id: String,
+        session_id: SessionId,
         state: SessionState,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
@@ -45,12 +47,14 @@ pub enum Up {
     },
     #[serde(rename = "pong")]
     Pong,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Where a machine's copy of a session stands, sent in `hello`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMark {
-    pub id: String,
+    pub id: SessionId,
     pub last_seq: u64,
     pub state: SessionState,
 }
@@ -60,7 +64,7 @@ pub struct SessionMark {
 pub enum Down {
     /// `ack`: the last seq Core stored per session, so the machine resends anything after it.
     #[serde(rename = "welcome")]
-    Welcome { runner_id: String, ack: Vec<Ack> },
+    Welcome { runner_id: DeviceId, ack: Vec<Ack> },
     /// Core stored up to `seq`; the machine may drop older buffered rows.
     #[serde(rename = "ack")]
     Ack(Ack),
@@ -68,39 +72,41 @@ pub enum Down {
     SessionStart(Box<SessionStart>),
     #[serde(rename = "session.prompt")]
     SessionPrompt {
-        session_id: String,
+        session_id: SessionId,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attachments: Option<Vec<Value>>,
     },
     #[serde(rename = "session.answer")]
     SessionAnswer {
-        session_id: String,
+        session_id: SessionId,
         ask_id: String,
         option_id: String,
     },
     #[serde(rename = "session.cancel")]
-    SessionCancel { session_id: String },
+    SessionCancel { session_id: SessionId },
     #[serde(rename = "session.end")]
-    SessionEnd { session_id: String },
+    SessionEnd { session_id: SessionId },
     #[serde(rename = "session.mode")]
-    SessionMode { session_id: String, mode: String },
+    SessionMode { session_id: SessionId, mode: String },
     /// Reply: `Up::Reply { data: {files: [...]} }`.
     #[serde(rename = "session.diff")]
-    SessionDiff { req: u64, session_id: String },
+    SessionDiff { req: u64, session_id: SessionId },
     #[serde(rename = "ping")]
     Ping,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ack {
-    pub session_id: String,
+    pub session_id: SessionId,
     pub seq: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionStart {
-    pub session_id: String,
+    pub session_id: SessionId,
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_url: Option<String>,
@@ -155,7 +161,7 @@ impl std::fmt::Debug for GitHub {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
-    pub acp_session_id: String,
+    pub acp_session_id: SessionId,
 }
 
 #[cfg(test)]
@@ -228,6 +234,18 @@ mod tests {
         );
         round_trip::<Down>(json!({ "t": "session.diff", "req": 8, "session_id": "ses_1" }));
         round_trip::<Down>(json!({ "t": "ping" }));
+    }
+
+    #[test]
+    fn unknown_frames_parse_as_unknown() {
+        let up: Up = serde_json::from_value(
+            json!({ "t": "term.output", "term_id": "t1", "seq": 1, "data_b64": "" }),
+        )
+        .unwrap();
+        assert_eq!(up, Up::Unknown);
+        let down: Down =
+            serde_json::from_value(json!({ "t": "session.fork", "session_id": "ses_1" })).unwrap();
+        assert_eq!(down, Down::Unknown);
     }
 
     #[test]
