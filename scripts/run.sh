@@ -22,6 +22,7 @@ ${BOLD}Work on parts${RESET}  — leave out <part> to run on every part
   clean [part]               remove build output
 
 ${BOLD}Repository${RESET}
+  db                         start the dev Postgres (Docker, 127.0.0.1:5432, database 'ainkrad')
   check                      enforce the rule: apps use packages, never each other
   ci-matrix [base-sha]       the parts CI checks (used by the workflow)
 
@@ -60,6 +61,14 @@ case "$cmd" in
   help|-h|--help)          help ;;
   setup|new|check|ci-matrix) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
   list)                    list ;;
+  db)
+    require docker "install Docker Desktop"
+    docker start ainkrad-pg >/dev/null 2>&1 || docker run -d --name ainkrad-pg --restart unless-stopped \
+      -p 127.0.0.1:5432:5432 -v ainkrad-pg:/var/lib/postgresql/data -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 >/dev/null
+    until docker exec ainkrad-pg pg_isready -q -U postgres; do sleep 1; done
+    docker exec ainkrad-pg psql -U postgres -tAc "select 1 from pg_database where datname = 'ainkrad'" | grep -q 1 \
+      || docker exec ainkrad-pg createdb -U postgres ainkrad
+    ok "Postgres is up: postgres://postgres@127.0.0.1/ainkrad" ;;
   dev)
     part="${1:-}"
     if [ -z "$part" ]; then
