@@ -1,0 +1,19 @@
+# Rust workspace for every Rust app and shared crate. Laravel Rust apps
+# keep their own Cargo.toml and are listed in `exclude` by scripts/run.sh new.
+# `cargo new` adds new crates to `members` by itself.
+[workspace]
+resolver = "3"
+members = ["packages/rust/protocol"]
+exclude = []
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
