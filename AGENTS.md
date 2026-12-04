@@ -91,7 +91,8 @@ Every part has its own `Makefile` with `build test lint fmt dev clean`; `run.sh`
 ## CI
 
 `.github/workflows/ci.yml` runs shellcheck and the dependency rule, then `lint` and `test` for each
-part whose files changed: macOS for Swift parts, Linux for the rest. A change outside `apps/`
+part whose files changed: macOS for Swift parts, Linux for the rest. `cargo deny` checks the Rust
+dependencies for advisories, licences and sources (`.github/deny.toml`). A change outside `apps/`
 checks every part. The **CI result** check sums them up, and branch protection requires it.
 
 ## Don't
