@@ -1,0 +1,38 @@
+# cargo-deny settings for the Rust workspace. CI runs:
+#   cargo deny check --config .github/deny.toml
+# It fails on a crate with a security advisory, a licence not listed here, a
+# crate from outside crates.io, or a yanked version.
+
+[graph]
+all-features = true
+
+[advisories]
+# Unmaintained crates are reported for direct dependencies only.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+# Licences that allow use in this project's source and binaries. Only ones in use are
+# listed; add one when a new dependency needs it.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "MIT",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Ainkrad's own crates are not published and carry the repository licence.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between workspace crates have no version; that is fine.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
