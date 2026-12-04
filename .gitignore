@@ -25,5 +25,16 @@ dist/
 .env.*
 !.env.example
 
-# Local AI tool settings
+# AI tools: one AGENTS.md, at the repo root. Generators (laravel new, …) add their own
+# per-folder copies and skills; they stay local.
 .claude/
+.agents/
+CLAUDE.md
+AGENTS.md
+!/AGENTS.md
+
+# Per-part Cargo config: every Rust part builds into its own target/
+.cargo/
+
+# Laravel Rust runtime files (Core logs to stderr and keeps no files of its own)
+apps/*/storage/

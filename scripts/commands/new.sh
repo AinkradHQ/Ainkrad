@@ -90,6 +90,8 @@ case "$KIND" in
     sed -i.bak -e "s|^exclude = \[|exclude = [\"$DIR\", |" -e "s|, \]|]|" Cargo.toml && rm Cargo.toml.bak
     (cd apps && laravel new "$NAME" --rust)
     rm -rf "$DIR/.git"   # the monorepo owns version control
+    # One AGENTS.md at the repo root; one formatter config; builds go to target/.
+    rm -rf "$DIR"/{.agents,AGENTS.md,CLAUDE.md,.cargo,.gitattributes,.gitignore,rustfmt.toml,storage}
     ;;
   swift)
     require xcodegen "brew install xcodegen"

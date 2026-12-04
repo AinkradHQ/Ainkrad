@@ -88,6 +88,24 @@ Every part has its own `Makefile` with `build test lint fmt dev clean`; `run.sh`
   `pnpm-workspace.yaml` or `.swift-format` to the root, edit the root copy. The template only seeds
   the first one.
 
+## Core (Laravel Rust)
+
+`apps/core` is an API-only Laravel for Rust server: no frontend, no Node.
+
+- **Read the framework's docs, matched to the pinned version, before writing Core code.** They
+  ship inside the crate: `ls ~/.cargo/registry/src/*/laravel-rust-0.2.0/docs` (after a first
+  build). Never guess its APIs from Laravel PHP or other Rust frameworks.
+- Layout: `src/app.rs` (migrations, routing), `src/routes/api.rs` (every route, under `/api`),
+  `src/http/handlers/` (one module per resource), `src/http/middleware/`, `src/models/`,
+  `src/config/`, `src/console/`, `src/events/` and `src/listeners/`, `database/migrations/`,
+  `tests/`.
+- Handlers stay thin and resource-shaped (`index`, `show`, `store`, `update`, `destroy`); the
+  logic goes in a plain module they call. Wire types come from `packages/rust/protocol`.
+- Tests are HTTP feature tests with `#[laravel::test]`; each gets its own database. Start
+  Postgres first with `scripts/run.sh db`.
+- `laravel-rust` is pinned exactly. Upgrade on purpose, one version at a time, reading its
+  `UPGRADE.md`.
+
 ## CI
 
 `.github/workflows/ci.yml` runs shellcheck and the dependency rule, then `lint` and `test` for each
