@@ -1,0 +1,93 @@
+//! Typed ids. Each is a short prefix plus a ULID, like `ses_01JF…`, so it says what it names and
+//! sorts by creation time (to the millisecond). On the wire it is a plain string. Events use their
+//! integer `seq` instead.
+//!
+//! Reading JSON accepts any string, so a future id format never breaks an older reader. Use
+//! `parse` where input comes from outside, such as a path parameter.
+
+macro_rules! id {
+    ($(#[$doc:meta])* $name:ident, $prefix:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(String);
+
+        impl $name {
+            pub const PREFIX: &'static str = $prefix;
+
+            /// A new, unique id.
+            #[must_use]
+            pub fn new() -> Self {
+                Self(format!("{}_{}", $prefix, ulid::Ulid::new()))
+            }
+
+            /// `s` if it is a well-formed id of this kind.
+            #[must_use]
+            pub fn parse(s: &str) -> Option<Self> {
+                let body = s.strip_prefix($prefix)?.strip_prefix('_')?;
+                ulid::Ulid::from_string(body).ok()?;
+                Some(Self(s.to_owned()))
+            }
+
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+id!(
+    /// A project: `prj_…`.
+    ProjectId, "prj"
+);
+id!(
+    /// An AI session: `ses_…`.
+    SessionId, "ses"
+);
+id!(
+    /// An app, a laptop or a machine: `dev_…`. A machine is a device of kind `runner`.
+    DeviceId, "dev"
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_ids_parse_back() {
+        let id = SessionId::new();
+        assert!(id.as_str().starts_with("ses_") && id.as_str().len() == 30);
+        assert_eq!(SessionId::parse(id.as_str()), Some(id.clone()));
+        assert_ne!(id, SessionId::new());
+    }
+
+    #[test]
+    fn parse_rejects_other_kinds_and_bad_bodies() {
+        let project = ProjectId::new();
+        assert_eq!(SessionId::parse(project.as_str()), None);
+        assert_eq!(ProjectId::parse("prj_nope"), None);
+        assert_eq!(ProjectId::parse("prj"), None);
+        assert_eq!(ProjectId::parse("prjx01JF0000000000000000000"), None);
+    }
+
+    #[test]
+    fn ids_are_plain_strings_on_the_wire() {
+        let id = DeviceId::new();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, format!("\"{id}\""));
+        assert_eq!(serde_json::from_str::<DeviceId>(&json).unwrap(), id);
+    }
+}
