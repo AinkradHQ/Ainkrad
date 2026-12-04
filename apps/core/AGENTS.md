@@ -7,9 +7,11 @@ Ainkrad Core: an API-only Laravel for Rust server (no frontend, no Node). Repo-w
 - `src/app.rs` — Application configuration (`Application::configure()`), migrations and routing.
 - `src/routes/api.rs` — every route, under `/api`.
 - `src/http/handlers/` — Request handlers organized by resource.
+- `src/http/middleware/` — Application middleware.
 - `src/models/` — Database models and factories.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
+- `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — SQL migrations.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 

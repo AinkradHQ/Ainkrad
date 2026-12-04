@@ -68,6 +68,7 @@ dependencies = [
  "ainkrad-protocol",
  "laravel-rust",
  "mimalloc",
+ "tracing",
 ]
 
 [[package]]
