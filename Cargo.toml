@@ -3,7 +3,7 @@
 # `cargo new` adds new crates to `members` by itself.
 [workspace]
 resolver = "3"
-members = ["packages/rust/protocol"]
+members = ["packages/rust/protocol", "packages/rust/redact"]
 exclude = []
 
 [workspace.package]
@@ -15,7 +15,9 @@ publish = false
 # Versions shared by the workspace's crates: declare a dependency here once, then
 # `name.workspace = true` in each crate that uses it.
 [workspace.dependencies]
+aho-corasick = "1"
 jiff = { version = "1", features = ["serde"] }
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
