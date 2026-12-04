@@ -12,8 +12,21 @@ edition = "2024"
 rust-version = "1.99"
 publish = false
 
+# Versions shared by the workspace's crates: declare a dependency here once, then
+# `name.workspace = true` in each crate that uses it.
+[workspace.dependencies]
+jiff = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_norway = "0.9"
+ulid = "1"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
+missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Library code returns errors; tests may unwrap (each crate allows it under cfg(test)).
+unwrap_used = "warn"
+expect_used = "warn"
