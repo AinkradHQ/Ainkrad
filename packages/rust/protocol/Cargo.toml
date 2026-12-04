@@ -7,10 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-jiff = { version = "1", features = ["serde"] }
-serde_json = "1"
-ulid = "1"
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ulid.workspace = true
 
 [dev-dependencies]
 # Reads contracts/openapi.yaml in tests/contract.rs.

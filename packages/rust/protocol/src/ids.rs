@@ -3,7 +3,7 @@
 //! integer `seq` instead.
 //!
 //! Reading JSON accepts any string, so a future id format never breaks an older reader. Use
-//! `parse` where input comes from outside, such as a path parameter.
+//! [`parse`](SessionId::parse) where input comes from outside, such as a path parameter.
 
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident, $prefix:literal) => {
@@ -13,11 +13,12 @@ macro_rules! id {
         pub struct $name(String);
 
         impl $name {
+            /// The prefix before the `_`.
             pub const PREFIX: &'static str = $prefix;
 
             /// A new, unique id.
             #[must_use]
-            pub fn new() -> Self {
+            pub fn generate() -> Self {
                 Self(format!("{}_{}", $prefix, ulid::Ulid::new()))
             }
 
@@ -29,21 +30,28 @@ macro_rules! id {
                 Some(Self(s.to_owned()))
             }
 
+            /// The id as text.
             #[must_use]
             pub fn as_str(&self) -> &str {
                 &self.0
             }
         }
 
-        impl Default for $name {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
         impl std::fmt::Display for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(&self.0)
+            }
+        }
+
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(id: $name) -> String {
+                id.0
             }
         }
     };
@@ -67,16 +75,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_ids_parse_back() {
-        let id = SessionId::new();
+    fn generated_ids_parse_back() {
+        let id = SessionId::generate();
         assert!(id.as_str().starts_with("ses_") && id.as_str().len() == 30);
         assert_eq!(SessionId::parse(id.as_str()), Some(id.clone()));
-        assert_ne!(id, SessionId::new());
+        assert_ne!(id, SessionId::generate());
     }
 
     #[test]
     fn parse_rejects_other_kinds_and_bad_bodies() {
-        let project = ProjectId::new();
+        let project = ProjectId::generate();
         assert_eq!(SessionId::parse(project.as_str()), None);
         assert_eq!(ProjectId::parse("prj_nope"), None);
         assert_eq!(ProjectId::parse("prj"), None);
@@ -85,7 +93,7 @@ mod tests {
 
     #[test]
     fn ids_are_plain_strings_on_the_wire() {
-        let id = DeviceId::new();
+        let id = DeviceId::generate();
         let json = serde_json::to_string(&id).unwrap();
         assert_eq!(json, format!("\"{id}\""));
         assert_eq!(serde_json::from_str::<DeviceId>(&json).unwrap(), id);
