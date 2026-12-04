@@ -38,7 +38,7 @@ const PLANTED: &[(&str, &str)] = &[
 fn every_shape_is_masked_with_its_kind() {
     let r = Redactor::new();
     for (kind, secret) in PLANTED {
-        let out = r.text(&format!("before {secret} after"));
+        let out = r.text(&format!("before {secret} after")).into_owned();
         assert_eq!(
             out,
             format!("before [redacted:{kind}] after"),
@@ -59,7 +59,36 @@ fn ordinary_text_is_left_alone() {
         "AKIAlower-case-is-not-a-key",
         "cargo test --package ainkrad-redact",
     ] {
-        assert_eq!(r.text(text), text);
+        assert!(
+            matches!(r.text(text), Cow::Borrowed(_)),
+            "{text} was copied or changed"
+        );
+    }
+}
+
+#[test]
+fn secret_keys_match_whole_words() {
+    for key in [
+        "GH_TOKEN",
+        "apiKey",
+        "x-api-key",
+        "client-secret",
+        "Authorization",
+        "privateKey",
+        "db.password",
+    ] {
+        assert!(is_secret_key(key), "{key} should be secret");
+    }
+    for key in [
+        "tokenizer",
+        "max_tokens",
+        "key",
+        "keyboard",
+        "monkey",
+        "title",
+        "secretary",
+    ] {
+        assert!(!is_secret_key(key), "{key} should not be secret");
     }
 }
 
@@ -104,14 +133,13 @@ fn json_masks_strings_keys_and_secret_named_fields() {
 #[test]
 fn redacting_twice_changes_nothing() {
     let r = Redactor::new();
-    let once = r.text(
-        PLANTED
-            .iter()
-            .map(|(_, s)| *s)
-            .collect::<Vec<_>>()
-            .join(" ")
-            .as_str(),
-    );
+    let all = PLANTED
+        .iter()
+        .map(|(_, s)| *s)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let once = r.text(&all).into_owned();
+    assert!(!once.contains("sk-") && !once.contains("BEGIN"), "{once}");
     assert_eq!(r.text(&once), once);
 }
 
