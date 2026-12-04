@@ -1,5 +1,5 @@
-//! Ids are a short prefix plus a ULID, like `ses_01JF…`, so they sort by creation time and say
-//! what they name. Events use their integer `seq` instead.
+//! Ids are a short prefix plus a ULID, like `ses_01JF…`, so they sort by creation time (to the
+//! millisecond; ids made in the same millisecond are in random order) and say what they name. Events use their integer `seq` instead.
 
 pub const PROJECT: &str = "prj";
 pub const SESSION: &str = "ses";
@@ -26,12 +26,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_ids_are_valid_and_ordered() {
+    fn new_ids_are_valid_and_unique() {
         let a = new(SESSION);
         let b = new(SESSION);
         assert!(a.starts_with("ses_") && a.len() == 30);
         assert!(is_valid(SESSION, &a));
-        assert!(a <= b);
+        assert_ne!(a, b);
     }
 
     #[test]
