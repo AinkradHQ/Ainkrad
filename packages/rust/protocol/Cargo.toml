@@ -12,5 +12,9 @@ jiff = { version = "1", features = ["serde"] }
 serde_json = "1"
 ulid = "1"
 
+[dev-dependencies]
+# Reads contracts/openapi.yaml in tests/contract.rs.
+serde_norway = "0.9"
+
 [lints]
 workspace = true

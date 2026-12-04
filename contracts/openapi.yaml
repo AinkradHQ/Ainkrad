@@ -25,6 +25,7 @@ tags:
 paths:
   /health:
     get:
+      operationId: getHealth
       tags: [System and pairing]
       summary: Is Core up, and which API does it speak
       security: []
@@ -38,6 +39,7 @@ paths:
 
   /pair/claim:
     post:
+      operationId: claimPairing
       tags: [System and pairing]
       summary: Trade a one-time code for a device token (throttled 5/min per IP)
       security: []
@@ -72,6 +74,7 @@ paths:
 
   /pair/codes:
     post:
+      operationId: createPairCode
       tags: [System and pairing]
       summary: Make a one-time code for a new app or machine
       requestBody:
@@ -102,6 +105,7 @@ paths:
 
   /devices:
     get:
+      operationId: listDevices
       tags: [System and pairing]
       summary: Apps and machines
       responses:
@@ -115,6 +119,7 @@ paths:
   /devices/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     patch:
+      operationId: renameDevice
       tags: [System and pairing]
       summary: Rename a device
       requestBody:
@@ -131,6 +136,7 @@ paths:
               example: { id: "dev_01JF8Z…", name: "Work laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
+      operationId: revokeDevice
       tags: [System and pairing]
       summary: Revoke a device's token and close its link
       responses:
@@ -139,6 +145,7 @@ paths:
 
   /me:
     get:
+      operationId: getMe
       tags: [System and pairing]
       summary: This device, and the Core it talks to
       responses:
@@ -162,6 +169,7 @@ paths:
 
   /projects:
     get:
+      operationId: listProjects
       tags: [Projects]
       summary: All projects
       responses:
@@ -172,6 +180,7 @@ paths:
               schema: { type: array, items: { $ref: "#/components/schemas/Project" } }
               example: [{ id: "prj_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, runner_id: "dev_01JF90…", created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
     post:
+      operationId: createProject
       tags: [Projects]
       summary: Create a project (one repo per project in v1)
       requestBody:
@@ -198,6 +207,7 @@ paths:
   /projects/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
+      operationId: getProject
       tags: [Projects]
       summary: A project with its last 20 sessions
       responses:
@@ -213,6 +223,7 @@ paths:
               examples: { project: { $ref: "#/components/examples/Project" } }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
+      operationId: updateProject
       tags: [Projects]
       summary: Change some fields
       requestBody:
@@ -236,6 +247,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/Invalid" }
     delete:
+      operationId: deleteProject
       tags: [Projects]
       summary: Delete a project; its sessions are kept, detached
       responses:
@@ -244,6 +256,7 @@ paths:
 
   /runners:
     get:
+      operationId: listRunners
       tags: [Machines]
       summary: Machines, whether they are online, and which agents are ready on each
       responses:
@@ -263,6 +276,7 @@ paths:
 
   /logins:
     get:
+      operationId: listLogins
       tags: [Logins]
       summary: Which agent logins Core holds. Values are never returned.
       responses:
@@ -276,6 +290,7 @@ paths:
   /logins/{agent}:
     parameters: [{ $ref: "#/components/parameters/Agent" }]
     put:
+      operationId: setLogin
       tags: [Logins]
       summary: Store an agent login (from `ainkrad login <agent>`)
       requestBody:
@@ -287,6 +302,7 @@ paths:
         "200": { $ref: "#/components/responses/LoginVersion" }
         "422": { $ref: "#/components/responses/Invalid" }
     delete:
+      operationId: deleteLogin
       tags: [Logins]
       summary: Delete it; machines fall back to their own CLI login
       responses:
@@ -296,6 +312,7 @@ paths:
   /runner/logins/{agent}:
     parameters: [{ $ref: "#/components/parameters/Agent" }]
     put:
+      operationId: setRunnerLogin
       tags: [Logins]
       summary: A machine stores a login it made, or a copy the agent refreshed (machine token)
       requestBody:
@@ -314,6 +331,7 @@ paths:
 
   /github/login:
     post:
+      operationId: startGithubLogin
       tags: [GitHub]
       summary: Start GitHub's device login. Core polls GitHub itself; the result arrives as a `github.logged_in` or `github.login_failed` event.
       responses:
@@ -332,6 +350,7 @@ paths:
 
   /github:
     get:
+      operationId: getGithub
       tags: [GitHub]
       summary: Whether Core holds a GitHub login
       responses:
@@ -348,6 +367,7 @@ paths:
                   scopes: { type: array, items: { type: string } }
               example: { logged_in: true, login: "octocat", scopes: [repo] }
     delete:
+      operationId: logoutGithub
       tags: [GitHub]
       summary: Log out (deletes the token)
       responses:
@@ -355,6 +375,7 @@ paths:
 
   /github/repos:
     get:
+      operationId: listGithubRepos
       tags: [GitHub]
       summary: Repos the login can reach, for the project picker
       parameters:
@@ -379,6 +400,7 @@ paths:
 
   /sessions:
     get:
+      operationId: listSessions
       tags: [Sessions]
       summary: AI sessions, newest first
       parameters:
@@ -392,6 +414,7 @@ paths:
               schema: { type: array, items: { $ref: "#/components/schemas/Session" } }
               example: [{ id: "ses_01JF91…", project_id: "prj_01JF8Z…", runner_id: "dev_01JF90…", agent: claude, title: "Fix the login redirect", state: working, branch: "ainkrad/fix-login-redirect", mode: default, pending_ask: null, usage: { input: 0, output: 0, cost_usd: null }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
     post:
+      operationId: createSession
       tags: [Sessions]
       summary: Start an AI session
       requestBody:
@@ -421,6 +444,7 @@ paths:
   /sessions/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
+      operationId: getSession
       tags: [Sessions]
       summary: One session
       responses:
@@ -435,6 +459,7 @@ paths:
   /sessions/{id}/updates:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
+      operationId: listSessionUpdates
       tags: [Sessions]
       summary: The session's history, in pages of up to 500
       parameters:
@@ -460,6 +485,7 @@ paths:
   /sessions/{id}/prompt:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      operationId: promptSession
       tags: [Sessions]
       summary: Send the next user turn
       requestBody:
@@ -481,6 +507,7 @@ paths:
   /sessions/{id}/answer:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      operationId: answerSession
       tags: [Sessions]
       summary: Answer the open permission request
       requestBody:
@@ -500,6 +527,7 @@ paths:
   /sessions/{id}/cancel:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      operationId: cancelSession
       tags: [Sessions]
       summary: Stop the current turn
       responses:
@@ -511,6 +539,7 @@ paths:
   /sessions/{id}/mode:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      operationId: setSessionMode
       tags: [Sessions]
       summary: Switch the agent's mode (an ACP mode id)
       requestBody:
@@ -527,6 +556,7 @@ paths:
   /sessions/{id}/end:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      operationId: endSession
       tags: [Sessions]
       summary: End the session and free the agent
       responses:
@@ -538,6 +568,7 @@ paths:
   /sessions/{id}/diff:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
+      operationId: getSessionDiff
       tags: [Sessions]
       summary: The session's changes against its base (the machine runs git diff)
       responses:
@@ -564,6 +595,7 @@ paths:
 
   /events:
     get:
+      operationId: listEvents
       tags: [Events]
       summary: A page of events after a cursor (max 1000)
       parameters:
@@ -580,6 +612,7 @@ paths:
 
   /events/stream:
     get:
+      operationId: streamEvents
       tags: [Events]
       summary: |
         Live events as Server-Sent Events: `event: <kind>`, `id: <seq>`, `data: <Event JSON>`, and a
