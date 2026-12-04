@@ -12,5 +12,9 @@ serde.workspace = true
 serde_json.workspace = true
 ulid.workspace = true
 
+[dev-dependencies]
+# Reads contracts/openapi.yaml in tests/contract.rs.
+serde_norway.workspace = true
+
 [lints]
 workspace = true

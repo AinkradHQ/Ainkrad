@@ -1,0 +1,868 @@
+openapi: 3.1.0
+info:
+  title: Ainkrad Core API
+  version: "1"
+  description: |
+    The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
+    for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
+    prefixed ULIDs (`prj_`, `ses_`, `dev_`); events use their integer `seq`. Times are RFC 3339
+    UTC. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
+    `packages/rust/protocol/src/link.rs`, not here.
+servers:
+  - url: http://127.0.0.1:7420/api
+security:
+  - token: []
+
+tags:
+  - name: System and pairing
+  - name: Projects
+  - name: Machines
+  - name: Logins
+  - name: GitHub
+  - name: Sessions
+  - name: Events
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [System and pairing]
+      summary: Is Core up, and which API does it speak
+      security: []
+      responses:
+        "200":
+          description: Up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+              example: { ok: true, api: 1, version: "0.1.0", name: "Home" }
+
+  /pair/claim:
+    post:
+      operationId: claimPairing
+      tags: [System and pairing]
+      summary: Trade a one-time code for a device token (throttled 5/min per IP)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, kind, platform]
+              properties:
+                code: { type: string, example: "ABCD-1234" }
+                name: { type: string, example: "Laptop" }
+                kind: { $ref: "#/components/schemas/DeviceKind" }
+                platform: { type: string, example: "macos-arm64" }
+      responses:
+        "200":
+          description: Paired. The token is shown once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, device]
+                properties:
+                  token: { type: string }
+                  device: { $ref: "#/components/schemas/Device" }
+              example:
+                token: "ak_app_…"
+                device: { id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /pair/codes:
+    post:
+      operationId: createPairCode
+      tags: [System and pairing]
+      summary: Make a one-time code for a new app or machine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { $ref: "#/components/schemas/DeviceKind" }
+      responses:
+        "200":
+          description: A code valid for 10 minutes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, expires_at]
+                properties:
+                  code: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  install: { type: string, description: "The one-line machine install, for kind runner" }
+              example:
+                code: "ABCD-1234"
+                expires_at: "2026-12-04T10:10:00Z"
+                install: "curl -fsSL https://core.example/install.sh | sh -s -- --code ABCD-1234"
+
+  /devices:
+    get:
+      operationId: listDevices
+      tags: [System and pairing]
+      summary: Apps and machines
+      responses:
+        "200":
+          description: All devices that are not revoked
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Device" } }
+              example: [{ id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z", last_seen_at: "2026-12-04T11:00:00Z" }]
+
+  /devices/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: renameDevice
+      tags: [System and pairing]
+      summary: Rename a device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string } } }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+              example: { id: "dev_01JF8Z…", name: "Work laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: revokeDevice
+      tags: [System and pairing]
+      summary: Revoke a device's token and close its link
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /me:
+    get:
+      operationId: getMe
+      tags: [System and pairing]
+      summary: This device, and the Core it talks to
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device, core]
+                properties:
+                  device: { $ref: "#/components/schemas/Device" }
+                  core:
+                    type: object
+                    required: [name, version, api]
+                    properties: { name: { type: string }, version: { type: string }, api: { type: integer } }
+              example:
+                device: { id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
+                core: { name: "Home", version: "0.1.0", api: 1 }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /projects:
+    get:
+      operationId: listProjects
+      tags: [Projects]
+      summary: All projects
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Project" } }
+              example: [{ id: "prj_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, runner_id: "dev_01JF90…", created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
+    post:
+      operationId: createProject
+      tags: [Projects]
+      summary: Create a project (one repo per project in v1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                repo_url: { type: string }
+                default_branch: { type: string }
+                runner_id: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /projects/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getProject
+      tags: [Projects]
+      summary: A project with its last 20 sessions
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Project" }
+                  - type: object
+                    properties: { sessions: { type: array, items: { $ref: "#/components/schemas/Session" } } }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateProject
+      tags: [Projects]
+      summary: Change some fields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                repo_url: { type: [string, "null"] }
+                default_branch: { type: [string, "null"] }
+                runner_id: { type: [string, "null"] }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteProject
+      tags: [Projects]
+      summary: Delete a project; its sessions are kept, detached
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /runners:
+    get:
+      operationId: listRunners
+      tags: [Machines]
+      summary: Machines, whether they are online, and which agents are ready on each
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Runner" } }
+              example:
+                - id: "dev_01JF90…"
+                  name: "build-box"
+                  platform: "linux-x86_64"
+                  online: true
+                  agents: [{ id: claude, name: "Claude Code", ready: true }, { id: codex, name: Codex, ready: false, error: "Not logged in" }]
+                  version: "0.1.0"
+                  last_seen_at: "2026-12-04T11:00:00Z"
+
+  /logins:
+    get:
+      operationId: listLogins
+      tags: [Logins]
+      summary: Which agent logins Core holds. Values are never returned.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/LoginInfo" } }
+              example: [{ agent: claude, kind: subscription, version: 2, updated_at: "2026-12-04T10:00:00Z", updated_by: "dev_01JF8Z…" }]
+
+  /logins/{agent}:
+    parameters: [{ $ref: "#/components/parameters/Agent" }]
+    put:
+      operationId: setLogin
+      tags: [Logins]
+      summary: Store an agent login (from `ainkrad login <agent>`)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginValue" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginVersion" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteLogin
+      tags: [Logins]
+      summary: Delete it; machines fall back to their own CLI login
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /runner/logins/{agent}:
+    parameters: [{ $ref: "#/components/parameters/Agent" }]
+    put:
+      operationId: setRunnerLogin
+      tags: [Logins]
+      summary: A machine stores a login it made, or a copy the agent refreshed (machine token)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  properties:
+                    base_version: { type: integer, description: "Rejected with 409 if Core holds a newer version" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginVersion" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /github/login:
+    post:
+      operationId: startGithubLogin
+      tags: [GitHub]
+      summary: Start GitHub's device login. Core polls GitHub itself; the result arrives as a `github.logged_in` or `github.login_failed` event.
+      responses:
+        "200":
+          description: Show the code and the link
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_code, verification_uri, expires_in]
+                properties:
+                  user_code: { type: string }
+                  verification_uri: { type: string }
+                  expires_in: { type: integer, description: Seconds }
+              example: { user_code: "30B4-4D58", verification_uri: "https://github.com/login/device", expires_in: 899 }
+
+  /github:
+    get:
+      operationId: getGithub
+      tags: [GitHub]
+      summary: Whether Core holds a GitHub login
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [logged_in]
+                properties:
+                  logged_in: { type: boolean }
+                  login: { type: string }
+                  scopes: { type: array, items: { type: string } }
+              example: { logged_in: true, login: "octocat", scopes: [repo] }
+    delete:
+      operationId: logoutGithub
+      tags: [GitHub]
+      summary: Log out (deletes the token)
+      responses:
+        "204": { description: Logged out }
+
+  /github/repos:
+    get:
+      operationId: listGithubRepos
+      tags: [GitHub]
+      summary: Repos the login can reach, for the project picker
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [full_name, clone_url, default_branch, private]
+                  properties:
+                    full_name: { type: string }
+                    clone_url: { type: string }
+                    default_branch: { type: string }
+                    private: { type: boolean }
+              example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true }]
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /sessions:
+    get:
+      operationId: listSessions
+      tags: [Sessions]
+      summary: AI sessions, newest first
+      parameters:
+        - { name: project, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/SessionState" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Session" } }
+              example: [{ id: "ses_01JF91…", project_id: "prj_01JF8Z…", runner_id: "dev_01JF90…", agent: claude, title: "Fix the login redirect", state: asking, branch: "ainkrad/fix-login-redirect", mode: default, pending_ask: { ask_id: "ask_1", tool_call: { toolCallId: "toolu_1", title: "Edit src/auth/redirect.rs", kind: edit }, options: [{ option_id: allow, name: "Allow once", kind: allow_once }, { option_id: reject, name: "Reject", kind: reject_once }] }, usage: { input: 0, output: 0, cost_usd: null }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
+    post:
+      operationId: createSession
+      tags: [Sessions]
+      summary: Start an AI session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id, agent, prompt]
+              properties:
+                project_id: { type: string }
+                agent: { type: string, example: claude }
+                prompt: { type: string }
+                runner_id: { type: string, description: "Defaults to the project's machine" }
+                branch: { type: string }
+                mode: { type: string }
+      responses:
+        "201":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+              examples: { session: { $ref: "#/components/examples/Session" } }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getSession
+      tags: [Sessions]
+      summary: One session
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+              examples: { session: { $ref: "#/components/examples/Session" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /sessions/{id}/updates:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listSessionUpdates
+      tags: [Sessions]
+      summary: The session's history, in pages of up to 500
+      parameters:
+        - { name: after, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updates]
+                properties:
+                  updates: { type: array, items: { $ref: "#/components/schemas/SessionUpdateRow" } }
+                  next: { type: [integer, "null"], description: "Pass as `after` for the next page; null at the end" }
+              example:
+                updates:
+                  - { seq: 1, at: "2026-12-04T10:00:00Z", kind: user, data: { text: "Fix the login redirect", attachments: [] } }
+                  - { seq: 2, at: "2026-12-04T10:00:02Z", kind: acp, data: { sessionUpdate: agent_message_chunk, content: { type: text, text: "Looking at the redirect." } } }
+                next: null
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /sessions/{id}/prompt:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: promptSession
+      tags: [Sessions]
+      summary: Send the next user turn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+                attachments: { type: array, items: { type: object } }
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/answer:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: answerSession
+      tags: [Sessions]
+      summary: Answer the open permission request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ask_id, option_id]
+              properties: { ask_id: { type: string }, option_id: { type: string } }
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: cancelSession
+      tags: [Sessions]
+      summary: Stop the current turn
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/mode:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: setSessionMode
+      tags: [Sessions]
+      summary: Switch the agent's mode (an ACP mode id)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [mode], properties: { mode: { type: string } } }
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/end:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: endSession
+      tags: [Sessions]
+      summary: End the session and free the agent
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/diff:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getSessionDiff
+      tags: [Sessions]
+      summary: The session's changes against its base (the machine runs git diff)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files]
+                properties:
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, status, patch]
+                      properties:
+                        path: { type: string }
+                        status: { type: string, enum: [added, modified, deleted, renamed] }
+                        patch: { type: string }
+              example: { files: [{ path: "README.md", status: modified, patch: "@@ -1 +1,2 @@\n # demo\n+hello\n" }] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /events:
+    get:
+      operationId: listEvents
+      tags: [Events]
+      summary: A page of events after a cursor (max 1000)
+      parameters:
+        - { name: after, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 1000, maximum: 1000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Event" } }
+              example: [{ seq: 42, at: "2026-12-04T10:00:00Z", kind: "session.updated", subject: "ses_01JF91…", data: {} }]
+        "410": { $ref: "#/components/responses/CursorExpired" }
+
+  /events/stream:
+    get:
+      operationId: streamEvents
+      tags: [Events]
+      summary: |
+        Live events as Server-Sent Events: `event: <kind>`, `id: <seq>`, `data: <Event JSON>`, and a
+        keepalive comment every 15 s. Reconnect with `Last-Event-ID` to resume.
+      parameters:
+        - { name: Last-Event-ID, in: header, schema: { type: integer } }
+      responses:
+        "200":
+          description: The stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: "event: session.updated\nid: 42\ndata: {\"seq\":42,\"at\":\"2026-12-04T10:00:00Z\",\"kind\":\"session.updated\",\"subject\":\"ses_01JF91…\",\"data\":{}}\n\n"
+        "410": { $ref: "#/components/responses/CursorExpired" }
+
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: A device token from `/pair/claim`. App tokens start `ak_app_`, machine tokens `ak_run_`.
+
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Agent: { name: agent, in: path, required: true, schema: { type: string, example: claude } }
+
+  schemas:
+    Health:
+      type: object
+      required: [ok, api, version, name]
+      properties:
+        ok: { type: boolean }
+        api: { type: integer }
+        version: { type: string }
+        name: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [bad_request, unauthenticated, not_found, conflict, cursor_expired, invalid, runner_offline] }
+            message: { type: string }
+            fields: { type: object, additionalProperties: { type: array, items: { type: string } } }
+    DeviceKind: { type: string, enum: [app, runner] }
+    Device:
+      type: object
+      required: [id, name, kind, platform, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/DeviceKind" }
+        platform: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    Project:
+      type: object
+      required: [id, name, repo_url, default_branch, runner_id, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        repo_url: { type: [string, "null"] }
+        default_branch: { type: [string, "null"] }
+        runner_id: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AgentInfo:
+      type: object
+      required: [id, name, ready]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        ready: { type: boolean }
+        error: { type: string }
+    Runner:
+      type: object
+      required: [id, name, platform, online, agents, version, last_seen_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        online: { type: boolean }
+        agents: { type: array, items: { $ref: "#/components/schemas/AgentInfo" } }
+        version: { type: [string, "null"] }
+        last_seen_at: { type: [string, "null"], format: date-time }
+    LoginInfo:
+      type: object
+      required: [agent, kind, version, updated_at, updated_by]
+      properties:
+        agent: { type: string }
+        kind: { type: string, enum: [subscription, api_key] }
+        version: { type: integer }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    LoginValue:
+      oneOf:
+        - type: object
+          title: subscription
+          required: [kind]
+          properties:
+            kind: { const: subscription }
+            env: { type: object, additionalProperties: { type: string } }
+            files: { type: object, additionalProperties: { type: string, contentEncoding: base64 } }
+        - type: object
+          title: api_key
+          required: [kind, value]
+          properties:
+            kind: { const: api_key }
+            value: { type: string }
+    SessionState:
+      type: string
+      enum: [starting, working, waiting, asking, interrupted, ended, failed]
+      description: |
+        working: a turn is running. waiting: the turn ended, ready for a prompt. asking: a
+        permission request is open. interrupted: the machine restarted mid-turn; a prompt resumes
+        it. failed: the agent could not start (see `error`).
+    Session:
+      type: object
+      required: [id, project_id, runner_id, agent, title, state, branch, mode, pending_ask, usage, created_at, updated_at]
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        runner_id: { type: string }
+        agent: { type: string }
+        title: { type: string }
+        state: { $ref: "#/components/schemas/SessionState" }
+        branch: { type: string }
+        mode: { type: [string, "null"] }
+        pending_ask:
+          oneOf: [{ $ref: "#/components/schemas/Ask" }, { type: "null" }]
+        usage:
+          type: object
+          required: [input, output, cost_usd]
+          properties:
+            input: { type: integer }
+            output: { type: integer }
+            cost_usd: { type: [number, "null"] }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Ask:
+      type: object
+      required: [ask_id, tool_call, options]
+      properties:
+        ask_id: { type: string }
+        tool_call: { type: object, description: "The ACP tool call that needs permission, unchanged" }
+        options:
+          type: array
+          items:
+            type: object
+            required: [option_id, name, kind]
+            properties:
+              option_id: { type: string }
+              name: { type: string }
+              kind: { type: string, description: "allow_once, allow_always, reject_once or reject_always" }
+    SessionUpdateRow:
+      type: object
+      required: [seq, at, kind, data]
+      properties:
+        seq: { type: integer }
+        at: { type: string, format: date-time }
+        kind: { type: string, enum: [user, acp, ask, answer, turn_end, state, gap] }
+        data:
+          type: object
+          description: |
+            user: {text, attachments}. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
+            tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
+            turn_end: {stop_reason}. state: {state, error?}. gap: {from, to}.
+    Event:
+      type: object
+      required: [seq, at, kind, subject, data]
+      properties:
+        seq: { type: integer }
+        at: { type: string, format: date-time }
+        kind:
+          type: string
+          description: |
+            project.created, project.updated, project.deleted, session.created, session.updated,
+            session.update, runner.online, runner.offline, device.created, device.revoked,
+            github.logged_in, github.login_failed. Clients skip kinds they don't know.
+        subject: { type: string }
+        data: { type: object }
+
+  examples:
+    Project:
+      value:
+        id: "prj_01JF8Z…"
+        name: demo
+        repo_url: "https://github.com/example/demo.git"
+        default_branch: main
+        runner_id: "dev_01JF90…"
+        created_at: "2026-12-04T10:00:00Z"
+        updated_at: "2026-12-04T10:00:00Z"
+    Session:
+      value:
+        id: "ses_01JF91…"
+        project_id: "prj_01JF8Z…"
+        runner_id: "dev_01JF90…"
+        agent: claude
+        title: "Fix the login redirect"
+        state: working
+        branch: "ainkrad/fix-login-redirect"
+        mode: default
+        pending_ask: null
+        usage: { input: 0, output: 0, cost_usd: null }
+        created_at: "2026-12-04T10:00:00Z"
+        updated_at: "2026-12-04T10:00:00Z"
+
+  responses:
+    LoginVersion:
+      description: Stored
+      content:
+        application/json:
+          schema: { type: object, required: [version], properties: { version: { type: integer } } }
+          example: { version: 3 }
+    Unauthenticated:
+      description: Missing or revoked token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: unauthenticated, message: "Log in again: this device's token was revoked." } }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: not_found, message: "Project not found." } }
+    Conflict:
+      description: The current state does not allow it
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: conflict, message: "This session has ended." } }
+    Invalid:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: invalid, message: "Check the highlighted fields.", fields: { name: ["The name is required."] } } }
+    CursorExpired:
+      description: The cursor is older than the retention window; reload state and start over
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: cursor_expired, message: "Those events are gone. Reload." } }
+    RunnerOffline:
+      description: The session's machine is not connected
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: runner_offline, message: "build-box is offline." } }
