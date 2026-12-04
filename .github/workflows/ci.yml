@@ -68,7 +68,7 @@ jobs:
 
       - name: Set up pnpm
         if: contains(fromJson('["web", "ts-lib"]'), matrix.kind)
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 10
 
