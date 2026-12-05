@@ -60,17 +60,12 @@ paths:
           description: Paired. The token is shown once.
           content:
             application/json:
-              schema:
-                type: object
-                required: [token, device]
-                properties:
-                  token: { type: string }
-                  device: { $ref: "#/components/schemas/Device" }
+              schema: { $ref: "#/components/schemas/Paired" }
               example:
                 token: "ak_app_…"
                 device: { id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
         "422": { $ref: "#/components/responses/Invalid" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /pair/codes:
     post:
@@ -91,17 +86,11 @@ paths:
           description: A code valid for 10 minutes
           content:
             application/json:
-              schema:
-                type: object
-                required: [code, expires_at]
-                properties:
-                  code: { type: string }
-                  expires_at: { type: string, format: date-time }
-                  install: { type: string, description: "The one-line machine install, for kind runner" }
+              schema: { $ref: "#/components/schemas/PairCode" }
               example:
                 code: "ABCD-1234"
                 expires_at: "2026-12-04T10:10:00Z"
-                install: "curl -fsSL https://core.example/install.sh | sh -s -- --code ABCD-1234"
+                install: "curl -fsSL https://core.example/j/ABCD-1234 | sh"
 
   /devices:
     get:
@@ -153,15 +142,7 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                type: object
-                required: [device, core]
-                properties:
-                  device: { $ref: "#/components/schemas/Device" }
-                  core:
-                    type: object
-                    required: [name, version, api]
-                    properties: { name: { type: string }, version: { type: string }, api: { type: integer } }
+              schema: { $ref: "#/components/schemas/Me" }
               example:
                 device: { id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
                 core: { name: "Home", version: "0.1.0", api: 1 }
@@ -656,7 +637,7 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string, enum: [bad_request, unauthenticated, not_found, conflict, cursor_expired, invalid, runner_offline] }
+            code: { type: string, enum: [bad_request, unauthenticated, not_found, conflict, cursor_expired, invalid, rate_limited, runner_offline] }
             message: { type: string }
             fields: { type: object, additionalProperties: { type: array, items: { type: string } } }
     DeviceKind: { type: string, enum: [app, runner] }
@@ -670,6 +651,28 @@ components:
         platform: { type: string }
         created_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
+    Paired:
+      type: object
+      required: [token, device]
+      properties:
+        token: { type: string, description: "Shown once. ak_app_… or ak_run_…" }
+        device: { $ref: "#/components/schemas/Device" }
+    PairCode:
+      type: object
+      required: [code, expires_at]
+      properties:
+        code: { type: string }
+        expires_at: { type: string, format: date-time }
+        install: { type: string, description: "The one line that installs and joins a machine, for kind runner. It fetches GET /j/{code} (outside /api): a shell script with this Core and the code filled in." }
+    Me:
+      type: object
+      required: [device, core]
+      properties:
+        device: { $ref: "#/components/schemas/Device" }
+        core:
+          type: object
+          required: [name, version, api]
+          properties: { name: { type: string }, version: { type: string }, api: { type: integer } }
     Project:
       type: object
       required: [id, name, repo_url, default_branch, runner_id, created_at, updated_at]
@@ -848,6 +851,12 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: { code: conflict, message: "This session has ended." } }
+    RateLimited:
+      description: Too many tries; wait for Retry-After
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: rate_limited, message: "Too many tries. Wait a minute, then try again." } }
     Invalid:
       description: Validation failed
       content:

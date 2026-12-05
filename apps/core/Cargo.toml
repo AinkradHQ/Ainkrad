@@ -15,9 +15,12 @@ name = "app"
 
 [dependencies]
 ainkrad-protocol = { path = "../../packages/rust/protocol" }
+hex = "0.4"
 # Upgrade on purpose, one version at a time, reading the bundled UPGRADE.md.
 laravel-rust = { version = "=0.2.0", default-features = false, features = ["database-postgres"] }
 mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
 tracing = "0.1"
 
 [lints.rust]
