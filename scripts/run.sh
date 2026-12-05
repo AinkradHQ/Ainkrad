@@ -58,6 +58,12 @@ list() {
 }
 
 cmd="${1:-help}"; shift || true
+# setup prints its own banner (with the machine); ci-matrix is machine output.
+case "$cmd" in
+  setup|ci-matrix) ;;
+  *) branch="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
+     banner "$cmd${*:+ $*}${branch:+  ·  $branch}" ;;
+esac
 case "$cmd" in
   help|-h|--help)          help ;;
   setup|new|check|ci-matrix) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;

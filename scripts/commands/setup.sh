@@ -47,18 +47,13 @@ row() {
     printf '  %s%s%s  %-12s %-12s %s%s%s\n' "$colour" "$mark" "$RESET" "$2" "$3" "$DIM" "$4" "$RESET"
   fi
 }
-section() { printf '\n%s%s%s\n' "$BOLD" "$1" "$RESET"; }
+section() { printf '%s%s%s\n' "$BOLD" "$1" "$RESET"; }
 
 # Fixes found along the way: what to do, and the command that does it ("" = by hand).
 FIX_TEXT=() FIX_CMD=() BREW=() APT=() blocking=0
 fix() { FIX_TEXT+=("$1"); FIX_CMD+=("${2:-}"); }
 
-if [ "$(uname -s)" = Darwin ]; then
-  host="macOS $(sw_vers -productVersion) · $(uname -m)"
-else
-  host="$(uname -s) $(uname -r | cut -d- -f1) · $(uname -m)"
-fi
-printf '%sAinkrad setup%s  %s%s%s\n' "$BOLD" "$RESET" "$DIM" "$host" "$RESET"
+banner "setup  ·  $(host)"
 
 # --- tools ------------------------------------------------------------------
 section "Tools"
@@ -84,7 +79,7 @@ done
 
 # --- the pinned Rust --------------------------------------------------------
 if [ -f rust-toolchain.toml ] && has rustup; then
-  section "Rust"
+  echo; section "Rust"
   channel="$(grep -E '^channel' rust-toolchain.toml | cut -d'"' -f2)"
   if rustup toolchain list 2>/dev/null | grep -q "^$channel"; then
     row ok toolchain "$channel" "from rust-toolchain.toml, with clippy and rustfmt"
@@ -95,7 +90,7 @@ if [ -f rust-toolchain.toml ] && has rustup; then
 fi
 
 # --- this checkout ----------------------------------------------------------
-section "Project"
+echo; section "Project"
 n="$(parts | grep -c . || true)"
 row ok parts "$n" "$(parts | sed 's|.*/||' | paste -sd ' ' -)"
 
