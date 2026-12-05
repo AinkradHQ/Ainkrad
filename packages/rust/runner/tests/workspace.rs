@@ -1,0 +1,185 @@
+//! Worktrees (E3-4) against a real origin repo in a temporary folder.
+#![allow(clippy::unwrap_used)]
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use ainkrad_runner::workspace::{FileDiff, TOO_LARGE, Workspace};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// An origin with `main` (README) and `dev` (README + dev.txt).
+fn origin(dir: &Path) -> String {
+    fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q"]);
+    fs::write(dir.join("README.md"), "hello\n").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-qm", "first"]);
+    git(dir, &["checkout", "-qb", "dev"]);
+    fs::write(dir.join("dev.txt"), "dev\n").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-qm", "dev"]);
+    git(dir, &["checkout", "-q", "main"]);
+    dir.to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let workspace = Workspace::at(tmp.path().join("machine"));
+
+    let work = workspace
+        .prepare("ses_1", Some(&url), "ainkrad/fix-it", "HEAD")
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(work.join("README.md")).unwrap(),
+        "hello\n"
+    );
+    assert!(
+        !work.join("dev.txt").exists(),
+        "HEAD is the default branch, main"
+    );
+    assert_eq!(git(&work, &["branch", "--show-current"]), "ainkrad/fix-it");
+    assert!(tmp.path().join("machine/repos").read_dir().unwrap().count() == 1);
+
+    // A start sent twice keeps the worktree as it is.
+    fs::write(work.join("notes.txt"), "mine\n").unwrap();
+    assert_eq!(
+        workspace
+            .prepare("ses_1", Some(&url), "ainkrad/fix-it", "HEAD")
+            .unwrap(),
+        work
+    );
+    assert!(work.join("notes.txt").exists());
+
+    // The next session of the repo fetches first, and can start from another branch.
+    fs::write(tmp.path().join("origin/README.md"), "hello again\n").unwrap();
+    git(&tmp.path().join("origin"), &["commit", "-qam", "second"]);
+    let second = workspace
+        .prepare("ses_2", Some(&url), "ainkrad/second", "HEAD")
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(second.join("README.md")).unwrap(),
+        "hello again\n"
+    );
+    let third = workspace
+        .prepare("ses_3", Some(&url), "ainkrad/third", "dev")
+        .unwrap();
+    assert!(third.join("dev.txt").exists());
+}
+
+#[test]
+fn without_a_repo_a_session_gets_an_empty_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = Workspace::at(tmp.path())
+        .prepare("ses_1", None, "ainkrad/x", "HEAD")
+        .unwrap();
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+    assert_eq!(
+        Workspace::at(tmp.path()).diff("ses_1", "HEAD").unwrap(),
+        vec![]
+    );
+}
+
+#[test]
+fn bad_names_and_unreachable_repos_say_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let workspace = Workspace::at(tmp.path().join("machine"));
+    for branch in ["-x", "a..b", "a b"] {
+        let error = workspace
+            .prepare("ses_1", Some(&url), branch, "HEAD")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("isn't a branch name"), "{error}");
+    }
+    let error = workspace
+        .prepare("ses_2", Some("/nowhere/at/all"), "ainkrad/x", "HEAD")
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("git clone failed:"), "{error}");
+    assert!(!workspace.worktree("ses_2").exists());
+}
+
+#[test]
+fn the_diff_has_commits_edits_and_new_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let workspace = Workspace::at(tmp.path().join("machine"));
+    let work = workspace
+        .prepare("ses_1", Some(&url), "ainkrad/fix-it", "HEAD")
+        .unwrap();
+    assert_eq!(workspace.diff("ses_1", "HEAD").unwrap(), vec![]);
+
+    fs::write(work.join("committed.txt"), "one\n").unwrap();
+    git(&work, &["add", "committed.txt"]);
+    git(&work, &["commit", "-qm", "add a file"]);
+    fs::write(work.join("README.md"), "changed\n").unwrap();
+    fs::write(work.join("new.txt"), "brand new\n").unwrap();
+    // Origin moving on doesn't put its commits in the session's diff.
+    fs::write(tmp.path().join("origin/other.txt"), "x\n").unwrap();
+    git(&tmp.path().join("origin"), &["add", "."]);
+    git(&tmp.path().join("origin"), &["commit", "-qm", "elsewhere"]);
+    workspace
+        .prepare("ses_2", Some(&url), "ainkrad/second", "HEAD")
+        .unwrap();
+
+    let files = workspace.diff("ses_1", "HEAD").unwrap();
+    let summary: Vec<(&str, &str)> = files
+        .iter()
+        .map(|f| (f.path.as_str(), f.status.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("README.md", "modified"),
+            ("committed.txt", "added"),
+            ("new.txt", "untracked")
+        ]
+    );
+    assert!(files[0].patch.contains("-hello\n+changed"));
+    assert!(files[2].patch.contains("+brand new"));
+}
+
+#[test]
+fn a_huge_diff_keeps_the_list_and_drops_only_patches_that_dont_fit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let workspace = Workspace::at(tmp.path().join("machine"));
+    let work = workspace
+        .prepare("ses_1", Some(&url), "ainkrad/big", "HEAD")
+        .unwrap();
+    let line = "x".repeat(99) + "\n";
+    fs::write(work.join("a-big.txt"), line.repeat(15_000)).unwrap();
+    fs::write(work.join("b-big.txt"), line.repeat(15_000)).unwrap();
+    fs::write(work.join("c-small.txt"), "small\n").unwrap();
+    let files = workspace.diff("ses_1", "HEAD").unwrap();
+    assert_eq!(files.len(), 3);
+    let shown: Vec<bool> = files
+        .iter()
+        .map(|f: &FileDiff| f.patch != TOO_LARGE)
+        .collect();
+    assert_eq!(shown, [true, false, true]);
+}
