@@ -87,6 +87,18 @@ if [ -f rust-toolchain.toml ] && has rustup; then
     row bad toolchain "missing" "rust-toolchain.toml pins $channel"; blocking=1
     fix "Install Rust $channel" "rustup toolchain install $channel --component clippy --component rustfmt"
   fi
+  if ! has cargo; then
+    row bad cargo "missing" "rustup is installed, but no cargo was found"; blocking=1
+    fix "Install Rust's default toolchain" "rustup default stable"
+  else
+    dir="$(dirname "$(command -v cargo)")"
+    case ":$AK_USER_PATH:" in
+      *":$dir:"*) row ok cargo "on PATH" "$dir" ;;
+      *) row warn cargo "not on PATH" "ak finds it; add it to use cargo directly"
+         fix "Add $dir to your PATH, then open a new terminal" \
+           "echo 'export PATH=\"$dir:\$PATH\"' >> ~/.$(basename "${SHELL:-bash}")rc" ;;
+    esac
+  fi
 fi
 
 # --- this checkout ----------------------------------------------------------
@@ -158,7 +170,6 @@ if [ "$CHECK_ONLY" = 0 ] && is_tty && [ "${#runnable[@]}" -gt 0 ]; then
       [[ "$c" == brew* ]] && ! has brew && { warn "Homebrew is missing: https://brew.sh"; continue; }
       step "$c"; PATH="$ROOT:$PATH" bash -c "$c"
     done
-    [[ " ${BREW[*]:-} " == *" rustup "* ]] && info "Now run rustup-init -y, then open a new terminal."
     echo; hint "Run ak setup again to confirm."
   fi
 fi

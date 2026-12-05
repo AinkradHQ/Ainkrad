@@ -44,6 +44,16 @@ has()     { command -v "$1" >/dev/null 2>&1; }
 require() { has "$1" || die "$1 is not installed${2:+ — install it with: $2}"; }
 is_tty()  { [ -t 0 ] && [ -t 1 ]; }
 
+# Find cargo when it is installed but not on the PATH. Homebrew's rustup is keg-only: its cargo
+# lives in $(brew --prefix rustup)/bin, which brew does not link. AK_USER_PATH keeps the PATH as the
+# user has it (set once, before any script changes it), so setup can tell them to add the folder.
+export AK_USER_PATH="${AK_USER_PATH:-$PATH}"
+if ! has cargo; then
+  for d in "$HOME/.cargo/bin" /opt/homebrew/opt/rustup/bin /usr/local/opt/rustup/bin; do
+    if [ -x "$d/cargo" ]; then PATH="$d:$PATH"; export PATH; break; fi
+  done
+fi
+
 # --- prompts (only used when is_tty) ----------------------------------------
 # ask "Question" [default] -> prints the answer
 ask() {
