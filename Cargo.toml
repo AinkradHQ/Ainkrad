@@ -17,16 +17,23 @@ publish = false
 [workspace.dependencies]
 aho-corasick = "1"
 clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
 jiff = { version = "1", features = ["serde"] }
 regex = "1"
 # aws-lc-rs: rustls's default provider, with post-quantum key exchange (ring has none).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
 tempfile = "3"
 thiserror = "2"
 toml = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# The machine link. Our own rustls config (system roots) is passed in as the connector.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
 ulid = "1"
 # Blocking REST calls (join, logins): rustls, checked against the system's roots
 # (the machine trusts what its OS trusts), with no bundled root list.

@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 
 pub mod join;
+pub mod link;
+pub mod machine;
 pub mod state;
 
 /// What can go wrong, each said as one sentence the person can act on.
@@ -37,6 +39,23 @@ pub enum Error {
         /// What failed.
         reason: String,
     },
+    /// Core no longer knows this machine's token.
+    #[error(
+        "This machine was removed from Core at {core}. To join again, delete {} and paste a new \
+         join line from the app.",
+        dir.display()
+    )]
+    Revoked {
+        /// The Core that removed it.
+        core: String,
+        /// The state folder that still holds the old token.
+        dir: PathBuf,
+    },
+    /// `machine run` before `machine join`.
+    #[error(
+        "This machine hasn't joined a Core yet. Run: ainkrad machine join <url> --code XXXX-XXXX"
+    )]
+    NotJoined,
     /// No place for the state folder.
     #[error("No home folder: set HOME, or AINKRAD_MACHINE_DIR for the state folder.")]
     NoHome,
