@@ -20,6 +20,13 @@ toml.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 
+# Built for the tests only: they run it as the agent (`CARGO_BIN_EXE_fake-agent`).
+[[bin]]
+name = "fake-agent"
+path = "tests/support/fake_agent.rs"
+test = false
+doc = false
+
 [dev-dependencies]
 tempfile.workspace = true
 
