@@ -26,13 +26,28 @@ main() {
     *) fail "This processor ($(uname -m)) isn't supported." ;;
   esac
 
-  if command -v ainkrad >/dev/null 2>&1; then
-    ainkrad=$(command -v ainkrad)
-  else
-    install_ainkrad "ainkrad-$os-$arch.tar.gz"
-  fi
+  ainkrad=$(find_ainkrad) || install_ainkrad "ainkrad-$os-$arch.tar.gz"
 
   exec "$ainkrad" machine join "$CORE" --code "$CODE"
+}
+
+# An ainkrad that can join: ours in ~/.ainkrad/bin first, then each one on PATH in order.
+# Another program called ainkrad (like the old Homebrew one) has no `machine join --code`, so
+# it is skipped.
+find_ainkrad() {
+  old_ifs=$IFS
+  IFS=:
+  # shellcheck disable=SC2086 # PATH is split on ":" on purpose.
+  set -- "$HOME/.ainkrad/bin" $PATH
+  IFS=$old_ifs
+  for folder in "$@"; do
+    candidate="${folder:-.}/ainkrad"
+    if [ -x "$candidate" ] && "$candidate" machine join --help </dev/null 2>/dev/null | grep -q -- '--code'; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
 }
 
 install_ainkrad() {
