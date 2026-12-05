@@ -91,6 +91,11 @@ impl Sessions {
     }
 
     fn start(&mut self, start: SessionStart) {
+        // The id names its folder and log file: never anything but a session id.
+        if SessionId::parse(start.session_id.as_str()).is_none() {
+            tracing::warn!("skipped a session.start whose id isn't a session id");
+            return;
+        }
         // Core sends a start again after a reconnect if it saw no rows yet.
         if self.live.contains_key(&start.session_id) {
             return;
@@ -129,8 +134,8 @@ async fn run(shared: Arc<Shared>, start: SessionStart, commands: mpsc::Unbounded
         Err(Stop::Failed(error)) => return fail(&shared.up, id, error).await,
         Err(Stop::Ended) => return,
     };
+    // Dropping the session stops its agent.
     let result = session.serve(start.prompt).await;
-    session.agent.kill();
     if let Err(Stop::Failed(error)) = result {
         fail(&shared.up, id, error).await;
     }
@@ -436,9 +441,12 @@ impl Agent {
         self.stdin.write_all(line.as_bytes()).await?;
         self.stdin.flush().await
     }
+}
 
-    /// Stops the agent and whatever it started (`npx` runs the agent as its child).
-    fn kill(&mut self) {
+/// Stops the agent and whatever it started (`npx` runs the agent as its child), however the
+/// session ends, even while it is still opening.
+impl Drop for Agent {
+    fn drop(&mut self) {
         if let Some(pid) = self.child.id() {
             let _ = std::process::Command::new("kill")
                 .args(["-KILL", &format!("-{pid}")])

@@ -204,6 +204,13 @@ async fn sessions_that_cant_run_fail_with_a_reason() {
         assert!(error.unwrap().contains(says));
     }
 
+    let (_, Down::SessionStart(mut bad)) = start("codex", "Go") else {
+        unreachable!()
+    };
+    bad.session_id = "../../escape".to_owned().into();
+    machine.sessions.handle(Down::SessionStart(bad));
+    assert!(machine.quiet().await, "a start with a bad id is skipped");
+
     let (_, frame) = start("codex", "One");
     machine.sessions.handle(frame);
     let (_, frame) = start("codex", "Two");
