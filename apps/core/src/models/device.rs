@@ -46,6 +46,8 @@ pub struct Device {
     #[serde(skip)]
     pub token_hash: String,
     pub version: Option<String>,
+    /// A machine's agents, from its last hello: `[AgentInfo]`.
+    pub agents: Option<serde_json::Value>,
     pub last_seen_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -61,6 +63,25 @@ impl Device {
             kind: self.kind.into(),
             platform: self.platform.clone(),
             created_at: self.created_at,
+            last_seen_at: self.last_seen_at,
+        }
+    }
+}
+
+impl Device {
+    /// A machine as the API shows it, `online` from the hub.
+    pub fn to_runner(&self, online: bool) -> api::Runner {
+        api::Runner {
+            id: self.id.clone().into(),
+            name: self.name.clone(),
+            platform: self.platform.clone(),
+            online,
+            agents: self
+                .agents
+                .clone()
+                .and_then(|agents| serde_json::from_value(agents).ok())
+                .unwrap_or_default(),
+            version: self.version.clone(),
             last_seen_at: self.last_seen_at,
         }
     }

@@ -15,6 +15,8 @@ name = "app"
 
 [dependencies]
 ainkrad-protocol = { path = "../../packages/rust/protocol" }
+# The machine link is a raw WebSocket (spike M0-5); the framework serves axum handlers.
+axum = { version = "0.8", features = ["ws"] }
 futures-util = "0.3"
 hex = "0.4"
 # Upgrade on purpose, one version at a time, reading the bundled UPGRADE.md.
@@ -23,11 +25,14 @@ mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["macros", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["time"] }
+# The link tests run the machine's real side of the link against Core.
+ainkrad-runner = { path = "../../packages/rust/runner" }
+tokio = { version = "1", features = ["net", "time"] }
+tokio-tungstenite = "0.30"
 
 [lints.rust]
 unsafe_code = "forbid"
