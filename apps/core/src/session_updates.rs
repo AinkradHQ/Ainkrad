@@ -1,0 +1,191 @@
+//! A session's history: the rows its machine streams up (`session.events`), stored once each in
+//! `session_updates` and acknowledged, and what they do to the session's state.
+
+use std::collections::HashMap;
+
+use ainkrad_protocol::api::{SessionState, SessionUpdateRow};
+use ainkrad_protocol::link::{Ack, Down, SessionMark};
+use laravel::db::{self, col};
+use laravel::model::update;
+use laravel::time::Timestamp;
+use serde_json::Value;
+
+use crate::event_log;
+use crate::models::{Session, State};
+use crate::session_state::{self, Input, Snapshot};
+
+/// The most rows one page of history returns.
+pub const PAGE: u32 = 500;
+
+#[derive(db::FromRow)]
+struct Stored {
+    seq: i64,
+    at: Timestamp,
+    kind: String,
+    data: Value,
+}
+
+/// Stores the rows Core doesn't have yet, applies them, and returns the ack to send. `None`
+/// when the session isn't this machine's: a machine only writes its own sessions.
+pub async fn ingest(
+    runner: &str,
+    session_id: &str,
+    rows: Vec<SessionUpdateRow>,
+) -> laravel::Result<Option<Ack>> {
+    let Some(mut session) = owned(runner, session_id).await? else {
+        return Ok(None);
+    };
+    let last = db::transaction(async |_| {
+        let mut last = last_seq(session_id).await?;
+        let mut snapshot = Snapshot::of(&session);
+        let mut changed = false;
+        // A resent row (seq at or below what is stored) is skipped, so a retry never doubles.
+        for row in rows {
+            if row.seq as i64 <= last {
+                continue;
+            }
+            let stored = serde_json::to_value(&row)?;
+            db::table("session_updates")
+                .insert(db::values! {
+                    session_id: session_id,
+                    seq: row.seq as i64,
+                    at: row.at,
+                    kind: stored["kind"].as_str().unwrap_or_default().to_owned(),
+                    data: stored["data"].clone(),
+                })
+                .await?;
+            changed |= session_state::apply(&mut snapshot, Input::Row(&row.update));
+            event_log::append("session.update", session_id, &row).await?;
+            last = row.seq as i64;
+        }
+        if changed {
+            save(&mut session, snapshot).await?;
+        }
+        Ok(last)
+    })
+    .await?;
+    Ok(Some(Ack {
+        session_id: session_id.to_owned().into(),
+        seq: last.max(0) as u64,
+    }))
+}
+
+/// The machine reported a state (`session.state`).
+pub async fn machine_state(
+    runner: &str,
+    session_id: &str,
+    state: &SessionState,
+    error: Option<&str>,
+) -> laravel::Result<()> {
+    let Some(mut session) = owned(runner, session_id).await? else {
+        return Ok(());
+    };
+    let mut snapshot = Snapshot::of(&session);
+    if session_state::apply(&mut snapshot, Input::Machine(state, error)) {
+        db::transaction(async |_| save(&mut session, snapshot).await).await?;
+    }
+    Ok(())
+}
+
+/// What `welcome` says and what follows it: the last stored seq of each of the machine's live
+/// sessions, its reported states applied, and `session.end` for sessions ended while it was away.
+pub async fn on_hello(
+    runner: &str,
+    marks: &[SessionMark],
+) -> laravel::Result<(Vec<Ack>, Vec<Down>)> {
+    let sessions = Session::query()
+        .filter(Session::runner_id.eq(runner) & Session::state.ne(State::Failed))
+        .get()
+        .await?;
+    let marks: HashMap<&str, &SessionMark> =
+        marks.iter().map(|mark| (mark.id.as_str(), mark)).collect();
+    let (mut acks, mut ends) = (Vec::new(), Vec::new());
+    for session in sessions {
+        let mark = marks.get(session.id.as_str());
+        if session.state == State::Ended {
+            if mark.is_some_and(|mark| mark.state != SessionState::Ended) {
+                ends.push(Down::SessionEnd {
+                    session_id: session.id.clone().into(),
+                });
+            }
+            continue;
+        }
+        acks.push(Ack {
+            session_id: session.id.clone().into(),
+            seq: last_seq(&session.id).await?.max(0) as u64,
+        });
+        if let Some(mark) = mark {
+            machine_state(runner, &session.id, &mark.state, None).await?;
+        }
+    }
+    Ok((acks, ends))
+}
+
+/// Rows after `after`, oldest first, at most `limit`.
+pub async fn page(
+    session_id: &str,
+    after: i64,
+    limit: u32,
+) -> laravel::Result<Vec<SessionUpdateRow>> {
+    let rows: Vec<Stored> = db::table("session_updates")
+        .filter(col("session_id").eq(session_id) & col("seq").gt(after))
+        .order_by(col("seq").asc())
+        .limit(u64::from(limit.min(PAGE)))
+        .get()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            serde_json::from_value(serde_json::json!({ "seq": row.seq, "at": row.at, "kind": row.kind, "data": row.data })).ok()
+        })
+        .collect())
+}
+
+/// Writes the snapshot to the session and records `session.updated`. Call inside a transaction.
+pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<()> {
+    let Snapshot {
+        state,
+        title,
+        pending_ask,
+        usage,
+        error,
+    } = snapshot;
+    update!(session {
+        state,
+        title,
+        pending_ask,
+        usage,
+        error
+    })
+    .await?;
+    event_log::append("session.updated", &session.id, session.to_api()).await?;
+    Ok(())
+}
+
+async fn owned(runner: &str, session_id: &str) -> laravel::Result<Option<Session>> {
+    let session = Session::find(session_id).await?;
+    if session
+        .as_ref()
+        .is_some_and(|session| session.runner_id != runner)
+    {
+        tracing::warn!(%runner, %session_id, "a machine sent rows for a session that isn't its own");
+        return Ok(None);
+    }
+    Ok(session)
+}
+
+async fn last_seq(session_id: &str) -> laravel::Result<i64> {
+    let last: Option<i64> = db::table("session_updates")
+        .filter(col("session_id").eq(session_id))
+        .max("seq")
+        .await?;
+    Ok(last.unwrap_or(0))
+}
+
+/// The API's page shape: `next` is the cursor for a full page, `null` at the end.
+pub fn page_body(updates: Vec<SessionUpdateRow>, limit: u32) -> Value {
+    let next = (updates.len() as u32 >= limit.min(PAGE))
+        .then(|| updates.last().map(|row| row.seq))
+        .flatten();
+    serde_json::json!({ "updates": updates, "next": next })
+}

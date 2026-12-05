@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
 use crate::http::errors::problem;
-use crate::models::{Device, Kind, Project};
+use crate::models::{Device, Kind, Project, Session};
 use crate::projects;
 
 #[laravel::input(fills = Project)]
@@ -52,9 +52,26 @@ pub async fn store(
     Ok((StatusCode::CREATED, Json(project.to_api())))
 }
 
-/// `GET /api/projects/{project}`. Its `sessions` come with sessions (E2-6).
-pub async fn show(project: Project) -> laravel::Result<Json<api::Project>> {
-    Ok(Json(live(project)?.to_api()))
+#[derive(serde::Serialize)]
+pub struct WithSessions {
+    #[serde(flatten)]
+    project: api::Project,
+    sessions: Vec<api::Session>,
+}
+
+/// `GET /api/projects/{project}`: the project and its last 20 sessions, newest first.
+pub async fn show(project: Project) -> laravel::Result<Json<WithSessions>> {
+    let project = live(project)?;
+    let sessions = Session::query()
+        .filter(Session::project_id.eq(&project.id))
+        .latest(Session::created_at)
+        .limit(20)
+        .get()
+        .await?;
+    Ok(Json(WithSessions {
+        project: project.to_api(),
+        sessions: sessions.iter().map(Session::to_api).collect(),
+    }))
 }
 
 /// `PATCH /api/projects/{project}`: only the fields sent change; `null` clears one.

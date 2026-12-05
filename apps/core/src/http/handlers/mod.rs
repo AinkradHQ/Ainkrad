@@ -7,4 +7,6 @@ pub mod me;
 pub mod pair;
 pub mod projects;
 pub mod runners;
+pub mod session_actions;
+pub mod session_history;
 pub mod sessions;

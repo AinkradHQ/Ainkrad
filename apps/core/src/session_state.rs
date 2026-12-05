@@ -1,0 +1,329 @@
+//! How a session's state follows what happens (Core spec §Session states). Pure: no database, so
+//! every transition is unit-tested.
+//!
+//! ```text
+//! starting --(acp started)--> working --(turn_end)--> waiting --(prompt)--> working
+//! working --(ask)--> asking --(answer)--> working
+//! any --(machine restart mid-turn)--> interrupted --(prompt)--> working
+//! any --(end)--> ended        starting --(start error)--> failed
+//! ```
+//!
+//! `ended` is final; `failed` only moves to `ended`.
+
+use ainkrad_protocol::api::{self, SessionState, Update, Usage};
+use serde_json::Value;
+
+use crate::models::{Session, State};
+
+/// The fields of a session that its state logic changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub state: State,
+    pub title: String,
+    pub pending_ask: Option<Value>,
+    pub usage: Option<Value>,
+    pub error: Option<String>,
+}
+
+impl Snapshot {
+    pub fn of(session: &Session) -> Self {
+        Self {
+            state: session.state,
+            title: session.title.clone(),
+            pending_ask: session.pending_ask.clone(),
+            usage: session.usage.clone(),
+            error: session.error.clone(),
+        }
+    }
+
+    /// Tokens and cost as the API shows them.
+    pub fn usage(&self) -> Usage {
+        self.usage
+            .clone()
+            .and_then(|usage| serde_json::from_value(usage).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// Something that moves a session.
+pub enum Input<'a> {
+    /// A history row from the machine.
+    Row(&'a Update),
+    /// The machine reported a state (`session.state`, or its hello).
+    Machine(&'a SessionState, Option<&'a str>),
+}
+
+/// What a person asks a session to do.
+#[derive(Clone, Copy)]
+pub enum Action {
+    Prompt,
+    Answer,
+    Cancel,
+    Mode,
+    End,
+    Diff,
+}
+
+/// Whether `action` makes sense in `state`; otherwise the API answers 409.
+pub fn allows(state: State, action: Action) -> bool {
+    use State::*;
+    match action {
+        Action::Prompt => matches!(state, Waiting | Interrupted),
+        Action::Answer => state == Asking,
+        Action::Cancel => matches!(state, Working | Asking),
+        Action::Mode => !matches!(state, Ended | Failed),
+        Action::End => state != Ended,
+        Action::Diff => state != Starting,
+    }
+}
+
+/// Applies `input` to the session. Returns whether anything the API shows changed.
+pub fn apply(session: &mut Snapshot, input: Input) -> bool {
+    let before = session.clone();
+    match input {
+        Input::Machine(state, error) => machine_state(session, state, error),
+        Input::Row(update) => match update {
+            Update::User { .. } => {
+                move_to(session, State::Working);
+            }
+            Update::Acp(acp) => acp_update(session, acp),
+            Update::Ask(ask) => {
+                move_to(session, State::Asking);
+                if session.state == State::Asking {
+                    session.pending_ask = serde_json::to_value(ask).ok();
+                }
+            }
+            Update::Answer { .. } => {
+                move_to(session, State::Working);
+            }
+            Update::TurnEnd { usage, .. } => {
+                if let Some(usage) = usage {
+                    add_tokens(session, usage);
+                }
+                move_to(session, State::Waiting);
+            }
+            Update::State { state, error } => machine_state(session, state, error.as_deref()),
+            Update::Gap { .. } | Update::Unknown { .. } => {}
+        },
+    }
+    *session != before
+}
+
+fn machine_state(session: &mut Snapshot, state: &SessionState, error: Option<&str>) {
+    let to = match state {
+        SessionState::Starting => State::Starting,
+        SessionState::Working => State::Working,
+        SessionState::Waiting => State::Waiting,
+        SessionState::Asking => State::Asking,
+        SessionState::Interrupted => State::Interrupted,
+        SessionState::Ended => State::Ended,
+        SessionState::Failed => State::Failed,
+        SessionState::Unknown(_) => return,
+    };
+    let moved = move_to(session, to);
+    if moved && to == State::Failed {
+        session.error = error.map(str::to_owned);
+    }
+}
+
+/// Moves to `to` unless the session is over. An open ask only lives in `asking`.
+fn move_to(session: &mut Snapshot, to: State) -> bool {
+    match session.state {
+        State::Ended => return false,
+        State::Failed if to != State::Ended => return false,
+        _ => {}
+    }
+    session.state = to;
+    if to != State::Asking {
+        session.pending_ask = None;
+    }
+    true
+}
+
+/// The agent named the session, or reported its cost. Any agent update means it started.
+fn acp_update(session: &mut Snapshot, acp: &Value) {
+    if session.state == State::Starting {
+        move_to(session, State::Working);
+    }
+    match acp["sessionUpdate"].as_str() {
+        Some("session_info_update") => {
+            if let Some(title) = acp["title"]
+                .as_str()
+                .filter(|title| !title.trim().is_empty())
+            {
+                session.title = crate::sessions::title_for(title);
+            }
+        }
+        Some("usage_update") => {
+            if let Some(cost) = acp["cost"]["amount"].as_f64() {
+                with_usage(session, |usage| usage.cost_usd = Some(cost));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn add_tokens(session: &mut Snapshot, usage: &Value) {
+    let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
+    let (input, output) = (tokens("inputTokens"), tokens("outputTokens"));
+    with_usage(session, |usage| {
+        usage.input += input;
+        usage.output += output;
+    });
+}
+
+fn with_usage(session: &mut Snapshot, change: impl FnOnce(&mut Usage)) {
+    let mut usage = session.usage();
+    change(&mut usage);
+    session.usage = serde_json::to_value(usage).ok();
+}
+
+/// The API shape of a pending ask, for the answer check.
+pub fn pending_ask_id(pending_ask: &Option<Value>) -> Option<String> {
+    let ask: api::Ask = serde_json::from_value(pending_ask.clone()?).ok()?;
+    Some(ask.ask_id)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn session(state: State) -> Snapshot {
+        Snapshot {
+            state,
+            title: "Fix it".into(),
+            pending_ask: None,
+            usage: None,
+            error: None,
+        }
+    }
+
+    fn row(update: Value) -> Update {
+        serde_json::from_value(update).unwrap()
+    }
+
+    fn ask() -> Update {
+        row(json!({ "kind": "ask", "data": { "ask_id": "a1", "tool_call": {}, "options": [] } }))
+    }
+
+    #[test]
+    fn a_turn_moves_through_its_states() {
+        let mut s = session(State::Starting);
+        assert!(apply(
+            &mut s,
+            Input::Row(&row(
+                json!({ "kind": "user", "data": { "text": "Fix it" } })
+            ))
+        ));
+        assert_eq!(s.state, State::Working);
+        apply(&mut s, Input::Row(&ask()));
+        assert_eq!(
+            (s.state, pending_ask_id(&s.pending_ask).as_deref()),
+            (State::Asking, Some("a1"))
+        );
+        apply(
+            &mut s,
+            Input::Row(&row(
+                json!({ "kind": "answer", "data": { "ask_id": "a1", "option_id": "o" } }),
+            )),
+        );
+        assert_eq!((s.state, s.pending_ask.is_none()), (State::Working, true));
+        let end = row(
+            json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn", "usage": { "inputTokens": 8, "outputTokens": 643 } } }),
+        );
+        apply(&mut s, Input::Row(&end));
+        apply(&mut s, Input::Row(&end));
+        assert_eq!(s.state, State::Waiting);
+        assert_eq!(
+            s.usage(),
+            Usage {
+                input: 16,
+                output: 1286,
+                cost_usd: None
+            }
+        );
+    }
+
+    #[test]
+    fn the_agent_names_the_session_and_reports_cost() {
+        let mut s = session(State::Starting);
+        apply(
+            &mut s,
+            Input::Row(&row(
+                json!({ "kind": "acp", "data": { "sessionUpdate": "session_info_update", "title": "README and notes task list" } }),
+            )),
+        );
+        apply(
+            &mut s,
+            Input::Row(&row(
+                json!({ "kind": "acp", "data": { "sessionUpdate": "usage_update", "used": 1, "size": 2, "cost": { "amount": 0.04, "currency": "USD" } } }),
+            )),
+        );
+        assert_eq!(
+            (s.state, s.title.as_str()),
+            (State::Working, "README and notes task list")
+        );
+        assert_eq!(s.usage().cost_usd, Some(0.04));
+        // An update that changes nothing the API shows reports no change.
+        assert!(!apply(
+            &mut s,
+            Input::Row(&row(
+                json!({ "kind": "acp", "data": { "sessionUpdate": "agent_message_chunk" } })
+            ))
+        ));
+    }
+
+    #[test]
+    fn the_machine_reports_failure_and_restarts() {
+        let mut s = session(State::Starting);
+        apply(
+            &mut s,
+            Input::Machine(&SessionState::Failed, Some("claude isn't logged in")),
+        );
+        assert_eq!(
+            (s.state, s.error.as_deref()),
+            (State::Failed, Some("claude isn't logged in"))
+        );
+        apply(&mut s, Input::Machine(&SessionState::Working, None));
+        assert_eq!(s.state, State::Failed, "failed only moves to ended");
+
+        let mut s = session(State::Asking);
+        apply(&mut s, Input::Row(&ask()));
+        apply(&mut s, Input::Machine(&SessionState::Interrupted, None));
+        assert_eq!(
+            (s.state, s.pending_ask.is_none()),
+            (State::Interrupted, true)
+        );
+        apply(
+            &mut s,
+            Input::Machine(&SessionState::Unknown("paused".into()), None),
+        );
+        assert_eq!(s.state, State::Interrupted);
+    }
+
+    #[test]
+    fn ended_is_final() {
+        let mut s = session(State::Ended);
+        for update in [
+            ask(),
+            row(json!({ "kind": "turn_end", "data": { "stop_reason": "x" } })),
+        ] {
+            apply(&mut s, Input::Row(&update));
+        }
+        apply(&mut s, Input::Machine(&SessionState::Working, None));
+        assert_eq!((s.state, s.pending_ask.is_none()), (State::Ended, true));
+    }
+
+    #[test]
+    fn actions_follow_the_state() {
+        use State::*;
+        assert!(allows(Waiting, Action::Prompt) && allows(Interrupted, Action::Prompt));
+        assert!(!allows(Working, Action::Prompt) && !allows(Starting, Action::Prompt));
+        assert!(allows(Asking, Action::Answer) && !allows(Waiting, Action::Answer));
+        assert!(allows(Working, Action::Cancel) && !allows(Waiting, Action::Cancel));
+        assert!(allows(Failed, Action::End) && !allows(Ended, Action::End));
+        assert!(!allows(Ended, Action::Mode) && !allows(Starting, Action::Diff));
+    }
+}

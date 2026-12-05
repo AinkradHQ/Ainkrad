@@ -16,7 +16,7 @@ use axum::extract::ws::{Message, WebSocket};
 use laravel::container::singleton;
 use laravel::db;
 use laravel::model::update;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, interval, timeout};
 
 use crate::event_log;
@@ -34,7 +34,27 @@ const SILENT_FOR: Duration = Duration::from_secs(60);
 pub struct Hub {
     links: Mutex<HashMap<String, Link>>,
     next: AtomicU64,
+    /// Requests waiting for the machine's `reply`, by `req`.
+    pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
 }
+
+/// A machine's answer to a request.
+pub struct Reply {
+    pub ok: bool,
+    pub data: Option<serde_json::Value>,
+    pub error: Option<String>,
+}
+
+/// Why a request got no reply.
+pub enum NoReply {
+    /// The machine isn't linked.
+    Offline,
+    /// It didn't answer within [`REPLY_WITHIN`].
+    Timeout,
+}
+
+/// A request waits this long for its reply.
+const REPLY_WITHIN: Duration = Duration::from_secs(10);
 
 struct Link {
     /// Tells this link apart from the one that replaced it.
@@ -60,6 +80,40 @@ impl Hub {
             Some(frames) => frames.send(frame).await.is_ok(),
             None => false,
         }
+    }
+
+    /// Sends the frame `make` builds with a fresh `req`, and waits for the machine's reply.
+    pub async fn request(
+        &self,
+        runner: &str,
+        make: impl FnOnce(u64) -> Down,
+    ) -> Result<Reply, NoReply> {
+        let req = self.next.fetch_add(1, Ordering::Relaxed);
+        let (answer, reply) = oneshot::channel();
+        self.waiting().insert(req, answer);
+        let result = if self.send(runner, make(req)).await {
+            match timeout(REPLY_WITHIN, reply).await {
+                Ok(Ok(reply)) => Ok(reply),
+                _ => Err(NoReply::Timeout),
+            }
+        } else {
+            Err(NoReply::Offline)
+        };
+        self.waiting().remove(&req);
+        result
+    }
+
+    /// Hands a machine's reply to the request waiting for it.
+    fn resolve(&self, req: u64, reply: Reply) {
+        if let Some(answer) = self.waiting().remove(&req) {
+            let _ = answer.send(reply);
+        }
+    }
+
+    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<u64, oneshot::Sender<Reply>>> {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Ends the machine's link, if it has one. Its link task sees its channel close.
@@ -112,6 +166,10 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
         Ok(hub) => hub,
         Err(error) => return tracing::error!(%error, "no hub"),
     };
+    let marks = match &hello {
+        Up::Hello { sessions, .. } => sessions.clone(),
+        _ => Vec::new(),
+    };
     let (link, mut frames) = hub.open(&device.id);
     let mut device = device;
     if let Err(error) = online(&mut device, hello).await {
@@ -121,13 +179,23 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
     }
     tracing::info!(runner = %device.id, name = %device.name, "machine linked");
 
+    let (ack, ends) = match crate::session_updates::on_hello(&device.id, &marks).await {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::error!(runner = %device.id, %error, "couldn't read the machine's sessions");
+            (Vec::new(), Vec::new())
+        }
+    };
     let welcome = Down::Welcome {
         runner_id: device.id.clone().into(),
-        ack: Vec::new(),
+        ack,
     };
     let mut why = "the machine closed it";
-    if send(&mut socket, &welcome).await.is_ok() && send_starts(&mut socket, &device.id).await {
-        why = relay(&mut socket, &mut frames).await;
+    if send(&mut socket, &welcome).await.is_ok()
+        && send_all(&mut socket, &ends).await
+        && send_starts(&mut socket, &device.id).await
+    {
+        why = relay(&mut socket, &mut frames, &hub, &device.id).await;
     }
     let _ = socket.send(Message::Close(None)).await;
     tracing::info!(runner = %device.id, why, "link ended");
@@ -148,8 +216,12 @@ async fn send_starts(socket: &mut WebSocket, runner: &str) -> bool {
             return true;
         }
     };
-    for start in &starts {
-        if send(socket, start).await.is_err() {
+    send_all(socket, &starts).await
+}
+
+async fn send_all(socket: &mut WebSocket, frames: &[Down]) -> bool {
+    for frame in frames {
+        if send(socket, frame).await.is_err() {
             return false;
         }
     }
@@ -172,7 +244,12 @@ async fn first_frame(socket: &mut WebSocket) -> Option<Up> {
 }
 
 /// Frames both ways until the link ends; returns why it ended.
-async fn relay(socket: &mut WebSocket, frames: &mut mpsc::Receiver<Down>) -> &'static str {
+async fn relay(
+    socket: &mut WebSocket,
+    frames: &mut mpsc::Receiver<Down>,
+    hub: &Hub,
+    runner: &str,
+) -> &'static str {
     let mut ping = interval(PING_EVERY);
     let mut heard = Instant::now();
     loop {
@@ -181,9 +258,13 @@ async fn relay(socket: &mut WebSocket, frames: &mut mpsc::Receiver<Down>) -> &'s
                 heard = Instant::now();
                 match frame {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<Up>(&text) {
-                        Ok(Up::Pong | Up::Unknown) => {}
-                        // Sessions arrive in the next tasks; until then their frames are skipped.
-                        Ok(_) => tracing::debug!("skipped a frame Core doesn't handle yet"),
+                        Ok(up) => {
+                            if let Some(ack) = take(up, hub, runner).await
+                                && send(socket, &Down::Ack(ack)).await.is_err()
+                            {
+                                return "the connection broke";
+                            }
+                        }
                         Err(error) => tracing::warn!(%error, "skipped a frame that isn't the protocol"),
                     },
                     Some(Ok(Message::Close(_))) | None => return "the machine closed it",
@@ -209,6 +290,48 @@ async fn relay(socket: &mut WebSocket, frames: &mut mpsc::Receiver<Down>) -> &'s
             }
         }
     }
+}
+
+/// Acts on one frame from the machine; returns the ack to send for stored rows.
+async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link::Ack> {
+    let result = match up {
+        Up::SessionEvents { session_id, events } => {
+            return crate::session_updates::ingest(runner, session_id.as_str(), events)
+                .await
+                .unwrap_or_else(|error| {
+                    // No ack: the machine keeps the rows and sends them again.
+                    tracing::error!(%runner, %error, "couldn't store a session's rows");
+                    None
+                });
+        }
+        Up::SessionState {
+            session_id,
+            state,
+            error,
+        } => {
+            crate::session_updates::machine_state(
+                runner,
+                session_id.as_str(),
+                &state,
+                error.as_deref(),
+            )
+            .await
+        }
+        Up::Reply {
+            req,
+            ok,
+            data,
+            error,
+        } => {
+            hub.resolve(req, Reply { ok, data, error });
+            Ok(())
+        }
+        Up::Hello { .. } | Up::Pong | Up::Unknown => Ok(()),
+    };
+    if let Err(error) = result {
+        tracing::error!(%runner, %error, "couldn't apply a frame from the machine");
+    }
+    None
 }
 
 async fn send(socket: &mut WebSocket, frame: &Down) -> Result<(), axum::Error> {
