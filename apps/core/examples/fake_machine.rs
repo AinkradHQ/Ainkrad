@@ -6,7 +6,7 @@
 //! ```
 //!
 //! On `session.start`: the prompt, a title, then a permission question. On the answer: a reply
-//! and the turn's end. On a prompt: a reply and the end. On a diff: one changed file.
+//! and, 5 s later, the turn's end. On a prompt: a reply and, 5 s later, the end. On a diff: one changed file.
 //! Delete this once `ainkrad machine run` runs real sessions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,6 +17,9 @@ use ainkrad_runner::link::{self, Backoff};
 use ainkrad_runner::state::State;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+
+/// How long a turn takes.
+const TURN_SECONDS: u64 = 5;
 
 #[tokio::main]
 async fn main() {
@@ -116,20 +119,38 @@ async fn main() {
             }
         };
         let seq = seqs.entry(session.clone()).or_default();
-        let events = rows
+        let events: Vec<_> = rows
             .into_iter()
             .map(|row| {
                 *seq += 1;
-                serde_json::from_value(json!({ "seq": *seq, "at": laravel::time::Timestamp::now(), "kind": row["kind"], "data": row["data"] })).unwrap()
+                (*seq, row)
             })
             .collect();
-        to_core
-            .send(Up::SessionEvents {
-                session_id: session.into(),
-                events,
-            })
-            .await
-            .unwrap();
+        // Like a real agent, a turn takes a while: everything but its end goes now, the end after
+        // a few seconds, so `working` shows before `waiting`.
+        let (now, later): (Vec<_>, Vec<_>) = events
+            .into_iter()
+            .partition(|(_, row)| row["kind"] != "turn_end");
+        let to_core = to_core.clone();
+        tokio::spawn(async move {
+            for (rows, wait) in [(now, 0), (later, TURN_SECONDS)] {
+                if rows.is_empty() {
+                    continue;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                let events = rows
+                    .into_iter()
+                    .map(|(seq, row)| serde_json::from_value(json!({ "seq": seq, "at": laravel::time::Timestamp::now(), "kind": row["kind"], "data": row["data"] })).unwrap())
+                    .collect();
+                to_core
+                    .send(Up::SessionEvents {
+                        session_id: session.clone().into(),
+                        events,
+                    })
+                    .await
+                    .unwrap();
+            }
+        });
     }
 }
 
