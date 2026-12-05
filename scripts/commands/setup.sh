@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Check this computer is ready to work on the repo, then offer to fix what is missing.
 #
-#   scripts/run.sh setup            report, then offer to run the fixes
-#   scripts/run.sh setup --check    report only; exit 1 if something needed is missing
+#   ./ak setup          first time (it puts ak on your PATH); then: ak setup
+#   ak setup --check    report only; exit 1 if something needed is missing
 #
 # Tools are checked for the kinds of parts the repo has today; the rest show as "later".
 # shellcheck source=../lib/common.sh
@@ -24,7 +24,7 @@ TOOLS=(
   "pnpm;need;web ts-lib;pnpm;;npm install -g pnpm;web package manager"
   "shellcheck;recommend;all;shellcheck;shellcheck;;lints the scripts, as CI does"
   "cargo-deny;recommend;rust rust-lib laravel;cargo-deny;;cargo install --locked cargo-deny;audits Rust dependencies, as CI does"
-  "laravel;optional;laravel;;;curl -fsSL https://laravel.com/install.sh | sh;only for: run.sh new laravel"
+  "laravel;optional;laravel;;;curl -fsSL https://laravel.com/install.sh | sh;only for: ak new laravel"
 )
 
 KINDS=" all $(for p in $(parts); do kind_of "$p"; done | sort -u | tr '\n' ' ')"
@@ -104,7 +104,7 @@ if [ -f .env.example ]; then
     row ok settings ".env" "the root .env; apps get theirs from it"
   else
     row warn settings "no .env" "created from .env.example on first run"
-    fix "Create the root .env, with a fresh APP_KEY" "scripts/run.sh env"
+    fix "Create the root .env, with a fresh APP_KEY" "ak env"
   fi
 fi
 
@@ -113,19 +113,36 @@ if used laravel; then
     row off postgres "" "needs Docker"
   elif ! docker info >/dev/null 2>&1; then
     row warn postgres "stopped" "Docker is not running"
-    fix "Start Docker Desktop, then: scripts/run.sh db"
+    fix "Start Docker Desktop, then: ak db"
   elif docker exec ainkrad-pg pg_isready -q -U postgres >/dev/null 2>&1; then
     row ok postgres "running" "127.0.0.1:5432, database ainkrad"
   else
     row warn postgres "stopped" "Core's tests and dev server need it"
-    fix "Start the dev Postgres" "scripts/run.sh db"
+    fix "Start the dev Postgres" "ak db"
   fi
+fi
+
+# ak on the PATH, so commands run from any folder in the repo.
+# shellcheck disable=SC2088 # ~ is shown to the user and expanded by the shell that runs the fix
+bin="$HOME/.local/bin" rc="~/.$(basename "${SHELL:-bash}")rc"
+path_fix() { fix "Add ~/.local/bin to your PATH, then open a new terminal" "echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $rc"; }
+if [ "$(command -v ak 2>/dev/null)" = "$bin/ak" ]; then
+  row ok ak "on PATH" "run it from any folder in the repo"
+else
+  if [ -e "$bin/ak" ]; then
+    # shellcheck disable=SC2088 # text, not a path
+    row warn ak "not on PATH" "~/.local/bin is not on your PATH"
+  else
+    row warn ak "missing" "so you can type ak instead of ./ak"
+    fix "Put ak in ~/.local/bin" "mkdir -p ~/.local/bin && ln -sf $ROOT/ak ~/.local/bin/ak"
+  fi
+  case ":$PATH:" in *":$bin:"*) ;; *) path_fix ;; esac
 fi
 
 # --- summary ----------------------------------------------------------------
 echo
 if [ "${#FIX_TEXT[@]}" -eq 0 ]; then
-  printf '%s✓ Ready.%s Next: %sscripts/run.sh test%s, or %sscripts/run.sh dev <app>%s\n' \
+  printf '%s✓ Ready.%s Next: %sak test%s, or %sak dev <app>%s\n' \
     "$GREEN$BOLD" "$RESET" "$BOLD" "$RESET" "$BOLD" "$RESET"
   exit 0
 fi
@@ -144,10 +161,10 @@ if [ "$CHECK_ONLY" = 0 ] && is_tty && [ "${#runnable[@]}" -gt 0 ]; then
   if confirm "Run the ${#runnable[@]} command(s) above now"; then
     for c in "${runnable[@]}"; do
       [[ "$c" == brew* ]] && ! has brew && { warn "Homebrew is missing: https://brew.sh"; continue; }
-      step "$c"; bash -c "$c"
+      step "$c"; PATH="$ROOT:$PATH" bash -c "$c"
     done
     [[ " ${BREW[*]:-} " == *" rustup "* ]] && info "Now run rustup-init -y, then open a new terminal."
-    echo; hint "Run scripts/run.sh setup again to confirm."
+    echo; hint "Run ak setup again to confirm."
   fi
 fi
 [ "$blocking" = 0 ]

@@ -103,7 +103,7 @@ sync_env() {
   [ -f "$dir/.env.example" ] || return 0
   ensure_root_env
   {
-    echo "# Written by scripts/run.sh from the root .env. Edit that file; this one is overwritten."
+    echo "# Written by ak from the root .env. Edit that file; this one is overwritten."
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
         [A-Za-z_]*=*)

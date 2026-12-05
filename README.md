@@ -56,17 +56,17 @@ ones are missing and offers to install them.
 ```sh
 git clone https://github.com/AinkradHQ/Ainkrad.git
 cd Ainkrad
-scripts/run.sh setup        # check this computer is ready; offers to fix what is missing
-scripts/run.sh list         # see the parts
-scripts/run.sh test         # test every part
-scripts/run.sh              # every command
+./ak setup                  # first time: check this computer, fix what is missing, put ak on your PATH
+ak list                     # see the parts
+ak test                     # test every part
+ak                          # every command
 ```
 
 ## Contributing
 
 Ideas and bug reports are welcome in [issues](https://github.com/AinkradHQ/Ainkrad/issues). For
 code, branch from `development`, keep each pull request to one change, and make sure
-`scripts/run.sh lint <part>` and `scripts/run.sh test <part>` pass. Commits follow
+`ak lint <part>` and `ak test <part>` pass. Commits follow
 [Conventional Commits](https://www.conventionalcommits.org), with the part as the scope:
 `feat(core): add sign-in`.
 

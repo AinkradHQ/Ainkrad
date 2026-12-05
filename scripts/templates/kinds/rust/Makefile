@@ -1,4 +1,4 @@
-# apps/{{name}} — Rust app. Run targets from the repo root: scripts/run.sh <target> {{name}}
+# apps/{{name}} — Rust app. Run targets from the repo root: ak <target> {{name}}
 PKG := ainkrad-{{name}}
 .PHONY: build test lint fmt dev clean
 

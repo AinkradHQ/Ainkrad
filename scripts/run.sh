@@ -6,7 +6,7 @@
 
 help() {
   cat <<EOF
-${BOLD}Ainkrad${RESET} — scripts/run.sh <command> [args]
+${BOLD}Ainkrad${RESET} — ak <command> [args]
 
 ${BOLD}Get started${RESET}
   setup                      check your tools, offer to install missing ones
@@ -37,7 +37,7 @@ resolve() {
   local p="${1%/}" hit
   [ -f "$ROOT/$p/Makefile" ] && { echo "$p"; return; }
   hit="$(parts | grep -E "(^|/)$p$" || true)"
-  [ -n "$hit" ] || die "no part named '$1' — see: scripts/run.sh list"
+  [ -n "$hit" ] || die "no part named '$1' — see: ak list"
   [ "$(echo "$hit" | wc -l)" -eq 1 ] || die "'$1' matches several parts — use its path: $(echo "$hit" | tr '\n' ' ')"
   echo "$hit"
 }
@@ -46,13 +46,13 @@ resolve() {
 task() {
   local target="$1" dirs d
   if [ -n "${2:-}" ]; then dirs="$(resolve "$2")"; else dirs="$(parts)"; fi
-  [ -n "$dirs" ] || { info "no parts yet — add one with: scripts/run.sh new"; return; }
+  [ -n "$dirs" ] || { info "no parts yet — add one with: ak new"; return; }
   for d in $dirs; do step "$target $d"; sync_env "$d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
 }
 
 list() {
   local p
-  [ -n "$(parts)" ] || { info "no parts yet — add one with: scripts/run.sh new"; return; }
+  [ -n "$(parts)" ] || { info "no parts yet — add one with: ak new"; return; }
   printf "${BOLD}%-28s %s${RESET}\n" PART KIND
   for p in $(parts); do printf '%-28s %s\n' "$p" "$(kind_of "$p")"; done
 }
@@ -79,16 +79,16 @@ case "$cmd" in
   dev)
     part="${1:-}"
     if [ -z "$part" ]; then
-      is_tty || die "usage: scripts/run.sh dev <part>"
+      is_tty || die "usage: ak dev <part>"
       apps="$(parts | grep '^apps/' || true)"
-      [ -n "$apps" ] || die "no apps yet — add one with: scripts/run.sh new"
+      [ -n "$apps" ] || die "no apps yet — add one with: ak new"
       # shellcheck disable=SC2086 # one option per app
       part="$(choose "Which app" $apps)"
     fi
     part="$(resolve "$part")"; sync_env "$part"
     make -C "$ROOT/$part" --no-print-directory dev ;;
   build|test|lint|fmt|clean)
-    [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: scripts/run.sh $cmd [part]"; exit 0; }
+    [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: ak $cmd [part]"; exit 0; }
     task "$cmd" "${1:-}" ;;
   *) help; echo; die "unknown command '$cmd'" ;;
 esac

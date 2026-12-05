@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Start a new part: scaffolds it with its own tool and gives it the standard Makefile.
 #
-#   scripts/run.sh new                  guided: asks for the kind and the name
-#   scripts/run.sh new <kind> <name>    direct
+#   ak new                  guided: asks for the kind and the name
+#   ak new <kind> <name>    direct
 #
 # CI picks a new part up by itself — no workflow edits needed.
 # shellcheck source=../lib/common.sh
@@ -40,7 +40,7 @@ if [ -z "$KIND" ] || [ -z "$NAME" ]; then
   [ -n "$NAME" ] || NAME="$(ask "Name (lowercase, e.g. runner)")"
 fi
 
-[ -n "$(kind_field "$KIND" 1)" ] || die "unknown kind '$KIND' — run: scripts/run.sh new --help"
+[ -n "$(kind_field "$KIND" 1)" ] || die "unknown kind '$KIND' — run: ak new --help"
 [[ "$NAME" =~ ^[a-z][a-z0-9-]*$ ]] || die "name must be lowercase-kebab, like 'runner' or 'design-kit'"
 
 PASCAL="$(echo "$NAME" | awk -F- '{for(i=1;i<=NF;i++) printf toupper(substr($i,1,1)) substr($i,2)}')"
@@ -122,7 +122,7 @@ ok "created $DIR"
 echo
 hint "Next:"
 case "$DIR" in
-  apps/*) hint "  scripts/run.sh dev $NAME     run it" ;;
+  apps/*) hint "  ak dev $NAME     run it" ;;
   *)      hint "  Use it from an app by its path: $DIR" ;;
 esac
-hint "  scripts/run.sh test $NAME    test it"
+hint "  ak test $NAME    test it"
