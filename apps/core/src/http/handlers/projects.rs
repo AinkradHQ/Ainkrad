@@ -13,11 +13,11 @@ pub struct NewProject {
     pub name: String,
     /// A repo machines can clone: `https://`, `ssh://` or `git@host:path`. Never a local path or
     /// an option, since it reaches `git clone` on a machine; a branch never starts with `-`.
-    #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z"))]
+    #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z").message("Use a repo address that starts with https://, ssh:// or git@."))]
     pub repo_url: Option<String>,
-    #[validate(max_length(255), not_regex(r"\A-|\s"))]
+    #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
     pub default_branch: Option<String>,
-    #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()))]
+    #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     pub runner_id: Option<String>,
 }
 
@@ -26,11 +26,11 @@ pub struct NewProject {
 pub struct EditProject {
     #[validate(required, max_length(100))]
     pub name: Sometimes<String>,
-    #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z"))]
+    #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z").message("Use a repo address that starts with https://, ssh:// or git@."))]
     pub repo_url: Sometimes<Option<String>>,
-    #[validate(max_length(255), not_regex(r"\A-|\s"))]
+    #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
     pub default_branch: Sometimes<Option<String>>,
-    #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()))]
+    #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     pub runner_id: Sometimes<Option<String>>,
 }
 

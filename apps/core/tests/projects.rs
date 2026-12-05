@@ -117,6 +117,11 @@ async fn bad_input_is_refused(app: Application) {
     }
     app.post("/api/projects")
         .token(&token)
+        .json(json!({ "name": "x", "repo_url": "/etc" }))
+        .await
+        .assert_json(json!({ "error": { "message": "Use a repo address that starts with https://, ssh:// or git@." } }));
+    app.post("/api/projects")
+        .token(&token)
         .json(json!({ "name": "x", "repo_url": "git@github.com:example/demo.git" }))
         .await
         .assert_created();
