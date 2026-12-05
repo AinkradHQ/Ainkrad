@@ -445,6 +445,7 @@ paths:
       summary: The session's history, in pages of up to 500
       parameters:
         - { name: after, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 500, minimum: 1, maximum: 500 } }
       responses:
         "200":
           description: OK
@@ -789,7 +790,7 @@ components:
           description: |
             user: {text, attachments}. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
-            turn_end: {stop_reason}. state: {state, error?}. gap: {from, to}.
+            turn_end: {stop_reason, usage?} (usage = the ACP turn usage, unchanged). state: {state, error?}. gap: {from, to}.
     Event:
       type: object
       required: [seq, at, kind, subject, data]

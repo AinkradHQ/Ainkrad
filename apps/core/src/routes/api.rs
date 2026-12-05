@@ -3,7 +3,10 @@ use laravel::http::middleware::{Throttle, Timeout};
 use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
-use crate::http::handlers::{devices, events, health, link, me, pair, projects, runners, sessions};
+use crate::http::handlers::{
+    devices, events, health, link, me, pair, projects, runners, session_actions, session_history,
+    sessions,
+};
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
 pub fn routes(route: &mut Router) {
@@ -36,6 +39,13 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions", sessions::index);
             route.post("/sessions", sessions::store);
             route.get("/sessions/{session}", sessions::show);
+            route.get("/sessions/{session}/updates", session_history::index);
+            route.get("/sessions/{session}/diff", session_history::diff);
+            route.post("/sessions/{session}/prompt", session_actions::prompt);
+            route.post("/sessions/{session}/answer", session_actions::answer);
+            route.post("/sessions/{session}/cancel", session_actions::cancel);
+            route.post("/sessions/{session}/mode", session_actions::mode);
+            route.post("/sessions/{session}/end", session_actions::end);
         });
 
     route

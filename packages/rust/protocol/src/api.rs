@@ -348,6 +348,10 @@ pub enum Update {
     TurnEnd {
         /// The ACP stop reason, like `end_turn` or `cancelled`.
         stop_reason: String,
+        /// The turn's ACP `usage` (`inputTokens`, `outputTokens`, …), unchanged, when the agent
+        /// reports it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<Value>,
     },
     /// The session changed state.
     State {

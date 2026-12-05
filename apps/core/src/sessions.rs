@@ -1,15 +1,18 @@
 //! AI sessions: creating one picks its machine and branch, records `session.created`, and sends
 //! `session.start` to the machine, now if it is linked, else when it next says hello.
 
+use ainkrad_protocol::api::{SessionState, Update};
 use ainkrad_protocol::ids::SessionId;
 use ainkrad_protocol::link::{Down, SessionStart};
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 
 use crate::event_log;
 use crate::http::errors::problem;
-use crate::hub::Hub;
+use crate::hub::{Hub, NoReply};
 use crate::models::{Device, Kind, Project, Session, State};
+use crate::session_state::{self, Action, Input, Snapshot};
+use crate::session_updates;
 
 /// A session to create, already validated.
 pub struct NewSession {
@@ -96,6 +99,165 @@ fn start_frame(session: &Session, repo_url: Option<String>) -> Down {
     }))
 }
 
+/// Sends the user's next turn. The session counts as working at once, so a second prompt
+/// can't slip in before the machine reports back.
+pub async fn prompt(session: Session, text: String) -> laravel::Result<()> {
+    check(
+        &session,
+        Action::Prompt,
+        "This session isn't waiting for a prompt.",
+    )?;
+    let frame = Down::SessionPrompt {
+        session_id: session.id.clone().into(),
+        text,
+        attachments: None,
+    };
+    send_moved(session, Input::Machine(&SessionState::Working, None), frame).await
+}
+
+/// Answers the open permission request.
+pub async fn answer(session: Session, ask_id: String, option_id: String) -> laravel::Result<()> {
+    check(
+        &session,
+        Action::Answer,
+        "This session has no open question.",
+    )?;
+    if session_state::pending_ask_id(&session.pending_ask).as_deref() != Some(ask_id.as_str()) {
+        return Err(problem(409, "That question isn't open any more."));
+    }
+    let row = Update::Answer {
+        ask_id: ask_id.clone(),
+        option_id: option_id.clone(),
+    };
+    let frame = Down::SessionAnswer {
+        session_id: session.id.clone().into(),
+        ask_id,
+        option_id,
+    };
+    send_moved(session, Input::Row(&row), frame).await
+}
+
+/// Stops the current turn; the machine reports how it ended.
+pub async fn cancel(session: Session) -> laravel::Result<()> {
+    check(
+        &session,
+        Action::Cancel,
+        "Nothing is running in this session.",
+    )?;
+    send(
+        &session,
+        Down::SessionCancel {
+            session_id: session.id.clone().into(),
+        },
+    )
+    .await
+}
+
+/// Switches the agent's mode.
+pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()> {
+    check(&session, Action::Mode, "This session is over.")?;
+    send(
+        &session,
+        Down::SessionMode {
+            session_id: session.id.clone().into(),
+            mode: mode.clone(),
+        },
+    )
+    .await?;
+    db::transaction(async |_| {
+        update!(session { mode: Some(mode) }).await?;
+        event_log::append("session.updated", &session.id, session.to_api()).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Ends the session at once; the machine hears now, or on its next hello.
+pub async fn end(session: Session) -> laravel::Result<()> {
+    check(&session, Action::End, "This session already ended.")?;
+    let (runner, id) = (session.runner_id.clone(), session.id.clone());
+    moved(session, Input::Machine(&SessionState::Ended, None)).await?;
+    let hub = laravel::resolve::<Hub>().await?;
+    hub.send(
+        &runner,
+        Down::SessionEnd {
+            session_id: id.into(),
+        },
+    )
+    .await;
+    Ok(())
+}
+
+/// The session's changes against its base, computed by the machine.
+pub async fn diff(session: &Session) -> laravel::Result<serde_json::Value> {
+    check(session, Action::Diff, "The session hasn't started yet.")?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionDiff {
+            req,
+            session_id: session_id.into(),
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    match (reply.ok, reply.data) {
+        (true, Some(data)) => Ok(data),
+        _ => {
+            tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't compute a diff");
+            Err(problem(409, "The machine couldn't compute the diff."))
+        }
+    }
+}
+
+fn check(session: &Session, action: Action, message: &'static str) -> laravel::Result<()> {
+    if session_state::allows(session.state, action) {
+        Ok(())
+    } else {
+        Err(problem(409, message))
+    }
+}
+
+async fn send(session: &Session, frame: Down) -> laravel::Result<()> {
+    let hub = laravel::resolve::<Hub>().await?;
+    if hub.send(&session.runner_id, frame).await {
+        Ok(())
+    } else {
+        Err(problem(503, "That machine isn't connected."))
+    }
+}
+
+/// Moves the session, then sends the frame. In that order: a fast machine's answer is applied
+/// after the move, never overwritten by it. If the send fails, the move is undone.
+async fn send_moved(mut session: Session, input: Input<'_>, frame: Down) -> laravel::Result<()> {
+    let hub = laravel::resolve::<Hub>().await?;
+    if !hub.online(&session.runner_id) {
+        return Err(problem(503, "That machine isn't connected."));
+    }
+    let before = Snapshot::of(&session);
+    let mut after = before.clone();
+    if session_state::apply(&mut after, input) {
+        db::transaction(async |_| session_updates::save(&mut session, after).await).await?;
+    }
+    if hub.send(&session.runner_id, frame).await {
+        return Ok(());
+    }
+    if Snapshot::of(&session) != before {
+        db::transaction(async |_| session_updates::save(&mut session, before).await).await?;
+    }
+    Err(problem(503, "That machine isn't connected."))
+}
+
+async fn moved(mut session: Session, input: Input<'_>) -> laravel::Result<()> {
+    let mut snapshot = Snapshot::of(&session);
+    if session_state::apply(&mut snapshot, input) {
+        db::transaction(async |_| session_updates::save(&mut session, snapshot).await).await?;
+    }
+    Ok(())
+}
+
 /// The asked-for machine, else the only one linked now.
 async fn pick_runner(hub: &Hub, asked: Option<String>) -> laravel::Result<String> {
     let runners = Device::query()
@@ -152,7 +314,7 @@ async fn free_branch(project_id: &str, branch: &str) -> laravel::Result<String> 
 }
 
 /// The prompt's first line, at most 60 characters.
-fn title_for(prompt: &str) -> String {
+pub fn title_for(prompt: &str) -> String {
     let line = prompt.trim().lines().next().unwrap_or_default().trim();
     match line.char_indices().nth(60) {
         Some((end, _)) => format!("{}…", line[..end].trim_end()),
