@@ -7,13 +7,15 @@ use tokio::sync::mpsc;
 
 use crate::join::platform;
 use crate::link::{self, Backoff, Stopped};
+use crate::session::Sessions;
 use crate::state::State;
 use crate::{Error, Result};
 
 /// Runs the machine until it is stopped or removed from Core.
 pub fn run(state: &State) -> Result<()> {
     let credentials = state.credentials()?.ok_or(Error::NotJoined)?;
-    state.config()?; // a damaged config should stop the service now, not at the first session
+    // A damaged config stops the service now, not at the first session.
+    let config = state.config()?;
     let io = |source| Error::Io {
         path: state.dir().to_owned(),
         source,
@@ -23,12 +25,13 @@ pub fn run(state: &State) -> Result<()> {
     runtime.block_on(async {
         let mut terminate = signal(SignalKind::terminate()).map_err(io)?;
         let (down, mut from_core) = mpsc::channel::<Down>(256);
-        // Sessions (next tasks) send through `_to_core`; holding it keeps the channel open.
-        let (_to_core, up) = mpsc::channel::<Up>(256);
+        let (to_core, up) = mpsc::channel::<Up>(256);
+        let mut sessions = Sessions::new(state.dir(), config, &credentials.token, to_core);
         tokio::spawn(async move {
             while let Some(frame) = from_core.recv().await {
                 // Frames can carry logins and tokens: log the type only.
                 tracing::info!(frame = frame_type(&frame), "frame from Core");
+                sessions.handle(frame);
             }
         });
         let hello = || Up::Hello {

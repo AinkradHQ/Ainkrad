@@ -1,0 +1,224 @@
+//! Sessions (E3-5) against the fake agent replaying the M0 recordings.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use ainkrad_protocol::api::{SessionState, SessionUpdateRow, Update};
+use ainkrad_protocol::ids::SessionId;
+use ainkrad_protocol::link::{Down, SessionStart, Up};
+use ainkrad_runner::session::Sessions;
+use ainkrad_runner::state::{AgentConfig, Config};
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+struct Machine {
+    sessions: Sessions,
+    from_machine: mpsc::Receiver<Up>,
+    _dir: tempfile::TempDir,
+}
+
+fn machine(max_sessions: usize) -> Machine {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let agent = |script: &str, ask_mode: Option<&str>| AgentConfig {
+        name: format!("Fake {script}"),
+        command: vec![
+            env!("CARGO_BIN_EXE_fake-agent").into(),
+            format!("{fixtures}/{script}.jsonl"),
+        ],
+        ask_mode: ask_mode.map(Into::into),
+    };
+    let config = Config {
+        max_sessions,
+        agents: BTreeMap::from([
+            ("claude".into(), agent("claude", Some("default"))),
+            ("codex".into(), agent("codex", None)),
+            (
+                "broken".into(),
+                AgentConfig {
+                    name: "Broken".into(),
+                    command: vec!["/no/such/agent".into()],
+                    ask_mode: None,
+                },
+            ),
+        ]),
+    };
+    let (up, from_machine) = mpsc::channel(1024);
+    Machine {
+        sessions: Sessions::new(dir.path(), config, "ak_run_machine_secret", up),
+        from_machine,
+        _dir: dir,
+    }
+}
+
+fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
+    let id = SessionId::generate();
+    let start = SessionStart {
+        session_id: id.clone(),
+        agent: agent.into(),
+        repo_url: None,
+        branch: "ainkrad/test".into(),
+        base: "HEAD".into(),
+        prompt: prompt.into(),
+        mode: None,
+        env: BTreeMap::new(),
+        login: None,
+        github: None,
+        resume: None,
+    };
+    (id, Down::SessionStart(Box::new(start)))
+}
+
+impl Machine {
+    async fn next(&mut self) -> Up {
+        timeout(Duration::from_secs(10), self.from_machine.recv())
+            .await
+            .expect("the machine went quiet")
+            .unwrap()
+    }
+
+    /// Rows up to and including the next `turn_end`.
+    async fn turn(&mut self) -> Vec<SessionUpdateRow> {
+        let mut rows = Vec::new();
+        loop {
+            match self.next().await {
+                Up::SessionEvents { events, .. } => {
+                    let ended = events
+                        .iter()
+                        .any(|row| matches!(row.update, Update::TurnEnd { .. }));
+                    rows.extend(events);
+                    if ended {
+                        return rows;
+                    }
+                }
+                other => panic!("expected rows, got {other:?}"),
+            }
+        }
+    }
+
+    async fn quiet(&mut self) -> bool {
+        timeout(Duration::from_millis(500), self.from_machine.recv())
+            .await
+            .is_err()
+    }
+}
+
+#[tokio::test]
+async fn a_session_runs_turns_with_rows_numbered_from_one() {
+    let mut machine = machine(4);
+    let (id, frame) = start("codex", "Add a line saying hello to README.md");
+    machine.sessions.handle(frame);
+
+    let first = machine.turn().await;
+    assert!(
+        matches!(&first[0].update, Update::User { text, .. } if text == "Add a line saying hello to README.md")
+    );
+    assert!(first.iter().any(|row| matches!(&row.update, Update::Acp(acp) if acp["sessionUpdate"] == "session_info_update")));
+    assert!(
+        matches!(&first.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn")
+    );
+
+    machine.sessions.handle(Down::SessionPrompt {
+        session_id: id.clone(),
+        text: "And more".into(),
+        attachments: None,
+    });
+    let second = machine.turn().await;
+    assert!(matches!(&second[0].update, Update::User { text, .. } if text == "And more"));
+
+    let seqs: Vec<u64> = first.iter().chain(&second).map(|row| row.seq).collect();
+    assert_eq!(
+        seqs,
+        (1..=seqs.len() as u64).collect::<Vec<_>>(),
+        "seq from 1, no holes"
+    );
+
+    machine.sessions.handle(Down::SessionEnd {
+        session_id: id.clone(),
+    });
+    machine.sessions.handle(Down::SessionPrompt {
+        session_id: id,
+        text: "Too late".into(),
+        attachments: None,
+    });
+    assert!(machine.quiet().await, "an ended session says nothing more");
+}
+
+#[tokio::test]
+async fn a_start_sent_twice_runs_once() {
+    let mut machine = machine(4);
+    let (_, frame) = start("codex", "Go");
+    machine.sessions.handle(frame.clone());
+    machine.sessions.handle(frame);
+    let rows = machine.turn().await;
+    assert_eq!(rows.iter().filter(|row| row.seq == 1).count(), 1);
+    assert!(machine.quiet().await);
+}
+
+#[tokio::test]
+async fn a_permission_request_becomes_an_ask() {
+    let mut machine = machine(4);
+    let (_, frame) = start("claude", "Fix it");
+    machine.sessions.handle(frame);
+    let ask = loop {
+        let Up::SessionEvents { events, .. } = machine.next().await else {
+            panic!("expected rows")
+        };
+        if let Some(Update::Ask(ask)) = events
+            .into_iter()
+            .map(|row| row.update)
+            .find(|u| matches!(u, Update::Ask(_)))
+        {
+            break ask;
+        }
+    };
+    assert!(!ask.ask_id.is_empty());
+    assert!(
+        ask.options.iter().any(|option| option.kind == "allow_once"),
+        "{:?}",
+        ask.options
+    );
+    assert!(ask.tool_call["toolCallId"].is_string());
+    assert!(machine.quiet().await, "held until answered");
+}
+
+#[tokio::test]
+async fn sessions_that_cant_run_fail_with_a_reason() {
+    let mut machine = machine(1);
+    for (agent, says) in [
+        ("gemini", "no agent `gemini`"),
+        ("broken", "Couldn't start Broken"),
+    ] {
+        let (id, frame) = start(agent, "Go");
+        machine.sessions.handle(frame);
+        let Up::SessionState {
+            session_id,
+            state,
+            error,
+        } = machine.next().await
+        else {
+            panic!("expected a state")
+        };
+        assert_eq!((session_id, state), (id, SessionState::Failed));
+        assert!(error.unwrap().contains(says));
+    }
+
+    let (_, Down::SessionStart(mut bad)) = start("codex", "Go") else {
+        unreachable!()
+    };
+    bad.session_id = "../../escape".to_owned().into();
+    machine.sessions.handle(Down::SessionStart(bad));
+    assert!(machine.quiet().await, "a start with a bad id is skipped");
+
+    let (_, frame) = start("codex", "One");
+    machine.sessions.handle(frame);
+    let (_, frame) = start("codex", "Two");
+    machine.sessions.handle(frame);
+    let busy = loop {
+        if let Up::SessionState { error, .. } = machine.next().await {
+            break error.unwrap();
+        }
+    };
+    assert!(busy.contains("busy"), "{busy}");
+}

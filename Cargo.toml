@@ -29,7 +29,7 @@ serde_norway = "0.9"
 tempfile = "3"
 thiserror = "2"
 toml = "1"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 # The machine link. Our own rustls config (system roots) is passed in as the connector.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 tracing = "0.1"

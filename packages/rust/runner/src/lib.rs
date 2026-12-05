@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub mod join;
 pub mod link;
 pub mod machine;
+pub mod session;
 pub mod state;
 pub mod workspace;
 
