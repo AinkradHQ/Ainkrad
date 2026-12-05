@@ -183,6 +183,81 @@ async fn a_permission_request_becomes_an_ask() {
     assert!(machine.quiet().await, "held until answered");
 }
 
+/// The next ask's id, skipping other rows.
+async fn next_ask(machine: &mut Machine) -> String {
+    loop {
+        let Up::SessionEvents { events, .. } = machine.next().await else {
+            panic!("expected rows")
+        };
+        for row in events {
+            if let Update::Ask(ask) = row.update {
+                return ask.ask_id;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn answers_let_the_turn_go_on() {
+    let mut machine = machine(4);
+    let (id, frame) = start("claude", "Fix it");
+    machine.sessions.handle(frame);
+    let answer = |ask_id: String| Down::SessionAnswer {
+        session_id: id.clone(),
+        ask_id,
+        option_id: "allow".into(),
+    };
+
+    let first = next_ask(&mut machine).await;
+    machine.sessions.handle(Down::SessionAnswer {
+        session_id: id.clone(),
+        ask_id: "nope".into(),
+        option_id: "allow".into(),
+    });
+    machine.sessions.handle(answer(first.clone()));
+    let second = next_ask(&mut machine).await;
+    assert_ne!(first, second);
+    machine.sessions.handle(answer(second.clone()));
+
+    let rest = machine.turn().await;
+    assert!(
+        matches!(&rest[0].update, Update::Answer { ask_id, option_id } if *ask_id == second && option_id == "allow")
+    );
+    assert!(
+        matches!(&rest.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn")
+    );
+}
+
+#[tokio::test]
+async fn cancel_ends_the_turn_and_the_session_goes_on() {
+    let mut machine = machine(4);
+    let (id, frame) = start("claude", "Fix it");
+    machine.sessions.handle(frame);
+    next_ask(&mut machine).await;
+    machine.sessions.handle(Down::SessionCancel {
+        session_id: id.clone(),
+    });
+    let rows = machine.turn().await;
+    assert!(
+        matches!(&rows.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "cancelled")
+    );
+
+    machine.sessions.handle(Down::SessionMode {
+        session_id: id.clone(),
+        mode: "acceptEdits".into(),
+    });
+    machine.sessions.handle(Down::SessionPrompt {
+        session_id: id,
+        text: "Again".into(),
+        attachments: None,
+    });
+    let again = machine.turn().await;
+    assert!(matches!(&again[0].update, Update::User { text, .. } if text == "Again"));
+    assert!(
+        matches!(&again.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn")
+    );
+}
+
 #[tokio::test]
 async fn sessions_that_cant_run_fail_with_a_reason() {
     let mut machine = machine(1);
