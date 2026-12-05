@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 ainkrad-runner = { path = "../../packages/rust/runner" }
 clap.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

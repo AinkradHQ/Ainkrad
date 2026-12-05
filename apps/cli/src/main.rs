@@ -34,6 +34,8 @@ enum Machine {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Keep the link to Core up and run its sessions. The machine service runs this.
+    Run,
 }
 
 fn main() -> ExitCode {
@@ -41,7 +43,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
-            ExitCode::FAILURE
+            match error {
+                // The service manager should not restart a machine Core removed.
+                ainkrad_runner::Error::Revoked { .. } => ExitCode::from(3),
+                _ => ExitCode::FAILURE,
+            }
         }
     }
 }
@@ -58,6 +64,12 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             if !joined.config_written {
                 println!("Kept the config.toml already there.");
             }
+        }
+        Command::Machine(Machine::Run) => {
+            tracing_subscriber::fmt()
+                .with_writer(std::io::stderr)
+                .init();
+            ainkrad_runner::machine::run(&State::locate()?)?;
         }
     }
     Ok(())
