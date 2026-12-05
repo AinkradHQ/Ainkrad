@@ -1,0 +1,18 @@
+[package]
+name = "ainkrad-cli"
+description = "The `ainkrad` command: machines now; projects and AI sessions next."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ainkrad"
+path = "src/main.rs"
+
+[dependencies]
+ainkrad-runner = { path = "../../packages/rust/runner" }
+clap.workspace = true
+
+[lints]
+workspace = true

@@ -13,8 +13,8 @@ How to work in this repository, for people and AI agents. Read it before your fi
 
 | Path | Holds |
 |---|---|
-| `apps/<name>` | one folder per part that ships: `core` (Laravel Rust server), `runner`, `cli`, `mac` |
-| `packages/rust/<name>` | shared Rust crates, named `ainkrad-<name>` |
+| `apps/<name>` | one folder per part that ships: `core` (Laravel Rust server), `cli` (the `ainkrad` binary), `mac` |
+| `packages/rust/<name>` | Rust libraries, named `ainkrad-<name>`: shared code, and `runner`, the machine side that `ainkrad machine` fronts |
 | `packages/swift/<name>` | shared Swift packages, named `Ainkrad<Name>` |
 | `packages/ts/<name>` | shared web packages, named `@ainkrad/<name>` |
 | `contracts/` | the API schema — the single source every client follows |
@@ -30,7 +30,8 @@ add other root files.
 ## The rule
 
 Apps depend on `packages/` only — never on another app. Packages never depend on an app.
-When two apps need the same code, move it to `packages/` and depend on that.
+When two apps need the same code, move it to `packages/` and depend on that. A large subsystem
+that an app only fronts, like the machine side (`runner`), is a package too, so the binary stays thin.
 `ak check` enforces this, and CI runs it on every pull request.
 
 ## Where a change goes

@@ -3,7 +3,7 @@
 # `cargo new` adds new crates to `members` by itself.
 [workspace]
 resolver = "3"
-members = ["packages/rust/protocol", "packages/rust/redact"]
+members = ["apps/cli", "packages/rust/protocol", "packages/rust/redact", "packages/rust/runner"]
 exclude = ["apps/core"]
 
 [workspace.package]
@@ -16,12 +16,21 @@ publish = false
 # `name.workspace = true` in each crate that uses it.
 [workspace.dependencies]
 aho-corasick = "1"
+clap = { version = "4", features = ["derive"] }
 jiff = { version = "1", features = ["serde"] }
 regex = "1"
+# aws-lc-rs: rustls's default provider, with post-quantum key exchange (ring has none).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
+tempfile = "3"
+thiserror = "2"
+toml = "1"
 ulid = "1"
+# Blocking REST calls (join, logins): rustls, checked against the system's roots
+# (the machine trusts what its OS trusts), with no bundled root list.
+ureq = { version = "3", default-features = false, features = ["json", "gzip", "rustls-no-provider", "platform-verifier"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
