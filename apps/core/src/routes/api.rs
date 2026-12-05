@@ -1,9 +1,9 @@
 use laravel::auth::Authenticate;
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{Throttle, Timeout};
 use laravel::prelude::*;
 
-use crate::http::guards::{AnyTokens, AppTokens};
-use crate::http::handlers::{devices, events, health, me, pair};
+use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
+use crate::http::handlers::{devices, events, health, link, me, pair, runners};
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
 pub fn routes(route: &mut Router) {
@@ -27,6 +27,15 @@ pub fn routes(route: &mut Router) {
             route.delete("/devices/{device}", devices::destroy);
             route.get("/events", events::index);
             route.get("/events/stream", events::stream);
+            route.get("/runners", runners::index);
+        });
+
+    route
+        .middleware(Authenticate::via::<RunnerTokens>())
+        .group(|route| {
+            route
+                .get("/runner/link", link::show)
+                .middleware(Timeout::none());
         });
 
     route.fallback(async || laravel::abort(404));

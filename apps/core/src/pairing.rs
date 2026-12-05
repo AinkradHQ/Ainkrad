@@ -110,7 +110,10 @@ pub async fn revoke(device: &mut Device) -> laravel::Result<()> {
         event_log::append("device.revoked", &device.id, device.to_api()).await?;
         Ok(())
     })
-    .await
+    .await?;
+    // A removed machine must not keep its live link until it next reconnects.
+    laravel::resolve::<crate::hub::Hub>().await?.cut(&device.id);
+    Ok(())
 }
 
 /// Renames a device.

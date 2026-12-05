@@ -7,6 +7,7 @@ mod console;
 pub mod event_log;
 pub mod events;
 pub mod http;
+pub mod hub;
 pub mod listeners;
 pub mod models;
 pub mod pairing;
