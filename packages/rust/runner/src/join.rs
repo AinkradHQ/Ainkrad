@@ -1,0 +1,199 @@
+//! `ainkrad machine join`: trade a one-time code for this machine's token, then save it with
+//! the default config.
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ainkrad_protocol::api::{ApiError, Claim, DeviceKind, Me, Paired};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use ureq::tls::{RootCerts, TlsConfig};
+
+use crate::state::{Credentials, State};
+use crate::{Error, Result};
+
+/// What join did.
+#[derive(Debug, Clone)]
+pub struct Joined {
+    /// The name the owner gave the Core.
+    pub core_name: String,
+    /// This machine, as Core sees it.
+    pub device: ainkrad_protocol::api::Device,
+    /// The state folder.
+    pub dir: PathBuf,
+    /// Whether the default `config.toml` was written (an existing one is kept).
+    pub config_written: bool,
+}
+
+/// Joins the Core at `url` with `code`. `name` defaults to the host name.
+pub fn join(state: &State, url: &str, code: &str, name: Option<String>) -> Result<Joined> {
+    if let Some(credentials) = state.credentials()? {
+        return Err(Error::AlreadyJoined {
+            core: credentials.core_url,
+            dir: state.dir().to_owned(),
+        });
+    }
+    let core_url = core_url(url)?;
+    let core = Core::new(&core_url);
+
+    let paired: Paired = core.call(
+        "POST",
+        "/api/pair/claim",
+        None,
+        Some(&Claim {
+            code: code.trim().to_owned(),
+            name: name.unwrap_or_else(host_name),
+            kind: DeviceKind::Runner,
+            platform: platform(),
+        }),
+    )?;
+    // The code is spent: save the token before anything else can fail.
+    state.save_credentials(&Credentials {
+        core_url: core_url.clone(),
+        device_id: paired.device.id.clone(),
+        token: paired.token.clone(),
+        fingerprint: None,
+    })?;
+    let config_written = state.ensure_config()?;
+    let me: Me = core.call("GET", "/api/me", Some(&paired.token), None::<&()>)?;
+
+    Ok(Joined {
+        core_name: me.core.name,
+        device: me.device,
+        dir: state.dir().to_owned(),
+        config_written,
+    })
+}
+
+/// `url` without a trailing `/`, if it is http(s).
+fn core_url(url: &str) -> Result<String> {
+    let url = url.trim().trim_end_matches('/');
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
+    match rest {
+        Some(host) if !host.is_empty() => Ok(url.to_owned()),
+        _ => Err(Error::BadUrl(url.to_owned())),
+    }
+}
+
+/// OS and architecture as the API names them: `macos-arm64`, `linux-x64`.
+pub fn platform() -> String {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    format!("{}-{arch}", std::env::consts::OS)
+}
+
+/// This computer's name, without `.local`; `Machine` if it has none.
+fn host_name() -> String {
+    Command::new("hostname")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|name| name.trim().trim_end_matches(".local").to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Machine".to_owned())
+}
+
+/// Core's REST API, for the few calls a machine makes outside its link.
+struct Core<'a> {
+    url: &'a str,
+    agent: ureq::Agent,
+}
+
+impl<'a> Core<'a> {
+    fn new(url: &'a str) -> Self {
+        let tls = TlsConfig::builder()
+            .root_certs(RootCerts::PlatformVerifier)
+            .unversioned_rustls_crypto_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .build();
+        let agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into();
+        Self { url, agent }
+    }
+
+    /// Sends `body` as JSON and reads the answer as `T`, or Core's error message.
+    fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&impl Serialize>,
+    ) -> Result<T> {
+        let unreachable = |reason: String| Error::Unreachable {
+            url: self.url.to_owned(),
+            reason,
+        };
+        let uri = format!("{}{path}", self.url);
+        let mut response = match (method, body) {
+            ("GET", _) => with_token(self.agent.get(&uri), token).call(),
+            (_, Some(body)) => with_token(self.agent.post(&uri), token).send_json(body),
+            (_, None) => with_token(self.agent.post(&uri), token).send_empty(),
+        }
+        .map_err(|e| unreachable(e.to_string()))?;
+
+        let status = response.status();
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| unreachable(e.to_string()))?;
+        if status.is_success() {
+            return serde_json::from_str(&text).map_err(|_| {
+                unreachable(format!(
+                    "{path} answered with something that isn't Core's API"
+                ))
+            });
+        }
+        match serde_json::from_str::<ApiError>(&text) {
+            Ok(error) => Err(Error::Core(error.error.message)),
+            Err(_) => Err(unreachable(format!(
+                "{path} answered {status}; is this a Core?"
+            ))),
+        }
+    }
+}
+
+fn with_token<B>(request: ureq::RequestBuilder<B>, token: Option<&str>) -> ureq::RequestBuilder<B> {
+    match token {
+        Some(token) => request.header("authorization", format!("Bearer {token}")),
+        None => request,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_addresses_are_checked_and_trimmed() {
+        assert_eq!(
+            core_url(" https://core.example/ ").unwrap(),
+            "https://core.example"
+        );
+        assert_eq!(
+            core_url("http://127.0.0.1:7420").unwrap(),
+            "http://127.0.0.1:7420"
+        );
+        assert!(core_url("core.example").is_err());
+        assert!(core_url("https://").is_err());
+    }
+
+    #[test]
+    fn platforms_use_the_api_names() {
+        let platform = platform();
+        assert!(
+            ["macos-arm64", "macos-x64", "linux-arm64", "linux-x64"].contains(&platform.as_str())
+        );
+    }
+}

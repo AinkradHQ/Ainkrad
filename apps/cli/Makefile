@@ -1,0 +1,10 @@
+# apps/cli — Rust app. Run targets from the repo root: ak <target> cli
+PKG := ainkrad-cli
+.PHONY: build test lint fmt dev clean
+
+build: ; cargo build -p $(PKG)
+test:  ; cargo test -p $(PKG)
+lint:  ; cargo fmt -p $(PKG) --check && cargo clippy -p $(PKG) --all-targets -- -D warnings
+fmt:   ; cargo fmt -p $(PKG)
+dev:   ; cargo run -p $(PKG)
+clean: ; cargo clean -p $(PKG)

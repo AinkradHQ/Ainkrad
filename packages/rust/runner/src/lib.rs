@@ -1,0 +1,62 @@
+//! The machine side of Ainkrad: it joins a Core, keeps one link to it, and runs AI sessions
+//! through ACP agents in git worktrees. A library: the `ainkrad` binary (`apps/cli`) is its
+//! only front end, behind `ainkrad machine …`. Unix only (macOS and Linux).
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
+use std::path::PathBuf;
+
+pub mod join;
+pub mod state;
+
+/// What can go wrong, each said as one sentence the person can act on.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Joining twice would orphan the first token.
+    #[error(
+        "This machine is already joined to {core}. To join another Core, remove it there \
+         (Machines in the app, or `revoke` on the Core), then delete {} and join again.",
+        dir.display()
+    )]
+    AlreadyJoined {
+        /// The Core it is joined to.
+        core: String,
+        /// The state folder that holds its token.
+        dir: PathBuf,
+    },
+    /// Not an http(s) URL.
+    #[error("`{0}` is not a Core address: use one starting with https:// or http://")]
+    BadUrl(String),
+    /// Core answered with an error.
+    #[error("Core said: {0}")]
+    Core(String),
+    /// Core could not be reached, or answered with something that isn't the API.
+    #[error("Couldn't talk to Core at {url}: {reason}")]
+    Unreachable {
+        /// The Core address.
+        url: String,
+        /// What failed.
+        reason: String,
+    },
+    /// No place for the state folder.
+    #[error("No home folder: set HOME, or AINKRAD_MACHINE_DIR for the state folder.")]
+    NoHome,
+    /// A state file could not be read or written.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The file or folder.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// A state file is there but can't be read as what it should be.
+    #[error("{} is damaged: {message}", path.display())]
+    BadFile {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        message: String,
+    },
+}
+
+/// The result of everything here.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
