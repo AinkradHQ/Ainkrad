@@ -11,6 +11,7 @@ pub mod hub;
 pub mod listeners;
 pub mod models;
 pub mod pairing;
+pub mod projects;
 pub mod routes;
 pub mod testing;
 
