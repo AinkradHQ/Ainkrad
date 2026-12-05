@@ -1,9 +1,9 @@
 use ainkrad_protocol::api;
-use laravel::model::update;
 use laravel::prelude::*;
 
 use crate::http::errors::problem;
 use crate::models::Device;
+use crate::pairing;
 
 /// `GET /api/devices`: every device that isn't revoked, oldest first.
 pub async fn index() -> laravel::Result<Json<Vec<api::Device>>> {
@@ -28,17 +28,14 @@ pub async fn update(
     Valid(input): Valid<Rename>,
 ) -> laravel::Result<Json<api::Device>> {
     let mut device = live(device)?;
-    update!(device { name: input.name }).await?;
+    pairing::rename(&mut device, input.name).await?;
     Ok(Json(device.to_api()))
 }
 
 /// `DELETE /api/devices/{device}`: revokes its token. The row stays, so history keeps its name.
 pub async fn destroy(device: Device) -> laravel::Result<StatusCode> {
     let mut device = live(device)?;
-    update!(device {
-        revoked_at: laravel::now().timestamp()
-    })
-    .await?;
+    pairing::revoke(&mut device).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

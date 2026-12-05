@@ -580,7 +580,10 @@ paths:
       tags: [Events]
       summary: A page of events after a cursor (max 1000)
       parameters:
-        - { name: after, in: query, schema: { type: integer, default: 0 } }
+        - name: after
+          in: query
+          description: The last seq the client has. 0 starts at the oldest event kept; a cursor whose next events were pruned, or one past the newest event, is 410.
+          schema: { type: integer, default: 0 }
         - { name: limit, in: query, schema: { type: integer, default: 1000, maximum: 1000 } }
       responses:
         "200":
@@ -597,7 +600,8 @@ paths:
       tags: [Events]
       summary: |
         Live events as Server-Sent Events: `event: <kind>`, `id: <seq>`, `data: <Event JSON>`, and a
-        keepalive comment every 15 s. Reconnect with `Last-Event-ID` to resume.
+        keepalive comment every 15 s. Without `Last-Event-ID` it starts with the next event;
+        reconnect with it to resume after that seq (410 if those events were pruned).
       parameters:
         - { name: Last-Event-ID, in: header, schema: { type: integer } }
       responses:
@@ -796,7 +800,7 @@ components:
           type: string
           description: |
             project.created, project.updated, project.deleted, session.created, session.updated,
-            session.update, runner.online, runner.offline, device.created, device.revoked,
+            session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in, github.login_failed. Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }

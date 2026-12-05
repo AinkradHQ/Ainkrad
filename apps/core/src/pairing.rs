@@ -10,6 +10,7 @@ use laravel::time::Timestamp;
 use laravel::validation::InvalidInput;
 use sha2::{Digest, Sha256};
 
+use crate::event_log;
 use crate::models::{Device, Kind, PairCode};
 
 /// How long a code works.
@@ -93,7 +94,31 @@ pub async fn claim(
             token_hash: hash(&token),
         })
         .await?;
+        event_log::append("device.created", &device.id, device.to_api()).await?;
         Ok((device, token))
+    })
+    .await
+}
+
+/// Revokes a device's token. The row stays, so history keeps its name.
+pub async fn revoke(device: &mut Device) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        update!(device {
+            revoked_at: laravel::now().timestamp()
+        })
+        .await?;
+        event_log::append("device.revoked", &device.id, device.to_api()).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Renames a device.
+pub async fn rename(device: &mut Device, name: String) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        update!(device { name }).await?;
+        event_log::append("device.updated", &device.id, device.to_api()).await?;
+        Ok(())
     })
     .await
 }

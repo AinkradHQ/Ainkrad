@@ -2,7 +2,6 @@
 //! first-run web page and no default password.
 
 use laravel::console::{Console, command};
-use laravel::model::update;
 
 use crate::models::{Device, Kind};
 use crate::pairing;
@@ -67,10 +66,7 @@ async fn revoke(
         console.error(format!("No paired device `{id}`. See: devices"));
         return Ok(1);
     };
-    update!(device {
-        revoked_at: laravel::now().timestamp()
-    })
-    .await?;
+    pairing::revoke(&mut device).await?;
     console.success(format!("Revoked {}.", device.name));
     Ok(0)
 }
