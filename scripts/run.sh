@@ -9,7 +9,7 @@ help() {
 ${BOLD}Ainkrad${RESET} — ak <command> [args]
 
 ${BOLD}Get started${RESET}
-  setup                      check your tools, offer to install missing ones
+  setup                      check this computer is ready and fix what is missing
   new [kind] [name]          add an app or shared package (guided when args are left out)
   list                       show every part and its kind
 
