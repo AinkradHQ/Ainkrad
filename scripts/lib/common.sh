@@ -24,22 +24,14 @@ die()  { printf '%serror:%s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
 hint() { printf '%s%s%s\n' "$DIM" "$*" "$RESET"; }
 
 # --- banner -----------------------------------------------------------------
-# banner "<what is running>": the AINKRAD wordmark in the brand's aurora gradient (teal → violet
+# banner "<what is running>": a compact AINKRAD wordmark in the brand's aurora gradient (teal → violet
 # → peach), then a line saying what runs and where. Once per ak command, only in a terminal, so
 # logs and machine output (ci-matrix) stay plain.
 banner() {
   [ -t 1 ] && [ -z "${AK_BANNER_SHOWN:-}" ] || return 0
   export AK_BANNER_SHOWN=1
-  # One letter per entry, its five rows separated by "|".
-  local letters=(
-    " █████  |██   ██ |███████ |██   ██ |██   ██ "
-    "██ |██ |██ |██ |██ "
-    "███    ██ |████   ██ |██ ██  ██ |██  ██ ██ |██   ████ "
-    "██   ██ |██  ██  |█████   |██  ██  |██   ██ "
-    "██████  |██   ██ |██████  |██   ██ |██   ██ "
-    " █████  |██   ██ |███████ |██   ██ |██   ██ "
-    "██████  |██   ██ |██   ██ |██   ██ |██████  "
-  )
+  # One letter per entry, its three rows separated by "|".
+  local letters=("╔═╗ |╠═╣ |╩ ╩ " "╦ |║ |╩ " "╔╗╔ |║║║ |╝╚╝ " "╦╔═ |╠╩╗ |╩ ╩ " "╦═╗ |╠╦╝ |╩╚═ " "╔═╗ |╠═╣ |╩ ╩ " "╔╦╗| ║║|═╩╝")
   # Aurora stops per letter: teal 3FE0D0 → violet 7B61FF → peach FFB199.
   local rgb=("63;224;208" "83;182;224" "103;139;240" "123;97;255" "167;124;221" "211;150;187" "255;177;153")
   local c256=(80 74 69 99 140 175 217) colours=() rows i r line
@@ -49,7 +41,7 @@ banner() {
     else colours[i]=$'\033[38;5;'"${c256[$i]}m"; fi
   done
   echo
-  for r in 0 1 2 3 4; do
+  for r in 0 1 2; do
     line=""
     for i in 0 1 2 3 4 5 6; do
       IFS='|' read -r -a rows <<<"${letters[$i]}"
