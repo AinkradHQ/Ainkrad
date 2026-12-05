@@ -2,7 +2,7 @@
 //! so the machine's session code runs without a real agent or a login.
 //!
 //! ```sh
-//! fake-agent tests/fixtures/claude.jsonl
+//! fake-agent tests/fixtures/claude.jsonl [delay-ms]
 //! ```
 //!
 //! Each script line is `{"dir": "out" | "in", "msg": <JSON-RPC>}`: `out` is what the client
@@ -13,7 +13,8 @@
 //! running prompt with `cancelled`. A prompt past the end of the script gets a short reply.
 //! A new process starts over, so a later `session/load` finds the recorded restart.
 //!
-//! `FAKE_AGENT_DELAY_MS` waits that long before each message, to watch a session by eye.
+//! `delay-ms` (or `FAKE_AGENT_DELAY_MS`) waits that long before each message, to watch a session
+//! by eye. The machine clears an agent's environment, so under it use the argument.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
@@ -53,8 +54,9 @@ fn main() {
             }
         })
         .collect();
-    let delay = std::env::var("FAKE_AGENT_DELAY_MS")
-        .ok()
+    let delay = std::env::args()
+        .nth(2)
+        .or_else(|| std::env::var("FAKE_AGENT_DELAY_MS").ok())
         .and_then(|ms| ms.parse().ok())
         .unwrap_or(0);
     let mut agent = Agent {

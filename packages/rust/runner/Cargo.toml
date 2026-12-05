@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 ainkrad-protocol = { path = "../protocol" }
+ainkrad-redact = { path = "../redact" }
 futures-util.workspace = true
+jiff.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 serde.workspace = true

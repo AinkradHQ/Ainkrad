@@ -91,11 +91,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ainkrad-redact"
+version = "0.0.0"
+dependencies = [
+ "aho-corasick",
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "ainkrad-runner"
 version = "0.0.0"
 dependencies = [
  "ainkrad-protocol",
+ "ainkrad-redact",
  "futures-util",
+ "jiff 1.1.0",
  "rustls",
  "rustls-platform-verifier",
  "serde",
