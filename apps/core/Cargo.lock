@@ -66,8 +66,11 @@ name = "ainkrad-core"
 version = "0.0.0"
 dependencies = [
  "ainkrad-protocol",
+ "hex",
  "laravel-rust",
  "mimalloc",
+ "serde",
+ "sha2",
  "tracing",
 ]
 

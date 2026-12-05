@@ -1,0 +1,84 @@
+use ainkrad_protocol::api;
+use laravel::auth::Authenticatable;
+use laravel::hash::PasswordHash;
+use laravel::model::model;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+/// What a device is. Stored as `app` or `runner`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// An app or a laptop's CLI.
+    App,
+    /// A machine that runs AI sessions.
+    Runner,
+}
+
+impl Kind {
+    /// The token prefix, so a leaked token says what it opens.
+    pub const fn token_prefix(self) -> &'static str {
+        match self {
+            Self::App => "ak_app_",
+            Self::Runner => "ak_run_",
+        }
+    }
+}
+
+impl From<Kind> for api::DeviceKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::App => Self::App,
+            Kind::Runner => Self::Runner,
+        }
+    }
+}
+
+/// An app, a laptop or a machine that holds a token. Revoked devices stay, so their history
+/// keeps a name, but their token no longer works.
+#[model]
+pub struct Device {
+    pub id: String,
+    pub kind: Kind,
+    pub name: String,
+    pub platform: String,
+    #[serde(skip)]
+    pub token_hash: String,
+    pub version: Option<String>,
+    pub last_seen_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+impl Device {
+    /// The device as the API shows it.
+    pub fn to_api(&self) -> api::Device {
+        api::Device {
+            id: self.id.clone().into(),
+            name: self.name.clone(),
+            kind: self.kind.into(),
+            platform: self.platform.clone(),
+            created_at: self.created_at,
+            last_seen_at: self.last_seen_at,
+        }
+    }
+}
+
+impl Authenticatable for Device {
+    type Id = String;
+
+    fn auth_id(&self) -> String {
+        self.id.clone()
+    }
+
+    /// Devices sign in with a token only.
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+}

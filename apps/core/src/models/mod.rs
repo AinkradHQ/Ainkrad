@@ -1,2 +1,6 @@
-//! Database models. The users model was removed with the web starter; Core's own come with
-//! their features (devices first).
+//! Database models.
+mod device;
+mod pair_code;
+
+pub use device::{Device, Kind};
+pub use pair_code::PairCode;

@@ -49,6 +49,14 @@ macro_rules! id {
             }
         }
 
+        /// Wraps a stored id without checking it, as reading JSON does. Use
+        /// [`parse`](Self::parse) for input from outside.
+        impl From<String> for $name {
+            fn from(s: String) -> Self {
+                Self(s)
+            }
+        }
+
         impl From<$name> for String {
             fn from(id: $name) -> String {
                 id.0

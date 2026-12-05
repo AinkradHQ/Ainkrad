@@ -60,6 +60,8 @@ pub enum ErrorCode {
     CursorExpired,
     /// 422: validation failed; see [`ErrorBody::fields`].
     Invalid,
+    /// 429: too many tries; wait for `Retry-After`.
+    RateLimited,
     /// 503: the session's machine is not connected.
     RunnerOffline,
     /// A code this build does not know, kept as sent.
@@ -96,6 +98,74 @@ pub struct Device {
     /// When Core last heard from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_at: Option<Timestamp>,
+}
+
+/// `POST /api/pair/claim`: trade a one-time code for a token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Claim {
+    /// The code, as `XXXX-XXXX`; case and the dash do not matter.
+    pub code: String,
+    /// What to call this device.
+    pub name: String,
+    /// Must match the kind the code was made for.
+    pub kind: DeviceKind,
+    /// OS and architecture, like `macos-arm64`.
+    pub platform: String,
+}
+
+/// The answer to [`Claim`]. The token is shown this once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Paired {
+    /// `ak_app_…` or `ak_run_…`; send it as `Authorization: Bearer`.
+    pub token: String,
+    /// The new device.
+    pub device: Device,
+}
+
+/// `POST /api/pair/codes`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewPairCode {
+    /// What the code will pair.
+    pub kind: DeviceKind,
+}
+
+/// A one-time pairing code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PairCode {
+    /// `XXXX-XXXX`.
+    pub code: String,
+    /// It stops working after this, 10 minutes from now.
+    pub expires_at: Timestamp,
+    /// For a machine code: the one-line install that pairs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
+}
+
+/// `PATCH /api/devices/{id}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rename {
+    /// The new name.
+    pub name: String,
+}
+
+/// `GET /api/me`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Me {
+    /// The device whose token was sent.
+    pub device: Device,
+    /// The Core it talks to.
+    pub core: CoreInfo,
+}
+
+/// Which Core answered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoreInfo {
+    /// The name the owner gave it.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// The API version, [`crate::API`].
+    pub api: u32,
 }
 
 /// A project: one repo and the sessions run on it.
@@ -383,8 +453,8 @@ mod tests {
         assert_eq!(state, SessionState::Unknown("paused".into()));
         assert_eq!(serde_json::to_value(&state).unwrap(), json!("paused"));
 
-        let code: ErrorCode = serde_json::from_value(json!("rate_limited")).unwrap();
-        assert_eq!(code, ErrorCode::Unknown("rate_limited".into()));
+        let code: ErrorCode = serde_json::from_value(json!("payment_required")).unwrap();
+        assert_eq!(code, ErrorCode::Unknown("payment_required".into()));
         let kind: DeviceKind = serde_json::from_value(json!("phone")).unwrap();
         assert_eq!(kind, DeviceKind::Unknown("phone".into()));
 
