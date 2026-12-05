@@ -1,0 +1,240 @@
+//! Sessions, first half (E2-6a): create, list, and `session.start` reaching the machine, at once
+//! when it is linked and on its next hello when it isn't.
+#![allow(clippy::unwrap_used)]
+
+use std::time::Duration;
+
+use ainkrad_protocol::link::{Down, Up};
+use futures_util::{SinkExt, StreamExt};
+use laravel::testing::prelude::*;
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn paired(app: &Application, kind: &str) -> (String, String) {
+    let model_kind = if kind == "app" {
+        app::models::Kind::App
+    } else {
+        app::models::Kind::Runner
+    };
+    let code = app::pairing::issue_code(model_kind, None).await.unwrap().0;
+    let json = app
+        .post("/api/pair/claim")
+        .json(json!({ "code": code, "name": "Box", "kind": kind, "platform": "linux-x64" }))
+        .await
+        .json();
+    (
+        json["token"].as_str().unwrap().to_owned(),
+        json["device"]["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn serve(app: &Application) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}", listener.local_addr().unwrap());
+    let router = app.clone().into_router();
+    laravel::task::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    address
+}
+
+/// A machine's link that has said hello and read its welcome.
+async fn linked(core: &str, token: &str) -> Socket {
+    let mut request = format!("{core}/api/runner/link")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let mut socket = tokio_tungstenite::connect_async(request).await.unwrap().0;
+    let hello = Up::Hello {
+        version: "1".into(),
+        platform: "linux-x64".into(),
+        agents: vec![],
+        sessions: vec![],
+    };
+    socket
+        .send(Message::text(serde_json::to_string(&hello).unwrap()))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut socket).await, Down::Welcome { .. }));
+    socket
+}
+
+/// The next frame that isn't a ping.
+async fn next(socket: &mut Socket) -> Down {
+    loop {
+        let frame = timeout(Duration::from_secs(5), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let Message::Text(text) = frame {
+            let down: Down = serde_json::from_str(&text).unwrap();
+            if down != Down::Ping {
+                return down;
+            }
+        }
+    }
+}
+
+async fn project(app: &Application, token: &str) -> String {
+    let body = json!({ "name": "demo", "repo_url": "https://github.com/example/demo.git", "default_branch": "main" });
+    app.post("/api/projects")
+        .token(token)
+        .json(body)
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[laravel::test]
+async fn a_start_waits_for_an_offline_machine_and_goes_out_on_its_hello(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (runner_token, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+
+    let created = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": project, "agent": "claude", "prompt": "Fix the login redirect\nIt loops.", "runner_id": runner }))
+        .await;
+    created.assert_created().assert_json(json!({
+        "project_id": project,
+        "runner_id": runner,
+        "agent": "claude",
+        "title": "Fix the login redirect",
+        "state": "starting",
+        "branch": "ainkrad/fix-the-login-redirect-it-loops",
+        "pending_ask": null,
+        "usage": { "input": 0, "output": 0, "cost_usd": null },
+    }));
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let events = app.get("/api/events").token(&token).await.json();
+    assert_eq!(
+        events.as_array().unwrap().last().unwrap()["kind"],
+        "session.created"
+    );
+
+    let mut machine = linked(&serve(&app).await, &runner_token).await;
+    let Down::SessionStart(start) = next(&mut machine).await else {
+        panic!("not a start")
+    };
+    assert_eq!(start.session_id.as_str(), id);
+    assert_eq!(start.prompt, "Fix the login redirect\nIt loops.");
+    assert_eq!(
+        start.repo_url.as_deref(),
+        Some("https://github.com/example/demo.git")
+    );
+    assert_eq!(
+        (start.branch.as_str(), start.base.as_str()),
+        ("ainkrad/fix-the-login-redirect-it-loops", "main")
+    );
+}
+
+#[laravel::test]
+async fn a_linked_machine_gets_its_start_at_once(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (runner_token, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let mut machine = linked(&serve(&app).await, &runner_token).await;
+
+    // No machine named: the only online one runs it. The same prompt again gets its own branch.
+    for branch in ["ainkrad/add-tests", "ainkrad/add-tests-2"] {
+        let created = app
+            .post("/api/sessions")
+            .token(&token)
+            .json(json!({ "project_id": project, "agent": "codex", "prompt": "Add tests" }))
+            .await;
+        created
+            .assert_created()
+            .assert_json(json!({ "runner_id": runner, "branch": branch }));
+        let Down::SessionStart(start) = next(&mut machine).await else {
+            panic!("not a start")
+        };
+        assert_eq!(start.branch, branch);
+    }
+
+    app.get(format!("/api/sessions?project={project}&state=starting"))
+        .token(&token)
+        .await
+        .assert_json_count(2);
+    app.get("/api/sessions?state=working")
+        .token(&token)
+        .await
+        .assert_json_count(0);
+    app.get("/api/sessions?project=prj_other")
+        .token(&token)
+        .await
+        .assert_json_count(0);
+}
+
+#[laravel::test]
+async fn the_machine_must_be_clear(app: Application) {
+    let (token, app_id) = paired(&app, "app").await;
+    let project = project(&app, &token).await;
+    let body = json!({ "project_id": project, "agent": "claude", "prompt": "Hi" });
+
+    let none = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body.clone())
+        .await;
+    none.assert_unprocessable().assert_json(json!({ "error": { "message": "No machine is online. Join one, or start one that has joined." } }));
+
+    let core = serve(&app).await;
+    let (first, _) = paired(&app, "runner").await;
+    let (second, _) = paired(&app, "runner").await;
+    let _a = linked(&core, &first).await;
+    let _b = linked(&core, &second).await;
+    let two = app.post("/api/sessions").token(&token).json(body).await;
+    two.assert_unprocessable().assert_json(
+        json!({ "error": { "message": "More than one machine is online. Pick one." } }),
+    );
+
+    for bad in [
+        json!({ "project_id": project, "agent": "Claude Code", "prompt": "Hi" }),
+        json!({ "project_id": project, "agent": "claude", "prompt": "" }),
+        json!({ "project_id": "prj_nope", "agent": "claude", "prompt": "Hi" }),
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": app_id }),
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "branch": "a..b" }),
+    ] {
+        app.post("/api/sessions")
+            .token(&token)
+            .json(bad)
+            .await
+            .assert_unprocessable();
+    }
+}
+
+#[laravel::test]
+async fn a_session_is_shown_by_id(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let body = json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner, "branch": "feature/x", "mode": "plan" });
+    let id = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body)
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.get(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json(
+            json!({ "id": id, "branch": "feature/x", "mode": "plan", "state": "starting" }),
+        );
+    app.get("/api/sessions/ses_nope")
+        .token(&token)
+        .await
+        .assert_not_found();
+}

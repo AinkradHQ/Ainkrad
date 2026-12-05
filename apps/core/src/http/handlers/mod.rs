@@ -7,3 +7,4 @@ pub mod me;
 pub mod pair;
 pub mod projects;
 pub mod runners;
+pub mod sessions;

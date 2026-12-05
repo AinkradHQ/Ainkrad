@@ -13,6 +13,7 @@ pub mod models;
 pub mod pairing;
 pub mod projects;
 pub mod routes;
+pub mod sessions;
 pub mod testing;
 
 pub use app::{configure, create};

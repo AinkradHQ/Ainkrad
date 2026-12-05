@@ -126,7 +126,7 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
         ack: Vec::new(),
     };
     let mut why = "the machine closed it";
-    if send(&mut socket, &welcome).await.is_ok() {
+    if send(&mut socket, &welcome).await.is_ok() && send_starts(&mut socket, &device.id).await {
         why = relay(&mut socket, &mut frames).await;
     }
     let _ = socket.send(Message::Close(None)).await;
@@ -137,6 +137,23 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
     {
         tracing::error!(%error, "couldn't mark the machine offline");
     }
+}
+
+/// Sends the starts the machine missed while it was away; `false` if the link broke.
+async fn send_starts(socket: &mut WebSocket, runner: &str) -> bool {
+    let starts = match crate::sessions::pending_starts(runner).await {
+        Ok(starts) => starts,
+        Err(error) => {
+            tracing::error!(%runner, %error, "couldn't read the machine's pending starts");
+            return true;
+        }
+    };
+    for start in &starts {
+        if send(socket, start).await.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 /// The first text frame, if it is `hello`.

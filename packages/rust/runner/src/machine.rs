@@ -28,10 +28,7 @@ pub fn run(state: &State) -> Result<()> {
         tokio::spawn(async move {
             while let Some(frame) = from_core.recv().await {
                 // Frames can carry logins and tokens: log the type only.
-                tracing::debug!(
-                    frame = frame_type(&frame),
-                    "no sessions yet to take this frame"
-                );
+                tracing::info!(frame = frame_type(&frame), "frame from Core");
             }
         });
         let hello = || Up::Hello {
