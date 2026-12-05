@@ -3,7 +3,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens};
-use crate::http::handlers::{devices, health, me, pair};
+use crate::http::handlers::{devices, events, health, me, pair};
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
 pub fn routes(route: &mut Router) {
@@ -25,6 +25,8 @@ pub fn routes(route: &mut Router) {
             route.get("/devices", devices::index);
             route.patch("/devices/{device}", devices::update);
             route.delete("/devices/{device}", devices::destroy);
+            route.get("/events", events::index);
+            route.get("/events/stream", events::stream);
         });
 
     route.fallback(async || laravel::abort(404));
