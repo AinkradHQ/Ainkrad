@@ -9,6 +9,7 @@ pub mod join;
 pub mod link;
 pub mod machine;
 pub mod state;
+pub mod workspace;
 
 /// What can go wrong, each said as one sentence the person can act on.
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +68,9 @@ pub enum Error {
         /// Why.
         source: std::io::Error,
     },
+    /// A git command failed, with git's own last line.
+    #[error("{0}")]
+    Git(String),
     /// A state file is there but can't be read as what it should be.
     #[error("{} is damaged: {message}", path.display())]
     BadFile {

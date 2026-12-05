@@ -1,0 +1,276 @@
+//! Where a session works: one bare clone per repo, and a git worktree per session on its own
+//! branch. Uses the `git` command, so the machine's own git setup (keys, credential helpers)
+//! applies.
+//!
+//! ```text
+//! repos/<name>.git   bare clone, shared by every session of that repo
+//! work/<session>     the session's worktree, on branch <branch> from <base>
+//! ```
+//!
+//! Calls block: run them with `spawn_blocking`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Mutex;
+
+use serde::Serialize;
+
+use crate::{Error, Result};
+
+/// The diff shown for one session stops growing past this.
+pub const DIFF_CAP: usize = 2 * 1024 * 1024;
+/// Shown in place of a patch that didn't fit under [`DIFF_CAP`].
+pub const TOO_LARGE: &str = "(too large to show)";
+
+// ponytail: one lock for every repo; per-repo locks if sessions start often enough to queue.
+static GIT: Mutex<()> = Mutex::new(());
+
+/// The `repos/` and `work/` folders under the machine's state folder.
+pub struct Workspace {
+    dir: PathBuf,
+}
+
+/// One changed file (contracts §AI Sessions, `/diff`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileDiff {
+    /// Its path in the worktree.
+    pub path: String,
+    /// `added`, `modified`, `deleted`, `renamed` or `untracked`.
+    pub status: String,
+    /// The unified diff, or [`TOO_LARGE`].
+    pub patch: String,
+}
+
+impl Workspace {
+    /// The workspace in the machine's state folder.
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    /// The session's worktree.
+    pub fn worktree(&self, session: &str) -> PathBuf {
+        self.dir.join("work").join(session)
+    }
+
+    /// Makes the session's worktree: clones the repo (or fetches it, if cloned before) and adds
+    /// a worktree on a new `branch` from `base` (`HEAD` = the repo's default branch). Without a
+    /// repo, an empty folder. If the worktree is already there (a start sent twice, a restart),
+    /// it is kept as it is.
+    pub fn prepare(
+        &self,
+        session: &str,
+        repo_url: Option<&str>,
+        branch: &str,
+        base: &str,
+    ) -> Result<PathBuf> {
+        let work = self.worktree(session);
+        if work.exists() {
+            return Ok(work);
+        }
+        let Some(url) = repo_url else {
+            fs::create_dir_all(&work).map_err(|source| io(&work, source))?;
+            return Ok(work);
+        };
+        check_branch(branch)?;
+        check_branch(base)?;
+        let _one_at_a_time = GIT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let repo = self.repo(url);
+        if repo.exists() {
+            git(&repo, ["remote", "set-url", "origin", url])?;
+        } else {
+            let parent = repo.parent().unwrap_or(&self.dir);
+            fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
+            git(
+                parent,
+                ["clone", "--bare", "--quiet", "--", url, &path_arg(&repo)],
+            )?;
+        }
+        // Remote branches land under origin/, so a fetch never touches a branch a worktree has.
+        git(
+            &repo,
+            [
+                "fetch",
+                "--quiet",
+                "--prune",
+                "origin",
+                "+refs/heads/*:refs/remotes/origin/*",
+            ],
+        )?;
+        git(&repo, ["remote", "set-head", "origin", "--auto"])?;
+        let start = format!("origin/{base}");
+        fs::create_dir_all(self.dir.join("work")).map_err(|source| io(&self.dir, source))?;
+        git(
+            &repo,
+            [
+                "worktree",
+                "add",
+                "--quiet",
+                "--no-track",
+                "-b",
+                branch,
+                &path_arg(&work),
+                &start,
+            ],
+        )?;
+        Ok(work)
+    }
+
+    /// What the session changed since it branched from `base`: commits, uncommitted edits and
+    /// new files. Patches add up to at most [`DIFF_CAP`]; the list stays whole.
+    pub fn diff(&self, session: &str, base: &str) -> Result<Vec<FileDiff>> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Ok(Vec::new());
+        }
+        check_branch(base)?;
+        let from = text(&git(
+            &work,
+            ["merge-base", "HEAD", &format!("origin/{base}")],
+        )?)
+        .trim()
+        .to_owned();
+        let mut files = Vec::new();
+        let listed = git(&work, ["diff", "--name-status", "-z", "-M", &from])?;
+        let mut fields = listed
+            .stdout
+            .split(|byte| *byte == 0)
+            .map(|field| String::from_utf8_lossy(field).into_owned());
+        while let Some(code) = fields.next().filter(|code| !code.is_empty()) {
+            let renamed = code.starts_with('R');
+            let path = if renamed {
+                fields.next();
+                fields.next()
+            } else {
+                fields.next()
+            };
+            let Some(path) = path else { break };
+            let status = match code.chars().next() {
+                Some('A') => "added",
+                Some('D') => "deleted",
+                Some('R') => "renamed",
+                _ => "modified",
+            };
+            let patch = text(&git(&work, ["diff", "-M", &from, "--", &path])?);
+            files.push(FileDiff {
+                path,
+                status: status.into(),
+                patch,
+            });
+        }
+        let untracked = git(&work, ["ls-files", "--others", "--exclude-standard", "-z"])?;
+        for path in untracked
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+        {
+            let path = String::from_utf8_lossy(path).into_owned();
+            // `--no-index` exits 1 when the files differ, which they always do here.
+            let patch = text(&run(
+                &work,
+                ["diff", "--no-index", "--", "/dev/null", &path],
+                &[0, 1],
+            )?);
+            files.push(FileDiff {
+                path,
+                status: "untracked".into(),
+                patch,
+            });
+        }
+        // Patches that fit are kept in order; one that doesn't is dropped, smaller ones after it
+        // may still fit.
+        let mut used = 0;
+        for file in &mut files {
+            if used + file.patch.len() > DIFF_CAP {
+                file.patch = TOO_LARGE.into();
+            } else {
+                used += file.patch.len();
+            }
+        }
+        Ok(files)
+    }
+
+    /// `repos/<name>.git`, the name read from the URL so the folder says which repo it is.
+    fn repo(&self, url: &str) -> PathBuf {
+        let name: String = url
+            .trim_end_matches('/')
+            .trim_end_matches(".git")
+            .split("://")
+            .last()
+            .unwrap_or(url)
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let name = name.trim_matches(|c| c == '-' || c == '.');
+        self.dir.join("repos").join(format!(
+            "{}.git",
+            if name.is_empty() { "repo" } else { name }
+        ))
+    }
+}
+
+/// A branch name git accepts that can't be read as an option.
+fn check_branch(name: &str) -> Result<()> {
+    let ok = name == "HEAD"
+        || (!name.starts_with('-')
+            && Command::new("git")
+                .args(["check-ref-format", "--branch", name])
+                .output()
+                .is_ok_and(|out| out.status.success()));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Git(format!(
+            "`{name}` isn't a branch name git accepts"
+        )))
+    }
+}
+
+fn git<const N: usize>(dir: &Path, args: [&str; N]) -> Result<Output> {
+    run(dir, args, &[0])
+}
+
+fn run<const N: usize>(dir: &Path, args: [&str; N], ok: &[i32]) -> Result<Output> {
+    let mut command = Command::new("git");
+    command
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    // Never wait on a password prompt nobody will see.
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    let output = command.output().map_err(|source| io(dir, source))?;
+    if output.status.code().is_some_and(|code| ok.contains(&code)) {
+        return Ok(output);
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let said = said.trim().lines().last().unwrap_or("it failed");
+    Err(Error::Git(format!(
+        "git {} failed: {said}",
+        args.first().copied().unwrap_or_default()
+    )))
+}
+
+fn text(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn path_arg(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn io(path: &Path, source: std::io::Error) -> Error {
+    Error::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
