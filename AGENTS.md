@@ -51,7 +51,9 @@ When two apps need the same code, move it to `packages/` and depend on that.
 | `ak setup [--check]` | check this computer is ready (tools, pinned Rust, settings, Postgres) and offer to fix what is missing |
 | `ak new [kind] [name]` | add a part — guided when arguments are left out |
 | `ak list` | every part and its kind |
-| `ak dev <part>` | run an app |
+| `ak dev <app>` | run an app |
+| `ak <app> [command]` | run an app's own command, e.g. `ak core migrate`; without one, list them |
+| `ak help` | every command, with examples (also `-h`, `--help`) |
 | `ak build\|test\|lint\|fmt\|clean [part]` | one part (by name or path), or every part |
 | `ak check` | the dependency rule |
 | `ak db` | start the dev Postgres (Docker) |

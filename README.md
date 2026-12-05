@@ -59,6 +59,8 @@ cd Ainkrad
 ./ak setup                  # first time: check this computer, fix what is missing, put ak on your PATH
 ak list                     # see the parts
 ak test                     # test every part
+ak dev core                 # run Core on http://127.0.0.1:7420
+ak core migrate             # run one of Core's own commands
 ak                          # every command
 ```
 
