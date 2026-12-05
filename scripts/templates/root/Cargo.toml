@@ -1,5 +1,5 @@
 # Rust workspace for every Rust app and shared crate. Laravel Rust apps
-# keep their own Cargo.toml and are listed in `exclude` by scripts/run.sh new.
+# keep their own Cargo.toml and are listed in `exclude` by ak new.
 # `cargo new` adds new crates to `members` by itself.
 [workspace]
 resolver = "3"

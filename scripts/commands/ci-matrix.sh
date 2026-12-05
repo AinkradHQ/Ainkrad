@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the CI matrix as JSON: the parts to lint and test, and the runner each needs.
 #
-#   scripts/run.sh ci-matrix [base-sha]
+#   ak ci-matrix [base-sha]
 #
 # With a base sha, only parts changed since it. A change outside apps/ (packages,
 # scripts, root config) checks every part, since apps build on those.

@@ -4,7 +4,7 @@
 [workspace]
 resolver = "3"
 members = ["packages/rust/protocol", "packages/rust/redact"]
-exclude = []
+exclude = ["apps/core"]
 
 [workspace.package]
 version = "0.0.0"

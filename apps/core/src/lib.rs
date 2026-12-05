@@ -1,0 +1,14 @@
+//! Ainkrad Core: the API server. It holds all state, keeps the event log, pairs devices and
+//! routes session work to machines.
+
+mod app;
+pub mod config;
+mod console;
+pub mod events;
+pub mod http;
+pub mod listeners;
+pub mod models;
+pub mod routes;
+pub mod testing;
+
+pub use app::{configure, create};

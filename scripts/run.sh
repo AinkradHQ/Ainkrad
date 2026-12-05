@@ -5,30 +5,57 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 help() {
+  local apps
+  apps="$(parts | grep '^apps/' | sed 's|apps/||' || true)"
   cat <<EOF
-${BOLD}Ainkrad${RESET} — scripts/run.sh <command> [args]
+${BOLD}Usage${RESET}  ak <command> [part] [args]          run it from any folder in the repo
 
-${BOLD}Get started${RESET}
-  setup                      check your tools, offer to install missing ones
-  new [kind] [name]          add an app or shared package (guided when args are left out)
-  list                       show every part and its kind
+${BOLD}First time${RESET}
+  ./ak setup                 check this computer, fix what is missing, put ak on your PATH
 
-${BOLD}Work on parts${RESET}  — leave out <part> to run on every part
-  dev   <part>               run an app
-  build [part]               build
-  test  [part]               run tests
-  lint  [part]               check formatting and lints
+${BOLD}Run${RESET}
+  dev <app>                  run an app (Core: http://127.0.0.1:7420)
+  <app> [command]            run an app's own command; without one, list them
+  db                         start the dev Postgres (Docker, 127.0.0.1:5432, database ainkrad)
+
+${BOLD}Check and build${RESET}  — leave out the part to run on every part
+  test  [part]               run the tests
+  lint  [part]               check formatting and lints (what CI runs)
   fmt   [part]               format the code
-  clean [part]               remove build output
+  build [part]               build
+  clean [part]               delete build output
 
-${BOLD}Repository${RESET}
-  db                         start the dev Postgres (Docker, 127.0.0.1:5432, database 'ainkrad')
-  check                      enforce the rule: apps use packages, never each other
-  ci-matrix [base-sha]       the parts CI checks (used by the workflow)
+${BOLD}Project${RESET}
+  setup [--check]            check this computer is ready and fix what is missing
+  list                       every part and its kind
+  new [kind] [name]          add an app or a shared package (guided without arguments)
+  env [part]                 write each app's .env from the root .env (every command does it too)
+  check                      the dependency rule: apps use packages, never each other
+  help                       this screen (also -h, --help)
 
-${DIM}<part> is a name like 'runner' or 'proto', or a path like apps/runner.
-Every command takes --help.${RESET}
+${BOLD}Examples${RESET}
+  ak dev core                start Core
+  ak core migrate            create Core's tables
+  ak core route:list         list Core's routes
+  ak test core               test one part
+  ak lint                    lint every part
+
 EOF
+  printf '%sApps: %s. Parts are named like core or protocol, or by path (packages/rust/redact).\n' "$DIM" \
+    "$(echo "$apps" | paste -sd ',' - | sed 's/,/, /g')"
+  printf 'Most commands take --help.%s\n' "$RESET"
+}
+
+# app_command <dir> [args]: an app's own command line, run in its folder.
+app_command() {
+  local dir="$1"; shift
+  sync_env "$dir"
+  case "$(kind_of "$dir")" in
+    laravel) [ $# -gt 0 ] || set -- list
+             (cd "$ROOT/$dir" && cargo run -q -- "$@") ;;
+    rust)    (cd "$ROOT/$dir" && cargo run -q -- "$@") ;;
+    *)       die "$dir has no command line of its own; try: ak dev ${dir#apps/}" ;;
+  esac
 }
 
 # resolve <part> -> its folder, by name or path
@@ -36,7 +63,7 @@ resolve() {
   local p="${1%/}" hit
   [ -f "$ROOT/$p/Makefile" ] && { echo "$p"; return; }
   hit="$(parts | grep -E "(^|/)$p$" || true)"
-  [ -n "$hit" ] || die "no part named '$1' — see: scripts/run.sh list"
+  [ -n "$hit" ] || die "no part named '$1' — see: ak list"
   [ "$(echo "$hit" | wc -l)" -eq 1 ] || die "'$1' matches several parts — use its path: $(echo "$hit" | tr '\n' ' ')"
   echo "$hit"
 }
@@ -45,22 +72,35 @@ resolve() {
 task() {
   local target="$1" dirs d
   if [ -n "${2:-}" ]; then dirs="$(resolve "$2")"; else dirs="$(parts)"; fi
-  [ -n "$dirs" ] || { info "no parts yet — add one with: scripts/run.sh new"; return; }
-  for d in $dirs; do step "$target $d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
+  [ -n "$dirs" ] || { info "no parts yet — add one with: ak new"; return; }
+  for d in $dirs; do step "$target $d"; sync_env "$d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
 }
 
 list() {
   local p
-  [ -n "$(parts)" ] || { info "no parts yet — add one with: scripts/run.sh new"; return; }
+  [ -n "$(parts)" ] || { info "no parts yet — add one with: ak new"; return; }
   printf "${BOLD}%-28s %s${RESET}\n" PART KIND
   for p in $(parts); do printf '%-28s %s\n' "$p" "$(kind_of "$p")"; done
 }
 
 cmd="${1:-help}"; shift || true
+case "$cmd" in -h|--help) cmd=help ;; esac
+# setup prints its own banner (with the machine); ci-matrix is machine output.
+case "$cmd" in
+  setup|ci-matrix) ;;
+  *) branch="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
+     banner "$cmd${*:+ $*}${branch:+  ·  $branch}" ;;
+esac
 case "$cmd" in
   help|-h|--help)          help ;;
   setup|new|check|ci-matrix) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
   list)                    list ;;
+  env)
+    if [ -n "${1:-}" ]; then dirs="$(resolve "$1")"; else dirs="$(parts)"; fi
+    for d in $dirs; do
+      [ -f "$ROOT/$d/.env.example" ] || continue
+      sync_env "$d" && ok "$d/.env"
+    done ;;
   db)
     require docker "install Docker Desktop"
     docker start ainkrad-pg >/dev/null 2>&1 || docker run -d --name ainkrad-pg --restart unless-stopped \
@@ -72,15 +112,21 @@ case "$cmd" in
   dev)
     part="${1:-}"
     if [ -z "$part" ]; then
-      is_tty || die "usage: scripts/run.sh dev <part>"
+      is_tty || die "usage: ak dev <part>"
       apps="$(parts | grep '^apps/' || true)"
-      [ -n "$apps" ] || die "no apps yet — add one with: scripts/run.sh new"
+      [ -n "$apps" ] || die "no apps yet — add one with: ak new"
       # shellcheck disable=SC2086 # one option per app
       part="$(choose "Which app" $apps)"
     fi
-    make -C "$ROOT/$(resolve "$part")" --no-print-directory dev ;;
+    part="$(resolve "$part")"; sync_env "$part"
+    make -C "$ROOT/$part" --no-print-directory dev ;;
   build|test|lint|fmt|clean)
-    [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: scripts/run.sh $cmd [part]"; exit 0; }
+    [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: ak $cmd [part]"; exit 0; }
     task "$cmd" "${1:-}" ;;
-  *) help; echo; die "unknown command '$cmd'" ;;
+  *)
+    if [ ! -f "$ROOT/apps/$cmd/Makefile" ]; then
+      parts | grep -qE "/$cmd$" && die "$cmd is a package, with no commands of its own; try: ak test $cmd"
+      help; echo; die "unknown command '$cmd'"
+    fi
+    app_command "apps/$cmd" "$@" ;;
 esac
