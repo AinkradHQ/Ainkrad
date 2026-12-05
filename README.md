@@ -56,7 +56,7 @@ ones are missing and offers to install them.
 ```sh
 git clone https://github.com/AinkradHQ/Ainkrad.git
 cd Ainkrad
-scripts/run.sh setup        # check your tools
+scripts/run.sh setup        # check this computer is ready; offers to fix what is missing
 scripts/run.sh list         # see the parts
 scripts/run.sh test         # test every part
 scripts/run.sh              # every command

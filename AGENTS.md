@@ -4,7 +4,7 @@ How to work in this repository, for people and AI agents. Read it before your fi
 
 ## Start here
 
-1. Run `scripts/run.sh setup` to check your tools.
+1. Run `scripts/run.sh setup` to check this computer is ready, and let it fix what is missing.
 2. Run `scripts/run.sh list` to see which parts exist.
 3. Read the part you will change: its folder under `apps/` or `packages/`, and its `Makefile`.
 
@@ -47,7 +47,7 @@ When two apps need the same code, move it to `packages/` and depend on that.
 
 | Command | Does |
 |---|---|
-| `scripts/run.sh setup [--check]` | check tools; offers Homebrew installs for missing ones |
+| `scripts/run.sh setup [--check]` | check this computer is ready (tools, pinned Rust, settings, Postgres) and offer to fix what is missing |
 | `scripts/run.sh new [kind] [name]` | add a part — guided when arguments are left out |
 | `scripts/run.sh list` | every part and its kind |
 | `scripts/run.sh dev <part>` | run an app |
