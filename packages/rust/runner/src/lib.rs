@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 mod acp;
+pub mod agents;
 mod diff;
 pub mod join;
 pub mod link;
@@ -13,6 +14,7 @@ pub mod machine;
 pub mod outbox;
 pub mod session;
 pub mod state;
+pub mod status;
 pub mod workspace;
 
 /// What can go wrong, each said as one sentence the person can act on.

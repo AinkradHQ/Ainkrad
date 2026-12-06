@@ -98,6 +98,7 @@ impl Drop for Agent {
         if let Some(pid) = self.child.id() {
             let _ = std::process::Command::new("kill")
                 .args(["-KILL", &format!("-{pid}")])
+                .stderr(Stdio::null())
                 .status();
         }
         let _ = self.child.start_kill();
