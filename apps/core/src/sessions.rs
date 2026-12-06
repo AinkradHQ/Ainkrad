@@ -10,6 +10,7 @@ use laravel::model::{create, update};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::{Hub, NoReply};
+use crate::logins;
 use crate::models::{Device, Kind, Project, Session, State};
 use crate::session_state::{self, Action, Input, Snapshot};
 use crate::session_updates;
@@ -65,7 +66,7 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
     // Offline: it stays `starting` and goes out on the machine's next hello.
     hub.send(
         &session.runner_id,
-        start_frame(&session, new.project.repo_url.clone()),
+        start_frame(&session, new.project.repo_url.clone()).await?,
     )
     .await;
     Ok(session)
@@ -84,13 +85,15 @@ pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
         let repo_url = Project::find(&session.project_id)
             .await?
             .and_then(|project| project.repo_url);
-        frames.push(start_frame(&session, repo_url));
+        frames.push(start_frame(&session, repo_url).await?);
     }
     Ok(frames)
 }
 
-fn start_frame(session: &Session, repo_url: Option<String>) -> Down {
-    Down::SessionStart(Box::new(SessionStart {
+/// Read fresh at every send, so a resend carries the newest login.
+async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Result<Down> {
+    let login = logins::for_start(&session.agent).await?;
+    Ok(Down::SessionStart(Box::new(SessionStart {
         session_id: session.id.clone().into(),
         agent: session.agent.clone(),
         repo_url,
@@ -99,11 +102,11 @@ fn start_frame(session: &Session, repo_url: Option<String>) -> Down {
         prompt: session.prompt.clone(),
         mode: session.mode.clone(),
         env: Default::default(),
-        // Logins arrive with E2-9 and GitHub with E2-10.
-        login: None,
+        login,
+        // GitHub arrives with E2-10.
         github: None,
         resume: None,
-    }))
+    })))
 }
 
 /// Sends the user's next turn. The session counts as working at once, so a second prompt

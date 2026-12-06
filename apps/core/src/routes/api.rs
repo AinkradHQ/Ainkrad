@@ -4,8 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    devices, events, health, link, me, pair, projects, runners, session_actions, session_history,
-    sessions,
+    devices, events, health, link, logins, me, pair, projects, runners, session_actions,
+    session_history, sessions,
 };
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
@@ -32,6 +32,9 @@ pub fn routes(route: &mut Router) {
             route.get("/events", events::index);
             route.get("/events/stream", events::stream);
             route.get("/runners", runners::index);
+            route.get("/logins", logins::index);
+            route.put("/logins/{agent}", logins::update);
+            route.delete("/logins/{agent}", logins::destroy);
             route.get("/projects", projects::index);
             route.post("/projects", projects::store);
             route.get("/projects/{project}", projects::show);
@@ -55,6 +58,7 @@ pub fn routes(route: &mut Router) {
             route
                 .get("/runner/link", link::show)
                 .middleware(Timeout::none());
+            route.put("/runner/logins/{agent}", logins::runner_update);
         });
 
     route.fallback(async || laravel::abort(404));

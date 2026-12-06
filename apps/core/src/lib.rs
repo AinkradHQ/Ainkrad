@@ -9,6 +9,7 @@ pub mod events;
 pub mod http;
 pub mod hub;
 pub mod listeners;
+pub mod logins;
 pub mod models;
 pub mod pairing;
 pub mod projects;
