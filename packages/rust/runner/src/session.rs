@@ -14,25 +14,21 @@
 //! ponytail: one frame per row, no batching; rows aren't buffered for a dropped link or a restart
 //! (E3-7).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 
-use ainkrad_protocol::api::{Ask, AskOption, SessionState, SessionUpdateRow, Update};
+use ainkrad_protocol::api::{Ask, AskOption, SessionState, Update};
 use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{Down, SessionStart, Up};
+use ainkrad_protocol::link::{Down, Resume, SessionStart, Up};
 use ainkrad_redact::Redactor;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 
+use crate::acp::Agent;
+use crate::outbox::{Meta, Outbox};
 use crate::state::Config;
 use crate::workspace::Workspace;
-
-/// The environment an agent keeps from the machine's; everything else comes from the session.
-const KEPT_ENV: &[&str] = &["PATH", "HOME", "USER", "LANG", "TERM", "SHELL", "TMPDIR"];
 
 /// The machine's live sessions.
 pub struct Sessions {
@@ -46,7 +42,7 @@ struct Shared {
     logs: PathBuf,
     config: Config,
     redactor: Redactor,
-    up: mpsc::Sender<Up>,
+    outbox: Arc<Outbox>,
 }
 
 /// What Core asks of a running session.
@@ -58,22 +54,33 @@ enum Command {
 }
 
 impl Sessions {
-    /// Sessions keeping their worktrees and logs in the state folder `dir`, sending to Core
-    /// through `up`. `token` is masked wherever it shows up.
+    /// Sessions keeping their worktrees, rows and logs in the state folder `dir`, sending to
+    /// Core through `up`. `token` is masked wherever it shows up. Sessions a previous run left
+    /// are picked up again: they wait for a prompt, which reloads the agent's session. Call it
+    /// inside the tokio runtime.
     pub fn new(dir: &Path, config: Config, token: &str, up: mpsc::Sender<Up>) -> Self {
         let mut redactor = Redactor::new();
         redactor.known("machine_token", token);
-        let shared = Shared {
+        let (outbox, restored) = Outbox::open(dir, up);
+        let shared = Arc::new(Shared {
             workspace: Workspace::at(dir),
             logs: dir.join("logs"),
             config,
             redactor,
-            up,
-        };
-        Self {
-            shared: Arc::new(shared),
-            live: HashMap::new(),
+            outbox,
+        });
+        let mut live = HashMap::new();
+        for (id, meta) in restored {
+            let (commands, receiver) = mpsc::unbounded_channel();
+            live.insert(id.clone(), commands);
+            tokio::spawn(resume(Arc::clone(&shared), id, meta, receiver));
         }
+        Self { shared, live }
+    }
+
+    /// The rows on their way to Core; `hello` reads where each session stands from it.
+    pub fn outbox(&self) -> Arc<Outbox> {
+        Arc::clone(&self.shared.outbox)
     }
 
     /// Takes one frame from Core. Call it inside the tokio runtime.
@@ -94,7 +101,10 @@ impl Sessions {
             // Dropping its sender ends the session.
             Down::SessionEnd { session_id } => {
                 self.live.remove(&session_id);
+                self.shared.outbox.end(&session_id);
             }
+            Down::Welcome { ack, .. } => self.shared.outbox.welcome(&ack),
+            Down::Ack(ack) => self.shared.outbox.ack(&ack),
             _ => {}
         }
     }
@@ -121,9 +131,7 @@ impl Sessions {
                 "This machine is busy: it already runs {} sessions, its limit (max_sessions in config.toml).",
                 self.live.len()
             );
-            let up = self.shared.up.clone();
-            tokio::spawn(async move { fail(&up, id, error).await });
-            return;
+            return fail(&self.shared, &id, error);
         }
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);
@@ -131,28 +139,61 @@ impl Sessions {
     }
 }
 
-async fn fail(up: &mpsc::Sender<Up>, session_id: SessionId, error: String) {
+/// A row, so it reaches Core in order after the session's other rows, through a dropped link.
+fn fail(shared: &Shared, session_id: &SessionId, error: String) {
     tracing::warn!(session = %session_id, %error, "session failed");
-    let _ = up
-        .send(Up::SessionState {
-            session_id,
-            state: SessionState::Failed,
-            error: Some(error),
-        })
-        .await;
+    let failed = Update::State {
+        state: SessionState::Failed,
+        error: Some(error),
+    };
+    shared.outbox.push(session_id, failed);
+}
+
+/// A session a previous run left: waits for a prompt, then reloads the agent's session.
+async fn resume(
+    shared: Arc<Shared>,
+    id: SessionId,
+    meta: Meta,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+) {
+    let mut mode = meta.mode;
+    let prompt = loop {
+        match commands.recv().await {
+            None => return,
+            Some(Command::Prompt(text)) => break text,
+            Some(Command::Mode(chosen)) => mode = Some(chosen),
+            Some(_) => {}
+        }
+    };
+    let start = SessionStart {
+        session_id: id,
+        agent: meta.agent,
+        repo_url: meta.repo_url,
+        branch: meta.branch,
+        base: meta.base,
+        prompt,
+        mode,
+        env: BTreeMap::new(),
+        login: None,
+        github: None,
+        resume: Some(Resume {
+            acp_session_id: meta.acp_id,
+        }),
+    };
+    run(shared, start, commands).await;
 }
 
 async fn run(shared: Arc<Shared>, start: SessionStart, commands: mpsc::UnboundedReceiver<Command>) {
     let id = start.session_id.clone();
     let mut session = match Session::open(Arc::clone(&shared), &start, commands).await {
         Ok(session) => session,
-        Err(Stop::Failed(error)) => return fail(&shared.up, id, error).await,
+        Err(Stop::Failed(error)) => return fail(&shared, &id, error),
         Err(Stop::Ended) => return,
     };
     // Dropping the session stops its agent.
     let result = session.serve(start.prompt).await;
     if let Err(Stop::Failed(error)) = result {
-        fail(&shared.up, id, error).await;
+        fail(&shared, &id, error);
     }
 }
 
@@ -169,8 +210,9 @@ struct Session {
     shared: Arc<Shared>,
     commands: mpsc::UnboundedReceiver<Command>,
     agent: Agent,
-    acp_id: String,
-    seq: u64,
+    meta: Meta,
+    /// While `session/load` replays the history Core already has: its updates aren't rows.
+    loading: bool,
     queued: VecDeque<String>,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
@@ -214,34 +256,52 @@ impl Session {
         let log = shared.logs.join(format!("{}.log", start.session_id));
         let agent = Agent::spawn(&config.command, &work, &start.env, &log)
             .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;
+        let meta = Meta {
+            agent: start.agent.clone(),
+            repo_url: start.repo_url.clone(),
+            branch: start.branch.clone(),
+            base: start.base.clone(),
+            mode: start.mode.clone(),
+            acp_id: String::new(),
+            state: SessionState::Working,
+        };
         let mut session = Self {
             id: start.session_id.clone(),
             shared,
             commands,
             agent,
-            acp_id: String::new(),
-            seq: 0,
+            meta,
+            loading: false,
             queued: VecDeque::new(),
             asks: HashMap::new(),
         };
-        session
-            .call(
-                "initialize",
-                json!({ "protocolVersion": 1, "clientCapabilities": {} }),
-            )
-            .await?;
-        let new = session
-            .call("session/new", json!({ "cwd": work, "mcpServers": [] }))
-            .await?;
-        session.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
-        if let Some(mode) = start.mode.clone().or(config.ask_mode) {
-            session
-                .call(
-                    "session/set_mode",
-                    json!({ "sessionId": session.acp_id, "modeId": mode }),
-                )
-                .await?;
+        let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
+        let init = session.call("initialize", init).await?;
+        let resumable = init["agentCapabilities"]["loadSession"] == true;
+        let cwd = json!({ "cwd": work, "mcpServers": [] });
+        match &start.resume {
+            Some(Resume { acp_session_id }) if resumable => {
+                let mut params = cwd;
+                params["sessionId"] = json!(acp_session_id);
+                session.loading = true;
+                session.call("session/load", params).await?;
+                session.loading = false;
+                session.meta.acp_id.clone_from(acp_session_id);
+            }
+            resume => {
+                let new = session.call("session/new", cwd).await?;
+                session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
+                if resume.is_some() {
+                    let note = "This agent can't reload a session, so it starts a new one: it doesn't remember the earlier turns.";
+                    session.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
+                }
+            }
         }
+        if let Some(mode) = start.mode.clone().or(config.ask_mode) {
+            let params = json!({ "sessionId": session.meta.acp_id, "modeId": mode });
+            session.call("session/set_mode", params).await?;
+        }
+        session.set_state(SessionState::Working);
         Ok(session)
     }
 
@@ -253,13 +313,12 @@ impl Session {
                 Some(text) => text,
                 None => self.idle().await?,
             };
+            self.set_state(SessionState::Working);
             self.emit(Update::User {
                 text: text.clone(),
                 attachments: Vec::new(),
-            })
-            .await;
-            let prompt =
-                json!({ "sessionId": self.acp_id, "prompt": [{ "type": "text", "text": text }] });
+            });
+            let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": [{ "type": "text", "text": text }] });
             let result = self.call("session/prompt", prompt).await?;
             let stop_reason = result["stopReason"]
                 .as_str()
@@ -271,7 +330,8 @@ impl Session {
                 .cloned();
             // A request the agent left open is dead once its turn is over.
             self.asks.clear();
-            self.emit(Update::TurnEnd { stop_reason, usage }).await;
+            self.emit(Update::TurnEnd { stop_reason, usage });
+            self.set_state(SessionState::Waiting);
         }
     }
 
@@ -326,10 +386,11 @@ impl Session {
                 };
                 let outcome = json!({ "outcome": "selected", "optionId": option_id });
                 self.reply(id, json!({ "outcome": outcome })).await;
-                self.emit(Update::Answer { ask_id, option_id }).await;
+                self.emit(Update::Answer { ask_id, option_id });
+                self.set_state(SessionState::Working);
             }
             Command::Cancel => {
-                let params = json!({ "sessionId": self.acp_id });
+                let params = json!({ "sessionId": self.meta.acp_id });
                 let cancel =
                     json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": params });
                 let _ = self.agent.write(&cancel).await;
@@ -340,7 +401,7 @@ impl Session {
             }
             // Its answer is skipped like any answer nobody waits for.
             Command::Mode(mode) => {
-                let params = json!({ "sessionId": self.acp_id, "modeId": mode });
+                let params = json!({ "sessionId": self.meta.acp_id, "modeId": mode });
                 let _ = self.agent.request("session/set_mode", params).await;
             }
         }
@@ -364,13 +425,14 @@ impl Session {
     async fn take_from_agent(&mut self, msg: Value) {
         let id = msg.get("id").cloned();
         match (msg["method"].as_str(), id) {
+            (Some("session/update"), _) if self.loading => {}
             (Some("session/update"), _) => {
                 let mut update = msg["params"]["update"].clone();
                 self.shared.redactor.json(&mut update);
-                self.emit(Update::Acp(update)).await;
+                self.emit(Update::Acp(update));
             }
             (Some("session/request_permission"), Some(id)) => {
-                let ask_id = format!("ask-{}", self.seq + 1);
+                let ask_id = format!("ask-{}", self.shared.outbox.next_seq(&self.id));
                 let mut tool_call = msg["params"]["toolCall"].clone();
                 self.shared.redactor.json(&mut tool_call);
                 let options = msg["params"]["options"]
@@ -388,8 +450,7 @@ impl Session {
                     ask_id,
                     tool_call,
                     options,
-                }))
-                .await;
+                }));
             }
             (Some(method), Some(id)) => {
                 let error = json!({ "code": -32601, "message": format!("{method} isn't offered") });
@@ -403,112 +464,12 @@ impl Session {
         }
     }
 
-    async fn emit(&mut self, update: Update) {
-        self.seq += 1;
-        let row = SessionUpdateRow {
-            seq: self.seq,
-            at: jiff::Timestamp::now(),
-            update,
-        };
-        let _ = self
-            .shared
-            .up
-            .send(Up::SessionEvents {
-                session_id: self.id.clone(),
-                events: vec![row],
-            })
-            .await;
-    }
-}
-
-/// An agent process speaking ACP over its stdio.
-struct Agent {
-    child: Child,
-    stdin: ChildStdin,
-    from: mpsc::Receiver<Value>,
-    next_id: u64,
-}
-
-impl Agent {
-    fn spawn(
-        command: &[String],
-        cwd: &Path,
-        env: &std::collections::BTreeMap<String, String>,
-        log: &Path,
-    ) -> std::io::Result<Self> {
-        let (program, args) = command
-            .split_first()
-            .ok_or_else(|| std::io::Error::other("its command in config.toml is empty"))?;
-        if let Some(folder) = log.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let mut child = tokio::process::Command::new(program)
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .envs(
-                KEPT_ENV
-                    .iter()
-                    .filter_map(|key| std::env::var(key).ok().map(|value| (*key, value))),
-            )
-            .envs(env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(std::fs::File::create(log)?)
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()?;
-        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-        let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
-            return Err(std::io::Error::other("no pipes to it"));
-        };
-        let (to_session, from) = mpsc::channel(256);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                match serde_json::from_str::<Value>(&line) {
-                    Ok(msg) => {
-                        if to_session.send(msg).await.is_err() {
-                            return;
-                        }
-                    }
-                    Err(_) => tracing::debug!("skipped a line from the agent that isn't JSON"),
-                }
-            }
-        });
-        Ok(Self {
-            child,
-            stdin,
-            from,
-            next_id: 0,
-        })
+    fn emit(&self, update: Update) {
+        self.shared.outbox.push(&self.id, update);
     }
 
-    async fn request(&mut self, method: &str, params: Value) -> std::io::Result<u64> {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-            .await?;
-        Ok(id)
-    }
-
-    async fn write(&mut self, msg: &Value) -> std::io::Result<()> {
-        let mut line = msg.to_string();
-        line.push('\n');
-        self.stdin.write_all(line.as_bytes()).await?;
-        self.stdin.flush().await
-    }
-}
-
-/// Stops the agent and whatever it started (`npx` runs the agent as its child), however the
-/// session ends, even while it is still opening.
-impl Drop for Agent {
-    fn drop(&mut self) {
-        if let Some(pid) = self.child.id() {
-            let _ = std::process::Command::new("kill")
-                .args(["-KILL", &format!("-{pid}")])
-                .status();
-        }
-        let _ = self.child.start_kill();
+    fn set_state(&mut self, state: SessionState) {
+        self.meta.state = state;
+        self.shared.outbox.save(&self.id, &self.meta);
     }
 }

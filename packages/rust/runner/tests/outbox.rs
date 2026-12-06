@@ -1,0 +1,239 @@
+//! Rows survive a dropped link and a restart (E3-7), against the fake agent.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use ainkrad_protocol::api::{SessionState, SessionUpdateRow, Update};
+use ainkrad_protocol::ids::{DeviceId, SessionId};
+use ainkrad_protocol::link::{Ack, Down, SessionStart, Up};
+use ainkrad_runner::session::Sessions;
+use ainkrad_runner::state::{AgentConfig, Config};
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+fn sessions(dir: &Path) -> (Sessions, mpsc::Receiver<Up>) {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let agent = |name: &str| AgentConfig {
+        name: name.into(),
+        command: vec![
+            env!("CARGO_BIN_EXE_fake-agent").into(),
+            format!("{script}/{name}.jsonl"),
+        ],
+        ask_mode: (name == "claude").then(|| "default".into()),
+    };
+    let config = Config {
+        max_sessions: 4,
+        agents: BTreeMap::from([
+            ("claude".into(), agent("claude")),
+            ("codex".into(), agent("codex")),
+        ]),
+    };
+    let (up, from_machine) = mpsc::channel(1024);
+    (
+        Sessions::new(dir, config, "ak_run_machine_secret", up),
+        from_machine,
+    )
+}
+
+fn start(agent: &str) -> (SessionId, Down) {
+    let id = SessionId::generate();
+    let start = SessionStart {
+        session_id: id.clone(),
+        agent: agent.into(),
+        repo_url: None,
+        branch: "ainkrad/test".into(),
+        base: "HEAD".into(),
+        prompt: "Fix it".into(),
+        mode: None,
+        env: BTreeMap::new(),
+        login: None,
+        github: None,
+        resume: None,
+    };
+    (id, Down::SessionStart(Box::new(start)))
+}
+
+/// Rows until one matches `until`.
+async fn rows_until(
+    from: &mut mpsc::Receiver<Up>,
+    until: impl Fn(&Update) -> bool,
+) -> Vec<SessionUpdateRow> {
+    let mut rows = Vec::new();
+    loop {
+        let frame = timeout(Duration::from_secs(10), from.recv())
+            .await
+            .expect("the machine went quiet")
+            .unwrap();
+        let Up::SessionEvents { events, .. } = frame else {
+            continue;
+        };
+        for row in events {
+            let done = until(&row.update);
+            rows.push(row);
+            if done {
+                return rows;
+            }
+        }
+    }
+}
+
+async fn quiet(from: &mut mpsc::Receiver<Up>) -> bool {
+    timeout(Duration::from_millis(500), from.recv())
+        .await
+        .is_err()
+}
+
+fn seqs(rows: &[SessionUpdateRow]) -> Vec<u64> {
+    rows.iter().map(|row| row.seq).collect()
+}
+
+#[test]
+fn a_killed_machine_picks_its_sessions_up_again() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // The first run gets to the agent's first question, then dies with nothing acked.
+    let first = tokio::runtime::Runtime::new().unwrap();
+    let (id, before) = first.block_on(async {
+        let (mut sessions, mut from) = sessions(dir.path());
+        let (id, frame) = start("claude");
+        sessions.handle(frame);
+        let rows = rows_until(&mut from, |update| matches!(update, Update::Ask(_))).await;
+        (id, rows)
+    });
+    first.shutdown_background();
+    let asked = before.last().unwrap().seq;
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (mut sessions, mut from) = sessions(dir.path());
+        let marks = sessions.outbox().marks();
+        assert_eq!(marks.len(), 1);
+        assert_eq!((&marks[0].id, &marks[0].state, marks[0].last_seq), (&id, &SessionState::Interrupted, asked + 1));
+
+        // Everything unacked goes again, in order, ending with the interruption.
+        let resent = rows_until(&mut from, |update| matches!(update, Update::State { .. })).await;
+        assert_eq!(seqs(&resent), (1..=asked + 1).collect::<Vec<_>>());
+        assert!(matches!(&resent.last().unwrap().update, Update::State { state: SessionState::Interrupted, .. }));
+
+        // A reconnect where Core has everything sends nothing again.
+        sessions.handle(Down::Welcome { runner_id: DeviceId::generate(), ack: vec![Ack { session_id: id.clone(), seq: asked + 1 }] });
+        assert!(quiet(&mut from).await);
+
+        // The next prompt reloads the agent's session; its replayed history isn't sent as rows.
+        sessions.handle(Down::SessionPrompt { session_id: id.clone(), text: "Go on".into(), attachments: None });
+        let turn = rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
+        assert_eq!(seqs(&turn), (asked + 2..asked + 2 + turn.len() as u64).collect::<Vec<_>>());
+        assert!(matches!(&turn[0].update, Update::User { text, .. } if text == "Go on"));
+        let replayed = turn.iter().any(|row| matches!(&row.update, Update::Acp(acp) if acp["sessionUpdate"] == "user_message_chunk"));
+        assert!(!replayed, "the reloaded history was sent again");
+        assert!(matches!(&turn.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn"));
+    });
+}
+
+#[tokio::test]
+async fn acks_while_a_session_opens_keep_its_numbering() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut sessions, mut from) = sessions(dir.path());
+    let (id, frame) = start("claude");
+    sessions.handle(frame);
+    // Like Core: ack every frame as it arrives, from the first row on.
+    let mut rows: Vec<SessionUpdateRow> = Vec::new();
+    while !rows.iter().any(|row| matches!(row.update, Update::Ask(_))) {
+        let frame = timeout(Duration::from_secs(10), from.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let Up::SessionEvents { events, .. } = frame else {
+            continue;
+        };
+        sessions.handle(Down::Ack(Ack {
+            session_id: id.clone(),
+            seq: events.last().unwrap().seq,
+        }));
+        rows.extend(events);
+    }
+    assert_eq!(seqs(&rows), (1..=rows.len() as u64).collect::<Vec<_>>());
+    assert!(
+        rows.iter()
+            .any(|row| matches!(&row.update, Update::User { text, .. } if text == "Fix it"))
+    );
+}
+
+#[tokio::test]
+async fn a_reconnect_resends_only_what_core_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut sessions, mut from) = sessions(dir.path());
+    let (id, frame) = start("codex");
+    sessions.handle(frame);
+    let turn = rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
+    let last = turn.last().unwrap().seq;
+
+    sessions.handle(Down::Ack(Ack {
+        session_id: id.clone(),
+        seq: 5,
+    }));
+    let kept = std::fs::read_to_string(
+        dir.path()
+            .join("sessions")
+            .join(id.as_str())
+            .join("rows.jsonl"),
+    )
+    .unwrap();
+    assert_eq!(
+        kept.lines().count() as u64,
+        last - 5,
+        "acked rows leave the disk"
+    );
+
+    sessions.handle(Down::Welcome {
+        runner_id: DeviceId::generate(),
+        ack: vec![Ack {
+            session_id: id.clone(),
+            seq: 5,
+        }],
+    });
+    let resent = rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
+    assert_eq!(seqs(&resent), (6..=last).collect::<Vec<_>>());
+
+    // Core holds more than this machine: numbering goes on after Core's.
+    let welcome = |seq| Down::Welcome {
+        runner_id: DeviceId::generate(),
+        ack: vec![Ack {
+            session_id: id.clone(),
+            seq,
+        }],
+    };
+    sessions.handle(welcome(last + 10));
+    sessions.handle(Down::SessionPrompt {
+        session_id: id.clone(),
+        text: "Next".into(),
+        attachments: None,
+    });
+    let next = rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
+    assert_eq!(next[0].seq, last + 11);
+
+    // A session Core no longer lists keeps nothing, and isn't resent.
+    sessions.handle(Down::Welcome {
+        runner_id: DeviceId::generate(),
+        ack: vec![],
+    });
+    assert!(!dir.path().join("sessions").join(id.as_str()).exists());
+    assert!(quiet(&mut from).await);
+}
+
+#[tokio::test]
+async fn an_ended_session_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut sessions, mut from) = sessions(dir.path());
+    let (id, frame) = start("codex");
+    sessions.handle(frame);
+    rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
+    sessions.handle(Down::SessionEnd {
+        session_id: id.clone(),
+    });
+    assert!(
+        !dir.path().join("sessions").join(id.as_str()).exists(),
+        "an ended session keeps nothing"
+    );
+}

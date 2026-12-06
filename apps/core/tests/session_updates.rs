@@ -122,6 +122,30 @@ async fn session(app: &Application, token: &str, id: &str) -> Value {
 }
 
 #[laravel::test]
+async fn rows_after_a_missing_one_wait_for_it(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (runner_token, _) = paired(&app, "runner").await;
+    let (mut machine, _) = linked(&serve(&app).await, &runner_token, json!([])).await;
+    let id = started(&app, &token, &mut machine).await;
+    let chunk = || json!({ "kind": "acp", "data": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "x" } } });
+    let acked = |seq| {
+        Down::Ack(Ack {
+            session_id: id.clone().into(),
+            seq,
+        })
+    };
+
+    up(
+        &mut machine,
+        rows(&id, &[(1, chunk()), (2, chunk()), (4, chunk())]),
+    )
+    .await;
+    assert_eq!(next(&mut machine).await, acked(2));
+    up(&mut machine, rows(&id, &[(3, chunk()), (4, chunk())])).await;
+    assert_eq!(next(&mut machine).await, acked(4));
+}
+
+#[laravel::test]
 async fn a_turn_is_stored_once_and_moves_the_session(app: Application) {
     let (token, _) = paired(&app, "app").await;
     let (runner_token, _) = paired(&app, "runner").await;

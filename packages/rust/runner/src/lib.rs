@@ -5,9 +5,11 @@
 
 use std::path::PathBuf;
 
+mod acp;
 pub mod join;
 pub mod link;
 pub mod machine;
+pub mod outbox;
 pub mod session;
 pub mod state;
 pub mod workspace;
