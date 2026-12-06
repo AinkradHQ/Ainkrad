@@ -34,7 +34,7 @@ pub fn start(state: &State) -> Result<PathBuf> {
     std::fs::write(&file, text).map_err(|source| io(&file, source))?;
     if cfg!(target_os = "macos") {
         let target = gui()?;
-        let _ = quiet("launchctl", &["bootout", &format!("{target}/{LABEL}")]);
+        unload(&target);
         run("launchctl", &["enable", &format!("{target}/{LABEL}")])?;
         run(
             "launchctl",
@@ -57,7 +57,7 @@ pub fn stop() -> Result<()> {
     }
     if cfg!(target_os = "macos") {
         let target = gui()?;
-        let _ = quiet("launchctl", &["bootout", &format!("{target}/{LABEL}")]);
+        unload(&target);
         run("launchctl", &["disable", &format!("{target}/{LABEL}")])
     } else {
         run("systemctl", &["--user", "disable", "--now", UNIT])
@@ -181,6 +181,21 @@ WantedBy=default.target
         quote(&format!("PATH={path}")),
         quote(&format!("AINKRAD_MACHINE_DIR={}", dir.to_string_lossy())),
     )
+}
+
+/// Unloads the LaunchAgent and waits until launchd has let it go: `bootout` returns while the
+/// job still stops, and loading it again before then fails.
+fn unload(target: &str) {
+    let job = format!("{target}/{LABEL}");
+    if quiet("launchctl", &["bootout", &job]).is_none() {
+        return; // It wasn't loaded.
+    }
+    for _ in 0..100 {
+        if quiet("launchctl", &["print", &job]).is_none() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// `gui/<uid>`, the launchd domain of the logged-in user.
