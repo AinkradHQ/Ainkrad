@@ -157,6 +157,11 @@ async fn a_turn_is_stored_once_and_moves_the_session(app: Application) {
         .assert_status(409);
     app.post(format!("/api/sessions/{id}/answer"))
         .token(&token)
+        .json(json!({ "ask_id": "a1", "option_id": "alow" }))
+        .await
+        .assert_status(422);
+    app.post(format!("/api/sessions/{id}/answer"))
+        .token(&token)
         .json(answer("a1"))
         .await
         .assert_status(202);

@@ -122,8 +122,17 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
         Action::Answer,
         "This session has no open question.",
     )?;
-    if session_state::pending_ask_id(&session.pending_ask).as_deref() != Some(ask_id.as_str()) {
+    let Some(ask) = session_state::pending(&session.pending_ask).filter(|ask| ask.ask_id == ask_id)
+    else {
         return Err(problem(409, "That question isn't open any more."));
+    };
+    // The agent only knows its own options; any other would leave the turn hanging.
+    if !ask
+        .options
+        .iter()
+        .any(|option| option.option_id == option_id)
+    {
+        return Err(problem(422, "Pick one of the question's options."));
     }
     let row = Update::Answer {
         ask_id: ask_id.clone(),
