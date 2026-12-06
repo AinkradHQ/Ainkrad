@@ -27,6 +27,7 @@ pub fn run(state: &State) -> Result<()> {
         let (down, mut from_core) = mpsc::channel::<Down>(256);
         let (to_core, up) = mpsc::channel::<Up>(256);
         let mut sessions = Sessions::new(state.dir(), config, &credentials.token, to_core);
+        let outbox = sessions.outbox();
         tokio::spawn(async move {
             while let Some(frame) = from_core.recv().await {
                 // Frames can carry logins and tokens: log the type only.
@@ -38,7 +39,7 @@ pub fn run(state: &State) -> Result<()> {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform(),
             agents: Vec::new(),
-            sessions: Vec::new(),
+            sessions: outbox.marks(),
         };
         let stopped = tokio::select! {
             linked = link::run(&credentials, hello, down, up, Backoff::default()) => linked?,

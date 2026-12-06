@@ -39,10 +39,14 @@ pub async fn ingest(
         let mut last = last_seq(session_id).await?;
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
-        // A resent row (seq at or below what is stored) is skipped, so a retry never doubles.
+        // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
+        // row after a missing one isn't stored: the ack says where the machine resends from.
         for row in rows {
             if row.seq as i64 <= last {
                 continue;
+            }
+            if row.seq as i64 != last + 1 {
+                break;
             }
             let stored = serde_json::to_value(&row)?;
             db::table("session_updates")

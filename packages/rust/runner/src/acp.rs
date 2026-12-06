@@ -1,0 +1,105 @@
+//! An agent process speaking ACP: newline-delimited JSON-RPC over its stdin and stdout.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Stdio;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin};
+use tokio::sync::mpsc;
+
+/// The environment an agent keeps from the machine's; everything else comes from the session.
+const KEPT_ENV: &[&str] = &["PATH", "HOME", "USER", "LANG", "TERM", "SHELL", "TMPDIR"];
+
+/// An agent process speaking ACP over its stdio.
+pub(crate) struct Agent {
+    child: Child,
+    stdin: ChildStdin,
+    pub(crate) from: mpsc::Receiver<Value>,
+    next_id: u64,
+}
+
+impl Agent {
+    pub(crate) fn spawn(
+        command: &[String],
+        cwd: &Path,
+        env: &BTreeMap<String, String>,
+        log: &Path,
+    ) -> std::io::Result<Self> {
+        let (program, args) = command
+            .split_first()
+            .ok_or_else(|| std::io::Error::other("its command in config.toml is empty"))?;
+        if let Some(folder) = log.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let mut child = tokio::process::Command::new(program)
+            .args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .envs(
+                KEPT_ENV
+                    .iter()
+                    .filter_map(|key| std::env::var(key).ok().map(|value| (*key, value))),
+            )
+            .envs(env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(log)?)
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
+            return Err(std::io::Error::other("no pipes to it"));
+        };
+        let (to_session, from) = mpsc::channel(256);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match serde_json::from_str::<Value>(&line) {
+                    Ok(msg) => {
+                        if to_session.send(msg).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => tracing::debug!("skipped a line from the agent that isn't JSON"),
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            stdin,
+            from,
+            next_id: 0,
+        })
+    }
+
+    pub(crate) async fn request(&mut self, method: &str, params: Value) -> std::io::Result<u64> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+            .await?;
+        Ok(id)
+    }
+
+    pub(crate) async fn write(&mut self, msg: &Value) -> std::io::Result<()> {
+        let mut line = msg.to_string();
+        line.push('\n');
+        self.stdin.write_all(line.as_bytes()).await?;
+        self.stdin.flush().await
+    }
+}
+
+/// Stops the agent and whatever it started (`npx` runs the agent as its child), however the
+/// session ends, even while it is still opening.
+impl Drop for Agent {
+    fn drop(&mut self) {
+        if let Some(pid) = self.child.id() {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &format!("-{pid}")])
+                .status();
+        }
+        let _ = self.child.start_kill();
+    }
+}

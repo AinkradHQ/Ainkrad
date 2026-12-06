@@ -258,6 +258,20 @@ async fn cancel_ends_the_turn_and_the_session_goes_on() {
     );
 }
 
+/// A failure arrives as a `state` row, in order with the session's other rows.
+fn failure(frame: Up) -> Option<(SessionId, String)> {
+    let Up::SessionEvents { session_id, events } = frame else {
+        return None;
+    };
+    events.into_iter().find_map(|row| match row.update {
+        Update::State {
+            state: SessionState::Failed,
+            error,
+        } => Some((session_id.clone(), error.unwrap_or_default())),
+        _ => None,
+    })
+}
+
 #[tokio::test]
 async fn sessions_that_cant_run_fail_with_a_reason() {
     let mut machine = machine(1);
@@ -267,16 +281,9 @@ async fn sessions_that_cant_run_fail_with_a_reason() {
     ] {
         let (id, frame) = start(agent, "Go");
         machine.sessions.handle(frame);
-        let Up::SessionState {
-            session_id,
-            state,
-            error,
-        } = machine.next().await
-        else {
-            panic!("expected a state")
-        };
-        assert_eq!((session_id, state), (id, SessionState::Failed));
-        assert!(error.unwrap().contains(says));
+        let (session_id, error) = failure(machine.next().await).expect("expected a failure");
+        assert_eq!(session_id, id);
+        assert!(error.contains(says), "{error}");
     }
 
     let (_, Down::SessionStart(mut bad)) = start("codex", "Go") else {
@@ -291,8 +298,8 @@ async fn sessions_that_cant_run_fail_with_a_reason() {
     let (_, frame) = start("codex", "Two");
     machine.sessions.handle(frame);
     let busy = loop {
-        if let Up::SessionState { error, .. } = machine.next().await {
-            break error.unwrap();
+        if let Some((_, error)) = failure(machine.next().await) {
+            break error;
         }
     };
     assert!(busy.contains("busy"), "{busy}");
