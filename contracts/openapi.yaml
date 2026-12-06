@@ -147,6 +147,13 @@ paths:
                 device: { id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
                 core: { name: "Home", version: "0.1.0", api: 1 }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+    delete:
+      operationId: leave
+      tags: [System and pairing]
+      summary: Revoke this device's own token, as `ainkrad machine leave` does
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
 
   /projects:
     get:

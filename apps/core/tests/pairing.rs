@@ -181,6 +181,21 @@ async fn a_revoked_token_stops_working(app: Application) {
 }
 
 #[laravel::test]
+async fn a_device_can_leave_on_its_own(app: Application) {
+    let token = paired(&app, "app").await;
+    let runner = paired(&app, "runner").await;
+    app.delete("/api/me")
+        .token(&runner)
+        .await
+        .assert_status(204);
+    app.get("/api/me").token(&runner).await.assert_status(401);
+    app.get("/api/devices")
+        .token(&token)
+        .await
+        .assert_json_count(1);
+}
+
+#[laravel::test]
 async fn the_core_box_makes_the_first_code(app: Application) {
     app.command("pair --runner")
         .await

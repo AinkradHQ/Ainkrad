@@ -19,6 +19,7 @@ pub fn routes(route: &mut Router) {
         .middleware(Authenticate::via::<AnyTokens>())
         .group(|route| {
             route.get("/me", me::show);
+            route.delete("/me", me::destroy);
         });
 
     route
