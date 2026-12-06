@@ -37,12 +37,14 @@ pub struct Sessions {
 }
 
 /// What every session uses.
-struct Shared {
-    workspace: Workspace,
+pub(crate) struct Shared {
+    pub(crate) workspace: Workspace,
     logs: PathBuf,
     config: Config,
-    redactor: Redactor,
-    outbox: Arc<Outbox>,
+    pub(crate) redactor: Redactor,
+    pub(crate) outbox: Arc<Outbox>,
+    /// For replies, which skip the outbox: Core waits on them, and a late one is no use.
+    pub(crate) up: mpsc::Sender<Up>,
 }
 
 /// What Core asks of a running session.
@@ -61,13 +63,14 @@ impl Sessions {
     pub fn new(dir: &Path, config: Config, token: &str, up: mpsc::Sender<Up>) -> Self {
         let mut redactor = Redactor::new();
         redactor.known("machine_token", token);
-        let (outbox, restored) = Outbox::open(dir, up);
+        let (outbox, restored) = Outbox::open(dir, up.clone());
         let shared = Arc::new(Shared {
             workspace: Workspace::at(dir),
             logs: dir.join("logs"),
             config,
             redactor,
             outbox,
+            up,
         });
         let mut live = HashMap::new();
         for (id, meta) in restored {
@@ -105,6 +108,13 @@ impl Sessions {
             }
             Down::Welcome { ack, .. } => self.shared.outbox.welcome(&ack),
             Down::Ack(ack) => self.shared.outbox.ack(&ack),
+            Down::SessionDiff { req, session_id } => {
+                tokio::spawn(crate::diff::reply(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                ));
+            }
             _ => {}
         }
     }

@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 mod acp;
+mod diff;
 pub mod join;
 pub mod link;
 pub mod machine;

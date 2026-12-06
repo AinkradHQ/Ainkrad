@@ -156,7 +156,7 @@ fn the_diff_has_commits_edits_and_new_files() {
         [
             ("README.md", "modified"),
             ("committed.txt", "added"),
-            ("new.txt", "untracked")
+            ("new.txt", "added")
         ]
     );
     assert!(files[0].patch.contains("-hello\n+changed"));

@@ -36,7 +36,7 @@ pub struct Workspace {
 pub struct FileDiff {
     /// Its path in the worktree.
     pub path: String,
-    /// `added`, `modified`, `deleted`, `renamed` or `untracked`.
+    /// `added` (new files too, committed or not), `modified`, `deleted` or `renamed`.
     pub status: String,
     /// The unified diff, or [`TOO_LARGE`].
     pub patch: String,
@@ -175,7 +175,7 @@ impl Workspace {
             )?);
             files.push(FileDiff {
                 path,
-                status: "untracked".into(),
+                status: "added".into(),
                 patch,
             });
         }
