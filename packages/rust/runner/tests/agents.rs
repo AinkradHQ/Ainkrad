@@ -81,6 +81,14 @@ async fn each_agent_is_ready_or_says_why_not() {
                 "echo 'node: bad option' >&2".into(),
             ]),
         ),
+        (
+            "g-leaks".into(),
+            agent(vec![
+                "sh".into(),
+                "-c".into(),
+                "echo 'bad key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' >&2".into(),
+            ]),
+        ),
     ]);
     let config = Config {
         max_sessions: 1,
@@ -112,6 +120,11 @@ async fn each_agent_is_ready_or_says_why_not() {
                 "f-exits",
                 false,
                 "It stopped while starting. It said: node: bad option"
+            ),
+            (
+                "g-leaks",
+                false,
+                "It stopped while starting. It said: bad key [redacted:anthropic_key]"
             ),
         ]
     );

@@ -26,7 +26,7 @@ pub fn agent_lines(state: &State) -> Result<Vec<String>> {
         source,
     };
     let runtime = tokio::runtime::Runtime::new().map_err(io)?;
-    let found = runtime.block_on(agents::probe_all(&config, &state.dir().join("logs")));
+    let found = runtime.block_on(agents::probe_all(&config, state.dir()));
     if found.is_empty() {
         return Ok(vec!["No agents in config.toml.".to_owned()]);
     }

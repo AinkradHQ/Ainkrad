@@ -1,5 +1,6 @@
 //! Which configured agents work on this machine. Each probe starts the agent, sends `initialize`,
-//! opens a session in an empty temporary folder, and stops it. An agent is ready when that
+//! opens a session in `<state>/probe/<agent>`, and stops it. The folder is kept, so an agent that
+//! files sessions by folder (Claude Code) files them all under one entry. An agent is ready when that
 //! session opens and the agent doesn't say it is logged out within 3 s. The hello carries the
 //! result, so the app only offers agents that work and can say why the others don't.
 
@@ -11,6 +12,8 @@ use ainkrad_protocol::api::AgentInfo;
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout, timeout_at};
 
+use ainkrad_redact::Redactor;
+
 use crate::acp::Agent;
 use crate::state::{AgentConfig, Config};
 
@@ -19,18 +22,24 @@ const START: Duration = Duration::from_secs(60);
 /// How long to listen for "logged out" after the session opens.
 const SETTLE: Duration = Duration::from_secs(3);
 
-/// Probes every configured agent at once. `logs` gets each agent's stderr, `probe-<id>.log`.
-pub async fn probe_all(config: &Config, logs: &Path) -> Vec<AgentInfo> {
+/// Probes every configured agent at once, in the state folder `dir`. `logs/probe-<id>.log` gets
+/// each agent's stderr.
+pub async fn probe_all(config: &Config, dir: &Path) -> Vec<AgentInfo> {
     let probes = config
         .agents
         .iter()
-        .map(|(id, agent)| probe(id, agent, logs));
+        .map(|(id, agent)| probe(id, agent, dir));
     futures_util::future::join_all(probes).await
 }
 
-async fn probe(id: &str, agent: &AgentConfig, logs: &Path) -> AgentInfo {
-    let log = logs.join(format!("probe-{id}.log"));
-    let error = check(agent, &log).await.err();
+async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
+    let log = dir.join("logs").join(format!("probe-{id}.log"));
+    let cwd = dir.join("probe").join(id);
+    // Its last stderr line goes to Core: mask it like every row.
+    let error = check(agent, &cwd, &log)
+        .await
+        .err()
+        .map(|why| Redactor::new().text(&why).into_owned());
     AgentInfo {
         id: id.to_owned(),
         name: agent.name.clone(),
@@ -39,13 +48,10 @@ async fn probe(id: &str, agent: &AgentConfig, logs: &Path) -> AgentInfo {
     }
 }
 
-async fn check(config: &AgentConfig, log: &Path) -> Result<(), String> {
-    let name = log.file_stem().unwrap_or_default().to_string_lossy();
-    let cwd = std::env::temp_dir().join(format!("ainkrad-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&cwd)
+async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(cwd)
         .map_err(|e| format!("Couldn't make a folder to try it in: {e}"))?;
-    let result = run(config, &cwd, log).await;
-    let _ = std::fs::remove_dir_all(&cwd);
+    let result = run(config, cwd, log).await;
     result.map_err(|why| match last_line(log) {
         Some(line) if !why.ends_with('.') => format!("{why}: {line}"),
         Some(line) => format!("{why} It said: {line}"),

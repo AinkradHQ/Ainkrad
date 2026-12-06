@@ -32,9 +32,9 @@ pub fn run(state: &State) -> Result<()> {
         let (to_core, up) = mpsc::channel::<Up>(256);
         // Checked before connecting, so the first hello already says which agents work. Later
         // checks reach Core with the next hello, after a reconnect.
-        let logs = state.dir().join("logs");
+        let dir = state.dir().to_owned();
         let found = tokio::select! {
-            found = agents::probe_all(&config, &logs) => found,
+            found = agents::probe_all(&config, &dir) => found,
             _ = tokio::signal::ctrl_c() => return Ok(()),
             _ = terminate.recv() => return Ok(()),
         };
@@ -46,7 +46,7 @@ pub fn run(state: &State) -> Result<()> {
             every.tick().await;
             loop {
                 every.tick().await;
-                let found = agents::probe_all(&probed, &logs).await;
+                let found = agents::probe_all(&probed, &dir).await;
                 *latest.lock().unwrap_or_else(PoisonError::into_inner) = found;
             }
         });
