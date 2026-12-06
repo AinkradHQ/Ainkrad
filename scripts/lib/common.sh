@@ -61,10 +61,15 @@ RUST_TOOLCHAIN_FILE="$ROOT/config/rust/rust-toolchain.toml"
 if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && [ -f "$RUST_TOOLCHAIN_FILE" ]; then
   RUSTUP_TOOLCHAIN="$(grep -E '^channel' "$RUST_TOOLCHAIN_FILE" | cut -d'"' -f2)"
   export RUSTUP_TOOLCHAIN
-  if [ -n "${CI:-}" ] && has rustup && ! rustup toolchain list | grep -q "^$RUSTUP_TOOLCHAIN"; then
-    rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt >&2
-  fi
 fi
+# rust_ready <part>: in CI, install the pinned Rust before a Rust part's first command, so jobs
+# that build no Rust don't wait for it.
+rust_ready() {
+  [ -n "${CI:-}" ] && [ -n "${RUSTUP_TOOLCHAIN:-}" ] && has rustup || return 0
+  case "$(kind_of "$1")" in rust|rust-lib|laravel) ;; *) return 0 ;; esac
+  rustup toolchain list | grep -q "^$RUSTUP_TOOLCHAIN" && return 0
+  rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt >&2
+}
 
 # --- prompts (only used when is_tty) ----------------------------------------
 # ask "Question" [default] -> prints the answer
