@@ -159,6 +159,21 @@ async fn a_linked_machine_gets_its_start_at_once(app: Application) {
         assert_eq!(start.branch, branch);
     }
 
+    // Another project on the same repo shares its clone on the machine, so its names don't clash.
+    let same_repo = self::project(&app, &token).await;
+    app.post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": same_repo, "agent": "codex", "prompt": "Add tests" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "branch": "ainkrad/add-tests-3" }));
+    next(&mut machine).await;
+    app.post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": same_repo, "agent": "codex", "prompt": "Hi", "branch": "ainkrad/add-tests" }))
+        .await
+        .assert_status(422);
+
     app.get(format!("/api/sessions?project={project}&state=starting"))
         .token(&token)
         .await

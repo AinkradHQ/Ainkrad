@@ -97,10 +97,7 @@ fn without_a_repo_a_session_gets_an_empty_folder() {
         .prepare("ses_1", None, "ainkrad/x", "HEAD")
         .unwrap();
     assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
-    assert_eq!(
-        Workspace::at(tmp.path()).diff("ses_1", "HEAD").unwrap(),
-        vec![]
-    );
+    assert_eq!(Workspace::at(tmp.path()).diff("ses_1").unwrap(), vec![]);
 }
 
 #[test]
@@ -131,7 +128,7 @@ fn the_diff_has_commits_edits_and_new_files() {
     let work = workspace
         .prepare("ses_1", Some(&url), "ainkrad/fix-it", "HEAD")
         .unwrap();
-    assert_eq!(workspace.diff("ses_1", "HEAD").unwrap(), vec![]);
+    assert_eq!(workspace.diff("ses_1").unwrap(), vec![]);
 
     fs::write(work.join("committed.txt"), "one\n").unwrap();
     git(&work, &["add", "committed.txt"]);
@@ -146,7 +143,7 @@ fn the_diff_has_commits_edits_and_new_files() {
         .prepare("ses_2", Some(&url), "ainkrad/second", "HEAD")
         .unwrap();
 
-    let files = workspace.diff("ses_1", "HEAD").unwrap();
+    let files = workspace.diff("ses_1").unwrap();
     let summary: Vec<(&str, &str)> = files
         .iter()
         .map(|f| (f.path.as_str(), f.status.as_str()))
@@ -156,7 +153,7 @@ fn the_diff_has_commits_edits_and_new_files() {
         [
             ("README.md", "modified"),
             ("committed.txt", "added"),
-            ("new.txt", "untracked")
+            ("new.txt", "added")
         ]
     );
     assert!(files[0].patch.contains("-hello\n+changed"));
@@ -175,7 +172,7 @@ fn a_huge_diff_keeps_the_list_and_drops_only_patches_that_dont_fit() {
     fs::write(work.join("a-big.txt"), line.repeat(15_000)).unwrap();
     fs::write(work.join("b-big.txt"), line.repeat(15_000)).unwrap();
     fs::write(work.join("c-small.txt"), "small\n").unwrap();
-    let files = workspace.diff("ses_1", "HEAD").unwrap();
+    let files = workspace.diff("ses_1").unwrap();
     assert_eq!(files.len(), 3);
     let shown: Vec<bool> = files
         .iter()
