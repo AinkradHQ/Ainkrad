@@ -1,50 +1,15 @@
 //! `join` against a fake Core: one thread answering canned JSON, one request per connection.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
-use std::thread;
 
 use ainkrad_runner::join::{join, leave};
 use ainkrad_runner::state::State;
+use common::fake_core;
+
+mod common;
 
 const DEVICE: &str = r#"{"id":"dev_01JF8Z0000000000000000000A","name":"box","kind":"runner","platform":"linux-x64","created_at":"2026-12-05T10:00:00Z"}"#;
-
-/// Serves `answers` in order, as (status, body), and returns Core's address and the requests seen.
-fn fake_core(answers: Vec<(u16, String)>) -> (String, thread::JoinHandle<Vec<String>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let handle = thread::spawn(move || {
-        let mut seen = Vec::new();
-        for (status, body) in answers {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let (mut head, mut length) = (String::new(), 0);
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().unwrap();
-                }
-                if line == "\r\n" {
-                    break;
-                }
-                head.push_str(&line);
-            }
-            let mut body_in = vec![0; length];
-            reader.read_exact(&mut body_in).unwrap();
-            seen.push(format!("{head}{}", String::from_utf8(body_in).unwrap()));
-            let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            reader.get_mut().write_all(reply.as_bytes()).unwrap();
-        }
-        seen
-    });
-    (url, handle)
-}
 
 #[test]
 fn join_saves_the_token_privately_and_writes_the_default_config() {

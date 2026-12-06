@@ -1,0 +1,199 @@
+//! Agent logins on the machine (E3-11): captured once, written for each session, refreshed
+//! copies sent back.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+use ainkrad_protocol::api::Update;
+use ainkrad_protocol::ids::SessionId;
+use ainkrad_protocol::link::{Down, Login, SessionStart, Up};
+use ainkrad_runner::logins::capture;
+use ainkrad_runner::session::Sessions;
+use ainkrad_runner::state::{AgentConfig, Config, LoginConfig, State};
+use common::fake_core;
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+mod common;
+
+const TOKEN: &str = "sk-ant-oat01-fake_token_for_tests_0123456789";
+
+/// A machine joined to `url`, with `config.toml` written from `config`.
+fn machine(url: &str, config: &str) -> (tempfile::TempDir, State) {
+    let root = tempfile::tempdir().unwrap();
+    let state = State::at(root.path().join("machine"));
+    std::fs::create_dir_all(state.dir()).unwrap();
+    let credentials = format!(
+        r#"{{"core_url":"{url}","device_id":"dev_01JF8Z0000000000000000000A","token":"ak_run_secret"}}"#
+    );
+    std::fs::write(state.dir().join("credentials.json"), credentials).unwrap();
+    std::fs::write(state.dir().join("config.toml"), config).unwrap();
+    (root, state)
+}
+
+#[test]
+fn login_keeps_the_printed_token_and_the_files_it_leaves() {
+    let (url, core) = fake_core(vec![(200, r#"{"version":4}"#.to_owned())]);
+    // Prints its token among other lines and writes a file in its home, like `codex login`.
+    let config = format!(
+        r#"[agents.claude]
+name = "Claude"
+command = ["true"]
+[agents.claude.login]
+command = ["sh", "-c", "echo 'Open the browser'; echo 'Your token: {TOKEN}'; mkdir -p \"$CODEX_HOME/sub\"; printf '{{\"t\":1}}' > \"$CODEX_HOME/sub/auth.json\""]
+token_env = "CLAUDE_CODE_OAUTH_TOKEN"
+token_pattern = "sk-ant-oat01-[A-Za-z0-9_-]+"
+home_env = "CODEX_HOME"
+files = ["sub/auth.json"]
+"#
+    );
+    let (_root, state) = machine(&url, &config);
+
+    assert_eq!(capture(&state, "claude").unwrap(), 4);
+
+    let seen = core.join().unwrap();
+    assert!(
+        seen[0].starts_with("PUT /api/runner/logins/claude")
+            && seen[0].contains("Bearer ak_run_secret")
+    );
+    let body: String = seen[0].split_whitespace().collect();
+    assert!(
+        body.contains(&format!(r#""CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}""#)),
+        "{body}"
+    );
+    assert!(body.contains(r#""sub/auth.json":"eyJ0IjoxfQ==""#), "{body}");
+    assert!(!body.contains("base_version"), "{body}");
+    // The capture folder held the login: gone afterwards.
+    assert_eq!(
+        std::fs::read_dir(state.dir().join("logins"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_login_that_fails_stores_nothing() {
+    let config = r#"[agents.codex]
+name = "Codex"
+command = ["true"]
+[agents.codex.login]
+command = ["sh", "-c", "echo 'cancelled'; exit 1"]
+home_env = "CODEX_HOME"
+files = ["auth.json"]
+"#;
+    // No Core answers: a request would fail the test with "Couldn't talk to Core".
+    let (_root, state) = machine("http://127.0.0.1:9", config);
+    let error = capture(&state, "codex").unwrap_err().to_string();
+    assert!(error.contains("didn't finish the login"), "{error}");
+    assert!(
+        capture(&state, "nope")
+            .unwrap_err()
+            .to_string()
+            .contains("[agents.nope.login]")
+    );
+}
+
+#[tokio::test]
+async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
+    let (url, core) = fake_core(vec![(200, r#"{"version":4}"#.to_owned())]);
+    let (_root, state) = machine(&url, "");
+    let seen_env = state.dir().join("agent-env.txt");
+    let fake = env!("CARGO_BIN_EXE_fake-agent");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codex.jsonl");
+    // The agent records what it got, then refreshes its auth.json, as Codex does.
+    let start_agent = format!(
+        "env > '{}'; printf '{{\"token\":\"refreshed-token-0123456789\"}}' > \"$CODEX_HOME/auth.json\"; exec '{fake}' '{script}'",
+        seen_env.display()
+    );
+    let codex = AgentConfig {
+        name: "Codex".into(),
+        command: vec!["sh".into(), "-c".into(), start_agent],
+        ask_mode: None,
+        login: Some(LoginConfig {
+            command: vec!["true".into()],
+            token_env: None,
+            token_pattern: None,
+            home_env: Some("CODEX_HOME".into()),
+            files: vec!["auth.json".into()],
+        }),
+    };
+    let config = Config {
+        max_sessions: 2,
+        agents: BTreeMap::from([("codex".into(), codex)]),
+    };
+    let (up, mut from) = mpsc::channel(1024);
+    let mut sessions = Sessions::new(state.dir(), config, "ak_run_secret", up);
+
+    let id = SessionId::generate();
+    let login = Login {
+        version: 3,
+        env: BTreeMap::from([("CODEX_API_KEY".into(), "codex-key-0123456789abcdef".into())]),
+        files: BTreeMap::from([("auth.json".into(), "eyJ0b2tlbiI6Im9sZCJ9".into())]), // {"token":"old"}
+    };
+    sessions.handle(Down::SessionStart(Box::new(SessionStart {
+        session_id: id.clone(),
+        agent: "codex".into(),
+        repo_url: None,
+        branch: "ainkrad/test".into(),
+        base: "HEAD".into(),
+        prompt: "Go".into(),
+        mode: None,
+        env: BTreeMap::new(),
+        login: Some(login),
+        github: None,
+        resume: None,
+    })));
+    loop {
+        let frame = timeout(Duration::from_secs(10), from.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if let Up::SessionEvents { events, .. } = frame
+            && events
+                .iter()
+                .any(|row| matches!(row.update, Update::TurnEnd { .. }))
+        {
+            break;
+        }
+    }
+
+    let folder = state.dir().join("logins/codex");
+    let env = std::fs::read_to_string(&seen_env).unwrap();
+    assert!(
+        env.contains("CODEX_API_KEY=codex-key-0123456789abcdef"),
+        "{env}"
+    );
+    assert!(
+        env.contains(&format!("CODEX_HOME={}", folder.display())),
+        "{env}"
+    );
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        (mode(&folder), mode(&folder.join("auth.json"))),
+        (0o700, 0o600)
+    );
+
+    // Ending the session sends the refreshed file back, from the version it started on.
+    sessions.handle(Down::SessionEnd { session_id: id });
+    let seen = tokio::task::spawn_blocking(move || core.join().unwrap());
+    let seen = timeout(Duration::from_secs(10), seen)
+        .await
+        .unwrap()
+        .unwrap();
+    let body: String = seen[0].split_whitespace().collect();
+    assert!(
+        seen[0].starts_with("PUT /api/runner/logins/codex"),
+        "{}",
+        seen[0]
+    );
+    assert!(body.contains(r#""base_version":3"#), "{body}");
+    // {"token":"refreshed-token-0123456789"}
+    assert!(
+        body.contains("eyJ0b2tlbiI6InJlZnJlc2hlZC10b2tlbi0wMTIzNDU2Nzg5In0="),
+        "{body}"
+    );
+}

@@ -28,6 +28,7 @@ fn machine(max_sessions: usize) -> Machine {
             format!("{fixtures}/{script}.jsonl"),
         ],
         ask_mode: ask_mode.map(Into::into),
+        login: None,
     };
     let config = Config {
         max_sessions,
@@ -40,6 +41,7 @@ fn machine(max_sessions: usize) -> Machine {
                     name: "Broken".into(),
                     command: vec!["/no/such/agent".into()],
                     ask_mode: None,
+                    login: None,
                 },
             ),
         ]),

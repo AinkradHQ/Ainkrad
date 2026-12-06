@@ -197,7 +197,8 @@ fn secret_for(agent: &str, value: LoginValue) -> laravel::Result<(String, Secret
 fn key_variable(agent: &str) -> Option<&'static str> {
     match agent {
         "claude" => Some("ANTHROPIC_API_KEY"),
-        "codex" => Some("OPENAI_API_KEY"),
+        // Codex takes its key from CODEX_API_KEY, not OPENAI_API_KEY (M0-8).
+        "codex" => Some("CODEX_API_KEY"),
         "gemini" => Some("GEMINI_API_KEY"),
         _ => None,
     }

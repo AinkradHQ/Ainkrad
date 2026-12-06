@@ -38,6 +38,8 @@ pub struct Sessions {
 
 /// What every session uses.
 pub(crate) struct Shared {
+    /// The state folder.
+    dir: PathBuf,
     pub(crate) workspace: Workspace,
     logs: PathBuf,
     config: Config,
@@ -65,6 +67,7 @@ impl Sessions {
         redactor.known("machine_token", token);
         let (outbox, restored) = Outbox::open(dir, up.clone());
         let shared = Arc::new(Shared {
+            dir: dir.to_owned(),
             workspace: Workspace::at(dir),
             logs: dir.join("logs"),
             config,
@@ -202,6 +205,10 @@ async fn run(shared: Arc<Shared>, start: SessionStart, commands: mpsc::Unbounded
     };
     // Dropping the session stops its agent.
     let result = session.serve(start.prompt).await;
+    if let Some(written) = session.written.take() {
+        let state = crate::state::State::at(&shared.dir);
+        tokio::task::spawn_blocking(move || crate::logins::upload(&state, &written));
+    }
     if let Err(Stop::Failed(error)) = result {
         fail(&shared, &id, error);
     }
@@ -226,6 +233,10 @@ struct Session {
     queued: VecDeque<String>,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
+    /// The machine's redactor plus this session's login values.
+    redactor: Redactor,
+    /// The login as written at start, sent back to Core if the agent refreshed it.
+    written: Option<crate::logins::Written>,
 }
 
 /// What a session waits on.
@@ -263,8 +274,19 @@ impl Session {
             .map_err(|e| Stop::Failed(e.to_string()))?
             .map_err(|e| Stop::Failed(e.to_string()))?
         };
+        let applied = crate::logins::apply(
+            &shared.dir,
+            &start.agent,
+            &config,
+            start.login.as_ref(),
+            start.resume.is_some(),
+            &shared.redactor,
+        )
+        .map_err(|e| Stop::Failed(format!("Couldn't write the {} login: {e}", config.name)))?;
+        let mut env = start.env.clone();
+        env.extend(applied.env);
         let log = shared.logs.join(format!("{}.log", start.session_id));
-        let agent = Agent::spawn(&config.command, &work, &start.env, &log)
+        let agent = Agent::spawn(&config.command, &work, &env, &log)
             .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;
         let meta = Meta {
             agent: start.agent.clone(),
@@ -284,6 +306,8 @@ impl Session {
             loading: false,
             queued: VecDeque::new(),
             asks: HashMap::new(),
+            redactor: applied.redactor,
+            written: applied.written,
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;
@@ -438,13 +462,13 @@ impl Session {
             (Some("session/update"), _) if self.loading => {}
             (Some("session/update"), _) => {
                 let mut update = msg["params"]["update"].clone();
-                self.shared.redactor.json(&mut update);
+                self.redactor.json(&mut update);
                 self.emit(Update::Acp(update));
             }
             (Some("session/request_permission"), Some(id)) => {
                 let ask_id = format!("ask-{}", self.shared.outbox.next_seq(&self.id));
                 let mut tool_call = msg["params"]["toolCall"].clone();
-                self.shared.redactor.json(&mut tool_call);
+                self.redactor.json(&mut tool_call);
                 let options = msg["params"]["options"]
                     .as_array()
                     .into_iter()

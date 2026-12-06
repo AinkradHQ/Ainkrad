@@ -277,7 +277,7 @@ async fn a_start_carries_the_agents_login(app: Application) {
         };
         match start.login {
             Some(login) => assert_eq!(
-                (login.version, login.env["OPENAI_API_KEY"].as_str()),
+                (login.version, login.env["CODEX_API_KEY"].as_str()),
                 (1, "sk-proj-key")
             ),
             None => assert!(!login, "{agent} should carry its login"),

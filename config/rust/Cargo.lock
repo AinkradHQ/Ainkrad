@@ -52,8 +52,10 @@ version = "0.0.0"
 dependencies = [
  "ainkrad-protocol",
  "ainkrad-redact",
+ "base64",
  "futures-util",
  "jiff",
+ "regex",
  "rustls",
  "rustls-platform-verifier",
  "serde",
