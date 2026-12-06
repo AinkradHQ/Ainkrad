@@ -36,6 +36,8 @@ enum Machine {
     },
     /// Keep the link to Core up and run its sessions. The machine service runs this.
     Run,
+    /// Which Core this machine is joined to, and which of its agents work.
+    Status,
 }
 
 fn main() -> ExitCode {
@@ -63,6 +65,15 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             println!("Settings: {}", joined.dir.display());
             if !joined.config_written {
                 println!("Kept the config.toml already there.");
+            }
+            println!("Checking agents…");
+            for line in ainkrad_runner::status::agent_lines(&State::locate()?)? {
+                println!("{line}");
+            }
+        }
+        Command::Machine(Machine::Status) => {
+            for line in ainkrad_runner::status::report(&State::locate()?)? {
+                println!("{line}");
             }
         }
         Command::Machine(Machine::Run) => {

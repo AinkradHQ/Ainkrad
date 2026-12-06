@@ -1,10 +1,14 @@
 //! `ainkrad machine run`: what the machine service runs. It keeps the link to Core up until
 //! it is stopped (Ctrl-C, SIGTERM) or removed from Core.
 
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
 use ainkrad_protocol::link::{Down, Up};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
+use crate::agents;
 use crate::join::platform;
 use crate::link::{self, Backoff, Stopped};
 use crate::session::Sessions;
@@ -26,6 +30,26 @@ pub fn run(state: &State) -> Result<()> {
         let mut terminate = signal(SignalKind::terminate()).map_err(io)?;
         let (down, mut from_core) = mpsc::channel::<Down>(256);
         let (to_core, up) = mpsc::channel::<Up>(256);
+        // Checked before connecting, so the first hello already says which agents work. Later
+        // checks reach Core with the next hello, after a reconnect.
+        let logs = state.dir().join("logs");
+        let found = tokio::select! {
+            found = agents::probe_all(&config, &logs) => found,
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+            _ = terminate.recv() => return Ok(()),
+        };
+        let ready = Arc::new(Mutex::new(found));
+        let latest = Arc::clone(&ready);
+        let probed = config.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(600));
+            every.tick().await;
+            loop {
+                every.tick().await;
+                let found = agents::probe_all(&probed, &logs).await;
+                *latest.lock().unwrap_or_else(PoisonError::into_inner) = found;
+            }
+        });
         let mut sessions = Sessions::new(state.dir(), config, &credentials.token, to_core);
         let outbox = sessions.outbox();
         tokio::spawn(async move {
@@ -38,7 +62,7 @@ pub fn run(state: &State) -> Result<()> {
         let hello = || Up::Hello {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform(),
-            agents: Vec::new(),
+            agents: ready.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             sessions: outbox.marks(),
         };
         let stopped = tokio::select! {
