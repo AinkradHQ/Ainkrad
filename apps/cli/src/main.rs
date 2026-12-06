@@ -43,6 +43,7 @@ enum Machine {
     /// Which Core this machine is joined to, whether its service runs, and which agents work.
     Status,
     /// Install the machine service if needed, and (re)start it. It starts again after a reboot.
+    #[command(alias = "restart")]
     Start,
     /// Stop the machine service; it stays stopped after a reboot, until `start`.
     Stop,
