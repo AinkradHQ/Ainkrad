@@ -78,13 +78,13 @@ done
 [ "${#APT[@]}" -gt 0 ] && fix "Install with apt: ${APT[*]}" "sudo apt-get install -y ${APT[*]}"
 
 # --- the pinned Rust --------------------------------------------------------
-if [ -f rust-toolchain.toml ] && has rustup; then
+if [ -f config/rust/rust-toolchain.toml ] && has rustup; then
   echo; section "Rust"
-  channel="$(grep -E '^channel' rust-toolchain.toml | cut -d'"' -f2)"
+  channel="$(grep -E '^channel' config/rust/rust-toolchain.toml | cut -d'"' -f2)"
   if rustup toolchain list 2>/dev/null | grep -q "^$channel"; then
-    row ok toolchain "$channel" "from rust-toolchain.toml, with clippy and rustfmt"
+    row ok toolchain "$channel" "from config/rust/rust-toolchain.toml, with clippy and rustfmt"
   else
-    row bad toolchain "missing" "rust-toolchain.toml pins $channel"; blocking=1
+    row bad toolchain "missing" "config/rust/rust-toolchain.toml pins $channel"; blocking=1
     fix "Install Rust $channel" "rustup toolchain install $channel --component clippy --component rustfmt"
   fi
   if ! has cargo; then

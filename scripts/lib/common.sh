@@ -54,6 +54,24 @@ if ! has cargo; then
   done
 fi
 
+# The pinned Rust. rustup finds rust-toolchain.toml only in the folder it runs in and the ones
+# above, and the file lives in config/rust/ (beside the workspace), not above the parts: so ak
+# applies it to every Rust command it runs. CI installs it on first use; locally `ak setup` does.
+RUST_TOOLCHAIN_FILE="$ROOT/config/rust/rust-toolchain.toml"
+if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && [ -f "$RUST_TOOLCHAIN_FILE" ]; then
+  RUSTUP_TOOLCHAIN="$(grep -E '^channel' "$RUST_TOOLCHAIN_FILE" | cut -d'"' -f2)"
+  export RUSTUP_TOOLCHAIN
+fi
+# rust_ready <part>: in CI, install the pinned Rust before a Rust part's first command, so jobs
+# that build no Rust don't wait for it.
+rust_ready() {
+  [ -n "${CI:-}" ] && [ -n "${RUSTUP_TOOLCHAIN:-}" ] && has rustup || return 0
+  case "$(kind_of "$1")" in rust|rust-lib|laravel) ;; *) return 0 ;; esac
+  rustup toolchain list | grep -q "^$RUSTUP_TOOLCHAIN" ||
+    rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt >&2
+  rustc --version >&2   # in the log, so it's plain which Rust CI used
+}
+
 # --- prompts (only used when is_tty) ----------------------------------------
 # ask "Question" [default] -> prints the answer
 ask() {

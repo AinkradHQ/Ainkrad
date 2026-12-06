@@ -1,5 +1,6 @@
 [package]
 name = "ainkrad-runner"
+workspace = "../../../config/rust"
 description = "The machine side of Ainkrad: joins a Core, keeps its link and runs AI sessions. The `ainkrad` binary is its front end."
 version.workspace = true
 edition.workspace = true

@@ -73,7 +73,7 @@ task() {
   local target="$1" dirs d
   if [ -n "${2:-}" ]; then dirs="$(resolve "$2")"; else dirs="$(parts)"; fi
   [ -n "$dirs" ] || { info "no parts yet — add one with: ak new"; return; }
-  for d in $dirs; do step "$target $d"; sync_env "$d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
+  for d in $dirs; do step "$target $d"; sync_env "$d"; rust_ready "$d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
 }
 
 list() {
@@ -118,7 +118,7 @@ case "$cmd" in
       # shellcheck disable=SC2086 # one option per app
       part="$(choose "Which app" $apps)"
     fi
-    part="$(resolve "$part")"; sync_env "$part"
+    part="$(resolve "$part")"; sync_env "$part"; rust_ready "$part"
     make -C "$ROOT/$part" --no-print-directory dev ;;
   build|test|lint|fmt|clean)
     [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: ak $cmd [part]"; exit 0; }

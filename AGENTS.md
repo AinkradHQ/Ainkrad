@@ -18,10 +18,11 @@ How to work in this repository, for people and AI agents. Read it before your fi
 | `packages/swift/<name>` | shared Swift packages, named `Ainkrad<Name>` |
 | `packages/ts/<name>` | shared web packages, named `@ainkrad/<name>` |
 | `contracts/` | the API schema — the single source every client follows |
+| `config/rust/` | the Cargo workspace (`Cargo.toml`, `Cargo.lock`, build output in `target/`) and `rust-toolchain.toml` |
 | `ak` → `scripts/run.sh` | the one entry point: `./ak setup` once, then `ak` from any folder in the repo; no arguments for help |
 | `scripts/commands/` | one file per command: `setup`, `new`, `check`, `ci-matrix` |
 | `scripts/lib/common.sh` | shared helpers: messages, prompts, part lookup, templates |
-| `scripts/templates/` | `root/`: language config; `kinds/<kind>/`: what each new part starts with |
+| `scripts/templates/` | `root/`: shared language config; `kinds/<kind>/`: what each new part starts with |
 
 The root holds only `AGENTS.md`, `LICENSE`, `README.md`, `.gitignore`, `.env.example` and `ak`,
 plus the language config that `ak new` adds when the first part of a language is created. Don't
@@ -92,16 +93,19 @@ root `.env` only, because app `.env` files are overwritten. A new setting goes i
 
 ## Conventions
 
-- **Each language uses its own tools.** One Cargo workspace for Rust apps and crates. Laravel Rust
-  apps keep their own and are listed in the root `Cargo.toml`'s `exclude`. Swift uses Swift
+- **Each language uses its own tools.** One Cargo workspace for Rust apps and crates, in
+  `config/rust/`: each member names it with `workspace = "…/config/rust"` in its `[package]`, and
+  `ak new` adds both. Run Rust through `ak`, which applies the pinned toolchain
+  (`config/rust/rust-toolchain.toml`) as `RUSTUP_TOOLCHAIN`; plain `cargo` outside `ak` uses your
+  default Rust. Laravel Rust apps keep their own workspace. Swift uses Swift
   Package Manager, and apps use XcodeGen. Web code uses one pnpm workspace.
 - **Rust:** edition 2024, `unsafe_code` forbidden, clippy warnings fail lint.
 - **Swift:** Swift 6 with complete strict concurrency, macOS 14 and later, formatted by
   `swift format` with the root `.swift-format`.
 - **Generated files stay out of git.** Edit `project.yml`, never the `.xcodeproj`.
-- **Language config is created once.** After `new` copies `Cargo.toml`, `rust-toolchain.toml`,
-  `pnpm-workspace.yaml` or `.swift-format` to the root, edit the root copy. The template only seeds
-  the first one.
+- **Language config is created once.** After `new` copies `config/rust/Cargo.toml`,
+  `config/rust/rust-toolchain.toml`, `pnpm-workspace.yaml` or `.swift-format` into the repo, edit
+  that copy. The template only seeds the first one.
 
 ## Core (Laravel Rust)
 

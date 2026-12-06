@@ -1,5 +1,6 @@
 [package]
 name = "ainkrad-redact"
+workspace = "../../../config/rust"
 description = "Removes secrets from text and JSON before anything is stored, sent or shown."
 version.workspace = true
 edition.workspace = true

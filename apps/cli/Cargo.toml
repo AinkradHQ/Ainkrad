@@ -1,5 +1,6 @@
 [package]
 name = "ainkrad-cli"
+workspace = "../../config/rust"
 description = "The `ainkrad` command: machines now; projects and AI sessions next."
 version.workspace = true
 edition.workspace = true
