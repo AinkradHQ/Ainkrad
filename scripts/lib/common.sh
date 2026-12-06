@@ -54,6 +54,18 @@ if ! has cargo; then
   done
 fi
 
+# The pinned Rust. rustup finds rust-toolchain.toml only in the folder it runs in and the ones
+# above, and the file lives in config/rust/ (beside the workspace), not above the parts: so ak
+# applies it to every Rust command it runs. CI installs it on first use; locally `ak setup` does.
+RUST_TOOLCHAIN_FILE="$ROOT/config/rust/rust-toolchain.toml"
+if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && [ -f "$RUST_TOOLCHAIN_FILE" ]; then
+  RUSTUP_TOOLCHAIN="$(grep -E '^channel' "$RUST_TOOLCHAIN_FILE" | cut -d'"' -f2)"
+  export RUSTUP_TOOLCHAIN
+  if [ -n "${CI:-}" ] && has rustup && ! rustup toolchain list | grep -q "^$RUSTUP_TOOLCHAIN"; then
+    rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt >&2
+  fi
+fi
+
 # --- prompts (only used when is_tty) ----------------------------------------
 # ask "Question" [default] -> prints the answer
 ask() {

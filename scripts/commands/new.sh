@@ -61,7 +61,8 @@ fi
 # Root config for a language is created the first time a part of that language is added.
 ensure_root() {
   local f; for f in "$@"; do
-    [ -e "$ROOT/$f" ] || { cp "$TEMPLATES/root/$f" "$ROOT/$f"; ok "added $f to the repo root"; }
+    [ -e "$ROOT/$f" ] && continue
+    mkdir -p "$(dirname "$ROOT/$f")" && cp "$TEMPLATES/root/$f" "$ROOT/$f" && ok "added $f"
   done
 }
 # Copies every template file of the kind, filling placeholders in names and contents.
@@ -80,14 +81,21 @@ rm -rf "$DIR"
 case "$KIND" in
   rust|rust-lib)
     require cargo "brew install rustup && rustup-init"
-    ensure_root Cargo.toml rust-toolchain.toml
+    ensure_root config/rust/Cargo.toml config/rust/rust-toolchain.toml
     cargo new "$([ "$KIND" = rust ] && echo --bin || echo --lib)" --vcs none --quiet --name "ainkrad-$NAME" "$DIR"
+    # The workspace isn't above the crate, so cargo doesn't join them: list it there, and point
+    # it back (apps/x -> ../.., packages/rust/x -> ../../..).
+    sed -i.bak -e "s|^members = \[|members = [\"../../$DIR\", |" -e "s|, \]|]|" config/rust/Cargo.toml && rm config/rust/Cargo.toml.bak
+    up=".."; slashes="${DIR//[!\/]/}"
+    for ((i = 0; i < ${#slashes}; i++)); do up="../$up"; done
+    sed -i.bak "/^name = /a\\
+workspace = \"$up/config/rust\"
+" "$DIR/Cargo.toml" && rm "$DIR/Cargo.toml.bak"
     ;;
   laravel)
     require laravel "curl -fsSL https://laravel.com/install.sh | sh"
-    ensure_root Cargo.toml rust-toolchain.toml
-    # Laravel Rust keeps its own Cargo workspace, so the root workspace must skip it.
-    sed -i.bak -e "s|^exclude = \[|exclude = [\"$DIR\", |" -e "s|, \]|]|" Cargo.toml && rm Cargo.toml.bak
+    # Laravel Rust keeps its own Cargo workspace; only the Rust pin is shared.
+    ensure_root config/rust/rust-toolchain.toml
     (cd apps && laravel new "$NAME" --rust)
     rm -rf "$DIR/.git"   # the monorepo owns version control
     # The repo keeps one .gitignore and rustfmt defaults. Its AI files (.agents/, AGENTS.md,

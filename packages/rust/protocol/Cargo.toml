@@ -1,5 +1,6 @@
 [package]
 name = "ainkrad-protocol"
+workspace = "../../../config/rust"
 description = "The types Core, machines and clients exchange: REST bodies, events and the machine link."
 version.workspace = true
 edition.workspace = true

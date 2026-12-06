@@ -48,7 +48,7 @@ jobs:
 
       - name: Is there a Rust workspace
         id: rust
-        run: if [ -f Cargo.lock ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+        run: if [ -f config/rust/Cargo.lock ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Install cargo-deny
         if: steps.rust.outputs.present == 'true'
@@ -58,7 +58,7 @@ jobs:
 
       - name: Advisories, licences, bans and sources
         if: steps.rust.outputs.present == 'true'
-        run: cargo deny --config .github/deny.toml check
+        run: cargo deny --manifest-path config/rust/Cargo.toml --config .github/deny.toml check
 
   part:
     name: ${{ matrix.dir }}
@@ -79,7 +79,7 @@ jobs:
         if: contains(fromJson('["rust", "rust-lib", "laravel"]'), matrix.kind)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ${{ matrix.kind == 'laravel' && matrix.dir || '.' }}
+          workspaces: ${{ matrix.kind == 'laravel' && matrix.dir || 'config/rust' }}
 
       - name: Set up Node
         if: contains(fromJson('["laravel", "web", "ts-lib"]'), matrix.kind)

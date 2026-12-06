@@ -1,10 +1,10 @@
-# Rust workspace for every Rust app and shared crate. Laravel Rust apps
-# keep their own Cargo.toml and are listed in `exclude` by scripts/run.sh new.
-# `cargo new` adds new crates to `members` by itself.
+# Rust workspace for every Rust app and shared crate. It lives here, not at the repo root, so
+# the root stays free of language files; each member points back with `workspace = ".../config/rust"`
+# in its [package], and `ak new` adds both. Laravel Rust apps keep their own workspace.
+# rust-toolchain.toml beside it pins Rust: `ak` and CI apply it through RUSTUP_TOOLCHAIN.
 [workspace]
 resolver = "3"
-members = ["apps/cli", "packages/rust/protocol", "packages/rust/redact", "packages/rust/runner"]
-exclude = ["apps/core"]
+members = ["../../apps/cli", "../../packages/rust/protocol", "../../packages/rust/redact", "../../packages/rust/runner"]
 
 [workspace.package]
 version = "0.0.0"
