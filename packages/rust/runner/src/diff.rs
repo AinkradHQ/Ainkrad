@@ -1,5 +1,6 @@
 //! `session.diff`: what the session changed since it branched, computed in its worktree and
-//! answered with a `reply {files}`. Paths and patches are redacted like every row, since a diff
+//! answered with a `reply {files}`. It works for as long as the worktree does, ended sessions
+//! included. Paths and patches are redacted like every row, since a diff
 //! can show a secrets file the agent wrote.
 
 use std::sync::Arc;
@@ -39,13 +40,9 @@ async fn compute(
     shared: &Arc<Shared>,
     session_id: &SessionId,
 ) -> Result<Vec<crate::workspace::FileDiff>, String> {
-    let meta = shared
-        .outbox
-        .meta(session_id)
-        .ok_or_else(|| "This machine has no such session.".to_owned())?;
     let work = Arc::clone(shared);
     let id = session_id.to_string();
-    let computing = tokio::task::spawn_blocking(move || work.workspace.diff(&id, &meta.base));
+    let computing = tokio::task::spawn_blocking(move || work.workspace.diff(&id));
     let mut files = tokio::time::timeout(WITHIN, computing)
         .await
         .map_err(|_| "The diff took too long.".to_owned())?

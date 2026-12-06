@@ -115,17 +115,38 @@ impl Workspace {
                 &start,
             ],
         )?;
+        // Kept with the branch, so the diff knows its base for as long as the worktree lives.
+        git(
+            &repo,
+            ["config", &format!("branch.{branch}.ainkradbase"), base],
+        )?;
         Ok(work)
     }
 
     /// What the session changed since it branched from `base`: commits, uncommitted edits and
     /// new files. Patches add up to at most [`DIFF_CAP`]; the list stays whole.
-    pub fn diff(&self, session: &str, base: &str) -> Result<Vec<FileDiff>> {
+    pub fn diff(&self, session: &str) -> Result<Vec<FileDiff>> {
         let work = self.worktree(session);
+        if !work.exists() {
+            return Err(Error::Git("This machine has no such session.".into()));
+        }
         if !work.join(".git").exists() {
             return Ok(Vec::new());
         }
-        check_branch(base)?;
+        let branch = text(&git(&work, ["branch", "--show-current"])?)
+            .trim()
+            .to_owned();
+        let key = format!("branch.{branch}.ainkradbase");
+        // Exit 1: no base recorded (a worktree from before it was), so the default branch.
+        let base = text(&run(&work, ["config", "--get", &key], &[0, 1])?)
+            .trim()
+            .to_owned();
+        let base = if base.is_empty() {
+            "HEAD".to_owned()
+        } else {
+            base
+        };
+        check_branch(&base)?;
         let from = text(&git(
             &work,
             ["merge-base", "HEAD", &format!("origin/{base}")],

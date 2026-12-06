@@ -219,11 +219,6 @@ impl Outbox {
         self.lock().entry(id.clone()).or_default().meta = Some(meta.clone());
     }
 
-    /// What the machine keeps of the session, if it has it.
-    pub fn meta(&self, id: &SessionId) -> Option<Meta> {
-        self.lock().get(id).and_then(|buffer| buffer.meta.clone())
-    }
-
     /// Where each session stands, for `hello`.
     pub fn marks(&self) -> Vec<SessionMark> {
         self.lock()

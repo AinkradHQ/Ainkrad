@@ -60,7 +60,7 @@ async fn reply(from: &mut mpsc::Receiver<Up>, req: u64) -> (bool, Option<Value>,
 }
 
 #[tokio::test]
-async fn the_diff_shows_the_sessions_changes_with_secrets_masked() {
+async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_ends() {
     let dir = tempfile::tempdir().unwrap();
     let origin = dir.path().join("origin");
     std::fs::create_dir_all(&origin).unwrap();
@@ -134,6 +134,19 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked() {
         !secret.contains("sk-ant-api03") && secret.contains("[redacted:"),
         "{secret}"
     );
+
+    // The worktree stays for review after the session ends, and so does its diff.
+    sessions.handle(Down::SessionEnd {
+        session_id: id.clone(),
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    sessions.handle(Down::SessionDiff {
+        req: 9,
+        session_id: id.clone(),
+    });
+    let (ok, data, error) = reply(&mut from, 9).await;
+    assert!(ok, "{error:?}");
+    assert_eq!(data.unwrap()["files"].as_array().unwrap().len(), 2);
 
     sessions.handle(Down::SessionDiff {
         req: 8,
