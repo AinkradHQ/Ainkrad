@@ -67,8 +67,9 @@ fi
 rust_ready() {
   [ -n "${CI:-}" ] && [ -n "${RUSTUP_TOOLCHAIN:-}" ] && has rustup || return 0
   case "$(kind_of "$1")" in rust|rust-lib|laravel) ;; *) return 0 ;; esac
-  rustup toolchain list | grep -q "^$RUSTUP_TOOLCHAIN" && return 0
-  rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt >&2
+  rustup toolchain list | grep -q "^$RUSTUP_TOOLCHAIN" ||
+    rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt >&2
+  rustc --version >&2   # in the log, so it's plain which Rust CI used
 }
 
 # --- prompts (only used when is_tty) ----------------------------------------
