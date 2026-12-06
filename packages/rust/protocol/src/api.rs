@@ -82,6 +82,62 @@ pub enum DeviceKind {
     Unknown(String),
 }
 
+/// An agent login Core holds, without its value (`GET /api/logins`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoginInfo {
+    /// The agent, like `claude`.
+    pub agent: String,
+    /// `subscription` or `api_key`.
+    pub kind: String,
+    /// Bumped on every change.
+    pub version: u64,
+    /// When it last changed.
+    pub updated_at: Timestamp,
+    /// The device that stored it.
+    pub updated_by: DeviceId,
+}
+
+/// A login to store (`PUT /api/logins/{agent}`, `PUT /api/runner/logins/{agent}`). `Debug`
+/// never prints values.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LoginValue {
+    /// What the agent's own login left: env vars and/or files (base64, by path).
+    Subscription {
+        /// Variables to set for the agent.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
+        /// Files to write in the agent's login folder.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        files: BTreeMap<String, String>,
+    },
+    /// A key pasted by the owner, sent as the agent's key variable.
+    ApiKey {
+        /// The key.
+        value: String,
+    },
+}
+
+impl std::fmt::Debug for LoginValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Subscription { env, files } => f
+                .debug_struct("Subscription")
+                .field("env", &env.keys().collect::<Vec<_>>())
+                .field("files", &files.keys().collect::<Vec<_>>())
+                .finish(),
+            Self::ApiKey { .. } => f.write_str("ApiKey([redacted])"),
+        }
+    }
+}
+
+/// The version a stored login got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginVersion {
+    /// Bumped on every change.
+    pub version: u64,
+}
+
 /// An app, a laptop or a machine that holds a token.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Device {
