@@ -196,6 +196,39 @@ async fn a_reconnect_resends_only_what_core_lacks() {
     let resent = rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
     assert_eq!(seqs(&resent), (6..=last).collect::<Vec<_>>());
 
+    // Core holds more than this machine: numbering goes on after Core's.
+    let welcome = |seq| Down::Welcome {
+        runner_id: DeviceId::generate(),
+        ack: vec![Ack {
+            session_id: id.clone(),
+            seq,
+        }],
+    };
+    sessions.handle(welcome(last + 10));
+    sessions.handle(Down::SessionPrompt {
+        session_id: id.clone(),
+        text: "Next".into(),
+        attachments: None,
+    });
+    let next = rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
+    assert_eq!(next[0].seq, last + 11);
+
+    // A session Core no longer lists keeps nothing, and isn't resent.
+    sessions.handle(Down::Welcome {
+        runner_id: DeviceId::generate(),
+        ack: vec![],
+    });
+    assert!(!dir.path().join("sessions").join(id.as_str()).exists());
+    assert!(quiet(&mut from).await);
+}
+
+#[tokio::test]
+async fn an_ended_session_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut sessions, mut from) = sessions(dir.path());
+    let (id, frame) = start("codex");
+    sessions.handle(frame);
+    rows_until(&mut from, |update| matches!(update, Update::TurnEnd { .. })).await;
     sessions.handle(Down::SessionEnd {
         session_id: id.clone(),
     });

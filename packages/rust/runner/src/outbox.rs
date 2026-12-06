@@ -268,18 +268,32 @@ impl Outbox {
     }
 
     /// After a reconnect: resend every session's rows after what Core has.
+    ///
+    /// Core lists every session of this machine it still runs. One it doesn't list is ended,
+    /// failed or gone there, so its rows would never be stored: they are dropped, not resent on
+    /// every reconnect. Where Core holds more rows than this machine (its state folder was lost),
+    /// numbering goes on after Core's, since Core skips any seq it already has.
     pub fn welcome(&self, acks: &[Ack]) {
         for ack in acks {
             self.ack(ack);
         }
-        let mut inner = self.lock();
-        for (id, buffer) in inner.iter_mut() {
-            buffer.sent = acks
-                .iter()
-                .find(|ack| ack.session_id == *id)
-                .map_or(0, |ack| ack.seq);
+        let unknown: Vec<SessionId> = {
+            let mut inner = self.lock();
+            for (id, buffer) in inner.iter_mut() {
+                let acked = acks
+                    .iter()
+                    .find(|ack| ack.session_id == *id)
+                    .map(|ack| ack.seq);
+                buffer.sent = acked.unwrap_or(0);
+                buffer.last_seq = buffer.last_seq.max(acked.unwrap_or(0));
+            }
+            let listed = |id: &SessionId| acks.iter().any(|ack| ack.session_id == *id);
+            inner.keys().filter(|id| !listed(id)).cloned().collect()
+        };
+        for id in unknown {
+            tracing::info!(session = %id, "dropped the rows of a session Core no longer runs");
+            self.end(&id);
         }
-        drop(inner);
         self.wake.notify_one();
     }
 
