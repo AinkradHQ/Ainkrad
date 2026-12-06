@@ -14,6 +14,7 @@ pub fn report(state: &State) -> Result<Vec<String>> {
         ),
         None => "Not joined to a Core yet.".to_owned(),
     }];
+    lines.push(format!("Service: {}.", crate::service::state()?));
     lines.extend(agent_lines(state)?);
     Ok(lines)
 }

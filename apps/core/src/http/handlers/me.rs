@@ -5,6 +5,7 @@ use laravel::prelude::*;
 
 use crate::config::core::Core;
 use crate::models::Device;
+use crate::pairing;
 
 /// `GET /api/me`: the device whose token was sent, and which Core answered.
 pub async fn show(
@@ -19,4 +20,12 @@ pub async fn show(
             api: ainkrad_protocol::API,
         },
     })
+}
+
+/// `DELETE /api/me`: the device leaves. Its token stops working, and a machine's link closes.
+pub async fn destroy(
+    Authenticated(mut device): Authenticated<Device>,
+) -> laravel::Result<StatusCode> {
+    pairing::revoke(&mut device).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

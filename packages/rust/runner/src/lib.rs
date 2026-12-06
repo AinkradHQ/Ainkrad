@@ -12,6 +12,7 @@ pub mod join;
 pub mod link;
 pub mod machine;
 pub mod outbox;
+pub mod service;
 pub mod session;
 pub mod state;
 pub mod status;
@@ -22,8 +23,8 @@ pub mod workspace;
 pub enum Error {
     /// Joining twice would orphan the first token.
     #[error(
-        "This machine is already joined to {core}. To join another Core, remove it there \
-         (Machines in the app, or `revoke` on the Core), then delete {} and join again.",
+        "This machine is already joined to {core} (its folder: {}). To join another Core, run \
+         `ainkrad machine leave` first, then join again.",
         dir.display()
     )]
     AlreadyJoined {
@@ -48,8 +49,8 @@ pub enum Error {
     },
     /// Core no longer knows this machine's token.
     #[error(
-        "This machine was removed from Core at {core}. To join again, delete {} and paste a new \
-         join line from the app.",
+        "This machine was removed from Core at {core} (its folder: {}). Run `ainkrad machine \
+         leave` to clean up; to join again, then paste a new join line from the app.",
         dir.display()
     )]
     Revoked {
@@ -74,6 +75,9 @@ pub enum Error {
         /// Why.
         source: std::io::Error,
     },
+    /// The machine service couldn't be installed, started or stopped.
+    #[error("The machine service: {0}")]
+    Service(String),
     /// A git command failed, with git's own last line.
     #[error("{0}")]
     Git(String),

@@ -3,6 +3,7 @@
 
 use std::process::ExitCode;
 
+use ainkrad_runner::service;
 use ainkrad_runner::state::State;
 use clap::{Parser, Subcommand};
 
@@ -33,11 +34,20 @@ enum Machine {
         /// What to call this machine; the host name if left out.
         #[arg(long)]
         name: Option<String>,
+        /// Don't install and start the machine service; run `ainkrad machine run` yourself.
+        #[arg(long)]
+        no_service: bool,
     },
     /// Keep the link to Core up and run its sessions. The machine service runs this.
     Run,
-    /// Which Core this machine is joined to, and which of its agents work.
+    /// Which Core this machine is joined to, whether its service runs, and which agents work.
     Status,
+    /// Install the machine service if needed, and (re)start it. It starts again after a reboot.
+    Start,
+    /// Stop the machine service; it stays stopped after a reboot, until `start`.
+    Stop,
+    /// Leave the Core: remove the service, have Core forget this machine, and delete its folder.
+    Leave,
 }
 
 fn main() -> ExitCode {
@@ -46,7 +56,13 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("error: {error}");
             match error {
-                // The service manager should not restart a machine Core removed.
+                // The service manager should not restart a machine Core removed. launchd can't
+                // skip one exit code, so under it that exit is a clean one.
+                ainkrad_runner::Error::Revoked { .. }
+                    if std::env::var("AINKRAD_SERVICE").as_deref() == Ok("launchd") =>
+                {
+                    ExitCode::SUCCESS
+                }
                 ainkrad_runner::Error::Revoked { .. } => ExitCode::from(3),
                 _ => ExitCode::FAILURE,
             }
@@ -56,8 +72,14 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> ainkrad_runner::Result<()> {
     match cli.command {
-        Command::Machine(Machine::Join { url, code, name }) => {
-            let joined = ainkrad_runner::join::join(&State::locate()?, &url, &code, name)?;
+        Command::Machine(Machine::Join {
+            url,
+            code,
+            name,
+            no_service,
+        }) => {
+            let state = State::locate()?;
+            let joined = ainkrad_runner::join::join(&state, &url, &code, name)?;
             println!(
                 "Joined {} as {} ({}).",
                 joined.core_name, joined.device.name, joined.device.id
@@ -67,8 +89,20 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
                 println!("Kept the config.toml already there.");
             }
             println!("Checking agents…");
-            for line in ainkrad_runner::status::agent_lines(&State::locate()?)? {
+            for line in ainkrad_runner::status::agent_lines(&state)? {
                 println!("{line}");
+            }
+            if no_service {
+                println!("Start it with: ainkrad machine run");
+            } else {
+                // Joined either way: a service that won't start is fixed by `start`, not a new code.
+                match service::start(&state) {
+                    Ok(file) => println!("Started the machine service ({}).", file.display()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        eprintln!("Joined, but not running. Try again with: ainkrad machine start");
+                    }
+                }
             }
         }
         Command::Machine(Machine::Status) => {
@@ -76,8 +110,32 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
                 println!("{line}");
             }
         }
+        Command::Machine(Machine::Start) => {
+            let state = State::locate()?;
+            state
+                .credentials()?
+                .ok_or(ainkrad_runner::Error::NotJoined)?;
+            let file = service::start(&state)?;
+            println!("Started the machine service ({}).", file.display());
+            println!("Its log: {}", state.dir().join("logs").display());
+        }
+        Command::Machine(Machine::Stop) => {
+            service::stop()?;
+            println!("Stopped the machine service. It stays stopped until: ainkrad machine start");
+        }
+        Command::Machine(Machine::Leave) => {
+            let state = State::locate()?;
+            service::remove()?;
+            let core = ainkrad_runner::join::leave(&state)?;
+            println!(
+                "Left {core}. Removed the service and {}.",
+                state.dir().display()
+            );
+        }
         Command::Machine(Machine::Run) => {
+            // Colour only on a terminal: under the service it goes to a log file.
             tracing_subscriber::fmt()
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
                 .with_writer(std::io::stderr)
                 .init();
             ainkrad_runner::machine::run(&State::locate()?)?;

@@ -67,6 +67,31 @@ pub fn join(state: &State, url: &str, code: &str, name: Option<String>) -> Resul
     })
 }
 
+/// Leaves the Core: it forgets this machine, and the state folder is deleted, worktrees
+/// included. Returns the Core's address. Stop the service first: it would recreate the folder.
+pub fn leave(state: &State) -> Result<String> {
+    let credentials = state.credentials()?.ok_or(Error::NotJoined)?;
+    let core = Core::new(&credentials.core_url);
+    match core.call::<serde::de::IgnoredAny>(
+        "DELETE",
+        "/api/me",
+        Some(&credentials.token),
+        None::<&()>,
+    ) {
+        // Core already removed it (401): there is nothing left to tell it.
+        Ok(_) | Err(Error::Core(_)) => {}
+        // Unreachable: keep the token, so a later `leave` can still remove it from Core.
+        Err(error) => return Err(error),
+    }
+    match std::fs::remove_dir_all(state.dir()) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::Io {
+            path: state.dir().to_owned(),
+            source: e,
+        }),
+        _ => Ok(credentials.core_url),
+    }
+}
+
 /// `url` without a trailing `/`, if it is http(s).
 fn core_url(url: &str) -> Result<String> {
     let url = url.trim().trim_end_matches('/');
@@ -138,6 +163,7 @@ impl<'a> Core<'a> {
         let uri = format!("{}{path}", self.url);
         let mut response = match (method, body) {
             ("GET", _) => with_token(self.agent.get(&uri), token).call(),
+            ("DELETE", _) => with_token(self.agent.delete(&uri), token).call(),
             (_, Some(body)) => with_token(self.agent.post(&uri), token).send_json(body),
             (_, None) => with_token(self.agent.post(&uri), token).send_empty(),
         }
@@ -149,7 +175,9 @@ impl<'a> Core<'a> {
             .read_to_string()
             .map_err(|e| unreachable(e.to_string()))?;
         if status.is_success() {
-            return serde_json::from_str(&text).map_err(|_| {
+            // 204 has no body.
+            let text = if text.is_empty() { "null" } else { &text };
+            return serde_json::from_str(text).map_err(|_| {
                 unreachable(format!(
                     "{path} answered with something that isn't Core's API"
                 ))
