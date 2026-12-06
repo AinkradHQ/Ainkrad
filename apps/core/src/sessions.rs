@@ -28,9 +28,16 @@ pub struct NewSession {
 pub async fn create(new: NewSession) -> laravel::Result<Session> {
     let hub = laravel::resolve::<Hub>().await?;
     let runner_id = pick_runner(&hub, new.runner_id.or(new.project.runner_id.clone())).await?;
+    let taken = branches_on_repo(&new.project).await?;
     let branch = match new.branch {
+        Some(branch) if taken.contains(&branch) => {
+            return Err(problem(
+                422,
+                "Another session on this repo already uses that branch.",
+            ));
+        }
         Some(branch) => branch,
-        None => free_branch(&new.project.id, &branch_for(&new.prompt)).await?,
+        None => free_branch(&taken, &branch_for(&new.prompt)),
     };
     let session = db::transaction(async |_| {
         let session = create!(Session {
@@ -305,21 +312,37 @@ fn branch_for(prompt: &str) -> String {
 
 /// `branch`, or `branch-2`, `-3`… if a session of the project already has it.
 // ponytail: reads every branch of the project; a `LIKE 'branch%'` query if projects get thousands.
-async fn free_branch(project_id: &str, branch: &str) -> laravel::Result<String> {
-    let taken: Vec<String> = Session::query()
-        .filter(Session::project_id.eq(project_id))
+/// Every session branch on the project's repo, deleted projects included: projects on one repo
+/// share its clone on the machine, where a branch name can only be used once.
+async fn branches_on_repo(project: &Project) -> laravel::Result<Vec<String>> {
+    let projects: Vec<String> = match &project.repo_url {
+        Some(url) => Project::query()
+            .filter(Project::repo_url.eq(url.clone()))
+            .get()
+            .await?
+            .into_iter()
+            .map(|project| project.id)
+            .collect(),
+        None => vec![project.id.clone()],
+    };
+    Ok(Session::query()
+        .filter(Session::project_id.is_in(&projects))
         .get()
         .await?
         .into_iter()
         .map(|session| session.branch)
-        .collect();
+        .collect())
+}
+
+/// `branch`, or the first of `branch-2`, `branch-3`… not taken.
+fn free_branch(taken: &[String], branch: &str) -> String {
     let mut candidate = branch.to_owned();
     let mut n = 2;
     while taken.contains(&candidate) {
         candidate = format!("{branch}-{n}");
         n += 1;
     }
-    Ok(candidate)
+    candidate
 }
 
 /// The prompt's first line, at most 60 characters.
