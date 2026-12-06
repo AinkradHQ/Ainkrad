@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::thread;
 
-use ainkrad_runner::join::join;
+use ainkrad_runner::join::{join, leave};
 use ainkrad_runner::state::State;
 
 const DEVICE: &str = r#"{"id":"dev_01JF8Z0000000000000000000A","name":"box","kind":"runner","platform":"linux-x64","created_at":"2026-12-05T10:00:00Z"}"#;
@@ -116,4 +116,43 @@ fn an_unreachable_core_is_named() {
         error.starts_with("Couldn't talk to Core at http://127.0.0.1:9"),
         "{error}"
     );
+}
+
+/// A machine joined to `url`, without talking to it.
+fn joined(url: &str) -> (tempfile::TempDir, State) {
+    let root = tempfile::tempdir().unwrap();
+    let state = State::at(root.path().join("machine"));
+    let credentials = format!(
+        r#"{{"core_url":"{url}","device_id":"dev_01JF8Z0000000000000000000A","token":"ak_run_secret"}}"#
+    );
+    std::fs::create_dir_all(state.dir().join("work/ses_1")).unwrap();
+    std::fs::write(state.dir().join("credentials.json"), credentials).unwrap();
+    (root, state)
+}
+
+#[test]
+fn leave_has_core_forget_the_machine_and_deletes_its_folder() {
+    // 204, then a Core that already removed it (401): both end with the folder gone.
+    for status in [204, 401] {
+        let body = match status {
+            204 => String::new(),
+            _ => r#"{"error":{"code":"unauthenticated","message":"Sign in again."}}"#.to_owned(),
+        };
+        let (url, core) = fake_core(vec![(status, body)]);
+        let (_root, state) = joined(&url);
+
+        assert_eq!(leave(&state).unwrap(), url);
+
+        assert!(!state.dir().exists());
+        let seen = core.join().unwrap();
+        assert!(seen[0].starts_with("DELETE /api/me") && seen[0].contains("Bearer ak_run_secret"));
+    }
+}
+
+#[test]
+fn leave_keeps_the_token_while_core_is_unreachable() {
+    let (_root, state) = joined("http://127.0.0.1:9");
+    let error = leave(&state).unwrap_err().to_string();
+    assert!(error.starts_with("Couldn't talk to Core"), "{error}");
+    assert!(state.credentials().unwrap().is_some());
 }
