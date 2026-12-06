@@ -73,18 +73,29 @@ pub async fn store(change: Change, by: &Device) -> laravel::Result<u64> {
 }
 
 /// Deletes it: machines fall back to their own CLI login.
+/// Never loads the row, so one that no longer decrypts (APP_KEY changed) can still go.
 pub async fn delete(agent: &str) -> laravel::Result<()> {
-    let login = Login::find(agent)
-        .await?
-        .ok_or_else(|| problem(404, "Core holds no login for that agent."))?;
-    login.delete().await?;
+    let deleted = db::table("logins")
+        .filter(db::col("name").eq(agent))
+        .delete()
+        .await?;
+    if deleted == 0 {
+        return Err(problem(404, "Core holds no login for that agent."));
+    }
     Ok(())
 }
 
 /// The login a `session.start` for `agent` carries, if Core holds one.
+/// A login that doesn't decrypt is left out, so the session still starts on the machine's own
+/// login instead of failing.
 pub async fn for_start(agent: &str) -> laravel::Result<Option<StartLogin>> {
-    let Some(login) = Login::find(agent).await? else {
-        return Ok(None);
+    let login = match Login::find(agent).await {
+        Ok(Some(login)) => login,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            tracing::warn!(agent, %error, "left out a login Core can't read; was APP_KEY changed?");
+            return Ok(None);
+        }
     };
     if login.value.agent != login.name {
         tracing::warn!(agent, "skipped a login stored for another agent");

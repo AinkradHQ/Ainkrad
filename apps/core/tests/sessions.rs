@@ -283,4 +283,24 @@ async fn a_start_carries_the_agents_login(app: Application) {
             None => assert!(!login, "{agent} should carry its login"),
         }
     }
+
+    // A login Core can no longer read (APP_KEY changed) is left out, and can still be deleted.
+    laravel::db::table("logins")
+        .filter(laravel::db::col("name").eq("codex"))
+        .update(laravel::db::values! { "value": "not-ciphertext" })
+        .await
+        .unwrap();
+    app.post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": project, "agent": "codex", "prompt": "Hi" }))
+        .await
+        .assert_created();
+    let Down::SessionStart(start) = next(&mut machine).await else {
+        panic!("not a start")
+    };
+    assert!(start.login.is_none());
+    app.delete("/api/logins/codex")
+        .token(&token)
+        .await
+        .assert_status(204);
 }
