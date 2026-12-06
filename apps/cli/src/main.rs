@@ -42,9 +42,12 @@ enum Machine {
     Run,
     /// Which Core this machine is joined to, whether its service runs, and which agents work.
     Status,
-    /// Install the machine service if needed, and (re)start it. It starts again after a reboot.
-    #[command(alias = "restart")]
+    /// Install the machine service if needed, and start it; nothing happens if it already runs.
+    /// It starts again after a reboot.
     Start,
+    /// Stop and start the machine service, e.g. to pick up a new `ainkrad`. Running sessions are
+    /// cut off and show as interrupted; the next prompt picks each one up again.
+    Restart,
     /// Stop the machine service; it stays stopped after a reboot, until `start`.
     Stop,
     /// Leave the Core: remove the service, have Core forget this machine, and delete its folder.
@@ -111,13 +114,22 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
                 println!("{line}");
             }
         }
-        Command::Machine(Machine::Start) => {
+        Command::Machine(command @ (Machine::Start | Machine::Restart)) => {
             let state = State::locate()?;
             state
                 .credentials()?
                 .ok_or(ainkrad_runner::Error::NotJoined)?;
+            // A start must never cut off running sessions: only `restart` does that.
+            if matches!(command, Machine::Start) && service::state()? == "running" {
+                println!("Already running. To stop and start it: ainkrad machine restart");
+                return Ok(());
+            }
             let file = service::start(&state)?;
-            println!("Started the machine service ({}).", file.display());
+            let done = match command {
+                Machine::Restart => "Restarted",
+                _ => "Started",
+            };
+            println!("{done} the machine service ({}).", file.display());
             println!("Its log: {}", state.dir().join("logs").display());
         }
         Command::Machine(Machine::Stop) => {
