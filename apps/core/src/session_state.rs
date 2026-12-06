@@ -180,8 +180,11 @@ fn with_usage(session: &mut Snapshot, change: impl FnOnce(&mut Usage)) {
 
 /// The API shape of a pending ask, for the answer check.
 pub fn pending_ask_id(pending_ask: &Option<Value>) -> Option<String> {
-    let ask: api::Ask = serde_json::from_value(pending_ask.clone()?).ok()?;
-    Some(ask.ask_id)
+    Some(pending(pending_ask)?.ask_id)
+}
+
+pub fn pending(pending_ask: &Option<Value>) -> Option<api::Ask> {
+    serde_json::from_value(pending_ask.clone()?).ok()
 }
 
 #[cfg(test)]

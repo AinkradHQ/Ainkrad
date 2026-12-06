@@ -7,9 +7,12 @@
 //! The agent stays up for the next prompt; `session.end` kills its process group and keeps the
 //! worktree.
 //!
+//! A permission request becomes an `ask` row and is held until Core's answer, which is recorded as
+//! an `answer` row. Cancel answers open asks `cancelled` and sends `session/cancel`; the turn then
+//! ends as the agent reports it. A mode change goes to the agent as `session/set_mode`.
+//!
 //! ponytail: one frame per row, no batching; rows aren't buffered for a dropped link or a restart
-//! (E3-7). An agent's permission request is shown as an `ask` row and held until answers land in
-//! E3-6.
+//! (E3-7).
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -49,6 +52,9 @@ struct Shared {
 /// What Core asks of a running session.
 enum Command {
     Prompt(String),
+    Answer { ask_id: String, option_id: String },
+    Cancel,
+    Mode(String),
 }
 
 impl Sessions {
@@ -77,16 +83,25 @@ impl Sessions {
             Down::SessionStart(start) => self.start(*start),
             Down::SessionPrompt {
                 session_id, text, ..
-            } => {
-                if let Some(session) = self.live.get(&session_id) {
-                    let _ = session.send(Command::Prompt(text));
-                }
-            }
+            } => self.send(&session_id, Command::Prompt(text)),
+            Down::SessionAnswer {
+                session_id,
+                ask_id,
+                option_id,
+            } => self.send(&session_id, Command::Answer { ask_id, option_id }),
+            Down::SessionCancel { session_id } => self.send(&session_id, Command::Cancel),
+            Down::SessionMode { session_id, mode } => self.send(&session_id, Command::Mode(mode)),
             // Dropping its sender ends the session.
             Down::SessionEnd { session_id } => {
                 self.live.remove(&session_id);
             }
             _ => {}
+        }
+    }
+
+    fn send(&self, session_id: &SessionId, command: Command) {
+        if let Some(session) = self.live.get(session_id) {
+            let _ = session.send(command);
         }
     }
 
@@ -254,6 +269,8 @@ impl Session {
                 .get("usage")
                 .filter(|usage| !usage.is_null())
                 .cloned();
+            // A request the agent left open is dead once its turn is over.
+            self.asks.clear();
             self.emit(Update::TurnEnd { stop_reason, usage }).await;
         }
     }
@@ -264,6 +281,7 @@ impl Session {
             match self.hear().await {
                 Heard::Core(None) => return Err(Stop::Ended),
                 Heard::Core(Some(Command::Prompt(text))) => return Ok(text),
+                Heard::Core(Some(command)) => self.command(command).await,
                 Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
                 Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
             }
@@ -281,6 +299,7 @@ impl Session {
             match self.hear().await {
                 Heard::Core(None) => return Err(Stop::Ended),
                 Heard::Core(Some(Command::Prompt(text))) => self.queued.push_back(text),
+                Heard::Core(Some(command)) => self.command(command).await,
                 Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
                 Heard::Agent(Some(msg)) if msg.get("method").is_none() && msg["id"] == id => {
                     return match msg.get("error") {
@@ -294,6 +313,44 @@ impl Session {
                 Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
             }
         }
+    }
+
+    /// Answers, cancels and mode changes, at any point of a turn.
+    async fn command(&mut self, command: Command) {
+        match command {
+            Command::Prompt(text) => self.queued.push_back(text),
+            Command::Answer { ask_id, option_id } => {
+                let Some(id) = self.asks.remove(&ask_id) else {
+                    tracing::warn!(session = %self.id, "skipped an answer to an ask that isn't open");
+                    return;
+                };
+                let outcome = json!({ "outcome": "selected", "optionId": option_id });
+                self.reply(id, json!({ "outcome": outcome })).await;
+                self.emit(Update::Answer { ask_id, option_id }).await;
+            }
+            Command::Cancel => {
+                let params = json!({ "sessionId": self.acp_id });
+                let cancel =
+                    json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": params });
+                let _ = self.agent.write(&cancel).await;
+                for (_, id) in std::mem::take(&mut self.asks) {
+                    self.reply(id, json!({ "outcome": { "outcome": "cancelled" } }))
+                        .await;
+                }
+            }
+            // Its answer is skipped like any answer nobody waits for.
+            Command::Mode(mode) => {
+                let params = json!({ "sessionId": self.acp_id, "modeId": mode });
+                let _ = self.agent.request("session/set_mode", params).await;
+            }
+        }
+    }
+
+    async fn reply(&mut self, id: Value, result: Value) {
+        let _ = self
+            .agent
+            .write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+            .await;
     }
 
     async fn hear(&mut self) -> Heard {
