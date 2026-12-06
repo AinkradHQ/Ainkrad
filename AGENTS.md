@@ -132,6 +132,11 @@ part whose files changed: macOS for Swift parts, Linux for the rest. `cargo deny
 dependencies for advisories, licences and sources (`.github/deny.toml`). A change outside `apps/`
 checks every part. The **CI result** check sums them up, and branch protection requires it.
 
+`.github/workflows/release.yml` publishes a release when a `v*` tag matching the version in
+`config/rust/Cargo.toml` is pushed: `ainkrad-<os>-<arch>.tar.gz` for macOS and Linux (arm64, x64)
+and `SHA256SUMS`, which the one-line machine join downloads. A pull request that changes the
+workflow runs the build without publishing. Releasing is the owner's call.
+
 ## Don't
 
 - Don't depend on another app, even for "just one type". Move it to `packages/`.

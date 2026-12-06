@@ -1,0 +1,81 @@
+# Builds `ainkrad` for every machine the one-line join supports and publishes the release it
+# downloads from: ainkrad-<os>-<arch>.tar.gz (the binary at the top level) and SHA256SUMS.
+# Releasing is pushing a v* tag that matches the workspace version in config/rust/Cargo.toml.
+# A pull request that changes this file runs the same build without publishing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [.github/workflows/release.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ainkrad-${{ matrix.asset }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { asset: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { asset: macos-x64, runner: macos-15, target: x86_64-apple-darwin }
+          # The oldest supported Ubuntu, so the binary runs on servers with an older glibc.
+          - { asset: linux-x64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { asset: linux-arm64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' config/rust/Cargo.toml)"
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but config/rust/Cargo.toml says $version"; exit 1; }
+
+      - name: Pinned Rust
+        run: |
+          channel="$(grep -E '^channel' config/rust/rust-toolchain.toml | cut -d'"' -f2)"
+          rustup toolchain install "$channel" --profile minimal --target ${{ matrix.target }}
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked -p ainkrad-cli --target ${{ matrix.target }} --manifest-path config/rust/Cargo.toml
+
+      - name: Pack
+        run: |
+          bin=config/rust/target/${{ matrix.target }}/release/ainkrad
+          "$bin" --version || true # cross-built x64 on an arm64 Mac runs under Rosetta
+          tar -czf ainkrad-${{ matrix.asset }}.tar.gz -C "$(dirname "$bin")" ainkrad
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ainkrad-${{ matrix.asset }}
+          path: ainkrad-${{ matrix.asset }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: SHA256SUMS
+        working-directory: assets
+        run: sha256sum ainkrad-*.tar.gz > SHA256SUMS && cat SHA256SUMS
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --latest
