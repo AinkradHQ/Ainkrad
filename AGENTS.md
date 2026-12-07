@@ -57,6 +57,7 @@ that an app only fronts, like the machine side (`runner`), is a package too, so 
 | `ak <app> [command]` | run an app's own command, e.g. `ak core migrate`; without one, list them |
 | `ak help` | every command, with examples (also `-h`, `--help`) |
 | `ak build\|test\|lint\|fmt\|clean [part]` | one part (by name or path), or every part |
+| `ak test <part> <filter>` | one test file (`tests/<filter>.rs`) or the tests whose name contains it |
 | `ak check` | the dependency rule |
 | `ak db` | start the dev Postgres (Docker) |
 | `ak env [part]` | write each app's `.env` from the root `.env` |
