@@ -20,10 +20,10 @@ use serde_json::json;
 /// What `connect` saved: `~/.config/ainkrad/cli.json`, 0600.
 #[derive(Serialize, Deserialize)]
 pub struct Connection {
-    core_url: String,
+    pub(crate) core_url: String,
     core_name: String,
     device_id: String,
-    token: String,
+    pub(crate) token: String,
 }
 
 /// `$AINKRAD_CLI_CONFIG`, or `cli.json` in `$XDG_CONFIG_HOME/ainkrad` or `~/.config/ainkrad`.
@@ -46,7 +46,7 @@ fn io(path: &std::path::Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
 }
 
 impl Connection {
-    fn load() -> Result<Self> {
+    pub(crate) fn load() -> Result<Self> {
         let path = path()?;
         let text = match fs::read_to_string(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotConnected),
@@ -80,11 +80,11 @@ impl Connection {
             .map_err(io(&path))
     }
 
-    fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         Core::new(&self.core_url).call("GET", path, Some(&self.token), None::<&()>)
     }
 
-    fn send<T: serde::de::DeserializeOwned>(
+    pub(crate) fn send<T: serde::de::DeserializeOwned>(
         &self,
         method: &str,
         path: &str,
@@ -95,7 +95,7 @@ impl Connection {
 }
 
 /// Prints `value` as JSON, or the lines `human` makes of it.
-fn show<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> Vec<String>) {
+pub(crate) fn show<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> Vec<String>) {
     if json {
         println!(
             "{}",
@@ -109,7 +109,7 @@ fn show<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> Vec<Strin
 }
 
 /// Columns padded to their widest cell.
-fn table(rows: &[Vec<String>]) -> Vec<String> {
+pub(crate) fn table(rows: &[Vec<String>]) -> Vec<String> {
     let widths: Vec<usize> = (0..rows.first().map_or(0, Vec::len))
         .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0))
         .collect();
@@ -249,7 +249,7 @@ pub fn projects(json: bool) -> Result<()> {
     Ok(())
 }
 
-fn machine_name(machines: &[Runner], id: Option<String>) -> String {
+pub(crate) fn machine_name(machines: &[Runner], id: Option<String>) -> String {
     match id {
         None => "any".into(),
         Some(id) => machines
@@ -267,21 +267,9 @@ pub fn project_add(
     json: bool,
 ) -> Result<()> {
     let connection = Connection::load()?;
-    let runner_id = match machine {
-        None => None,
-        Some(wanted) => {
-            let machines: Vec<Runner> = connection.get("/api/runners")?;
-            let found = machines
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(wanted) || m.id.to_string() == wanted)
-                .ok_or_else(|| {
-                    Error::Cli(format!(
-                        "No machine named `{wanted}`. See: ainkrad machines"
-                    ))
-                })?;
-            Some(found.id.to_string())
-        }
-    };
+    let runner_id = machine
+        .map(|wanted| machine_id(&connection, wanted))
+        .transpose()?;
     let body = json!({ "name": name, "repo_url": repo.map(repo_url), "runner_id": runner_id });
     let project: Project = connection.send("POST", "/api/projects", Some(&body))?;
     show(json, &project, |p| {
@@ -295,6 +283,20 @@ pub fn project_add(
         )]
     });
     Ok(())
+}
+
+/// The id of the machine named `wanted` (or with that id).
+pub(crate) fn machine_id(connection: &Connection, wanted: &str) -> Result<String> {
+    let machines: Vec<Runner> = connection.get("/api/runners")?;
+    machines
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case(wanted) || m.id.to_string() == wanted)
+        .map(|m| m.id.to_string())
+        .ok_or_else(|| {
+            Error::Cli(format!(
+                "No machine named `{wanted}`. See: ainkrad machines"
+            ))
+        })
 }
 
 /// `owner/name` is a GitHub repo; anything else is taken as a URL.
