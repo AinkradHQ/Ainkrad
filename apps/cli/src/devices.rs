@@ -98,14 +98,23 @@ pub fn disconnect() -> Result<()> {
     Ok(())
 }
 
-/// `ainkrad events [--after N]`: one page of the event log, one JSON object per line.
+/// `ainkrad events [--after N]`: the event log from there to now, one JSON object per line.
 pub fn events(after: u64) -> Result<()> {
+    const PAGE: usize = 100;
     let connection = Connection::load()?;
-    let events: Vec<Event> = connection.get(&format!("/api/events?after={after}"))?;
-    for event in events {
-        println!("{}", serde_json::to_string(&event).unwrap_or_default());
+    let mut after = after;
+    loop {
+        // Small pages: session events carry whole rows, and a response is capped at 10 MB.
+        let events: Vec<Event> =
+            connection.get(&format!("/api/events?after={after}&limit={PAGE}"))?;
+        for event in &events {
+            println!("{}", serde_json::to_string(event).unwrap_or_default());
+        }
+        match events.last() {
+            Some(last) if events.len() == PAGE => after = last.seq.max(0) as u64,
+            _ => return Ok(()),
+        }
     }
-    Ok(())
 }
 
 /// `ainkrad api <METHOD> <path> [json]`: any API call, printed as JSON.

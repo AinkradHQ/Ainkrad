@@ -129,7 +129,7 @@ enum Command {
         /// zsh, bash or fish.
         shell: clap_complete::Shell,
     },
-    /// One page of the event log, one JSON object per line.
+    /// The event log from a point to now, one JSON object per line.
     #[command(hide = true)]
     Events {
         /// Start after this event seq; 0 for the oldest kept.
