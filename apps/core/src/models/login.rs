@@ -17,6 +17,8 @@ pub struct Login {
     pub value: Encrypted<Secret>,
     pub version: i64,
     pub updated_by: String,
+    /// Facts that aren't secret: GitHub's username and scopes.
+    pub meta: Option<serde_json::Value>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

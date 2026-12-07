@@ -296,6 +296,7 @@ paths:
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
 
   /runner/logins/{agent}:
     parameters: [{ $ref: "#/components/parameters/Agent" }]
@@ -336,6 +337,7 @@ paths:
                   verification_uri: { type: string }
                   expires_in: { type: integer, description: Seconds }
               example: { user_code: "30B4-4D58", verification_uri: "https://github.com/login/device", expires_in: 899 }
+        "502": { description: "GitHub gave no code (Device Flow must be enabled for the OAuth app)" }
 
   /github:
     get:
@@ -385,7 +387,8 @@ paths:
                     default_branch: { type: string }
                     private: { type: boolean }
               example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true }]
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409": { description: "Not logged in to GitHub, or GitHub no longer accepts the login (the token is then deleted)" }
+        "502": { description: "GitHub didn't answer" }
 
   /sessions:
     get:
