@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ainkrad_protocol::api::{
-    Claim, DeviceKind, Event, GitHubCode, GitHubStatus, Health, LoginInfo, LoginValue,
-    LoginVersion, Paired, Project, Runner, Session,
+    Claim, DeviceKind, Event, GitHubCode, GitHubStatus, Health, LoginInfo, LoginVersion, Paired,
+    Project, Runner, Session,
 };
 use ainkrad_runner::join::{Core, core_url, host_name, platform};
 use ainkrad_runner::state::State;
@@ -397,12 +397,8 @@ pub fn login(name: &str, api_key: bool) -> Result<()> {
         json!({ "kind": "api_key", "value": read_secret(&format!("Paste the {name} API key, then press Enter: "))? })
     } else {
         let scratch = path()?.with_file_name(format!(".capture-{name}"));
-        match ainkrad_runner::logins::capture_value(&State::locate()?, name, &scratch)? {
-            LoginValue::Subscription { env, files } => {
-                json!({ "kind": "subscription", "env": env, "files": files })
-            }
-            LoginValue::ApiKey { value } => json!({ "kind": "api_key", "value": value }),
-        }
+        let value = ainkrad_runner::logins::capture_value(&State::locate()?, name, &scratch)?;
+        serde_json::to_value(&value).map_err(|e| Error::Login(e.to_string()))?
     };
     let stored: LoginVersion =
         connection.send("PUT", &format!("/api/logins/{name}"), Some(&body))?;
@@ -464,13 +460,20 @@ fn login_github() -> Result<()> {
         "Waiting for GitHub (the code works for {} minutes)…",
         code.expires_in / 60
     );
+    // The stream has no keepalive, and a login replaced by another one ends without an event:
+    // read it on its own thread so the wait still ends when the code expires.
+    let (lines, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stream.lines() {
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
     let deadline = Instant::now() + Duration::from_secs(code.expires_in + 30);
-    for line in stream.lines() {
+    while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         let line = line.map_err(|e| Error::Core(format!("the event stream broke: {e}")))?;
         let Some(data) = line.strip_prefix("data:") else {
-            if Instant::now() > deadline {
-                break;
-            }
             continue;
         };
         let Ok(event) = serde_json::from_str::<Event>(data.trim()) else {
