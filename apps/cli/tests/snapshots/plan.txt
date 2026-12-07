@@ -1,0 +1,8 @@
+  Plan
+    ▸ Find where the redirect is built
+    · Change the default path
+    · Run the tests
+  Plan
+    ✓ Find where the redirect is built
+    ▸ Change the default path
+    · Run the tests

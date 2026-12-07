@@ -1,7 +1,12 @@
 //! `ainkrad`: one binary for a laptop and a machine. A thin front end: the work is in the
 //! libraries under `packages/rust/`.
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
 mod app;
+// `run` and `follow` (E4-3) use it; until then only its tests do.
+#[allow(dead_code)]
+mod render;
 
 use std::process::ExitCode;
 
