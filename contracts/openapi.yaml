@@ -181,7 +181,7 @@ paths:
               properties:
                 name: { type: string }
                 repo_url: { type: string }
-                default_branch: { type: string }
+                default_branch: { type: string, description: "On a https://github.com repo with a GitHub login on Core: filled from GitHub when left out, and checked there (422 if the repo lacks it)" }
                 runner_id: { type: string }
       responses:
         "201":
@@ -223,7 +223,7 @@ paths:
               properties:
                 name: { type: string }
                 repo_url: { type: [string, "null"] }
-                default_branch: { type: [string, "null"] }
+                default_branch: { type: [string, "null"], description: "Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
                 runner_id: { type: [string, "null"] }
       responses:
         "200":

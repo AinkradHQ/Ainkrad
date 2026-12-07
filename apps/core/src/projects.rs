@@ -4,12 +4,20 @@ use ainkrad_protocol::ids::ProjectId;
 use laravel::db;
 use laravel::model::{create, update};
 
-use crate::event_log;
+use laravel::validation::Sometimes;
+
 use crate::http::handlers::projects::{EditProject, NewProject};
 use crate::models::Project;
+use crate::{event_log, github};
 
 /// Creates a project.
-pub async fn create(input: NewProject) -> laravel::Result<Project> {
+/// A branch on a github.com repo comes from GitHub, or is checked there (E2-11).
+pub async fn create(mut input: NewProject) -> laravel::Result<Project> {
+    if let Some(url) = &input.repo_url
+        && let Some(branch) = github::branch_for(url, input.default_branch.as_deref()).await?
+    {
+        input.default_branch = Some(branch);
+    }
     db::transaction(async |_| {
         let project = create!(Project {
             id: String::from(ProjectId::generate()),
@@ -23,7 +31,23 @@ pub async fn create(input: NewProject) -> laravel::Result<Project> {
 }
 
 /// Changes the fields the request sent.
-pub async fn edit(project: &mut Project, input: EditProject) -> laravel::Result<()> {
+/// A new repo, or a new branch, is checked on GitHub like at creation: a new repo sent without a
+/// branch gets its default one.
+pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Result<()> {
+    let url = match &input.repo_url {
+        Sometimes::Present(url) => url.clone(),
+        Sometimes::Missing => project.repo_url.clone(),
+    };
+    let branch = match &input.default_branch {
+        Sometimes::Present(branch) => Some(branch.clone()),
+        Sometimes::Missing if input.repo_url.is_missing() => None,
+        Sometimes::Missing => Some(None),
+    };
+    if let (Some(url), Some(branch)) = (url, branch)
+        && let Some(found) = github::branch_for(&url, branch.as_deref()).await?
+    {
+        input.default_branch = Sometimes::Present(Some(found));
+    }
     db::transaction(async |_| {
         update!(project { ..input }).await?;
         event_log::append("project.updated", &project.id, project.to_api()).await?;

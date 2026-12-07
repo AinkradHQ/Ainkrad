@@ -283,3 +283,68 @@ pub async fn repos(q: Option<&str>) -> laravel::Result<Vec<GitHubRepo>> {
         problem(502, "GitHub's answer couldn't be read. Try again.")
     })
 }
+
+/// The branch a project on `url` should store (E2-11): GitHub's default branch when `given` is
+/// `None`, or `given` once GitHub confirms the repo has it (422 when it doesn't). `None` means
+/// "leave it as it is": not a `https://github.com/<owner>/<repo>` URL, no GitHub login, or
+/// GitHub didn't answer. Sessions then use the repo's default branch, as before.
+pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Option<String>> {
+    let Some((owner, repo)) = github_repo(url) else {
+        return Ok(None);
+    };
+    let Some(token) = token().await else {
+        return Ok(None);
+    };
+    let path = match given {
+        // Branch names hold `/`; anything git wouldn't allow isn't checked, only stored.
+        Some(branch) if !plain(branch, true) => return Ok(Some(branch.to_owned())),
+        Some(branch) => format!("{API}/repos/{owner}/{repo}/branches/{branch}"),
+        None => format!("{API}/repos/{owner}/{repo}"),
+    };
+    let response = match client::get(path).token(&token).accept_json().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(%error, "couldn't ask GitHub about a project's branch");
+            return Ok(None);
+        }
+    };
+    match (given, response.status().as_u16()) {
+        (Some(branch), 200) => Ok(Some(branch.to_owned())),
+        (Some(_), 404) if repo_visible(&owner, &repo, &token).await => Err(problem(
+            422,
+            "The repo has no branch with that name. Leave the branch empty to use its default.",
+        )),
+        (None, 200) => Ok(response.json::<serde_json::Value>()?["default_branch"]
+            .as_str()
+            .map(str::to_owned)),
+        _ => Ok(None),
+    }
+}
+
+/// A 404 on a branch only means "no such branch" when the repo itself is visible.
+async fn repo_visible(owner: &str, repo: &str, token: &str) -> bool {
+    client::get(format!("{API}/repos/{owner}/{repo}"))
+        .token(token)
+        .accept_json()
+        .await
+        .is_ok_and(|response| response.successful())
+}
+
+/// `owner` and `repo` from `https://github.com/<owner>/<repo>[.git][/]`.
+fn github_repo(url: &str) -> Option<(String, String)> {
+    let rest = url
+        .strip_prefix("https://github.com/")?
+        .trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let (owner, repo) = rest.split_once('/')?;
+    (plain(owner, false) && plain(repo, false)).then(|| (owner.to_owned(), repo.to_owned()))
+}
+
+/// Letters, digits, `.`, `_`, `-` (and `/` in branches), never `..`: safe inside a URL path.
+fn plain(name: &str, slashes: bool) -> bool {
+    !name.is_empty()
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c) || (slashes && c == '/'))
+}

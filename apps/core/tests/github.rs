@@ -172,3 +172,86 @@ async fn a_denied_login_stores_nothing_and_logout_always_works(app: Application)
     // App endpoints only.
     app.get("/api/github").await.assert_status(401);
 }
+
+#[laravel::test]
+async fn a_github_project_gets_its_branch_from_github(app: Application) {
+    let token = owner(&app).await;
+    let http = client::fake()
+        .with("github.com/login/device/code", device_code())
+        .with(
+            "github.com/login/oauth/access_token",
+            json!({ "access_token": TOKEN, "scope": "repo" }),
+        )
+        .with(
+            "api.github.com/repos/example/demo/branches/feat/x",
+            json!({ "name": "feat/x" }),
+        )
+        .with(
+            "api.github.com/repos/example/demo/branches/*",
+            client::response().status(404),
+        )
+        .with(
+            "api.github.com/repos/example/demo",
+            json!({ "default_branch": "development" }),
+        )
+        .with("api.github.com/user", json!({ "login": "octo-tester" }))
+        .prevent_stray_requests();
+    let create =
+        async |body: serde_json::Value| app.post("/api/projects").token(&token).json(body).await;
+
+    // Not logged in yet: nothing asked, nothing stored, as before.
+    let before =
+        create(json!({ "name": "a", "repo_url": "https://github.com/example/demo.git" })).await;
+    before
+        .assert_created()
+        .assert_json(json!({ "default_branch": null }));
+    http.assert_nothing_sent();
+
+    app.post("/api/github/login")
+        .token(&token)
+        .await
+        .assert_ok();
+    event(&app, &token, "github.logged_in").await;
+
+    create(json!({ "name": "b", "repo_url": "https://github.com/example/demo.git" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "default_branch": "development" }));
+    create(json!({ "name": "c", "repo_url": "https://github.com/example/demo", "default_branch": "feat/x" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "default_branch": "feat/x" }));
+    create(json!({ "name": "d", "repo_url": "https://github.com/example/demo.git", "default_branch": "master" }))
+        .await
+        .assert_status(422)
+        .assert_see("The repo has no branch with that name");
+    // Other hosts aren't asked.
+    create(json!({ "name": "e", "repo_url": "https://gitlab.com/example/demo.git", "default_branch": "master" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "default_branch": "master" }));
+
+    // Edits: a new repo without a branch gets its default; a wrong branch is refused.
+    let id = before.json()["id"].as_str().unwrap().to_owned();
+    let patch = async |body: serde_json::Value| {
+        app.patch(format!("/api/projects/{id}"))
+            .token(&token)
+            .json(body)
+            .await
+    };
+    patch(json!({ "default_branch": "master" }))
+        .await
+        .assert_status(422);
+    patch(json!({ "default_branch": null }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "default_branch": "development" }));
+    patch(json!({ "repo_url": "https://gitlab.com/example/demo.git" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "default_branch": "development" }));
+    patch(json!({ "repo_url": "https://github.com/example/demo.git" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "default_branch": "development" }));
+}
