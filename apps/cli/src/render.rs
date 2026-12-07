@@ -76,12 +76,8 @@ impl Renderer {
                 "cancelled" => self.line(&format!("{} Cancelled", self.paint("■", 33))),
                 other => self.line(&format!("{} Stopped: {other}", self.paint("■", 33))),
             },
-            Update::State { state, error } => match state {
-                SessionState::Failed => self.line(&format!(
-                    "{} Failed: {}",
-                    self.paint("✗", 31),
-                    error.as_deref().unwrap_or("no reason given")
-                )),
+            // A failure is reported once, as the command's error (`work::settled`).
+            Update::State { state, .. } => match state {
                 SessionState::Interrupted => self.line(&format!(
                     "{} Interrupted: the machine restarted. The next message picks it up again.",
                     self.paint("!", 33)
