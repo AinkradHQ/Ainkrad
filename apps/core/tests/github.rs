@@ -246,10 +246,18 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
         .await
         .assert_ok()
         .assert_json(json!({ "default_branch": "development" }));
+    patch(json!({ "default_branch": "feat/x" }))
+        .await
+        .assert_ok();
+    patch(json!({ "name": "renamed", "repo_url": "https://github.com/example/demo.git" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "default_branch": "feat/x" }));
+    // Another host isn't asked: the branch stays as it was.
     patch(json!({ "repo_url": "https://gitlab.com/example/demo.git" }))
         .await
         .assert_ok()
-        .assert_json(json!({ "default_branch": "development" }));
+        .assert_json(json!({ "default_branch": "feat/x" }));
     patch(json!({ "repo_url": "https://github.com/example/demo.git" }))
         .await
         .assert_ok()

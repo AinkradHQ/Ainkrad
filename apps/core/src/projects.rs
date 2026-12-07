@@ -38,10 +38,15 @@ pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Res
         Sometimes::Present(url) => url.clone(),
         Sometimes::Missing => project.repo_url.clone(),
     };
+    // The same URL sent again (a whole form saved) isn't a new repo: its branch stays.
+    let new_repo = input
+        .repo_url
+        .present()
+        .is_some_and(|url| *url != project.repo_url);
     let branch = match &input.default_branch {
         Sometimes::Present(branch) => Some(branch.clone()),
-        Sometimes::Missing if input.repo_url.is_missing() => None,
-        Sometimes::Missing => Some(None),
+        Sometimes::Missing if new_repo => Some(None),
+        Sometimes::Missing => None,
     };
     if let (Some(url), Some(branch)) = (url, branch)
         && let Some(found) = github::branch_for(&url, branch.as_deref()).await?
