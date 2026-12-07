@@ -226,11 +226,19 @@ fn mask_file(redactor: &mut Redactor, bytes: &[u8]) {
     }
 }
 
-/// `ainkrad login <agent>`: runs the agent's login command with its home in an empty folder, so
-/// the machine's own login is never touched, shows its output, and stores what it leaves on Core.
-/// Returns the version Core gave it.
+/// `ainkrad login <agent>` on a joined machine: [`capture_value`], then stored on Core with the
+/// machine's token. Returns the version Core gave it.
 pub fn capture(state: &State, agent: &str) -> Result<u64> {
     let credentials = state.credentials()?.ok_or(Error::NotJoined)?;
+    let scratch = state.dir().join("logins").join(format!(".capture-{agent}"));
+    let value = capture_value(state, agent, &scratch)?;
+    crate::join::store_login(&credentials, agent, &value, None)
+}
+
+/// Runs the agent's login command (from `config.toml`, or the default config when this computer
+/// isn't a machine) with its home in the empty folder `scratch`, so this computer's own login is
+/// never touched. Shows its output and returns what it leaves. `scratch` is always removed.
+pub fn capture_value(state: &State, agent: &str, scratch: &Path) -> Result<LoginValue> {
     let config = state.config()?;
     let login = config
         .agents
@@ -238,28 +246,24 @@ pub fn capture(state: &State, agent: &str) -> Result<u64> {
         .and_then(|a| a.login.clone())
         .ok_or_else(|| {
             Error::Login(format!(
-                "config.toml has no [agents.{agent}.login] section."
+                "There's no login for `{agent}`: config.toml has no [agents.{agent}.login] section."
             ))
         })?;
     let (program, args) = login
         .command
         .split_first()
         .ok_or_else(|| Error::Login(format!("[agents.{agent}.login] has an empty command.")))?;
-    let folder = state.dir().join("logins").join(format!(".capture-{agent}"));
-    let _ = fs::remove_dir_all(&folder);
+    let _ = fs::remove_dir_all(scratch);
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&folder)
+        .create(scratch)
         .map_err(|source| Error::Io {
-            path: folder.clone(),
+            path: scratch.to_owned(),
             source,
         })?;
-    // The folder holds the login until Core has it: always gone afterwards.
-    let result = run_capture(&login, program, args, &folder);
-    let value =
-        result.and_then(|value| crate::join::store_login(&credentials, agent, &value, None));
-    let _ = fs::remove_dir_all(&folder);
+    let value = run_capture(&login, program, args, scratch);
+    let _ = fs::remove_dir_all(scratch);
     value
 }
 

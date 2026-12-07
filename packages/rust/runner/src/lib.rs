@@ -61,6 +61,12 @@ pub enum Error {
         /// The state folder that still holds the old token.
         dir: PathBuf,
     },
+    /// A command that can't go on, with what to do next.
+    #[error("{0}")]
+    Cli(String),
+    /// A command for a connected computer, before `ainkrad connect`.
+    #[error("Not connected to a Core. Run: ainkrad connect <url> --code XXXX-XXXX")]
+    NotConnected,
     /// `machine run` before `machine join`.
     #[error(
         "This machine hasn't joined a Core yet. Run: ainkrad machine join <url> --code XXXX-XXXX"

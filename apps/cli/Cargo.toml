@@ -12,8 +12,11 @@ name = "ainkrad"
 path = "src/main.rs"
 
 [dependencies]
+ainkrad-protocol = { path = "../../packages/rust/protocol" }
 ainkrad-runner = { path = "../../packages/rust/runner" }
 clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

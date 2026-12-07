@@ -1,6 +1,8 @@
 //! `ainkrad`: one binary for a laptop and a machine. A thin front end: the work is in the
 //! libraries under `packages/rust/`.
 
+mod app;
+
 use std::process::ExitCode;
 
 use ainkrad_runner::service;
@@ -11,12 +13,71 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "ainkrad", version)]
 struct Cli {
+    /// Print JSON instead of text (lists and show commands).
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Connect this computer to a Core, with a code from `ainkrad core pair` or the app.
+    ///
+    /// Example: ainkrad connect https://core.example --code ABCD-1234
+    #[command(display_order = 1)]
+    Connect {
+        /// Core's address, like https://core.example.
+        url: String,
+        /// The one-time code, XXXX-XXXX.
+        #[arg(long)]
+        code: String,
+        /// What to call this computer; the host name if left out.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Core's name and version, machines online, sessions running, logins present.
+    #[command(display_order = 2)]
+    Status,
+    /// List projects.
+    #[command(display_order = 3)]
+    Projects,
+    /// Add a project.
+    #[command(subcommand, display_order = 4)]
+    Project(ProjectCommand),
+    /// List machines, online or not, with the agents ready on each.
+    #[command(display_order = 5)]
+    Machines,
+    /// Log in once, for every machine: claude, codex, opencode (their own login runs here), or
+    /// github (a device code).
+    ///
+    /// Example: ainkrad login claude      ainkrad login codex --api-key < key.txt
+    #[command(display_order = 6)]
+    Login {
+        /// claude, codex, opencode, gemini or github.
+        name: String,
+        /// Store an API key instead, read from stdin (never from the command line).
+        #[arg(long)]
+        api_key: bool,
+    },
+    /// Delete a login from Core; machines fall back to their own.
+    #[command(display_order = 7)]
+    Logout {
+        /// An agent, or github.
+        name: String,
+    },
+    /// Which logins Core holds and when they changed (never their values).
+    #[command(display_order = 8)]
+    Logins,
+    /// Run a command of Core itself, on the Core box: pair, backup, serve, migrate, …
+    ///
+    /// Example: ainkrad core pair
+    #[command(display_order = 20)]
+    Core {
+        /// The command and its arguments.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// This computer as a machine that runs AI sessions for a Core.
     #[command(subcommand)]
     Machine(Machine),
@@ -28,10 +89,22 @@ enum Command {
         /// What git asks: get, store or erase.
         action: String,
     },
-    /// Log in to an agent once, on this joined machine; Core keeps the login for every machine.
-    Login {
-        /// The agent, as named in config.toml: claude, codex, opencode.
-        agent: String,
+}
+
+#[derive(Subcommand)]
+enum ProjectCommand {
+    /// Add a project on a repo.
+    ///
+    /// Example: ainkrad project add demo --repo example/demo -m MacBookPro
+    Add {
+        /// Its name.
+        name: String,
+        /// `owner/name` on GitHub, or a clone URL.
+        #[arg(long)]
+        repo: Option<String>,
+        /// The machine its sessions run on; any machine if left out.
+        #[arg(short, long)]
+        machine: Option<String>,
     },
 }
 
@@ -80,7 +153,9 @@ fn main() -> ExitCode {
                 {
                     ExitCode::SUCCESS
                 }
-                ainkrad_runner::Error::Revoked { .. } => ExitCode::from(3),
+                ainkrad_runner::Error::Revoked { .. } | ainkrad_runner::Error::NotConnected => {
+                    ExitCode::from(3)
+                }
                 _ => ExitCode::FAILURE,
             }
         }
@@ -88,7 +163,21 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> ainkrad_runner::Result<()> {
+    let json = cli.json;
     match cli.command {
+        Command::Connect { url, code, name } => app::connect(&url, &code, name, json)?,
+        Command::Status => app::status(json)?,
+        Command::Projects => app::projects(json)?,
+        Command::Project(ProjectCommand::Add {
+            name,
+            repo,
+            machine,
+        }) => app::project_add(&name, repo.as_deref(), machine.as_deref(), json)?,
+        Command::Machines => app::machines(json)?,
+        Command::Login { name, api_key } => app::login(&name, api_key)?,
+        Command::Logout { name } => app::logout(&name)?,
+        Command::Logins => app::logins(json)?,
+        Command::Core { args } => app::core(&args)?,
         Command::Machine(Machine::Join {
             url,
             code,
@@ -134,12 +223,6 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
                 path: token_file,
                 source,
             })?;
-        }
-        Command::Login { agent } => {
-            let version = ainkrad_runner::logins::capture(&State::locate()?, &agent)?;
-            println!(
-                "Stored the {agent} login on Core (version {version}). Every machine uses it from its next session."
-            );
         }
         Command::Machine(Machine::Status) => {
             for line in ainkrad_runner::status::report(&State::locate()?)? {

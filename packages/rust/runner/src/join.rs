@@ -115,7 +115,7 @@ pub fn leave(state: &State) -> Result<String> {
 }
 
 /// `url` without a trailing `/`, if it is http(s).
-fn core_url(url: &str) -> Result<String> {
+pub fn core_url(url: &str) -> Result<String> {
     let url = url.trim().trim_end_matches('/');
     let rest = url
         .strip_prefix("https://")
@@ -137,7 +137,7 @@ pub fn platform() -> String {
 }
 
 /// This computer's name, without `.local`; `Machine` if it has none.
-fn host_name() -> String {
+pub fn host_name() -> String {
     Command::new("hostname")
         .output()
         .ok()
@@ -147,14 +147,15 @@ fn host_name() -> String {
         .unwrap_or_else(|| "Machine".to_owned())
 }
 
-/// Core's REST API, for the few calls a machine makes outside its link.
-struct Core<'a> {
-    url: &'a str,
+/// Core's REST API: the few calls a machine makes outside its link, and the CLI's calls.
+pub struct Core {
+    url: String,
     agent: ureq::Agent,
 }
 
-impl<'a> Core<'a> {
-    fn new(url: &'a str) -> Self {
+impl Core {
+    /// A client for the Core at `url` (already checked with [`core_url`]).
+    pub fn new(url: &str) -> Self {
         let tls = TlsConfig::builder()
             .root_certs(RootCerts::PlatformVerifier)
             .unversioned_rustls_crypto_provider(Arc::new(
@@ -167,11 +168,44 @@ impl<'a> Core<'a> {
             .timeout_global(Some(Duration::from_secs(30)))
             .build()
             .into();
-        Self { url, agent }
+        Self {
+            url: url.to_owned(),
+            agent,
+        }
+    }
+
+    /// Core's address.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Opens the live event stream (`GET /api/events/stream`), from the next event, with no
+    /// time limit. Read it with [`BufRead::lines`].
+    pub fn stream(&self, token: &str) -> Result<impl std::io::BufRead + use<>> {
+        let uri = format!("{}/api/events/stream", self.url);
+        let response = self
+            .agent
+            .get(&uri)
+            .header("authorization", format!("Bearer {token}"))
+            .config()
+            .timeout_global(None)
+            .build()
+            .call()
+            .map_err(|e| Error::Unreachable {
+                url: self.url.clone(),
+                reason: e.to_string(),
+            })?;
+        if !response.status().is_success() {
+            return Err(Error::Core(format!(
+                "the event stream answered {}",
+                response.status()
+            )));
+        }
+        Ok(std::io::BufReader::new(response.into_body().into_reader()))
     }
 
     /// Sends `body` as JSON and reads the answer as `T`, or Core's error message.
-    fn call<T: DeserializeOwned>(
+    pub fn call<T: DeserializeOwned>(
         &self,
         method: &str,
         path: &str,
@@ -179,7 +213,7 @@ impl<'a> Core<'a> {
         body: Option<&impl Serialize>,
     ) -> Result<T> {
         let unreachable = |reason: String| Error::Unreachable {
-            url: self.url.to_owned(),
+            url: self.url.clone(),
             reason,
         };
         let uri = format!("{}{path}", self.url);
