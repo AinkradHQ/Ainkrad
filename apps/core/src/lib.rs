@@ -6,6 +6,7 @@ pub mod config;
 mod console;
 pub mod event_log;
 pub mod events;
+pub mod github;
 pub mod http;
 pub mod hub;
 pub mod listeners;

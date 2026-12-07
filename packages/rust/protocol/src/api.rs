@@ -131,6 +131,43 @@ impl std::fmt::Debug for LoginValue {
     }
 }
 
+/// A GitHub device code to show (`POST /api/github/login`). Core polls GitHub itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubCode {
+    /// What the owner types at `verification_uri`.
+    pub user_code: String,
+    /// Where the owner types it.
+    pub verification_uri: String,
+    /// Seconds until the code expires.
+    pub expires_in: u64,
+}
+
+/// Whether Core holds a GitHub login (`GET /api/github`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubStatus {
+    /// Core holds a token GitHub accepted.
+    pub logged_in: bool,
+    /// The GitHub username.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
+    /// What the token may do, such as `repo`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+}
+
+/// A repo the GitHub login reaches (`GET /api/github/repos`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubRepo {
+    /// `owner/name`.
+    pub full_name: String,
+    /// The HTTPS clone URL.
+    pub clone_url: String,
+    /// The branch new sessions start from.
+    pub default_branch: String,
+    /// Only people with access can see it.
+    pub private: bool,
+}
+
 /// The version a stored login got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginVersion {

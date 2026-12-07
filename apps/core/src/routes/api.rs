@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    devices, events, health, link, logins, me, pair, projects, runners, session_actions,
+    devices, events, github, health, link, logins, me, pair, projects, runners, session_actions,
     session_history, sessions,
 };
 
@@ -32,6 +32,10 @@ pub fn routes(route: &mut Router) {
             route.get("/events", events::index);
             route.get("/events/stream", events::stream);
             route.get("/runners", runners::index);
+            route.get("/github", github::show);
+            route.delete("/github", github::destroy);
+            route.post("/github/login", github::store);
+            route.get("/github/repos", github::repos);
             route.get("/logins", logins::index);
             route.put("/logins/{agent}", logins::update);
             route.delete("/logins/{agent}", logins::destroy);

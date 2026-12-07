@@ -26,7 +26,11 @@ pub struct Change {
 
 /// Every stored login, without values.
 pub async fn list() -> laravel::Result<Vec<LoginInfo>> {
-    let logins = Login::query().oldest(Login::name).get().await?;
+    let logins = Login::query()
+        .filter(Login::kind.ne("oauth"))
+        .oldest(Login::name)
+        .get()
+        .await?;
     Ok(logins.iter().map(info).collect())
 }
 
@@ -63,6 +67,7 @@ pub async fn store(change: Change, by: &Device) -> laravel::Result<u64> {
                     value: secret,
                     version: 1,
                     updated_by: by.id.clone(),
+                    meta: None,
                 })
                 .await?;
                 Ok(version(&login))
@@ -75,6 +80,7 @@ pub async fn store(change: Change, by: &Device) -> laravel::Result<u64> {
 /// Deletes it: machines fall back to their own CLI login.
 /// Never loads the row, so one that no longer decrypts (APP_KEY changed) can still go.
 pub async fn delete(agent: &str) -> laravel::Result<()> {
+    check_agent(agent)?;
     let deleted = db::table("logins")
         .filter(db::col("name").eq(agent))
         .delete()
@@ -89,6 +95,9 @@ pub async fn delete(agent: &str) -> laravel::Result<()> {
 /// A login that doesn't decrypt is left out, so the session still starts on the machine's own
 /// login instead of failing.
 pub async fn for_start(agent: &str) -> laravel::Result<Option<StartLogin>> {
+    if agent == "github" {
+        return Ok(None);
+    }
     let login = match Login::find(agent).await {
         Ok(Some(login)) => login,
         Ok(None) => return Ok(None),
@@ -124,7 +133,9 @@ fn version(login: &Login) -> u64 {
 
 /// Agent names name a row and a folder on each machine.
 fn check_agent(agent: &str) -> laravel::Result<()> {
-    let ok = agent.len() <= 32
+    // `github` is the GitHub login's row: it has its own endpoints.
+    let ok = agent != "github"
+        && agent.len() <= 32
         && agent.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && agent
             .chars()

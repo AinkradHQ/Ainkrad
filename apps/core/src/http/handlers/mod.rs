@@ -1,5 +1,6 @@
 pub mod devices;
 pub mod events;
+pub mod github;
 pub mod health;
 pub mod join;
 pub mod link;

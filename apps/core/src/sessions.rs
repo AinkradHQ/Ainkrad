@@ -103,8 +103,7 @@ async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Re
         mode: session.mode.clone(),
         env: Default::default(),
         login,
-        // GitHub arrives with E2-10.
-        github: None,
+        github: crate::github::for_start().await?,
         resume: None,
     })))
 }
