@@ -34,13 +34,30 @@ command = ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.114"]
 # The adapter starts in "auto"; this mode asks before edits and commands.
 ask_mode = "default"
 
+# How `ainkrad login <agent>` logs in once for every machine: Core keeps what this leaves.
+[agents.claude.login]
+command = ["claude", "setup-token"]
+token_env = "CLAUDE_CODE_OAUTH_TOKEN"
+token_pattern = "sk-ant-oat01-[A-Za-z0-9_-]+"
+
 [agents.codex]
 name = "Codex"
 command = ["npx", "-y", "@agentclientprotocol/codex-acp@2.13"]
 
+[agents.codex.login]
+command = ["codex", "login", "--device-auth"]
+home_env = "CODEX_HOME"
+files = ["auth.json"]
+
 [agents.opencode]
 name = "OpenCode"
 command = ["opencode", "acp"]
+
+# Optional: its free model needs no login.
+[agents.opencode.login]
+command = ["opencode", "auth", "login"]
+home_env = "XDG_DATA_HOME"
+files = ["opencode/auth.json"]
 
 [agents.gemini]
 name = "Gemini CLI"
@@ -218,6 +235,25 @@ pub struct AgentConfig {
     pub command: Vec<String>,
     /// The mode set right after a session opens, so the agent asks before acting.
     pub ask_mode: Option<String>,
+    /// How `ainkrad login <agent>` captures its login, and where a session puts it.
+    #[serde(default)]
+    pub login: Option<LoginConfig>,
+}
+
+/// An agent's own login command and what it leaves behind.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LoginConfig {
+    /// Runs the agent's login (opens a browser, prints a code).
+    pub command: Vec<String>,
+    /// A token it prints, kept as this variable.
+    pub token_env: Option<String>,
+    /// What the printed token looks like.
+    pub token_pattern: Option<String>,
+    /// The variable pointing the agent at its login folder.
+    pub home_env: Option<String>,
+    /// Files it writes there, kept by path.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 #[cfg(test)]

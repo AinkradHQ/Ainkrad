@@ -10,6 +10,7 @@ pub mod agents;
 mod diff;
 pub mod join;
 pub mod link;
+pub mod logins;
 pub mod machine;
 pub mod outbox;
 pub mod service;
@@ -75,6 +76,9 @@ pub enum Error {
         /// Why.
         source: std::io::Error,
     },
+    /// `ainkrad login <agent>` couldn't capture or store the login.
+    #[error("{0}")]
+    Login(String),
     /// The machine service couldn't be installed, started or stopped.
     #[error("The machine service: {0}")]
     Service(String),

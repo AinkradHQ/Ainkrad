@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ainkrad_protocol::api::{ApiError, Claim, DeviceKind, Me, Paired};
+use ainkrad_protocol::api::{ApiError, Claim, DeviceKind, LoginValue, LoginVersion, Me, Paired};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::tls::{RootCerts, TlsConfig};
@@ -65,6 +65,28 @@ pub fn join(state: &State, url: &str, code: &str, name: Option<String>) -> Resul
         dir: state.dir().to_owned(),
         config_written,
     })
+}
+
+/// Stores an agent login on Core with this machine's token. `base_version`: the version a
+/// refreshed copy came from, refused (409) when Core holds a newer one.
+pub fn store_login(
+    credentials: &Credentials,
+    agent: &str,
+    value: &LoginValue,
+    base_version: Option<u64>,
+) -> Result<u64> {
+    let mut body = serde_json::to_value(value).map_err(|e| Error::Login(e.to_string()))?;
+    if let Some(base) = base_version {
+        body["base_version"] = base.into();
+    }
+    let core = Core::new(&credentials.core_url);
+    let stored: LoginVersion = core.call(
+        "PUT",
+        &format!("/api/runner/logins/{agent}"),
+        Some(&credentials.token),
+        Some(&body),
+    )?;
+    Ok(stored.version)
 }
 
 /// Leaves the Core: it forgets this machine, and the state folder is deleted, worktrees
@@ -164,6 +186,7 @@ impl<'a> Core<'a> {
         let mut response = match (method, body) {
             ("GET", _) => with_token(self.agent.get(&uri), token).call(),
             ("DELETE", _) => with_token(self.agent.delete(&uri), token).call(),
+            ("PUT", Some(body)) => with_token(self.agent.put(&uri), token).send_json(body),
             (_, Some(body)) => with_token(self.agent.post(&uri), token).send_json(body),
             (_, None) => with_token(self.agent.post(&uri), token).send_empty(),
         }

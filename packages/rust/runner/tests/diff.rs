@@ -74,6 +74,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
         name: "Fake".into(),
         command: vec![env!("CARGO_BIN_EXE_fake-agent").into(), script.into()],
         ask_mode: None,
+        login: None,
     };
     let config = Config {
         max_sessions: 4,

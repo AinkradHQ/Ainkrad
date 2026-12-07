@@ -20,6 +20,11 @@ enum Command {
     /// This computer as a machine that runs AI sessions for a Core.
     #[command(subcommand)]
     Machine(Machine),
+    /// Log in to an agent once, on this joined machine; Core keeps the login for every machine.
+    Login {
+        /// The agent, as named in config.toml: claude, codex, opencode.
+        agent: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -108,6 +113,12 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
                     }
                 }
             }
+        }
+        Command::Login { agent } => {
+            let version = ainkrad_runner::logins::capture(&State::locate()?, &agent)?;
+            println!(
+                "Stored the {agent} login on Core (version {version}). Every machine uses it from its next session."
+            );
         }
         Command::Machine(Machine::Status) => {
             for line in ainkrad_runner::status::report(&State::locate()?)? {
