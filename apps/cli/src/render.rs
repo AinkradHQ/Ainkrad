@@ -136,6 +136,8 @@ impl Renderer {
         if !self.in_text {
             out.push_str(&self.close());
             self.in_text = true;
+            // The running step is no longer the last line.
+            self.running = None;
         }
         for c in chunk.chars() {
             if self.at_line_start && c != '\n' {
@@ -182,6 +184,7 @@ impl Renderer {
         });
         let text = format!("  {} {}{diff}", paint(color, mark, colour), step.title);
         // A finished or retitled step that is still the last line is overwritten in place.
+        // ponytail: only the last line is redrawn; a ▸ line left above by a parallel step stays.
         let mut out = String::new();
         if self.running.as_deref() == Some(id) {
             out.push_str("\x1b[1A\r\x1b[K");
@@ -411,6 +414,19 @@ mod tests {
             "  ▸ Reading src/lib.rs\n\x1b[1A\r\x1b[K  ✓ Reading src/lib.rs\n"
         );
         assert_eq!(render(&rows, false), "  ✓ Reading src/lib.rs\n");
+
+        // Text printed after the ▸ line: the finished step goes below it, not over it.
+        let rows = [
+            rows[0].clone(),
+            row(
+                json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Looking." } }),
+            ),
+            rows[1].clone(),
+        ];
+        assert_eq!(
+            render(&rows, true),
+            "  ▸ Reading src/lib.rs\n  Looking.\n  ✓ Reading src/lib.rs\n"
+        );
     }
 
     #[test]
