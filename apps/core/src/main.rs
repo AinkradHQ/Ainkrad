@@ -1,9 +1,41 @@
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 // mimalloc handles a server's many small, short-lived allocations across threads faster than the system allocator...
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> ExitCode {
+    // Core migrates itself before it serves, so an upgrade is: replace the binary, restart.
+    if serving()
+        && let Err(code) = migrate()
+    {
+        return code;
+    }
     app::configure().run()
+}
+
+/// No command (flags such as `-v` aside), or `serve`, without asking for help.
+fn serving() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    args.iter()
+        .find(|arg| !arg.starts_with('-'))
+        .is_none_or(|command| command == "serve")
+        && !args.iter().any(|arg| arg == "-h" || arg == "--help")
+}
+
+/// Runs this binary's own `migrate --force` (no prompt; it creates the database if missing).
+fn migrate() -> Result<(), ExitCode> {
+    let status = std::env::current_exe()
+        .and_then(|exe| Command::new(exe).args(["migrate", "--force"]).status());
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => {
+            eprintln!("Core didn't start: its migrations failed ({status}).");
+            Err(ExitCode::FAILURE)
+        }
+        Err(error) => {
+            eprintln!("Core didn't start: couldn't run its migrations: {error}");
+            Err(ExitCode::FAILURE)
+        }
+    }
 }

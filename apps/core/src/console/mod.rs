@@ -1,3 +1,4 @@
+mod backup;
 mod devices;
 mod inspire;
 
