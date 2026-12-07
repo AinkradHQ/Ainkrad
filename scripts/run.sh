@@ -14,7 +14,8 @@ ${BOLD}First time${RESET}
   ./ak setup                 check this computer, fix what is missing, put ak on your PATH
 
 ${BOLD}Run${RESET}
-  dev <app>                  run an app (Core: http://127.0.0.1:7420)
+  dev [app]                  run an app (Core: http://127.0.0.1:7420); with none, Core and a
+                             machine paired to it (its state in .dev/machine)
   <app> [command]            run an app's own command; without one, list them
   db                         start the dev Postgres (Docker, 127.0.0.1:5432, database ainkrad)
 
@@ -34,6 +35,7 @@ ${BOLD}Project${RESET}
   help                       this screen (also -h, --help)
 
 ${BOLD}Examples${RESET}
+  ak dev                     start Core and a machine for it
   ak dev core                start Core
   ak core migrate            create Core's tables
   ak core route:list         list Core's routes
@@ -79,6 +81,43 @@ task() {
   for d in $dirs; do step "$target $d"; sync_env "$d"; rust_ready "$d"; make -C "$ROOT/$d" --no-print-directory "$target" ${vars[@]+"${vars[@]}"}; done
 }
 
+# dev_all: Core (or the one already answering) and a machine paired to it, until Ctrl-C. The
+# machine is joined once, with --no-service: an installed machine service is never touched.
+dev_all() {
+  local dev="$ROOT/.dev" port url core_dir cli core_pid="" machine_pid="" code
+  export AINKRAD_MACHINE_DIR="$dev/machine"
+  sync_env apps/core; rust_ready apps/core; rust_ready apps/cli
+  # Core lets the environment override .env; so does this.
+  port="${SERVER_PORT:-$(grep '^SERVER_PORT=' "$ROOT/apps/core/.env" | tail -1 | cut -d= -f2-)}"
+  url="http://127.0.0.1:${port:-7420}"
+  step "build Core and ainkrad"
+  (cd "$ROOT/apps/core" && cargo build -q) || die "Core didn't build"
+  (cd "$ROOT/apps/cli" && cargo build -q) || die "ainkrad didn't build"
+  core_dir="$(cd "$ROOT/apps/core" && cargo metadata -q --format-version 1 --no-deps | sed -E 's/.*"target_directory":"([^"]+)".*/\1/')"
+  cli="$ROOT/config/rust/target/debug/ainkrad"
+  mkdir -p "$dev"
+  trap 'kill $machine_pid $core_pid 2>/dev/null; wait 2>/dev/null' EXIT
+  trap 'exit 0' INT TERM
+  if curl -sf "$url/api/health" >/dev/null; then
+    info "Core already runs at $url: using it"
+  else
+    step "start Core at $url"
+    (cd "$ROOT/apps/core" && exec "$core_dir/debug/ainkrad-core") & core_pid=$!
+    for _ in $(seq 1 120); do curl -sf "$url/api/health" >/dev/null && break; sleep 0.5; done
+    curl -sf "$url/api/health" >/dev/null || die "Core didn't start at $url"
+  fi
+  if [ ! -f "$AINKRAD_MACHINE_DIR/credentials.json" ]; then
+    step "pair a machine"
+    code="$(cd "$ROOT/apps/core" && "$core_dir/debug/ainkrad-core" pair --runner | head -1)"
+    "$cli" machine join "$url" --code "$code" --name "$(hostname -s)-dev" --no-service
+  fi
+  step "run the machine (its log: .dev/machine.log; its settings: .dev/machine/config.toml)"
+  "$cli" machine run >> "$dev/machine.log" 2>&1 & machine_pid=$!
+  ok "ready — try: ak cli machines   ·   Ctrl-C stops Core and the machine"
+  # Core in the foreground when we started it; otherwise the machine.
+  wait "${core_pid:-$machine_pid}"
+}
+
 list() {
   local p
   [ -n "$(parts)" ] || { info "no parts yet — add one with: ak new"; return; }
@@ -113,15 +152,9 @@ case "$cmd" in
       || docker exec ainkrad-pg createdb -U postgres ainkrad
     ok "Postgres is up: postgres://postgres@127.0.0.1/ainkrad" ;;
   dev)
-    part="${1:-}"
-    if [ -z "$part" ]; then
-      is_tty || die "usage: ak dev <part>"
-      apps="$(parts | grep '^apps/' || true)"
-      [ -n "$apps" ] || die "no apps yet — add one with: ak new"
-      # shellcheck disable=SC2086 # one option per app
-      part="$(choose "Which app" $apps)"
-    fi
-    part="$(resolve "$part")"; sync_env "$part"; rust_ready "$part"
+    [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: ak dev [app]   with no app: Core and a machine paired to it"; exit 0; }
+    [ -n "${1:-}" ] || { dev_all; exit; }
+    part="$(resolve "$1")"; sync_env "$part"; rust_ready "$part"
     make -C "$ROOT/$part" --no-print-directory dev ;;
   test)
     [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: ak test [part] [filter]   filter: a test file (tests/<filter>.rs) or part of a test's name"; exit 0; }

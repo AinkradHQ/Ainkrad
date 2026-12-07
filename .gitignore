@@ -38,3 +38,6 @@ AGENTS.md
 
 # Laravel Rust runtime files (Core logs to stderr and keeps no files of its own)
 apps/*/storage/
+
+# ak dev: the paired machine's state and logs
+.dev/
