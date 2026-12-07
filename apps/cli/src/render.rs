@@ -282,7 +282,7 @@ fn label(option: &AskOption) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -349,7 +349,7 @@ mod tests {
     }
 
     /// Compares with `tests/snapshots/<name>.txt`; `AINKRAD_SNAPSHOTS=update` rewrites it.
-    fn snapshot(name: &str, text: &str) {
+    pub(crate) fn snapshot(name: &str, text: &str) {
         let path = format!("{}/tests/snapshots/{name}.txt", env!("CARGO_MANIFEST_DIR"));
         if std::env::var("AINKRAD_SNAPSHOTS").as_deref() == Ok("update") {
             std::fs::write(&path, text).unwrap();

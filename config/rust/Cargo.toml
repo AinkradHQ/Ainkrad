@@ -18,6 +18,7 @@ publish = false
 aho-corasick = "1"
 base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 futures-util = "0.3"
 jiff = { version = "1", features = ["serde"] }
 regex = "1"

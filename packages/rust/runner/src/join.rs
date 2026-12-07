@@ -6,7 +6,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ainkrad_protocol::api::{ApiError, Claim, DeviceKind, LoginValue, LoginVersion, Me, Paired};
+use ainkrad_protocol::api::{
+    ApiError, Claim, DeviceKind, ErrorCode, LoginValue, LoginVersion, Me, Paired,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::tls::{RootCerts, TlsConfig};
@@ -101,7 +103,7 @@ pub fn leave(state: &State) -> Result<String> {
         None::<&()>,
     ) {
         // Core already removed it (401): there is nothing left to tell it.
-        Ok(_) | Err(Error::Core(_)) => {}
+        Ok(_) | Err(Error::Core(_) | Error::Unauthenticated(_)) => {}
         // Unreachable: keep the token, so a later `leave` can still remove it from Core.
         Err(error) => return Err(error),
     }
@@ -221,6 +223,7 @@ impl Core {
             ("GET", _) => with_token(self.agent.get(&uri), token).call(),
             ("DELETE", _) => with_token(self.agent.delete(&uri), token).call(),
             ("PUT", Some(body)) => with_token(self.agent.put(&uri), token).send_json(body),
+            ("PATCH", Some(body)) => with_token(self.agent.patch(&uri), token).send_json(body),
             (_, Some(body)) => with_token(self.agent.post(&uri), token).send_json(body),
             (_, None) => with_token(self.agent.post(&uri), token).send_empty(),
         }
@@ -241,6 +244,9 @@ impl Core {
             });
         }
         match serde_json::from_str::<ApiError>(&text) {
+            Ok(error) if error.error.code == ErrorCode::Unauthenticated => Err(
+                Error::Unauthenticated(format!("Core said: {}", error.error.message)),
+            ),
             Ok(error) => Err(Error::Core(error.error.message)),
             Err(_) => Err(unreachable(format!(
                 "{path} answered {status}; is this a Core?"

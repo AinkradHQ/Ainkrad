@@ -61,6 +61,9 @@ pub enum Error {
         /// The state folder that still holds the old token.
         dir: PathBuf,
     },
+    /// Core refused the token: it was revoked, or never valid.
+    #[error("{0}")]
+    Unauthenticated(String),
     /// A command that can't go on, with what to do next.
     #[error("{0}")]
     Cli(String),
