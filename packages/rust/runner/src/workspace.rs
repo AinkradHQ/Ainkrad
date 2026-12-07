@@ -109,6 +109,25 @@ impl Workspace {
         )?;
         git(&repo, ["remote", "set-head", "origin", "--auto"])?;
         let start = format!("origin/{base}");
+        let found = run(
+            &repo,
+            [
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{start}^{{commit}}"),
+            ],
+            &[0, 1],
+            &BTreeMap::new(),
+        )?;
+        if !found.status.success() {
+            let said = if base == "HEAD" {
+                "The repo has no default branch yet: push a first commit to it.".to_owned()
+            } else {
+                format!("The repo has no branch `{base}`: check the project's default branch.")
+            };
+            return Err(Error::Git(said));
+        }
         fs::create_dir_all(self.dir.join("work")).map_err(|source| io(&self.dir, source))?;
         git(
             &repo,
