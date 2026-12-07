@@ -2,17 +2,14 @@
 //! change what Core holds. Every list and show command prints JSON with `--json`.
 
 use std::fs;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use ainkrad_protocol::api::{
-    Claim, DeviceKind, Event, GitHubCode, GitHubStatus, Health, LoginInfo, LoginVersion, Paired,
-    Project, Runner, Session,
+    Claim, DeviceKind, GitHubStatus, Health, LoginInfo, Paired, Project, Runner, Session,
 };
 use ainkrad_runner::join::{Core, core_url, host_name, platform};
-use ainkrad_runner::state::State;
 use ainkrad_runner::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -20,14 +17,14 @@ use serde_json::json;
 /// What `connect` saved: `~/.config/ainkrad/cli.json`, 0600.
 #[derive(Serialize, Deserialize)]
 pub struct Connection {
-    core_url: String,
+    pub(crate) core_url: String,
     core_name: String,
     device_id: String,
-    token: String,
+    pub(crate) token: String,
 }
 
 /// `$AINKRAD_CLI_CONFIG`, or `cli.json` in `$XDG_CONFIG_HOME/ainkrad` or `~/.config/ainkrad`.
-fn path() -> Result<PathBuf> {
+pub(crate) fn path() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("AINKRAD_CLI_CONFIG") {
         return Ok(PathBuf::from(path));
     }
@@ -46,7 +43,7 @@ fn io(path: &std::path::Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
 }
 
 impl Connection {
-    fn load() -> Result<Self> {
+    pub(crate) fn load() -> Result<Self> {
         let path = path()?;
         let text = match fs::read_to_string(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotConnected),
@@ -80,11 +77,11 @@ impl Connection {
             .map_err(io(&path))
     }
 
-    fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         Core::new(&self.core_url).call("GET", path, Some(&self.token), None::<&()>)
     }
 
-    fn send<T: serde::de::DeserializeOwned>(
+    pub(crate) fn send<T: serde::de::DeserializeOwned>(
         &self,
         method: &str,
         path: &str,
@@ -95,7 +92,7 @@ impl Connection {
 }
 
 /// Prints `value` as JSON, or the lines `human` makes of it.
-fn show<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> Vec<String>) {
+pub(crate) fn show<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> Vec<String>) {
     if json {
         println!(
             "{}",
@@ -109,7 +106,7 @@ fn show<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> Vec<Strin
 }
 
 /// Columns padded to their widest cell.
-fn table(rows: &[Vec<String>]) -> Vec<String> {
+pub(crate) fn table(rows: &[Vec<String>]) -> Vec<String> {
     let widths: Vec<usize> = (0..rows.first().map_or(0, Vec::len))
         .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0))
         .collect();
@@ -249,7 +246,7 @@ pub fn projects(json: bool) -> Result<()> {
     Ok(())
 }
 
-fn machine_name(machines: &[Runner], id: Option<String>) -> String {
+pub(crate) fn machine_name(machines: &[Runner], id: Option<String>) -> String {
     match id {
         None => "any".into(),
         Some(id) => machines
@@ -267,21 +264,9 @@ pub fn project_add(
     json: bool,
 ) -> Result<()> {
     let connection = Connection::load()?;
-    let runner_id = match machine {
-        None => None,
-        Some(wanted) => {
-            let machines: Vec<Runner> = connection.get("/api/runners")?;
-            let found = machines
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(wanted) || m.id.to_string() == wanted)
-                .ok_or_else(|| {
-                    Error::Cli(format!(
-                        "No machine named `{wanted}`. See: ainkrad machines"
-                    ))
-                })?;
-            Some(found.id.to_string())
-        }
-    };
+    let runner_id = machine
+        .map(|wanted| machine_id(&connection, wanted))
+        .transpose()?;
     let body = json!({ "name": name, "repo_url": repo.map(repo_url), "runner_id": runner_id });
     let project: Project = connection.send("POST", "/api/projects", Some(&body))?;
     show(json, &project, |p| {
@@ -295,6 +280,20 @@ pub fn project_add(
         )]
     });
     Ok(())
+}
+
+/// The id of the machine named `wanted` (or with that id).
+pub(crate) fn machine_id(connection: &Connection, wanted: &str) -> Result<String> {
+    let machines: Vec<Runner> = connection.get("/api/runners")?;
+    machines
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case(wanted) || m.id.to_string() == wanted)
+        .map(|m| m.id.to_string())
+        .ok_or_else(|| {
+            Error::Cli(format!(
+                "No machine named `{wanted}`. See: ainkrad machines"
+            ))
+        })
 }
 
 /// `owner/name` is a GitHub repo; anything else is taken as a URL.
@@ -340,177 +339,6 @@ pub fn machines(json: bool) -> Result<()> {
         }));
         table(&rows)
     });
-    Ok(())
-}
-
-/// `ainkrad logins`: which logins Core holds, never their values.
-pub fn logins(json: bool) -> Result<()> {
-    let connection = Connection::load()?;
-    let logins: Vec<LoginInfo> = connection.get("/api/logins")?;
-    let github: GitHubStatus = connection.get("/api/github")?;
-    let shown = json!({ "agents": logins, "github": github });
-    show(json, &shown, |_| {
-        let mut rows = vec![["LOGIN", "KIND", "UPDATED"].map(String::from).to_vec()];
-        rows.extend(logins.iter().map(|l| {
-            vec![
-                l.agent.clone(),
-                l.kind.clone(),
-                format!("{} (version {})", l.updated_at, l.version),
-            ]
-        }));
-        if let Some(login) = &github.login {
-            rows.push(vec![
-                "github".into(),
-                format!("oauth ({login})"),
-                "-".into(),
-            ]);
-        }
-        if rows.len() == 1 {
-            return vec!["No logins yet. Add one: ainkrad login claude | codex | github".into()];
-        }
-        table(&rows)
-    });
-    Ok(())
-}
-
-/// `ainkrad login <name> [--api-key]`.
-pub fn login(name: &str, api_key: bool) -> Result<()> {
-    if name == "github" {
-        return login_github();
-    }
-    let connection = match Connection::load() {
-        // A joined machine without a connection stores it with its own token, as before.
-        Err(Error::NotConnected) if !api_key => {
-            let state = State::locate()?;
-            if state.credentials()?.is_some() {
-                let version = ainkrad_runner::logins::capture(&state, name)?;
-                println!(
-                    "Stored the {name} login on Core (version {version}). Every machine uses it from its next session."
-                );
-                return Ok(());
-            }
-            return Err(Error::NotConnected);
-        }
-        other => other?,
-    };
-    let body = if api_key {
-        json!({ "kind": "api_key", "value": read_secret(&format!("Paste the {name} API key, then press Enter: "))? })
-    } else {
-        let scratch = path()?.with_file_name(format!(".capture-{name}"));
-        let value = ainkrad_runner::logins::capture_value(&State::locate()?, name, &scratch)?;
-        serde_json::to_value(&value).map_err(|e| Error::Login(e.to_string()))?
-    };
-    let stored: LoginVersion =
-        connection.send("PUT", &format!("/api/logins/{name}"), Some(&body))?;
-    println!(
-        "Stored the {name} login on Core (version {}). Every machine uses it from its next session.",
-        stored.version
-    );
-    Ok(())
-}
-
-/// A line from stdin, unechoed on a terminal. Never from argv, where `ps` would show it.
-fn read_secret(prompt: &str) -> Result<String> {
-    let tty = std::io::stdin().is_terminal();
-    let echo = |on: bool| {
-        let _ = std::process::Command::new("stty")
-            .arg(if on { "echo" } else { "-echo" })
-            .stdin(std::process::Stdio::inherit())
-            .status();
-    };
-    if tty {
-        eprint!("{prompt}");
-        echo(false);
-    }
-    let mut line = String::new();
-    let read = std::io::stdin().lock().read_line(&mut line);
-    if tty {
-        echo(true);
-        eprintln!();
-    }
-    read.map_err(|e| Error::Login(e.to_string()))?;
-    let value = line.trim().to_owned();
-    if value.is_empty() {
-        return Err(Error::Login("No key was given.".into()));
-    }
-    Ok(value)
-}
-
-/// GitHub's device login, done by Core: shows the code, then waits for Core's event.
-fn login_github() -> Result<()> {
-    let connection = Connection::load()?;
-    // Opened first, so the result can't slip past between the start and the wait.
-    let stream = Core::new(&connection.core_url).stream(&connection.token)?;
-    let code: GitHubCode = connection.send("POST", "/api/github/login", None)?;
-    println!(
-        "Open {} and enter the code {}",
-        code.verification_uri, code.user_code
-    );
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(opener)
-        .arg(&code.verification_uri)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    println!(
-        "Waiting for GitHub (the code works for {} minutes)…",
-        code.expires_in / 60
-    );
-    // The stream has no keepalive, and a login replaced by another one ends without an event:
-    // read it on its own thread so the wait still ends when the code expires.
-    let (lines, received) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in stream.lines() {
-            if lines.send(line).is_err() {
-                return;
-            }
-        }
-    });
-    let deadline = Instant::now() + Duration::from_secs(code.expires_in + 30);
-    while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        let line = line.map_err(|e| Error::Core(format!("the event stream broke: {e}")))?;
-        let Some(data) = line.strip_prefix("data:") else {
-            continue;
-        };
-        let Ok(event) = serde_json::from_str::<Event>(data.trim()) else {
-            continue;
-        };
-        match event.kind.as_str() {
-            "github.logged_in" => {
-                let who = event.data["login"].as_str().unwrap_or("GitHub");
-                println!("Logged in to GitHub as {who}. Every machine can now clone and push.");
-                return Ok(());
-            }
-            "github.login_failed" => {
-                let reason = event.data["reason"]
-                    .as_str()
-                    .unwrap_or("GitHub refused the login.");
-                return Err(Error::Login(reason.to_owned()));
-            }
-            _ => {}
-        }
-    }
-    Err(Error::Login(
-        "The code expired. Run: ainkrad login github".into(),
-    ))
-}
-
-/// `ainkrad logout <name>`.
-pub fn logout(name: &str) -> Result<()> {
-    let connection = Connection::load()?;
-    let path = if name == "github" {
-        "/api/github".to_owned()
-    } else {
-        format!("/api/logins/{name}")
-    };
-    let _: Option<serde_json::Value> = connection.send("DELETE", &path, None)?;
-    println!(
-        "Removed the {name} login from Core. Machines use their own login from their next session."
-    );
     Ok(())
 }
 

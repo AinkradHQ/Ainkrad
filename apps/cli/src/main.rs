@@ -4,9 +4,9 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod app;
-// `run` and `follow` (E4-3) use it; until then only its tests do.
-#[allow(dead_code)]
+mod logins;
 mod render;
+mod work;
 
 use std::process::ExitCode;
 
@@ -40,6 +40,75 @@ enum Command {
         /// What to call this computer; the host name if left out.
         #[arg(long)]
         name: Option<String>,
+    },
+    /// Start an AI session and follow it. In a terminal, answer its questions with one key;
+    /// Ctrl-C once cancels the turn, twice stops following.
+    ///
+    /// Example: ainkrad run "Fix the login redirect" -p demo
+    #[command(display_order = 10)]
+    Run {
+        /// What the agent should do.
+        prompt: String,
+        /// The project, by name; the only one if left out.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// The agent, as the machine names it.
+        #[arg(short, long, default_value = "claude")]
+        agent: String,
+        /// The machine; the project's, or the only one online, if left out.
+        #[arg(short, long)]
+        machine: Option<String>,
+    },
+    /// List sessions, newest first.
+    #[command(display_order = 11)]
+    Sessions {
+        /// Only this project's.
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// Show a session's history, then follow it live until it waits for you.
+    #[command(display_order = 12)]
+    Follow {
+        /// The session id.
+        session: String,
+    },
+    /// Send the next message, and follow the turn it starts.
+    ///
+    /// Example: ainkrad say ses_01JF8Z… "Now add a test"
+    #[command(display_order = 13)]
+    Say {
+        /// The session id.
+        session: String,
+        /// The message.
+        text: String,
+    },
+    /// Answer the session's open question.
+    ///
+    /// Example: ainkrad answer ses_01JF8Z… allow
+    #[command(display_order = 14)]
+    Answer {
+        /// The session id.
+        session: String,
+        /// allow, always, deny, or an option's id or name.
+        choice: String,
+    },
+    /// Print the session's changes as a patch.
+    #[command(display_order = 15)]
+    Diff {
+        /// The session id.
+        session: String,
+    },
+    /// Stop the current turn; the session stays open.
+    #[command(display_order = 16)]
+    Cancel {
+        /// The session id.
+        session: String,
+    },
+    /// End the session.
+    #[command(display_order = 17)]
+    End {
+        /// The session id.
+        session: String,
     },
     /// Core's name and version, machines online, sessions running, logins present.
     #[command(display_order = 2)]
@@ -172,6 +241,19 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
     match cli.command {
         Command::Connect { url, code, name } => app::connect(&url, &code, name, json)?,
         Command::Status => app::status(json)?,
+        Command::Run {
+            prompt,
+            project,
+            agent,
+            machine,
+        } => work::run(&prompt, project.as_deref(), &agent, machine.as_deref())?,
+        Command::Sessions { project } => work::sessions(project.as_deref(), json)?,
+        Command::Follow { session } => work::follow(&session)?,
+        Command::Say { session, text } => work::say(&session, &text)?,
+        Command::Answer { session, choice } => work::answer(&session, &choice)?,
+        Command::Diff { session } => work::diff(&session, json)?,
+        Command::Cancel { session } => work::act(&session, "cancel")?,
+        Command::End { session } => work::act(&session, "end")?,
         Command::Projects => app::projects(json)?,
         Command::Project(ProjectCommand::Add {
             name,
@@ -179,9 +261,9 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             machine,
         }) => app::project_add(&name, repo.as_deref(), machine.as_deref(), json)?,
         Command::Machines => app::machines(json)?,
-        Command::Login { name, api_key } => app::login(&name, api_key)?,
-        Command::Logout { name } => app::logout(&name)?,
-        Command::Logins => app::logins(json)?,
+        Command::Login { name, api_key } => logins::login(&name, api_key)?,
+        Command::Logout { name } => logins::logout(&name)?,
+        Command::Logins => logins::logins(json)?,
         Command::Core { args } => app::core(&args)?,
         Command::Machine(Machine::Join {
             url,
