@@ -14,10 +14,12 @@ fn main() -> ExitCode {
     app::configure().run()
 }
 
-/// No arguments, or `serve` without asking for help.
+/// No command (flags such as `-v` aside), or `serve`, without asking for help.
 fn serving() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    args.first().is_none_or(|first| first == "serve")
+    args.iter()
+        .find(|arg| !arg.starts_with('-'))
+        .is_none_or(|command| command == "serve")
         && !args.iter().any(|arg| arg == "-h" || arg == "--help")
 }
 
