@@ -115,6 +115,8 @@ async fn poll(
             .await?
             .json()?;
         match (answer.access_token, answer.error.as_deref()) {
+            // Signed out or restarted while this request was out: drop the token.
+            (Some(_), _) if flows.0.load(Ordering::SeqCst) != flow => return Ok(()),
             (Some(token), _) => return logged_in(token, answer.scope, device).await,
             (None, Some("authorization_pending")) => {}
             (None, Some("slow_down")) => interval = answer.interval.unwrap_or(interval + 5),
@@ -213,8 +215,13 @@ pub async fn status() -> laravel::Result<GitHubStatus> {
     })
 }
 
-/// `DELETE /github`: always succeeds, so a stale app can sign out twice.
+/// `DELETE /github`: always succeeds, so a stale app can sign out twice. A login still waiting
+/// for approval is dropped too, so it can't log Core back in afterwards.
 pub async fn logout() -> laravel::Result<()> {
+    laravel::resolve::<Flows>()
+        .await?
+        .0
+        .fetch_add(1, Ordering::SeqCst);
     db::table("logins")
         .filter(db::col("name").eq(NAME))
         .delete()
@@ -271,5 +278,8 @@ pub async fn repos(q: Option<&str>) -> laravel::Result<Vec<GitHubRepo>> {
     } else {
         body
     };
-    Ok(serde_json::from_value::<Vec<GitHubRepo>>(items).unwrap_or_default())
+    serde_json::from_value::<Vec<GitHubRepo>>(items).map_err(|error| {
+        tracing::warn!(%error, "GitHub listed repos in a shape Core doesn't know");
+        problem(502, "GitHub's answer couldn't be read. Try again.")
+    })
 }
