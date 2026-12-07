@@ -148,12 +148,29 @@ fn version_on_disk(folder: &Path) -> Option<u64> {
         .map(|login| login.version)
 }
 
+/// Writes beside the folder, then swaps it in, so a session of the same agent that is still
+/// running never finds its files missing, and files of an older version don't linger.
 fn write(folder: &Path, login: &Login) -> std::io::Result<()> {
-    // Start clean: files a previous version had must not linger.
-    match fs::remove_dir_all(folder) {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let fresh = folder.with_file_name(format!(".{name}.new"));
+    let stale = folder.with_file_name(format!(".{name}.old"));
+    for leftover in [&fresh, &stale] {
+        match fs::remove_dir_all(leftover) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    fill(&fresh, login)?;
+    match fs::rename(folder, &stale) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
+    fs::rename(&fresh, folder)?;
+    let _ = fs::remove_dir_all(&stale);
+    Ok(())
+}
+
+fn fill(folder: &Path, login: &Login) -> std::io::Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -305,4 +322,34 @@ fn run_capture(
         ));
     }
     Ok(LoginValue::Subscription { env, files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_newer_version_replaces_the_folder_without_leftovers() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("codex");
+        let login = |version, files: &[(&str, &str)]| Login {
+            version,
+            env: BTreeMap::new(),
+            files: files
+                .iter()
+                .map(|(p, d)| ((*p).into(), STANDARD.encode(d)))
+                .collect(),
+        };
+        write(
+            &folder,
+            &login(1, &[("auth.json", "one"), ("old.json", "x")]),
+        )
+        .unwrap();
+        write(&folder, &login(2, &[("auth.json", "two")])).unwrap();
+        assert_eq!(fs::read_to_string(folder.join("auth.json")).unwrap(), "two");
+        assert!(!folder.join("old.json").exists());
+        assert_eq!(version_on_disk(&folder), Some(2));
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        assert!(write(&folder, &login(3, &[("../x", "y")])).is_err());
+    }
 }
