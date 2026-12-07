@@ -20,6 +20,14 @@ enum Command {
     /// This computer as a machine that runs AI sessions for a Core.
     #[command(subcommand)]
     Machine(Machine),
+    /// git's credential helper for sessions: answers github.com with Core's GitHub token.
+    #[command(hide = true)]
+    GitCredential {
+        /// The token file the session's git config names.
+        token_file: std::path::PathBuf,
+        /// What git asks: get, store or erase.
+        action: String,
+    },
     /// Log in to an agent once, on this joined machine; Core keeps the login for every machine.
     Login {
         /// The agent, as named in config.toml: claude, codex, opencode.
@@ -113,6 +121,19 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
                     }
                 }
             }
+        }
+        Command::GitCredential { token_file, action } => {
+            let stdin = std::io::stdin();
+            ainkrad_runner::github::credential(
+                &token_file,
+                &action,
+                stdin.lock(),
+                std::io::stdout(),
+            )
+            .map_err(|source| ainkrad_runner::Error::Io {
+                path: token_file,
+                source,
+            })?;
         }
         Command::Login { agent } => {
             let version = ainkrad_runner::logins::capture(&State::locate()?, &agent)?;

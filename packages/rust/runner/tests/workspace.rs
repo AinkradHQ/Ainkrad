@@ -88,6 +88,16 @@ fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
         .prepare("ses_3", Some(&url), "ainkrad/third", "dev")
         .unwrap();
     assert!(third.join("dev.txt").exists());
+    // A base the repo doesn't have says so, not "invalid reference: origin/master".
+    let error = workspace
+        .prepare("ses_4", Some(&url), "ainkrad/fourth", "master")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("The repo has no branch `master`: check the project's default branch."),
+        "{error}"
+    );
+    assert!(!workspace.worktree("ses_4").exists());
 }
 
 #[test]

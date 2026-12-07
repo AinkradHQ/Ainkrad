@@ -8,6 +8,7 @@ use std::path::PathBuf;
 mod acp;
 pub mod agents;
 mod diff;
+pub mod github;
 pub mod join;
 pub mod link;
 pub mod logins;

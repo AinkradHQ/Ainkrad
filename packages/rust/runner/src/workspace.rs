@@ -9,6 +9,7 @@
 //!
 //! Calls block: run them with `spawn_blocking`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -78,18 +79,23 @@ impl Workspace {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let repo = self.repo(url);
+        // Clone and fetch reach the network: they get Core's GitHub token, if it sent one.
+        let exe = std::env::current_exe().unwrap_or_default();
+        let online = crate::github::env(&self.dir, &exe);
         if repo.exists() {
             git(&repo, ["remote", "set-url", "origin", url])?;
         } else {
             let parent = repo.parent().unwrap_or(&self.dir);
             fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
-            git(
+            run(
                 parent,
                 ["clone", "--bare", "--quiet", "--", url, &path_arg(&repo)],
+                &[0],
+                &online,
             )?;
         }
         // Remote branches land under origin/, so a fetch never touches a branch a worktree has.
-        git(
+        run(
             &repo,
             [
                 "fetch",
@@ -98,9 +104,30 @@ impl Workspace {
                 "origin",
                 "+refs/heads/*:refs/remotes/origin/*",
             ],
+            &[0],
+            &online,
         )?;
         git(&repo, ["remote", "set-head", "origin", "--auto"])?;
         let start = format!("origin/{base}");
+        let found = run(
+            &repo,
+            [
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{start}^{{commit}}"),
+            ],
+            &[0, 1],
+            &BTreeMap::new(),
+        )?;
+        if !found.status.success() {
+            let said = if base == "HEAD" {
+                "The repo has no default branch yet: push a first commit to it.".to_owned()
+            } else {
+                format!("The repo has no branch `{base}`: check the project's default branch.")
+            };
+            return Err(Error::Git(said));
+        }
         fs::create_dir_all(self.dir.join("work")).map_err(|source| io(&self.dir, source))?;
         git(
             &repo,
@@ -138,9 +165,14 @@ impl Workspace {
             .to_owned();
         let key = format!("branch.{branch}.ainkradbase");
         // Exit 1: no base recorded (a worktree from before it was), so the default branch.
-        let base = text(&run(&work, ["config", "--get", &key], &[0, 1])?)
-            .trim()
-            .to_owned();
+        let base = text(&run(
+            &work,
+            ["config", "--get", &key],
+            &[0, 1],
+            &BTreeMap::new(),
+        )?)
+        .trim()
+        .to_owned();
         let base = if base.is_empty() {
             "HEAD".to_owned()
         } else {
@@ -193,6 +225,7 @@ impl Workspace {
                 &work,
                 ["diff", "--no-index", "--", "/dev/null", &path],
                 &[0, 1],
+                &BTreeMap::new(),
             )?);
             files.push(FileDiff {
                 path,
@@ -256,14 +289,20 @@ fn check_branch(name: &str) -> Result<()> {
 }
 
 fn git<const N: usize>(dir: &Path, args: [&str; N]) -> Result<Output> {
-    run(dir, args, &[0])
+    run(dir, args, &[0], &BTreeMap::new())
 }
 
-fn run<const N: usize>(dir: &Path, args: [&str; N], ok: &[i32]) -> Result<Output> {
+fn run<const N: usize>(
+    dir: &Path,
+    args: [&str; N],
+    ok: &[i32],
+    env: &BTreeMap<String, String>,
+) -> Result<Output> {
     let mut command = Command::new("git");
     command
         .current_dir(dir)
         .args(args)
+        .envs(env)
         .env("GIT_TERMINAL_PROMPT", "0");
     // Never wait on a password prompt nobody will see.
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {

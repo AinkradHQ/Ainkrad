@@ -257,6 +257,8 @@ impl Session {
                 start.agent
             )));
         };
+        crate::github::apply(&shared.dir, start.github.as_ref(), start.resume.is_some())
+            .map_err(|e| Stop::Failed(format!("Couldn't write the GitHub login: {e}")))?;
         let work = {
             let shared = Arc::clone(&shared);
             let (id, url, branch, base) = (
@@ -283,8 +285,15 @@ impl Session {
             &shared.redactor,
         )
         .map_err(|e| Stop::Failed(format!("Couldn't write the {} login: {e}", config.name)))?;
+        let mut redactor = applied.redactor;
         let mut env = start.env.clone();
         env.extend(applied.env);
+        let exe = std::env::current_exe().unwrap_or_default();
+        let github = crate::github::env(&shared.dir, &exe);
+        if let Some(token) = github.get("GH_TOKEN") {
+            redactor.known("github_token", token);
+        }
+        env.extend(github);
         let log = shared.logs.join(format!("{}.log", start.session_id));
         let agent = Agent::spawn(&config.command, &work, &env, &log)
             .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;
@@ -306,7 +315,7 @@ impl Session {
             loading: false,
             queued: VecDeque::new(),
             asks: HashMap::new(),
-            redactor: applied.redactor,
+            redactor,
             written: applied.written,
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
