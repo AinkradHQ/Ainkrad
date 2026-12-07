@@ -19,7 +19,7 @@ use serde_json::json;
 pub struct Connection {
     pub(crate) core_url: String,
     core_name: String,
-    device_id: String,
+    pub(crate) device_id: String,
     pub(crate) token: String,
 }
 
@@ -78,7 +78,9 @@ impl Connection {
     }
 
     pub(crate) fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
-        Core::new(&self.core_url).call("GET", path, Some(&self.token), None::<&()>)
+        Core::new(&self.core_url)
+            .call("GET", path, Some(&self.token), None::<&()>)
+            .map_err(removed)
     }
 
     pub(crate) fn send<T: serde::de::DeserializeOwned>(
@@ -87,7 +89,20 @@ impl Connection {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<T> {
-        Core::new(&self.core_url).call(method, path, Some(&self.token), body)
+        Core::new(&self.core_url)
+            .call(method, path, Some(&self.token), body)
+            .map_err(removed)
+    }
+}
+
+/// A refused token means this computer was removed from Core: say how to connect again.
+fn removed(error: Error) -> Error {
+    match error {
+        Error::Unauthenticated(_) => Error::Unauthenticated(
+            "This computer was removed from Core. Connect again: ainkrad connect <url> --code XXXX-XXXX"
+                .into(),
+        ),
+        other => other,
     }
 }
 

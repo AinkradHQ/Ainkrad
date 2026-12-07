@@ -4,15 +4,17 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod app;
+mod devices;
 mod logins;
 mod render;
 mod work;
 
 use std::process::ExitCode;
 
+use ainkrad_protocol::api::DeviceKind;
 use ainkrad_runner::service;
 use ainkrad_runner::state::State;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 
 /// Ainkrad from the terminal.
 #[derive(Parser)]
@@ -110,23 +112,57 @@ enum Command {
         /// The session id.
         session: String,
     },
+    /// Forget this Core here, and revoke this computer's token.
+    #[command(display_order = 3)]
+    Disconnect,
+    /// List the apps and computers connected to Core.
+    #[command(display_order = 40)]
+    Devices,
+    /// Connect or remove an app or computer.
+    #[command(subcommand, display_order = 41)]
+    Device(DeviceCommand),
+    /// Print the shell completion script.
+    ///
+    /// Example: ainkrad completions zsh > ~/.zfunc/_ainkrad
+    #[command(display_order = 60)]
+    Completions {
+        /// zsh, bash or fish.
+        shell: clap_complete::Shell,
+    },
+    /// One page of the event log, one JSON object per line.
+    #[command(hide = true)]
+    Events {
+        /// Start after this event seq; 0 for the oldest kept.
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+    },
+    /// Call Core's API: ainkrad api GET /projects, ainkrad api PATCH /devices/<id> '{"name":"x"}'.
+    #[command(hide = true)]
+    Api {
+        /// GET, POST, PUT, PATCH or DELETE.
+        method: String,
+        /// The path, with or without /api.
+        path: String,
+        /// A JSON body.
+        body: Option<String>,
+    },
     /// Core's name and version, machines online, sessions running, logins present.
     #[command(display_order = 2)]
     Status,
     /// List projects.
-    #[command(display_order = 3)]
+    #[command(display_order = 18)]
     Projects,
     /// Add a project.
-    #[command(subcommand, display_order = 4)]
+    #[command(subcommand, display_order = 19)]
     Project(ProjectCommand),
     /// List machines, online or not, with the agents ready on each.
-    #[command(display_order = 5)]
+    #[command(display_order = 31)]
     Machines,
     /// Log in once, for every machine: claude, codex, opencode (their own login runs here), or
     /// github (a device code).
     ///
     /// Example: ainkrad login claude      ainkrad login codex --api-key < key.txt
-    #[command(display_order = 6)]
+    #[command(display_order = 20)]
     Login {
         /// claude, codex, opencode, gemini or github.
         name: String,
@@ -135,25 +171,25 @@ enum Command {
         api_key: bool,
     },
     /// Delete a login from Core; machines fall back to their own.
-    #[command(display_order = 7)]
+    #[command(display_order = 21)]
     Logout {
         /// An agent, or github.
         name: String,
     },
     /// Which logins Core holds and when they changed (never their values).
-    #[command(display_order = 8)]
+    #[command(display_order = 22)]
     Logins,
     /// Run a command of Core itself, on the Core box: pair, backup, serve, migrate, …
     ///
     /// Example: ainkrad core pair
-    #[command(display_order = 20)]
+    #[command(display_order = 50)]
     Core {
         /// The command and its arguments.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// This computer as a machine that runs AI sessions for a Core.
-    #[command(subcommand)]
+    #[command(display_order = 30, subcommand)]
     Machine(Machine),
     /// git's credential helper for sessions: answers github.com with Core's GitHub token.
     #[command(hide = true)]
@@ -183,7 +219,27 @@ enum ProjectCommand {
 }
 
 #[derive(Subcommand)]
+enum DeviceCommand {
+    /// Print a code to connect another app or computer.
+    Add,
+    /// Revoke an app or computer.
+    Remove {
+        /// Its name, as `ainkrad devices` shows it.
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Machine {
+    /// From any connected computer: print a code and the one-line install for a new machine.
+    #[command(display_order = 1)]
+    Add,
+    /// Revoke a machine: it stops running sessions for this Core.
+    #[command(display_order = 2)]
+    Remove {
+        /// Its name, as `ainkrad machines` shows it.
+        name: String,
+    },
     /// Pair this machine with a Core, using a code from the app or `pair --runner` on the Core.
     Join {
         /// Core's address, like https://core.example.
@@ -199,6 +255,7 @@ enum Machine {
         no_service: bool,
     },
     /// Keep the link to Core up and run its sessions. The machine service runs this.
+    #[command(hide = true)]
     Run,
     /// Which Core this machine is joined to, whether its service runs, and which agents work.
     Status,
@@ -227,9 +284,9 @@ fn main() -> ExitCode {
                 {
                     ExitCode::SUCCESS
                 }
-                ainkrad_runner::Error::Revoked { .. } | ainkrad_runner::Error::NotConnected => {
-                    ExitCode::from(3)
-                }
+                ainkrad_runner::Error::Revoked { .. }
+                | ainkrad_runner::Error::NotConnected
+                | ainkrad_runner::Error::Unauthenticated(_) => ExitCode::from(3),
                 _ => ExitCode::FAILURE,
             }
         }
@@ -265,6 +322,22 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::Logout { name } => logins::logout(&name)?,
         Command::Logins => logins::logins(json)?,
         Command::Core { args } => app::core(&args)?,
+        Command::Disconnect => devices::disconnect()?,
+        Command::Devices => devices::devices(json)?,
+        Command::Device(DeviceCommand::Add) => devices::add(DeviceKind::App, json)?,
+        Command::Device(DeviceCommand::Remove { name }) => devices::remove(DeviceKind::App, &name)?,
+        Command::Machine(Machine::Add) => devices::add(DeviceKind::Runner, json)?,
+        Command::Machine(Machine::Remove { name }) => devices::remove(DeviceKind::Runner, &name)?,
+        Command::Completions { shell } => {
+            clap_complete::generate(
+                shell,
+                &mut Cli::command(),
+                "ainkrad",
+                &mut std::io::stdout(),
+            );
+        }
+        Command::Events { after } => devices::events(after)?,
+        Command::Api { method, path, body } => devices::api(&method, &path, body.as_deref())?,
         Command::Machine(Machine::Join {
             url,
             code,
@@ -357,4 +430,26 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The help of every command, so names never drift from the command reference
+    /// (Docs/Specs/2026-12-04-rebuild/05-cli.md).
+    #[test]
+    fn help_matches_the_command_reference() {
+        let mut cli = Cli::command().term_width(100);
+        cli.build();
+        let mut text = cli.render_help().to_string();
+        for sub in cli
+            .get_subcommands_mut()
+            .filter(|c| c.has_subcommands() && c.get_name() != "help")
+        {
+            let name = sub.get_name().to_owned();
+            text.push_str(&format!("\n== {name}\n{}", sub.render_help()));
+        }
+        render::tests::snapshot("help", &text);
+    }
 }

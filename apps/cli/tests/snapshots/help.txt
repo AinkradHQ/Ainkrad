@@ -1,0 +1,80 @@
+Ainkrad from the terminal
+
+Usage: ainkrad [OPTIONS] <COMMAND>
+
+Commands:
+  connect      Connect this computer to a Core, with a code from `ainkrad core pair` or the app
+  status       Core's name and version, machines online, sessions running, logins present
+  disconnect   Forget this Core here, and revoke this computer's token
+  run          Start an AI session and follow it. In a terminal, answer its questions with one key; Ctrl-C once cancels the turn, twice stops following
+  sessions     List sessions, newest first
+  follow       Show a session's history, then follow it live until it waits for you
+  say          Send the next message, and follow the turn it starts
+  answer       Answer the session's open question
+  diff         Print the session's changes as a patch
+  cancel       Stop the current turn; the session stays open
+  end          End the session
+  projects     List projects
+  project      Add a project
+  login        Log in once, for every machine: claude, codex, opencode (their own login runs here), or github (a device code)
+  logout       Delete a login from Core; machines fall back to their own
+  logins       Which logins Core holds and when they changed (never their values)
+  machine      This computer as a machine that runs AI sessions for a Core
+  machines     List machines, online or not, with the agents ready on each
+  devices      List the apps and computers connected to Core
+  device       Connect or remove an app or computer
+  core         Run a command of Core itself, on the Core box: pair, backup, serve, migrate, …
+  completions  Print the shell completion script
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --json     Print JSON instead of text (lists and show commands)
+  -h, --help     Print help
+  -V, --version  Print version
+
+== device
+Connect or remove an app or computer
+
+Usage: ainkrad device [OPTIONS] <COMMAND>
+
+Commands:
+  add     Print a code to connect another app or computer
+  remove  Revoke an app or computer
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print JSON instead of text (lists and show commands)
+  -h, --help  Print help
+
+== project
+Add a project
+
+Usage: ainkrad project [OPTIONS] <COMMAND>
+
+Commands:
+  add   Add a project on a repo
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print JSON instead of text (lists and show commands)
+  -h, --help  Print help
+
+== machine
+This computer as a machine that runs AI sessions for a Core
+
+Usage: ainkrad machine [OPTIONS] <COMMAND>
+
+Commands:
+  add      From any connected computer: print a code and the one-line install for a new machine
+  join     Pair this machine with a Core, using a code from the app or `pair --runner` on the Core
+  remove   Revoke a machine: it stops running sessions for this Core
+  status   Which Core this machine is joined to, whether its service runs, and which agents work
+  start    Install the machine service if needed, and start it; nothing happens if it already runs. It starts again after a reboot
+  restart  Stop and start the machine service, e.g. to pick up a new `ainkrad`. Running sessions are cut off and show as interrupted; the next prompt picks each one up again
+  stop     Stop the machine service; it stays stopped after a reboot, until `start`
+  leave    Leave the Core: remove the service, have Core forget this machine, and delete its folder
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print JSON instead of text (lists and show commands)
+  -h, --help  Print help
