@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod app;
+mod logins;
 mod render;
 mod work;
 
@@ -260,9 +261,9 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             machine,
         }) => app::project_add(&name, repo.as_deref(), machine.as_deref(), json)?,
         Command::Machines => app::machines(json)?,
-        Command::Login { name, api_key } => app::login(&name, api_key)?,
-        Command::Logout { name } => app::logout(&name)?,
-        Command::Logins => app::logins(json)?,
+        Command::Login { name, api_key } => logins::login(&name, api_key)?,
+        Command::Logout { name } => logins::logout(&name)?,
+        Command::Logins => logins::logins(json)?,
         Command::Core { args } => app::core(&args)?,
         Command::Machine(Machine::Join {
             url,
