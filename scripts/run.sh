@@ -19,7 +19,7 @@ ${BOLD}Run${RESET}
   db                         start the dev Postgres (Docker, 127.0.0.1:5432, database ainkrad)
 
 ${BOLD}Check and build${RESET}  — leave out the part to run on every part
-  test  [part]               run the tests
+  test  [part] [filter]      run the tests; filter: a test file or part of a test's name
   lint  [part]               check formatting and lints (what CI runs)
   fmt   [part]               format the code
   build [part]               build
@@ -38,6 +38,7 @@ ${BOLD}Examples${RESET}
   ak core migrate            create Core's tables
   ak core route:list         list Core's routes
   ak test core               test one part
+  ak test core e2e           run one test file (apps/core/tests/e2e.rs)
   ak lint                    lint every part
 
 EOF
@@ -68,12 +69,14 @@ resolve() {
   echo "$hit"
 }
 
-# task <target> [part]: runs a Makefile target in one part, or in every part
+# task <target> [part] [filter]: runs a Makefile target in one part, or in every part. A filter
+# (test only) reaches the Makefile as FILTER.
 task() {
-  local target="$1" dirs d
+  local target="$1" dirs d vars=()
   if [ -n "${2:-}" ]; then dirs="$(resolve "$2")"; else dirs="$(parts)"; fi
+  [ -n "${3:-}" ] && vars=("FILTER=$3")
   [ -n "$dirs" ] || { info "no parts yet — add one with: ak new"; return; }
-  for d in $dirs; do step "$target $d"; sync_env "$d"; rust_ready "$d"; make -C "$ROOT/$d" --no-print-directory "$target"; done
+  for d in $dirs; do step "$target $d"; sync_env "$d"; rust_ready "$d"; make -C "$ROOT/$d" --no-print-directory "$target" ${vars[@]+"${vars[@]}"}; done
 }
 
 list() {
@@ -120,7 +123,11 @@ case "$cmd" in
     fi
     part="$(resolve "$part")"; sync_env "$part"; rust_ready "$part"
     make -C "$ROOT/$part" --no-print-directory dev ;;
-  build|test|lint|fmt|clean)
+  test)
+    [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: ak test [part] [filter]   filter: a test file (tests/<filter>.rs) or part of a test's name"; exit 0; }
+    if [ -n "${2:-}" ] && [[ ! "$2" =~ ^[A-Za-z0-9_:-]+$ ]]; then die "a filter is letters, digits, _, : and -"; fi
+    task test "${1:-}" "${2:-}" ;;
+  build|lint|fmt|clean)
     [[ "${1:-}" =~ ^(-h|--help)$ ]] && { echo "usage: ak $cmd [part]"; exit 0; }
     task "$cmd" "${1:-}" ;;
   *)
