@@ -35,14 +35,14 @@ pub fn run(prompt: &str, project: Option<&str>, agent: &str, machine: Option<&st
 
 /// `ainkrad follow <session>`.
 pub fn follow(id: &str) -> Result<()> {
-    let connection = Connection::load()?;
+    let connection = for_session(id)?;
     let inputs = listen(&connection)?;
     follow_with(&connection, id, inputs, Follow::All)
 }
 
 /// `ainkrad say <session> "<text>"`: the next message, then the turn it starts.
 pub fn say(id: &str, text: &str) -> Result<()> {
-    let connection = Connection::load()?;
+    let connection = for_session(id)?;
     let inputs = listen(&connection)?;
     let _: Option<Value> = connection.send(
         "POST",
@@ -83,7 +83,7 @@ pub fn sessions(project: Option<&str>, json: bool) -> Result<()> {
 
 /// `ainkrad answer <session> allow|always|deny|<option>`.
 pub fn answer(id: &str, choice: &str) -> Result<()> {
-    let connection = Connection::load()?;
+    let connection = for_session(id)?;
     let session: Session = connection.get(&format!("/api/sessions/{id}"))?;
     let ask = session
         .pending_ask
@@ -116,7 +116,7 @@ pub fn answer(id: &str, choice: &str) -> Result<()> {
 
 /// `ainkrad cancel <session>` and `ainkrad end <session>`.
 pub fn act(id: &str, action: &str) -> Result<()> {
-    let connection = Connection::load()?;
+    let connection = for_session(id)?;
     let _: Option<Value> =
         connection.send("POST", &format!("/api/sessions/{id}/{action}"), None)?;
     match action {
@@ -128,7 +128,7 @@ pub fn act(id: &str, action: &str) -> Result<()> {
 
 /// `ainkrad diff <session>`: the changes as one patch.
 pub fn diff(id: &str, json: bool) -> Result<()> {
-    let connection = Connection::load()?;
+    let connection = for_session(id)?;
     let diff: Value = connection.get(&format!("/api/sessions/{id}/diff"))?;
     let files = diff["files"].as_array().cloned().unwrap_or_default();
     if json {
@@ -144,6 +144,16 @@ pub fn diff(id: &str, json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The connection, once `id` is checked to be a session id: it goes into the request path.
+fn for_session(id: &str) -> Result<Connection> {
+    if !id.starts_with("ses_") || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Err(Error::Cli(format!(
+            "`{id}` isn't a session id (ses_…). See: ainkrad sessions"
+        )));
+    }
+    Connection::load()
 }
 
 /// A project by name or id; with none given, the only project.
@@ -422,4 +432,22 @@ fn state_name(state: &SessionState) -> String {
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_else(|| "unknown".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_session_ids_reach_the_request_path() {
+        for id in [
+            "ses_01M987",
+            "abc",
+            "ses_1/../../logins",
+            "ses_1?state=x",
+            "",
+        ] {
+            let checked = super::for_session(id);
+            let refused = matches!(checked, Err(ainkrad_runner::Error::Cli(_)));
+            assert_eq!(refused, id != "ses_01M987", "{id}");
+        }
+    }
 }
