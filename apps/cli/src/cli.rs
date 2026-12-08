@@ -1,0 +1,281 @@
+//! The command line: every command, its arguments and its help. `main.rs` dispatches them.
+
+use clap::{Parser, Subcommand};
+
+/// Ainkrad from the terminal.
+#[derive(Parser)]
+#[command(name = "ainkrad", version)]
+pub struct Cli {
+    /// Print JSON instead of text (lists and show commands).
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Connect this computer to a Core, with a code from `ainkrad core pair` or the app.
+    ///
+    /// Example: ainkrad connect https://core.example --code ABCD-1234
+    #[command(display_order = 1)]
+    Connect {
+        /// Core's address, like https://core.example.
+        url: String,
+        /// The one-time code, XXXX-XXXX.
+        #[arg(long)]
+        code: String,
+        /// What to call this computer; the host name if left out.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Start an AI session and follow it. In a terminal, answer its questions with one key;
+    /// Ctrl-C once cancels the turn, twice stops following.
+    ///
+    /// Example: ainkrad run "Fix the login redirect" -p demo
+    #[command(display_order = 10)]
+    Run {
+        /// What the agent should do.
+        prompt: String,
+        /// The project, by name; the only one if left out.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// The agent, as the machine names it.
+        #[arg(short, long, default_value = "claude")]
+        agent: String,
+        /// The machine; the project's, or the only one online, if left out.
+        #[arg(short, long)]
+        machine: Option<String>,
+    },
+    /// List sessions, newest first.
+    #[command(display_order = 11)]
+    Sessions {
+        /// Only this project's.
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// Show a session's history, then follow it live until it waits for you.
+    #[command(display_order = 12)]
+    Follow {
+        /// The session id.
+        session: String,
+    },
+    /// Send the next message, and follow the turn it starts.
+    ///
+    /// Example: ainkrad say ses_01JF8Z… "Now add a test"
+    #[command(display_order = 13)]
+    Say {
+        /// The session id.
+        session: String,
+        /// The message.
+        text: String,
+    },
+    /// Answer the session's open question.
+    ///
+    /// Example: ainkrad answer ses_01JF8Z… allow
+    #[command(display_order = 14)]
+    Answer {
+        /// The session id.
+        session: String,
+        /// allow, always, deny, or an option's id or name.
+        choice: String,
+    },
+    /// Print the session's changes as a patch.
+    #[command(display_order = 15)]
+    Diff {
+        /// The session id.
+        session: String,
+    },
+    /// Stop the current turn; the session stays open.
+    #[command(display_order = 16)]
+    Cancel {
+        /// The session id.
+        session: String,
+    },
+    /// End the session.
+    #[command(display_order = 17)]
+    End {
+        /// The session id.
+        session: String,
+    },
+    /// Forget this Core here, and revoke this computer's token.
+    #[command(display_order = 3)]
+    Disconnect,
+    /// List the apps and computers connected to Core.
+    #[command(display_order = 40)]
+    Devices,
+    /// Connect or remove an app or computer.
+    #[command(subcommand, display_order = 41)]
+    Device(DeviceCommand),
+    /// Print the shell completion script.
+    ///
+    /// Example: ainkrad completions zsh > ~/.zfunc/_ainkrad
+    #[command(display_order = 60)]
+    Completions {
+        /// zsh, bash or fish.
+        shell: clap_complete::Shell,
+    },
+    /// The event log from a point to now, one JSON object per line.
+    #[command(hide = true)]
+    Events {
+        /// Start after this event seq; 0 for the oldest kept.
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+    },
+    /// Call Core's API: ainkrad api GET /projects, ainkrad api PATCH /devices/<id> '{"name":"x"}'.
+    #[command(hide = true)]
+    Api {
+        /// GET, POST, PUT, PATCH or DELETE.
+        method: String,
+        /// The path, with or without /api.
+        path: String,
+        /// A JSON body.
+        body: Option<String>,
+    },
+    /// Core's name and version, machines online, sessions running, logins present.
+    #[command(display_order = 2)]
+    Status,
+    /// List projects.
+    #[command(display_order = 18)]
+    Projects,
+    /// Add a project.
+    #[command(subcommand, display_order = 19)]
+    Project(ProjectCommand),
+    /// List machines, online or not, with the agents ready on each.
+    #[command(display_order = 31)]
+    Machines,
+    /// Log in once, for every machine: claude, codex, opencode (their own login runs here), or
+    /// github (a device code).
+    ///
+    /// Example: ainkrad login claude      ainkrad login codex --api-key < key.txt
+    #[command(display_order = 20)]
+    Login {
+        /// claude, codex, opencode, gemini or github.
+        name: String,
+        /// Store an API key instead, read from stdin (never from the command line).
+        #[arg(long)]
+        api_key: bool,
+    },
+    /// Delete a login from Core; machines fall back to their own.
+    #[command(display_order = 21)]
+    Logout {
+        /// An agent, or github.
+        name: String,
+    },
+    /// Which logins Core holds and when they changed (never their values).
+    #[command(display_order = 22)]
+    Logins,
+    /// Run a command of Core itself, on the Core box: pair, backup, serve, migrate, …
+    ///
+    /// Example: ainkrad core pair
+    #[command(display_order = 50)]
+    Core {
+        /// The command and its arguments.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// This computer as a machine that runs AI sessions for a Core.
+    #[command(display_order = 30, subcommand)]
+    Machine(Machine),
+    /// git's credential helper for sessions: answers github.com with Core's GitHub token.
+    #[command(hide = true)]
+    GitCredential {
+        /// The token file the session's git config names.
+        token_file: std::path::PathBuf,
+        /// What git asks: get, store or erase.
+        action: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ProjectCommand {
+    /// Add a project on a repo.
+    ///
+    /// Example: ainkrad project add demo --repo example/demo -m MacBookPro
+    Add {
+        /// Its name.
+        name: String,
+        /// `owner/name` on GitHub, or a clone URL.
+        #[arg(long)]
+        repo: Option<String>,
+        /// The machine its sessions run on; any machine if left out.
+        #[arg(short, long)]
+        machine: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum DeviceCommand {
+    /// Print a code to connect another app or computer.
+    Add,
+    /// Revoke an app or computer.
+    Remove {
+        /// Its name, as `ainkrad devices` shows it.
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Machine {
+    /// From any connected computer: print a code and the one-line install for a new machine.
+    #[command(display_order = 1)]
+    Add,
+    /// Revoke a machine: it stops running sessions for this Core.
+    #[command(display_order = 2)]
+    Remove {
+        /// Its name, as `ainkrad machines` shows it.
+        name: String,
+    },
+    /// Pair this machine with a Core, using a code from the app or `pair --runner` on the Core.
+    Join {
+        /// Core's address, like https://core.example.
+        url: String,
+        /// The one-time code, XXXX-XXXX.
+        #[arg(long)]
+        code: String,
+        /// What to call this machine; the host name if left out.
+        #[arg(long)]
+        name: Option<String>,
+        /// Don't install and start the machine service; run `ainkrad machine run` yourself.
+        #[arg(long)]
+        no_service: bool,
+    },
+    /// Keep the link to Core up and run its sessions. The machine service runs this.
+    #[command(hide = true)]
+    Run,
+    /// Which Core this machine is joined to, whether its service runs, and which agents work.
+    Status,
+    /// Install the machine service if needed, and start it; nothing happens if it already runs.
+    /// It starts again after a reboot.
+    Start,
+    /// Stop and start the machine service, e.g. to pick up a new `ainkrad`. Running sessions are
+    /// cut off and show as interrupted; the next prompt picks each one up again.
+    Restart,
+    /// Stop the machine service; it stays stopped after a reboot, until `start`.
+    Stop,
+    /// Leave the Core: remove the service, have Core forget this machine, and delete its folder.
+    Leave,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// The help of every command, so names never drift from the command reference
+    /// (Docs/Specs/2026-12-04-rebuild/05-cli.md).
+    #[test]
+    fn help_matches_the_command_reference() {
+        let mut cli = Cli::command().term_width(100);
+        cli.build();
+        let mut text = cli.render_help().to_string();
+        for sub in cli
+            .get_subcommands_mut()
+            .filter(|c| c.has_subcommands() && c.get_name() != "help")
+        {
+            let name = sub.get_name().to_owned();
+            text.push_str(&format!("\n== {name}\n{}", sub.render_help()));
+        }
+        crate::render::tests::snapshot("help", &text);
+    }
+}
