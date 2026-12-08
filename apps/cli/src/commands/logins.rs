@@ -1,31 +1,33 @@
 //! `ainkrad login`, `logout` and `logins`: logins stored once on Core, for every machine.
 
-use std::io::{BufRead, IsTerminal};
 use std::time::{Duration, Instant};
 
-use ainkrad_protocol::api::{Event, GitHubCode, GitHubStatus, LoginInfo, LoginVersion};
-use ainkrad_runner::join::Core;
+use ainkrad_protocol::api::{GitHubCode, GitHubStatus, LoginInfo, LoginVersion};
 use ainkrad_runner::state::State;
 use ainkrad_runner::{Error, Result};
 use serde_json::json;
 
-use crate::app::{Connection, path, show, table};
+use crate::connection::{Connection, path};
+use crate::output::{show, table};
+use crate::{events, terminal};
 
 /// `ainkrad logins`: which logins Core holds, never their values.
-pub fn logins(json: bool) -> Result<()> {
+pub fn list(json: bool) -> Result<()> {
     let connection = Connection::load()?;
     let logins: Vec<LoginInfo> = connection.get("/api/logins")?;
     let github: GitHubStatus = connection.get("/api/github")?;
     let shown = json!({ "agents": logins, "github": github });
     show(json, &shown, |_| {
-        let mut rows = vec![["LOGIN", "KIND", "UPDATED"].map(String::from).to_vec()];
-        rows.extend(logins.iter().map(|l| {
-            vec![
-                l.agent.clone(),
-                l.kind.clone(),
-                format!("{} (version {})", l.updated_at, l.version),
-            ]
-        }));
+        let mut rows: Vec<Vec<String>> = logins
+            .iter()
+            .map(|l| {
+                vec![
+                    l.agent.clone(),
+                    l.kind.clone(),
+                    format!("{} (version {})", l.updated_at, l.version),
+                ]
+            })
+            .collect();
         if let Some(login) = &github.login {
             rows.push(vec![
                 "github".into(),
@@ -33,10 +35,10 @@ pub fn logins(json: bool) -> Result<()> {
                 "-".into(),
             ]);
         }
-        if rows.len() == 1 {
+        if rows.is_empty() {
             return vec!["No logins yet. Add one: ainkrad login claude | codex | github".into()];
         }
-        table(&rows)
+        table(&["LOGIN", "KIND", "UPDATED"], rows)
     });
     Ok(())
 }
@@ -62,7 +64,7 @@ pub fn login(name: &str, api_key: bool) -> Result<()> {
         other => other?,
     };
     let body = if api_key {
-        json!({ "kind": "api_key", "value": read_secret(&format!("Paste the {name} API key, then press Enter: "))? })
+        json!({ "kind": "api_key", "value": terminal::read_secret(&format!("Paste the {name} API key, then press Enter: "))? })
     } else {
         let scratch = path()?.with_file_name(format!(".capture-{name}"));
         let value = ainkrad_runner::logins::capture_value(&State::locate()?, name, &scratch)?;
@@ -77,38 +79,14 @@ pub fn login(name: &str, api_key: bool) -> Result<()> {
     Ok(())
 }
 
-/// A line from stdin, unechoed on a terminal. Never from argv, where `ps` would show it.
-fn read_secret(prompt: &str) -> Result<String> {
-    let tty = std::io::stdin().is_terminal();
-    let echo = |on: bool| {
-        let _ = std::process::Command::new("stty")
-            .arg(if on { "echo" } else { "-echo" })
-            .stdin(std::process::Stdio::inherit())
-            .status();
-    };
-    if tty {
-        eprint!("{prompt}");
-        echo(false);
-    }
-    let mut line = String::new();
-    let read = std::io::stdin().lock().read_line(&mut line);
-    if tty {
-        echo(true);
-        eprintln!();
-    }
-    read.map_err(|e| Error::Login(e.to_string()))?;
-    let value = line.trim().to_owned();
-    if value.is_empty() {
-        return Err(Error::Login("No key was given.".into()));
-    }
-    Ok(value)
-}
-
 /// GitHub's device login, done by Core: shows the code, then waits for Core's event.
 fn login_github() -> Result<()> {
     let connection = Connection::load()?;
-    // Opened first, so the result can't slip past between the start and the wait.
-    let stream = Core::new(&connection.core_url).stream(&connection.token)?;
+    // Opened first, so the result can't slip past between the start and the wait. The stream has
+    // no keepalive, and a login replaced by another one ends without an event: the wait still
+    // ends when the code expires.
+    let (lines, received) = std::sync::mpsc::channel();
+    events::read(&connection, lines, |line| line)?;
     let code: GitHubCode = connection.send("POST", "/api/github/login", None)?;
     println!(
         "Open {} and enter the code {}",
@@ -128,23 +106,10 @@ fn login_github() -> Result<()> {
         "Waiting for GitHub (the code works for {} minutes)…",
         code.expires_in / 60
     );
-    // The stream has no keepalive, and a login replaced by another one ends without an event:
-    // read it on its own thread so the wait still ends when the code expires.
-    let (lines, received) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in stream.lines() {
-            if lines.send(line).is_err() {
-                return;
-            }
-        }
-    });
     let deadline = Instant::now() + Duration::from_secs(code.expires_in + 30);
     while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         let line = line.map_err(|e| Error::Core(format!("the event stream broke: {e}")))?;
-        let Some(data) = line.strip_prefix("data:") else {
-            continue;
-        };
-        let Ok(event) = serde_json::from_str::<Event>(data.trim()) else {
+        let Some(event) = events::parse(&line) else {
             continue;
         };
         match event.kind.as_str() {
@@ -175,7 +140,7 @@ pub fn logout(name: &str) -> Result<()> {
     } else {
         format!("/api/logins/{name}")
     };
-    let _: Option<serde_json::Value> = connection.send("DELETE", &path, None)?;
+    connection.request("DELETE", &path, None)?;
     println!(
         "Removed the {name} login from Core. Machines use their own login from their next session."
     );
