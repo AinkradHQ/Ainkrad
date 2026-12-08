@@ -53,7 +53,7 @@ that an app only fronts, like the machine side (`runner`), is a package too, so 
 | `ak setup [--check]` | check this computer is ready (tools, pinned Rust, settings, Postgres) and offer to fix what is missing |
 | `ak new [kind] [name]` | add a part — guided when arguments are left out |
 | `ak list` | every part and its kind |
-| `ak dev <app>` | run an app |
+| `ak dev [app]` | run an app; with none, Core and a machine paired to it (state in `.dev/`) |
 | `ak <app> [command]` | run an app's own command, e.g. `ak core migrate`; without one, list them |
 | `ak help` | every command, with examples (also `-h`, `--help`) |
 | `ak build\|test\|lint\|fmt\|clean [part]` | one part (by name or path), or every part |
