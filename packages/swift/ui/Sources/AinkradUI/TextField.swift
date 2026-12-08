@@ -17,7 +17,7 @@ public struct CoreFieldError: View {
     public init(_ text: String) { self.text = text }
     public var body: some View {
         Label(text, systemImage: "exclamationmark.triangle")
-            .coreFont(size: MacTextSize.meta).foregroundStyle(palette.tone(.fail).ink)
+            .coreFont(size: MacTextSize.meta).foregroundStyle(palette.tone(.fail))
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -31,10 +31,7 @@ public struct CoreTextField: View {
     let error: String?
     let mono: Bool
     let big: Bool
-    let compact: Bool
     let suffix: String?
-    let autofocus: Bool
-    let onSubmit: () -> Void
     @Environment(\.corePalette) private var palette
     @Environment(\.isEnabled) private var enabled
     private var textScale: Double { TextSizePrefs.shared.scale }
@@ -43,10 +40,8 @@ public struct CoreTextField: View {
 
     public init(
         _ label: String, placeholder: String, text: Binding<String>, error: String? = nil, mono: Bool = false,
-        big: Bool = false, suffix: String? = nil, autofocus: Bool = false, compact: Bool = false,
-        onSubmit: @escaping () -> Void = {}
+        big: Bool = false, suffix: String? = nil
     ) {
-        self.compact = compact
         self.label = label
         self.placeholder = placeholder
         self._text = text
@@ -54,8 +49,6 @@ public struct CoreTextField: View {
         self.mono = mono
         self.big = big
         self.suffix = suffix
-        self.autofocus = autofocus
-        self.onSubmit = onSubmit
     }
 
     private var fieldFont: Font {
@@ -76,9 +69,8 @@ public struct CoreTextField: View {
                 )
                 .autocorrectionDisabled()
                 .focused($focused)
-                .onSubmit(onSubmit)
                 .padding(.horizontal, Space.s3)
-                .frame(minHeight: big ? MacSize.controlLg + Space.s3 : compact ? MacSize.controlMd : MacSize.controlLg)
+                .frame(minHeight: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg)
                 .overlay(alignment: .trailing) {
                     if let suffix {
                         Text(suffix).coreFont(size: MacTextSize.meta, design: .monospaced)
@@ -88,7 +80,6 @@ public struct CoreTextField: View {
                 .coreFieldSurface(focused: focused || forced == .focused, error: error != nil)
                 .coreDimWhenDisabled(enabled)
                 .accessibilityLabel(label)
-                .onAppear { if autofocus { focused = true } }
             if let error { CoreFieldError(error) }
         }
     }
@@ -131,7 +122,7 @@ private struct FieldSurface: ViewModifier {
     }
 
     private var edge: Color {
-        if error { return palette.tone(.fail).ink }
+        if error { return palette.tone(.fail) }
         return GlassInk.primary.opacity(palette.increased ? 0.45 : 0.3)
     }
 }

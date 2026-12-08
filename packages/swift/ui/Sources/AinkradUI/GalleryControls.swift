@@ -35,7 +35,7 @@ extension AinkradGallery {
                 Button("Medium") {}.buttonStyle(CoreButtonStyle(.prominent, size: .medium))
                 Button("Large") {}.buttonStyle(CoreButtonStyle(.prominent, size: .large))
                 Button("Large secondary") {}.coreGlassButton()
-                Button("Large danger") {}.coreGlassButton(prominent: true, tint: GlassInk.red)
+                Button("Large danger") {}.buttonStyle(CoreButtonStyle(.danger, size: .large))
                 Button("With a key") {}.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.primary)
             }
         }
@@ -57,13 +57,6 @@ extension AinkradGallery {
                     CoreIconButton(symbol: "rectangle.split.2x1", label: "Split", selected: true) {}
                 }
                 GVariant("Disabled") { CoreIconButton(symbol: "trash", label: "Delete") {}.disabled(true) }
-            }
-        }
-        GSpec("BackButton", "Back to the list a page came from.") {
-            HStack(spacing: Space.s3) {
-                ForEach(galleryStates.prefix(3), id: \.0) { s in
-                    GVariant(s.0) { BackButton("Runners") {}.environment(\.coreForcedInteraction, s.1) }
-                }
             }
         }
         GSpec("CoreQuietPressStyle", "A whole card as a button: a quiet fill on hover, a small press.") {
@@ -178,8 +171,8 @@ extension AinkradGallery {
         }
         GSpec("GlassToggleTile", "A switch with a title and a line, as a whole tile.") {
             HStack(spacing: Space.s3) {
-                GlassToggleTile("Notify me", sub: "When an approval waits", symbol: "bell", isOn: $switchOn, fill: true)
-                GlassToggleTile("Sound", sub: "Off", symbol: "speaker.wave.2", isOn: $switchOff, fill: true)
+                GlassToggleTile("Notify me", sub: "When an approval waits", symbol: "bell", isOn: $switchOn)
+                GlassToggleTile("Sound", sub: "Off", symbol: "speaker.wave.2", isOn: $switchOff)
             }
         }
         GSpec("CoreCheckbox", "Several may be on at once.") {
@@ -198,7 +191,7 @@ extension AinkradGallery {
                 RadioRow("OpenCode", subtitle: "With a trailing badge", symbol: "terminal", selected: choice == "b") {
                     choice = "b"
                 } trailing: {
-                    StateBadge("Ready", tone: .run, symbol: "checkmark")
+                    StateBadge("Ready", tone: .run)
                 }
                 RadioRow("Google", subtitle: "Disabled", symbol: "globe", selected: false) {}.disabled(true)
             }

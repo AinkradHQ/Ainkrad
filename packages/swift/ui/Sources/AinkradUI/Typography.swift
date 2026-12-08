@@ -34,25 +34,13 @@ public final class TextSizePrefs {
     private init() { scale = MacTextSize.scale }
 }
 
-extension EnvironmentValues {
-    /// A screen's own text size on top of the app's (an app setting, e.g. AI Sessions' text size): 1 leaves it as it is.
-    @Entry public var coreTextScale: Double = 1
-    /// A screen's own typeface for text that uses the default design (an app setting); monospaced text keeps its own.
-    @Entry public var coreFontDesign: Font.Design? = nil
-}
-
 private struct CoreFontModifier: ViewModifier {
     let size: CGFloat
     let weight: Font.Weight
     let design: Font.Design
-    @Environment(\.coreTextScale) private var screenScale
-    @Environment(\.coreFontDesign) private var screenDesign
     func body(content: Content) -> some View {
-        let face = design == .default ? (screenDesign ?? .default) : design
-        return content.font(
-            .system(
-                size: MacTextSize.scaled(size, by: TextSizePrefs.shared.scale * screenScale), weight: weight,
-                design: face))
+        content.font(
+            .system(size: MacTextSize.scaled(size, by: TextSizePrefs.shared.scale), weight: weight, design: design))
     }
 }
 
@@ -77,17 +65,15 @@ extension Font {
 /// A number and its unit joined by a no-break space, so a wrapped line never leaves "12" alone above "ms".
 public func coreUnit(_ value: String, _ unit: String) -> String { "\(value)\u{00A0}\(unit)" }
 
-/// A small label chip: one line, never truncated, at least `minWidth` wide. In a row it keeps its width while the title
-/// beside it shrinks (higher layout priority).
+/// A small label chip: one line, never truncated, at least 64 pt wide. In a row it keeps its width while the title beside
+/// it shrinks (higher layout priority).
 public struct CoreChip: View {
     let text: String
     let symbol: String?
-    let minWidth: CGFloat
     @Environment(\.corePalette) private var palette
-    public init(_ text: String, symbol: String? = nil, minWidth: CGFloat = Space.s8 * 2) {
+    public init(_ text: String, symbol: String? = nil) {
         self.text = text
         self.symbol = symbol
-        self.minWidth = minWidth
     }
     public var body: some View {
         HStack(spacing: Space.s1) {
@@ -98,7 +84,7 @@ public struct CoreChip: View {
         }
         .foregroundStyle(palette.text)
         .padding(.horizontal, Space.s2)
-        .frame(minWidth: minWidth, minHeight: MacSize.chip)
+        .frame(minWidth: Space.s8 * 2, minHeight: MacSize.chip)
         .background(GlassInk.well, in: coreShape(Radius.chip))
         .fixedSize()
         .layoutPriority(2)

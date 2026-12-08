@@ -48,9 +48,9 @@ public struct LinkBanner: View {
     }
 
     public var body: some View {
-        let c = palette.tone(state.tone)
+        let ink = palette.tone(state.tone)
         HStack(alignment: .center, spacing: Space.s3) {
-            Image(systemName: state.symbol).foregroundStyle(c.ink).frame(width: Space.s4, height: Space.s4)
+            Image(systemName: state.symbol).foregroundStyle(ink).frame(width: Space.s4, height: Space.s4)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Space.s1 / 2) {
                 Text(state.title).coreFont(size: MacTextSize.headline, weight: .semibold)
@@ -59,7 +59,7 @@ public struct LinkBanner: View {
                 if state == .renewing { CoreBusyBar().padding(.top, Space.s1) }
             }
             Spacer(minLength: Space.s2)
-            if state != .renewing, case .resuming = state, let retry {
+            if case .resuming = state, let retry {
                 Button("Retry now", action: retry).buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }
             if state == .restarted, let dismiss {
@@ -69,7 +69,7 @@ public struct LinkBanner: View {
         .padding(.horizontal, Space.s3)
         .padding(.vertical, Space.s2 + Space.s1 / 2)
         .background(palette.glassCard, in: coreShape(Radius.cardMac))
-        .background(c.fill, in: coreShape(Radius.cardMac))
+        .background(GlassInk.well, in: coreShape(Radius.cardMac))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(state == .renewing ? .updatesFrequently : [])
         .accessibilityIdentifier("link-banner")

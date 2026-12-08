@@ -5,15 +5,11 @@ extension AinkradGallery {
     // MARK: Status
 
     @ViewBuilder var status: some View {
-        GSpec("StateBadge", "A state from the Core: a square in its colour and the word. Never colour alone.") {
-            VStack(alignment: .leading, spacing: Space.s2) {
-                badgeLine("Session", SessionState.table.map { StateBadge($0.state) })
-                badgeLine("Outcome", SessionOutcome.table.map { StateBadge($0.state) })
-                badgeLine("Terminal", TerminalState.table.map { StateBadge($0.state) })
-                badgeLine("Account", AccountState.table.map { StateBadge($0.state) })
-                badgeLine("Issue", IssueState.table.map { StateBadge($0.state) })
-                badgeLine("Run", RunState.table.map { StateBadge($0.state) })
-                badgeLine("Unknown", [StateBadge(RunState(rawValue: "paused_by_server"))])
+        GSpec("StateBadge", "A state: a square in its tone's colour and the word. Never colour alone.") {
+            HStack(spacing: Space.s4) {
+                ForEach(Tone.allCases, id: \.self) { tone in
+                    GVariant(tone.rawValue) { StateBadge(Self.sampleLabels[tone] ?? "", tone: tone) }
+                }
             }
         }
         GSpec("CountBadge", "A count beside a title: accent, needs you (amber) or quiet.") {
@@ -56,13 +52,9 @@ extension AinkradGallery {
         }
     }
 
-    func badgeLine(_ name: String, _ items: [StateBadge]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
-            Text(name).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
-                .frame(width: Space.s8 * 2, alignment: .leading)
-            HStack(spacing: Space.s3) { ForEach(items.indices, id: \.self) { items[$0] } }
-        }
-    }
+    static let sampleLabels: [Tone: String] = [
+        .run: "Running", .done: "In review", .warn: "Needs you", .fail: "Failed", .queue: "Queued",
+    ]
 
     // MARK: Feedback
 
@@ -143,16 +135,6 @@ extension AinkradGallery {
                 GVariant("run") { CoreSpark([3, 5, 2, 7, 4, 6, 8], tone: .run).frame(width: 120, height: 28) }
                 GVariant("warn") { CoreSpark([3, 5, 2, 7, 9, 10, 12], tone: .warn).frame(width: 120, height: 28) }
                 GVariant("fail") { CoreSpark([8, 6, 9, 3, 2, 1, 0], tone: .fail).frame(width: 120, height: 28) }
-            }
-        }
-        GSpec("CoreHeat", "Activity over days.") {
-            CoreHeat((0..<28).map { Double(($0 * 7) % 10) / 10 }).frame(width: Space.s8 * 8, height: 40)
-        }
-        GSpec("CoreSlots", "Places used out of a capacity.") {
-            HStack(spacing: Space.s5) {
-                GVariant("2 of 4") { CoreSlots(used: 2, capacity: 4) }
-                GVariant("4 of 4") { CoreSlots(used: 4, capacity: 4) }
-                GVariant("0 of 2") { CoreSlots(used: 0, capacity: 2) }
             }
         }
     }

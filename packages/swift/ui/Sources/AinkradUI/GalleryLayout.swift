@@ -13,19 +13,15 @@ extension AinkradGallery {
                 }
             }
         }
-        GSpec("coreFrame", "The glass rim of outer surfaces only: panes, dialogs, pop-ups, menus. Holds the Look.") {
+        GSpec("coreFrame", "The frame of outer surfaces only: panes, dialogs, pop-ups, menus. Holds the Look.") {
             HStack(spacing: Space.s4) {
-                GVariant("Pane, wide rim") {
+                GVariant("Pane") {
                     Text("Pane content").padding(Space.s5).frame(width: 220, height: 100, alignment: .topLeading)
-                        .coreFrame(part: .panes)
+                        .coreFrame()
                 }
-                GVariant("Active") {
-                    Text("Focused pane").padding(Space.s5).frame(width: 220, height: 100, alignment: .topLeading)
-                        .coreFrame(active: true)
-                }
-                GVariant("Card, narrow rim") {
+                GVariant("Menu, card radius") {
                     Text("Menu or card").padding(Space.s4).frame(width: 220, height: 100, alignment: .topLeading)
-                        .coreFrame(radius: Radius.cardMac, rim: Space.s1)
+                        .coreFrame(radius: Radius.cardMac)
                 }
             }
         }
@@ -35,11 +31,8 @@ extension AinkradGallery {
                 Text("Material panel. Content lives here.").corePanel()
             }
         }
-        GSpec("CorePaneChrome", "An app's pane: icon, title, state and close, then its content.") {
-            CorePaneChrome(
-                title: "Terminals", sub: "linux-01", symbol: "terminal", state: ("Running", .run, "play"),
-                onClose: {}
-            ) {
+        GSpec("CorePaneChrome", "An app's pane: the frame holding its content; title and actions live in its tab.") {
+            CorePaneChrome(title: "Terminals", sub: "linux-01") {
                 Text("Pane content").padding(Space.s4).frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 180)
@@ -125,7 +118,7 @@ extension AinkradGallery {
         }
         GSpec("StepTrack, CoreStepper", "Where a flow is: done, current, still to come.") {
             VStack(alignment: .leading, spacing: Space.s3) {
-                StepTrack(["Sources", "Collect", "Review", "Import", "Done"], at: 2, hue: GlassInk.blue)
+                StepTrack(["Sources", "Collect", "Review", "Import", "Done"], at: 2)
                 CoreStepper(["Provider", "Key", "Name", "Where it goes"], at: 2, showsCount: true)
                     .frame(maxWidth: Space.s8 * 15)
             }
@@ -156,17 +149,17 @@ extension AinkradGallery {
                 CoreRow(
                     "Rest", subtitle: "Leading icon, title, subtitle, trailing state", symbol: "terminal", action: {}
                 ) {
-                    StateBadge(SessionState.running)
+                    StateBadge("Running", tone: .run)
                 }
                 CoreRow("Hover", subtitle: "Pointer over the row", symbol: "terminal", action: {}) {
-                    StateBadge(RunState.queued)
+                    StateBadge("Queued", tone: .queue)
                 }
                 .environment(\.coreForcedInteraction, .hover)
                 CoreRow("Selected", subtitle: "The current row", symbol: "terminal", selected: true, action: {}) {
-                    StateBadge(IssueState.inReview)
+                    StateBadge("In review", tone: .done)
                 }
                 CoreRow("Disabled", subtitle: "Not available", symbol: "terminal", action: {}) {
-                    StateBadge(TerminalState.exited)
+                    StateBadge("Exited", tone: .queue)
                 }
                 .disabled(true)
             }

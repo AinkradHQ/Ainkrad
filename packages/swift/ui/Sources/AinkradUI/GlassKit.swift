@@ -16,11 +16,7 @@ public enum GlassInk {
     // 2026-11-15). Night keeps its light wells.
     public static let well = adaptive(.white.opacity(0.08), day: dayInk.opacity(0.045))
     public static let wellHover = adaptive(.white.opacity(0.13), day: dayInk.opacity(0.075))
-    /// Neutral edge: white 0.30 at night, the least that reads 3:1 over the glass (measured 2026-11-09); white 0.7 by day.
-    /// A card on a pane: one step lighter than the pane in both themes, raised by a soft shadow (Ahmed, 2026-11-15:
-    /// cards must be seen without glass). Fields, rows and buttons inside it use `well`.
-    public static let card = adaptive(Color(red: 1, green: 1, blue: 1, opacity: 0.06), day: .white.opacity(0.94))
-    public static let cardHover = adaptive(Color(red: 1, green: 1, blue: 1, opacity: 0.09), day: .white)
+    /// Neutral edge: white 0.30 at night, the least that reads 3:1 over the glass (measured 2026-11-09).
     public static let wellEdge = adaptive(.white.opacity(0.3), day: dayInk.opacity(0.12))
     public static let slate = Color(red: 0.55, green: 0.6, blue: 0.7)
     /// The accent (Settings, Appearance; graphite by default). Named blue from when blue was the only accent.
@@ -55,8 +51,6 @@ public enum GlassInk {
     public static func rim(_ o: Double) -> Color {
         adaptive(.white.opacity(o), day: .white.opacity(o <= 0 ? 0 : min(0.95, 0.5 + o)))
     }
-    /// A recessed well (code, logs, quoted values): black `o` at night; by day a faint ink tint on the light glass.
-    public static func sunk(_ o: Double) -> Color { adaptive(.black.opacity(o), day: dayInk.opacity(0.05)) }
     /// A drop shadow: black `o` at night; by day a soft blue shade at half the weight (`ds.css` --shade).
     public static func shade(_ o: Double) -> Color {
         adaptive(.black.opacity(o), day: .black.opacity(o * 0.5))
@@ -290,92 +284,6 @@ private struct RiseModifier: ViewModifier {
                 Motion.calm(Motion.out(Motion.move), reduce).delay(Double(min(index, 10)) * Motion.stagger),
                 value: shown)
     }
-}
-
-/// A scroll view with a glass scroll bar: a thin white thumb at the very right edge that fades in while scrolling and
-/// widens under the pointer, instead of the grey system bar (Ahmed, 2026-11-05). macOS 15 and later; below that the
-/// system bar stays. The scroll position lives in `ScrollThumbModel`, read only by the thumb, so scrolling redraws the
-/// thumb and not this view's body.
-public struct GlassScroll<Content: View>: View {
-    let content: Content
-    @State private var model = ScrollThumbModel()
-    public init(@ViewBuilder content: () -> Content) { self.content = content() }
-
-    public var body: some View {
-        if #available(macOS 15, iOS 18, *) {
-            ScrollView { content }
-                .scrollIndicators(.hidden)
-                .onScrollGeometryChange(for: ScrollMetrics.self) { g in
-                    ScrollMetrics(
-                        offset: g.contentOffset.y, content: g.contentSize.height, visible: g.containerSize.height)
-                } action: { _, new in
-                    model.update(new)
-                }
-                .overlay(alignment: .topTrailing) { ScrollThumb(model: model) }
-        } else {
-            ScrollView { content }
-        }
-    }
-}
-
-@MainActor @Observable final class ScrollThumbModel {
-    var metrics = ScrollMetrics()
-    var active = false
-    @ObservationIgnored private var fade: Task<Void, Never>?
-
-    @ObservationIgnored private var last = Date.distantPast
-
-    /// Called every scroll frame: no allocation and no state write unless something changed; one fade task at a time.
-    func update(_ new: ScrollMetrics) {
-        if new != metrics { metrics = new }
-        last = Date()
-        if !active { active = true }
-        guard fade == nil else { return }
-        fade = Task { @MainActor in
-            while !Task.isCancelled {
-                let left = 1.2 - Date().timeIntervalSince(last)
-                if left <= 0 { break }
-                try? await Task.sleep(for: .seconds(left))
-            }
-            if !Task.isCancelled { active = false }
-            fade = nil
-        }
-    }
-}
-
-private struct ScrollThumb: View {
-    let model: ScrollThumbModel
-    @State private var hovering = false
-
-    var body: some View {
-        let metrics = model.metrics
-        if metrics.content > metrics.visible + 1 {
-            let ratio = metrics.visible / metrics.content
-            let height = max(36, metrics.visible * ratio)
-            let travel = metrics.visible - height
-            let progress = min(max(metrics.offset / (metrics.content - metrics.visible), 0), 1)
-            coreShape(2.5)
-                .fill(GlassInk.primary.opacity(hovering ? 0.55 : 0.38))
-                .overlay { coreShape(2.5).strokeBorder(GlassInk.rim(0.25), lineWidth: 0.5) }
-                .frame(width: hovering ? 8 : 5, height: height)
-                .offset(y: travel * progress)
-                .padding(.trailing, 3)
-                .opacity(model.active || hovering ? 1 : 0)
-                .animation(Motion.out(Motion.ui), value: model.active)
-                .animation(Motion.out(Motion.hover), value: hovering)
-                .frame(width: 16, alignment: .trailing)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .contentShape(Rectangle())
-                .onHover { hovering = $0 }
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-struct ScrollMetrics: Equatable {
-    var offset: CGFloat = 0
-    var content: CGFloat = 0
-    var visible: CGFloat = 0
 }
 
 extension View {

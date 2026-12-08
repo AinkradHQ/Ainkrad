@@ -11,36 +11,22 @@ public struct CoreDropdownItem: Identifiable {
     public let symbol: String?
     public let destructive: Bool
     public let enabled: Bool
-    /// A row that belongs to the one above it (a submenu's entry).
-    public let indented: Bool
     /// The current value, in a `CoreSelect`: a check before the title and a light blue row.
     public let checked: Bool
     /// Quiet words at the right of the row.
     public let note: String?
-    /// A heading over a group of rows ("Model", "Effort"), or quiet words at the foot: not a choice.
-    public var isHeader = false
-    /// A symbol at the right of the row (an effort level's bars).
-    public var trailingSymbol: String?
     public let run: @MainActor () -> Void
     public init(
-        _ title: String, symbol: String? = nil, destructive: Bool = false, enabled: Bool = true, indented: Bool = false,
+        _ title: String, symbol: String? = nil, destructive: Bool = false, enabled: Bool = true,
         checked: Bool = false, note: String? = nil, run: @escaping @MainActor () -> Void
     ) {
         self.title = title
         self.symbol = symbol
         self.destructive = destructive
         self.enabled = enabled
-        self.indented = indented
         self.checked = checked
         self.note = note
         self.run = run
-    }
-
-    /// A group heading, or quiet words at the foot of the panel: drawn small and passed over by the keys.
-    public static func header(_ title: String) -> CoreDropdownItem {
-        var h = CoreDropdownItem(title, enabled: false) {}
-        h.isHeader = true
-        return h
     }
 }
 
@@ -118,12 +104,12 @@ public struct CoreDropdown<Label: View>: View {
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in row(item, on: i == selected) }
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in choice(item, on: i == selected) }
         }
         .padding(Space.s1)
         .frame(minWidth: max(Space.s8 * 6, triggerFrame.width), alignment: .leading)
         .fixedSize()
-        .coreFrame(radius: Radius.cardMac + Space.s1, rim: Space.s1, part: .dropdowns)
+        .coreFrame(radius: Radius.cardMac + Space.s1)
         .shadow(color: GlassInk.shade(0.3), radius: 24, y: 8)
         .background(
             GeometryReader { g in
@@ -131,17 +117,6 @@ public struct CoreDropdown<Label: View>: View {
             }
         )
         .accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder private func row(_ item: CoreDropdownItem, on: Bool) -> some View {
-        if item.isHeader {
-            Text(item.title).coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.secondary)
-                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: Space.s8 * 7, alignment: .leading)
-                .padding(.horizontal, Space.s3).padding(.top, Space.s1)
-                .accessibilityAddTraits(.isHeader)
-        } else {
-            choice(item, on: on)
-        }
     }
 
     private func choice(_ item: CoreDropdownItem, on: Bool) -> some View {
@@ -165,13 +140,8 @@ public struct CoreDropdown<Label: View>: View {
                 if let note = item.note {
                     Text(note).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
                 }
-                if let t = item.trailingSymbol {
-                    Image(systemName: t).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
-                        .accessibilityHidden(true)
-                }
             }
             .foregroundStyle(item.destructive ? GlassInk.red : GlassInk.primary)
-            .padding(.leading, item.indented ? Space.s4 : 0)
             .padding(.horizontal, Space.s3)
             .frame(height: MacSize.controlMd + Space.s1)
             .background(

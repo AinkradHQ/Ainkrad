@@ -8,16 +8,11 @@ public struct CoreSelectOption<Value: Hashable>: Identifiable {
     public let symbol: String?
     /// Quiet words at the right of the menu row, e.g. "default".
     public let note: String?
-    /// False greys the row and stops it being picked (say why in `note`).
-    public let enabled: Bool
-    public init(
-        _ value: Value, _ title: String, symbol: String? = nil, note: String? = nil, enabled: Bool = true
-    ) {
+    public init(_ value: Value, _ title: String, symbol: String? = nil, note: String? = nil) {
         self.value = value
         self.title = title
         self.symbol = symbol
         self.note = note
-        self.enabled = enabled
     }
 }
 
@@ -57,8 +52,7 @@ public struct CoreSelect<Value: Hashable>: View {
 
     private var items: [CoreDropdownItem] {
         options.map { o in
-            CoreDropdownItem(o.title, symbol: o.symbol, enabled: o.enabled, checked: o.value == selection, note: o.note)
-            {
+            CoreDropdownItem(o.title, symbol: o.symbol, checked: o.value == selection, note: o.note) {
                 selection = o.value
             }
         }

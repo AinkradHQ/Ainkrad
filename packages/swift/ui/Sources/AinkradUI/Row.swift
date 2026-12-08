@@ -103,9 +103,7 @@ private struct RowChrome: View {
                     ? palette.navActive : pressed ? palette.uDimHover : hover ? palette.rowHover : palette.glassCard,
                 in: coreShape(Radius.row)
             )
-            .coreFocusRing(
-                CoreKeyboardFocus.own(isFocused) || forced == .focused, radius: Radius.row, palette: palette
-            )
+            .coreFocusRing(CoreKeyboardFocus.own(isFocused) || forced == .focused, radius: Radius.row)
             .animation(Motion.out(Motion.hover), value: hover)
             .animation(Motion.out(Motion.press), value: pressed)
             .onHover { hovering = $0 }

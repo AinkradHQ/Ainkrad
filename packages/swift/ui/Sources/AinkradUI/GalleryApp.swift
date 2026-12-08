@@ -42,7 +42,7 @@ public enum GallerySection: String, CaseIterable, Identifiable, Sendable {
         case .selection: "Switches, checkboxes, radios, segments and tiles"
         case .status: "Badges, counts, chips and icon tiles"
         case .feedback: "Notices, banners, toasts, progress and empty states"
-        case .data: "Meters, sparks, heat and slots"
+        case .data: "Meters and sparks"
         case .surfaces: "Wells, frames, sheets, dialogs and panes"
         case .navigation: "Headers, steps, sections and rows"
         }
@@ -113,7 +113,7 @@ public struct AinkradGallery: View {
                         .modifier(GalleryScenario(contrast: contrast, solid: solid, rtl: rtl))
                 }
             }
-            .coreFrame(part: .panes)
+            .coreFrame()
         }
         .padding(Space.s4)
         .background { WallpaperView().ignoresSafeArea() }
@@ -142,7 +142,7 @@ public struct AinkradGallery: View {
             Spacer(minLength: 0)
         }
         .padding(Space.s2)
-        .coreFrame(part: .panes)
+        .coreFrame()
     }
 
     /// The app's own style settings, so every element can be seen under each of them.

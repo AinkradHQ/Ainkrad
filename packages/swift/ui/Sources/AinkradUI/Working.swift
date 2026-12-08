@@ -28,31 +28,20 @@ public struct CoreWorkingBar: View {
     }
 }
 
-/// The press for card and row buttons: a slight scale on the press curve; Reduce Motion darkens the card instead.
+/// The press for card and row buttons: a 0.98 scale on the press curve; Reduce Motion darkens the card instead.
 /// `hoverFill` adds the quiet row hover (the tile itself keeps its own well when false).
 public struct CoreQuietPressStyle: ButtonStyle {
-    let radius: CGFloat
-    let scale: CGFloat
     let hoverFill: Bool
-    public init(radius: CGFloat = Radius.cardMac, scale: CGFloat = 0.98, hoverFill: Bool = false) {
-        self.radius = radius
-        self.scale = scale
-        self.hoverFill = hoverFill
-    }
+    public init(hoverFill: Bool = false) { self.hoverFill = hoverFill }
     public func makeBody(configuration: Configuration) -> some View {
-        QuietPressBody(configuration: configuration, radius: radius, scale: scale, hoverFill: hoverFill)
+        QuietPressBody(configuration: configuration, hoverFill: hoverFill)
     }
-}
-
-extension ButtonStyle where Self == CoreQuietPressStyle {
-    public static var coreQuietPress: CoreQuietPressStyle { CoreQuietPressStyle() }
 }
 
 private struct QuietPressBody: View {
     let configuration: ButtonStyleConfiguration
-    let radius: CGFloat
-    let scale: CGFloat
     let hoverFill: Bool
+    private let radius = Radius.cardMac
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.coreForcedInteraction) private var forced
     @State private var hovering = false
@@ -61,7 +50,7 @@ private struct QuietPressBody: View {
         configuration.label
             .background { coreShape(radius).fill(hoverFill && (hovering || forced == .hover) ? GlassInk.well : .clear) }
             .overlay { coreShape(radius).fill(.black.opacity(pressed && reduce ? 0.18 : 0)).allowsHitTesting(false) }
-            .scaleEffect(pressed && !reduce ? scale : 1)
+            .scaleEffect(pressed && !reduce ? 0.98 : 1)
             .animation(Motion.press(Motion.press), value: pressed)
             .animation(Motion.out(Motion.hover), value: hovering)
             .onHover { hovering = $0 }

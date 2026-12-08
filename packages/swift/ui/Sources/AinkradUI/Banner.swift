@@ -49,13 +49,13 @@ public struct ConnectionBanner: View {
     }
 
     public var body: some View {
-        let colours = palette.tone(state.tone)
+        let ink = palette.tone(state.tone)
         HStack(alignment: .center, spacing: Space.s3) {
             Group {
                 if state == .loading || state == .reconnecting {
                     ProgressView().controlSize(.small).frame(width: 32, height: 32).accessibilityHidden(true)
                 } else {
-                    ToneGlyph(symbol: state.symbol, ink: colours.ink, size: 32)
+                    ToneGlyph(symbol: state.symbol, ink: ink, size: 32)
                 }
             }
             VStack(alignment: .leading, spacing: Space.s1 / 2) {
@@ -70,7 +70,7 @@ public struct ConnectionBanner: View {
         .foregroundStyle(GlassInk.primary)
         .padding(.horizontal, Space.s3)
         .padding(.vertical, Space.s2 + Space.s1 / 2)
-        .coreGlass(radius: Radius.cardMac, interactive: false)
+        .coreGlass(radius: Radius.cardMac)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(state.title). \(state.detail)")
         .accessibilityAddTraits(state == .loading || state == .reconnecting ? .updatesFrequently : [])

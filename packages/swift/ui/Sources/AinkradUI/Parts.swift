@@ -1,7 +1,6 @@
 import SwiftUI
 
-// Shared parts every screen used to hand-build: a count badge, a wizard step bar, a labelled back button and a choice
-// row. All rounded rectangles on the AinkradUI radii, none of them a pill or a circle.
+// Shared parts every screen used to hand-build: a count badge, a wizard step bar and a choice row. All rounded rectangles on the AinkradUI radii, none of them a pill or a circle.
 
 /// How loud a count is: blue for a count, amber for "needs you", quiet for a number that is only information.
 public enum CountTone: Sendable { case accent, needsYou, quiet }
@@ -94,26 +93,6 @@ public struct CoreStepper: View {
     }
 }
 
-/// "‹ Runners": the way back to the list a page came from. A symbol and the list's name, never an icon alone.
-public struct BackButton: View {
-    let title: String
-    let action: () -> Void
-
-    public init(_ title: String, action: @escaping () -> Void) {
-        self.title = title
-        self.action = action
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: "chevron.left")
-        }
-        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-        .help("Back to \(title)")
-        .accessibilityLabel("Back to \(title)")
-    }
-}
-
 /// One choice among a few, as a rounded rectangle: the chosen one gets a lifted fill and a check. No radio circle.
 /// Put several in a `VStack(spacing: 2)`; the trailing view carries a state or a count.
 public struct RadioRow<Trailing: View>: View {
@@ -146,7 +125,9 @@ public struct RadioRow<Trailing: View>: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).coreFont(size: MacTextSize.body, weight: .medium).lineLimit(1)
-                    if let subtitle { RadioSubtitle(text: subtitle) }
+                    if let subtitle {
+                        Text(subtitle).coreFont(size: MacTextSize.meta).foregroundStyle(palette.text2).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: Space.s2)
                 trailing
@@ -169,14 +150,6 @@ extension RadioRow where Trailing == EmptyView {
         _ title: String, subtitle: String? = nil, symbol: String? = nil, selected: Bool, action: @escaping () -> Void
     ) {
         self.init(title, subtitle: subtitle, symbol: symbol, selected: selected, action: action) { EmptyView() }
-    }
-}
-
-private struct RadioSubtitle: View {
-    let text: String
-    @Environment(\.corePalette) private var palette
-    var body: some View {
-        Text(text).coreFont(size: MacTextSize.meta).foregroundStyle(palette.text2).lineLimit(1)
     }
 }
 

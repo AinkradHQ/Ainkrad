@@ -55,11 +55,11 @@ extension AinkradGallery {
             GSpec("Status", "States, counts, chips and tiles.") {
                 VStack(alignment: .leading, spacing: Space.s3) {
                     HStack(spacing: Space.s3) {
-                        StateBadge("Running", tone: .run, symbol: "play")
-                        StateBadge("Needs you", tone: .warn, symbol: "hand.raised")
-                        StateBadge("Failed", tone: .fail, symbol: "xmark")
-                        StateBadge("Done", tone: .done, symbol: "checkmark")
-                        StateBadge("Queued", tone: .queue, symbol: "clock")
+                        StateBadge("Running", tone: .run)
+                        StateBadge("Needs you", tone: .warn)
+                        StateBadge("Failed", tone: .fail)
+                        StateBadge("Done", tone: .done)
+                        StateBadge("Queued", tone: .queue)
                     }
                     HStack(spacing: Space.s3) {
                         CountBadge(3)
@@ -74,14 +74,14 @@ extension AinkradGallery {
             GSpec("Lists", "Rows at rest, hovered and selected.") {
                 VStack(spacing: Space.s2) {
                     CoreRow("linux-01", subtitle: "2 of 4 AI sessions", symbol: "server.rack", action: {}) {
-                        StateBadge("Online", tone: .run, symbol: "checkmark")
+                        StateBadge("Online", tone: .run)
                     }
                     CoreRow("home-server", subtitle: "Hover", symbol: "server.rack", action: {}) {
-                        StateBadge("Online", tone: .run, symbol: "checkmark")
+                        StateBadge("Online", tone: .run)
                     }
                     .environment(\.coreForcedInteraction, .hover)
                     CoreRow("mac-studio", subtitle: "Selected", symbol: "laptopcomputer", selected: true, action: {}) {
-                        StateBadge("Busy", tone: .warn, symbol: "hourglass")
+                        StateBadge("Busy", tone: .warn)
                     }
                 }
             }
@@ -91,10 +91,7 @@ extension AinkradGallery {
                         symbol: "hand.raised", title: "An approval waits", text: "Claude wants to push.", tone: .warn)
                     CoreMeter(0.77, label: "Used")
                     CoreMeter(0.95, low: true, label: "Near the limit")
-                    HStack(spacing: Space.s4) {
-                        CoreSpark([3, 5, 2, 7, 4, 6, 8]).frame(width: 120, height: 24)
-                        CoreSlots(used: 2, capacity: 4)
-                    }
+                    CoreSpark([3, 5, 2, 7, 4, 6, 8]).frame(width: 120, height: 24)
                 }
             }
         }
@@ -106,7 +103,7 @@ extension AinkradGallery {
                     subtitle: "claude-code on a-runner-with-an-unusually-long-hostname.internal.example.com",
                     symbol: "text.cursor", action: {}
                 ) {
-                    StateBadge("Waiting for an approval from you", tone: .warn, symbol: "hand.raised")
+                    StateBadge("Waiting for an approval from you", tone: .warn)
                 }
                 HStack(spacing: Space.s3) {
                     CountBadge(1284)

@@ -35,22 +35,11 @@ public struct CoreButtonStyle: ButtonStyle {
 }
 
 extension View {
-    /// Apple's own Liquid Glass button (`.glass` / `.glassProminent`) on macOS 26 / iOS 26, as an 8 pt rounded rect,
-    /// tinted with the theme blue; the AinkradUI button below that.
-    /// The large glass button of first run and the failure cards: the AinkradUI button (Liquid Glass on macOS 26), so it
-    /// shows its key like every other; `tint` colours a prominent one (red for a destructive choice).
-    @ViewBuilder
-    public func coreGlassButton(prominent: Bool = false, tint: Color? = nil) -> some View {
-        buttonStyle(CoreButtonStyle(tint != nil ? .danger : prominent ? .prominent : .secondary, size: .large))
+    /// The large button of first run and the failure cards: the AinkradUI button, large, so it shows its key like every
+    /// other.
+    public func coreGlassButton(prominent: Bool = false) -> some View {
+        buttonStyle(CoreButtonStyle(prominent ? .prominent : .secondary, size: .large))
     }
-}
-
-extension ButtonStyle where Self == CoreButtonStyle {
-    public static var coreProminent: CoreButtonStyle { CoreButtonStyle(.prominent) }
-    public static var coreSecondary: CoreButtonStyle { CoreButtonStyle(.secondary) }
-    public static var corePlain: CoreButtonStyle { CoreButtonStyle(.plain) }
-    public static var coreDanger: CoreButtonStyle { CoreButtonStyle(.danger) }
-    public static var coreQuietDanger: CoreButtonStyle { CoreButtonStyle(.quietDanger) }
 }
 
 private struct CoreButtonBody: View {
@@ -58,7 +47,6 @@ private struct CoreButtonBody: View {
     let kind: CoreButtonKind
     let size: CoreButtonSize
     let busy: Bool
-    @Environment(\.corePalette) private var palette
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.coreForcedInteraction) private var forced
@@ -93,11 +81,9 @@ private struct CoreButtonBody: View {
         .foregroundStyle(ink)
         .frame(minHeight: size.height)
         .padding(.horizontal, size == .small ? Space.s2 : Space.s3)
-        .modifier(ButtonSurface(kind: kind, radius: size.radius, fill: fill, hover: hover, darken: pressed && reduce))
-        // Keyboard focus: the hover fill step, a brighter edge and a 1 pt lift (D6), no ring.
-        .coreFocusRing(
-            CoreKeyboardFocus.own(isFocused) || forced == .focused, radius: size.radius, palette: palette
-        )
+        .modifier(ButtonSurface(kind: kind, radius: size.radius, hover: hover, darken: pressed && reduce))
+        // Keyboard focus: a lighter fill and a 1 pt lift (D6), no ring.
+        .coreFocusRing(CoreKeyboardFocus.own(isFocused) || forced == .focused, radius: size.radius)
         .coreDimWhenDisabled(enabled)
         .scaleEffect(pressed && !reduce ? 0.97 : 1)
         .coreAnimation(Motion.press(Motion.press), value: pressed)
@@ -110,28 +96,15 @@ private struct CoreButtonBody: View {
         .accessibilityAddTraits(busy ? .updatesFrequently : [])
         .accessibilityValue(busy ? "Busy" : "")
     }
-
-    private var fill: Color {
-        switch kind {
-        case .prominent: pressed ? palette.btnPrimaryPress : hover ? palette.btnPrimaryHover : palette.btnPrimary
-        case .secondary: hover || pressed ? palette.uDim : .clear
-        case .plain, .quietDanger: hover || pressed ? palette.uDim : .clear
-        // ui.css `.btn.danger`: solid #D92D20, #E4402F on hover, white label in both themes.
-        case .danger:
-            hover || pressed
-                ? Color(red: 0.894, green: 0.251, blue: 0.184) : Color(red: 0.851, green: 0.176, blue: 0.125)
-        }
-    }
 }
 
 /// Every AinkradUI button is the app-header tile (Ahmed, 2026-11-05: "apply this style of buttons everywhere"): prominent is
-/// a soft blue tile, danger a soft red one, secondary a dark glass well; a light edge that brightens on hover.
-/// No glow and no scale on hover (D3): hover is a fill step and a brighter edge. Plain buttons stay quiet until hovered.
+/// the accent tile, danger a red one, secondary a quiet well. No outline, glow or scale on hover (D3): hover is a fill
+/// step. Plain buttons stay quiet until hovered.
 private struct ButtonSurface: ViewModifier {
     @Environment(\.coreAccent) private var accent
     let kind: CoreButtonKind
     let radius: CGFloat
-    let fill: Color
     let hover: Bool
     /// Pressed under Reduce Motion: the fill darkens instead of the button shrinking.
     let darken: Bool
@@ -183,23 +156,18 @@ extension EnvironmentValues {
     }
 }
 
-/// The shortcuts every modal uses: Esc for the way back, Return for the main action, ⌘1… for the rest, in order.
+/// The shortcuts every modal uses: Esc for the way back, Return for the main action.
 public enum ModalKey {
     case cancel
     case primary
     /// ⌘⏎: the main action of a dialog that removes something, so Return alone never destroys.
     case command
-    /// Esc without the keycap, for a way back that is not called Cancel or Close.
-    case escape
-    case number(Int)
 
     var label: String {
         switch self {
         case .cancel: "esc"
         case .primary: "⏎"
         case .command: "⌘⏎"
-        case .escape: ""
-        case .number(let n): "⌘\(n)"
         }
     }
 }
@@ -212,27 +180,7 @@ extension View {
         case .cancel: keyboardShortcut(.cancelAction).environment(\.coreKeycap, key.label)
         case .primary: keyboardShortcut(.defaultAction).environment(\.coreKeycap, key.label)
         case .command: keyboardShortcut(.return, modifiers: .command).environment(\.coreKeycap, key.label)
-        case .escape: keyboardShortcut(.cancelAction).environment(\.coreKeycap, nil)
-        case .number(let n):
-            keyboardShortcut(KeyEquivalent(Character("\(n % 10)")), modifiers: .command)
-                .environment(\.coreKeycap, key.label)
         }
-    }
-}
-
-extension View {
-    /// A choice tile's key: runs it with `key` (+ `modifiers`) and shows `label` in its top-right corner.
-    public func coreTileKey(_ label: String, key: Character, modifiers: EventModifiers = .command) -> some View {
-        keyboardShortcut(KeyEquivalent(key), modifiers: modifiers)
-            .overlay(alignment: .bottomTrailing) {
-                Text(label).coreFont(size: 10, weight: .semibold, design: .rounded)
-                    .foregroundStyle(GlassInk.adaptive(.white.opacity(0.85), day: GlassInk.dayInk.opacity(0.7)))
-                    .padding(.horizontal, 5).frame(minHeight: 16)
-                    .background(GlassInk.adaptive(.black.opacity(0.35), day: .white.opacity(0.85)), in: coreShape(4))
-                    .padding(6)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
     }
 }
 

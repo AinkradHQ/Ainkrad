@@ -20,27 +20,24 @@ public struct CoreTabs<ID: Hashable & Sendable>: View {
     let tabs: [CoreTab<ID>]
     @Binding var selection: ID
     let label: String
-    /// Text tabs with no track, for a side panel's head: the picked one sits on a quiet fill (AI Sessions panel, 2026-12-01).
-    let quiet: Bool
     @Environment(\.isEnabled) private var enabled
     @FocusState private var focused: Bool
     @Namespace private var glide
 
-    public init(_ label: String, tabs: [CoreTab<ID>], selection: Binding<ID>, quiet: Bool = false) {
+    public init(_ label: String, tabs: [CoreTab<ID>], selection: Binding<ID>) {
         self.label = label
         self.tabs = tabs
-        self.quiet = quiet
         self._selection = selection
     }
 
     public var body: some View {
         HStack(spacing: Space.s1 / 2) {
             ForEach(tabs) { tab in
-                TabItem(tab: tab, selected: tab.id == selection, quiet: quiet, glide: glide) { selection = tab.id }
+                TabItem(tab: tab, selected: tab.id == selection, glide: glide) { selection = tab.id }
             }
         }
-        .padding(quiet ? 0 : Space.s1 / 2)
-        .background(quiet ? .clear : GlassInk.well, in: coreShape(Radius.control + Space.s1 / 2))
+        .padding(Space.s1 / 2)
+        .background(GlassInk.well, in: coreShape(Radius.control + Space.s1 / 2))
         .coreDimWhenDisabled(enabled)
         .focusable(enabled)
         .focused($focused)
@@ -69,7 +66,6 @@ public struct CoreTabs<ID: Hashable & Sendable>: View {
 private struct TabItem<ID: Hashable & Sendable>: View {
     let tab: CoreTab<ID>
     let selected: Bool
-    let quiet: Bool
     let glide: Namespace.ID
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -78,7 +74,7 @@ private struct TabItem<ID: Hashable & Sendable>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.s1 + 2) {
-                Text(tab.title).coreFont(size: MacTextSize.body, weight: quiet ? .medium : .semibold).lineLimit(1)
+                Text(tab.title).coreFont(size: MacTextSize.body, weight: .semibold).lineLimit(1)
                     .foregroundStyle(GlassInk.primary.opacity(selected || hovering ? 1 : 0.7))
                 if let count = tab.count {
                     Text(count).coreFont(size: MacTextSize.meta, weight: tab.attention ? .semibold : .regular)
@@ -87,7 +83,7 @@ private struct TabItem<ID: Hashable & Sendable>: View {
                         .contentTransition(.numericText())
                 }
             }
-            .padding(.horizontal, quiet ? Space.s2 + 2 : Space.s3)
+            .padding(.horizontal, Space.s3)
             .frame(minHeight: MacSize.controlMd)
             .background {
                 if !selected && hovering { coreShape(Radius.control).fill(GlassInk.well) }

@@ -32,58 +32,31 @@ public struct Palette: Sendable {
     }
     /// The accent as text (Settings, Appearance).
     public var primary: Color { GlassInk.accentInk(accent) }
-    public var disabled: Color { theme["disabled"] }
     public var btnPrimary: Color { GlassInk.accent(accent) }
-    public var btnPrimaryHover: Color { btnPrimary.opacity(0.9) }
-    public var btnPrimaryPress: Color { btnPrimary.opacity(0.8) }
-    public var btnInk: Color { theme["btnInk"] }
     /// Selection, hover and dim fills are the launcher's white glass on every screen (Ahmed, 2026-11-05: one style).
     /// Day: the mockups' lit white row with dark ink.
     public var navActive: Color { isDay ? GlassInk.dayInk.opacity(0.08) : .white.opacity(0.18) }
-    public var navActiveEdge: Color { isDay ? GlassInk.dayInk.opacity(0.1) : .white.opacity(0.3) }
     public var navActiveInk: Color { isDay ? theme["text"] : .white }
     public var rowHover: Color { isDay ? GlassInk.dayInk.opacity(0.05) : .white.opacity(0.1) }
-    /// Neutral edges: white 0.30 or more at night; Increase Contrast goes to 0.55 (day: a dark hairline instead).
-    public var edge: Color {
-        GlassInk.primary.opacity(increased ? 0.45 : 0.15)
-    }
     public var track: Color { theme["track"] }
-    public var success: Color { theme["success"] }
     public var warning: Color { theme["warning"] }
-    public var error: Color { theme["error"] }
-    public var bg: Color { theme["bg"] }
-    public var surface: Color { theme["surface"] }
 
-    /// The one focus ring: blue at night, white over the deep day glass.
-    /// No blue focus rings anywhere (Ahmed, 2026-11-05): views that still outline the focused control get the quiet edge.
-    public var focusRing: Color { glassCardEdge }
-    /// Neutral glass card tint (rows, banners, toasts): never a blue fill on a large surface.
-    /// Cards sit on Liquid Glass everywhere now (Ahmed, 2026-11-05: "everything shall be liquid glass"), so a card is a
-    /// soft white well with a light edge, not a dark slab, in both themes.
+    /// Neutral glass card tint (rows, banners): never a blue fill on a large surface. A soft white well in both themes,
+    /// not a dark slab.
     public var glassCard: Color { isDay ? GlassInk.dayInk.opacity(0.04) : .white.opacity(0.08) }
-    public var glassCardEdge: Color {
-        GlassInk.primary.opacity(increased ? 0.45 : 0.25)
-    }
     public var panelStrong: Color { pick("panelGlassStrong", fallback: theme["mRead"]) }
-    /// Deep-blue glass tint (day: panelGlass; night: the pane glass).
-    public var glassTint: Color { pick("panelGlass", fallback: theme["mGlass"]) }
     public var uDim: Color { isDay ? GlassInk.dayInk.opacity(0.05) : .white.opacity(0.1) }
     public var uDimHover: Color { isDay ? GlassInk.dayInk.opacity(0.08) : .white.opacity(0.16) }
 
-    /// A state's ink and its chip fill. The fill is the same neutral well for every tone (Ahmed, 2026-11-15: no tinted
-    /// fills); the colour stays on the word.
-    public func tone(_ tone: Tone) -> (ink: Color, fill: Color) { (toneInk(tone), GlassInk.well) }
-
-    private func toneInk(_ tone: Tone) -> Color { toneColours(tone).ink }
-
-    private func toneColours(_ tone: Tone) -> (ink: Color, fill: Color) {
+    /// A state's ink. Fills stay the neutral well for every tone (Ahmed, 2026-11-15: no tinted fills); the colour stays
+    /// on the word.
+    public func tone(_ tone: Tone) -> Color {
         switch tone {
-        case .run: (theme["chipRun"], theme["chipRunBg"])
-        case .done: (GlassInk.accentInk(accent), GlassInk.accentInk(accent).opacity(0.14))
-        case .fail: (theme["chipFail"], theme["chipFailBg"])
-        case .queue: (theme["chipQueue"], theme["chipQueueBg"])
-        case .warn:
-            (pick("chipWarn", fallback: theme["warning"]), pick("chipWarnBg", fallback: theme["warning"].opacity(0.18)))
+        case .run: theme["chipRun"]
+        case .done: GlassInk.accentInk(accent)
+        case .fail: theme["chipFail"]
+        case .queue: theme["chipQueue"]
+        case .warn: pick("chipWarn", fallback: theme["warning"])
         }
     }
 }
@@ -107,7 +80,7 @@ extension EnvironmentValues {
 private struct SolidOnlyKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
-    /// Reduce Transparency, as `coreTheme()` read it (or forced in a Debug build): glass becomes a solid surface.
+    /// Reduce Transparency, as `coreTheme()` read it (or forced by the gallery): surfaces go solid.
     public var coreSolidOnly: Bool {
         get { self[SolidOnlyKey.self] }
         set { self[SolidOnlyKey.self] = newValue }
@@ -118,28 +91,14 @@ private struct CoreThemeModifier: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.layoutDirection) private var layoutDirection
-    #if DEBUG
-    /// `CORE_FORCE_A11Y=transparency,contrast,rtl` pretends the Mac asks for Reduce Transparency and/or Increase Contrast and
-    /// lays everything out right to left, so those paths can be looked at without changing System Settings.
-    private static let forced = ProcessInfo.processInfo.environment["CORE_FORCE_A11Y"] ?? ""
-    private var effectiveContrast: ColorSchemeContrast { Self.forced.contains("contrast") ? .increased : contrast }
-    private var solidOnly: Bool { reduceTransparency || Self.forced.contains("transparency") }
-    #else
-    private var effectiveContrast: ColorSchemeContrast { contrast }
-    private var solidOnly: Bool { reduceTransparency }
-    #endif
     func body(content: Content) -> some View {
-        let palette = (scheme == .dark ? Palette.night : Palette.day).contrast(effectiveContrast)
+        let palette = (scheme == .dark ? Palette.night : Palette.day).contrast(contrast)
         content
             // Every open dropdown is drawn here, above all content (Ahmed, 2026-11-15). First, so the theme below (palette,
             // ink, tint, font) reaches the menus too: attached last, they were drawn in the night palette by day.
             .coreMenuLayer()
             .environment(\.corePalette, palette)
-            .environment(\.coreSolidOnly, solidOnly)
-            #if DEBUG
-        .environment(\.layoutDirection, Self.forced.contains("rtl") ? .rightToLeft : layoutDirection)
-            #endif
+            .environment(\.coreSolidOnly, reduceTransparency)
             .foregroundStyle(palette.text)
             // System controls (switches, sliders, pickers, glass buttons) follow the app's blue, never the Mac's accent colour.
             .tint(palette.btnPrimary)
@@ -165,7 +124,7 @@ extension View {
 
     /// Keyboard focus without a ring (Ahmed, 2026-11-05; D6): the lifted fill and a 1 pt lift.
     /// Reduce Motion: no lift. One implementation, so every control that calls it answers focus the same way.
-    public func coreFocusRing(_ show: Bool, radius: CGFloat, palette: Palette) -> some View {
+    public func coreFocusRing(_ show: Bool, radius: CGFloat) -> some View {
         modifier(CoreFocusLook(show: show, radius: radius))
     }
 }
@@ -209,10 +168,9 @@ public final class CoreInputMode {
     static let navigationKeys: Set<UInt16> = [48, 49, 123, 124, 125, 126]
 }
 
-/// Disabled dims the control, not its helper text. Day dims less (0.6) so the label stays legible over the glass.
+/// Disabled dims the control to half, not its helper text.
 private struct DimWhenDisabled: ViewModifier {
     let enabled: Bool
-    @Environment(\.corePalette) private var palette
     func body(content: Content) -> some View { content.opacity(enabled ? 1 : 0.5) }
 }
 
@@ -231,8 +189,6 @@ private struct CoreFocusLook: ViewModifier {
 }
 
 extension Motion {
-    /// Interruptible, no overshoot: for values that can change again before the last change has settled.
-    public static func smooth(_ d: Double) -> Animation { .smooth(duration: d) }
     /// Shared modal entrance (opacity + 0.97 scale on the UI ease) and its 150 ms exit.
     public static func modal(_ shown: Bool, _ reduce: Bool) -> Animation {
         calm(shown ? out(ui) : exit(0.15), reduce)
@@ -280,51 +236,12 @@ extension Themes {
             [
                 "text": GlassInk.dayInk,
                 "text2": GlassInk.dayInk.opacity(0.68),
-                "disabled": GlassInk.dayInk.opacity(0.4),
-                "primary": Color(red: 0.102, green: 0.361, blue: 0.776),
-                "primarySoft": Color(red: 0.122, green: 0.42, blue: 0.878),
-                "accent": Color(red: 0.122, green: 0.42, blue: 0.878),
-                "icon": Color(red: 0.122, green: 0.42, blue: 0.878),
-                "success": Color(red: 0.09, green: 0.5, blue: 0.23),
                 "warning": Color(red: 0.64, green: 0.345, blue: 0),
-                "error": Color(red: 0.784, green: 0.149, blue: 0.11),
-                "bg": Color(red: 0.98, green: 0.984, blue: 1),
-                "surface": .white,
-                "border": GlassInk.dayInk.opacity(0.1),
-                "edge": .white.opacity(0.7),
-                "edgeSoft": .white.opacity(0.55),
-                "hair": GlassInk.dayInk.opacity(0.07),
                 "track": GlassInk.dayInk.opacity(0.1),
-                "mClear": .white.opacity(0.04),
-                "mGlass": .white.opacity(0.46),
-                "mElev": .white.opacity(0.58),
-                "mRead": .white.opacity(0.86),
-                "mRow": .white.opacity(0.55),
-                "mRowHover": .white.opacity(0.75),
-                "panelGlass": .white.opacity(0.46),
                 "panelGlassStrong": Color(red: 0.97, green: 0.98, blue: 1, opacity: 0.94),
-                "btnPrimary": Color(red: 0.122, green: 0.42, blue: 0.878),
-                "btnPrimaryHover": Color(red: 0.102, green: 0.388, blue: 0.831),
-                "btnPrimaryPress": Color(red: 0.102, green: 0.361, blue: 0.776),
-                "btnInk": .white,
                 "chipRun": Color(red: 0.082, green: 0.502, blue: 0.239),
-                "chipRunBg": Color(red: 0.188, green: 0.82, blue: 0.345, opacity: 0.16),
-                "chipDone": Color(red: 0.102, green: 0.361, blue: 0.776),
-                "chipDoneBg": Color(red: 0.039, green: 0.518, blue: 1, opacity: 0.12),
                 "chipFail": Color(red: 0.784, green: 0.149, blue: 0.11),
-                "chipFailBg": Color(red: 1, green: 0.231, blue: 0.188, opacity: 0.12),
                 "chipQueue": Color(red: 0.278, green: 0.333, blue: 0.412),
-                "chipQueueBg": Color(red: 0.392, green: 0.455, blue: 0.545, opacity: 0.14),
                 "chipWarn": Color(red: 0.64, green: 0.345, blue: 0),
-                "chipWarnBg": Color(red: 1, green: 0.624, blue: 0.039, opacity: 0.18),
-                "ink3": GlassInk.dayInk.opacity(0.45),
-                "errInk": Color(red: 0.784, green: 0.149, blue: 0.11),
-                "uDim": .white.opacity(0.6),
-                "uDimHover": .white.opacity(0.8),
-                "navActive": .white.opacity(0.8),
-                "navActiveEdge": .white.opacity(0.9),
-                "navActiveInk": GlassInk.dayInk,
-                "skyVeil": Color(red: 0.91, green: 0.945, blue: 0.984, opacity: 0.45),
-                "focusRing": GlassInk.dayInk.opacity(0.35),
             ], uniquingKeysWith: { _, new in new }))
 }

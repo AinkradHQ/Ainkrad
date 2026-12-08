@@ -52,30 +52,14 @@ public enum CoreAnnounce {
     }
 }
 
-extension View {
-    /// A tile that opens or picks on tap: VoiceOver reads it as a button and activating it runs the same action.
-    public func coreActivates(enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
-        accessibilityAddTraits(enabled ? .isButton : [])
-            .accessibilityAction { if enabled { action() } }
-    }
-}
-
-// Motion that loops or scales, gated once here so a call site never forgets Reduce Motion.
+// Motion that loops, gated once here so a call site never forgets Reduce Motion.
 extension View {
     /// Opacity breathing between 1 and 0.6 while `on`, `Motion.tick * 2` each way, ease in and out. The one Reduce Motion
     /// form of every loop: opacity only, never scale or offset. Safe to use on its own for a state that should breathe.
     public func coreBreathing(_ on: Bool = true) -> some View { modifier(Breathing(on: on)) }
-    /// `scaleEffect` that stays at 1 under Reduce Motion.
-    public func coreScaleEffect(_ scale: CGFloat, anchor: UnitPoint = .center) -> some View {
-        modifier(ReducedScale(scale: scale, anchor: anchor))
-    }
     /// A repeating symbol pulse while `active`; under Reduce Motion it breathes in opacity instead (never still).
     public func corePulse(_ active: Bool = true) -> some View {
-        modifier(LoopingSymbol(active: active, iterate: false))
-    }
-    /// A repeating colour sweep through a symbol while `active`; under Reduce Motion it breathes in opacity instead.
-    public func coreIterate(_ active: Bool = true) -> some View {
-        modifier(LoopingSymbol(active: active, iterate: true))
+        modifier(LoopingSymbol(active: active))
     }
     /// An animation (usually a repeating one). Under Reduce Motion it does not run; the view breathes in opacity instead
     /// (only when `animation` is not nil), so a loop is never frozen. A caller that draws its own dim state from `value`
@@ -85,25 +69,12 @@ extension View {
     }
 }
 
-private struct ReducedScale: ViewModifier {
-    let scale: CGFloat
-    let anchor: UnitPoint
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    func body(content: Content) -> some View { content.scaleEffect(reduce ? 1 : scale, anchor: anchor) }
-}
-
 private struct LoopingSymbol: ViewModifier {
     let active: Bool
-    let iterate: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
     func body(content: Content) -> some View {
-        if iterate {
-            content.symbolEffect(.variableColor.iterative, options: .repeating, isActive: active && !reduce)
-                .coreBreathing(active && reduce)
-        } else {
-            content.symbolEffect(.pulse, options: .repeating, isActive: active && !reduce)
-                .coreBreathing(active && reduce)
-        }
+        content.symbolEffect(.pulse, options: .repeating, isActive: active && !reduce)
+            .coreBreathing(active && reduce)
     }
 }
 

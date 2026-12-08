@@ -4,24 +4,13 @@ import SwiftUI
 /// keep the terminal version"): the surface inside the pane's glass rim, the header's filter and action tiles, and the
 /// footer's status chips and key line.
 
-/// The app's surface style.
-public enum AppSurfaceStyle: String, CaseIterable, Sendable { case clear, frosted, tinted, solid }
-
-/// The app's background inside the pane's glass rim, rounded. `tint` colours the tinted style (a terminal theme's
-/// background).
+/// The app's background inside the pane, rounded: one Look as a fill.
 public struct AppSurfaceFill: View {
-    let style: AppSurfaceStyle
-    let opacity: Double
-    let tint: Color
-    let blur: Bool
-    /// How much of the frosted glass shows (0 to 1), when `blur` is on.
-    let blurAmount: Double
+    let look: CoreLook
     let radius: CGFloat
     @Environment(\.coreSolidOnly) private var solidOnly
     @Environment(\.corePalette) private var palette
     /// The one tint every app's surface uses (Ahmed, 2026-11-05: the same settings must look the same in every app).
-    /// The Terminals app's Deep Blue.
-    /// The Terminals app's Deep Blue at night; white by day (light glass).
     /// Neutral since 2026-11-15 (Ahmed: calm, the landing page's tones): near-black at night, light grey by day, so a white
     /// card stands out on a pane.
     public static let tint = GlassInk.adaptive(
@@ -31,45 +20,28 @@ public struct AppSurfaceFill: View {
     public static let solid = GlassInk.adaptive(
         Color(red: 14 / 255, green: 15 / 255, blue: 17 / 255),
         day: Color(red: 238 / 255, green: 239 / 255, blue: 242 / 255))
-    public init(
-        style: AppSurfaceStyle, opacity: Double, tint: Color = AppSurfaceFill.tint, blur: Bool = true,
-        radius: CGFloat = Radius.cardMac, blurAmount: Double = 1
-    ) {
-        self.blurAmount = blurAmount
-        self.style = style
-        self.opacity = opacity
-        self.tint = tint
-        self.blur = blur
-        self.radius = radius
-    }
     /// One Look (Settings, Appearance, or an app's own) as a fill.
-    public init(_ look: CoreLook, tint: Color = AppSurfaceFill.tint, radius: CGFloat = Radius.cardMac) {
-        self.init(
-            style: look.mode.style, opacity: look.opacity, tint: tint, blur: look.mode.blur, radius: radius,
-            blurAmount: look.blur)
+    public init(_ look: CoreLook, radius: CGFloat = Radius.cardMac) {
+        self.look = look
+        self.radius = radius
     }
     public var body: some View {
         let shape = coreShape(radius)
-        // Blur is its own choice: any style can sit on frosted glass (Blurred) or over the sky as it is (Clear).
         ZStack {
             if solidOnly {
                 shape.fill(Self.solid)
             } else {
-                if blur { shape.fill(.ultraThinMaterial).opacity(blurAmount) }
-                // Only three looks are offered (Blurred, Clear, Solid); a stored clear or frosted from before draws as
-                // the tint, so the same choice looks the same in every app.
-                if style == .solid {
-                    shape.fill(Self.solid.opacity(0.5 + opacity * 0.5))
+                // Blurred: the tint over frosted glass. Clear: the tint over the sky, sharp. Solid: nearly opaque.
+                if look.mode == .blurred { shape.fill(.ultraThinMaterial).opacity(look.blur) }
+                if look.mode == .solid {
+                    shape.fill(Self.solid.opacity(0.5 + look.opacity * 0.5))
                 } else {
-                    shape.fill(tint.opacity(opacity))
+                    shape.fill(Self.tint.opacity(look.opacity))
                 }
             }
         }
         .environment(\.colorScheme, palette.isDay ? .light : .dark)
-        .animation(Motion.out(Motion.ui), value: style)
-        .animation(Motion.out(Motion.ui), value: opacity)
-        .animation(Motion.out(Motion.ui), value: blur)
-        .animation(Motion.out(Motion.ui), value: blurAmount)
+        .animation(Motion.out(Motion.ui), value: look)
     }
 }
 
@@ -233,26 +205,20 @@ public struct GlassSlider: View {
     let range: ClosedRange<Double>
     let low: String
     let high: String
-    let percent: (Double) -> Int
-    let unit: String
-    /// Every value lands on a step: 5 % by default, 1 pt for a size.
-    let step: Double
+    /// Every value lands on a 5 % step.
+    private let step = 0.05
     @State private var dragging = false
     @FocusState private var focused: Bool
     @Environment(\.layoutDirection) private var direction
 
-    public init(
-        value: Binding<Double>, in range: ClosedRange<Double> = 0...1, low: String, high: String, unit: String = "%",
-        step: Double = 0.05, percent: @escaping (Double) -> Int = { Int(($0 * 100).rounded()) }
-    ) {
-        self.unit = unit
-        self.step = step
+    public init(value: Binding<Double>, in range: ClosedRange<Double> = 0...1, low: String, high: String) {
         self._value = value
         self.range = range
         self.low = low
         self.high = high
-        self.percent = percent
     }
+
+    private var percent: Int { Int((value * 100).rounded()) }
 
     public var body: some View {
         HStack(spacing: Space.s3) {
@@ -285,14 +251,14 @@ public struct GlassSlider: View {
             }
             .frame(height: 24)
             Text(high).foregroundStyle(GlassInk.secondary).lineLimit(1)
-            Text("\(percent(value))\(unit)").coreFont(size: MacTextSize.body, weight: .semibold).monospacedDigit()
+            Text("\(percent)%").coreFont(size: MacTextSize.body, weight: .semibold).monospacedDigit()
                 .contentTransition(.numericText()).frame(width: 46, alignment: .trailing)
         }
         .focusable().focused($focused).focusEffectDisabled()
         .coreSideKeys { move(Double($0)) }
         .accessibilityElement()
         .accessibilityLabel("\(low) to \(high)")
-        .accessibilityValue("\(percent(value))\(unit == "%" ? " percent" : unit)")
+        .accessibilityValue("\(percent) percent")
         .accessibilityAdjustableAction { direction in
             _ = move(direction == .increment ? 1 : -1)
         }
@@ -310,12 +276,6 @@ public struct GlassSlider: View {
 public enum SurfaceMode: String, CaseIterable, Sendable {
     case blurred, clear, solid
 
-    public init(style: AppSurfaceStyle, blur: Bool) {
-        self = style == .solid ? .solid : blur ? .blurred : .clear
-    }
-    /// The style and blur this choice stands for.
-    public var style: AppSurfaceStyle { self == .solid ? .solid : .tinted }
-    public var blur: Bool { self == .blurred }
 }
 
 public struct SurfaceModeTabs: View {
@@ -336,39 +296,30 @@ public struct SurfaceModeTabs: View {
 public struct SettingRow<Content: View>: View {
     let title: String
     let symbol: String
-    let labelWidth: CGFloat
     let content: Content
-    /// `labelWidth` is 96 pt unless a longer name needs more room.
-    public init(
-        _ title: String, symbol: String, labelWidth: CGFloat = 96, @ViewBuilder content: () -> Content
-    ) {
+    public init(_ title: String, symbol: String, @ViewBuilder content: () -> Content) {
         self.title = title
         self.symbol = symbol
-        self.labelWidth = labelWidth
         self.content = content()
     }
     public var body: some View {
         HStack(spacing: Space.s3) {
             Label(title, systemImage: symbol).coreFont(size: MacTextSize.body, weight: .semibold)
-                .frame(width: labelWidth, alignment: .leading)
+                .frame(width: 96, alignment: .leading)
             content
         }
     }
 }
 
 /// Where something stands on a short way, as steps (e.g. Off → Test keys → Real keys): the steps passed join in the
-/// colour, the current one is lit, a closed one shows a lock.
+/// accent, the current one is lit.
 public struct StepTrack: View {
     @Environment(\.coreAccent) private var accent
     let steps: [String]
     let at: Int
-    let hue: Color
-    let locked: Set<Int>
-    public init(_ steps: [String], at: Int, hue: Color, locked: Set<Int> = []) {
+    public init(_ steps: [String], at: Int) {
         self.steps = steps
         self.at = at
-        self.hue = hue
-        self.locked = locked
     }
     public var body: some View {
         HStack(spacing: 6) {
@@ -376,14 +327,12 @@ public struct StepTrack: View {
                 if i > 0 {
                     coreShape(1).fill(i <= at ? GlassInk.accent(accent) : GlassInk.track).frame(width: 14, height: 2)
                 }
-                HStack(spacing: 4) {
-                    if locked.contains(i) { Image(systemName: "lock.fill").coreFont(size: 9) }
-                    Text(name)
-                }
-                .coreFont(size: MacTextSize.meta, weight: i == at ? .semibold : .regular)
-                .foregroundStyle(i == at ? .white : GlassInk.secondary)
-                .padding(.horizontal, 8).frame(height: 24)
-                .background(i == at ? GlassInk.accent(accent).opacity(0.75) : GlassInk.well, in: coreShape(Radius.chip))
+                Text(name)
+                    .coreFont(size: MacTextSize.meta, weight: i == at ? .semibold : .regular)
+                    .foregroundStyle(i == at ? .white : GlassInk.secondary)
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(
+                        i == at ? GlassInk.accent(accent).opacity(0.75) : GlassInk.well, in: coreShape(Radius.chip))
             }
         }
         .fixedSize()

@@ -4,35 +4,6 @@ import Testing
 
 @testable import AinkradUI
 
-struct StatesTests {
-    @Test func knownValuesDecode() throws {
-        let s = try JSONDecoder().decode(SessionState.self, from: Data(#""interrupted""#.utf8))
-        #expect(s == .interrupted)
-        #expect(s.label == "Resuming" && s.tone == .queue && s.symbol == "arrow.clockwise")
-        #expect(RunState(rawValue: "timed_out") == .timedOut)
-        #expect(AccountState(rawValue: "over_budget").label == "Budget reached")
-    }
-
-    @Test func unknownValuesKeepTheirRawWord() throws {
-        let s = try JSONDecoder().decode(TerminalState.self, from: Data(#""frozen""#.utf8))
-        #expect(s == .unknown("frozen"))
-        #expect(s.label == "frozen" && s.tone == .queue)
-        #expect(String(data: try JSONEncoder().encode(s), encoding: .utf8) == #""frozen""#)
-    }
-
-    @Test func everyKnownStateRoundTrips() {
-        func check<S: CoreState>(_: S.Type) {
-            for e in S.table { #expect(S(rawValue: e.raw) == e.state && e.state.rawValue == e.raw) }
-        }
-        check(AccountState.self)
-        check(SessionState.self)
-        check(SessionOutcome.self)
-        check(TerminalState.self)
-        check(IssueState.self)
-        check(RunState.self)
-    }
-}
-
 struct TokenTests {
     @Test func radiiAreRoundedRectsNotPills() {
         #expect(Radius.control == 8 && Radius.chip == 6)
@@ -46,18 +17,6 @@ struct TokenTests {
         #expect(
             [Motion.press, Motion.hover, Motion.ui, Motion.move, Motion.reveal, Motion.tick, Motion.stagger].allSatisfy
             { $0 > 0 })
-    }
-}
-
-struct HeatTests {
-    @Test func bucketsCountPerSliceAndScaleToTheBusiest() {
-        let now = Date(timeIntervalSince1970: 10_000)
-        let cells = heatBuckets(
-            [now, now.addingTimeInterval(-10), now.addingTimeInterval(-70), now.addingTimeInterval(-9_999)],
-            now: now, slice: 60, count: 4)
-        #expect(cells == [0, 0, 0.5, 1])
-        #expect(heatBuckets([], now: now, slice: 60, count: 3) == [0, 0, 0])
-        #expect(heatBuckets([now], now: now, slice: 0, count: 3).isEmpty)
     }
 }
 
@@ -90,28 +49,10 @@ struct SurfaceTests {
     }
 }
 
-/// Accessibility label audit: every state word a badge, tile or chip shows has a name, a tone symbol and a label that
-/// is not just the raw code, so VoiceOver never reads a blank or a snake_case word.
+/// Accessibility words: what VoiceOver reads is never a blank, and numbers follow the reader's format.
 struct LabelAuditTests {
-    private func audit<S: CoreState>(_ type: S.Type) {
-        for e in S.table {
-            #expect(!e.label.isEmpty, "\(S.self).\(e.raw) has no label")
-            #expect(!e.symbol.isEmpty, "\(S.self).\(e.raw) has no symbol")
-            #expect(!e.label.contains("_"), "\(S.self).\(e.raw) reads as a code")
-        }
-    }
-
-    @Test func everyStateHasAWordAndASymbol() {
-        audit(AccountState.self)
-        audit(SessionState.self)
-        audit(SessionOutcome.self)
-        audit(TerminalState.self)
-        audit(IssueState.self)
-        audit(RunState.self)
-    }
-
     @Test func tonesAreNeverColourOnly() {
-        // Each tone must map to a distinct word-bearing state: a tone alone is never the signal.
+        // Every toast kind carries a symbol: its tone is never the only signal.
         for kind in [ToastKind.ok, .info, .warn, .error] { #expect(!kind.symbol.isEmpty) }
     }
 
@@ -180,31 +121,5 @@ struct KeyboardFocusTests {
         let q = AppLookPrefs(app: "lore", defaults: d)
         #expect(q.own && q.day && q.accent == .teal && q.palette?.isDay == true)
         #expect(!AppLookPrefs(app: "design", defaults: d).own)
-    }
-}
-
-@MainActor struct AppOptionsTests {
-    private func suite() -> UserDefaults {
-        let name = "appopt-test-\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: name)!
-        d.removePersistentDomain(forName: name)
-        return d
-    }
-
-    @Test func fallsBackThenKeepsWhatWasSet() {
-        let d = suite()
-        let o = AppOptions(app: "lore", defaults: d)
-        #expect(o.bool("openLast", true) && o.string("size", "medium") == "medium")
-        o.set("openLast", false)
-        o.set("size", "large")
-        let again = AppOptions(app: "lore", defaults: d)
-        #expect(!again.bool("openLast", true) && again.string("size", "medium") == "large")
-        #expect(AppOptions(app: "design", defaults: d).bool("openLast", true), "options are per app")
-    }
-
-    @Test func bindingsWriteThrough() {
-        let o = AppOptions(app: "leyline", defaults: suite())
-        o.flag("calm", true).wrappedValue = false
-        #expect(!o.bool("calm", true))
     }
 }

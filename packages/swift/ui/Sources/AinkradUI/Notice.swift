@@ -33,9 +33,8 @@ public struct CoreNotice<Action: View>: View {
     }
 
     public var body: some View {
-        let c = palette.tone(tone)
         HStack(alignment: .center, spacing: Space.s3) {
-            ToneGlyph(symbol: symbol, ink: c.ink, size: 26)
+            ToneGlyph(symbol: symbol, ink: palette.tone(tone), size: 26)
             VStack(alignment: .leading, spacing: Space.s1 / 2) {
                 Text(title).coreFont(size: MacTextSize.headline, weight: .semibold)
                     .fixedSize(horizontal: false, vertical: true)
