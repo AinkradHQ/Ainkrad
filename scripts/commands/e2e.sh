@@ -43,10 +43,10 @@ fixture="$ROOT/packages/rust/runner/tests/fixtures/claude.jsonl"
 T="$(mktemp -d)"; db="ainkrad_e2e_$$"; port="$(free_port)"; repo_port="$(free_port)"
 url="http://127.0.0.1:$port"
 export AINKRAD_CLI_CONFIG="$T/cli.json" AINKRAD_MACHINE_DIR="$T/machine"
-core_pid="" machine_pid="" repo_pid="" run_pid=""
+core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid=""
 cleanup() {
   # shellcheck disable=SC2086 # unset pids drop out
-  kill $run_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
+  kill $run_pid $second_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
   docker exec ainkrad-pg dropdb --if-exists -U postgres "$db" >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -104,6 +104,20 @@ git --git-dir="$T/srv/demo.git" update-server-info
 until_ 20 curl -sf "http://127.0.0.1:$repo_port/demo.git/HEAD" || fail "the repo server didn't start"
 "$A" project add demo --repo "http://127.0.0.1:$repo_port/demo.git" >/dev/null || fail "project add failed"
 pass "demo on http://127.0.0.1:$repo_port/demo.git"
+
+step "4b. two machines online: run without -m says how to pick one"
+second_code="$("$A" machine add | grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' | head -1)"
+AINKRAD_MACHINE_DIR="$T/machine2" "$A" machine join "$url" --code "$second_code" --name e2e-second --no-service >/dev/null \
+  || fail "the second join failed"
+AINKRAD_MACHINE_DIR="$T/machine2" "$A" machine run >> "$T/machine2.log" 2>&1 & second_pid=$!
+until_ 60 bash -c "\"$A\" machines --json | grep -c '\"online\": *true' | grep -q 2" || fail "the second machine didn't come online"
+"$A" run -p demo "hello" < /dev/null > "$T/pick.out" 2>&1 && fail "run picked a machine by itself"
+if ! grep -q "Pick one with -m: .*e2e-machine" "$T/pick.out" || ! grep -q "e2e-second" "$T/pick.out"; then
+  fail "no hint to pick a machine: $(cat "$T/pick.out")"
+fi
+kill "$second_pid"; wait "$second_pid" 2>/dev/null; second_pid=""
+"$A" machine remove e2e-second >/dev/null || fail "couldn't remove the second machine"
+pass "run asks to pick with -m"
 
 step "5. run shows the steps and an ask"
 "$A" run -p demo "make a change" < /dev/null > "$T/run.out" 2>&1 & run_pid=$!
