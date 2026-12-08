@@ -293,6 +293,14 @@ fn main() -> ExitCode {
     }
 }
 
+/// Says how to make the service start at boot, when it won't.
+fn boot_hint() {
+    if let Some(command) = service::boot_hint() {
+        println!("It won't start after a reboot until you log in here. To start it at boot, run:");
+        println!("  {command}");
+    }
+}
+
 fn run(cli: Cli) -> ainkrad_runner::Result<()> {
     let json = cli.json;
     match cli.command {
@@ -363,7 +371,10 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             } else {
                 // Joined either way: a service that won't start is fixed by `start`, not a new code.
                 match service::start(&state) {
-                    Ok(file) => println!("Started the machine service ({}).", file.display()),
+                    Ok(file) => {
+                        println!("Started the machine service ({}).", file.display());
+                        boot_hint();
+                    }
                     Err(error) => {
                         eprintln!("error: {error}");
                         eprintln!("Joined, but not running. Try again with: ainkrad machine start");
@@ -406,6 +417,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             };
             println!("{done} the machine service ({}).", file.display());
             println!("Its log: {}", state.dir().join("logs").display());
+            boot_hint();
         }
         Command::Machine(Machine::Stop) => {
             service::stop()?;

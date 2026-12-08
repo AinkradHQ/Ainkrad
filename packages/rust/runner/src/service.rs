@@ -81,6 +81,20 @@ pub fn remove() -> Result<()> {
     Ok(())
 }
 
+/// Without lingering, a Linux user's services wait for a login after a reboot, and a server
+/// without polkit (minimal Ubuntu) refuses `enable-linger` to a normal user. `None` when the
+/// service starts at boot; otherwise the command that makes it.
+pub fn boot_hint() -> Option<String> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let user = quiet("id", &["-un"])?;
+    let user = user.trim();
+    let linger = quiet("loginctl", &["show-user", user, "-p", "Linger", "--value"]);
+    (linger.as_deref().map(str::trim) != Some("yes"))
+        .then(|| format!("sudo loginctl enable-linger {user}"))
+}
+
 /// `running`, `stopped` or `not installed`.
 pub fn state() -> Result<&'static str> {
     if !file()?.exists() {
