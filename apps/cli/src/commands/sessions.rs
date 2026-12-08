@@ -1,6 +1,6 @@
 //! Daily work with sessions: `run`, `sessions`, `follow`, `say`, `answer`, `cancel`, `end`, `diff`.
 
-use ainkrad_protocol::api::Session;
+use ainkrad_protocol::api::{Runner, Session};
 use ainkrad_runner::{Error, Result};
 use serde_json::{Value, json};
 
@@ -17,8 +17,28 @@ pub fn run(prompt: &str, project: Option<&str>, agent: &str, machine: Option<&st
     let inputs = listen(&connection)?;
     let body =
         json!({ "project_id": project, "agent": agent, "prompt": prompt, "runner_id": runner_id });
-    let session: Session = connection.send("POST", "/api/sessions", Some(&body))?;
+    let session: Session = match connection.send("POST", "/api/sessions", Some(&body)) {
+        Err(Error::Core(said)) if machine.is_none() => return Err(pick_machine(&connection, said)),
+        other => other?,
+    };
     follow::session(&connection, session.id.as_ref(), inputs, Follow::Turn)
+}
+
+/// Core couldn't choose a machine by itself: with several online, say how to pick one.
+fn pick_machine(connection: &Connection, said: String) -> Error {
+    let machines: Vec<Runner> = connection.get("/api/runners").unwrap_or_default();
+    let online: Vec<&str> = machines
+        .iter()
+        .filter(|m| m.online)
+        .map(|m| m.name.as_str())
+        .collect();
+    if online.len() < 2 {
+        return Error::Core(said);
+    }
+    Error::Cli(format!(
+        "More than one machine is online. Pick one with -m: {}",
+        online.join(", ")
+    ))
 }
 
 /// `ainkrad follow <session>`.
