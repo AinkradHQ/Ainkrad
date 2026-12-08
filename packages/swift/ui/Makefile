@@ -9,4 +9,4 @@ lint:  ; swift format lint --strict -r Sources Tests
 fmt:   ; swift format -i -r Sources Tests
 dev:   ; @echo "AinkradUI is a library: nothing to run"
 clean: ; rm -rf .build
-tokens: ; python3 tokens/build.py && swift format -i Sources/AinkradUI/Tokens.swift
+tokens: ; python3 tokens/build.py && swift format -i Sources/AinkradUI/Foundations/Tokens.swift

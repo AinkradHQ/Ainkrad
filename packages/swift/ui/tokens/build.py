@@ -76,7 +76,7 @@ for n, d in themes.items():
     out += [f'    public static let {n} = ThemeColors('] + [
         f'        {camel(k)}: {d.get(k) or d.get(fallback.get(k), "")}{"," if i < len(roles) - 1 else ""}' for i, k in enumerate(roles)] + ['    )']
 out += ['}', '']
-(HERE.parent / 'Sources' / 'AinkradUI' / 'Tokens.swift').write_text('\n'.join(out))
+(HERE.parent / 'Sources' / 'AinkradUI' / 'Foundations' / 'Tokens.swift').write_text('\n'.join(out))
 
 # ---------- checks ----------
 def rgba(v):

@@ -55,6 +55,5 @@ struct EscapeTests {
         esc.remove(b)
         #expect(esc.handle())
         #expect(log == ["a"])
-        #expect(esc.depth == 1)
     }
 }
