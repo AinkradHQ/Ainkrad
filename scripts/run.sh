@@ -32,6 +32,7 @@ ${BOLD}Project${RESET}
   new [kind] [name]          add an app or a shared package (guided without arguments)
   env [part]                 write each app's .env from the root .env (every command does it too)
   check                      the dependency rule: apps use packages, never each other
+  e2e                        the M1 acceptance list against a throwaway Core and machine
   help                       this screen (also -h, --help)
 
 ${BOLD}Examples${RESET}
@@ -135,7 +136,7 @@ case "$cmd" in
 esac
 case "$cmd" in
   help|-h|--help)          help ;;
-  setup|new|check|ci-matrix) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
+  setup|new|check|ci-matrix|e2e) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
   list)                    list ;;
   env)
     if [ -n "${1:-}" ]; then dirs="$(resolve "$1")"; else dirs="$(parts)"; fi

@@ -107,10 +107,33 @@ jobs:
       - name: Test
         run: scripts/run.sh test "$PART"
 
+  # The M1 acceptance list against a throwaway Core and machine, when the loop's code changed.
+  e2e:
+    name: End to end
+    needs: repo
+    if: >-
+      contains(needs.repo.outputs.matrix, '"apps/core"') ||
+      contains(needs.repo.outputs.matrix, '"apps/cli"') ||
+      contains(needs.repo.outputs.matrix, '"packages/rust/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/core
+            config/rust
+
+      - name: Run the acceptance list
+        run: scripts/run.sh e2e
+
   # One stable check to require in branch protection, whatever parts ran.
   result:
     name: CI result
-    needs: [repo, deps, part]
+    needs: [repo, deps, part, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -101,6 +101,20 @@ fn a_killed_machine_picks_its_sessions_up_again() {
         let (id, frame) = start("claude");
         sessions.handle(frame);
         let rows = rows_until(&mut from, |update| matches!(update, Update::Ask(_))).await;
+        // Hello reports it asking, or a reconnecting Core would drop the open question.
+        let mut asking = false;
+        for _ in 0..50 {
+            asking = sessions
+                .outbox()
+                .marks()
+                .first()
+                .is_some_and(|mark| mark.state == SessionState::Asking);
+            if asking {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(asking, "the machine doesn't report the session as asking");
         (id, rows)
     });
     first.shutdown_background();
