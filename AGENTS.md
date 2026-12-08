@@ -59,6 +59,7 @@ that an app only fronts, like the machine side (`runner`), is a package too, so 
 | `ak build\|test\|lint\|fmt\|clean [part]` | one part (by name or path), or every part |
 | `ak test <part> <filter>` | one test file (`tests/<filter>.rs`) or the tests whose name contains it |
 | `ak check` | the dependency rule |
+| `ak e2e` | the M1 acceptance list end to end: a throwaway Core, CLI and machine (fake agent); needs Docker |
 | `ak db` | start the dev Postgres (Docker) |
 | `ak env [part]` | write each app's `.env` from the root `.env` |
 
@@ -129,7 +130,8 @@ root `.env` only, because app `.env` files are overwritten. A new setting goes i
 ## CI
 
 `.github/workflows/ci.yml` runs shellcheck and the dependency rule, then `lint` and `test` for each
-part whose files changed: macOS for Swift parts, Linux for the rest. `cargo deny` checks the Rust
+part whose files changed: macOS for Swift parts, Linux for the rest. When Core, the CLI or a Rust
+package changed, it also runs `ak e2e`. `cargo deny` checks the Rust
 dependencies for advisories, licences and sources (`.github/deny.toml`). A change outside `apps/`
 checks every part. The **CI result** check sums them up, and branch protection requires it.
 

@@ -13,6 +13,9 @@
 //! running prompt with `cancelled`. A prompt past the end of the script gets a short reply.
 //! A new process starts over, so a later `session/load` finds the recorded restart.
 //!
+//! An edit the client allows is written, as the agent would: each `diff` of the asking tool call
+//! gets its `newText`, at its recorded path moved from the recorded `cwd` to the client's.
+//!
 //! `delay-ms` (or `FAKE_AGENT_DELAY_MS`) waits that long before each message, to watch a session
 //! by eye. The machine clears an agent's environment, so under it use the argument.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -36,6 +39,10 @@ struct Agent {
     /// The running prompt: its recorded id and its id now.
     prompt: Option<(Value, Value)>,
     delay: Duration,
+    /// The client's working folder, from its `session/new` or `session/load`.
+    cwd: Option<String>,
+    /// The tool call of the permission request waiting for the client's reply.
+    asking: Option<Value>,
 }
 
 fn main() {
@@ -65,6 +72,8 @@ fn main() {
         ids: HashMap::new(),
         prompt: None,
         delay: Duration::from_millis(delay),
+        cwd: None,
+        asking: None,
     };
     for line in std::io::stdin().lock().lines() {
         let Ok(msg) = serde_json::from_str::<Value>(&line.unwrap_or_default()) else {
@@ -77,6 +86,12 @@ fn main() {
 impl Agent {
     fn take(&mut self, msg: &Value) {
         let Some(method) = msg["method"].as_str() else {
+            let allowed = msg["result"]["outcome"]["optionId"]
+                .as_str()
+                .is_some_and(|option| option.starts_with("allow"));
+            if let Some(tool_call) = self.asking.take().filter(|_| allowed) {
+                self.write(&tool_call);
+            }
             // The client's reply to a recorded agent request: skip the recorded reply, go on.
             if self
                 .script
@@ -89,6 +104,9 @@ impl Agent {
         };
         if method == "session/cancel" {
             return self.cancel();
+        }
+        if let Some(cwd) = msg["params"]["cwd"].as_str() {
+            self.cwd = Some(cwd.to_owned());
         }
         let found = (self.at..self.script.len())
             .find(|&i| self.script[i].out && self.script[i].msg["method"] == method);
@@ -113,6 +131,9 @@ impl Agent {
         while let Some(line) = self.script.get(self.at).filter(|line| !line.out) {
             let mut msg = line.msg.clone();
             self.at += 1;
+            if msg["method"] == "session/request_permission" {
+                self.asking = Some(msg["params"]["toolCall"].clone());
+            }
             let answers = msg.get("method").is_none();
             if answers {
                 if self
@@ -155,6 +176,25 @@ impl Agent {
             );
         } else {
             self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": {} }));
+        }
+    }
+
+    /// Writes the allowed edit's files under the client's working folder.
+    fn write(&self, tool_call: &Value) {
+        let Some(cwd) = &self.cwd else { return };
+        let recorded = self
+            .script
+            .iter()
+            .find_map(|line| line.msg["params"]["cwd"].as_str())
+            .unwrap_or("/");
+        for diff in tool_call["content"].as_array().into_iter().flatten() {
+            let (Some(path), Some(text)) = (diff["path"].as_str(), diff["newText"].as_str()) else {
+                continue;
+            };
+            let Ok(relative) = std::path::Path::new(path).strip_prefix(recorded) else {
+                continue;
+            };
+            let _ = std::fs::write(std::path::Path::new(cwd).join(relative), text);
         }
     }
 
