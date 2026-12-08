@@ -56,14 +56,25 @@ out += ['/// Transform and opacity only. `press` is the one curve that overshoot
 out += [f'    public static let {camel(k)}: Double = {v / 1000:g}' for k, v in mo['duration'].items()]
 out += [f'    public static func {camel(k)}(_ d: Double) -> Animation {{ .timingCurve({", ".join(f"{x:g}" for x in v)}, duration: d) }}' for k, v in mo['easing'].items()]
 out += ['}', '']
-def theme(name, d):
-    rows = [(camel(k), swift_color(v)) for k, v in d.items() if not k.startswith('_')]
-    return [f'    public static let {name} = ThemeColors(['] + [f'        "{k}": {c},' for k, c in rows if c] + ['    ])']
-day = {**T['color']['day'], **T['color']['day-phone']}
-out += ['/// Role name -> colour. Names follow the CSS variables (text, text2, btnPrimary, chipRun...).',
-        'public struct ThemeColors: Sendable {', '    public let roles: [String: Color]', '    public init(_ roles: [String: Color]) { self.roles = roles }',
-        '    public subscript(_ role: String) -> Color { roles[role] ?? .clear }', '}', '', 'public enum Themes {']
-out += theme('night', T['color']['night']) + theme('dayPhone', day) + theme('dayMac', {**T['color']['day'], **T['color']['day-mac']})
+# Every theme gets the same typed roles: those all three define, plus the ones `swift-fallback` fills in.
+themes = {
+    'night': T['color']['night'],
+    'dayPhone': {**T['color']['day'], **T['color']['day-phone']},
+    'dayMac': {**T['color']['day'], **T['color']['day-mac']},
+}
+themes = {n: {k: c for k, v in d.items() if not k.startswith('_') and (c := swift_color(v))} for n, d in themes.items()}
+fallback = {k: v for k, v in T['color']['swift-fallback'].items() if not k.startswith('_')}
+order = list(dict.fromkeys(k for d in themes.values() for k in d))
+roles = [k for k in order if all(k in d for d in themes.values()) or k in fallback]
+for n, d in themes.items():
+    for k in roles:
+        if k not in d and fallback[k] not in d: fail.append(f'theme {n}: role {k} and its fallback {fallback[k]} are both missing')
+print('  css-only roles (not in every theme, no swift-fallback):', ', '.join(k for k in order if k not in roles))
+out += ['/// One theme\'s colour roles. Names follow the CSS variables (text, text2, btnPrimary, chipRun...).',
+        'public struct ThemeColors: Sendable {'] + [f'    public var {camel(k)}: Color' for k in roles] + ['}', '', 'public enum Themes {']
+for n, d in themes.items():
+    out += [f'    public static let {n} = ThemeColors('] + [
+        f'        {camel(k)}: {d.get(k) or d.get(fallback.get(k), "")}{"," if i < len(roles) - 1 else ""}' for i, k in enumerate(roles)] + ['    )']
 out += ['}', '']
 (HERE.parent / 'Sources' / 'AinkradUI' / 'Tokens.swift').write_text('\n'.join(out))
 

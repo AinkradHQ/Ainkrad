@@ -80,7 +80,7 @@ extension AinkradGallery {
                 ModalCard(
                     title: "Sign out of this Core?", message: "This Mac forgets its keys.",
                     note: "You can pair again later.",
-                    symbol: "rectangle.portrait.and.arrow.right", hue: GlassInk.red,
+                    symbol: "rectangle.portrait.and.arrow.right", hue: .red,
                     choices: [
                         (ConfirmChoice("Cancel", symbol: "xmark"), false),
                         (
@@ -111,9 +111,8 @@ extension AinkradGallery {
                 AppFilterTile(title: "Overview", count: -1, on: true, key: "⌘1") {}
                 AppFilterTile(title: "Inbox", count: 10, on: false, key: "⌘2") {}
             } actions: {
-                AppActionTile(title: "Sync now", symbol: "arrow.triangle.2.circlepath", key: "⌘R", hue: GlassInk.slate)
-                {}
-                AppActionTile(title: "New room", symbol: "plus", key: "⌘N", hue: GlassInk.blue, prominent: true) {}
+                AppActionTile(title: "Sync now", symbol: "arrow.triangle.2.circlepath", key: "⌘R", hue: .slate) {}
+                AppActionTile(title: "New room", symbol: "plus", key: "⌘N", hue: .accent, prominent: true) {}
             }
         }
         GSpec("StepTrack, CoreStepper", "Where a flow is: done, current, still to come.") {
@@ -125,12 +124,12 @@ extension AinkradGallery {
         }
         GSpec("GlassSection, SectionAction", "A titled settings card: icon, title, one line, an action, then content.")
         {
-            GlassSection("Wallpaper", sub: "Behind every window.", symbol: "photo", hue: GlassInk.blue) {
+            GlassSection("Wallpaper", sub: "Behind every window.", symbol: "photo", hue: .accent) {
                 SectionAction("See all", symbol: "chevron.down") {}
             } content: {
                 Text("Section content").foregroundStyle(GlassInk.secondary)
             }
-            GlassSection("Danger zone", sub: "Cannot be undone.", symbol: "trash", hue: GlassInk.red, index: 1) {
+            GlassSection("Danger zone", sub: "Cannot be undone.", symbol: "trash", hue: .red, index: 1) {
                 SectionAction("Forget", symbol: "trash", danger: true) {}
             } content: {
                 EmptyView()
@@ -149,17 +148,17 @@ extension AinkradGallery {
                 CoreRow(
                     "Rest", subtitle: "Leading icon, title, subtitle, trailing state", symbol: "terminal", action: {}
                 ) {
-                    StateBadge("Running", tone: .run)
+                    StateBadge("Running", tone: .positive)
                 }
                 CoreRow("Hover", subtitle: "Pointer over the row", symbol: "terminal", action: {}) {
-                    StateBadge("Queued", tone: .queue)
+                    StateBadge("Queued", tone: .neutral)
                 }
                 .environment(\.coreForcedInteraction, .hover)
                 CoreRow("Selected", subtitle: "The current row", symbol: "terminal", selected: true, action: {}) {
-                    StateBadge("In review", tone: .done)
+                    StateBadge("In review", tone: .accent)
                 }
                 CoreRow("Disabled", subtitle: "Not available", symbol: "terminal", action: {}) {
-                    StateBadge("Exited", tone: .queue)
+                    StateBadge("Exited", tone: .neutral)
                 }
                 .disabled(true)
             }

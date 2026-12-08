@@ -50,14 +50,12 @@ public enum GallerySection: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// The component gallery (Ahmed, 2026-11-15): every element in every style and state, drawn over the real wallpaper
-/// inside a real pane. The bar at the top sets the app's own Theme, Accent, Wallpaper and Content background, so each
+/// inside a real pane. The bar at the top sets the theme and the app's Accent, Wallpaper and Content background, so each
 /// element can be checked under every style. Debug only: Debug, AinkradUI Gallery (⌥⌘G).
 public struct AinkradGallery: View {
     @State var section: GallerySection
-    @State var theme: String
-    @Bindable var accent = AccentPrefs.shared
-    @Bindable var wallpaper = WallpaperPrefs.shared
-    @Bindable var look = LookPrefs.shared
+    /// Nil follows the system until a theme is picked.
+    @State var theme: CoreTheme?
     let sidebar: Bool
 
     // State the examples share.
@@ -88,9 +86,9 @@ public struct AinkradGallery: View {
         CoreSelectOption("opencode", "OpenCode", symbol: "terminal"),
     ]
 
-    /// `theme`: "night", "day", or "app" to follow the app.
+    /// `theme`: nil follows the system.
     public init(
-        section: GallerySection = .foundations, theme: String = "app", sidebar: Bool = true, contrast: Bool = false,
+        section: GallerySection = .foundations, theme: CoreTheme? = nil, sidebar: Bool = true, contrast: Bool = false,
         solid: Bool = false, rtl: Bool = false
     ) {
         _section = State(initialValue: section)
@@ -105,7 +103,8 @@ public struct AinkradGallery: View {
         HStack(alignment: .top, spacing: Space.s4) {
             if sidebar { sideList.frame(width: Space.s8 * 7) }
             VStack(alignment: .leading, spacing: 0) {
-                styleBar.padding(Space.s5)
+                GalleryStyleBar(section: section, theme: $theme, contrast: $contrast, solid: $solid, rtl: $rtl).padding(
+                    Space.s5)
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.s4) { content }
                         .padding([.horizontal, .bottom], Space.s5)
@@ -121,7 +120,7 @@ public struct AinkradGallery: View {
         .background(UnifiedTitleBar())
         #endif
         .coreTheme()
-        .preferredColorScheme(theme == "night" ? .dark : theme == "day" ? .light : nil)
+        .preferredColorScheme(theme?.colorScheme)
         .coreToast($toast)
         .coreConfirm(
             "Close this session?", isPresented: $confirm, message: "The AI session stops and its work is kept.",
@@ -145,46 +144,6 @@ public struct AinkradGallery: View {
         .coreFrame()
     }
 
-    /// The app's own style settings, so every element can be seen under each of them.
-    private var styleBar: some View {
-        VStack(alignment: .leading, spacing: Space.s3) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
-                Text(section.title).coreFont(size: MacTextSize.large, weight: .semibold)
-                Text(section.sub).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
-            }
-            HStack(alignment: .bottom, spacing: Space.s4) {
-                CoreSegmented(
-                    "Theme",
-                    segments: [CoreSegment("night", "Night"), CoreSegment("day", "Day"), CoreSegment("app", "App")],
-                    selection: $theme
-                )
-                .frame(width: Space.s8 * 7)
-                CoreSelect(
-                    "Accent", selection: $accent.accent,
-                    options: CoreAccent.allCases.map { CoreSelectOption($0, $0.title) }
-                )
-                .frame(width: Space.s8 * 5)
-                CoreSelect(
-                    "Wallpaper", selection: $wallpaper.choice,
-                    options: CoreWallpaper.presets.map { CoreSelectOption($0, $0.title) }
-                )
-                .frame(width: Space.s8 * 5)
-                SurfaceModeTabs(mode: $look.mode)
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: Space.s5) {
-                CoreSwitch("Increase contrast", isOn: $contrast)
-                CoreSwitch("Reduce transparency", isOn: $solid)
-                CoreSwitch("Right to left", isOn: $rtl)
-            }
-            Text(
-                "Theme, Accent, Wallpaper and the background are the app's own settings: changing them here changes them "
-                    + "everywhere. The three switches apply only inside this gallery."
-            )
-            .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
-        }
-    }
-
     @ViewBuilder private var content: some View {
         switch section {
         case .foundations: foundations
@@ -197,6 +156,62 @@ public struct AinkradGallery: View {
         case .data: data
         case .surfaces: surfaces
         case .navigation: navigation
+        }
+    }
+}
+
+/// The app's style settings, so every element can be seen under each of them. A view of its own: it reads the settings
+/// `coreTheme()` injects, which the gallery root (outside it) cannot.
+struct GalleryStyleBar: View {
+    let section: GallerySection
+    @Binding var theme: CoreTheme?
+    @Binding var contrast: Bool
+    @Binding var solid: Bool
+    @Binding var rtl: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(AccentPrefs.self) private var accent
+    @Environment(WallpaperPrefs.self) private var wallpaper
+    @Environment(LookPrefs.self) private var look
+
+    var body: some View {
+        @Bindable var accent = accent
+        @Bindable var wallpaper = wallpaper
+        @Bindable var look = look
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
+                Text(section.title).coreFont(size: MacTextSize.large, weight: .semibold)
+                Text(section.sub).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+            }
+            HStack(alignment: .bottom, spacing: Space.s4) {
+                CoreSegmented(
+                    "Theme",
+                    segments: [CoreSegment(CoreTheme.night, "Night"), CoreSegment(.day, "Day")],
+                    selection: Binding(get: { theme ?? CoreTheme(scheme) }, set: { theme = $0 })
+                )
+                .frame(width: Space.s8 * 7)
+                CoreSelect(
+                    "Accent", selection: $accent.accent,
+                    options: CoreAccent.allCases.map { CoreSelectOption($0, $0.title) }
+                )
+                .frame(width: Space.s8 * 5)
+                CoreSelect(
+                    "Wallpaper", selection: $wallpaper.choice,
+                    options: CoreWallpaper.allCases.map { CoreSelectOption($0, $0.title) }
+                )
+                .frame(width: Space.s8 * 5)
+                SurfaceModeTabs(mode: $look.mode)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: Space.s5) {
+                CoreSwitch("Increase contrast", isOn: $contrast)
+                CoreSwitch("Reduce transparency", isOn: $solid)
+                CoreSwitch("Right to left", isOn: $rtl)
+            }
+            Text(
+                "Accent, Wallpaper and the background are the app's settings: changing them here changes them everywhere. "
+                    + "Theme and the three switches apply only to this gallery."
+            )
+            .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
         }
     }
 }

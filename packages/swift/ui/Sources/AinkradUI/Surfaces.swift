@@ -26,7 +26,7 @@ private struct PanelModifier: ViewModifier {
         } else {
             // Night: a faint lift so the panel reads as a lighter surface over dark pages, whatever the Look.
             content.padding(padding)
-                .background(palette.isDay ? Color.clear : Color.white.opacity(0.05), in: coreShape(radius))
+                .background(palette.theme == .day ? Color.clear : Color.white.opacity(0.05), in: coreShape(radius))
                 .modifier(FrameModifier(radius: radius, fill: true))
         }
     }
@@ -36,9 +36,7 @@ private struct GlassModifier: ViewModifier {
     @Environment(\.corePalette) private var palette
     let radius: CGFloat
     @Environment(\.coreLook) private var look
-    /// Night glass is always dark; day glass is light.
-    private var scheme: ColorScheme { palette.isDay ? .light : .dark }
     func body(content: Content) -> some View {
-        content.environment(\.colorScheme, scheme).background(AppSurfaceFill(look, radius: radius))
+        content.environment(\.colorScheme, palette.colorScheme).background(AppSurfaceFill(look, radius: radius))
     }
 }

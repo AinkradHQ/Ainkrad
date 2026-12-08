@@ -70,7 +70,7 @@ public struct CoreSegmented<ID: Hashable & Sendable>: View {
 }
 
 private struct Segment<ID: Hashable & Sendable>: View {
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     let segment: CoreSegment<ID>
     let selected: Bool
     /// The container has keyboard focus and this is the picked segment: it shows the hover fill, a lift and a brighter edge.
@@ -104,9 +104,9 @@ private struct Segment<ID: Hashable & Sendable>: View {
             .background {
                 // The parent's animation glides the highlight between segments. Reduce Motion: it jumps and its colour fades.
                 if reduce {
-                    coreShape(Radius.control).fill(GlassInk.accent(accent).opacity(selected ? 1 : 0))
+                    coreShape(Radius.control).fill(palette.accent.fill.opacity(selected ? 1 : 0))
                 } else if selected {
-                    coreShape(Radius.control).fill(GlassInk.accent(accent))
+                    coreShape(Radius.control).fill(palette.accent.fill)
                         .matchedGeometryEffect(id: "lens", in: lens)
                 }
             }
@@ -114,7 +114,7 @@ private struct Segment<ID: Hashable & Sendable>: View {
         }
         .buttonStyle(CoreTilePress())
         .focusable(false)
-        .coreFocusRing(focused && CoreInputMode.shared.navigating, radius: Radius.control)
+        .coreFocusRing(CoreInputMode.showsFocus(focused), radius: Radius.control)
         .onHover { hovering = $0 }
         .animation(Motion.out(Motion.hover), value: hovering)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -125,7 +125,7 @@ private struct Segment<ID: Hashable & Sendable>: View {
 /// rounded switch at the right that slides and fills with the accent when on. Hover steps the fill; a press shrinks it a
 /// little.
 public struct GlassToggleTile: View {
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     let title: String
     let sub: String
     let symbol: String
@@ -182,7 +182,7 @@ public struct GlassToggleTile: View {
     /// A small rounded switch: the knob slides and the track fills.
     private var knob: some View {
         coreShape(Radius.chip).fill(
-            isOn ? GlassInk.accent(accent) : GlassInk.adaptive(.white.opacity(0.18), day: GlassInk.dayInk.opacity(0.16))
+            isOn ? palette.accent.fill : GlassInk.adaptive(.white.opacity(0.18), day: GlassInk.dayInk.opacity(0.16))
         )
         .frame(width: 30, height: 18)
         .overlay(alignment: isOn ? .trailing : .leading) {

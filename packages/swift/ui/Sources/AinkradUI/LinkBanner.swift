@@ -13,8 +13,8 @@ public enum LinkState: Sendable, Hashable {
 
     var tone: Tone {
         switch self {
-        case .resuming, .rateLimited: .warn
-        case .renewing, .restarted: .done
+        case .resuming, .rateLimited: .caution
+        case .renewing, .restarted: .accent
         }
     }
     var symbol: String {
@@ -68,7 +68,7 @@ public struct LinkBanner: View {
         }
         .padding(.horizontal, Space.s3)
         .padding(.vertical, Space.s2 + Space.s1 / 2)
-        .background(palette.glassCard, in: coreShape(Radius.cardMac))
+        .background(GlassInk.card, in: coreShape(Radius.cardMac))
         .background(GlassInk.well, in: coreShape(Radius.cardMac))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(state == .renewing ? .updatesFrequently : [])

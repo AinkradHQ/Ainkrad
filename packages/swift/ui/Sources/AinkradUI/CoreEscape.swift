@@ -42,7 +42,9 @@ public final class CoreEscape {
         #if os(macOS)
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] e in
-            guard e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return e }
+            guard e.keyCode == KeyCode.escape.rawValue,
+                e.modifierFlags.intersection([.command, .option, .control]).isEmpty
+            else { return e }
             // IME composition owns Esc until it is done.
             if let text = e.window?.firstResponder as? NSTextView, text.hasMarkedText() { return e }
             return MainActor.assumeIsolated { handle() } ? nil : e

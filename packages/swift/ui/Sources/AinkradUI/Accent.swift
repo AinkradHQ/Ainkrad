@@ -2,16 +2,21 @@ import Observation
 import SwiftUI
 
 /// The app's accent (Ahmed, 2026-11-15): Settings, Appearance. Graphite by default. It colours selection, the main button,
-/// switches and icon tiles; the status hues (green, amber, red) never follow it.
+/// switches and icon tiles; the status hues (green, amber, red) never follow it. Views read it from `Palette.accent`.
 public enum CoreAccent: String, CaseIterable, Sendable {
     case graphite, violet, blue, teal, copper
     case sky, indigo, green, mint, rose, pink, orange, red
 
     public var title: String { rawValue.capitalized }
-    /// Fills: buttons, tiles, switches, selection. White text reads on every one.
+    /// Fills: tiles, switches, selection. White text reads on every one.
     public var fill: Color { Self.fills[self] ?? .gray }
     /// The same hue as text and small glyphs: lighter at night, darker by day.
     public var ink: Color { Self.inks[self] ?? .gray }
+
+    /// The main button's fill and label. Graphite at night is a light fill with a dark label: the mid-grey fill with white
+    /// text read as disabled next to the secondary wells. Every other accent keeps its fill and a white label.
+    public var buttonFill: Color { self == .graphite ? Self.graphiteButtonFill : fill }
+    public var buttonInk: Color { self == .graphite ? Self.graphiteButtonInk : .white }
 
     /// (night ink, night fill, day ink, day fill).
     private var hex: (UInt32, UInt32, UInt32, UInt32) {
@@ -31,35 +36,25 @@ public enum CoreAccent: String, CaseIterable, Sendable {
         case .red: (0xFF9A92, 0xC83A33, 0xB02620, 0xBE2D27)
         }
     }
-    private static func rgb(_ h: UInt32) -> Color {
-        Color(red: Double(h >> 16 & 255) / 255, green: Double(h >> 8 & 255) / 255, blue: Double(h & 255) / 255)
-    }
-    // Built once per accent so `GlassInk.blue == hue` comparisons keep working (same instance every read).
+    // Built once: an adaptive colour is a new dynamic NSColor per call.
     private static let fills = Dictionary(
-        uniqueKeysWithValues: allCases.map { ($0, GlassInk.adaptive(rgb($0.hex.1), day: rgb($0.hex.3))) })
+        uniqueKeysWithValues: allCases.map { ($0, GlassInk.adaptive(Color(hex: $0.hex.1), day: Color(hex: $0.hex.3))) })
     private static let inks = Dictionary(
-        uniqueKeysWithValues: allCases.map { ($0, GlassInk.adaptive(rgb($0.hex.0), day: rgb($0.hex.2))) })
+        uniqueKeysWithValues: allCases.map { ($0, GlassInk.adaptive(Color(hex: $0.hex.0), day: Color(hex: $0.hex.2))) })
+    private static let graphiteButtonFill = GlassInk.adaptive(
+        Color(red: 0.90, green: 0.91, blue: 0.93), day: CoreAccent.graphite.fill)
+    private static let graphiteButtonInk = GlassInk.adaptive(Color(red: 0.09, green: 0.10, blue: 0.12), day: .white)
 }
 
-/// The chosen accent. Views that read a colour from it redraw when it changes (Observation tracks the read).
-@Observable
-public final class AccentPrefs: @unchecked Sendable {
-    // ponytail: written only from Settings on the main actor, read from anywhere; a lock if writes ever leave main.
+/// The chosen accent, Settings, Appearance. `coreTheme()` puts it on the palette.
+@MainActor @Observable
+public final class AccentPrefs {
     public static let shared = AccentPrefs()
-    public var accent: CoreAccent { didSet { UserDefaults.standard.set(accent.rawValue, forKey: "look.accent") } }
-    private init() {
-        accent = CoreAccent(rawValue: UserDefaults.standard.string(forKey: "look.accent") ?? "") ?? .graphite
+    public var accent: CoreAccent { didSet { store.set(accent, "look.accent") } }
+    @ObservationIgnored private let store: PrefsStore
+
+    init(defaults: UserDefaults = .standard) {
+        store = PrefsStore(defaults)
+        accent = store.get("look.accent", or: .graphite)
     }
-}
-
-extension EnvironmentValues {
-    /// The accent of the app pane in view (set by `.appLook`), or nil to use the global one from Settings, Appearance.
-    @Entry public var coreAccent: CoreAccent? = nil
-}
-
-extension GlassInk {
-    /// The accent fill for a view: its pane's own accent, else the global one. Components read `coreAccent` and call this.
-    public static func accent(_ own: CoreAccent?) -> Color { (own ?? AccentPrefs.shared.accent).fill }
-    /// The accent as text and small glyphs.
-    public static func accentInk(_ own: CoreAccent?) -> Color { (own ?? AccentPrefs.shared.accent).ink }
 }

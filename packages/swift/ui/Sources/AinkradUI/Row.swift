@@ -57,7 +57,7 @@ private struct RowBody<Trailing: View>: View {
             if let symbol {
                 Image(systemName: symbol)
                     .coreFont(size: MacTextSize.title)
-                    .foregroundStyle(selected ? palette.navActiveInk : palette.primary)
+                    .foregroundStyle(selected ? palette.navActiveInk : palette.accent.ink)
                     .frame(width: MacSize.controlMd)
                     .coreDimWhenDisabled(enabled)
                     .accessibilityHidden(true)
@@ -100,10 +100,10 @@ private struct RowChrome: View {
         configuration.label
             .background(
                 selected
-                    ? palette.navActive : pressed ? palette.uDimHover : hover ? palette.rowHover : palette.glassCard,
+                    ? GlassInk.selection : pressed ? GlassInk.dimHover : hover ? GlassInk.dim : GlassInk.card,
                 in: coreShape(Radius.row)
             )
-            .coreFocusRing(CoreKeyboardFocus.own(isFocused) || forced == .focused, radius: Radius.row)
+            .coreFocusRing(CoreInputMode.showsFocus(isFocused) || forced == .focused, radius: Radius.row)
             .animation(Motion.out(Motion.hover), value: hover)
             .animation(Motion.out(Motion.press), value: pressed)
             .onHover { hovering = $0 }

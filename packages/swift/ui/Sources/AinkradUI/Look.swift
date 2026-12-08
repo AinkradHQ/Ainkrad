@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 
 /// What sits inside every glass rim (Ahmed, 2026-11-06): the content background of every pane, card, dialog, pop-up and
-/// menu. Settings, Appearance holds the one for the whole app; an app's own settings may replace it for that app.
+/// menu. Settings, Appearance holds it for the whole app (`LookPrefs`).
 public struct CoreLook: Equatable, Sendable {
     public var mode: SurfaceMode
     /// 0.05 (almost clear) to 1 (solid).
@@ -18,28 +18,25 @@ public struct CoreLook: Equatable, Sendable {
 }
 
 extension EnvironmentValues {
-    /// The Look in force here: Appearance's, or the app's own where the app replaces it.
+    /// The Look in force here, set by `coreTheme()` from `LookPrefs`.
     @Entry public var coreLook: CoreLook = .standard
 }
 
-/// Settings, Appearance, Content background: the Look every surface uses unless its app replaces it.
+/// Settings, Appearance, Content background: the Look every surface uses.
 @MainActor @Observable
 public final class LookPrefs {
     public static let shared = LookPrefs()
-    public var mode: SurfaceMode { didSet { save() } }
-    public var opacity: Double { didSet { save() } }
+    public var mode: SurfaceMode { didSet { store.set(mode, "look.mode") } }
+    public var opacity: Double { didSet { store.set(opacity, "look.opacity") } }
     /// The Blur slider of setup: how much frosted glass shows through on a Blurred look.
-    public var blur: Double { didSet { save() } }
-    private let d = UserDefaults.standard
-    private init() {
-        mode = SurfaceMode(rawValue: d.string(forKey: "look.mode") ?? "") ?? CoreLook.standard.mode
-        opacity = d.object(forKey: "look.opacity") as? Double ?? CoreLook.standard.opacity
-        blur = d.object(forKey: "look.blur") as? Double ?? CoreLook.standard.blur
-    }
-    private func save() {
-        d.set(mode.rawValue, forKey: "look.mode")
-        d.set(opacity, forKey: "look.opacity")
-        d.set(blur, forKey: "look.blur")
+    public var blur: Double { didSet { store.set(blur, "look.blur") } }
+    @ObservationIgnored private let store: PrefsStore
+
+    init(defaults: UserDefaults = .standard) {
+        store = PrefsStore(defaults)
+        mode = store.get("look.mode", or: CoreLook.standard.mode)
+        opacity = store.get("look.opacity", or: CoreLook.standard.opacity)
+        blur = store.get("look.blur", or: CoreLook.standard.blur)
     }
 
     public var look: CoreLook { CoreLook(mode: mode, opacity: opacity, blur: blur) }
@@ -73,11 +70,10 @@ struct FrameModifier: ViewModifier {
     }
 }
 
-/// What a pane's content asks of the pane's background: Appearance's Look, its app's own, or nothing because it draws its
-/// own (the terminal screen, which carries its theme's colour).
+/// What a pane's content asks of the pane's background: the Look, or nothing because it draws its own (the terminal
+/// screen, which carries its theme's colour).
 public enum PaneLook: Equatable, Sendable {
     case inherit
-    case look(CoreLook)
     case own
 }
 
@@ -90,9 +86,9 @@ public struct PaneLookKey: PreferenceKey {
 }
 
 extension View {
-    /// An app's pane content: replace Appearance's Look in this pane (nil keeps it), or `own: true` to draw its own.
-    public func paneLook(_ look: CoreLook?, own: Bool = false) -> some View {
-        preference(key: PaneLookKey.self, value: own ? .own : look.map(PaneLook.look) ?? .inherit)
+    /// A pane's content that draws its own background: the pane keeps its frame and drops the Look's fill.
+    public func paneDrawsOwnBackground() -> some View {
+        preference(key: PaneLookKey.self, value: .own)
     }
 }
 

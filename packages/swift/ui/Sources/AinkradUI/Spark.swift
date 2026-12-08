@@ -7,13 +7,13 @@ public struct CoreSpark: View {
     let tone: Tone
     @Environment(\.corePalette) private var palette
 
-    public init(_ values: [Double], tone: Tone = .run) {
+    public init(_ values: [Double], tone: Tone = .accent) {
         self.values = values
         self.tone = tone
     }
 
     public var body: some View {
-        let ink = tone == .run ? palette.primary : palette.tone(tone)
+        let ink = palette.tone(tone)
         Canvas { ctx, size in
             guard values.count >= 2 else { return }
             let top = max(values.max() ?? 1, 0.000_001)

@@ -2,20 +2,19 @@ import SwiftUI
 
 // Shared parts every screen used to hand-build: a count badge, a wizard step bar and a choice row. All rounded rectangles on the AinkradUI radii, none of them a pill or a circle.
 
-/// How loud a count is: blue for a count, amber for "needs you", quiet for a number that is only information.
-public enum CountTone: Sendable { case accent, needsYou, quiet }
-
 /// A small count in a rounded rectangle (sidebar, filter tiles, section headers). One height and one radius, everywhere.
 /// Nothing shows for 0 unless `showsZero`; above 99 it reads "99+".
 public struct CountBadge: View {
     let count: Int
-    let tone: CountTone
+    let tone: Tone
     let showsZero: Bool
     let label: String?
     @Environment(\.corePalette) private var palette
 
-    /// `label` is what VoiceOver says after the number ("AI sessions need you" -> "3, AI sessions need you").
-    public init(_ count: Int, tone: CountTone = .accent, showsZero: Bool = false, label: String? = nil) {
+    /// How loud the count is: `accent` for a count, `caution` for "needs you", `neutral` for a number that is only
+    /// information; `positive` and `critical` show their tone's ink on the quiet fill. `label` is what VoiceOver says
+    /// after the number ("AI sessions need you" -> "3, AI sessions need you").
+    public init(_ count: Int, tone: Tone = .accent, showsZero: Bool = false, label: String? = nil) {
         self.count = count
         self.tone = tone
         self.showsZero = showsZero
@@ -42,13 +41,20 @@ public struct CountBadge: View {
 
     private var fill: Color {
         switch tone {
-        case .accent: palette.btnPrimary
-        case .needsYou: GlassInk.amber
-        case .quiet: palette.uDim
+        case .accent: palette.accent.fill
+        case .caution: GlassInk.amber
+        case .neutral, .positive, .critical: GlassInk.dim
         }
     }
 
-    private var ink: Color { tone == .needsYou ? .black.opacity(0.78) : tone == .quiet ? palette.text2 : .white }
+    private var ink: Color {
+        switch tone {
+        case .accent: .white
+        case .caution: .black.opacity(0.78)
+        case .neutral: palette.text2
+        case .positive, .critical: palette.tone(tone)
+        }
+    }
 }
 
 /// Where a wizard stands: one rounded bar per step (done and current fill blue), the step names under them, the
@@ -73,7 +79,7 @@ public struct CoreStepper: View {
             }
             HStack(spacing: Space.s2) {
                 ForEach(steps.indices, id: \.self) { i in
-                    coreShape(2).fill(i <= at ? palette.primary : palette.track).frame(height: Space.s1)
+                    coreShape(2).fill(i <= at ? palette.accent.ink : palette.track).frame(height: Space.s1)
                 }
             }
             .animation(reduce ? nil : Motion.out(Motion.ui), value: at)
@@ -133,7 +139,7 @@ public struct RadioRow<Trailing: View>: View {
                 trailing
                 if selected {
                     Image(systemName: "checkmark").coreFont(size: MacTextSize.meta, weight: .semibold)
-                        .foregroundStyle(palette.primary).accessibilityHidden(true)
+                        .foregroundStyle(palette.accent.ink).accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, Space.s3).padding(.vertical, Space.s2)
@@ -176,7 +182,7 @@ private struct RadioRowSurface: View {
         let shape = coreShape(Radius.row)
         configuration.label
             .foregroundStyle(palette.text)
-            .background(selected ? palette.uDimHover : hover || pressed ? palette.uDim : .clear, in: shape)
+            .background(selected ? GlassInk.dimHover : hover || pressed ? GlassInk.dim : .clear, in: shape)
             .coreDimWhenDisabled(enabled)
             .scaleEffect(pressed && !reduce ? 0.985 : 1)
             .coreAnimation(Motion.press(Motion.press), value: pressed)

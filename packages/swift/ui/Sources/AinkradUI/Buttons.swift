@@ -52,7 +52,7 @@ private struct CoreButtonBody: View {
     @Environment(\.coreForcedInteraction) private var forced
     @Environment(\.coreKeycap) private var keycap
     @Environment(\.isFocused) private var isFocused
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     @State private var hovering = false
 
     private var pressed: Bool { configuration.isPressed || forced == .pressed }
@@ -63,7 +63,7 @@ private struct CoreButtonBody: View {
         let solid = kind == .prominent || kind == .danger
         let ink: Color =
             kind == .quietDanger
-            ? GlassInk.redInk : kind == .prominent ? CoreAccent.buttonInk(accent) : solid ? .white : GlassInk.primary
+            ? GlassInk.redInk : kind == .prominent ? palette.accent.buttonInk : solid ? .white : GlassInk.primary
         HStack(spacing: Space.s2) {
             configuration.label
             // The key that runs this button, shown on it (Ahmed, 2026-11-05 and again 2026-11-21: every action keyboard
@@ -83,7 +83,7 @@ private struct CoreButtonBody: View {
         .padding(.horizontal, size == .small ? Space.s2 : Space.s3)
         .modifier(ButtonSurface(kind: kind, radius: size.radius, hover: hover, darken: pressed && reduce))
         // Keyboard focus: a lighter fill and a 1 pt lift (D6), no ring.
-        .coreFocusRing(CoreKeyboardFocus.own(isFocused) || forced == .focused, radius: size.radius)
+        .coreFocusRing(CoreInputMode.showsFocus(isFocused) || forced == .focused, radius: size.radius)
         .coreDimWhenDisabled(enabled)
         .scaleEffect(pressed && !reduce ? 0.97 : 1)
         .coreAnimation(Motion.press(Motion.press), value: pressed)
@@ -102,7 +102,7 @@ private struct CoreButtonBody: View {
 /// the accent tile, danger a red one, secondary a quiet well. No outline, glow or scale on hover (D3): hover is a fill
 /// step. Plain buttons stay quiet until hovered.
 private struct ButtonSurface: ViewModifier {
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     let kind: CoreButtonKind
     let radius: CGFloat
     let hover: Bool
@@ -111,12 +111,11 @@ private struct ButtonSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = coreShape(radius)
-        let hue: Color =
-            kind == .danger ? GlassInk.red : kind == .prominent ? CoreAccent.buttonFill(accent) : GlassInk.slate
+        let fill = kind == .danger ? GlassInk.red : palette.accent.buttonFill
         content
             .background {
                 switch kind {
-                case .prominent, .danger: shape.fill(hue.opacity(hover ? 0.9 : 1))
+                case .prominent, .danger: shape.fill(fill.opacity(hover ? 0.9 : 1))
                 case .secondary: shape.fill(hover ? GlassInk.wellHover : GlassInk.well)
                 case .plain: shape.fill(hover ? GlassInk.wellHover : .clear)
                 // Quiet danger: red words, a tint only on hover.
@@ -181,18 +180,5 @@ extension View {
         case .primary: keyboardShortcut(.defaultAction).environment(\.coreKeycap, key.label)
         case .command: keyboardShortcut(.return, modifiers: .command).environment(\.coreKeycap, key.label)
         }
-    }
-}
-
-extension CoreAccent {
-    /// The main button's fill and label. Graphite at night is a light fill with a dark label: the mid-grey fill with white
-    /// text read as disabled next to the secondary wells. Every other accent keeps its fill and a white label.
-    static func buttonFill(_ own: CoreAccent?) -> Color {
-        let a = own ?? AccentPrefs.shared.accent
-        return a == .graphite ? GlassInk.adaptive(Color(red: 0.90, green: 0.91, blue: 0.93), day: a.fill) : a.fill
-    }
-    static func buttonInk(_ own: CoreAccent?) -> Color {
-        (own ?? AccentPrefs.shared.accent) == .graphite
-            ? GlassInk.adaptive(Color(red: 0.09, green: 0.10, blue: 0.12), day: .white) : .white
     }
 }

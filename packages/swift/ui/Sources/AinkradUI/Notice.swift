@@ -23,7 +23,7 @@ public struct CoreNotice<Action: View>: View {
     @Environment(\.corePalette) private var palette
 
     public init(
-        symbol: String, title: String, text: String = "", tone: Tone = .queue, @ViewBuilder action: () -> Action
+        symbol: String, title: String, text: String = "", tone: Tone = .neutral, @ViewBuilder action: () -> Action
     ) {
         self.symbol = symbol
         self.title = title
@@ -59,7 +59,7 @@ public struct CoreNotice<Action: View>: View {
 }
 
 extension CoreNotice where Action == EmptyView {
-    public init(symbol: String, title: String, text: String = "", tone: Tone = .queue) {
+    public init(symbol: String, title: String, text: String = "", tone: Tone = .neutral) {
         self.init(symbol: symbol, title: title, text: text, tone: tone) { EmptyView() }
     }
 }

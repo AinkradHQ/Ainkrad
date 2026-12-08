@@ -17,10 +17,10 @@ public enum ToastKind: Sendable {
     }
     var tone: Tone {
         switch self {
-        case .ok: .run
-        case .info: .queue
-        case .warn: .warn
-        case .error: .fail
+        case .ok: .positive
+        case .info: .neutral
+        case .warn: .caution
+        case .error: .critical
         }
     }
 }

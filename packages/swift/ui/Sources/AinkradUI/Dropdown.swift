@@ -34,7 +34,7 @@ public struct CoreDropdownItem: Identifiable {
 /// the one frame, with a row per item. Hover tints a row; ↑ ↓ move the highlight, Return runs it, Esc or a click outside
 /// closes. The panel fades in and rises a few points. Right-click menus stay native.
 public struct CoreDropdown<Label: View>: View {
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     let items: [CoreDropdownItem]
     let label: Label
     let isPresented: Binding<Bool>?
@@ -126,7 +126,7 @@ public struct CoreDropdown<Label: View>: View {
             HStack(spacing: Space.s2) {
                 if checks {
                     Image(systemName: "checkmark").coreFont(size: MacTextSize.meta, weight: .bold)
-                        .foregroundStyle(GlassInk.accentInk(accent)).frame(width: Space.s3).opacity(
+                        .foregroundStyle(palette.accent.ink).frame(width: Space.s3).opacity(
                             item.checked ? 1 : 0
                         )
                         .accessibilityHidden(true)
@@ -146,7 +146,7 @@ public struct CoreDropdown<Label: View>: View {
             .frame(height: MacSize.controlMd + Space.s1)
             .background(
                 on || hovered == item.id
-                    ? GlassInk.wellHover : item.checked ? GlassInk.accent(accent).opacity(0.22) : .clear,
+                    ? GlassInk.wellHover : item.checked ? palette.accent.fill.opacity(0.22) : .clear,
                 in: coreShape(Radius.control)
             )
             .contentShape(coreShape(Radius.control))
@@ -200,10 +200,10 @@ public struct CoreDropdown<Label: View>: View {
                 if !triggerFrame.contains(p) && !panelFrame.contains(p) { open = false }
                 return e
             }
-            switch e.keyCode {
-            case 125: move(1)  // ↓
-            case 126: move(-1)  // ↑
-            case 36, 76:  // Return, Enter
+            switch KeyCode(rawValue: e.keyCode) {
+            case .down: move(1)
+            case .up: move(-1)
+            case .returnKey, .enter:
                 if items.indices.contains(selected), items[selected].enabled { choose(items[selected]) }
             default: return e
             }

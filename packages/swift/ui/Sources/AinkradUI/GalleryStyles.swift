@@ -23,8 +23,7 @@ extension AinkradGallery {
                     HStack(spacing: Space.s2) {
                         AppFilterTile(title: "Rooms", count: 9, on: true, key: "⌘1") {}
                         AppFilterTile(title: "Inbox", count: 10, on: false, key: "⌘2") {}
-                        AppActionTile(title: "New room", symbol: "plus", key: "⌘N", hue: GlassInk.blue, prominent: true)
-                        {}
+                        AppActionTile(title: "New room", symbol: "plus", key: "⌘N", hue: .accent, prominent: true) {}
                     }
                 }
             }
@@ -55,40 +54,41 @@ extension AinkradGallery {
             GSpec("Status", "States, counts, chips and tiles.") {
                 VStack(alignment: .leading, spacing: Space.s3) {
                     HStack(spacing: Space.s3) {
-                        StateBadge("Running", tone: .run)
-                        StateBadge("Needs you", tone: .warn)
-                        StateBadge("Failed", tone: .fail)
-                        StateBadge("Done", tone: .done)
-                        StateBadge("Queued", tone: .queue)
+                        StateBadge("Running", tone: .positive)
+                        StateBadge("Needs you", tone: .caution)
+                        StateBadge("Failed", tone: .critical)
+                        StateBadge("Done", tone: .accent)
+                        StateBadge("Queued", tone: .neutral)
                     }
                     HStack(spacing: Space.s3) {
                         CountBadge(3)
-                        CountBadge(2, tone: .needsYou)
-                        CountBadge(12, tone: .quiet)
+                        CountBadge(2, tone: .caution)
+                        CountBadge(12, tone: .neutral)
                         CoreChip("Cloud")
-                        IconTile("server.rack", hue: GlassInk.blue)
-                        IconTile("exclamationmark.triangle", hue: GlassInk.amber)
+                        IconTile("server.rack", hue: .accent)
+                        IconTile("exclamationmark.triangle", hue: .amber)
                     }
                 }
             }
             GSpec("Lists", "Rows at rest, hovered and selected.") {
                 VStack(spacing: Space.s2) {
                     CoreRow("linux-01", subtitle: "2 of 4 AI sessions", symbol: "server.rack", action: {}) {
-                        StateBadge("Online", tone: .run)
+                        StateBadge("Online", tone: .positive)
                     }
                     CoreRow("home-server", subtitle: "Hover", symbol: "server.rack", action: {}) {
-                        StateBadge("Online", tone: .run)
+                        StateBadge("Online", tone: .positive)
                     }
                     .environment(\.coreForcedInteraction, .hover)
                     CoreRow("mac-studio", subtitle: "Selected", symbol: "laptopcomputer", selected: true, action: {}) {
-                        StateBadge("Busy", tone: .warn)
+                        StateBadge("Busy", tone: .caution)
                     }
                 }
             }
             GSpec("Messages and data", "A notice, a limit and a trend.") {
                 VStack(alignment: .leading, spacing: Space.s3) {
                     CoreNotice(
-                        symbol: "hand.raised", title: "An approval waits", text: "Claude wants to push.", tone: .warn)
+                        symbol: "hand.raised", title: "An approval waits", text: "Claude wants to push.", tone: .caution
+                    )
                     CoreMeter(0.77, label: "Used")
                     CoreMeter(0.95, low: true, label: "Near the limit")
                     CoreSpark([3, 5, 2, 7, 4, 6, 8]).frame(width: 120, height: 24)
@@ -103,11 +103,11 @@ extension AinkradGallery {
                     subtitle: "claude-code on a-runner-with-an-unusually-long-hostname.internal.example.com",
                     symbol: "text.cursor", action: {}
                 ) {
-                    StateBadge("Waiting for an approval from you", tone: .warn)
+                    StateBadge("Waiting for an approval from you", tone: .caution)
                 }
                 HStack(spacing: Space.s3) {
                     CountBadge(1284)
-                    CountBadge(99_999, tone: .needsYou)
+                    CountBadge(99_999, tone: .caution)
                     CoreChip("an-unbreakable-identifier-without-any-spaces-at-all")
                     Button("A button whose label is much longer than it should be") {}
                         .buttonStyle(CoreButtonStyle(.secondary))

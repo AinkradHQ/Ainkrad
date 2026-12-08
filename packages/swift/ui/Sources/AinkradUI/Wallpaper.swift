@@ -3,11 +3,11 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
-/// The platform's image type: wallpapers and the person's picture.
-public typealias PlatformImage = NSImage
+/// The platform's image type, for the wallpapers.
+typealias PlatformImage = NSImage
 #else
 import UIKit
-public typealias PlatformImage = UIImage
+typealias PlatformImage = UIImage
 #endif
 
 extension PlatformImage {
@@ -31,8 +31,9 @@ extension Image {
 }
 
 /// The desktop background (Ahmed, 2026-11-15): Settings, Appearance. Twenty-four wallpapers, twelve photos and twelve
-/// rendered landscapes, each with a night and a day version; Sky, Plain and the person's own picture after them.
-/// Images live in the app's `Wallpapers/` folder as `wall-<name>-<day|night>.heic` (5K) and `-thumb.jpg`.
+/// rendered landscapes, each with a night and a day version; Sky and Plain after them. The images are not in this
+/// package: they load from the app bundle (`Bundle.main`), which ships them (57 MB) as `wall-<name>-<night|day>.heic`
+/// (5K) and `-thumb.jpg`, plus the Sky's `HomeSky` and `HomeSkyDay` images.
 ///
 /// Added in 0.10 (E2-7, D-12). Photos: free to use under the Unsplash License (unsplash.com/license), no people, graded
 /// to a night and a day version and cropped to 16:10. Source page, photographer:
@@ -46,82 +47,76 @@ extension Image {
 public enum CoreWallpaper: String, CaseIterable, Sendable {
     case ridge, lake, mirage, forest, tide, coast, meadow, peaks, mirror, dunes, mesa, hills
     case reef, lavender, glacier, bloom, aurora, canyon, dusk, lagoon, ember, zenith, orchid, crimson
-    case sky, plain, picture
+    case sky, plain
 
     public static let standard = CoreWallpaper.ridge
-    /// Everything but the custom picture, in the order Settings shows them.
-    public static let presets = allCases.filter { $0 != .picture }
 
-    public var title: String { self == .picture ? "Your picture" : rawValue.capitalized }
-    /// Drawn from files: every case but Sky, Plain and the picture.
-    var isFile: Bool { ![.sky, .plain, .picture].contains(self) }
+    public var title: String { rawValue.capitalized }
+    /// Drawn from files: every case but Sky and Plain.
+    var isFile: Bool { self != .sky && self != .plain }
 }
 
-/// Decoded wallpapers, kept so a redraw never decodes again. Thumbnails are small; a full image is ~37 MB decoded, and
-/// only the ones actually shown are loaded.
+/// Decoded wallpapers, kept so a redraw never decodes again. A full image is ~37 MB decoded: the cache holds at most the
+/// two in view (night and day), and only the ones actually shown are loaded. Thumbnails are small and cost nothing.
 @MainActor
 enum WallpaperCache {
-    private static var images: [String: PlatformImage] = [:]
-    static func image(_ wall: CoreWallpaper, day: Bool, thumb: Bool) -> PlatformImage? {
-        let name = "wall-\(wall.rawValue)-\(day ? "day" : "night")\(thumb ? "-thumb" : "")"
-        if let hit = images[name] { return hit }
+    private static let images: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
+        cache.totalCostLimit = 2
+        return cache
+    }()
+    static func image(_ wall: CoreWallpaper, theme: CoreTheme, thumb: Bool) -> PlatformImage? {
+        let name = "wall-\(wall.rawValue)-\(theme.rawValue)\(thumb ? "-thumb" : "")"
+        if let hit = images.object(forKey: name as NSString) { return hit }
         guard let url = Bundle.main.url(forResource: name, withExtension: thumb ? "jpg" : "heic"),
             let img = PlatformImage.load(url)
         else { return nil }
-        images[name] = img
+        images.setObject(img, forKey: name as NSString, cost: thumb ? 0 : 1)
         return img
     }
 }
 
+/// The chosen wallpaper, Settings, Appearance.
 @MainActor @Observable
 public final class WallpaperPrefs {
     public static let shared = WallpaperPrefs()
-    public var choice: CoreWallpaper { didSet { d.set(choice.rawValue, forKey: "look.wallpaper") } }
-    /// The copy of the chosen picture, kept in Application Support so moving the original does not lose it.
-    public private(set) var picture: PlatformImage?
-    private let d = UserDefaults.standard
+    public var choice: CoreWallpaper { didSet { store.set(choice, "look.wallpaper") } }
+    @ObservationIgnored private let store: PrefsStore
 
-    private init() {
-        choice = CoreWallpaper(rawValue: d.string(forKey: "look.wallpaper") ?? "") ?? .standard
-        picture = Self.file.flatMap { PlatformImage.load($0) }
-        if choice == .picture, picture == nil { choice = .standard }
+    init(defaults: UserDefaults = .standard) {
+        store = PrefsStore(defaults)
+        choice = store.get("look.wallpaper", or: .standard)
     }
-
-    private static var target: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appending(path: Bundle.main.bundleIdentifier ?? "com.ainkrad.core").appending(path: "wallpaper")
-    }
-    private static var file: URL? { target.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } }
 }
 
-/// The wallpaper in force, filling its space. `choice` and `day` are for thumbnails (`thumb` loads the small file); nil
+/// The wallpaper in force, filling its space. `choice` and `theme` are for thumbnails (`thumb` loads the small file); nil
 /// follows the setting and the appearance it is drawn in.
 public struct WallpaperView: View {
     let choice: CoreWallpaper?
-    let day: Bool?
+    let theme: CoreTheme?
     let thumb: Bool
     @Environment(\.colorScheme) private var scheme
-    public init(_ choice: CoreWallpaper? = nil, day: Bool? = nil, thumb: Bool = false) {
+    /// Outside `coreTheme()` there is none: the standard wallpaper.
+    @Environment(WallpaperPrefs.self) private var prefs: WallpaperPrefs?
+    public init(_ choice: CoreWallpaper? = nil, theme: CoreTheme? = nil, thumb: Bool = false) {
         self.choice = choice
-        self.day = day
+        self.theme = theme
         self.thumb = thumb
     }
 
     public var body: some View {
-        let prefs = WallpaperPrefs.shared
-        let isDay = day ?? (scheme == .light)
-        let wall = choice ?? prefs.choice
+        let theme = theme ?? CoreTheme(scheme)
+        let wall = choice ?? prefs?.choice ?? .standard
         Color.clear.overlay {
-            if wall.isFile, let img = WallpaperCache.image(wall, day: isDay, thumb: thumb) {
+            if wall.isFile, let img = WallpaperCache.image(wall, theme: theme, thumb: thumb) {
                 Image(platform: img).resizable().scaledToFill()
             } else if wall == .sky {
-                Image(isDay ? "HomeSkyDay" : "HomeSky", bundle: .main).resizable().scaledToFill()
-                    .overlay(isDay ? GlassInk.daySkyVeil : .clear)
-            } else if wall == .picture, let p = prefs.picture {
-                Image(platform: p).resizable().scaledToFill()
+                Image(theme == .day ? "HomeSkyDay" : "HomeSky", bundle: .main).resizable().scaledToFill()
+                    .overlay(theme == .day ? Palette.day.skyVeil : .clear)
             } else {
                 // Plain: neutral graphite and paper, as on ainkrad.io.
-                isDay ? Color(red: 0.949, green: 0.953, blue: 0.961) : Color(red: 0.055, green: 0.059, blue: 0.067)
+                theme == .day
+                    ? Color(red: 0.949, green: 0.953, blue: 0.961) : Color(red: 0.055, green: 0.059, blue: 0.067)
             }
         }
         .clipped()

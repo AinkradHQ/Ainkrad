@@ -12,7 +12,7 @@ public struct CoreBusyBar: View {
     public var body: some View {
         Group {
             if reduce {
-                coreShape(Space.s1 / 2).fill(palette.primary).opacity(beat ? 1 : 0.4)
+                coreShape(Space.s1 / 2).fill(palette.accent.ink).opacity(beat ? 1 : 0.4)
                     .animation(.easeInOut(duration: Motion.tick).repeatForever(autoreverses: true), value: beat)
                     .onAppear { beat = true }
             } else {
@@ -23,7 +23,7 @@ public struct CoreBusyBar: View {
                         let seg = geo.size.width * 0.3
                         ZStack(alignment: .leading) {
                             coreShape(Space.s1 / 2).fill(palette.track)
-                            coreShape(Space.s1 / 2).fill(palette.primary).frame(width: seg)
+                            coreShape(Space.s1 / 2).fill(palette.accent.ink).frame(width: seg)
                                 .offset(x: (geo.size.width - seg) * phase)  // grid: ok progress motion, not layout
                         }
                         .clipShape(coreShape(Space.s1 / 2))

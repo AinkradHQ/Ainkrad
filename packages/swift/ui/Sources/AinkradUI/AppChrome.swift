@@ -10,17 +10,11 @@ public struct AppSurfaceFill: View {
     let radius: CGFloat
     @Environment(\.coreSolidOnly) private var solidOnly
     @Environment(\.corePalette) private var palette
-    /// The one tint every app's surface uses (Ahmed, 2026-11-05: the same settings must look the same in every app).
-    /// Neutral since 2026-11-15 (Ahmed: calm, the landing page's tones): near-black at night, light grey by day, so a white
-    /// card stands out on a pane.
-    public static let tint = GlassInk.adaptive(
-        Color(red: 14 / 255, green: 15 / 255, blue: 17 / 255),
-        day: Color(red: 238 / 255, green: 239 / 255, blue: 242 / 255))
-    /// The Solid look's colour.
-    public static let solid = GlassInk.adaptive(
-        Color(red: 14 / 255, green: 15 / 255, blue: 17 / 255),
-        day: Color(red: 238 / 255, green: 239 / 255, blue: 242 / 255))
-    /// One Look (Settings, Appearance, or an app's own) as a fill.
+    /// The one tint every surface uses, for every mode (Ahmed, 2026-11-05: the same settings must look the same
+    /// everywhere). Neutral since 2026-11-15 (Ahmed: calm, the landing page's tones): near-black at night, light grey by
+    /// day, so a white card stands out on a pane.
+    private static let tint = GlassInk.adaptive(Color(hex: 0x0E0F11), day: Color(hex: 0xEEEFF2))
+    /// The Look (Settings, Appearance) as a fill.
     public init(_ look: CoreLook, radius: CGFloat = Radius.cardMac) {
         self.look = look
         self.radius = radius
@@ -29,18 +23,18 @@ public struct AppSurfaceFill: View {
         let shape = coreShape(radius)
         ZStack {
             if solidOnly {
-                shape.fill(Self.solid)
+                shape.fill(Self.tint)
             } else {
                 // Blurred: the tint over frosted glass. Clear: the tint over the sky, sharp. Solid: nearly opaque.
                 if look.mode == .blurred { shape.fill(.ultraThinMaterial).opacity(look.blur) }
                 if look.mode == .solid {
-                    shape.fill(Self.solid.opacity(0.5 + look.opacity * 0.5))
+                    shape.fill(Self.tint.opacity(0.5 + look.opacity * 0.5))
                 } else {
                     shape.fill(Self.tint.opacity(look.opacity))
                 }
             }
         }
-        .environment(\.colorScheme, palette.isDay ? .light : .dark)
+        .environment(\.colorScheme, palette.colorScheme)
         .animation(Motion.out(Motion.ui), value: look)
     }
 }
@@ -94,7 +88,7 @@ public struct AppActionTile: View {
     let title: String
     let symbol: String
     let key: String
-    let hue: Color
+    let hue: Hue
     let prominent: Bool
     let pulse: Bool
     let help: String?
@@ -102,9 +96,10 @@ public struct AppActionTile: View {
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.corePalette) private var palette
     /// `help` replaces the tooltip (a disabled tile can say why).
     public init(
-        title: String, symbol: String, key: String, hue: Color, prominent: Bool = false, pulse: Bool = false,
+        title: String, symbol: String, key: String, hue: Hue, prominent: Bool = false, pulse: Bool = false,
         help: String? = nil, run: @escaping () -> Void
     ) {
         self.help = help
@@ -116,8 +111,10 @@ public struct AppActionTile: View {
         self.pulse = pulse
         self.run = run
     }
-    /// Graphite is a light tile with a dark label at night (the grey fill with white text read as disabled).
-    private var graphite: Bool { hue == CoreAccent.graphite.fill }
+    /// The accent takes the main button's fill and label (graphite is light with a dark label at night); other hues are
+    /// a white label on the hue.
+    private var fill: Color { hue == .accent ? palette.accent.buttonFill : palette.fill(hue) }
+    private var ink: Color { hue == .accent ? palette.accent.buttonInk : .white }
     public var body: some View {
         Button(action: run) {
             HStack(spacing: Space.s2) {
@@ -127,12 +124,12 @@ public struct AppActionTile: View {
                 Text(title).coreFont(size: MacTextSize.body, weight: .semibold).lineLimit(1)
             }
             .foregroundStyle(
-                prominent || pulse ? (graphite ? CoreAccent.buttonInk(.graphite) : .white) : GlassInk.primary
+                prominent || pulse ? ink : GlassInk.primary
             )
             .padding(.horizontal, Space.s3).frame(height: MacSize.controlMd + 4)
             .background(
                 prominent || pulse
-                    ? (graphite ? CoreAccent.buttonFill(.graphite) : hue).opacity(hovering ? 0.9 : 1)
+                    ? fill.opacity(hovering ? 0.9 : 1)
                     : hovering ? GlassInk.wellHover : GlassInk.well,
                 in: coreShape(Radius.control)
             )
@@ -152,15 +149,16 @@ public struct AppActionTile: View {
 public struct AppStatChip: View {
     let symbol: String
     let text: String
-    let hue: Color
-    public init(_ symbol: String, _ text: String, _ hue: Color) {
+    let hue: Hue
+    @Environment(\.corePalette) private var palette
+    public init(_ symbol: String, _ text: String, _ hue: Hue) {
         self.symbol = symbol
         self.text = text
         self.hue = hue
     }
     public var body: some View {
         HStack(spacing: Space.s1) {
-            Image(systemName: symbol).coreFont(size: 9, weight: .bold).foregroundStyle(hue)
+            Image(systemName: symbol).coreFont(size: 9, weight: .bold).foregroundStyle(palette.fill(hue))
             Text(text).monospacedDigit()
         }
         .coreFont(size: MacTextSize.meta, weight: .medium)
@@ -200,7 +198,7 @@ public struct AppHeader<Filters: View, Actions: View>: View {
 /// The one slider (Ahmed, 2026-11-05: unify): a glass track with a blue fill and a white knob, the two ends named,
 /// the value as a percentage at the right. Drag or click anywhere on the track; ← → step by 5 %.
 public struct GlassSlider: View {
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     @Binding var value: Double
     let range: ClosedRange<Double>
     let low: String
@@ -229,7 +227,7 @@ public struct GlassSlider: View {
                 ZStack(alignment: .leading) {
                     coreShape(3).fill(GlassInk.adaptive(.white.opacity(0.14), day: GlassInk.dayInk.opacity(0.12)))
                         .frame(height: 6)
-                    coreShape(3).fill(GlassInk.accent(accent)).frame(width: max(6, x), height: 6)
+                    coreShape(3).fill(palette.accent.fill).frame(width: max(6, x), height: 6)
                     CoreGlassKnob(width: 18, height: 18, radius: 6, active: dragging)
                         .offset(x: direction == .rightToLeft ? 9 - x : x - 9)
                 }
@@ -314,7 +312,7 @@ public struct SettingRow<Content: View>: View {
 /// Where something stands on a short way, as steps (e.g. Off → Test keys → Real keys): the steps passed join in the
 /// accent, the current one is lit.
 public struct StepTrack: View {
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     let steps: [String]
     let at: Int
     public init(_ steps: [String], at: Int) {
@@ -325,14 +323,14 @@ public struct StepTrack: View {
         HStack(spacing: 6) {
             ForEach(Array(steps.enumerated()), id: \.offset) { i, name in
                 if i > 0 {
-                    coreShape(1).fill(i <= at ? GlassInk.accent(accent) : GlassInk.track).frame(width: 14, height: 2)
+                    coreShape(1).fill(i <= at ? palette.accent.fill : GlassInk.track).frame(width: 14, height: 2)
                 }
                 Text(name)
                     .coreFont(size: MacTextSize.meta, weight: i == at ? .semibold : .regular)
                     .foregroundStyle(i == at ? .white : GlassInk.secondary)
                     .padding(.horizontal, 8).frame(height: 24)
                     .background(
-                        i == at ? GlassInk.accent(accent).opacity(0.75) : GlassInk.well, in: coreShape(Radius.chip))
+                        i == at ? palette.accent.fill.opacity(0.75) : GlassInk.well, in: coreShape(Radius.chip))
             }
         }
         .fixedSize()

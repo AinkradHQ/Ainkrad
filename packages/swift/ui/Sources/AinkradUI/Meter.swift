@@ -21,7 +21,7 @@ public struct CoreMeter: View {
         coreShape(height / 2).fill(palette.track)
             .overlay(alignment: .leading) {
                 GeometryReader { geo in
-                    coreShape(height / 2).fill(low ? palette.warning : palette.primary)
+                    coreShape(height / 2).fill(low ? palette.warning : palette.accent.ink)
                         .frame(width: geo.size.width * value)
                         .animation(.linear(duration: 1), value: value)
                 }

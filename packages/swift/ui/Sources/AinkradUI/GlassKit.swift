@@ -1,10 +1,16 @@
 import SwiftUI
 
-/// The one visual language for content on Liquid Glass (Ahmed, 2026-11-05: glassy, visual, animated, readable, consistent):
-/// white ink, soft white wells for cards, gradient icon tiles in a hue per subject, vivid status colours.
-/// The glass palette: neutrals, the one blue accent family, and the status hues. Nothing here is decoration.
-/// Blue carries identity, selection and every tile. `amber` is the single "needs you" state (attention, approval,
-/// warning). `green` and `red` mean ok and error, only ever on a status, never as a theme or a tint for a subject.
+/// A subject's or a state's colour family, resolved by `Palette.fill(_:)` and `Palette.ink(_:)`. Blue carries identity,
+/// selection and every tile (`accent`). `amber` is the single "needs you" state (attention, approval, warning). `green`
+/// and `red` mean ok and error, only ever on a status, never as a theme or a tint for a subject. `slate` is quiet;
+/// `faint` is an unlit tile.
+public enum Hue: Sendable, Hashable, CaseIterable {
+    case accent, green, amber, red, slate, faint
+}
+
+/// The hand-written glass inks (Ahmed, 2026-11-05: glassy, visual, animated, readable, consistent): white ink, soft
+/// white wells, vivid status colours. Each is one night and one day colour picked by the appearance it is drawn in;
+/// the generated theme roles, the accent and Increase Contrast are `Palette`'s.
 public enum GlassInk {
     // Night is the deep-blue glass with white ink; day is light glass with dark ink (Ahmed, 2026-11-12: the approved
     // day mockups, `tf.css` [data-theme=day]). Every token resolves against the appearance it is drawn in, so a subtree
@@ -18,9 +24,17 @@ public enum GlassInk {
     public static let wellHover = adaptive(.white.opacity(0.13), day: dayInk.opacity(0.075))
     /// Neutral edge: white 0.30 at night, the least that reads 3:1 over the glass (measured 2026-11-09).
     public static let wellEdge = adaptive(.white.opacity(0.3), day: dayInk.opacity(0.12))
+    // Selection, hover and dim fills are the launcher's white glass on every screen (Ahmed, 2026-11-05: one style). Day:
+    // the mockups' lit white row with dark ink.
+    /// A selected row or tab (ink: `Palette.navActiveInk`).
+    public static let selection = adaptive(.white.opacity(0.18), day: dayInk.opacity(0.08))
+    /// A quiet fill: keycaps, counts, a hovered row.
+    public static let dim = adaptive(.white.opacity(0.1), day: dayInk.opacity(0.05))
+    public static let dimHover = adaptive(.white.opacity(0.16), day: dayInk.opacity(0.08))
+    /// Neutral card tint (rows, banners): never a blue fill on a large surface, never a dark slab.
+    public static let card = adaptive(.white.opacity(0.08), day: dayInk.opacity(0.04))
+
     public static let slate = Color(red: 0.55, green: 0.6, blue: 0.7)
-    /// The accent (Settings, Appearance; graphite by default). Named blue from when blue was the only accent.
-    public static var blue: Color { AccentPrefs.shared.accent.fill }
     /// Needs you: the one warm hue. Attention, approval waiting, a warning. Never decoration.
     public static let amber = Color(red: 1, green: 0.62, blue: 0.1)
     /// Status only: ok. Muted use, on a state badge, meter or dot. Darker by day so it reads as text on light glass.
@@ -29,27 +43,18 @@ public enum GlassInk {
     /// Status only: error or a destructive action.
     public static let red = adaptive(
         Color(red: 1, green: 0.38, blue: 0.4), day: Color(red: 0.9, green: 0.2, blue: 0.165))
-    // The same hues as TEXT: lighter at night, darker by day, so red, amber and the blue link read 4.5:1 or better on
-    // the glass. Fills, tiles and bars keep the hues above.
-    public static var blueInk: Color { AccentPrefs.shared.accent.ink }
-    public static let amberInk = adaptive(
-        Color(red: 1, green: 0.70, blue: 0.30), day: Color(red: 0.64, green: 0.345, blue: 0))
-    public static let redInk = adaptive(
-        Color(red: 1, green: 0.64, blue: 0.62), day: Color(red: 0.784, green: 0.149, blue: 0.11))
+    // The same hues as TEXT: lighter at night, darker by day (the day theme's status inks), so red and amber read 4.5:1
+    // or better on the glass. Fills, tiles and bars keep the hues above.
+    public static let amberInk = adaptive(Color(red: 1, green: 0.70, blue: 0.30), day: Themes.dayLight.warning)
+    public static let redInk = adaptive(Color(red: 1, green: 0.64, blue: 0.62), day: Themes.dayLight.chipFail)
 
-    /// Day: the mockups' pale veil over the sky, so dark ink reads on it (`tf.css` --veil).
-    public static let daySkyVeil = Color(red: 232 / 255, green: 241 / 255, blue: 251 / 255).opacity(0.45)
     /// Day ink: `#0F172A`.
-    static let dayInk = Color(red: 15 / 255, green: 23 / 255, blue: 42 / 255)
+    static let dayInk = Color(hex: 0x0F172A)
 
     /// A lift on the glass (selection, hover, keycaps, counts): white `o` at night; by day the stronger white that reads
     /// over pale glass (the mockups' wells are 0.55 to 0.75); zero stays zero.
     public static func lift(_ o: Double) -> Color {
         adaptive(.white.opacity(o), day: dayInk.opacity(min(0.12, o * 0.6)))
-    }
-    /// A light edge: white `o` at night; by day the bright rim the mockups draw (0.7 to 0.9).
-    public static func rim(_ o: Double) -> Color {
-        adaptive(.white.opacity(o), day: .white.opacity(o <= 0 ? 0 : min(0.95, 0.5 + o)))
     }
     /// A drop shadow: black `o` at night; by day a soft blue shade at half the weight (`ds.css` --shade).
     public static func shade(_ o: Double) -> Color {
@@ -69,21 +74,16 @@ public enum GlassInk {
         return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? n : d })
         #endif
     }
-
-    /// The text colour for a fill hue: red, amber and blue have inks that pass contrast; slate reads as secondary
-    /// text; any other hue keeps its colour.
-    public static func ink(_ hue: Color) -> Color {
-        hue == red ? redInk : hue == amber ? amberInk : hue == blue ? blueInk : hue == slate ? secondary : hue
-    }
 }
 
 /// A glyph in a subject's hue on a flat well. It bounces when `bounce` changes.
 public struct IconTile<Trigger: Equatable>: View {
     let symbol: String
-    let hue: Color
+    let hue: Hue
     let size: CGFloat
     let bounce: Trigger
-    public init(_ symbol: String, hue: Color, size: CGFloat = 32, bounce: Trigger) {
+    @Environment(\.corePalette) private var palette
+    public init(_ symbol: String, hue: Hue, size: CGFloat = 32, bounce: Trigger) {
         self.symbol = symbol
         self.hue = hue
         self.size = size
@@ -91,7 +91,7 @@ public struct IconTile<Trigger: Equatable>: View {
     }
     public var body: some View {
         // Flat (Ahmed, 2026-11-15: less colour, less glow): the glyph in its hue on a quiet well, no gradient, no edge.
-        Image(systemName: symbol).coreFont(size: size * 0.46, weight: .semibold).foregroundStyle(GlassInk.ink(hue))
+        Image(systemName: symbol).coreFont(size: size * 0.46, weight: .semibold).foregroundStyle(palette.ink(hue))
             .coreBounce(bounce)
             .frame(width: size, height: size)
             .background(GlassInk.well, in: coreShape(size > 40 ? Radius.cardMac : Radius.control))
@@ -100,7 +100,7 @@ public struct IconTile<Trigger: Equatable>: View {
 }
 
 extension IconTile where Trigger == Int {
-    public init(_ symbol: String, hue: Color, size: CGFloat = 32) { self.init(symbol, hue: hue, size: size, bounce: 0) }
+    public init(_ symbol: String, hue: Hue, size: CGFloat = 32) { self.init(symbol, hue: hue, size: size, bounce: 0) }
 }
 
 /// A titled glass card: icon tile, title and one line, an optional action at the top right, then the content in a soft
@@ -109,13 +109,13 @@ public struct GlassSection<Content: View, Accessory: View>: View {
     let title: String
     let sub: String?
     let symbol: String
-    let hue: Color
+    let hue: Hue
     let index: Int
     let accessory: Accessory
     let content: Content
     @State private var shown = false
     public init(
-        _ title: String, sub: String? = nil, symbol: String, hue: Color, index: Int = 0,
+        _ title: String, sub: String? = nil, symbol: String, hue: Hue, index: Int = 0,
         @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content
     ) {
         self.title = title
@@ -151,7 +151,7 @@ public struct GlassSection<Content: View, Accessory: View>: View {
 
 extension GlassSection where Accessory == EmptyView {
     public init(
-        _ title: String, sub: String? = nil, symbol: String, hue: Color, index: Int = 0,
+        _ title: String, sub: String? = nil, symbol: String, hue: Hue, index: Int = 0,
         @ViewBuilder content: () -> Content
     ) {
         self.init(title, sub: sub, symbol: symbol, hue: hue, index: index, accessory: { EmptyView() }, content: content)
@@ -224,13 +224,13 @@ extension InfoRow where Trailing == EmptyView {
 
 /// One permission as a tile: icon, name and what it allows. Lit in its hue when held or chosen, dim when not.
 public struct ScopeTile: View {
-    @Environment(\.coreAccent) private var accent
+    @Environment(\.corePalette) private var palette
     let symbol: String
     let name: String
     let detail: String
-    let hue: Color
+    let hue: Hue
     let on: Bool
-    public init(symbol: String, name: String, detail: String, hue: Color, on: Bool) {
+    public init(symbol: String, name: String, detail: String, hue: Hue, on: Bool) {
         self.symbol = symbol
         self.name = name
         self.detail = detail
@@ -239,7 +239,7 @@ public struct ScopeTile: View {
     }
     public var body: some View {
         HStack(alignment: .center, spacing: Space.s3) {
-            IconTile(symbol, hue: on ? hue : GlassInk.slate.opacity(0.5), bounce: on)
+            IconTile(symbol, hue: on ? hue : .faint, bounce: on)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name.capitalized).coreFont(size: MacTextSize.body, weight: .semibold)
                 Text(detail).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
@@ -250,7 +250,7 @@ public struct ScopeTile: View {
             Image(systemName: "checkmark").coreFont(size: 11, weight: .bold).foregroundStyle(.white)
                 .opacity(on ? 1 : 0)
                 .frame(width: 18, height: 18)
-                .background(on ? GlassInk.accent(accent) : Color.clear, in: coreShape(Radius.chip))
+                .background(on ? palette.accent.fill : Color.clear, in: coreShape(Radius.chip))
                 .overlay {
                     coreShape(Radius.chip).strokeBorder(on ? .white.opacity(0.25) : GlassInk.track, lineWidth: 1.5)
                 }

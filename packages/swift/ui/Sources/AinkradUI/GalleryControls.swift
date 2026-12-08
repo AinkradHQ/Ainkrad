@@ -44,10 +44,9 @@ extension AinkradGallery {
             "A pane header's action: icon and word; prominent for the main one, pulse while something waits."
         ) {
             HStack(spacing: Space.s3) {
-                AppActionTile(title: "Sync now", symbol: "arrow.triangle.2.circlepath", key: "⌘R", hue: GlassInk.slate)
-                {}
-                AppActionTile(title: "New room", symbol: "plus", key: "⌘N", hue: GlassInk.blue, prominent: true) {}
-                AppActionTile(title: "Approve", symbol: "hand.raised", key: "", hue: GlassInk.amber, pulse: true) {}
+                AppActionTile(title: "Sync now", symbol: "arrow.triangle.2.circlepath", key: "⌘R", hue: .slate) {}
+                AppActionTile(title: "New room", symbol: "plus", key: "⌘N", hue: .accent, prominent: true) {}
+                AppActionTile(title: "Approve", symbol: "hand.raised", key: "", hue: .amber, pulse: true) {}
             }
         }
         GSpec("CoreIconButton", "A glyph-only button for chrome: close, split, focus.") {
@@ -191,7 +190,7 @@ extension AinkradGallery {
                 RadioRow("OpenCode", subtitle: "With a trailing badge", symbol: "terminal", selected: choice == "b") {
                     choice = "b"
                 } trailing: {
-                    StateBadge("Ready", tone: .run)
+                    StateBadge("Ready", tone: .positive)
                 }
                 RadioRow("Google", subtitle: "Disabled", symbol: "globe", selected: false) {}.disabled(true)
             }
@@ -234,8 +233,8 @@ extension AinkradGallery {
         }
         GSpec("ScopeTile", "A permission: lit when held, dim when not.") {
             HStack(spacing: Space.s3) {
-                ScopeTile(symbol: "eye", name: "Read", detail: "See sessions and logs", hue: GlassInk.blue, on: true)
-                ScopeTile(symbol: "terminal", name: "Terminal", detail: "Open a shell", hue: GlassInk.blue, on: false)
+                ScopeTile(symbol: "eye", name: "Read", detail: "See sessions and logs", hue: .accent, on: true)
+                ScopeTile(symbol: "terminal", name: "Terminal", detail: "Open a shell", hue: .accent, on: false)
             }
         }
     }

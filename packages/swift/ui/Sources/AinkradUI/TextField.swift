@@ -17,7 +17,7 @@ public struct CoreFieldError: View {
     public init(_ text: String) { self.text = text }
     public var body: some View {
         Label(text, systemImage: "exclamationmark.triangle")
-            .coreFont(size: MacTextSize.meta).foregroundStyle(palette.tone(.fail))
+            .coreFont(size: MacTextSize.meta).foregroundStyle(palette.tone(.critical))
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -34,7 +34,6 @@ public struct CoreTextField: View {
     let suffix: String?
     @Environment(\.corePalette) private var palette
     @Environment(\.isEnabled) private var enabled
-    private var textScale: Double { TextSizePrefs.shared.scale }
     @Environment(\.coreForcedInteraction) private var forced
     @FocusState private var focused: Bool
 
@@ -51,21 +50,19 @@ public struct CoreTextField: View {
         self.suffix = suffix
     }
 
-    private var fieldFont: Font {
-        mono
-            ? .core(size: big ? MacTextSize.large : MacTextSize.title, design: .monospaced, scale: textScale)
-            : .core(size: MacTextSize.body, scale: textScale)
-    }
+    private var fieldSize: CGFloat { mono ? (big ? MacTextSize.large : MacTextSize.title) : MacTextSize.body }
+    private var fieldDesign: Font.Design { mono ? .monospaced : .default }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
             CoreFieldLabel(label)
             TextField("", text: $text)
                 .textFieldStyle(.plain)
-                .font(fieldFont)
+                .coreFont(size: fieldSize, design: fieldDesign)
                 .multilineTextAlignment(big ? .center : .leading)
                 .coreDayPlaceholder(
-                    placeholder, empty: text.isEmpty, font: fieldFont, alignment: big ? .center : .leading
+                    placeholder, empty: text.isEmpty, size: fieldSize, design: fieldDesign,
+                    alignment: big ? .center : .leading
                 )
                 .autocorrectionDisabled()
                 .focused($focused)
@@ -122,7 +119,7 @@ private struct FieldSurface: ViewModifier {
     }
 
     private var edge: Color {
-        if error { return palette.tone(.fail) }
+        if error { return palette.tone(.critical) }
         return GlassInk.primary.opacity(palette.increased ? 0.45 : 0.3)
     }
 }
@@ -131,13 +128,15 @@ private struct FieldSurface: ViewModifier {
 private struct DayPlaceholder: ViewModifier {
     let text: String
     let empty: Bool
-    let font: Font
+    let size: CGFloat
+    let design: Font.Design
     let alignment: Alignment
     @Environment(\.corePalette) private var palette
     func body(content: Content) -> some View {
         content.overlay(alignment: alignment) {
             if empty {
-                Text(text).font(font).foregroundStyle(palette.text2).lineLimit(1).allowsHitTesting(false)
+                Text(text).coreFont(size: size, design: design).foregroundStyle(palette.text2).lineLimit(1)
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
@@ -145,7 +144,9 @@ private struct DayPlaceholder: ViewModifier {
 }
 
 extension View {
-    func coreDayPlaceholder(_ text: String, empty: Bool, font: Font, alignment: Alignment = .leading) -> some View {
-        modifier(DayPlaceholder(text: text, empty: empty, font: font, alignment: alignment))
+    func coreDayPlaceholder(
+        _ text: String, empty: Bool, size: CGFloat, design: Font.Design = .default, alignment: Alignment = .leading
+    ) -> some View {
+        modifier(DayPlaceholder(text: text, empty: empty, size: size, design: design, alignment: alignment))
     }
 }

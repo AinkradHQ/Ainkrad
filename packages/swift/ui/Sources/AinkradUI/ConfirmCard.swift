@@ -46,7 +46,7 @@ public struct ConfirmCard: View {
     }
 
     private var danger: Bool { choices.contains(where: \.destructive) }
-    private var hue: Color { danger ? GlassInk.red : GlassInk.blue }
+    private var hue: Hue { danger ? .red : .accent }
 
     public var body: some View {
         VStack(spacing: Space.s4) {
@@ -109,11 +109,12 @@ public struct ConfirmCard: View {
         // The tiles mirror in a right-to-left layout, so the arrows swap with them.
         let flip = direction == .rightToLeft ? -1 : 1
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            switch e.keyCode {
-            case 123, 124:  // ← →, swapped with the tiles in a right-to-left layout
-                selected = min(max(selected + (e.keyCode == 124 ? flip : -flip), 0), choices.count - 1)
-            case 48: selected = min(selected + 1, choices.count - 1)  // Tab
-            case 36, 76:  // Return, Enter
+            switch KeyCode(rawValue: e.keyCode) {
+            // ← → swap with the tiles in a right-to-left layout.
+            case .left: selected = min(max(selected - flip, 0), choices.count - 1)
+            case .right: selected = min(max(selected + flip, 0), choices.count - 1)
+            case .tab: selected = min(selected + 1, choices.count - 1)
+            case .returnKey, .enter:
                 run(e.modifierFlags.contains(.command) ? choices.count - 1 : selected)
             default: return e
             }
@@ -137,7 +138,7 @@ public struct ChoiceTile: View {
         self.run = run
     }
     public var body: some View {
-        let hue = choice.destructive ? GlassInk.red : GlassInk.blue
+        let hue: Hue = choice.destructive ? .red : .accent
         Button(action: run) {
             HStack(spacing: Space.s2) {
                 Image(systemName: choice.symbol).coreFont(size: MacTextSize.body, weight: .semibold)
@@ -153,7 +154,7 @@ public struct ChoiceTile: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(
                 // By day the white label needs a strong fill: 0.6 blue over white is a washed 2.6:1.
-                on ? hue : GlassInk.well,
+                on ? palette.fill(hue) : GlassInk.well,
                 in: coreShape(Radius.control)
             )
             .animation(Motion.out(Motion.hover), value: on)
@@ -172,13 +173,13 @@ public struct ModalCard: View {
     let message: String
     let note: String?
     let symbol: String
-    let hue: Color
+    let hue: Hue
     let choices: [(choice: ConfirmChoice, primary: Bool)]
     @State private var shown = false
     @State private var hovered: Int?
     @Environment(\.accessibilityReduceMotion) private var reduce
     public init(
-        title: String, message: String, note: String? = nil, symbol: String, hue: Color,
+        title: String, message: String, note: String? = nil, symbol: String, hue: Hue,
         choices: [(choice: ConfirmChoice, primary: Bool)]
     ) {
         self.title = title
@@ -238,24 +239,24 @@ public struct ModalCard: View {
 
 /// A modal's picture and colour from its title, so every dialog has one without each call site choosing.
 public enum ModalLook {
-    public static func of(_ title: String) -> (symbol: String, hue: Color) {
+    public static func of(_ title: String) -> (symbol: String, hue: Hue) {
         let t = title.lowercased()
         func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
-        if t.hasPrefix("lend ") { return ("key.horizontal", GlassInk.blue) }  // not "end "
+        if t.hasPrefix("lend ") { return ("key.horizontal", .accent) }  // not "end "
         if has("revoke", "remove", "delete", "forget", "kill", "end ", "end this", "stop") {
-            return ("trash", GlassInk.red)
+            return ("trash", .red)
         }
-        if has("rename") { return ("pencil", GlassInk.blue) }
-        if has("may do", "access", "scope") { return ("lock.shield", GlassInk.blue) }
-        if has("secret", "lease") { return ("key.horizontal", GlassInk.blue) }
-        if has("pool") { return ("square.stack.3d.up", GlassInk.blue) }
-        if has("account", "connect") { return ("person.crop.circle.badge.plus", GlassInk.blue) }
-        if has("device", "pair") { return ("laptopcomputer.and.iphone", GlassInk.blue) }
-        if has("terminal") { return ("terminal", GlassInk.slate) }
-        if has("session", "agent") { return ("sparkles", GlassInk.blue) }
-        if has("switch", "setting") { return ("slider.horizontal.3", GlassInk.blue) }
-        if has("add", "new", "create") { return ("plus.circle", GlassInk.blue) }
-        return ("sparkles", GlassInk.blue)
+        if has("rename") { return ("pencil", .accent) }
+        if has("may do", "access", "scope") { return ("lock.shield", .accent) }
+        if has("secret", "lease") { return ("key.horizontal", .accent) }
+        if has("pool") { return ("square.stack.3d.up", .accent) }
+        if has("account", "connect") { return ("person.crop.circle.badge.plus", .accent) }
+        if has("device", "pair") { return ("laptopcomputer.and.iphone", .accent) }
+        if has("terminal") { return ("terminal", .slate) }
+        if has("session", "agent") { return ("sparkles", .accent) }
+        if has("switch", "setting") { return ("slider.horizontal.3", .accent) }
+        if has("add", "new", "create") { return ("plus.circle", .accent) }
+        return ("sparkles", .accent)
     }
 }
 

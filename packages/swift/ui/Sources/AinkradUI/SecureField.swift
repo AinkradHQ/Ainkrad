@@ -9,7 +9,6 @@ public struct CoreSecureField: View {
     let error: String?
     @Environment(\.corePalette) private var palette
     @Environment(\.isEnabled) private var enabled
-    private var textScale: Double { TextSizePrefs.shared.scale }
     @Environment(\.coreForcedInteraction) private var forced
     @FocusState private var focused: Bool
 
@@ -27,7 +26,7 @@ public struct CoreSecureField: View {
                 .textFieldStyle(.plain)
                 .coreFont(size: MacTextSize.body)
                 .coreDayPlaceholder(
-                    placeholder, empty: text.isEmpty, font: .core(size: MacTextSize.body, scale: textScale)
+                    placeholder, empty: text.isEmpty, size: MacTextSize.body
                 )
                 .autocorrectionDisabled()
                 .focused($focused)

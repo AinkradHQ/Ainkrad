@@ -20,20 +20,21 @@ struct TokenTests {
     }
 }
 
-/// Serialized: `textScaleHasAFloorAndDefaultsToOne` writes the shared standard defaults the other tests read.
-@Suite(.serialized)
+@MainActor
 struct SurfaceTests {
     @Test func unitsJoinWithANoBreakSpace() {
         #expect(coreUnit("12", "ms") == "12\u{00A0}ms")
     }
 
-    @Test func textScaleHasAFloorAndDefaultsToOne() {
-        UserDefaults.standard.removeObject(forKey: MacTextSize.scaleKey)
-        defer { UserDefaults.standard.removeObject(forKey: MacTextSize.scaleKey) }
-        #expect(MacTextSize.scale == 1 && MacTextSize.scaled(MacTextSize.meta) == 11)
-        UserDefaults.standard.set(0.8, forKey: MacTextSize.scaleKey)
-        #expect(MacTextSize.scaled(11) == 10)  // 8.8 would fall under the 10 pt floor
-        UserDefaults.standard.removeObject(forKey: MacTextSize.scaleKey)
+    @Test func textScaleHasAFloorAndDefaultsToOne() throws {
+        let d = try scratchDefaults()
+        #expect(TextSizePrefs(defaults: d).scale == 1)
+        TextSizePrefs(defaults: d).scale = 0.8
+        let prefs = TextSizePrefs(defaults: d)
+        #expect(prefs.scale == 0.8)
+        #expect(MacTextSize.scaled(11, by: prefs.scale) == 10)  // 8.8 would fall under the 10 pt floor
+        d.set("1.5", forKey: "core.textScale")  // a launch argument arrives as text
+        #expect(TextSizePrefs(defaults: d).scale == 1.5)
     }
 
     @Test func textScaleLeavesOneHundredPercentAndTinyTextAlone() {
@@ -46,6 +47,12 @@ struct SurfaceTests {
     @Test func increaseContrastStrengthensEdgeAndSecondaryInk() {
         #expect(Palette.day.contrast(.increased).increased && !Palette.day.increased)
         #expect(Palette.night.contrast(.standard).increased == false)
+        #expect(Palette.day.contrast(.increased).text2 == Palette.day.text)
+    }
+
+    @Test func themesFollowTheColourScheme() {
+        #expect(CoreTheme(.dark) == .night && CoreTheme(.light) == .day)
+        #expect(Palette.day.colorScheme == .light && Palette.night.colorScheme == .dark)
     }
 }
 
@@ -93,33 +100,52 @@ struct SharedPartsTests {
 @MainActor
 struct KeyboardFocusTests {
     @Test func focusLooksNeedKeyboardNavigation() {
-        #expect(!CoreKeyboardFocus.own(true), "no navigation key pressed yet: a focused ancestor lights nothing")
-        #expect(!CoreKeyboardFocus.own(false))
-        #expect(CoreInputMode.navigationKeys.contains(48), "Tab navigates")
+        #expect(!CoreInputMode.showsFocus(true), "no navigation key pressed yet: a focused ancestor lights nothing")
+        #expect(!CoreInputMode.showsFocus(false))
+        #expect(CoreInputMode.navigationKeys.contains(.tab), "Tab navigates")
+        #expect(KeyCode(rawValue: 48) == .tab && KeyCode.escape.rawValue == 53)
     }
 }
 
-@MainActor struct AppLookPrefsBasicsTests {
-    private func suite() -> UserDefaults {
-        let name = "applook-test-\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: name)!
-        d.removePersistentDomain(forName: name)
-        return d
+/// The settings read what they wrote, one key per value, and fall back to the defaults.
+@MainActor
+struct PrefsTests {
+    @Test func settingsRoundTripAndDefault() throws {
+        let d = try scratchDefaults()
+        #expect(AccentPrefs(defaults: d).accent == .graphite && LookPrefs(defaults: d).look == .standard)
+        #expect(WallpaperPrefs(defaults: d).choice == .standard)
+        AccentPrefs(defaults: d).accent = .teal
+        LookPrefs(defaults: d).mode = .solid
+        WallpaperPrefs(defaults: d).choice = .sky
+        #expect(AccentPrefs(defaults: d).accent == .teal && WallpaperPrefs(defaults: d).choice == .sky)
+        #expect(LookPrefs(defaults: d).look == CoreLook(mode: .solid, opacity: 0.6))
+        #expect(d.object(forKey: "look.opacity") == nil, "only the changed key is written")
+        d.set("nonsense", forKey: "look.accent")
+        #expect(AccentPrefs(defaults: d).accent == .graphite)
     }
 
-    @Test func followsAppearanceByDefault() {
-        let p = AppLookPrefs(app: "lore", defaults: suite())
-        #expect(!p.own && p.palette == nil)
+    @Test func accentRidesOnThePalette() {
+        var palette = Palette.night
+        #expect(palette.accent == .graphite)
+        palette.accent = .rose
+        #expect(palette.fill(.accent) == CoreAccent.rose.fill && palette.ink(.accent) == CoreAccent.rose.ink)
+        #expect(palette.tone(.accent) == CoreAccent.rose.ink)
+        #expect(
+            CoreAccent.rose.buttonFill == CoreAccent.rose.fill
+                && CoreAccent.graphite.buttonFill != CoreAccent.graphite.fill)
     }
 
-    @Test func ownFlagRoundTrips() {
-        let d = suite()
-        let p = AppLookPrefs(app: "lore", defaults: d)
-        p.own = true
-        p.day = true
-        p.accent = .teal
-        let q = AppLookPrefs(app: "lore", defaults: d)
-        #expect(q.own && q.day && q.accent == .teal && q.palette?.isDay == true)
-        #expect(!AppLookPrefs(app: "design", defaults: d).own)
+    @Test func huesKeepTheirInks() {
+        let palette = Palette.night
+        #expect(palette.ink(.red) == GlassInk.redInk && palette.ink(.amber) == GlassInk.amberInk)
+        #expect(palette.ink(.slate) == GlassInk.secondary && palette.ink(.green) == GlassInk.green)
     }
+}
+
+/// A throwaway UserDefaults suite.
+func scratchDefaults() throws -> UserDefaults {
+    let name = "ainkradui-test-\(UUID().uuidString)"
+    let d = try #require(UserDefaults(suiteName: name))
+    d.removePersistentDomain(forName: name)
+    return d
 }

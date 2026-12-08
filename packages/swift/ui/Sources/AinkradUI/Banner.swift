@@ -6,9 +6,9 @@ public enum ConnectionState: Sendable, Hashable {
 
     var tone: Tone {
         switch self {
-        case .offline, .reconnecting: .warn
-        case .loading: .done
-        case .error: .fail
+        case .offline, .reconnecting: .caution
+        case .loading: .accent
+        case .error: .critical
         }
     }
     var title: String {

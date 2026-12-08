@@ -12,13 +12,13 @@ extension AinkradGallery {
                 }
             }
         }
-        GSpec("CountBadge", "A count beside a title: accent, needs you (amber) or quiet.") {
+        GSpec("CountBadge", "A count beside a title: accent, needs you (caution, amber) or quiet (neutral).") {
             HStack(spacing: Space.s4) {
                 GVariant("accent") { CountBadge(3) }
-                GVariant("needsYou") { CountBadge(2, tone: .needsYou) }
-                GVariant("quiet") { CountBadge(12, tone: .quiet) }
+                GVariant("caution") { CountBadge(2, tone: .caution) }
+                GVariant("neutral") { CountBadge(12, tone: .neutral) }
                 GVariant("large") { CountBadge(120) }
-                GVariant("zero shown") { CountBadge(0, tone: .quiet, showsZero: true) }
+                GVariant("zero shown") { CountBadge(0, tone: .neutral, showsZero: true) }
             }
         }
         GSpec("CoreChip", "A neutral label: a fact, never a state.") {
@@ -30,30 +30,27 @@ extension AinkradGallery {
         }
         GSpec("AppStatChip", "A footer count with its glyph.") {
             HStack(spacing: Space.s3) {
-                AppStatChip("checkmark", "12 done", GlassInk.green)
-                AppStatChip("hand.raised", "3 waiting", GlassInk.amber)
-                AppStatChip("xmark", "1 failed", GlassInk.red)
-                AppStatChip("clock", "4 queued", GlassInk.slate)
+                AppStatChip("checkmark", "12 done", .green)
+                AppStatChip("hand.raised", "3 waiting", .amber)
+                AppStatChip("xmark", "1 failed", .red)
+                AppStatChip("clock", "4 queued", .slate)
             }
         }
         GSpec("IconTile", "A glyph in its hue on a flat well: a subject's mark beside its title.") {
             HStack(alignment: .bottom, spacing: Space.s4) {
                 ForEach(
-                    [
-                        ("accent", GlassInk.blue), ("green", GlassInk.green), ("amber", GlassInk.amber),
-                        ("red", GlassInk.red), ("slate", GlassInk.slate),
-                    ], id: \.0
-                ) { name, hue in
-                    GVariant(name) { IconTile("server.rack", hue: hue) }
+                    Hue.allCases, id: \.self
+                ) { hue in
+                    GVariant("\(hue)") { IconTile("server.rack", hue: hue) }
                 }
-                GVariant("24") { IconTile("terminal", hue: GlassInk.blue, size: 24) }
-                GVariant("48") { IconTile("terminal", hue: GlassInk.blue, size: 48) }
+                GVariant("24") { IconTile("terminal", hue: .accent, size: 24) }
+                GVariant("48") { IconTile("terminal", hue: .accent, size: 48) }
             }
         }
     }
 
     static let sampleLabels: [Tone: String] = [
-        .run: "Running", .done: "In review", .warn: "Needs you", .fail: "Failed", .queue: "Queued",
+        .positive: "Running", .accent: "In review", .caution: "Needs you", .critical: "Failed", .neutral: "Queued",
     ]
 
     // MARK: Feedback
@@ -61,14 +58,15 @@ extension AinkradGallery {
     @ViewBuilder var feedback: some View {
         GSpec("CoreNotice", "A message inside content, in its tone, with an optional action.") {
             VStack(spacing: Space.s2) {
-                CoreNotice(symbol: "info.circle", title: "Quiet", text: "Something worth knowing.", tone: .queue)
-                CoreNotice(symbol: "checkmark.circle", title: "Running", text: "Two sessions are working.", tone: .run)
-                CoreNotice(symbol: "info.circle", title: "Done", text: "The import finished.", tone: .done)
-                CoreNotice(symbol: "hand.raised", title: "Needs you", text: "An approval waits.", tone: .warn) {
+                CoreNotice(symbol: "info.circle", title: "Quiet", text: "Something worth knowing.", tone: .neutral)
+                CoreNotice(
+                    symbol: "checkmark.circle", title: "Running", text: "Two sessions are working.", tone: .positive)
+                CoreNotice(symbol: "info.circle", title: "Done", text: "The import finished.", tone: .accent)
+                CoreNotice(symbol: "hand.raised", title: "Needs you", text: "An approval waits.", tone: .caution) {
                     Button("Review") {}.buttonStyle(CoreButtonStyle(.secondary, size: .small))
                 }
                 CoreNotice(
-                    symbol: "exclamationmark.triangle", title: "Failed", text: "The runner stopped.", tone: .fail
+                    symbol: "exclamationmark.triangle", title: "Failed", text: "The runner stopped.", tone: .critical
                 ) {
                     Button("Retry") {}.buttonStyle(CoreButtonStyle(.secondary, size: .small))
                 }
@@ -132,9 +130,13 @@ extension AinkradGallery {
         }
         GSpec("CoreSpark", "A small trend in a row.") {
             HStack(spacing: Space.s5) {
-                GVariant("run") { CoreSpark([3, 5, 2, 7, 4, 6, 8], tone: .run).frame(width: 120, height: 28) }
-                GVariant("warn") { CoreSpark([3, 5, 2, 7, 9, 10, 12], tone: .warn).frame(width: 120, height: 28) }
-                GVariant("fail") { CoreSpark([8, 6, 9, 3, 2, 1, 0], tone: .fail).frame(width: 120, height: 28) }
+                GVariant("accent") { CoreSpark([3, 5, 2, 7, 4, 6, 8]).frame(width: 120, height: 28) }
+                GVariant("caution") {
+                    CoreSpark([3, 5, 2, 7, 9, 10, 12], tone: .caution).frame(width: 120, height: 28)
+                }
+                GVariant("critical") {
+                    CoreSpark([8, 6, 9, 3, 2, 1, 0], tone: .critical).frame(width: 120, height: 28)
+                }
             }
         }
     }

@@ -71,152 +71,179 @@ public enum Motion {
     public static func press(_ d: Double) -> Animation { .timingCurve(0.34, 1.25, 0.64, 1, duration: d) }
 }
 
-/// Role name -> colour. Names follow the CSS variables (text, text2, btnPrimary, chipRun...).
+/// One theme's colour roles. Names follow the CSS variables (text, text2, btnPrimary, chipRun...).
 public struct ThemeColors: Sendable {
-    public let roles: [String: Color]
-    public init(_ roles: [String: Color]) { self.roles = roles }
-    public subscript(_ role: String) -> Color { roles[role] ?? .clear }
+    public var primary: Color
+    public var primarySoft: Color
+    public var accent: Color
+    public var success: Color
+    public var warning: Color
+    public var error: Color
+    public var bg: Color
+    public var surface: Color
+    public var border: Color
+    public var text: Color
+    public var text2: Color
+    public var disabled: Color
+    public var skyVeil: Color
+    public var mClear: Color
+    public var mGlass: Color
+    public var mElev: Color
+    public var mRead: Color
+    public var mRow: Color
+    public var mRowHover: Color
+    public var edge: Color
+    public var edgeSoft: Color
+    public var hair: Color
+    public var track: Color
+    public var navActive: Color
+    public var navActiveEdge: Color
+    public var navActiveInk: Color
+    public var btnPrimary: Color
+    public var btnPrimaryHover: Color
+    public var btnPrimaryPress: Color
+    public var btnInk: Color
+    public var icon: Color
+    public var chipRunBg: Color
+    public var chipRun: Color
+    public var chipDoneBg: Color
+    public var chipDone: Color
+    public var chipFailBg: Color
+    public var chipFail: Color
+    public var chipQueueBg: Color
+    public var chipQueue: Color
+    public var panelGlassStrong: Color
+    public var chipWarn: Color
 }
 
 public enum Themes {
-    public static let night = ThemeColors([
-        "primary": Color(red: 0.376, green: 0.647, blue: 1.000),
-        "primarySoft": Color(red: 0.549, green: 0.776, blue: 1.000),
-        "accent": Color(red: 0.133, green: 0.827, blue: 0.933),
-        "success": Color(red: 0.204, green: 0.827, blue: 0.600),
-        "warning": Color(red: 0.961, green: 0.620, blue: 0.043),
-        "error": Color(red: 0.973, green: 0.443, blue: 0.443),
-        "bg": Color(red: 0.043, green: 0.059, blue: 0.090),
-        "surface": Color(red: 0.067, green: 0.094, blue: 0.153),
-        "border": Color(red: 0.122, green: 0.161, blue: 0.216),
-        "text": Color(red: 0.976, green: 0.980, blue: 0.984),
-        "text2": Color(red: 0.706, green: 0.753, blue: 0.831),
-        "disabled": Color(red: 0.278, green: 0.333, blue: 0.412),
-        "skyVeil": Color(red: 0.024, green: 0.055, blue: 0.118, opacity: 0.42),
-        "mClear": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.03),
-        "mGlass": Color(red: 0.078, green: 0.133, blue: 0.235, opacity: 0.42),
-        "mElev": Color(red: 0.102, green: 0.165, blue: 0.282, opacity: 0.52),
-        "mRead": Color(red: 0.055, green: 0.086, blue: 0.149, opacity: 0.86),
-        "mRow": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.045),
-        "mRowHover": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.08),
-        "edge": Color(red: 0.588, green: 0.725, blue: 1.000, opacity: 0.2),
-        "edgeSoft": Color(red: 0.588, green: 0.725, blue: 1.000, opacity: 0.12),
-        "hair": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.07),
-        "track": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
-        "navActive": Color(red: 0.231, green: 0.510, blue: 0.965, opacity: 0.28),
-        "navActiveEdge": Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.55),
-        "navActiveInk": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "btnPrimary": Color(red: 0.122, green: 0.420, blue: 0.878),
-        "btnPrimaryHover": Color(red: 0.165, green: 0.447, blue: 0.902),
-        "btnPrimaryPress": Color(red: 0.102, green: 0.361, blue: 0.776),
-        "btnInk": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "icon": Color(red: 0.376, green: 0.647, blue: 1.000),
-        "chipRunBg": Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.14),
-        "chipRun": Color(red: 0.204, green: 0.827, blue: 0.600),
-        "chipDoneBg": Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.16),
-        "chipDone": Color(red: 0.549, green: 0.776, blue: 1.000),
-        "chipFailBg": Color(red: 0.973, green: 0.443, blue: 0.443, opacity: 0.14),
-        "chipFail": Color(red: 0.973, green: 0.443, blue: 0.443),
-        "chipQueueBg": Color(red: 0.580, green: 0.639, blue: 0.722, opacity: 0.14),
-        "chipQueue": Color(red: 0.796, green: 0.835, blue: 0.882),
-    ])
-    public static let dayPhone = ThemeColors([
-        "skyVeil": Color(red: 0.047, green: 0.110, blue: 0.243, opacity: 0.5),
-        "mClear": Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.3),
-        "mGlass": Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.56),
-        "mElev": Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.64),
-        "mRead": Color(red: 0.055, green: 0.110, blue: 0.227, opacity: 0.92),
-        "mRow": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.07),
-        "mRowHover": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.13),
-        "glassCard": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.08),
-        "glassCardEdge": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.2),
-        "edge": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.2),
-        "edgeSoft": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.13),
-        "hair": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
-        "bg": Color(red: 0.055, green: 0.110, blue: 0.227),
-        "surface": Color(red: 0.078, green: 0.149, blue: 0.290),
-        "border": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.14),
-        "text": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "text2": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.88),
-        "disabled": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.5),
-        "primary": Color(red: 0.737, green: 0.851, blue: 1.000),
-        "primarySoft": Color(red: 0.824, green: 0.902, blue: 1.000),
-        "accent": Color(red: 0.561, green: 0.890, blue: 1.000),
-        "success": Color(red: 0.498, green: 0.910, blue: 0.682),
-        "warning": Color(red: 1.000, green: 0.780, blue: 0.400),
-        "error": Color(red: 1.000, green: 0.706, blue: 0.671),
-        "track": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
-        "icon": Color(red: 0.737, green: 0.851, blue: 1.000),
-        "navActive": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
-        "navActiveEdge": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.28),
-        "navActiveInk": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "btnPrimary": Color(red: 0.000, green: 0.384, blue: 0.800),
-        "btnPrimaryHover": Color(red: 0.039, green: 0.439, blue: 0.871),
-        "btnPrimaryPress": Color(red: 0.000, green: 0.322, blue: 0.671),
-        "btnInk": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "chipRun": Color(red: 0.659, green: 0.969, blue: 0.800),
-        "chipRunBg": Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.14),
-        "chipDone": Color(red: 0.824, green: 0.902, blue: 1.000),
-        "chipDoneBg": Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.16),
-        "chipFail": Color(red: 1.000, green: 0.839, blue: 0.816),
-        "chipFailBg": Color(red: 0.510, green: 0.098, blue: 0.098, opacity: 0.5),
-        "chipQueue": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "chipQueueBg": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
-    ])
-    public static let dayMac = ThemeColors([
-        "skyVeil": Color(red: 0.047, green: 0.110, blue: 0.243, opacity: 0.34),
-        "mClear": Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.3),
-        "mGlass": Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.56),
-        "mElev": Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.62),
-        "mRead": Color(red: 0.055, green: 0.110, blue: 0.227, opacity: 0.92),
-        "mRow": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.06),
-        "mRowHover": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.12),
-        "glassCard": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.08),
-        "glassCardEdge": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.2),
-        "edge": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.2),
-        "edgeSoft": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.13),
-        "hair": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
-        "bg": Color(red: 0.055, green: 0.110, blue: 0.227),
-        "surface": Color(red: 0.078, green: 0.149, blue: 0.290),
-        "border": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.14),
-        "text": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "text2": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.8),
-        "disabled": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.5),
-        "primary": Color(red: 0.737, green: 0.851, blue: 1.000),
-        "primarySoft": Color(red: 0.824, green: 0.902, blue: 1.000),
-        "accent": Color(red: 0.561, green: 0.890, blue: 1.000),
-        "success": Color(red: 0.498, green: 0.910, blue: 0.682),
-        "warning": Color(red: 1.000, green: 0.780, blue: 0.400),
-        "error": Color(red: 1.000, green: 0.706, blue: 0.671),
-        "track": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
-        "icon": Color(red: 0.737, green: 0.851, blue: 1.000),
-        "navActive": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
-        "navActiveEdge": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.28),
-        "navActiveInk": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "btnPrimary": Color(red: 0.000, green: 0.384, blue: 0.800),
-        "btnPrimaryHover": Color(red: 0.039, green: 0.439, blue: 0.871),
-        "btnPrimaryPress": Color(red: 0.000, green: 0.322, blue: 0.671),
-        "btnInk": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "chipRun": Color(red: 0.659, green: 0.969, blue: 0.800),
-        "chipRunBg": Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.14),
-        "chipDone": Color(red: 0.824, green: 0.902, blue: 1.000),
-        "chipDoneBg": Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.16),
-        "chipFail": Color(red: 1.000, green: 0.725, blue: 0.690),
-        "chipFailBg": Color(red: 0.973, green: 0.443, blue: 0.443, opacity: 0.22),
-        "chipQueue": Color(red: 1.000, green: 1.000, blue: 1.000),
-        "chipQueueBg": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
-        "panelGlass": Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.66),
-        "panelGlassStrong": Color(red: 0.055, green: 0.110, blue: 0.227, opacity: 0.84),
-        "ink3": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.82),
-        "errInk": Color(red: 1.000, green: 0.706, blue: 0.671),
-        "amberFill": Color(red: 0.961, green: 0.604, blue: 0.039),
-        "uDim": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
-        "uDimHover": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
-        "chipWarn": Color(red: 1.000, green: 0.875, blue: 0.659),
-        "chipWarnBg": Color(red: 0.961, green: 0.620, blue: 0.043, opacity: 0.16),
-        "tabLensA": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.18),
-        "tabLensB": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.07),
-        "tabLensHi": Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.22),
-        "focusRing": Color(red: 1.000, green: 1.000, blue: 1.000),
-    ])
+    public static let night = ThemeColors(
+        primary: Color(red: 0.376, green: 0.647, blue: 1.000),
+        primarySoft: Color(red: 0.549, green: 0.776, blue: 1.000),
+        accent: Color(red: 0.133, green: 0.827, blue: 0.933),
+        success: Color(red: 0.204, green: 0.827, blue: 0.600),
+        warning: Color(red: 0.961, green: 0.620, blue: 0.043),
+        error: Color(red: 0.973, green: 0.443, blue: 0.443),
+        bg: Color(red: 0.043, green: 0.059, blue: 0.090),
+        surface: Color(red: 0.067, green: 0.094, blue: 0.153),
+        border: Color(red: 0.122, green: 0.161, blue: 0.216),
+        text: Color(red: 0.976, green: 0.980, blue: 0.984),
+        text2: Color(red: 0.706, green: 0.753, blue: 0.831),
+        disabled: Color(red: 0.278, green: 0.333, blue: 0.412),
+        skyVeil: Color(red: 0.024, green: 0.055, blue: 0.118, opacity: 0.42),
+        mClear: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.03),
+        mGlass: Color(red: 0.078, green: 0.133, blue: 0.235, opacity: 0.42),
+        mElev: Color(red: 0.102, green: 0.165, blue: 0.282, opacity: 0.52),
+        mRead: Color(red: 0.055, green: 0.086, blue: 0.149, opacity: 0.86),
+        mRow: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.045),
+        mRowHover: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.08),
+        edge: Color(red: 0.588, green: 0.725, blue: 1.000, opacity: 0.2),
+        edgeSoft: Color(red: 0.588, green: 0.725, blue: 1.000, opacity: 0.12),
+        hair: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.07),
+        track: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
+        navActive: Color(red: 0.231, green: 0.510, blue: 0.965, opacity: 0.28),
+        navActiveEdge: Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.55),
+        navActiveInk: Color(red: 1.000, green: 1.000, blue: 1.000),
+        btnPrimary: Color(red: 0.122, green: 0.420, blue: 0.878),
+        btnPrimaryHover: Color(red: 0.165, green: 0.447, blue: 0.902),
+        btnPrimaryPress: Color(red: 0.102, green: 0.361, blue: 0.776),
+        btnInk: Color(red: 1.000, green: 1.000, blue: 1.000),
+        icon: Color(red: 0.376, green: 0.647, blue: 1.000),
+        chipRunBg: Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.14),
+        chipRun: Color(red: 0.204, green: 0.827, blue: 0.600),
+        chipDoneBg: Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.16),
+        chipDone: Color(red: 0.549, green: 0.776, blue: 1.000),
+        chipFailBg: Color(red: 0.973, green: 0.443, blue: 0.443, opacity: 0.14),
+        chipFail: Color(red: 0.973, green: 0.443, blue: 0.443),
+        chipQueueBg: Color(red: 0.580, green: 0.639, blue: 0.722, opacity: 0.14),
+        chipQueue: Color(red: 0.796, green: 0.835, blue: 0.882),
+        panelGlassStrong: Color(red: 0.055, green: 0.086, blue: 0.149, opacity: 0.86),
+        chipWarn: Color(red: 0.961, green: 0.620, blue: 0.043)
+    )
+    public static let dayPhone = ThemeColors(
+        primary: Color(red: 0.737, green: 0.851, blue: 1.000),
+        primarySoft: Color(red: 0.824, green: 0.902, blue: 1.000),
+        accent: Color(red: 0.561, green: 0.890, blue: 1.000),
+        success: Color(red: 0.498, green: 0.910, blue: 0.682),
+        warning: Color(red: 1.000, green: 0.780, blue: 0.400),
+        error: Color(red: 1.000, green: 0.706, blue: 0.671),
+        bg: Color(red: 0.055, green: 0.110, blue: 0.227),
+        surface: Color(red: 0.078, green: 0.149, blue: 0.290),
+        border: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.14),
+        text: Color(red: 1.000, green: 1.000, blue: 1.000),
+        text2: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.88),
+        disabled: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.5),
+        skyVeil: Color(red: 0.047, green: 0.110, blue: 0.243, opacity: 0.5),
+        mClear: Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.3),
+        mGlass: Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.56),
+        mElev: Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.64),
+        mRead: Color(red: 0.055, green: 0.110, blue: 0.227, opacity: 0.92),
+        mRow: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.07),
+        mRowHover: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.13),
+        edge: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.2),
+        edgeSoft: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.13),
+        hair: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
+        track: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
+        navActive: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
+        navActiveEdge: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.28),
+        navActiveInk: Color(red: 1.000, green: 1.000, blue: 1.000),
+        btnPrimary: Color(red: 0.000, green: 0.384, blue: 0.800),
+        btnPrimaryHover: Color(red: 0.039, green: 0.439, blue: 0.871),
+        btnPrimaryPress: Color(red: 0.000, green: 0.322, blue: 0.671),
+        btnInk: Color(red: 1.000, green: 1.000, blue: 1.000),
+        icon: Color(red: 0.737, green: 0.851, blue: 1.000),
+        chipRunBg: Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.14),
+        chipRun: Color(red: 0.659, green: 0.969, blue: 0.800),
+        chipDoneBg: Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.16),
+        chipDone: Color(red: 0.824, green: 0.902, blue: 1.000),
+        chipFailBg: Color(red: 0.510, green: 0.098, blue: 0.098, opacity: 0.5),
+        chipFail: Color(red: 1.000, green: 0.839, blue: 0.816),
+        chipQueueBg: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
+        chipQueue: Color(red: 1.000, green: 1.000, blue: 1.000),
+        panelGlassStrong: Color(red: 0.055, green: 0.110, blue: 0.227, opacity: 0.92),
+        chipWarn: Color(red: 1.000, green: 0.780, blue: 0.400)
+    )
+    public static let dayMac = ThemeColors(
+        primary: Color(red: 0.737, green: 0.851, blue: 1.000),
+        primarySoft: Color(red: 0.824, green: 0.902, blue: 1.000),
+        accent: Color(red: 0.561, green: 0.890, blue: 1.000),
+        success: Color(red: 0.498, green: 0.910, blue: 0.682),
+        warning: Color(red: 1.000, green: 0.780, blue: 0.400),
+        error: Color(red: 1.000, green: 0.706, blue: 0.671),
+        bg: Color(red: 0.055, green: 0.110, blue: 0.227),
+        surface: Color(red: 0.078, green: 0.149, blue: 0.290),
+        border: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.14),
+        text: Color(red: 1.000, green: 1.000, blue: 1.000),
+        text2: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.8),
+        disabled: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.5),
+        skyVeil: Color(red: 0.047, green: 0.110, blue: 0.243, opacity: 0.34),
+        mClear: Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.3),
+        mGlass: Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.56),
+        mElev: Color(red: 0.063, green: 0.125, blue: 0.259, opacity: 0.62),
+        mRead: Color(red: 0.055, green: 0.110, blue: 0.227, opacity: 0.92),
+        mRow: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.06),
+        mRowHover: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.12),
+        edge: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.2),
+        edgeSoft: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.13),
+        hair: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
+        track: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
+        navActive: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.16),
+        navActiveEdge: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.28),
+        navActiveInk: Color(red: 1.000, green: 1.000, blue: 1.000),
+        btnPrimary: Color(red: 0.000, green: 0.384, blue: 0.800),
+        btnPrimaryHover: Color(red: 0.039, green: 0.439, blue: 0.871),
+        btnPrimaryPress: Color(red: 0.000, green: 0.322, blue: 0.671),
+        btnInk: Color(red: 1.000, green: 1.000, blue: 1.000),
+        icon: Color(red: 0.737, green: 0.851, blue: 1.000),
+        chipRunBg: Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.14),
+        chipRun: Color(red: 0.659, green: 0.969, blue: 0.800),
+        chipDoneBg: Color(red: 0.376, green: 0.647, blue: 1.000, opacity: 0.16),
+        chipDone: Color(red: 0.824, green: 0.902, blue: 1.000),
+        chipFailBg: Color(red: 0.973, green: 0.443, blue: 0.443, opacity: 0.22),
+        chipFail: Color(red: 1.000, green: 0.725, blue: 0.690),
+        chipQueueBg: Color(red: 1.000, green: 1.000, blue: 1.000, opacity: 0.1),
+        chipQueue: Color(red: 1.000, green: 1.000, blue: 1.000),
+        panelGlassStrong: Color(red: 0.055, green: 0.110, blue: 0.227, opacity: 0.84),
+        chipWarn: Color(red: 1.000, green: 0.875, blue: 0.659)
+    )
 }

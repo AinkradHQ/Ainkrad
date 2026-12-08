@@ -47,7 +47,7 @@ public struct CoreNumberStepper: View {
         }
         .buttonStyle(CoreButtonStyle(.plain, size: .small))
         .coreWell(radius: Radius.control)
-        .coreFocusRing((focused && CoreInputMode.shared.navigating) || forced == .focused, radius: Radius.control)
+        .coreFocusRing(CoreInputMode.showsFocus(focused) || forced == .focused, radius: Radius.control)
         .coreDimWhenDisabled(enabled)
         .fixedSize()
         .focusable(enabled).focused($focused).focusEffectDisabled()

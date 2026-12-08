@@ -13,8 +13,8 @@ public struct CorePaneChrome<Content: View>: View {
         self.content = content()
     }
 
-    /// The pane is the one frame holding its content on the Look's background. The content may replace the Look for its
-    /// app, or draw its own background (`paneLook`).
+    /// The pane is the one frame holding its content on the Look's background, unless the content draws its own
+    /// (`paneDrawsOwnBackground`).
     public var body: some View {
         PaneFrame {
             // Content takes exactly the pane's frame and never spills over a neighbour.
@@ -29,20 +29,13 @@ public struct CorePaneChrome<Content: View>: View {
 private struct PaneFrame<Content: View>: View {
     let content: Content
     @State private var ask: PaneLook = .inherit
-    @Environment(\.coreLook) private var appearance
     init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
     var body: some View {
-        let look: CoreLook =
-            switch ask {
-            case .look(let l): l
-            default: appearance
-            }
         // One structure whatever the content asks for: a branch here would rebuild the content (and tear down a
         // terminal's AppKit view) when its preference arrives.
         content.coreFrame(radius: Radius.pane, fill: ask != .own)
-            .environment(\.coreLook, look)
             .onPreferenceChange(PaneLookKey.self) { ask = $0 }
     }
 }
@@ -71,7 +64,7 @@ public struct CoreIconButton: View {
                 .coreFont(size: MacTextSize.body, weight: .medium)
                 .frame(width: MacSize.controlMd, height: MacSize.controlMd)
                 .background(
-                    selected ? palette.navActive : hovering ? palette.uDimHover : .clear, in: coreShape(Radius.control)
+                    selected ? GlassInk.selection : hovering ? GlassInk.dimHover : .clear, in: coreShape(Radius.control)
                 )
                 .contentShape(coreShape(Radius.control))
         }
@@ -79,7 +72,7 @@ public struct CoreIconButton: View {
         .coreDimWhenDisabled(enabled)
         .focused($focused)
         .focusEffectDisabled()
-        .coreFocusRing(focused && CoreInputMode.shared.navigating, radius: Radius.control)
+        .coreFocusRing(CoreInputMode.showsFocus(focused), radius: Radius.control)
         .onHover { hovering = $0 }
         .animation(Motion.out(Motion.hover), value: hovering)
         .help(label)
@@ -98,7 +91,7 @@ public struct CoreKeycap: View {
             .foregroundStyle(palette.text2)
             .padding(.horizontal, Space.s2)
             .frame(minWidth: MacSize.chip, minHeight: MacSize.chip)
-            .background(palette.uDim, in: coreShape(Radius.chip))
+            .background(GlassInk.dim, in: coreShape(Radius.chip))
             .accessibilityLabel(keys)
     }
 }

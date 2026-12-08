@@ -3,42 +3,40 @@ import SwiftUI
 
 extension AinkradGallery {
     @ViewBuilder var foundations: some View {
-        GSpec(
-            "CoreAccent",
-            "The one accent: selection, the main button, switches. Settings, Appearance; graphite by default."
-        ) {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 80), spacing: Space.s4, alignment: .top)],
-                alignment: .leading, spacing: Space.s4
+        GalleryThemed { palette, _ in
+            GSpec(
+                "CoreAccent",
+                "The one accent: selection, the main button, switches. Settings, Appearance; graphite by default."
             ) {
-                ForEach(CoreAccent.allCases, id: \.self) { a in
-                    GVariant(a.title + (accent.accent == a ? " (in use)" : "")) {
-                        VStack(alignment: .leading, spacing: Space.s1) {
-                            coreShape(Radius.control).fill(a.fill).frame(width: 72, height: 36)
-                                .overlay { Text("Fill").coreFont(size: MacTextSize.meta).foregroundStyle(.white) }
-                            Text("Ink Aa").coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(a.ink)
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 80), spacing: Space.s4, alignment: .top)],
+                    alignment: .leading, spacing: Space.s4
+                ) {
+                    ForEach(CoreAccent.allCases, id: \.self) { a in
+                        GVariant(a.title + (palette.accent == a ? " (in use)" : "")) {
+                            VStack(alignment: .leading, spacing: Space.s1) {
+                                coreShape(Radius.control).fill(a.fill).frame(width: 72, height: 36)
+                                    .overlay { Text("Fill").coreFont(size: MacTextSize.meta).foregroundStyle(.white) }
+                                Text("Ink Aa").coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(
+                                    a.ink)
+                            }
                         }
                     }
                 }
             }
-        }
-        GSpec(
-            "GlassInk status hues",
-            "Status only, always with a word: green ok, amber needs you, red error, slate quiet."
-        ) {
-            HStack(spacing: Space.s4) {
-                ForEach(
-                    [
-                        ("Ok", GlassInk.green), ("Needs you", GlassInk.amber), ("Error", GlassInk.red),
-                        ("Quiet", GlassInk.slate),
-                    ],
-                    id: \.0
-                ) { name, hue in
-                    GVariant(name) {
-                        VStack(alignment: .leading, spacing: Space.s1) {
-                            coreShape(Radius.control).fill(hue).frame(width: 72, height: 36)
-                            Text("Ink Aa").coreFont(size: MacTextSize.body, weight: .semibold)
-                                .foregroundStyle(GlassInk.ink(hue))
+            GSpec(
+                "Hue",
+                "Status only, always with a word: green ok, amber needs you, red error, slate quiet."
+            ) {
+                HStack(spacing: Space.s4) {
+                    ForEach([("Ok", Hue.green), ("Needs you", .amber), ("Error", .red), ("Quiet", .slate)], id: \.0) {
+                        name, hue in
+                        GVariant(name) {
+                            VStack(alignment: .leading, spacing: Space.s1) {
+                                coreShape(Radius.control).fill(palette.fill(hue)).frame(width: 72, height: 36)
+                                Text("Ink Aa").coreFont(size: MacTextSize.body, weight: .semibold)
+                                    .foregroundStyle(palette.ink(hue))
+                            }
                         }
                     }
                 }
@@ -50,6 +48,8 @@ extension AinkradGallery {
                     [
                         ("primary", GlassInk.primary), ("secondary", GlassInk.secondary), ("track", GlassInk.track),
                         ("well", GlassInk.well), ("wellHover", GlassInk.wellHover), ("wellEdge", GlassInk.wellEdge),
+                        ("selection", GlassInk.selection), ("dim", GlassInk.dim), ("dimHover", GlassInk.dimHover),
+                        ("card", GlassInk.card),
                     ], id: \.0
                 ) { name, c in
                     GVariant(name) { coreShape(Radius.control).fill(c).frame(width: 72, height: 36) }
@@ -79,16 +79,18 @@ extension AinkradGallery {
                 }
             }
         }
-        GSpec("Space", "The spacing scale: every gap and padding is one of these.") {
-            HStack(alignment: .bottom, spacing: Space.s4) {
-                ForEach(
-                    [
-                        ("s1", Space.s1), ("s2", Space.s2), ("s3", Space.s3), ("s4", Space.s4), ("s5", Space.s5),
-                        ("s6", Space.s6), ("s8", Space.s8),
-                    ], id: \.0
-                ) { name, v in
-                    GVariant("\(name) \(Int(v))") {
-                        coreShape(2).fill(GlassInk.blue).frame(width: v, height: v)
+        GalleryThemed { palette, _ in
+            GSpec("Space", "The spacing scale: every gap and padding is one of these.") {
+                HStack(alignment: .bottom, spacing: Space.s4) {
+                    ForEach(
+                        [
+                            ("s1", Space.s1), ("s2", Space.s2), ("s3", Space.s3), ("s4", Space.s4), ("s5", Space.s5),
+                            ("s6", Space.s6), ("s8", Space.s8),
+                        ], id: \.0
+                    ) { name, v in
+                        GVariant("\(name) \(Int(v))") {
+                            coreShape(2).fill(palette.accent.fill).frame(width: v, height: v)
+                        }
                     }
                 }
             }
@@ -125,26 +127,36 @@ extension AinkradGallery {
                 }
             }
         }
-        GSpec(
-            "CoreWallpaper",
-            "Twenty-four wallpapers plus Sky and Plain, each with a night (left) and a day (right) version."
-        ) {
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: Space.s3, alignment: .top), count: 4),
-                alignment: .leading, spacing: Space.s3
+        GalleryThemed { _, wallpaper in
+            GSpec(
+                "CoreWallpaper",
+                "Twenty-four wallpapers plus Sky and Plain, each with a night (left) and a day (right) version."
             ) {
-                ForEach(CoreWallpaper.presets, id: \.self) { w in
-                    GVariant(w.title + (wallpaper.choice == w ? " (in use)" : "")) {
-                        HStack(spacing: 2) {
-                            WallpaperView(w, day: false, thumb: true)
-                            WallpaperView(w, day: true, thumb: true)
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: Space.s3, alignment: .top), count: 4),
+                    alignment: .leading, spacing: Space.s3
+                ) {
+                    ForEach(CoreWallpaper.allCases, id: \.self) { w in
+                        GVariant(w.title + (wallpaper.choice == w ? " (in use)" : "")) {
+                            HStack(spacing: 2) {
+                                WallpaperView(w, theme: .night, thumb: true)
+                                WallpaperView(w, theme: .day, thumb: true)
+                            }
+                            .frame(height: 64)
+                            .clipShape(coreShape(Radius.control))
                         }
-                        .frame(height: 64)
-                        .clipShape(coreShape(Radius.control))
                     }
                 }
             }
         }
     }
+}
+
+/// Hands a gallery section what `coreTheme()` set: the sections are properties of the gallery root, which sits outside it.
+struct GalleryThemed<Content: View>: View {
+    @Environment(\.corePalette) private var palette
+    @Environment(WallpaperPrefs.self) private var wallpaper
+    @ViewBuilder let content: (Palette, WallpaperPrefs) -> Content
+    var body: some View { content(palette, wallpaper) }
 }
 #endif
