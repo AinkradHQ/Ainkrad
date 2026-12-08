@@ -494,6 +494,8 @@ impl Session {
                     tool_call,
                     options,
                 }));
+                // What hello reports: Core keeps the open question only for `asking`.
+                self.set_state(SessionState::Asking);
             }
             (Some(method), Some(id)) => {
                 let error = json!({ "code": -32601, "message": format!("{method} isn't offered") });
