@@ -252,3 +252,100 @@ async fn an_ended_session_keeps_nothing() {
         "an ended session keeps nothing"
     );
 }
+
+#[tokio::test]
+async fn past_its_limit_a_session_keeps_the_newest_rows_and_a_gap() {
+    use ainkrad_runner::outbox::{Limits, Outbox};
+    let dir = tempfile::tempdir().unwrap();
+    let id = SessionId::generate();
+    let chunk = || {
+        Update::Acp(
+            serde_json::json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "x" } }),
+        )
+    };
+    let kept = || -> Vec<(u64, Option<(u64, u64)>)> {
+        let mut rows = Vec::new();
+        for line in std::fs::read_to_string(
+            dir.path()
+                .join("sessions")
+                .join(id.as_str())
+                .join("rows.jsonl"),
+        )
+        .unwrap()
+        .lines()
+        {
+            let row: SessionUpdateRow = serde_json::from_str(line).unwrap();
+            let gap = match row.update {
+                Update::Gap { from, to } => Some((from, to)),
+                _ => None,
+            };
+            rows.push((row.seq, gap));
+        }
+        rows
+    };
+
+    // Nobody reads the link, so nothing is acked.
+    let (up, _link) = mpsc::channel(1);
+    let (outbox, _) = Outbox::open_with(
+        dir.path(),
+        up,
+        Limits {
+            rows: 10,
+            bytes: 1 << 20,
+        },
+    );
+    for _ in 0..11 {
+        outbox.push(&id, chunk());
+    }
+    // Over 10: down to 9 with the gap, which takes the last dropped seq.
+    let rows = kept();
+    assert_eq!(rows[0], (3, Some((1, 3))));
+    assert_eq!(
+        rows[1..].iter().map(|r| r.0).collect::<Vec<_>>(),
+        (4..=11).collect::<Vec<_>>()
+    );
+
+    // A later drop grows the same gap; numbering goes on.
+    for _ in 0..2 {
+        outbox.push(&id, chunk());
+    }
+    let rows = kept();
+    assert_eq!(rows.len(), 9);
+    assert_eq!(rows[0], (5, Some((1, 5))));
+    assert_eq!(rows.last().unwrap().0, 13);
+    assert_eq!(outbox.next_seq(&id), 14);
+
+    // The byte limit drops rows the same way.
+    let dir2 = tempfile::tempdir().unwrap();
+    let (up, _link) = mpsc::channel(1);
+    let (small, _) = Outbox::open_with(
+        dir2.path(),
+        up,
+        Limits {
+            rows: 10_000,
+            bytes: 2_000,
+        },
+    );
+    for _ in 0..100 {
+        small.push(&id, chunk());
+    }
+    let file = dir2
+        .path()
+        .join("sessions")
+        .join(id.as_str())
+        .join("rows.jsonl");
+    assert!(std::fs::metadata(&file).unwrap().len() <= 2_000);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .starts_with(r#"{"seq":"#)
+    );
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .contains(r#""kind":"gap""#)
+    );
+}

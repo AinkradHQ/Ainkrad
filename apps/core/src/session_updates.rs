@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use ainkrad_protocol::api::{SessionState, SessionUpdateRow};
+use ainkrad_protocol::api::{SessionState, SessionUpdateRow, Update};
 use ainkrad_protocol::link::{Ack, Down, SessionMark};
 use laravel::db::{self, col};
 use laravel::model::update;
@@ -40,12 +40,15 @@ pub async fn ingest(
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
         // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
-        // row after a missing one isn't stored: the ack says where the machine resends from.
+        // row after a missing one isn't stored: the ack says where the machine resends from. A
+        // `gap` stands for the rows the machine dropped, `from` to `to`, and takes the seq `to`:
+        // it fills the hole when it starts at or before the next seq.
         for row in rows {
             if row.seq as i64 <= last {
                 continue;
             }
-            if row.seq as i64 != last + 1 {
+            let fills = matches!(row.update, Update::Gap { from, .. } if from as i64 <= last + 1);
+            if row.seq as i64 != last + 1 && !fills {
                 break;
             }
             let stored = serde_json::to_value(&row)?;
