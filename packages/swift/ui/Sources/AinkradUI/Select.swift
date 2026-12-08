@@ -25,8 +25,6 @@ public struct CoreSelect<Value: Hashable>: View {
     let error: String?
     @State private var open = false
     @Environment(\.corePalette) private var palette
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.coreForcedInteraction) private var forced
 
     public init(
         _ label: String?, selection: Binding<Value>, options: [CoreSelectOption<Value>], error: String? = nil
@@ -38,13 +36,10 @@ public struct CoreSelect<Value: Hashable>: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: Space.s1) {
-            if let label { CoreFieldLabel(label) }
+        CoreFormField(label: label, error: error) {
             CoreDropdown(items: items, isPresented: $open) { field }
-                .coreDimWhenDisabled(enabled)
                 .accessibilityLabel(label ?? "Choose")
                 .accessibilityValue(current?.title ?? "")
-            if let error { CoreFieldError(error) }
         }
     }
 
@@ -52,7 +47,9 @@ public struct CoreSelect<Value: Hashable>: View {
 
     private var items: [CoreDropdownItem] {
         options.map { o in
-            CoreDropdownItem(o.title, symbol: o.symbol, checked: o.value == selection, note: o.note) {
+            CoreDropdownItem(
+                o.title, id: AnyHashable(o.value), symbol: o.symbol, checked: o.value == selection, note: o.note
+            ) {
                 selection = o.value
             }
         }
@@ -73,6 +70,6 @@ public struct CoreSelect<Value: Hashable>: View {
         .padding(.horizontal, Space.s3)
         .frame(maxWidth: .infinity, minHeight: MacSize.controlLg)
         .contentShape(coreShape(Radius.control))
-        .coreFieldSurface(focused: open || forced == .focused, error: error != nil)
+        .coreFieldSurface(focused: open, error: error != nil)
     }
 }

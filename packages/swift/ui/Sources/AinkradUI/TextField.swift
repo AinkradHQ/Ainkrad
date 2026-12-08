@@ -22,6 +22,20 @@ public struct CoreFieldError: View {
     }
 }
 
+/// A field's label above it and its error below: the frame every form field shares.
+struct CoreFormField<Control: View>: View {
+    let label: String?
+    let error: String?
+    @ViewBuilder let control: Control
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s1) {
+            if let label { CoreFieldLabel(label) }
+            control
+            if let error { CoreFieldError(error) }
+        }
+    }
+}
+
 /// A one-line text field in a rounded-rect well, with its label above and an error below.
 /// States: rest, focus (the one ring), error, disabled.
 public struct CoreTextField: View {
@@ -32,9 +46,9 @@ public struct CoreTextField: View {
     let mono: Bool
     let big: Bool
     let suffix: String?
+    /// Dots while typing (`CoreSecureField`).
+    var secure = false
     @Environment(\.corePalette) private var palette
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.coreForcedInteraction) private var forced
     @FocusState private var focused: Bool
 
     public init(
@@ -54,37 +68,49 @@ public struct CoreTextField: View {
     private var fieldDesign: Font.Design { mono ? .monospaced : .default }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: Space.s1) {
-            CoreFieldLabel(label)
-            TextField("", text: $text)
-                .textFieldStyle(.plain)
-                .coreFont(size: fieldSize, design: fieldDesign)
-                .multilineTextAlignment(big ? .center : .leading)
-                .coreDayPlaceholder(
-                    placeholder, empty: text.isEmpty, size: fieldSize, design: fieldDesign,
-                    alignment: big ? .center : .leading
-                )
-                .autocorrectionDisabled()
-                .focused($focused)
-                .padding(.horizontal, Space.s3)
-                .frame(minHeight: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg)
-                .overlay(alignment: .trailing) {
-                    if let suffix {
-                        Text(suffix).coreFont(size: MacTextSize.meta, design: .monospaced)
-                            .foregroundStyle(palette.text2).padding(.trailing, Space.s3).allowsHitTesting(false)
-                    }
+        CoreFormField(label: label, error: error) {
+            Group {
+                if secure { SecureField("", text: $text) } else { TextField("", text: $text) }
+            }
+            .textFieldStyle(.plain)
+            .coreFont(size: fieldSize, design: fieldDesign)
+            .multilineTextAlignment(big ? .center : .leading)
+            .coreFieldPlaceholder(
+                placeholder, empty: text.isEmpty, size: fieldSize, design: fieldDesign,
+                alignment: big ? .center : .leading
+            )
+            .autocorrectionDisabled()
+            .focused($focused)
+            .padding(.horizontal, Space.s3)
+            .frame(minHeight: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg)
+            .overlay(alignment: .trailing) {
+                if let suffix {
+                    Text(suffix).coreFont(size: MacTextSize.meta, design: .monospaced)
+                        .foregroundStyle(palette.text2).padding(.trailing, Space.s3).allowsHitTesting(false)
                 }
-                .coreFieldSurface(focused: focused || forced == .focused, error: error != nil)
-                .coreDimWhenDisabled(enabled)
-                .accessibilityLabel(label)
-            if let error { CoreFieldError(error) }
+            }
+            .coreFieldSurface(focused: focused, error: error != nil)
+            .accessibilityLabel(label)
         }
     }
+}
+
+/// A one-line field for a value that goes in and never comes back: dots while typing, no show, no copy. The well, label,
+/// focus and error line of `CoreTextField`. The text lives only in the binding the caller gives it.
+public struct CoreSecureField: View {
+    let field: CoreTextField
+    public init(_ label: String, placeholder: String, text: Binding<String>, error: String? = nil) {
+        var field = CoreTextField(label, placeholder: placeholder, text: text, error: error)
+        field.secure = true
+        self.field = field
+    }
+    public var body: some View { field }
 }
 
 extension View {
     /// The one surface every form field sits on (Ahmed, 2026-11-06): a plain well at night, a light glass piece by day.
     /// Hover lightens it, focus lightens it more and lifts the edge; an error turns the edge the fail tone. No focus ring.
+    /// Disabled dims it.
     public func coreFieldSurface(focused: Bool = false, error: Bool = false, radius: CGFloat = Radius.control)
         -> some View
     {
@@ -97,25 +123,25 @@ private struct FieldSurface: ViewModifier {
     let error: Bool
     let radius: CGFloat
     @Environment(\.corePalette) private var palette
-    @Environment(\.coreForcedInteraction) private var forced
-    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
 
     func body(content: Content) -> some View {
-        let lit = hovering || forced == .hover
-        content
-            .background { fill(lit: lit) }
-            // The edge only where it says something: an error, focus, or Increase Contrast (Ahmed, 2026-11-15: no outlines).
-            .overlay {
-                if error || focused || palette.increased { coreShape(radius).strokeBorder(edge, lineWidth: 1) }
-            }
-            .onHover { hovering = $0 }
-            .coreAnimation(Motion.out(Motion.hover), value: lit)
-            .coreAnimation(Motion.out(Motion.hover), value: focused)
-    }
-
-    /// One structure in both themes (Ahmed, 2026-11-15): the well, a stronger well on hover or focus. Only the ink differs.
-    private func fill(lit: Bool) -> some View {
-        coreShape(radius).fill(focused || lit ? GlassInk.wellHover : GlassInk.well)
+        CoreControl(focused: focused) { state in
+            content
+                // One structure in both themes (Ahmed, 2026-11-15): the well, a stronger well on hover or focus.
+                .background {
+                    coreShape(radius).fill(state.focused || state.hover ? GlassInk.wellHover : GlassInk.well)
+                }
+                // The edge only where it says something: an error, focus, or Increase Contrast (Ahmed, 2026-11-15: no
+                // outlines).
+                .overlay {
+                    if error || state.focused || palette.increased {
+                        coreShape(radius).strokeBorder(edge, lineWidth: 1)
+                    }
+                }
+                .coreAnimation(Motion.out(Motion.hover), value: state.focused)
+        }
+        .coreDimWhenDisabled(enabled)
     }
 
     private var edge: Color {
@@ -125,17 +151,21 @@ private struct FieldSurface: ViewModifier {
 }
 
 /// A field's placeholder, drawn by us in the secondary ink in both themes, so night and day match (Ahmed, 2026-11-15).
-private struct DayPlaceholder: ViewModifier {
+/// `lines: nil` lets it wrap (a text area); `inset` lines it up with text the field draws indented.
+private struct FieldPlaceholder: ViewModifier {
     let text: String
     let empty: Bool
     let size: CGFloat
     let design: Font.Design
     let alignment: Alignment
+    let lines: Int?
+    let inset: CGFloat
     @Environment(\.corePalette) private var palette
     func body(content: Content) -> some View {
         content.overlay(alignment: alignment) {
             if empty {
-                Text(text).coreFont(size: size, design: design).foregroundStyle(palette.text2).lineLimit(1)
+                Text(text).coreFont(size: size, design: design).foregroundStyle(palette.text2).lineLimit(lines)
+                    .padding(.horizontal, inset)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -144,9 +174,12 @@ private struct DayPlaceholder: ViewModifier {
 }
 
 extension View {
-    func coreDayPlaceholder(
-        _ text: String, empty: Bool, size: CGFloat, design: Font.Design = .default, alignment: Alignment = .leading
+    func coreFieldPlaceholder(
+        _ text: String, empty: Bool, size: CGFloat, design: Font.Design = .default, alignment: Alignment = .leading,
+        lines: Int? = 1, inset: CGFloat = 0
     ) -> some View {
-        modifier(DayPlaceholder(text: text, empty: empty, size: size, design: design, alignment: alignment))
+        modifier(
+            FieldPlaceholder(
+                text: text, empty: empty, size: size, design: design, alignment: alignment, lines: lines, inset: inset))
     }
 }

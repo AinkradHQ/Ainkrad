@@ -33,25 +33,13 @@ public struct CoreQuietPressStyle: ButtonStyle {
     let hoverFill: Bool
     public init(hoverFill: Bool = false) { self.hoverFill = hoverFill }
     public func makeBody(configuration: Configuration) -> some View {
-        QuietPressBody(configuration: configuration, hoverFill: hoverFill)
-    }
-}
-
-private struct QuietPressBody: View {
-    let configuration: ButtonStyleConfiguration
-    let hoverFill: Bool
-    private let radius = Radius.cardMac
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.coreForcedInteraction) private var forced
-    @State private var hovering = false
-    private var pressed: Bool { configuration.isPressed || forced == .pressed }
-    var body: some View {
-        configuration.label
-            .background { coreShape(radius).fill(hoverFill && (hovering || forced == .hover) ? GlassInk.well : .clear) }
-            .overlay { coreShape(radius).fill(.black.opacity(pressed && reduce ? 0.18 : 0)).allowsHitTesting(false) }
-            .scaleEffect(pressed && !reduce ? 0.98 : 1)
-            .animation(Motion.press(Motion.press), value: pressed)
-            .animation(Motion.out(Motion.hover), value: hovering)
-            .onHover { hovering = $0 }
+        CoreControlStyle { label, state in
+            label
+                .background {
+                    coreShape(Radius.cardMac).fill(hoverFill && state.hover ? GlassInk.well : .clear)
+                }
+                .corePress(state.pressed, scale: 0.98, shade: Radius.cardMac)
+        }
+        .makeBody(configuration: configuration)
     }
 }

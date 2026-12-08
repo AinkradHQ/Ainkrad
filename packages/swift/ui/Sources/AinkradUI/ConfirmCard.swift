@@ -1,27 +1,32 @@
 import SwiftUI
 
-#if os(macOS)
-import AppKit
-#endif
-
-/// One choice in a confirmation.
+/// One choice in a confirmation or a modal card.
 public struct ConfirmChoice: Identifiable {
-    public let id = UUID()
+    /// The same on every redraw: the label, unless the caller passes one.
+    public let id: String
     public let label: String
     public let symbol: String
     public let destructive: Bool
+    /// The lead choice of a `ModalCard`: it answers Return (the first choice when none is).
+    public let primary: Bool
     public let run: @MainActor () -> Void
-    public init(_ label: String, symbol: String, destructive: Bool = false, run: @escaping @MainActor () -> Void = {}) {
+    public init(
+        _ label: String, symbol: String, destructive: Bool = false, primary: Bool = false, id: String? = nil,
+        run: @escaping @MainActor () -> Void = {}
+    ) {
+        self.id = id ?? label
         self.label = label
         self.symbol = symbol
         self.destructive = destructive
+        self.primary = primary
         self.run = run
     }
 }
 
-/// Every confirmation in the app (Ahmed, 2026-11-05: visual, animated, keyboard driven): a coloured icon tile, a large title and the consequence, then the choices as glass tiles with their keys.
-/// ← → move between choices, Return runs the highlighted one, Esc cancels, ⌘Return runs the last (the confirm) at once.
-/// The first choice is the safe one and starts highlighted, so Return alone never destroys anything.
+/// Every confirmation in the app (Ahmed, 2026-11-05: visual, animated, keyboard driven): a coloured icon tile, a large
+/// title and the consequence, then the choices as glass tiles with their keys. ← → (and Tab) move between choices,
+/// Return runs the highlighted one, Esc cancels, ⌘Return runs the last (the confirm) at once. The first choice is the
+/// safe one and starts highlighted, so Return alone never destroys anything. The card takes keyboard focus while it is up.
 public struct ConfirmCard: View {
     let title: String
     let message: String
@@ -29,10 +34,7 @@ public struct ConfirmCard: View {
     let choices: [ConfirmChoice]
     let cancel: () -> Void
     @State private var selected = 0
-    @State private var shown = false
-    @State private var monitor: Any?
-    @Environment(\.layoutDirection) private var direction
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    @FocusState private var focused: Bool
 
     public init(
         title: String, message: String, symbol: String? = nil, choices: [ConfirmChoice], cancel: @escaping () -> Void
@@ -45,49 +47,41 @@ public struct ConfirmCard: View {
             symbol ?? (choices.contains(where: \.destructive) ? "exclamationmark.triangle" : "questionmark.circle")
     }
 
-    private var danger: Bool { choices.contains(where: \.destructive) }
-    private var hue: Hue { danger ? .red : .accent }
+    /// The key shown on choice `index`: esc on the first (the way back), ⏎ on the last (⌘⏎ when it destroys).
+    static func key(_ index: Int, of choices: [ConfirmChoice]) -> ModalKey? {
+        if index == 0 { return .cancel }
+        guard index == choices.count - 1 else { return nil }
+        return choices[index].destructive ? .command : .primary
+    }
 
     public var body: some View {
-        VStack(spacing: Space.s4) {
-            IconTile(symbol, hue: hue, size: 64, bounce: shown)
-            VStack(spacing: Space.s2) {
-                Text(title).coreFont(size: MacTextSize.large + 4, weight: .bold).multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-                Text(message).foregroundStyle(GlassInk.secondary).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .coreRise(shown, 1)
-            HStack(spacing: Space.s2) {
-                ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
-                    ChoiceTile(
-                        choice: c, on: i == selected,
-                        keys: i == 0 ? "esc" : i == choices.count - 1 ? (c.destructive ? "⌘⏎" : "⏎") : nil
-                    ) { run(i) }
+        ModalCardLayout(
+            .confirm, title: title, message: message, symbol: symbol,
+            hue: choices.contains(where: \.destructive) ? .red : .accent
+        ) {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
+                ChoiceTile(choice: c, on: i == selected, keys: Self.key(i, of: choices)?.label) { c.run() }
                     .onHover { if $0 { selected = i } }
-                }
             }
-            .coreRise(shown, 2)
+        } footer: {
             Text("\(coreArrowKeys()) choose · ⏎ run the highlighted · esc cancel").coreFont(size: MacTextSize.meta)
                 .foregroundStyle(GlassInk.secondary.opacity(0.8))
         }
-        .foregroundStyle(GlassInk.primary)
-        .padding(Space.s6)
         .frame(width: Space.s8 * 14)
         .corePanel(radius: Radius.pane + Space.s1, padding: 0)
         .shadow(color: GlassInk.shade(0.35), radius: 40, y: 16)
-        .scaleEffect(shown || reduce ? 1 : 0.97)
-        .opacity(shown ? 1 : 0)
-        .animation(Motion.modal(shown, reduce), value: shown)
+        .coreModalEntrance()
         .animation(Motion.out(Motion.hover), value: selected)
-        .onAppear {
-            shown = true
-            listen()
-        }
-        .onDisappear {
-            #if os(macOS)
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            #endif
+        .focusable().focused($focused).focusEffectDisabled()
+        .onAppear { focused = true }
+        // The tiles mirror in a right-to-left layout, so the arrows swap with them.
+        .coreSideKeys { move($0) }
+        .onKeyPress(.tab) { move(1) }
+        .onKeyPress(keys: [.return, .keypadEnter]) { press in
+            let i = press.modifiers.contains(.command) ? choices.count - 1 : selected
+            guard choices.indices.contains(i) else { return .ignored }
+            choices[i].run()
+            return .handled
         }
         .coreEscape {
             cancel()
@@ -97,30 +91,126 @@ public struct ConfirmCard: View {
         .accessibilityLabel(title)
     }
 
-    private func run(_ i: Int) {
-        guard choices.indices.contains(i) else { return }
-        choices[i].run()
+    private func move(_ step: Int) -> KeyPress.Result {
+        selected = min(max(selected + step, 0), choices.count - 1)
+        return .handled
+    }
+}
+
+/// A modal that stands in for content (a terminal that needs Touch ID, one that ended): the confirmation card's look,
+/// without taking the window's keys. The primary choice answers Return, the others ⌘1, ⌘2… (⌘0 the tenth).
+public struct ModalCard: View {
+    let title: String
+    let message: String
+    let note: String?
+    let symbol: String
+    let hue: Hue
+    let choices: [ConfirmChoice]
+    @State private var hovered: Int?
+    public init(
+        title: String, message: String, note: String? = nil, symbol: String, hue: Hue, choices: [ConfirmChoice]
+    ) {
+        self.title = title
+        self.message = message
+        self.note = note
+        self.symbol = symbol
+        self.hue = hue
+        self.choices = choices
     }
 
-    /// The keys, caught before anything else in the window while the card is up.
-    private func listen() {
-        #if os(macOS)
-        guard monitor == nil else { return }
-        // The tiles mirror in a right-to-left layout, so the arrows swap with them.
-        let flip = direction == .rightToLeft ? -1 : 1
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            switch KeyCode(rawValue: e.keyCode) {
-            // ← → swap with the tiles in a right-to-left layout.
-            case .left: selected = min(max(selected - flip, 0), choices.count - 1)
-            case .right: selected = min(max(selected + flip, 0), choices.count - 1)
-            case .tab: selected = min(selected + 1, choices.count - 1)
-            case .returnKey, .enter:
-                run(e.modifierFlags.contains(.command) ? choices.count - 1 : selected)
-            default: return e
+    /// The key of choice `index`: Return for the lead, then ⌘ and the choice's place among the others, from 1.
+    static func key(_ index: Int, lead: Int) -> ModalKey? {
+        index == lead ? .primary : .choice(index < lead ? index + 1 : index)
+    }
+
+    public var body: some View {
+        let lead = choices.firstIndex(where: \.primary) ?? 0
+        ModalCardLayout(.modal, title: title, message: message, note: note, symbol: symbol, hue: hue) {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
+                let key = Self.key(i, lead: lead)
+                ChoiceTile(choice: c, on: hovered == nil ? i == lead : hovered == i, keys: key?.label) { c.run() }
+                    .keyboardShortcut(key?.shortcut)
+                    .onHover { hovered = $0 ? i : nil }
             }
-            return nil
+        } footer: {
+            EmptyView()
         }
-        #endif
+        .frame(maxWidth: Space.s8 * 13)
+        .corePanel(radius: Radius.pane + Space.s1, padding: 0)
+        .coreModalEntrance()
+        .animation(Motion.out(Motion.hover), value: hovered)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The sizes of each modal card.
+private struct ModalCardMetrics {
+    let icon: CGFloat
+    let title: CGFloat
+    let spacing: CGFloat
+    let textSpacing: CGFloat
+    /// The words rise in at this place in the order; nil, they are there at once.
+    let textRise: Int?
+    let tilesTop: CGFloat
+    let tilesRise: Int
+    let padding: CGFloat
+    static let confirm = ModalCardMetrics(
+        icon: 64, title: MacTextSize.large + 4, spacing: Space.s4, textSpacing: Space.s2, textRise: 1, tilesTop: 0,
+        tilesRise: 2, padding: Space.s6)
+    static let modal = ModalCardMetrics(
+        icon: 56, title: MacTextSize.large + 2, spacing: Space.s3, textSpacing: Space.s3, textRise: nil,
+        tilesTop: Space.s1, tilesRise: 1, padding: Space.s5)
+}
+
+/// The card both modals draw: the icon tile bouncing in, the title, the message and an optional note, the choices in a
+/// row, then a footer. `ModalCardMetrics` keeps each card's sizes.
+private struct ModalCardLayout<Tiles: View, Footer: View>: View {
+    let metrics: ModalCardMetrics
+    let title: String
+    let message: String
+    var note: String?
+    let symbol: String
+    let hue: Hue
+    @ViewBuilder let tiles: Tiles
+    @ViewBuilder let footer: Footer
+    @State private var shown = false
+
+    init(
+        _ metrics: ModalCardMetrics, title: String, message: String, note: String? = nil, symbol: String, hue: Hue,
+        @ViewBuilder tiles: () -> Tiles, @ViewBuilder footer: () -> Footer
+    ) {
+        self.metrics = metrics
+        self.title = title
+        self.message = message
+        self.note = note
+        self.symbol = symbol
+        self.hue = hue
+        self.tiles = tiles()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        VStack(spacing: metrics.spacing) {
+            IconTile(symbol, hue: hue, size: metrics.icon, bounce: shown)
+            VStack(spacing: metrics.textSpacing) {
+                Text(title).coreFont(size: metrics.title, weight: .bold).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text(message).foregroundStyle(GlassInk.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let note {
+                    Text(note).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .coreRise(metrics.textRise == nil || shown, metrics.textRise ?? 0)
+            HStack(spacing: Space.s2) { tiles }
+                .padding(.top, metrics.tilesTop)
+                .coreRise(shown, metrics.tilesRise)
+            footer
+        }
+        .foregroundStyle(GlassInk.primary)
+        .padding(metrics.padding)
+        .onAppear { shown = true }
     }
 }
 
@@ -144,11 +234,7 @@ public struct ChoiceTile: View {
                 Image(systemName: choice.symbol).coreFont(size: MacTextSize.body, weight: .semibold)
                     .coreEnterBounce(on)
                 Text(choice.label).coreFont(size: MacTextSize.body, weight: .semibold)
-                if let keys {
-                    Text(keys).coreFont(size: MacTextSize.meta, weight: .medium, design: .rounded)
-                        .padding(.horizontal, 6).frame(minHeight: 20)
-                        .background(on ? .white.opacity(0.14) : GlassInk.lift(0.14), in: coreShape(Radius.chip))
-                }
+                if let keys { KeycapChip(keys, style: .choice(lit: on)) }
             }
             .foregroundStyle(on ? .white : GlassInk.primary)
             .frame(maxWidth: .infinity, minHeight: 44)
@@ -160,121 +246,28 @@ public struct ChoiceTile: View {
             .animation(Motion.out(Motion.hover), value: on)
             .contentShape(coreShape(Radius.control))
         }
-        .buttonStyle(CoreTilePress())
+        .buttonStyle(CoreControlStyle { label, state in label.corePress(state.pressed, shade: 0) })
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// A modal that stands in for content (a terminal that needs Touch ID, one that ended): the confirmation card's look,
-/// without taking the window's keys. The primary choice answers Return.
-public struct ModalCard: View {
-    let title: String
-    let message: String
-    let note: String?
-    let symbol: String
-    let hue: Hue
-    let choices: [(choice: ConfirmChoice, primary: Bool)]
-    @State private var shown = false
-    @State private var hovered: Int?
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    public init(
-        title: String, message: String, note: String? = nil, symbol: String, hue: Hue,
-        choices: [(choice: ConfirmChoice, primary: Bool)]
-    ) {
-        self.title = title
-        self.message = message
-        self.note = note
-        self.symbol = symbol
-        self.hue = hue
-        self.choices = choices
-    }
-    public var body: some View {
-        VStack(spacing: Space.s3) {
-            IconTile(symbol, hue: hue, size: 56, bounce: shown)
-            Text(title).coreFont(size: MacTextSize.large + 2, weight: .bold).multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-            Text(message).foregroundStyle(GlassInk.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if let note {
-                Text(note).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            // The lead choice (the primary, else the first) answers Return; the others ⌘1, ⌘2… Every key is on its tile.
-            let lead = choices.firstIndex { $0.primary } ?? 0
-            if !choices.isEmpty {
-                HStack(spacing: Space.s2) {
-                    ForEach(Array(choices.enumerated()), id: \.element.choice.id) { i, c in
-                        let n = i < lead ? i + 1 : i
-                        ChoiceTile(
-                            choice: c.choice, on: hovered == nil ? i == lead : hovered == i,
-                            keys: i == lead ? "⏎" : "⌘\(n)"
-                        ) {
-                            c.choice.run()
-                        }
-                        .keyboardShortcut(
-                            i == lead
-                                ? KeyboardShortcut.defaultAction
-                                : KeyboardShortcut(KeyEquivalent(Character("\(min(n, 9))")), modifiers: .command)
-                        )
-                        .onHover { hovered = $0 ? i : nil }
-                    }
-                }
-                .padding(.top, Space.s1)
-                .coreRise(shown, 1)
-            }
-        }
-        .foregroundStyle(GlassInk.primary)
-        .padding(Space.s5)
-        .frame(maxWidth: Space.s8 * 13)
-        .corePanel(radius: Radius.pane + Space.s1, padding: 0)
-        .scaleEffect(shown || reduce ? 1 : 0.97)
-        .opacity(shown ? 1 : 0)
-        .animation(Motion.modal(shown, reduce), value: shown)
-        .animation(Motion.out(Motion.hover), value: hovered)
-        .onAppear { shown = true }
-        .accessibilityElement(children: .contain)
-    }
-}
-
-/// A modal's picture and colour from its title, so every dialog has one without each call site choosing.
-public enum ModalLook {
-    public static func of(_ title: String) -> (symbol: String, hue: Hue) {
-        let t = title.lowercased()
-        func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
-        if t.hasPrefix("lend ") { return ("key.horizontal", .accent) }  // not "end "
-        if has("revoke", "remove", "delete", "forget", "kill", "end ", "end this", "stop") {
-            return ("trash", .red)
-        }
-        if has("rename") { return ("pencil", .accent) }
-        if has("may do", "access", "scope") { return ("lock.shield", .accent) }
-        if has("secret", "lease") { return ("key.horizontal", .accent) }
-        if has("pool") { return ("square.stack.3d.up", .accent) }
-        if has("account", "connect") { return ("person.crop.circle.badge.plus", .accent) }
-        if has("device", "pair") { return ("laptopcomputer.and.iphone", .accent) }
-        if has("terminal") { return ("terminal", .slate) }
-        if has("session", "agent") { return ("sparkles", .accent) }
-        if has("switch", "setting") { return ("slider.horizontal.3", .accent) }
-        if has("add", "new", "create") { return ("plus.circle", .accent) }
-        return ("sparkles", .accent)
     }
 }
 
 /// The header every dialog shares: its icon tile (bouncing in), a big title, and an optional close at the right.
 public struct ModalHeader: View {
     let title: String
-    let symbol: String?
+    let symbol: String
+    let hue: Hue
     let close: (() -> Void)?
     @State private var shown = false
-    public init(_ title: String, symbol: String? = nil, close: (() -> Void)? = nil) {
+    public init(_ title: String, symbol: String, hue: Hue = .accent, close: (() -> Void)? = nil) {
         self.title = title
         self.symbol = symbol
+        self.hue = hue
         self.close = close
     }
     public var body: some View {
-        let look = ModalLook.of(title)
         HStack(spacing: Space.s3) {
-            IconTile(symbol ?? look.symbol, hue: look.hue, size: 44, bounce: shown)
+            IconTile(symbol, hue: hue, size: 44, bounce: shown)
             Text(title).coreFont(size: MacTextSize.large + 2, weight: .bold).accessibilityAddTraits(.isHeader)
             Spacer(minLength: Space.s2)
             if let close { CoreIconButton(symbol: "xmark", label: "Close", action: close) }

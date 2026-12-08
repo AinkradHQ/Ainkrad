@@ -88,13 +88,13 @@ extension AinkradGallery {
                 LinkBanner(.restarted, dismiss: {})
             }
         }
-        GSpec("CoreToast", "A short message at the bottom, often with Undo.") {
+        GSpec("CoreToast", "A short message at the top of the window, often with Undo.") {
             VStack(alignment: .leading, spacing: Space.s2) {
-                CoreToast("Session closed", undo: {})
-                CoreToast("Settings saved", kind: .info)
-                CoreToast("Backup is two days old", kind: .warn)
-                CoreToast("Could not reach the runner", kind: .error, actionTitle: "Retry", undo: {})
-                Button("Show a live toast") { toast = ToastItem("Terminal moved", undo: {}) }
+                CoreToast(ToastItem("Session closed", action: .undo {}))
+                CoreToast(ToastItem("Settings saved", kind: .info))
+                CoreToast(ToastItem("Backup is two days old", kind: .warn))
+                CoreToast(ToastItem("Could not reach the runner", kind: .error, action: .custom("Retry") {}))
+                Button("Show a live toast") { toast = ToastItem("Terminal moved", action: .undo {}) }
                     .buttonStyle(CoreButtonStyle(.secondary))
             }
         }

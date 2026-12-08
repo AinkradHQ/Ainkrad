@@ -104,9 +104,8 @@ public struct CoreSkeleton<S: Shape>: View {
     public var body: some View {
         shape.fill(GlassInk.wellHover)
             .opacity(reduce || beat ? 1 : 0.5)
-            .animation(reduce ? nil : .easeInOut(duration: Motion.tick).repeatForever(autoreverses: true), value: beat)
+            .coreLoop(.easeInOut(duration: Motion.tick).repeatForever(autoreverses: true), value: beat)
             .onAppear { beat = true }
-            .coreBreathing(reduce)
             .accessibilityHidden(true)
     }
 }

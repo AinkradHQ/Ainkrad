@@ -40,16 +40,13 @@ private struct PaneFrame<Content: View>: View {
     }
 }
 
-/// Square icon button: a glyph on a rounded rectangle that lights on hover and shows the focus ring.
+/// Square icon button: a glyph on a rounded rectangle that lights on hover and shows the focus look.
 public struct CoreIconButton: View {
     let symbol: String
     let label: String
     let selected: Bool
     let action: () -> Void
-    @Environment(\.corePalette) private var palette
     @Environment(\.isEnabled) private var enabled
-    @FocusState private var focused: Bool
-    @State private var hovering = false
 
     public init(symbol: String, label: String, selected: Bool = false, action: @escaping () -> Void) {
         self.symbol = symbol
@@ -63,18 +60,21 @@ public struct CoreIconButton: View {
             Image(systemName: symbol)
                 .coreFont(size: MacTextSize.body, weight: .medium)
                 .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                .background(
-                    selected ? GlassInk.selection : hovering ? GlassInk.dimHover : .clear, in: coreShape(Radius.control)
-                )
-                .contentShape(coreShape(Radius.control))
         }
-        .buttonStyle(CoreTilePress())
+        .buttonStyle(
+            CoreControlStyle { label, state in
+                label
+                    .background(
+                        selected ? GlassInk.selection : state.hover ? GlassInk.dimHover : .clear,
+                        in: coreShape(Radius.control)
+                    )
+                    .contentShape(coreShape(Radius.control))
+                    .corePress(state.pressed, shade: 0)
+                    .coreFocusRing(state.focused, radius: Radius.control)
+            }
+        )
         .coreDimWhenDisabled(enabled)
-        .focused($focused)
         .focusEffectDisabled()
-        .coreFocusRing(CoreInputMode.showsFocus(focused), radius: Radius.control)
-        .onHover { hovering = $0 }
-        .animation(Motion.out(Motion.hover), value: hovering)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -86,12 +86,44 @@ public struct CoreKeycap: View {
     @Environment(\.corePalette) private var palette
     public init(_ keys: String) { self.keys = keys }
     public var body: some View {
-        Text(keys)
-            .coreFont(size: MacTextSize.meta, weight: .medium)
-            .foregroundStyle(palette.text2)
-            .padding(.horizontal, Space.s2)
-            .frame(minWidth: MacSize.chip, minHeight: MacSize.chip)
-            .background(GlassInk.dim, in: coreShape(Radius.chip))
-            .accessibilityLabel(keys)
+        KeycapChip(keys, style: .plain).foregroundStyle(palette.text2).accessibilityLabel(keys)
+    }
+}
+
+/// The one keycap chip: on a button (`coreShortcut`), on a modal's choice tile, or on its own (`CoreKeycap`). The ink
+/// comes from around it.
+struct KeycapChip: View {
+    enum Style {
+        /// On a button; `solid` when the button is a filled tile.
+        case button(solid: Bool)
+        /// On a choice tile; `lit` when the tile is highlighted.
+        case choice(lit: Bool)
+        case plain
+    }
+    let keys: String
+    let style: Style
+    init(_ keys: String, style: Style) {
+        self.keys = keys
+        self.style = style
+    }
+
+    var body: some View {
+        switch style {
+        case .button(let solid):
+            // fixedSize: a keycap never gives way to its label ("Deny ⌘⌫" drew as "⌘…" on a small button).
+            Text(keys).coreFont(size: 10, weight: .medium, design: .rounded).fixedSize()
+                .padding(.horizontal, 5).frame(minHeight: 16)
+                .background(solid ? .white.opacity(0.2) : GlassInk.lift(0.16), in: coreShape(5))
+                .accessibilityHidden(true)
+        case .choice(let lit):
+            Text(keys).coreFont(size: MacTextSize.meta, weight: .medium, design: .rounded)
+                .padding(.horizontal, 6).frame(minHeight: 20)
+                .background(lit ? .white.opacity(0.14) : GlassInk.lift(0.14), in: coreShape(Radius.chip))
+        case .plain:
+            Text(keys).coreFont(size: MacTextSize.meta, weight: .medium)
+                .padding(.horizontal, Space.s2)
+                .frame(minWidth: MacSize.chip, minHeight: MacSize.chip)
+                .background(GlassInk.dim, in: coreShape(Radius.chip))
+        }
     }
 }

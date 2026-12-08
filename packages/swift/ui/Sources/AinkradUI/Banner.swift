@@ -50,19 +50,15 @@ public struct ConnectionBanner: View {
 
     public var body: some View {
         let ink = palette.tone(state.tone)
-        HStack(alignment: .center, spacing: Space.s3) {
-            Group {
-                if state == .loading || state == .reconnecting {
-                    ProgressView().controlSize(.small).frame(width: 32, height: 32).accessibilityHidden(true)
-                } else {
-                    ToneGlyph(symbol: state.symbol, ink: ink, size: 32)
-                }
+        BannerRow(title: state.title, gap: Space.s2) {
+            if state == .loading || state == .reconnecting {
+                ProgressView().controlSize(.small).frame(width: 32, height: 32).accessibilityHidden(true)
+            } else {
+                ToneGlyph(symbol: state.symbol, ink: ink, size: 32)
             }
-            VStack(alignment: .leading, spacing: Space.s1 / 2) {
-                Text(state.title).coreFont(size: MacTextSize.headline, weight: .semibold)
-                Text(state.detail).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
-            }
-            Spacer(minLength: Space.s2)
+        } detail: {
+            Text(state.detail).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+        } action: {
             if let retry, state != .loading {
                 Button("Retry", action: retry).buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }

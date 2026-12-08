@@ -23,15 +23,7 @@ public struct CoreCheckbox: View {
             isOn.toggle()
         } label: {
             HStack(alignment: .center, spacing: Space.s2) {
-                coreShape(4)
-                    .fill(isOn ? palette.accent.fill : GlassInk.well)
-                    .overlay { if !isOn { coreShape(4).strokeBorder(GlassInk.track, lineWidth: 1.5) } }
-                    .overlay {
-                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                            .opacity(isOn ? 1 : 0)
-                    }
-                    .frame(width: 16, height: 16)
-                    .animation(Motion.out(Motion.hover), value: isOn)
+                CheckGlyph(on: isOn, style: .checkbox).animation(Motion.out(Motion.hover), value: isOn)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).coreFont(
                         size: MacTextSize.body, weight: .semibold, design: mono ? .monospaced : .default)
@@ -46,5 +38,34 @@ public struct CoreCheckbox: View {
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
+    }
+}
+
+/// The tick box of a checkbox and a scope tile: a rounded square (never a circle), the accent with a white check when on.
+struct CheckGlyph: View {
+    enum Style {
+        /// `CoreCheckbox`: 16 pt on a well.
+        case checkbox
+        /// `ScopeTile`: 18 pt, clear when off, a faint white edge when on.
+        case tile
+    }
+    let on: Bool
+    let style: Style
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        let tile = style == .tile
+        let shape = coreShape(tile ? Radius.chip : 4)
+        shape
+            .fill(on ? palette.accent.fill : tile ? .clear : GlassInk.well)
+            .overlay {
+                shape.strokeBorder(on ? (tile ? .white.opacity(0.25) : .clear) : GlassInk.track, lineWidth: 1.5)
+            }
+            .overlay {
+                Image(systemName: "checkmark").coreFont(size: tile ? 11 : 10, weight: .bold).foregroundStyle(.white)
+                    .opacity(on ? 1 : 0)
+            }
+            .frame(width: tile ? 18 : 16, height: tile ? 18 : 16)
+            .accessibilityHidden(true)
     }
 }

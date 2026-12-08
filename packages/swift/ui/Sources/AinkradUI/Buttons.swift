@@ -30,7 +30,10 @@ public struct CoreButtonStyle: ButtonStyle {
         self.busy = busy
     }
     public func makeBody(configuration: Configuration) -> some View {
-        CoreButtonBody(configuration: configuration, kind: kind, size: size, busy: busy)
+        CoreControlStyle { label, state in
+            CoreButtonBody(label: label, state: state, kind: kind, size: size, busy: busy)
+        }
+        .makeBody(configuration: configuration)
     }
 }
 
@@ -43,20 +46,14 @@ extension View {
 }
 
 private struct CoreButtonBody: View {
-    let configuration: ButtonStyleConfiguration
+    let label: ButtonStyleConfiguration.Label
+    let state: CoreControlState
     let kind: CoreButtonKind
     let size: CoreButtonSize
     let busy: Bool
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.coreForcedInteraction) private var forced
     @Environment(\.coreKeycap) private var keycap
-    @Environment(\.isFocused) private var isFocused
     @Environment(\.corePalette) private var palette
-    @State private var hovering = false
-
-    private var pressed: Bool { configuration.isPressed || forced == .pressed }
-    private var hover: Bool { hovering || forced == .hover }
 
     var body: some View {
         // White on the blue and red fills; the glass ink on the wells (dark by day).
@@ -65,30 +62,21 @@ private struct CoreButtonBody: View {
             kind == .quietDanger
             ? GlassInk.redInk : kind == .prominent ? palette.accent.buttonInk : solid ? .white : GlassInk.primary
         HStack(spacing: Space.s2) {
-            configuration.label
+            label
             // The key that runs this button, shown on it (Ahmed, 2026-11-05 and again 2026-11-21: every action keyboard
             // driven, the key visible).
-            if let keycap {
-                // fixedSize: a keycap never gives way to its label ("Deny ⌘⌫" drew as "⌘…" on a small button).
-                Text(keycap).coreFont(size: 10, weight: .medium, design: .rounded).fixedSize()
-                    .padding(.horizontal, 5).frame(minHeight: 16)
-                    .background(solid ? .white.opacity(0.2) : GlassInk.lift(0.16), in: coreShape(5))
-                    .accessibilityHidden(true)
-            }
+            if let keycap { KeycapChip(keycap, style: .button(solid: solid)) }
         }
         .help(keycap ?? "")
         .coreFont(size: size.text, weight: .semibold)
         .foregroundStyle(ink)
         .frame(minHeight: size.height)
         .padding(.horizontal, size == .small ? Space.s2 : Space.s3)
-        .modifier(ButtonSurface(kind: kind, radius: size.radius, hover: hover, darken: pressed && reduce))
+        .background { ButtonFill(kind: kind, radius: size.radius, hover: state.hover) }
         // Keyboard focus: a lighter fill and a 1 pt lift (D6), no ring.
-        .coreFocusRing(CoreInputMode.showsFocus(isFocused) || forced == .focused, radius: size.radius)
+        .coreFocusRing(state.focused, radius: size.radius)
+        .corePress(state.pressed, shade: size.radius)
         .coreDimWhenDisabled(enabled)
-        .scaleEffect(pressed && !reduce ? 0.97 : 1)
-        .coreAnimation(Motion.press(Motion.press), value: pressed)
-        .animation(Motion.out(Motion.hover), value: hover)
-        .onHover { hovering = $0 }
         .coreFocusShape(size.radius)
         // Busy keeps its label ("Starting…") and breathes, in opacity only, so it also works under Reduce Motion.
         .coreBreathing(busy)
@@ -99,49 +87,24 @@ private struct CoreButtonBody: View {
 }
 
 /// Every AinkradUI button is the app-header tile (Ahmed, 2026-11-05: "apply this style of buttons everywhere"): prominent is
-/// the accent tile, danger a red one, secondary a quiet well. No outline, glow or scale on hover (D3): hover is a fill
-/// step. Plain buttons stay quiet until hovered.
-private struct ButtonSurface: ViewModifier {
+/// the accent tile, danger a red one, secondary a quiet well. No outline, glow or scale on hover (D3, Ahmed 2026-11-15):
+/// hover is a fill step. Plain buttons stay quiet until hovered.
+private struct ButtonFill: View {
     @Environment(\.corePalette) private var palette
     let kind: CoreButtonKind
     let radius: CGFloat
     let hover: Bool
-    /// Pressed under Reduce Motion: the fill darkens instead of the button shrinking.
-    let darken: Bool
 
-    func body(content: Content) -> some View {
-        let shape = coreShape(radius)
-        let fill = kind == .danger ? GlassInk.red : palette.accent.buttonFill
-        content
-            .background {
-                switch kind {
-                case .prominent, .danger: shape.fill(fill.opacity(hover ? 0.9 : 1))
-                case .secondary: shape.fill(hover ? GlassInk.wellHover : GlassInk.well)
-                case .plain: shape.fill(hover ? GlassInk.wellHover : .clear)
-                // Quiet danger: red words, a tint only on hover.
-                case .quietDanger: shape.fill(GlassInk.red.opacity(hover ? 0.14 : 0))
-                }
-            }
-            // No outlines (Ahmed, 2026-11-15): a fill step is the only hover.
-            .overlay { shape.fill(.black.opacity(darken ? 0.18 : 0)).allowsHitTesting(false) }
-            .animation(Motion.out(Motion.hover), value: darken)
-    }
-}
-
-/// The press for glass tiles and icon buttons: scale 0.97 with the press curve; Reduce Motion darkens the tile instead.
-/// Hover and fill stay with the tile itself.
-struct CoreTilePress: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { TilePressBody(configuration: configuration) }
-}
-
-private struct TilePressBody: View {
-    let configuration: ButtonStyleConfiguration
-    @Environment(\.accessibilityReduceMotion) private var reduce
     var body: some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduce ? 0.97 : 1)
-            .overlay { Color.black.opacity(configuration.isPressed && reduce ? 0.18 : 0).allowsHitTesting(false) }
-            .animation(Motion.press(Motion.press), value: configuration.isPressed)
+        let shape = coreShape(radius)
+        switch kind {
+        case .prominent: shape.fill(palette.accent.buttonFill.opacity(hover ? 0.9 : 1))
+        case .danger: shape.fill(GlassInk.red.opacity(hover ? 0.9 : 1))
+        case .secondary: shape.fill(hover ? GlassInk.wellHover : GlassInk.well)
+        case .plain: shape.fill(hover ? GlassInk.wellHover : .clear)
+        // Quiet danger: red words, a tint only on hover.
+        case .quietDanger: shape.fill(GlassInk.red.opacity(hover ? 0.14 : 0))
+        }
     }
 }
 
@@ -155,30 +118,40 @@ extension EnvironmentValues {
     }
 }
 
-/// The shortcuts every modal uses: Esc for the way back, Return for the main action.
-public enum ModalKey {
+/// The shortcuts every modal uses: Esc for the way back, Return for the main action, ⌘ and a number for the others.
+public enum ModalKey: Hashable, Sendable {
     case cancel
     case primary
     /// ⌘⏎: the main action of a dialog that removes something, so Return alone never destroys.
     case command
+    /// ⌘1 to ⌘9, then ⌘0 for the tenth, in the number row's order. Use `choice(_:)`: past the tenth there is no key.
+    case number(Int)
+
+    /// The key of choice `n` (counted from 1), or nil past the tenth.
+    public static func choice(_ n: Int) -> ModalKey? { (1...10).contains(n) ? .number(n) : nil }
 
     var label: String {
         switch self {
         case .cancel: "esc"
         case .primary: "⏎"
         case .command: "⌘⏎"
+        case .number(let n): "⌘\(n % 10)"
+        }
+    }
+
+    var shortcut: KeyboardShortcut {
+        switch self {
+        case .cancel: .cancelAction
+        case .primary: .defaultAction
+        case .command: KeyboardShortcut(.return, modifiers: .command)
+        case .number(let n): KeyboardShortcut(KeyEquivalent(Character("\(n % 10)")), modifiers: .command)
         }
     }
 }
 
 extension View {
     /// Runs this button with `key` and shows the key on it.
-    @ViewBuilder
     public func coreShortcut(_ key: ModalKey) -> some View {
-        switch key {
-        case .cancel: keyboardShortcut(.cancelAction).environment(\.coreKeycap, key.label)
-        case .primary: keyboardShortcut(.defaultAction).environment(\.coreKeycap, key.label)
-        case .command: keyboardShortcut(.return, modifiers: .command).environment(\.coreKeycap, key.label)
-        }
+        keyboardShortcut(key.shortcut).environment(\.coreKeycap, key.label)
     }
 }

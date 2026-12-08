@@ -56,9 +56,7 @@ public final class CoreEscape {
 private struct EscapeCloser: ViewModifier {
     let active: Bool
     let close: CoreEscape.Closer
-    @State private var token = Token()
-
-    final class Token { var id: Int? }
+    @State private var id: Int?
 
     func body(content: Content) -> some View {
         content
@@ -68,12 +66,12 @@ private struct EscapeCloser: ViewModifier {
     }
 
     private func sync() {
-        if active, token.id == nil { token.id = CoreEscape.shared.push(close) } else if !active { drop() }
+        if active, id == nil { id = CoreEscape.shared.push(close) } else if !active { drop() }
     }
 
     private func drop() {
-        if let id = token.id { CoreEscape.shared.remove(id) }
-        token.id = nil
+        if let id { CoreEscape.shared.remove(id) }
+        id = nil
     }
 }
 

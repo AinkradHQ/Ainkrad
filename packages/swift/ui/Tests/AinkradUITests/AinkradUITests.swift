@@ -94,6 +94,53 @@ struct SharedPartsTests {
         sw.flip()
         #expect(!on)
     }
+
+    @Test func switchKnobLandsOnTheSideItIsLetGoOn() {
+        let track = SwitchTrack.Size.regular
+        #expect(track.knobX(isOn: false, drag: -50) == track.pad && track.knobX(isOn: true, drag: 50) == track.maxX)
+        #expect(track.landsOn(isOn: false, drag: 15) && !track.landsOn(isOn: false, drag: 5))
+        #expect(!track.landsOn(isOn: true, drag: -15) && track.landsOn(isOn: true, drag: -5))
+        #expect(SwitchTrack.Size.small.maxX == 14, "the tile's knob ends where its trailing padding did")
+    }
+}
+
+/// Modal keys: each label is the shortcut that runs it, and ids survive a redraw.
+@MainActor
+struct ModalTests {
+    @Test func numberKeysFollowTheNumberRow() {
+        #expect(ModalKey.choice(1)?.label == "⌘1" && ModalKey.choice(9)?.label == "⌘9")
+        #expect(ModalKey.choice(10)?.label == "⌘0", "the tenth is ⌘0, the key after 9")
+        #expect(ModalKey.choice(10)?.shortcut.key == KeyEquivalent("0"))
+        #expect(ModalKey.choice(11) == nil && ModalKey.choice(0) == nil)
+    }
+
+    @Test func modalCardLeadAnswersReturnTheOthersCountFromOne() {
+        #expect(ModalCard.key(0, lead: 1) == .number(1))
+        #expect(ModalCard.key(1, lead: 1) == .primary)
+        #expect(ModalCard.key(2, lead: 1) == .number(2))
+        #expect(ModalCard.key(10, lead: 0) == .number(10) && ModalCard.key(11, lead: 0) == nil)
+    }
+
+    @Test func confirmCardShowsEscFirstAndTheConfirmLast() {
+        let safe = [ConfirmChoice("Cancel", symbol: "xmark"), ConfirmChoice("Move", symbol: "arrow.right")]
+        #expect(ConfirmCard.key(0, of: safe) == .cancel && ConfirmCard.key(1, of: safe) == .primary)
+        let three = safe + [ConfirmChoice("Delete", symbol: "trash", destructive: true)]
+        #expect(ConfirmCard.key(1, of: three) == nil && ConfirmCard.key(2, of: three) == .command)
+    }
+
+    @Test func idsAreStableAcrossRedraws() {
+        #expect(ConfirmChoice("Keep", symbol: "tray").id == ConfirmChoice("Keep", symbol: "tray").id)
+        #expect(CoreDropdownItem("Rename") {}.id == CoreDropdownItem("Rename") {}.id)
+        #expect(CoreDropdownItem("Rename", id: 2) {}.id != CoreDropdownItem("Rename", id: 3) {}.id)
+    }
+
+    @Test func onlyUndoTakesCommandZ() {
+        let undo = ToastItem("Closed", action: .undo {})
+        let retry = ToastItem("Failed", kind: .error, action: .custom("Retry") {})
+        #expect(undo.action?.undoes == true && undo.action?.title == "Undo")
+        #expect(retry.action?.undoes == false && retry.action?.title == "Retry")
+        #expect(ToastItem("Saved").lifetime < undo.lifetime)
+    }
 }
 
 /// A click never makes buttons look focused: the focus look needs keyboard navigation (Ahmed, 2026-11-16).

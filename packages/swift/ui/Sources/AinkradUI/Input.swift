@@ -5,17 +5,20 @@ import AppKit
 
 /// The Mac's virtual key codes the NSEvent monitors listen for.
 enum KeyCode: UInt16 {
-    case returnKey = 36
     case tab = 48
     case space = 49
     case escape = 53
-    case enter = 76
     case left = 123
     case right = 124
     case down = 125
     case up = 126
 }
 #endif
+
+extension KeyEquivalent {
+    /// The keypad's Enter, which `onKeyPress` reports apart from Return.
+    static let keypadEnter = KeyEquivalent("\u{3}")
+}
 
 /// How the person is moving around right now: with the keyboard (Tab, arrows) or the pointer. Observed, so focus looks
 /// redraw the moment it changes.

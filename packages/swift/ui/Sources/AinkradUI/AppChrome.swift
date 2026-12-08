@@ -46,7 +46,6 @@ public struct AppFilterTile: View {
     let on: Bool
     let key: String
     let pick: () -> Void
-    @State private var hovering = false
     public init(title: String, count: Int, on: Bool, key: String, pick: @escaping () -> Void) {
         self.title = title
         self.count = count
@@ -67,17 +66,21 @@ public struct AppFilterTile: View {
             }
             .foregroundStyle(on ? GlassInk.primary : GlassInk.secondary)
             .padding(.horizontal, Space.s3).frame(height: MacSize.controlMd + 4)
-            .background(
-                on ? GlassInk.lift(0.16) : hovering ? GlassInk.lift(0.07) : .clear, in: coreShape(Radius.control)
-            )
-            .contentShape(coreShape(Radius.control))
         }
-        .buttonStyle(CoreTilePress())
+        .buttonStyle(
+            CoreControlStyle { label, state in
+                label
+                    .background(
+                        on ? GlassInk.lift(0.16) : state.hover ? GlassInk.lift(0.07) : .clear,
+                        in: coreShape(Radius.control)
+                    )
+                    .contentShape(coreShape(Radius.control))
+                    .corePress(state.pressed, shade: 0)
+            }
+        )
         // The key shows in the tooltip, not on the tab (Ahmed, 2026-11-15).
         .help(key.isEmpty ? title : "\(title)  \(key)")
-        .onHover { hovering = $0 }
         .animation(Motion.out(Motion.hover), value: on)
-        .animation(Motion.out(Motion.hover), value: hovering)
         .accessibilityLabel(count >= 0 ? "\(title), \(count)" : title)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -93,8 +96,6 @@ public struct AppActionTile: View {
     let pulse: Bool
     let help: String?
     let run: () -> Void
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.isEnabled) private var enabled
     @Environment(\.corePalette) private var palette
     /// `help` replaces the tooltip (a disabled tile can say why).
@@ -119,29 +120,30 @@ public struct AppActionTile: View {
         Button(action: run) {
             HStack(spacing: Space.s2) {
                 Image(systemName: symbol).coreFont(size: MacTextSize.body, weight: .semibold)
-                    .coreEnterBounce(hovering)
                     .corePulse(pulse)
                 Text(title).coreFont(size: MacTextSize.body, weight: .semibold).lineLimit(1)
             }
-            .foregroundStyle(
-                prominent || pulse ? ink : GlassInk.primary
-            )
+            .foregroundStyle(prominent || pulse ? ink : GlassInk.primary)
             .padding(.horizontal, Space.s3).frame(height: MacSize.controlMd + 4)
-            .background(
-                prominent || pulse
-                    ? fill.opacity(hovering ? 0.9 : 1)
-                    : hovering ? GlassInk.wellHover : GlassInk.well,
-                in: coreShape(Radius.control)
-            )
-            .contentShape(coreShape(Radius.control))
         }
-        .buttonStyle(CoreTilePress())
+        .buttonStyle(
+            CoreControlStyle { label, state in
+                label
+                    .coreEnterBounce(state.hover)
+                    .background(
+                        prominent || pulse
+                            ? fill.opacity(state.hover ? 0.9 : 1)
+                            : state.hover ? GlassInk.wellHover : GlassInk.well,
+                        in: coreShape(Radius.control)
+                    )
+                    .contentShape(coreShape(Radius.control))
+                    .corePress(state.pressed, shade: 0)
+            }
+        )
         // The key runs it; it shows in the tooltip, not on the tile (Ahmed, 2026-11-15).
         .help(help ?? (key.isEmpty ? title : "\(title)  \(key)"))
         .coreDimWhenDisabled(enabled)
         .fixedSize()
-        .onHover { hovering = $0 }
-        .animation(Motion.out(Motion.hover), value: hovering)
     }
 }
 

@@ -9,9 +9,6 @@ public struct CoreTextArea: View {
     @Binding var text: String
     let error: String?
     let design: Font.Design
-    @Environment(\.corePalette) private var palette
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.coreForcedInteraction) private var forced
     @FocusState private var focused: Bool
 
     public init(
@@ -26,27 +23,20 @@ public struct CoreTextArea: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: Space.s1) {
-            if let label { CoreFieldLabel(label) }
+        CoreFormField(label: label, error: error) {
             TextEditor(text: $text)
                 .coreFont(size: MacTextSize.body, design: design).scrollContentBackground(.hidden)
+                // TextEditor has no placeholder; drawn where its first line sits (the editor indents its text 5 pt).
+                .coreFieldPlaceholder(
+                    placeholder, empty: text.isEmpty, size: MacTextSize.body, design: design, alignment: .topLeading,
+                    lines: nil, inset: 5
+                )
                 .focused($focused).focusEffectDisabled()
                 .padding(.horizontal, Space.s2).padding(.vertical, Space.s2)
                 .frame(minHeight: Space.s8 * 2, maxHeight: Space.s8 * 5)
                 .fixedSize(horizontal: false, vertical: true)
-                .overlay(alignment: .topLeading) {
-                    if text.isEmpty {
-                        // TextEditor has no placeholder; drawn where its first line sits.
-                        Text(placeholder).coreFont(size: MacTextSize.body, design: design)
-                            .foregroundStyle(palette.text2)
-                            .padding(.horizontal, Space.s2 + 5).padding(.vertical, Space.s2)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                .coreFieldSurface(focused: focused || forced == .focused, error: error != nil)
-                .coreDimWhenDisabled(enabled)
+                .coreFieldSurface(focused: focused, error: error != nil)
                 .accessibilityLabel(label ?? placeholder)
-            if let error { CoreFieldError(error) }
         }
     }
 }

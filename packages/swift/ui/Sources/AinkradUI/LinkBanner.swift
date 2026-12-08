@@ -49,16 +49,14 @@ public struct LinkBanner: View {
 
     public var body: some View {
         let ink = palette.tone(state.tone)
-        HStack(alignment: .center, spacing: Space.s3) {
+        BannerRow(title: state.title, gap: Space.s2) {
             Image(systemName: state.symbol).foregroundStyle(ink).frame(width: Space.s4, height: Space.s4)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: Space.s1 / 2) {
-                Text(state.title).coreFont(size: MacTextSize.headline, weight: .semibold)
-                detail.coreFont(size: MacTextSize.body).foregroundStyle(palette.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if state == .renewing { CoreBusyBar().padding(.top, Space.s1) }
-            }
-            Spacer(minLength: Space.s2)
+        } detail: {
+            detail.coreFont(size: MacTextSize.body).foregroundStyle(palette.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            if state == .renewing { CoreBusyBar().padding(.top, Space.s1) }
+        } action: {
             if case .resuming = state, let retry {
                 Button("Retry now", action: retry).buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }

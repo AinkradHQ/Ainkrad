@@ -164,7 +164,6 @@ public struct SectionAction: View {
     let symbol: String
     let danger: Bool
     let action: () -> Void
-    @State private var hovering = false
     public init(_ title: String, symbol: String, danger: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.symbol = symbol
@@ -172,15 +171,16 @@ public struct SectionAction: View {
         self.action = action
     }
     public var body: some View {
-        Button(action: action) {
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: symbol).coreEnterBounce(hovering)
+        CoreControl { state in
+            Button(action: action) {
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: symbol).coreEnterBounce(state.hover)
+                }
             }
+            .buttonStyle(CoreButtonStyle(danger ? .danger : .secondary))
         }
-        .buttonStyle(CoreButtonStyle(danger ? .danger : .secondary))
-        .onHover { hovering = $0 }
     }
 }
 
@@ -224,7 +224,6 @@ extension InfoRow where Trailing == EmptyView {
 
 /// One permission as a tile: icon, name and what it allows. Lit in its hue when held or chosen, dim when not.
 public struct ScopeTile: View {
-    @Environment(\.corePalette) private var palette
     let symbol: String
     let name: String
     let detail: String
@@ -246,15 +245,7 @@ public struct ScopeTile: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            // A rounded square, not a circle (rounded rectangles only). Same footprint as the 15 pt symbol it replaces.
-            Image(systemName: "checkmark").coreFont(size: 11, weight: .bold).foregroundStyle(.white)
-                .opacity(on ? 1 : 0)
-                .frame(width: 18, height: 18)
-                .background(on ? palette.accent.fill : Color.clear, in: coreShape(Radius.chip))
-                .overlay {
-                    coreShape(Radius.chip).strokeBorder(on ? .white.opacity(0.25) : GlassInk.track, lineWidth: 1.5)
-                }
-                .accessibilityHidden(true)
+            CheckGlyph(on: on, style: .tile)
         }
         .padding(Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)

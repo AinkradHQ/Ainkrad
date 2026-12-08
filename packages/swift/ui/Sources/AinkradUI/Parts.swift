@@ -64,7 +64,6 @@ public struct CoreStepper: View {
     let at: Int
     let showsCount: Bool
     @Environment(\.corePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
     public init(_ steps: [String], at: Int, showsCount: Bool = false) {
         self.steps = steps
@@ -82,7 +81,7 @@ public struct CoreStepper: View {
                     coreShape(2).fill(i <= at ? palette.accent.ink : palette.track).frame(height: Space.s1)
                 }
             }
-            .animation(reduce ? nil : Motion.out(Motion.ui), value: at)
+            .coreAnimation(Motion.out(Motion.ui), value: at)
             HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
                 ForEach(steps.indices, id: \.self) { i in
                     Text("\(i + 1) \(steps[i])")
@@ -109,6 +108,7 @@ public struct RadioRow<Trailing: View>: View {
     let action: () -> Void
     let trailing: Trailing
     @Environment(\.corePalette) private var palette
+    @Environment(\.isEnabled) private var enabled
 
     public init(
         _ title: String, subtitle: String? = nil, symbol: String? = nil, selected: Bool, action: @escaping () -> Void,
@@ -146,7 +146,19 @@ public struct RadioRow<Trailing: View>: View {
             .frame(minHeight: Space.s8 + Space.s2)
             .contentShape(coreShape(Radius.row))
         }
-        .buttonStyle(RadioRowStyle(selected: selected))
+        .buttonStyle(
+            CoreControlStyle { label, state in
+                label
+                    .foregroundStyle(palette.text)
+                    .background(
+                        selected ? GlassInk.dimHover : state.hover || state.pressed ? GlassInk.dim : .clear,
+                        in: coreShape(Radius.row)
+                    )
+                    .coreDimWhenDisabled(enabled)
+                    .corePress(state.pressed, scale: 0.985, shade: nil)
+                    .animation(Motion.out(Motion.hover), value: selected)
+            }
+        )
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -156,38 +168,5 @@ extension RadioRow where Trailing == EmptyView {
         _ title: String, subtitle: String? = nil, symbol: String? = nil, selected: Bool, action: @escaping () -> Void
     ) {
         self.init(title, subtitle: subtitle, symbol: symbol, selected: selected, action: action) { EmptyView() }
-    }
-}
-
-private struct RadioRowStyle: ButtonStyle {
-    let selected: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        RadioRowSurface(configuration: configuration, selected: selected)
-    }
-}
-
-private struct RadioRowSurface: View {
-    let configuration: ButtonStyleConfiguration
-    let selected: Bool
-    @Environment(\.corePalette) private var palette
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.coreForcedInteraction) private var forced
-    @State private var hovering = false
-
-    private var pressed: Bool { configuration.isPressed || forced == .pressed }
-    private var hover: Bool { hovering || forced == .hover }
-
-    var body: some View {
-        let shape = coreShape(Radius.row)
-        configuration.label
-            .foregroundStyle(palette.text)
-            .background(selected ? GlassInk.dimHover : hover || pressed ? GlassInk.dim : .clear, in: shape)
-            .coreDimWhenDisabled(enabled)
-            .scaleEffect(pressed && !reduce ? 0.985 : 1)
-            .coreAnimation(Motion.press(Motion.press), value: pressed)
-            .animation(Motion.out(Motion.hover), value: hover)
-            .animation(Motion.out(Motion.hover), value: selected)
-            .onHover { hovering = $0 }
     }
 }

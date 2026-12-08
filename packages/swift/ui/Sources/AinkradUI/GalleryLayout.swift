@@ -38,7 +38,7 @@ extension AinkradGallery {
             .frame(height: 180)
         }
         GSpec("CoreSheet", "A short form over the pane, with its footer.") {
-            CoreSheet("Rename runner") {
+            CoreSheet("Rename runner", symbol: "pencil") {
                 CoreTextField("Name", placeholder: "Runner name", text: $fieldText)
             } footer: {
                 CoreDialogFooter(
@@ -46,16 +46,22 @@ extension AinkradGallery {
             }
             .frame(maxWidth: Space.s8 * 14)
         }
-        GSpec("CoreConfirmDialog", "Are you sure: one question, its answer, the way back.") {
+        GSpec("coreConfirm", "Are you sure: one question, its answer, the way back.") {
             HStack(alignment: .top, spacing: Space.s4) {
-                CoreConfirmDialog(
-                    "Close this session?", message: "The AI session stops and its work is kept.", confirmTitle: "Close",
-                    onConfirm: {}, onCancel: {}
+                ConfirmCard(
+                    title: "Close this session?", message: "The AI session stops and its work is kept.",
+                    choices: [
+                        ConfirmChoice("Cancel", symbol: "arrow.uturn.backward"),
+                        ConfirmChoice("Close", symbol: "checkmark"),
+                    ], cancel: {}
                 )
                 .clipShape(coreShape(Radius.pane))
-                CoreConfirmDialog(
-                    "Delete this terminal?", message: "This cannot be undone from here.", confirmTitle: "Delete",
-                    destructive: true, onConfirm: {}, onCancel: {}
+                ConfirmCard(
+                    title: "Delete this terminal?", message: "This cannot be undone from here.",
+                    choices: [
+                        ConfirmChoice("Cancel", symbol: "arrow.uturn.backward"),
+                        ConfirmChoice("Delete", symbol: "trash", destructive: true),
+                    ], cancel: {}
                 )
                 .clipShape(coreShape(Radius.pane))
             }
@@ -82,11 +88,9 @@ extension AinkradGallery {
                     note: "You can pair again later.",
                     symbol: "rectangle.portrait.and.arrow.right", hue: .red,
                     choices: [
-                        (ConfirmChoice("Cancel", symbol: "xmark"), false),
-                        (
-                            ConfirmChoice("Sign out", symbol: "rectangle.portrait.and.arrow.right", destructive: true),
-                            true
-                        ),
+                        ConfirmChoice("Cancel", symbol: "xmark"),
+                        ConfirmChoice(
+                            "Sign out", symbol: "rectangle.portrait.and.arrow.right", destructive: true, primary: true),
                     ]
                 )
                 .frame(maxWidth: Space.s8 * 17)
@@ -94,7 +98,9 @@ extension AinkradGallery {
         }
         GSpec("CoreDialogPanel, CoreDialogFooter", "A titled panel, and the footer every dialog shares.") {
             VStack(alignment: .leading, spacing: Space.s3) {
-                CoreDialogPanel("Panel title") { Text("Panel content").foregroundStyle(GlassInk.secondary) }
+                CoreDialogPanel("Panel title", symbol: "sparkles") {
+                    Text("Panel content").foregroundStyle(GlassInk.secondary)
+                }
                 CoreDialogFooter(
                     cancel: CoreAction("Cancel", key: .cancel) {}, primary: CoreAction("Delete", key: .command) {},
                     alternate: CoreAction("Keep a copy") {}, danger: true)

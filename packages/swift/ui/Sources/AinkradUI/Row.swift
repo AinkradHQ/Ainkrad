@@ -26,7 +26,20 @@ public struct CoreRow<Trailing: View>: View {
             Button(action: action) {
                 RowBody(title: title, subtitle: subtitle, symbol: symbol, selected: selected, trailing: trailing)
             }
-            .buttonStyle(RowButtonStyle(selected: selected))
+            .buttonStyle(
+                CoreControlStyle { label, state in
+                    label
+                        .background(
+                            selected
+                                ? GlassInk.selection
+                                : state.pressed ? GlassInk.dimHover : state.hover ? GlassInk.dim : GlassInk.card,
+                            in: coreShape(Radius.row)
+                        )
+                        .coreFocusRing(state.focused, radius: Radius.row)
+                        .animation(Motion.out(Motion.press), value: state.pressed)
+                        .coreFocusShape(Radius.row)
+                }
+            )
             .accessibilityAddTraits(selected ? .isSelected : [])
         } else {
             RowBody(title: title, subtitle: subtitle, symbol: symbol, selected: selected, trailing: trailing)
@@ -76,37 +89,5 @@ private struct RowBody<Trailing: View>: View {
         .padding(.vertical, Space.s2)
         .frame(maxWidth: .infinity, minHeight: MacSize.controlLg + Space.s2, alignment: .leading)
         .contentShape(coreShape(Radius.row))
-    }
-}
-
-private struct RowButtonStyle: ButtonStyle {
-    let selected: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        RowChrome(configuration: configuration, selected: selected)
-    }
-}
-
-private struct RowChrome: View {
-    let configuration: ButtonStyleConfiguration
-    let selected: Bool
-    @Environment(\.corePalette) private var palette
-    @Environment(\.coreForcedInteraction) private var forced
-    @Environment(\.isFocused) private var isFocused
-    @State private var hovering = false
-
-    var body: some View {
-        let pressed = configuration.isPressed || forced == .pressed
-        let hover = hovering || forced == .hover
-        configuration.label
-            .background(
-                selected
-                    ? GlassInk.selection : pressed ? GlassInk.dimHover : hover ? GlassInk.dim : GlassInk.card,
-                in: coreShape(Radius.row)
-            )
-            .coreFocusRing(CoreInputMode.showsFocus(isFocused) || forced == .focused, radius: Radius.row)
-            .animation(Motion.out(Motion.hover), value: hover)
-            .animation(Motion.out(Motion.press), value: pressed)
-            .onHover { hovering = $0 }
-            .coreFocusShape(Radius.row)
     }
 }

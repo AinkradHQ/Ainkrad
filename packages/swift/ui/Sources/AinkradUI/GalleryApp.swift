@@ -125,11 +125,11 @@ public struct AinkradGallery: View {
         .coreConfirm(
             "Close this session?", isPresented: $confirm, message: "The AI session stops and its work is kept.",
             confirmTitle: "Close"
-        ) { toast = ToastItem("Session closed", undo: {}) }
+        ) { toast = ToastItem("Session closed", action: .undo {}) }
         .coreConfirm(
             "Delete this terminal?", isPresented: $destructive, message: "This cannot be undone from here.",
             confirmTitle: "Delete", destructive: true
-        ) { toast = ToastItem("Terminal deleted", undo: {}) }
+        ) { toast = ToastItem("Terminal deleted", action: .undo {}) }
     }
 
     private var sideList: some View {

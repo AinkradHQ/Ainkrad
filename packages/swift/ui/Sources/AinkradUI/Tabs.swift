@@ -20,8 +20,6 @@ public struct CoreTabs<ID: Hashable & Sendable>: View {
     let tabs: [CoreTab<ID>]
     @Binding var selection: ID
     let label: String
-    @Environment(\.isEnabled) private var enabled
-    @FocusState private var focused: Bool
     @Namespace private var glide
 
     public init(_ label: String, tabs: [CoreTab<ID>], selection: Binding<ID>) {
@@ -38,28 +36,7 @@ public struct CoreTabs<ID: Hashable & Sendable>: View {
         }
         .padding(Space.s1 / 2)
         .background(GlassInk.well, in: coreShape(Radius.control + Space.s1 / 2))
-        .coreDimWhenDisabled(enabled)
-        .focusable(enabled)
-        .focused($focused)
-        .focusEffectDisabled()
-        .coreSideKeys { move($0) }
-        .onKeyPress(.home) { jump(0) }
-        .onKeyPress(.end) { jump(tabs.count - 1) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
-        .accessibilityAdjustableAction { direction in _ = move(direction == .increment ? 1 : -1) }
-        .coreAnimation(Motion.out(Motion.move), value: selection)
-    }
-
-    private func move(_ step: Int) -> KeyPress.Result {
-        guard let i = tabs.firstIndex(where: { $0.id == selection }) else { return .ignored }
-        return jump(min(max(i + step, 0), tabs.count - 1))
-    }
-
-    private func jump(_ index: Int) -> KeyPress.Result {
-        guard tabs.indices.contains(index) else { return .ignored }
-        selection = tabs[index].id
-        return .handled
+        .coreSelectionGroup(label, ids: tabs.map(\.id), selection: $selection)
     }
 }
 
@@ -68,14 +45,11 @@ private struct TabItem<ID: Hashable & Sendable>: View {
     let selected: Bool
     let glide: Namespace.ID
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.s1 + 2) {
                 Text(tab.title).coreFont(size: MacTextSize.body, weight: .semibold).lineLimit(1)
-                    .foregroundStyle(GlassInk.primary.opacity(selected || hovering ? 1 : 0.7))
                 if let count = tab.count {
                     Text(count).coreFont(size: MacTextSize.meta, weight: tab.attention ? .semibold : .regular)
                         .monospacedDigit()
@@ -85,22 +59,19 @@ private struct TabItem<ID: Hashable & Sendable>: View {
             }
             .padding(.horizontal, Space.s3)
             .frame(minHeight: MacSize.controlMd)
-            .background {
-                if !selected && hovering { coreShape(Radius.control).fill(GlassInk.well) }
-            }
-            .background {
-                if reduce {
-                    coreShape(Radius.control).fill(GlassInk.wellHover.opacity(selected ? 1 : 0))
-                } else if selected {
-                    coreShape(Radius.control).fill(GlassInk.wellHover).matchedGeometryEffect(id: "tab", in: glide)
-                }
-            }
-            .contentShape(coreShape(Radius.control))
         }
-        .buttonStyle(CoreTilePress())
+        .buttonStyle(
+            CoreControlStyle { label, state in
+                label
+                    // The title's ink; the count keeps its own.
+                    .foregroundStyle(GlassInk.primary.opacity(selected || state.hover ? 1 : 0.7))
+                    .background { if !selected && state.hover { coreShape(Radius.control).fill(GlassInk.well) } }
+                    .background { GlideHighlight(GlassInk.wellHover, selected: selected, id: "tab", in: glide) }
+                    .contentShape(coreShape(Radius.control))
+                    .corePress(state.pressed, shade: 0)
+            }
+        )
         .focusable(false)
-        .onHover { hovering = $0 }
-        .animation(Motion.out(Motion.hover), value: hovering)
         .accessibilityLabel(tab.count.map { "\(tab.title), \($0)" } ?? tab.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

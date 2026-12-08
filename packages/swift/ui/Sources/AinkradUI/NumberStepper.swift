@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A whole number with − and + beside it in one quiet well (the AI-sessions-at-once row). Hover and press come from the
-/// buttons; an end of the range disables its button. Focus it and Up/Right add one, Down/Left take one away.
+/// buttons; an end of the range disables its button. Focus it and Up or the arrow toward + adds one, Down or the arrow
+/// toward − takes one away.
 /// Every change is clamped to `range` before it is sent.
 public struct CoreNumberStepper: View {
     @Binding var value: Int
@@ -51,20 +52,13 @@ public struct CoreNumberStepper: View {
         .coreDimWhenDisabled(enabled)
         .fixedSize()
         .focusable(enabled).focused($focused).focusEffectDisabled()
-        .onKeyPress(.upArrow) {
-            move(1)
+        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+            move(press.key == .upArrow ? 1 : -1)
             return .handled
         }
-        .onKeyPress(.rightArrow) {
-            move(1)
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            move(-1)
-            return .handled
-        }
-        .onKeyPress(.leftArrow) {
-            move(-1)
+        // The − and + mirror in a right-to-left layout, so the side arrows swap with them.
+        .coreSideKeys { step in
+            move(step)
             return .handled
         }
         .accessibilityElement(children: .contain)

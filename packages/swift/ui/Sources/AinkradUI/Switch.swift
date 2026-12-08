@@ -1,23 +1,14 @@
 import SwiftUI
 
 /// A switch drawn as rounded rectangles (track and knob), never a pill or a circle. The knob slides on the UI ease; under
-/// Reduce Motion it jumps. Space or a click flips it. On is the theme blue (a setting, not a status).
+/// Reduce Motion it fades across. Space or a click flips it. On is the theme blue (a setting, not a status).
 public struct CoreSwitch: View {
     let title: String
     @Binding var isOn: Bool
-    @Environment(\.corePalette) private var palette
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.coreForcedInteraction) private var forced
-    @State private var hovering = false
     @State private var pressing = false
-    @State private var flipping = false
     /// How far the knob has been slid while held, in points.
     @State private var drag: CGFloat = 0
-
-    private static let trackW: CGFloat = 36
-    private static let trackH: CGFloat = 20
-    private static let knob: CGFloat = 14
 
     /// `title` is the word beside the switch and the VoiceOver label; pass "" when the row names it elsewhere.
     public init(_ title: String = "", isOn: Binding<Bool>) {
@@ -29,11 +20,13 @@ public struct CoreSwitch: View {
     func flip() { isOn.toggle() }
 
     public var body: some View {
-        HStack(spacing: Space.s2) {
-            track
-            if !title.isEmpty { Text(title).coreFont(size: MacTextSize.body, weight: .medium) }
+        CoreControl(pressed: pressing) { state in
+            HStack(spacing: Space.s2) {
+                SwitchTrack(size: .regular, isOn: isOn, drag: drag, held: state.pressed, lit: state.hover)
+                if !title.isEmpty { Text(title).coreFont(size: MacTextSize.body, weight: .medium) }
+            }
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
         // Press, hold and slide, as Apple's switch (Ahmed, 2026-11-15): the knob follows the pointer and lands on the
         // side it is let go on. A press that barely moves, however long, flips it on release.
         .gesture(
@@ -44,10 +37,10 @@ public struct CoreSwitch: View {
                 }
                 .onEnded { d in
                     pressing = false
-                    if abs(d.translation.width) < Self.slop {
+                    if abs(d.translation.width) < SwitchTrack.slop {
                         flip()
                     } else {
-                        let on = knobX > Self.mid
+                        let on = SwitchTrack.Size.regular.landsOn(isOn: isOn, drag: drag)
                         if on != isOn { isOn = on }
                     }
                     drag = 0
@@ -59,8 +52,6 @@ public struct CoreSwitch: View {
             flip()
             return .handled
         }
-        .onChange(of: isOn) { flipping = CoreGlassKnob.flash { flipping = false } }
-        .onHover { hovering = $0 }
         .coreDimWhenDisabled(enabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title.isEmpty ? "Switch" : title)
@@ -68,40 +59,68 @@ public struct CoreSwitch: View {
         .accessibilityAddTraits(.isToggle)
         .accessibilityAction { if enabled { flip() } }
     }
+}
 
-    private static var pad: CGFloat { (trackH - knob) / 2 }
-    private static var maxX: CGFloat { trackW - knob - pad }
-    private static var mid: CGFloat { (pad + maxX) / 2 }
+/// A switch's track and knob, rounded rectangles both (never a pill or a circle): `CoreSwitch` at the regular size,
+/// `GlassToggleTile` at the small one. On is the accent (a setting, not a status). The knob slides on the UI ease; a flip
+/// turns it to glass for a moment.
+struct SwitchTrack: View {
+    enum Size {
+        case regular, small
+        var width: CGFloat { self == .regular ? 36 : 30 }
+        var height: CGFloat { self == .regular ? 20 : 18 }
+        static let knob: CGFloat = 14
+        var pad: CGFloat { (height - Self.knob) / 2 }
+        var maxX: CGFloat { width - Self.knob - pad }
+        /// Where the knob is drawn: its side, plus the drag while held, kept inside the track.
+        func knobX(isOn: Bool, drag: CGFloat) -> CGFloat { min(max((isOn ? maxX : pad) + drag, pad), maxX) }
+        /// The side a knob let go at `drag` lands on.
+        func landsOn(isOn: Bool, drag: CGFloat) -> Bool { knobX(isOn: isOn, drag: drag) > (pad + maxX) / 2 }
+    }
     /// Movement below this is a press, not a slide.
-    private static let slop: CGFloat = 3
-    /// Where the knob is drawn: its side, plus the drag while held, kept inside the track.
-    private var knobX: CGFloat { min(max((isOn ? Self.maxX : Self.pad) + drag, Self.pad), Self.maxX) }
-    private var sliding: Bool { pressing && abs(drag) >= Self.slop }
+    static let slop: CGFloat = 3
 
-    private var track: some View {
-        let lit = hovering || forced == .hover
+    let size: Size
+    let isOn: Bool
+    var drag: CGFloat = 0
+    /// Pressed or held: the knob is glass while it lasts.
+    var held = false
+    /// Hovered: the track steps its fill (the regular switch only).
+    var lit = false
+    @Environment(\.corePalette) private var palette
+    @State private var flipping = false
+
+    private var sliding: Bool { held && abs(drag) >= Self.slop }
+
+    var body: some View {
         // While sliding, the track already shows the side the knob would land on.
-        let on = sliding ? knobX > Self.mid : isOn
-        return coreShape(Radius.chip)
-            .fill(
-                on
-                    ? palette.accent.fill.opacity(lit ? 0.9 : 1)
-                    : GlassInk.adaptive(
-                        .white.opacity(lit ? 0.32 : 0.24), day: GlassInk.dayInk.opacity(lit ? 0.22 : 0.16))
-            )
+        let on = sliding ? size.landsOn(isOn: isOn, drag: drag) : isOn
+        // Off: a faint ink track, a step stronger on hover.
+        let off =
+            size == .regular
+            ? GlassInk.adaptive(.white.opacity(lit ? 0.32 : 0.24), day: GlassInk.dayInk.opacity(lit ? 0.22 : 0.16))
+            : GlassInk.adaptive(.white.opacity(0.18), day: GlassInk.dayInk.opacity(0.16))
+        coreShape(Radius.chip)
+            .fill(on ? palette.accent.fill.opacity(lit ? 0.9 : 1) : off)
             .overlay(alignment: .leading) {
-                CoreGlassKnob(
-                    width: Self.knob, height: Self.knob, radius: 4, active: pressing || flipping || forced == .pressed
-                )
-                .offset(x: knobX)
-                // The knob follows the pointer with no easing; letting go glides it to its side.
-                .transaction { if sliding { $0.animation = nil } }
+                CoreGlassKnob(width: Size.knob, height: Size.knob, radius: 4, active: held || flipping)
+                    .offset(x: size.knobX(isOn: isOn, drag: drag))
+                    // The knob follows the pointer with no easing; letting go glides it to its side.
+                    .transaction { if sliding { $0.animation = nil } }
             }
-            .frame(width: Self.trackW, height: Self.trackH)
-            .animation(reduce ? nil : Motion.out(Motion.ui), value: isOn)
-            .animation(reduce ? nil : Motion.out(Motion.ui), value: drag == 0)
+            .frame(width: size.width, height: size.height)
+            .coreAnimation(Motion.out(Motion.ui), value: isOn)
+            .coreAnimation(Motion.out(Motion.ui), value: drag == 0)
             .animation(Motion.out(Motion.hover), value: on)
             .animation(Motion.out(Motion.hover), value: lit)
+            // A flip (a click or a key, not a drag) turns the knob to glass, then back after a moment.
+            .onChange(of: isOn) { flipping = true }
+            .task(id: flipping) {
+                guard flipping else { return }
+                try? await Task.sleep(for: .milliseconds(280))
+                flipping = false
+            }
+            .accessibilityHidden(true)
     }
 }
 
@@ -133,12 +152,4 @@ struct CoreGlassKnob: View {
         }
     }
 
-    /// Turns the lens on for a flip (a click or a key, not a drag) and back off after it: returns true, calls `off` later.
-    @MainActor static func flash(_ off: @escaping @MainActor () -> Void) -> Bool {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(280))
-            off()
-        }
-        return true
-    }
 }

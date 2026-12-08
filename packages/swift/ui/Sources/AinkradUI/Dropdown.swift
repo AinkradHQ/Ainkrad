@@ -6,7 +6,8 @@ import AppKit
 
 /// One row of a `CoreDropdown`.
 public struct CoreDropdownItem: Identifiable {
-    public let id = UUID()
+    /// The same on every redraw: the title, unless the caller passes one (two rows with one title need their own).
+    public let id: AnyHashable
     public let title: String
     public let symbol: String?
     public let destructive: Bool
@@ -17,9 +18,10 @@ public struct CoreDropdownItem: Identifiable {
     public let note: String?
     public let run: @MainActor () -> Void
     public init(
-        _ title: String, symbol: String? = nil, destructive: Bool = false, enabled: Bool = true,
-        checked: Bool = false, note: String? = nil, run: @escaping @MainActor () -> Void
+        _ title: String, id: AnyHashable? = nil, symbol: String? = nil, destructive: Bool = false,
+        enabled: Bool = true, checked: Bool = false, note: String? = nil, run: @escaping @MainActor () -> Void
     ) {
+        self.id = id ?? AnyHashable(title)
         self.title = title
         self.symbol = symbol
         self.destructive = destructive
@@ -32,7 +34,7 @@ public struct CoreDropdownItem: Identifiable {
 
 /// A glass dropdown (Ahmed, 2026-11-06: menus are glass, not the system's): a button that toggles a small panel under it,
 /// the one frame, with a row per item. Hover tints a row; ↑ ↓ move the highlight, Return runs it, Esc or a click outside
-/// closes. The panel fades in and rises a few points. Right-click menus stay native.
+/// closes. While open the button holds keyboard focus, so the keys reach the menu and nothing else. The panel fades in and rises a few points. Right-click menus stay native.
 public struct CoreDropdown<Label: View>: View {
     @Environment(\.corePalette) private var palette
     let items: [CoreDropdownItem]
@@ -40,8 +42,9 @@ public struct CoreDropdown<Label: View>: View {
     let isPresented: Binding<Bool>?
     @State private var ownOpen = false
     @State private var selected = 0
-    @State private var hovered: UUID?
+    @State private var hovered: AnyHashable?
     @State private var monitor: Any?
+    @FocusState private var focused: Bool
     @State private var triggerFrame = CGRect.zero
     @State private var panelFrame = CGRect.zero
     @State private var menuID = UUID()
@@ -69,6 +72,16 @@ public struct CoreDropdown<Label: View>: View {
             label
         }
         .buttonStyle(.plain)
+        .focusable().focused($focused).focusEffectDisabled()
+        .onKeyPress(keys: [.upArrow, .downArrow, .return, .keypadEnter]) { press in
+            guard open else { return .ignored }
+            switch press.key {
+            case .upArrow: move(-1)
+            case .downArrow: move(1)
+            default: if items.indices.contains(selected), items[selected].enabled { choose(items[selected]) }
+            }
+            return .handled
+        }
         .background(
             GeometryReader { g in
                 Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in triggerFrame = f }
@@ -90,7 +103,8 @@ public struct CoreDropdown<Label: View>: View {
         .onChange(of: open) { _, now in
             if now {
                 selected = items.firstIndex { $0.checked && $0.enabled } ?? items.firstIndex { $0.enabled } ?? 0
-                listen()
+                focused = true
+                watchClicks()
             } else {
                 stop()
             }
@@ -182,32 +196,20 @@ public struct CoreDropdown<Label: View>: View {
         selected = i
     }
 
-    private func listen() {
+    /// A click outside both the button and the panel closes it, and still reaches what was clicked; scrolling closes it,
+    /// as a Mac menu does (the button may be leaving the screen). SwiftUI has no click-outside, so this one stays a monitor.
+    private func watchClicks() {
         #if os(macOS)
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [
-            .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel,
-        ]) { e in
-            // Scrolling closes it, as a Mac menu does: the button may be leaving the screen.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { e in
             if e.type == .scrollWheel {
                 open = false
                 return e
             }
-            if e.type != .keyDown {
-                // A click outside both the button and the panel closes it, and still reaches what was clicked.
-                let height = e.window?.contentView?.bounds.height ?? 0
-                let p = CGPoint(x: e.locationInWindow.x, y: height - e.locationInWindow.y)
-                if !triggerFrame.contains(p) && !panelFrame.contains(p) { open = false }
-                return e
-            }
-            switch KeyCode(rawValue: e.keyCode) {
-            case .down: move(1)
-            case .up: move(-1)
-            case .returnKey, .enter:
-                if items.indices.contains(selected), items[selected].enabled { choose(items[selected]) }
-            default: return e
-            }
-            return nil
+            let height = e.window?.contentView?.bounds.height ?? 0
+            let p = CGPoint(x: e.locationInWindow.x, y: height - e.locationInWindow.y)
+            if !triggerFrame.contains(p) && !panelFrame.contains(p) { open = false }
+            return e
         }
         #endif
     }
