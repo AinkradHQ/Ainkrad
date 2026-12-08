@@ -10,9 +10,12 @@
 //! On boot a session that was `working` or `asking` gets an `interrupted` state row: the work in
 //! flight is gone, and the next prompt reloads the agent's session.
 //!
-//! ponytail: no cap on unacked rows (spec: 10k / 32 MB, then a `gap` row); add it when a machine
-//! stays offline long enough for that to matter. `rows.jsonl` is rewritten on every ack, which is
-//! cheap while the link is up and the buffer is a few rows.
+//! A session keeps at most 10k unacked rows or 32 MB. Past that the oldest are dropped, down to
+//! nine tenths, and one `gap` row stands for them (seq = the last dropped one, so numbering goes
+//! on unbroken); a later drop grows the same gap.
+//!
+//! `rows.jsonl` is rewritten on every ack and every drop, which is cheap while the link is up and
+//! the buffer is a few rows.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, OpenOptions};
@@ -28,6 +31,24 @@ use tokio::sync::{Notify, mpsc};
 
 /// The most rows in one `session.events` frame.
 const BATCH: usize = 64;
+
+/// How much of a session waits for Core's ack before the oldest rows are dropped.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Rows.
+    pub rows: usize,
+    /// Bytes, as stored in `rows.jsonl`.
+    pub bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            rows: 10_000,
+            bytes: 32 << 20,
+        }
+    }
+}
 
 /// What a machine needs to pick a session up again after a restart.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,11 +77,14 @@ pub struct Outbox {
     /// pushed meanwhile. Taken before `inner`.
     disk: Mutex<()>,
     wake: Notify,
+    limits: Limits,
 }
 
 #[derive(Default)]
 struct Buffer {
     rows: VecDeque<SessionUpdateRow>,
+    /// The size of `rows` in `rows.jsonl`.
+    bytes: usize,
     /// The last seq given to the link.
     sent: u64,
     last_seq: u64,
@@ -84,6 +108,15 @@ impl Outbox {
     /// Loads what a previous run left in `dir` and starts the pump sending through `up`.
     /// Returns the sessions to pick up again, now `interrupted` or `waiting`.
     pub fn open(dir: &Path, up: mpsc::Sender<Up>) -> (Arc<Self>, Vec<(SessionId, Meta)>) {
+        Self::open_with(dir, up, Limits::default())
+    }
+
+    /// [`Outbox::open`] with other limits.
+    pub fn open_with(
+        dir: &Path,
+        up: mpsc::Sender<Up>,
+        limits: Limits,
+    ) -> (Arc<Self>, Vec<(SessionId, Meta)>) {
         let dir = dir.join("sessions");
         let mut buffers = BTreeMap::new();
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -101,12 +134,14 @@ impl Outbox {
                     .filter_map(|line| serde_json::from_str(line).ok())
                     .collect();
             let last_seq = rows.back().map_or(0, |row| row.seq).max(saved_seq);
+            let bytes = rows.iter().map(size).sum();
             // A folder without meta is a session that failed before it opened.
             let failed = meta.is_none();
             buffers.insert(
                 id,
                 Buffer {
                     rows,
+                    bytes,
                     sent: 0,
                     last_seq,
                     meta,
@@ -119,6 +154,7 @@ impl Outbox {
             inner: Mutex::new(BTreeMap::new()),
             disk: Mutex::new(()),
             wake: Notify::new(),
+            limits,
         });
         let mut restored = Vec::new();
         for (id, buffer) in buffers {
@@ -156,7 +192,7 @@ impl Outbox {
             .disk
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let row = {
+        let (row, trimmed) = {
             let mut inner = self.lock();
             let buffer = inner.entry(id.clone()).or_default();
             buffer.last_seq += 1;
@@ -165,11 +201,17 @@ impl Outbox {
                 at: jiff::Timestamp::now(),
                 update,
             };
+            buffer.bytes += size(&row);
             buffer.rows.push_back(row.clone());
-            row
+            let trimmed = trim(buffer, self.limits).then(|| lines(&buffer.rows));
+            (row, trimmed)
         };
         let folder = self.dir.join(id.as_str());
         let appended = fs::create_dir_all(&folder).and_then(|()| {
+            if let Some(all) = &trimmed {
+                tracing::warn!(session = %id, "Core hasn't acked this session's rows for too long: dropped the oldest");
+                return write_atomic(&folder.join("rows.jsonl"), all.as_bytes());
+            }
             let mut file = OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -250,11 +292,9 @@ impl Outbox {
             if buffer.rows.len() == before {
                 return;
             }
-            let rows = buffer
-                .rows
-                .iter()
-                .map(|row| serde_json::to_string(row).unwrap_or_default() + "\n");
-            (rows.collect::<String>(), buffer.meta.clone())
+            let rows = lines(&buffer.rows);
+            buffer.bytes = rows.len();
+            (rows, buffer.meta.clone())
         };
         let path = self.dir.join(ack.session_id.as_str()).join("rows.jsonl");
         if let Err(e) = write_atomic(&path, remaining.as_bytes()) {
@@ -353,6 +393,53 @@ async fn pump(outbox: Arc<Outbox>, up: mpsc::Sender<Up>) {
         }
         outbox.wake.notified().await;
     }
+}
+
+/// A row's line in `rows.jsonl`.
+fn line(row: &SessionUpdateRow) -> String {
+    serde_json::to_string(row).unwrap_or_default() + "\n"
+}
+
+fn size(row: &SessionUpdateRow) -> usize {
+    line(row).len()
+}
+
+fn lines(rows: &VecDeque<SessionUpdateRow>) -> String {
+    rows.iter().map(line).collect()
+}
+
+/// Past a limit, drops the oldest rows down to nine tenths of both and puts one `gap` in front
+/// for them (merged with a gap already there). Returns whether anything was dropped.
+fn trim(buffer: &mut Buffer, limits: Limits) -> bool {
+    if buffer.rows.len() <= limits.rows && buffer.bytes <= limits.bytes {
+        return false;
+    }
+    let (rows, bytes) = (limits.rows * 9 / 10, limits.bytes / 10 * 9);
+    let (mut from, mut to) = (None, 0);
+    // One row is always kept: the newest.
+    while buffer.rows.len() > 1
+        && (buffer.rows.len() + 1 > rows || buffer.bytes > bytes || from.is_none())
+    {
+        let Some(row) = buffer.rows.pop_front() else {
+            break;
+        };
+        buffer.bytes -= size(&row);
+        let first = match row.update {
+            Update::Gap { from, .. } => from,
+            _ => row.seq,
+        };
+        from.get_or_insert(first);
+        to = row.seq;
+    }
+    let Some(from) = from else { return false };
+    let gap = SessionUpdateRow {
+        seq: to,
+        at: jiff::Timestamp::now(),
+        update: Update::Gap { from, to },
+    };
+    buffer.bytes += size(&gap);
+    buffer.rows.push_front(gap);
+    true
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
