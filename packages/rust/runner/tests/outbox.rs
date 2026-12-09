@@ -349,3 +349,66 @@ async fn past_its_limit_a_session_keeps_the_newest_rows_and_a_gap() {
             .contains(r#""kind":"gap""#)
     );
 }
+
+/// A log sink the test can read: every thread writes its warnings into one buffer.
+#[derive(Clone, Default)]
+struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Saves from several threads at once (a state change and an ack's re-save) must each land whole:
+/// they shared one `meta.tmp`, so a rename failed ("couldn't save the session's state") and an
+/// older state could be the one left on disk for a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_at_once_each_land_whole() {
+    use ainkrad_runner::outbox::{Meta, Outbox};
+    let dir = tempfile::tempdir().unwrap();
+    let (up, _from_machine) = mpsc::channel(16);
+    let (outbox, _) = Outbox::open(dir.path(), up);
+    let id = SessionId::generate();
+    let meta = |mode: String| Meta {
+        agent: "claude".into(),
+        repo_url: None,
+        branch: "ainkrad/test".into(),
+        base: "HEAD".into(),
+        mode: Some(mode),
+        acp_id: "acp".into(),
+        state: SessionState::Waiting,
+    };
+    let logs = Logs::default();
+    std::thread::scope(|scope| {
+        for t in 0..8 {
+            let (outbox, id, meta, logs) = (&outbox, &id, &meta, logs.clone());
+            scope.spawn(move || {
+                let subscriber = tracing_subscriber::fmt()
+                    .with_writer(move || logs.clone())
+                    .finish();
+                tracing::subscriber::with_default(subscriber, || {
+                    for i in 0..500 {
+                        outbox.save(id, &meta(format!("{t}-{i}")));
+                    }
+                });
+            });
+        }
+    });
+    let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(!logs.contains("couldn't save"), "{logs}");
+    let (up, _from_machine) = mpsc::channel(16);
+    let (_, restored) = Outbox::open(dir.path(), up);
+    let (_, back) = restored
+        .iter()
+        .find(|(r, _)| r == &id)
+        .expect("the session is back");
+    assert!(
+        back.mode.as_deref().is_some_and(|m| m.ends_with("-499")),
+        "{back:?}"
+    );
+}
