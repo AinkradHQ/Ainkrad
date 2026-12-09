@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Ainkrad">
+<defs><linearGradient id="gem" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FBD3F6"/><stop offset="1" stop-color="#D774DC"/></linearGradient>
+<linearGradient id="sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A2A86"/><stop offset="1" stop-color="#2A1352"/></linearGradient></defs>
+<path d="M128 87 L189 188 Q160 206 128 238 Q96 206 67 188 Z" fill="url(#sh)" stroke="url(#sh)" stroke-linejoin="round" stroke-width="6"/>
+<path d="M128 26 L24 196 L67 188 L128 87 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-linejoin="round" stroke-width="6"/>
+<path d="M128 26 L232 196 L189 188 L128 87 Z" fill="#DCCDF7" stroke="#DCCDF7" stroke-linejoin="round" stroke-width="6"/>
+<path d="M128 128 L150 166 L128 212 L106 166 Z" fill="url(#gem)"/>
+</svg>
