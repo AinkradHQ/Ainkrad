@@ -1,11 +1,12 @@
 import AinkradUI
 import SwiftUI
 
-/// The sidebar island: the window's traffic lights and the labels toggle on top, the four screens, then Settings and
-/// the Core link at the bottom. Collapses to a 60 pt icon rail (⌃⌘S).
+/// The sidebar island: the window's traffic lights on top, the four screens, then Settings, and the labels toggle
+/// at the bottom. Collapses to a 60 pt icon rail (⌃⌘S).
 struct Sidebar: View {
     @Binding var rail: Bool
-    @Environment(ShellModel.self) private var shell
+    /// Full screen hides the traffic lights, so their row goes too.
+    @State private var fullScreen = false
     @Environment(\.openWindow) private var openWindow
 
     static let width: CGFloat = 220
@@ -28,35 +29,37 @@ struct Sidebar: View {
             }
             .buttonStyle(ShellButtonStyle())
             .help("Open Settings (⌘,)")
-            LinkRow(link: shell.link, rail: rail)
+            Button {
+                rail.toggle()
+            } label: {
+                RowLabel(symbol: "sidebar.left", title: rail ? "Show labels" : "Hide labels", rail: rail) {
+                    if !rail { KeyHint("⌃⌘S") }
+                }
+                .foregroundStyle(GlassInk.secondary)
+            }
+            .buttonStyle(ShellButtonStyle())
+            .help(rail ? "Show labels (⌃⌘S)" : "Hide labels (⌃⌘S)")
         }
         .padding(.vertical, Space.s3)
         .padding(.horizontal, Space.s2)
         .frame(width: rail ? Self.railWidth : Self.width)
         .frame(maxHeight: .infinity)
         .coreFrame(radius: Radius.pane)
-        .coreAnimation(Motion.out(Motion.move), value: rail)
+        .coreAnimation(Motion.out(Motion.move), value: fullScreen)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
+            fullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
+            fullScreen = false
+        }
     }
 
-    /// The window's own traffic lights sit in the empty space at the left (`MainWindow` moves them there).
-    private var chrome: some View {
-        HStack(spacing: Space.s2) {
-            if !rail { Spacer(minLength: 0) }
-            Button {
-                rail.toggle()
-            } label: {
-                Image(systemName: "sidebar.left").coreFont(size: MacTextSize.body)
-                    .foregroundStyle(GlassInk.secondary)
-                    .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-            }
-            .buttonStyle(ShellButtonStyle())
-            .help(rail ? "Show labels (⌃⌘S)" : "Hide labels (⌃⌘S)")
-            .accessibilityLabel(rail ? "Show labels" : "Hide labels")
+    /// The window's own traffic lights sit in this empty row (`MainWindow` moves them there); the rail and full
+    /// screen hide them, and the row with them.
+    @ViewBuilder private var chrome: some View {
+        if !rail && !fullScreen {
+            Color.clear.frame(height: MacSize.controlMd).padding(.bottom, Space.s2)
         }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .frame(height: MacSize.controlMd)
-        .padding(.horizontal, rail ? 0 : Space.s2)
-        .padding(.bottom, Space.s2)
     }
 }
 
@@ -113,40 +116,6 @@ private struct RowLabel<Trailing: View>: View {
         .frame(maxWidth: .infinity, alignment: rail ? .center : .leading)
         .frame(height: 36)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// The Core link: a small square in the state's colour, "Home Core" and the state in words.
-private struct LinkRow: View {
-    let link: CoreLink
-    let rail: Bool
-
-    private var color: Color {
-        switch link {
-        case .connected: GlassInk.green
-        case .reconnecting: GlassInk.amber
-        case .updateCore: GlassInk.red
-        case .notConnected: ShellInk.tertiary
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            coreShape(2).fill(color).frame(width: Space.s2, height: Space.s2)
-                .frame(width: Space.s4)
-                .coreAnimation(Motion.out(Motion.ui), value: link)
-            if !rail {
-                Text("Home Core").foregroundStyle(GlassInk.secondary).fixedSize()
-                Spacer(minLength: Space.s1)
-                Text(link.label).coreFont(size: 12).foregroundStyle(ShellInk.tertiary).lineLimit(1)
-            }
-        }
-        .padding(.horizontal, rail ? 0 : 10)
-        .frame(maxWidth: .infinity, alignment: rail ? .center : .leading)
-        .frame(height: 36)
-        .help("Home Core: \(link.label)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Home Core, \(link.label)")
     }
 }
 

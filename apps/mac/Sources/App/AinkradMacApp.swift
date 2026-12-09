@@ -15,10 +15,11 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") {
             shell.fillPreview()
-            // `-shellOpen launcher|glance`: open an overlay for its screenshot.
+            // `-shellOpen launcher|glance|core`: open an overlay for its screenshot.
             let open = UserDefaults.standard.string(forKey: "shellOpen")
             shell.launcherOpen = open == "launcher"
             shell.glanceOpen = open == "glance"
+            shell.coreMenuOpen = open == "core"
         }
         #endif
         _shell = State(initialValue: shell)

@@ -87,13 +87,13 @@ struct LiveLine: View {
     }
 }
 
-/// A card inside a screen: the well, a 13/600 heading with its icon, then the content and its own actions at the end.
-struct ScreenCard<Content: View, Footer: View>: View {
+/// A card inside a screen: the well, a 13/600 heading with its icon and its own actions on the right, then the content.
+struct ScreenCard<Content: View, Actions: View>: View {
     let title: String
     let symbol: String
     var key = ""
     @ViewBuilder let content: Content
-    @ViewBuilder let footer: Footer
+    @ViewBuilder let actions: Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
@@ -102,17 +102,16 @@ struct ScreenCard<Content: View, Footer: View>: View {
                     .frame(width: Space.s4)
                 Text(title).coreFont(size: MacTextSize.headline, weight: .semibold)
                     .accessibilityAddTraits(.isHeader)
+                    .lineLimit(1)
+                    .fixedSize()
                 Spacer(minLength: Space.s2)
                 if !key.isEmpty {
                     Text(key).coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(ShellInk.tertiary)
                 }
+                HStack(spacing: Space.s2) { actions }.lineLimit(1)
             }
-            .frame(height: Space.s5)
+            .frame(minHeight: Space.s5)
             content
-            if Footer.self != EmptyView.self {
-                Spacer(minLength: 0)
-                HStack(spacing: Space.s2) { footer }.lineLimit(1)
-            }
         }
         .padding(Space.s4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -120,9 +119,9 @@ struct ScreenCard<Content: View, Footer: View>: View {
     }
 }
 
-extension ScreenCard where Footer == EmptyView {
+extension ScreenCard where Actions == EmptyView {
     init(title: String, symbol: String, key: String = "", @ViewBuilder content: () -> Content) {
-        self.init(title: title, symbol: symbol, key: key, content: content, footer: { EmptyView() })
+        self.init(title: title, symbol: symbol, key: key, content: content, actions: { EmptyView() })
     }
 }
 

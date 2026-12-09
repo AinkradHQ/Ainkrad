@@ -8,7 +8,7 @@ struct MachinesScreen: View {
     var body: some View {
         ScreenCard(title: "Machines", symbol: Route.machines.symbol) {
             EmptyLine("No machines yet. Add one to run AI Sessions on it.")
-        } footer: {
+        } actions: {
             Button("Add machine…") { shell.perform(.addMachine) }.buttonStyle(CoreButtonStyle(.secondary))
         }
     }

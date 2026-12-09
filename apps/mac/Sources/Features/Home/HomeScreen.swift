@@ -22,7 +22,7 @@ struct HomeScreen: View {
             HStack(spacing: Space.s3) {
                 ScreenCard(title: "Running", symbol: Route.sessions.symbol) {
                     ShellItemList(items: shell.running, empty: "No AI Sessions running.")
-                } footer: {
+                } actions: {
                     Button("All AI Sessions") { shell.go(.sessions) }.environment(\.coreKeycap, "⌘2").fixedSize()
                 }
                 .frame(maxWidth: .infinity)
@@ -31,13 +31,13 @@ struct HomeScreen: View {
                         EmptyLine(
                             shell.subtitle(for: .machines).isEmpty ? "No machines yet." : shell.subtitle(for: .machines)
                         )
-                    } footer: {
+                    } actions: {
                         Button("Add machine…") { shell.perform(.addMachine) }.fixedSize()
                     }
                     ScreenCard(title: "Recent projects", symbol: Route.projects.symbol) {
                         ShellItemList(items: shell.projects.map { Array($0.prefix(3)) }, empty: "No projects yet.")
-                    } footer: {
-                        // One row on the cards' common bottom line: the key chip goes before the row wraps.
+                    } actions: {
+                        // Both fit beside the title: the key chip goes first when the card is narrow.
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: Space.s2) {
                                 Button("All projects") { shell.go(.projects) }.environment(\.coreKeycap, "⌘3")
@@ -47,6 +47,16 @@ struct HomeScreen: View {
                             HStack(spacing: Space.s2) {
                                 Button("All projects") { shell.go(.projects) }.fixedSize()
                                 Button("New project…") { shell.perform(.newProject) }.fixedSize()
+                            }
+                            HStack(spacing: Space.s2) {
+                                Button("All projects") { shell.go(.projects) }.fixedSize()
+                                Button {
+                                    shell.perform(.newProject)
+                                } label: {
+                                    Image(systemName: "plus")
+                                }
+                                .help("New project…")
+                                .accessibilityLabel("New project…")
                             }
                         }
                     }

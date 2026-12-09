@@ -10,7 +10,7 @@ struct ShellItem: Identifiable, Equatable, Sendable {
     let detail: String
 }
 
-/// The Core link as the sidebar's bottom row shows it.
+/// The Core link as the title row's Core button shows it.
 enum CoreLink: Equatable, Sendable {
     case notConnected, connected, reconnecting, updateCore
 
@@ -37,8 +37,16 @@ struct NavBadge: Equatable, Sendable {
 @MainActor @Observable
 final class ShellModel {
     var route: Route = .home
-    var launcherOpen = false { didSet { if launcherOpen { glanceOpen = false } } }
-    var glanceOpen = false
+    var launcherOpen = false {
+        didSet {
+            if launcherOpen {
+                glanceOpen = false
+                coreMenuOpen = false
+            }
+        }
+    }
+    var glanceOpen = false { didSet { if glanceOpen { coreMenuOpen = false } } }
+    var coreMenuOpen = false { didSet { if coreMenuOpen { glanceOpen = false } } }
     var toast: ToastItem?
 
     var asks: [ShellItem]?
@@ -47,11 +55,15 @@ final class ShellModel {
     var machinesOnline: Int?
     var machinesTotal: Int?
     var link: CoreLink = .notConnected
+    /// The Core's address and version for the Core menu; each row hides while unknown.
+    var coreAddress: String?
+    var coreVersion: String?
 
     func go(_ route: Route) {
         self.route = route
         launcherOpen = false
         glanceOpen = false
+        coreMenuOpen = false
     }
 
     func perform(_ action: ShellAction) {
@@ -143,6 +155,8 @@ extension ShellModel {
         machinesOnline = 2
         machinesTotal = 3
         link = .connected
+        coreAddress = "home-core.local:7420"
+        coreVersion = "0.1.0"
     }
 }
 #endif
