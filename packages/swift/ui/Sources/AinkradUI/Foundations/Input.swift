@@ -26,6 +26,7 @@ extension KeyEquivalent {
 public final class CoreInputMode {
     public static let shared = CoreInputMode()
     public private(set) var navigating = false
+    /// Never removed: the one instance lives as long as the app.
     @ObservationIgnored private var monitor: Any?
 
     private init() {
@@ -42,12 +43,6 @@ public final class CoreInputMode {
             }
             return e
         }
-        #endif
-    }
-
-    isolated deinit {
-        #if os(macOS)
-        if let monitor { NSEvent.removeMonitor(monitor) }
         #endif
     }
 

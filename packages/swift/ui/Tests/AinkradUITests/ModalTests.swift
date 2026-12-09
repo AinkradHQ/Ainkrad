@@ -20,9 +20,10 @@ struct ModalTests {
         #expect(ModalCard.key(10, lead: 0) == .number(10) && ModalCard.key(11, lead: 0) == nil)
     }
 
+    /// Return runs the highlighted choice (the first, at start), so no tile shows a bare ⏎: the confirm is ⌘⏎.
     @Test func confirmCardShowsEscFirstAndTheConfirmLast() {
         let safe = [ConfirmChoice("Cancel", symbol: "xmark"), ConfirmChoice("Move", symbol: "arrow.right")]
-        #expect(ConfirmCard.key(0, of: safe) == .cancel && ConfirmCard.key(1, of: safe) == .primary)
+        #expect(ConfirmCard.key(0, of: safe) == .cancel && ConfirmCard.key(1, of: safe) == .command)
         let three = safe + [ConfirmChoice("Delete", symbol: "trash", destructive: true)]
         #expect(ConfirmCard.key(1, of: three) == nil && ConfirmCard.key(2, of: three) == .command)
     }

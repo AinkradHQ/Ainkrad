@@ -201,8 +201,10 @@ public struct CoreDropdown<Label: View>: View {
     private func watchClicks() {
         #if os(macOS)
         guard monitor == nil else { return }
+        let home = NSApp.keyWindow?.windowNumber
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { e in
-            if e.type == .scrollWheel {
+            // Anything in another window closes it too: the frames below are this window's coordinates.
+            if e.type == .scrollWheel || e.window?.windowNumber != home {
                 open = false
                 return e
             }

@@ -7,12 +7,13 @@ import AppKit
 /// The one Esc owner. Anything that closes on Esc (dropdowns, confirm cards, the launcher, overlays, dialogs) registers a closer
 /// while it is up; one local key monitor hands Esc to the newest closer first. A closer returns false when it has nothing to
 /// close, and the next one down is asked; when none handles it the key travels on to the pane's own `onKeyPress` back handler.
+/// A closer belongs to the window that was key when it registered: Esc in another window never reaches it.
 @MainActor
 public final class CoreEscape {
     public static let shared = CoreEscape()
     public typealias Closer = @MainActor () -> Bool
 
-    private var stack: [(id: Int, close: Closer)] = []
+    private var stack: [(id: Int, window: Int?, close: Closer)] = []
     private var next = 0
     private var monitor: Any?
 
@@ -21,19 +22,36 @@ public final class CoreEscape {
     /// Registers a closer on top of the stack and returns the id to `remove` it with.
     @discardableResult
     public func push(_ close: @escaping Closer) -> Int {
+        // ponytail: the key window at registration stands for the view's window; things that close on Esc appear where
+        // the person is working. Resolve the real window (an NSViewRepresentable) if a background window ever registers.
+        push(close, window: Self.keyWindow)
+    }
+
+    @discardableResult
+    func push(_ close: @escaping Closer, window: Int?) -> Int {
         next += 1
-        stack.append((next, close))
+        stack.append((next, window, close))
         install()
         return next
     }
 
     public func remove(_ id: Int) { stack.removeAll { $0.id == id } }
 
-    /// Asks the closers newest first. True when one of them handled the key.
+    /// Asks the closers of `window` newest first (nil: every closer). True when one of them handled the key.
     @discardableResult
-    public func handle() -> Bool {
-        for entry in stack.reversed() where entry.close() { return true }
+    public func handle(in window: Int? = nil) -> Bool {
+        for entry in stack.reversed() where window == nil || entry.window == nil || entry.window == window {
+            if entry.close() { return true }
+        }
         return false
+    }
+
+    private static var keyWindow: Int? {
+        #if os(macOS)
+        NSApp?.keyWindow?.windowNumber
+        #else
+        nil
+        #endif
     }
 
     private func install() {
@@ -45,7 +63,8 @@ public final class CoreEscape {
             else { return e }
             // IME composition owns Esc until it is done.
             if let text = e.window?.firstResponder as? NSTextView, text.hasMarkedText() { return e }
-            return MainActor.assumeIsolated { handle() } ? nil : e
+            let window = e.window?.windowNumber
+            return MainActor.assumeIsolated { handle(in: window) } ? nil : e
         }
         #endif
     }

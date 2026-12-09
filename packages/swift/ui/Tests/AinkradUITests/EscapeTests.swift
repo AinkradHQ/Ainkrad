@@ -34,6 +34,19 @@ struct EscapeTests {
         #expect(log == ["empty", "shell"])
     }
 
+    @Test func escInOneWindowNeverClosesAnotherWindowsCard() {
+        let esc = CoreEscape()
+        var log: [String] = []
+        esc.push(
+            {
+                log.append("main")
+                return true
+            }, window: 1)
+        #expect(!esc.handle(in: 2))
+        #expect(esc.handle(in: 1))
+        #expect(log == ["main"])
+    }
+
     @Test func nothingHandledLeavesEscForThePane() {
         let esc = CoreEscape()
         esc.push { false }

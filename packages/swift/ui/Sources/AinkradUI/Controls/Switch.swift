@@ -89,6 +89,7 @@ struct SwitchTrack: View {
     var lit = false
     @Environment(\.corePalette) private var palette
     @State private var flipping = false
+    @State private var flips = 0
 
     private var sliding: Bool { held && abs(drag) >= Self.slop }
 
@@ -113,12 +114,13 @@ struct SwitchTrack: View {
             .coreAnimation(Motion.out(Motion.ui), value: drag == 0)
             .animation(Motion.out(Motion.hover), value: on)
             .animation(Motion.out(Motion.hover), value: lit)
-            // A flip (a click or a key, not a drag) turns the knob to glass, then back after a moment.
-            .onChange(of: isOn) { flipping = true }
-            .task(id: flipping) {
-                guard flipping else { return }
+            // Each change of value turns the knob to glass, then back after a moment; a second flip restarts the moment.
+            .onChange(of: isOn) { flips += 1 }
+            .task(id: flips) {
+                guard flips > 0 else { return }
+                flipping = true
                 try? await Task.sleep(for: .milliseconds(280))
-                flipping = false
+                if !Task.isCancelled { flipping = false }
             }
             .accessibilityHidden(true)
     }

@@ -47,11 +47,11 @@ public struct ConfirmCard: View {
             symbol ?? (choices.contains(where: \.destructive) ? "exclamationmark.triangle" : "questionmark.circle")
     }
 
-    /// The key shown on choice `index`: esc on the first (the way back), ⏎ on the last (⌘⏎ when it destroys).
+    /// The key shown on choice `index`: esc on the first (the way back), ⌘⏎ on the last (the confirm, at once). Return
+    /// alone runs the highlighted choice, which starts on the first, so no tile carries a bare ⏎.
     static func key(_ index: Int, of choices: [ConfirmChoice]) -> ModalKey? {
         if index == 0 { return .cancel }
-        guard index == choices.count - 1 else { return nil }
-        return choices[index].destructive ? .command : .primary
+        return index == choices.count - 1 ? .command : nil
     }
 
     public var body: some View {
@@ -74,7 +74,10 @@ public struct ConfirmCard: View {
         .onAppear { focused = true }
         // The tiles mirror in a right-to-left layout, so the arrows swap with them.
         .coreSideKeys { move($0) }
-        .onKeyPress(.tab) { move(1) }
+        // Tab and Shift-Tab (backtab) go round the choices; the card keeps the keys while it is up.
+        .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { press in
+            move(press.key == .tab && !press.modifiers.contains(.shift) ? 1 : -1, wrap: true)
+        }
         .onKeyPress(keys: [.return, .keypadEnter]) { press in
             let i = press.modifiers.contains(.command) ? choices.count - 1 : selected
             guard choices.indices.contains(i) else { return .ignored }
@@ -89,14 +92,17 @@ public struct ConfirmCard: View {
         .accessibilityLabel(title)
     }
 
-    private func move(_ step: Int) -> KeyPress.Result {
-        selected = min(max(selected + step, 0), choices.count - 1)
+    private func move(_ step: Int, wrap: Bool = false) -> KeyPress.Result {
+        let n = choices.count
+        guard n > 0 else { return .ignored }
+        selected = wrap ? (selected + step + n) % n : min(max(selected + step, 0), n - 1)
         return .handled
     }
 }
 
-/// A modal that stands in for content (a terminal that needs Touch ID, one that ended): the confirmation card's look,
-/// without taking the window's keys. The primary choice answers Return, the others ⌘1, ⌘2… (⌘0 the tenth).
+/// A modal that stands in for content (a terminal that needs Touch ID, one that ended): the confirmation card's look.
+/// While it has focus (it takes it when it appears) the primary choice answers Return, the others ⌘1, ⌘2… (⌘0 the
+/// tenth); without focus it claims no keys, so two cards in two panes never fight over Return.
 public struct ModalCard: View {
     let title: String
     let message: String
@@ -105,6 +111,7 @@ public struct ModalCard: View {
     let hue: Hue
     let choices: [ConfirmChoice]
     @State private var hovered: Int?
+    @FocusState private var focused: Bool
     public init(
         title: String, message: String, note: String? = nil, symbol: String, hue: Hue, choices: [ConfirmChoice]
     ) {
@@ -127,13 +134,15 @@ public struct ModalCard: View {
             ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
                 let key = Self.key(i, lead: lead)
                 ChoiceTile(choice: c, on: hovered == nil ? i == lead : hovered == i, keys: key?.label) { c.run() }
-                    .keyboardShortcut(key?.shortcut)
+                    .keyboardShortcut(focused ? key?.shortcut : nil)
                     .onHover { hovered = $0 ? i : nil }
             }
         } footer: {
             EmptyView()
         }
         .animation(Motion.out(Motion.hover), value: hovered)
+        .focusable().focused($focused).focusEffectDisabled()
+        .onAppear { focused = true }
         .accessibilityElement(children: .contain)
     }
 }
