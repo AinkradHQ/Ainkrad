@@ -1,0 +1,51 @@
+name: AinkradMac
+options:
+  deploymentTarget: { macOS: "14.0" }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    # Zero warnings is the bar: a warning fails the build.
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+packages:
+  AinkradUI:
+    path: ../../packages/swift/ui
+  AinkradKit:
+    path: ../../packages/swift/kit
+targets:
+  AinkradMac:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      # Only the default wallpaper (Ridge) ships for now; AinkradUI loads it from the app bundle.
+      - path: Resources/Wallpapers
+        buildPhase: resources
+    dependencies:
+      - package: AinkradUI
+      - package: AinkradKit
+    settings:
+      base:
+        PRODUCT_NAME: Ainkrad
+        PRODUCT_MODULE_NAME: AinkradMac
+        PRODUCT_BUNDLE_IDENTIFIER: com.ainkrad.mac
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Ainkrad
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  AinkradMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies: [{ target: AinkradMac }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        # The app's product is "Ainkrad", not the target name XcodeGen assumes.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Ainkrad.app/Contents/MacOS/Ainkrad
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  AinkradMac:
+    build: { targets: { AinkradMac: all } }
+    test: { targets: [AinkradMacTests] }
