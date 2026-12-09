@@ -197,7 +197,7 @@ public struct CoreKeycap: View {
     @Environment(\.corePalette) private var palette
     public init(_ keys: String) { self.keys = keys }
     public var body: some View {
-        KeycapChip(keys, style: .plain).foregroundStyle(palette.text2).accessibilityLabel(keys)
+        KeycapChip(keys, style: .choice(lit: false)).foregroundStyle(palette.text2).accessibilityLabel(keys)
     }
 }
 
@@ -207,9 +207,8 @@ struct KeycapChip: View {
     enum Style {
         /// On a button; `solid` when the button is a filled tile.
         case button(solid: Bool)
-        /// On a choice tile; `lit` when the tile is highlighted.
+        /// On a choice tile (`lit` when the tile is highlighted), and on its own (`CoreKeycap`).
         case choice(lit: Bool)
-        case plain
     }
     let keys: String
     let style: Style
@@ -230,11 +229,6 @@ struct KeycapChip: View {
             Text(keys).coreFont(size: MacTextSize.meta, weight: .medium, design: .rounded)
                 .padding(.horizontal, 6).frame(minHeight: 20)
                 .background(lit ? .white.opacity(0.14) : GlassInk.lift(0.14), in: coreShape(Radius.chip))
-        case .plain:
-            Text(keys).coreFont(size: MacTextSize.meta, weight: .medium)
-                .padding(.horizontal, Space.s2)
-                .frame(minWidth: MacSize.chip, minHeight: MacSize.chip)
-                .background(GlassInk.dim, in: coreShape(Radius.chip))
         }
     }
 }

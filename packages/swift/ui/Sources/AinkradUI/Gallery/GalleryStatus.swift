@@ -98,10 +98,10 @@ extension AinkradGallery {
                     .buttonStyle(CoreButtonStyle(.secondary))
             }
         }
-        GSpec("CoreWorkingBar, CoreBusyBar", "Something is happening; no promise of how long.") {
+        GSpec("CoreBusyBar", "Something is happening; no promise of how long. The one working bar: give it a width.") {
             HStack(spacing: Space.s5) {
-                GVariant("CoreWorkingBar") { CoreWorkingBar() }
-                GVariant("CoreBusyBar") { CoreBusyBar().frame(width: Space.s8 * 7) }
+                GVariant("Wide") { CoreBusyBar().frame(width: Space.s8 * 7) }
+                GVariant("Short") { CoreBusyBar().frame(width: Space.s8 + Space.s6) }
             }
         }
         GSpec("CoreSkeleton", "The shape of content that is still loading.") {

@@ -56,7 +56,7 @@ public struct ConfirmCard: View {
 
     public var body: some View {
         ModalCardLayout(
-            .confirm, title: title, message: message, symbol: symbol,
+            title: title, message: message, symbol: symbol,
             hue: choices.contains(where: \.destructive) ? .red : .accent
         ) {
             ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
@@ -69,10 +69,6 @@ public struct ConfirmCard: View {
             )
             .foregroundStyle(GlassInk.secondary.opacity(0.8))
         }
-        .frame(width: Space.s8 * 14)
-        .corePanel(radius: Radius.pane + Space.s1, padding: 0)
-        .shadow(color: GlassInk.shade(0.35), radius: 40, y: 16)
-        .coreModalEntrance()
         .animation(Motion.out(Motion.hover), value: selected)
         .focusable().focused($focused).focusEffectDisabled()
         .onAppear { focused = true }
@@ -127,7 +123,7 @@ public struct ModalCard: View {
 
     public var body: some View {
         let lead = choices.firstIndex(where: \.primary) ?? 0
-        ModalCardLayout(.modal, title: title, message: message, note: note, symbol: symbol, hue: hue) {
+        ModalCardLayout(title: title, message: message, note: note, symbol: symbol, hue: hue) {
             ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
                 let key = Self.key(i, lead: lead)
                 ChoiceTile(choice: c, on: hovered == nil ? i == lead : hovered == i, keys: key?.label) { c.run() }
@@ -137,37 +133,14 @@ public struct ModalCard: View {
         } footer: {
             EmptyView()
         }
-        .frame(maxWidth: Space.s8 * 13)
-        .corePanel(radius: Radius.pane + Space.s1, padding: 0)
-        .coreModalEntrance()
         .animation(Motion.out(Motion.hover), value: hovered)
         .accessibilityElement(children: .contain)
     }
 }
 
-/// The sizes of each modal card.
-private struct ModalCardMetrics {
-    let icon: CGFloat
-    let title: CGFloat
-    let spacing: CGFloat
-    let textSpacing: CGFloat
-    /// The words rise in at this place in the order; nil, they are there at once.
-    let textRise: Int?
-    let tilesTop: CGFloat
-    let tilesRise: Int
-    let padding: CGFloat
-    static let confirm = ModalCardMetrics(
-        icon: 64, title: MacTextSize.large + 4, spacing: Space.s4, textSpacing: Space.s2, textRise: 1, tilesTop: 0,
-        tilesRise: 2, padding: Space.s6)
-    static let modal = ModalCardMetrics(
-        icon: 56, title: MacTextSize.large + 2, spacing: Space.s3, textSpacing: Space.s3, textRise: nil,
-        tilesTop: Space.s1, tilesRise: 1, padding: Space.s5)
-}
-
-/// The card both modals draw: the icon tile bouncing in, the title, the message and an optional note, the choices in a
-/// row, then a footer. `ModalCardMetrics` keeps each card's sizes.
+/// The card both modals draw: the icon tile bouncing in, the title, the message and an optional note rising in, the
+/// choices in a row, then a footer, on a shadowed panel.
 private struct ModalCardLayout<Tiles: View, Footer: View>: View {
-    let metrics: ModalCardMetrics
     let title: String
     let message: String
     var note: String?
@@ -178,10 +151,9 @@ private struct ModalCardLayout<Tiles: View, Footer: View>: View {
     @State private var shown = false
 
     init(
-        _ metrics: ModalCardMetrics, title: String, message: String, note: String? = nil, symbol: String, hue: Hue,
+        title: String, message: String, note: String? = nil, symbol: String, hue: Hue,
         @ViewBuilder tiles: () -> Tiles, @ViewBuilder footer: () -> Footer
     ) {
-        self.metrics = metrics
         self.title = title
         self.message = message
         self.note = note
@@ -192,10 +164,10 @@ private struct ModalCardLayout<Tiles: View, Footer: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: metrics.spacing) {
-            IconTile(symbol, hue: hue, size: metrics.icon, bounce: shown)
-            VStack(spacing: metrics.textSpacing) {
-                Text(title).coreFont(size: metrics.title, weight: .bold).multilineTextAlignment(.center)
+        VStack(spacing: Space.s4) {
+            IconTile(symbol, hue: hue, size: 64, bounce: shown)
+            VStack(spacing: Space.s2) {
+                Text(title).coreFont(size: MacTextSize.large + 4, weight: .bold).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                 Text(message).foregroundStyle(GlassInk.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -204,14 +176,17 @@ private struct ModalCardLayout<Tiles: View, Footer: View>: View {
                         .multilineTextAlignment(.center)
                 }
             }
-            .coreRise(metrics.textRise == nil || shown, metrics.textRise ?? 0)
+            .coreRise(shown, 1)
             HStack(spacing: Space.s2) { tiles }
-                .padding(.top, metrics.tilesTop)
-                .coreRise(shown, metrics.tilesRise)
+                .coreRise(shown, 2)
             footer
         }
         .foregroundStyle(GlassInk.primary)
-        .padding(metrics.padding)
+        .padding(Space.s6)
+        .frame(width: Space.s8 * 14)
+        .corePanel(radius: Radius.pane + Space.s1, padding: 0)
+        .shadow(color: GlassInk.shade(0.35), radius: 40, y: 16)
+        .coreModalEntrance()
         .onAppear { shown = true }
     }
 }

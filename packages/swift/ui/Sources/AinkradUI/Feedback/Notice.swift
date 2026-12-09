@@ -6,18 +6,19 @@ struct ToneGlyph: View {
     let symbol: String
     let ink: Color
     let size: CGFloat
+    /// A banner's glyph square.
+    static let banner: CGFloat = 26
     var body: some View {
         Image(systemName: symbol).coreFont(size: size * 0.5, weight: .semibold).foregroundStyle(ink)
             .frame(width: size, height: size).accessibilityHidden(true)
     }
 }
 
-/// The layout every banner shares (`CoreNotice`, `ConnectionBanner`, `LinkBanner`): a glyph, a bold title over its
-/// detail, and an action at the trailing edge. Each banner keeps its own glyph, padding and background.
+/// The one banner look (`CoreNotice`, `ConnectionBanner`, `LinkBanner`): a glyph, a bold title over its detail, and an
+/// action at the trailing edge, on a plain well in both themes; the tone is on the glyph (Ahmed, 2026-11-15: same in
+/// night and day, less colour; 2026-12-09: one look for every banner).
 struct BannerRow<Glyph: View, Detail: View, Action: View>: View {
     let title: String
-    /// The least room between the words and the action.
-    let gap: CGFloat
     @ViewBuilder let glyph: Glyph
     @ViewBuilder let detail: Detail
     @ViewBuilder let action: Action
@@ -30,9 +31,11 @@ struct BannerRow<Glyph: View, Detail: View, Action: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
                 detail
             }
-            Spacer(minLength: gap)
+            Spacer(minLength: Space.s3)
             action
         }
+        .padding(Space.s3)
+        .background(GlassInk.well, in: coreShape(Radius.cardMac))
     }
 }
 
@@ -57,8 +60,8 @@ public struct CoreNotice<Action: View>: View {
     }
 
     public var body: some View {
-        BannerRow(title: title, gap: Space.s3) {
-            ToneGlyph(symbol: symbol, ink: palette.tone(tone), size: 26)
+        BannerRow(title: title) {
+            ToneGlyph(symbol: symbol, ink: palette.tone(tone), size: ToneGlyph.banner)
         } detail: {
             if !text.isEmpty {
                 Text(text).coreFont(size: MacTextSize.body).foregroundStyle(palette.text2)
@@ -67,9 +70,6 @@ public struct CoreNotice<Action: View>: View {
         } action: {
             action
         }
-        .padding(Space.s3)
-        // A plain well in both themes; the tone is on the glyph (Ahmed, 2026-11-15: same in night and day, less colour).
-        .background(GlassInk.well, in: coreShape(Radius.cardMac))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(text.isEmpty ? title : "\(title). \(text)")
     }

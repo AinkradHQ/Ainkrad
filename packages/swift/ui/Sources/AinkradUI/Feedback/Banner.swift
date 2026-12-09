@@ -50,23 +50,21 @@ public struct ConnectionBanner: View {
 
     public var body: some View {
         let ink = palette.tone(state.tone)
-        BannerRow(title: state.title, gap: Space.s2) {
+        BannerRow(title: state.title) {
             if state == .loading || state == .reconnecting {
-                ProgressView().controlSize(.small).frame(width: 32, height: 32).accessibilityHidden(true)
+                ProgressView().controlSize(.small).frame(width: ToneGlyph.banner, height: ToneGlyph.banner)
+                    .accessibilityHidden(true)
             } else {
-                ToneGlyph(symbol: state.symbol, ink: ink, size: 32)
+                ToneGlyph(symbol: state.symbol, ink: ink, size: ToneGlyph.banner)
             }
         } detail: {
-            Text(state.detail).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+            Text(state.detail).coreFont(size: MacTextSize.body).foregroundStyle(palette.text2)
         } action: {
             if let retry, state != .loading {
                 Button("Retry", action: retry).buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }
         }
         .foregroundStyle(GlassInk.primary)
-        .padding(.horizontal, Space.s3)
-        .padding(.vertical, Space.s2 + Space.s1 / 2)
-        .coreGlass(radius: Radius.cardMac)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(state.title). \(state.detail)")
         .accessibilityAddTraits(state == .loading || state == .reconnecting ? .updatesFrequently : [])

@@ -22,11 +22,7 @@ public struct AppFilterTile: View {
             HStack(spacing: Space.s2) {
                 Text(title).coreFont(size: MacTextSize.body, weight: on ? .semibold : .regular)
                 if count >= 0 {  // a negative count hides the badge (a page with nothing to count)
-                    Text("\(count)", bundle: .module).coreFont(size: MacTextSize.meta, weight: .semibold)
-                        .monospacedDigit()
-                        .padding(.horizontal, 6).frame(minHeight: 18)
-                        .background(GlassInk.lift(on ? 0.22 : 0.1), in: coreShape(Radius.chip))
-                        .contentTransition(.numericText())
+                    CountBadge(count, tone: .neutral, showsZero: true)
                 }
             }
             .foregroundStyle(on ? GlassInk.primary : GlassInk.secondary)

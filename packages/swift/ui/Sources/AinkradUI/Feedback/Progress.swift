@@ -36,33 +36,6 @@ public struct CoreBusyBar: View {
     }
 }
 
-/// Thinking and running tools: a short accent bar whose segment slides along its track, never a spinner or bouncing dots.
-/// Under Reduce Motion the segment rests in the middle and the bar breathes in opacity. Decorative: put the words ("Thinking") beside it.
-public struct CoreWorkingBar: View {
-    let width: CGFloat
-    @Environment(\.corePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    public init(width: CGFloat = Space.s8 + Space.s6) { self.width = width }
-
-    public var body: some View {
-        let seg = width * 0.4
-        TimelineView(.animation(paused: reduce)) { ctx in
-            // A 1.2 s sweep eased at both ends: calm travel, not a tick. No pointer input anywhere.
-            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
-            let p = reduce ? 0.5 : (1 - cos(t * 2 * .pi)) / 2
-            coreShape(Space.s1 / 2).fill(palette.track)
-                .overlay(alignment: .leading) {
-                    coreShape(Space.s1 / 2).fill(palette.accent.fill).frame(width: seg).offset(x: (width - seg) * p)
-                }
-        }
-        .frame(width: width, height: Space.s1)
-        .clipShape(coreShape(Space.s1 / 2))
-        .coreBreathing(reduce)
-        .accessibilityHidden(true)
-    }
-}
-
 /// A placeholder block for content on its way: a soft well in whatever shape you pass, breathing between 0.5 and 1 opacity
 /// (under Reduce Motion it breathes 1 to 0.6 on the slower fade instead). Size it with a frame.
 public struct CoreSkeleton<S: Shape>: View {

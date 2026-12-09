@@ -49,9 +49,8 @@ public struct LinkBanner: View {
 
     public var body: some View {
         let ink = palette.tone(state.tone)
-        BannerRow(title: state.title, gap: Space.s2) {
-            Image(systemName: state.symbol).foregroundStyle(ink).frame(width: Space.s4, height: Space.s4)
-                .accessibilityHidden(true)
+        BannerRow(title: state.title) {
+            ToneGlyph(symbol: state.symbol, ink: ink, size: ToneGlyph.banner)
         } detail: {
             detail.coreFont(size: MacTextSize.body).foregroundStyle(palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -64,10 +63,6 @@ public struct LinkBanner: View {
                 Button("Dismiss", action: dismiss).buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }
         }
-        .padding(.horizontal, Space.s3)
-        .padding(.vertical, Space.s2 + Space.s1 / 2)
-        .background(GlassInk.card, in: coreShape(Radius.cardMac))
-        .background(GlassInk.well, in: coreShape(Radius.cardMac))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(state == .renewing ? .updatesFrequently : [])
         .accessibilityIdentifier("link-banner")
