@@ -753,7 +753,7 @@ components:
         it. failed: the agent could not start (see `error`).
     Session:
       type: object
-      required: [id, project_id, runner_id, agent, title, state, branch, mode, pending_ask, usage, created_at, updated_at]
+      required: [id, project_id, runner_id, agent, title, state, branch, mode, usage, created_at, updated_at]
       properties:
         id: { type: string }
         project_id: { type: string }
@@ -764,7 +764,10 @@ components:
         branch: { type: string }
         mode: { type: [string, "null"] }
         pending_ask:
-          oneOf: [{ $ref: "#/components/schemas/Ask" }, { type: "null" }]
+          # Core always sends it, as null when nothing is asked. A plain optional $ref rather than
+          # oneOf [Ask, null], which the Swift client generator can't read (it dropped the field).
+          $ref: "#/components/schemas/Ask"
+          description: The open question, or null when nothing is asked.
         usage:
           type: object
           required: [input, output, cost_usd]
