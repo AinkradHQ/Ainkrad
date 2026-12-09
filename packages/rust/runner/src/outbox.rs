@@ -73,8 +73,8 @@ pub struct Meta {
 pub struct Outbox {
     dir: PathBuf,
     inner: Mutex<BTreeMap<SessionId, Buffer>>,
-    /// Held while `rows.jsonl` is appended to or rewritten, so an ack's rewrite never drops a row
-    /// pushed meanwhile. Taken before `inner`.
+    /// Held while `rows.jsonl` or `meta.json` is written, so an ack's rewrite never drops a row
+    /// pushed meanwhile and two saves never share `meta.tmp`. Taken before `inner`.
     disk: Mutex<()>,
     wake: Notify,
     limits: Limits,
@@ -247,10 +247,20 @@ impl Outbox {
     }
 
     /// Records where the session stands, for a restart. The last seq is kept with it, since acked
-    /// rows leave `rows.jsonl`.
+    /// rows leave `rows.jsonl`. Saves take turns on the disk lock: two at once shared `meta.tmp`, so
+    /// one rename failed and the older state could land last.
     pub fn save(&self, id: &SessionId, meta: &Meta) {
+        let _disk = self
+            .disk
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let seq = {
+            let mut inner = self.lock();
+            let buffer = inner.entry(id.clone()).or_default();
+            buffer.meta = Some(meta.clone());
+            buffer.last_seq
+        };
         let folder = self.dir.join(id.as_str());
-        let seq = self.lock().get(id).map_or(0, |buffer| buffer.last_seq);
         let written = fs::create_dir_all(&folder).and_then(|()| {
             let text = serde_json::to_string_pretty(&(meta, seq)).unwrap_or_default();
             write_atomic(&folder.join("meta.json"), text.as_bytes())
@@ -258,7 +268,6 @@ impl Outbox {
         if let Err(e) = written {
             tracing::warn!(session = %id, error = %e, "couldn't save the session's state");
         }
-        self.lock().entry(id.clone()).or_default().meta = Some(meta.clone());
     }
 
     /// Where each session stands, for `hello`.
