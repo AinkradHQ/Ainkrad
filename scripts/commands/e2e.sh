@@ -135,6 +135,8 @@ until_ 60 online || fail "the machine didn't come back after Core restarted"
 pass "Core restarted, the machine is back"
 
 step "6. answer allow → the turn ends; diff prints the files"
+# The machine re-sends the open question after it reconnects: answering before that is refused.
+until_ 60 asking "$id" "Write notes.txt" || fail "the question didn't come back after the restart: $(session "$id")"
 "$A" answer "$id" allow >/dev/null || fail "answer failed"
 until_ 60 asking "$id" "Edit README.md" || fail "no second ask: $(session "$id")"
 "$A" answer "$id" allow >/dev/null || fail "the second answer failed"
