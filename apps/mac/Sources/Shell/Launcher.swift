@@ -20,13 +20,14 @@ struct LauncherEntry: Identifiable, Equatable {
     enum Target: Equatable {
         case route(Route)
         case action(ShellAction)
+        case command(ShellShortcut)
     }
 
     let id: String
     let title: String
     let symbol: String
     let group: Group
-    /// The shortcut that does the same, shown at the right ("⌘1").
+    /// The shortcut that does the same, shown at the right ("⇧⌘P").
     let key: String
     /// Extra words that find it ("screen", "agent").
     let keywords: [String]
@@ -62,24 +63,19 @@ enum Launcher {
                 id: "go.\(route.rawValue)", title: route.title, symbol: route.symbol, group: .goTo, key: route.key,
                 keywords: ["screen", "open"], target: .route(route))
         }
-        all.append(
-            LauncherEntry(
-                id: "do.new", title: "New AI Session", symbol: "plus", group: .act, key: "⌘N",
-                keywords: ["start", "agent", "run"], target: .action(.newSession)))
-        all.append(
-            LauncherEntry(
-                id: "do.new.advanced", title: "New AI Session (advanced)…", symbol: "plus", group: .act, key: "⌥⌘N",
-                keywords: ["start", "agent", "options"], target: .action(.newSessionAdvanced)))
+        // What needs an answer first, then every command, with its keys: anything the app does is a few letters away.
         for ask in shell.asks ?? [] {
             all.append(
                 LauncherEntry(
                     id: "do.allow.\(ask.id)", title: "Allow once: \(ask.title)", symbol: "bubble.left", group: .act,
                     keywords: ["approve", "question", ask.detail], target: .action(.answer(id: ask.id, allow: true))))
         }
-        all.append(
-            LauncherEntry(
-                id: "do.machine", title: "Add machine…", symbol: Route.machines.symbol, group: .act,
-                keywords: ["runner", "join", "install"], target: .action(.addMachine)))
+        for command in ShellShortcut.allCases where command.route == nil && command != .goTo {
+            all.append(
+                LauncherEntry(
+                    id: "do.\(command.rawValue)", title: command.title, symbol: command.symbol, group: .act,
+                    key: command.keys, keywords: keywords[command] ?? [], target: .command(command)))
+        }
         for session in shell.running ?? [] {
             all.append(
                 LauncherEntry(
@@ -94,6 +90,15 @@ enum Launcher {
         }
         return all
     }
+
+    /// Extra words that find a command.
+    private static let keywords: [ShellShortcut: [String]] = [
+        .newSession: ["start", "agent", "run"], .newSessionAdvanced: ["start", "agent", "options"],
+        .addMachine: ["runner", "join", "install"], .newProject: ["repository", "repo", "create"],
+        .keyboardShortcuts: ["keys", "help"], .showNotifications: ["bell", "asks", "questions"],
+        .fullScreen: ["zoom", "maximize"], .overview: ["all", "screens", "mission"],
+        .cycleWidth: ["resize", "size"], .stackWindow: ["split", "vertical"], .unstackWindow: ["split", "column"],
+    ]
 
     /// Empty query: every entry in group order. Otherwise only the hits; the group holding the best hit leads, and
     /// inside a group the better score first, so the first row is always the best hit.

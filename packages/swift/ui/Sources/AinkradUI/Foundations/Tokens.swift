@@ -33,10 +33,15 @@ public enum MacSize {
 
 public enum MacTextSize {
     public static let meta: CGFloat = 11
+    public static let detail: CGFloat = 12
     public static let body: CGFloat = 13
     public static let headline: CGFloat = 13
+    public static let row: CGFloat = 14
     public static let title: CGFloat = 15
+    public static let sidebarTitle: CGFloat = 18
     public static let large: CGFloat = 20
+    public static let greeting: CGFloat = 28
+    public static let pageTitle: CGFloat = 30
 }
 
 public enum IosSize {

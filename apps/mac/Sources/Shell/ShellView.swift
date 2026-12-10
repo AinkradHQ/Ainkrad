@@ -1,152 +1,89 @@
 import AinkradUI
+import AppKit
 import SwiftUI
 
-/// The whole window: the desktop wallpaper with two glass islands on it (the sidebar and the screen), 16 pt from the
-/// edges and 12 pt apart, sharing one top and bottom. The bell's glance and the launcher float above.
+/// The whole window, as the approved desktop mockup (`Designs/rebuild/mac-shell/desktop.html`): the wallpaper, the
+/// strip of screens (the desktop's greeting, then the windows) and the top bar over it. Apps open from the launcher.
 struct ShellView: View {
+    /// The size the mockup and the old Core app's desktop were drawn at: the window's first size, and the stage the
+    /// greeting scales from.
+    static let designSize = CGSize(width: 1440, height: 900)
+
     @Environment(ShellModel.self) private var shell
-    @AppStorage("shell.rail") private var rail = false
 
     var body: some View {
         @Bindable var shell = shell
-        HStack(spacing: Space.s3) {
-            Sidebar(rail: $rail)
-            ScreenIsland()
+        ZStack(alignment: .top) {
+            StripView()
+            // A click anywhere outside an open dropdown closes it.
+            if shell.openMenu != nil {
+                Color.clear.contentShape(Rectangle()).onTapGesture { shell.openMenu = nil }
+            }
+            TopBar()
         }
-        .padding(Space.s4)
-        .frame(minWidth: 1100, idealWidth: 1440, minHeight: 640, idealHeight: 900)
+        // The strip and the top bar share one space, so a tab dragged from the bar lands on the strip.
+        .overlay {
+            if shell.settingsOpen { SettingsOverlay().transition(.opacity) }
+        }
+        .coreAnimation(Motion.out(Motion.ui), value: shell.settingsOpen)
+        .frame(minWidth: 1100, idealWidth: Self.designSize.width, minHeight: 640, idealHeight: Self.designSize.height)
         .ignoresSafeArea()
         .background { DesktopWallpaper() }
-        .overlay {
-            // A click anywhere outside the glance closes it.
-            if shell.glanceOpen {
-                Color.clear.contentShape(Rectangle()).onTapGesture { shell.glanceOpen = false }
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if shell.glanceOpen {
-                // Just under the title row, its right edge on the island's (mockup: `right: 16px; top: 100px`).
-                BellGlance().padding(.top, Space.s4 + 58).padding(.trailing, Space.s4)
-                    .coreModalEntrance()
-            }
-        }
         .overlay {
             if shell.launcherOpen { LauncherOverlay() }
         }
         .coreToast($shell.toast)
-        .onChange(of: rail) { MainWindow.railChanged(rail) }
+        .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
+        .background(ShellKeys(shell: shell))
     }
 }
 
-/// The screen island: the title row, then the screen.
-private struct ScreenIsland: View {
+/// The desktop: clear for now, "Good afternoon, Ahmed" and the launcher hint at the top centre, as the old Core app
+/// (widgets come later). The name is the first name of the Mac account; without one it greets without a name. It rises
+/// in when the desktop shows.
+struct Greeting: View {
     @Environment(ShellModel.self) private var shell
+    @ObservedObject private var shortcuts = ShortcutStore.shared
+    @Environment(\.colorScheme) private var scheme
+    @State private var shown = false
+
+    private static let name = NSFullUserName().split(separator: " ").first.map(String.init)
+    private static let stage = ShellView.designSize
 
     var body: some View {
-        VStack(spacing: 0) {
-            TitleRow()
-            screen
-                .padding(.horizontal, Space.s6)
-                .padding(.bottom, Space.s6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .coreFrame(radius: Radius.pane)
-    }
-
-    @ViewBuilder private var screen: some View {
-        switch shell.route {
-        case .home: HomeScreen()
-        case .sessions: SessionsScreen()
-        case .projects: ProjectsScreen()
-        case .machines: MachinesScreen()
-        }
-    }
-}
-
-/// Title and subtitle, then "Go to or do… ⌘K", the live status and the primary "New AI Session ⌘N".
-private struct TitleRow: View {
-    @Environment(ShellModel.self) private var shell
-
-    var body: some View {
-        HStack(spacing: Space.s2) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
-                Text(shell.route.title).coreFont(size: MacTextSize.large, weight: .semibold).tracking(-0.2)
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize()
-                Text(shell.subtitle(for: shell.route)).foregroundStyle(ShellInk.tertiary)
-            }
-            .lineLimit(1)
-            Spacer(minLength: Space.s3)
-            Button {
-                shell.launcherOpen = true
-            } label: {
-                HStack(spacing: Space.s2) {
-                    Image(systemName: "magnifyingglass").coreFont(size: MacTextSize.body)
-                    Text("Go to or do…")
-                    Spacer(minLength: Space.s2)
-                    KeyHint("⌘K")
+        GeometryReader { g in
+            // The old Core app scaled its desktop from the design size to the screen; the greeting grows the same way.
+            let scale = min(g.size.width / Self.stage.width, g.size.height / Self.stage.height)
+            TimelineView(.everyMinute) { context in
+                let greeting = ShellModel.greeting(context.date)
+                VStack(spacing: Space.s2) {
+                    Text(Self.name.map { "\(greeting), \($0)" } ?? greeting)
+                        .coreFont(size: MacTextSize.greeting, weight: .semibold)
+                        .accessibilityAddTraits(.isHeader)
+                    if let keys = shortcuts.combo(.goTo)?.display {
+                        HStack(spacing: Space.s2) {
+                            Text("Press")
+                            CoreKeycap(keys)
+                            Text("to open the launcher.")
+                        }
+                        .coreFont(size: MacTextSize.row)
+                        .opacity(0.85)
+                    }
                 }
-                .foregroundStyle(ShellInk.tertiary)
-                .padding(.horizontal, 10)
-                .frame(width: 240, height: MacSize.controlMd)
+                .foregroundStyle(GlassInk.primary)
+                .shadow(
+                    color: scheme == .dark ? Color(red: 0, green: 0.05, blue: 0.18).opacity(0.65) : .white.opacity(0.6),
+                    radius: 12, y: 1
+                )
+                .scaleEffect(scale, anchor: .top)
             }
-            .buttonStyle(ShellButtonStyle(restFill: GlassInk.well))
-            .help("Go to a screen or run a command (⌘K)")
-            .fixedSize()
-            StatusCluster().fixedSize()
-            Button {
-                shell.perform(.newSession)
-            } label: {
-                Label("New AI Session", systemImage: "plus")
-            }
-            .buttonStyle(CoreButtonStyle(.prominent))
-            .environment(\.coreKeycap, "⌘N")
-            .lineLimit(1)
-            .fixedSize()
+            .frame(maxWidth: .infinity)
+            // A quarter of the way down, as the old Core app (`greetingTop`: 24 % of the screen).
+            .padding(.top, g.size.height * 0.24)
+            .coreRise(shown, 0)
         }
-        .padding(.leading, Space.s6)
-        .padding(.trailing, Space.s4)
-        .frame(height: 60)
-    }
-}
-
-/// Machines online, AI Sessions running and the amber bell that opens the "Needs you" glance. Each hides while its
-/// count is unknown.
-private struct StatusCluster: View {
-    @Environment(ShellModel.self) private var shell
-
-    var body: some View {
-        HStack(spacing: 2) {
-            if let online = shell.machinesOnline, let total = shell.machinesTotal {
-                chip(Route.machines.symbol, "\(online) of \(total)", help: "Machines online") {
-                    shell.go(.machines)
-                }
-            }
-            if let running = shell.running?.count {
-                chip(Route.sessions.symbol, "\(running)", help: "Running AI Sessions") { shell.go(.sessions) }
-            }
-            if let asks = shell.asks?.count {
-                chip("bell", "\(asks)", help: "Needs you", amber: asks > 0) { shell.glanceOpen.toggle() }
-            }
-        }
-    }
-
-    private func chip(
-        _ symbol: String, _ text: String, help: String, amber: Bool = false, run: @escaping () -> Void
-    ) -> some View {
-        Button(action: run) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol).coreFont(size: MacTextSize.body)
-                Text(text).monospacedDigit().contentTransition(.numericText())
-            }
-            .coreFont(size: 12, weight: .medium)
-            .foregroundStyle(amber ? GlassInk.amberInk : GlassInk.secondary)
-            .padding(.horizontal, Space.s2)
-            .frame(height: MacSize.controlMd)
-        }
-        .buttonStyle(ShellButtonStyle(selected: amber && shell.glanceOpen))
-        .help(help)
-        .accessibilityLabel("\(help): \(text)")
+        // It steps back behind the Settings overlay, so it never shows through the glass.
+        .onAppear { shown = shell.desktopInFront }
+        .onChange(of: shell.desktopInFront) { _, front in shown = front }
     }
 }

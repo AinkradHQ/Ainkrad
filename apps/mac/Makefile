@@ -9,5 +9,13 @@ build: generate ; $(XCB) build
 test:  generate ; $(if $(FILTER),$(error a test filter isn't supported for Swift apps yet; run: ak test <part>))$(XCB) test
 lint:  ; swift format lint --strict -r Sources Tests
 fmt:   ; swift format -i -r Sources Tests
-dev:   build ; open "$$($(XCB) -showBuildSettings | awk '/ BUILT_PRODUCTS_DIR /{print $$3}')/Ainkrad.app"
+# `open` only brings a running copy forward, so the copy built here is quit first (an installed Ainkrad is left alone).
+# Launch Services needs a moment to notice it has gone (error -600 meanwhile), so `open` is retried.
+dev: build
+	@app="$$($(XCB) -showBuildSettings | awk '/ BUILT_PRODUCTS_DIR /{print $$3}')/Ainkrad.app"; \
+	if pkill -f "$$app/Contents/MacOS/"; then \
+		echo "Quitting the running dev copy"; \
+		for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$$app/Contents/MacOS/" >/dev/null || break; sleep 0.5; done; \
+	fi; \
+	for i in 1 2 3 4 5; do open "$$app" 2>/dev/null && exit 0; sleep 1; done; open "$$app"
 clean: ; rm -rf $(APP).xcodeproj build

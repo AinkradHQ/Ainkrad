@@ -240,6 +240,42 @@ extension AinkradGallery {
                 ScopeTile(symbol: "terminal", name: "Terminal", detail: "Open a shell", hue: .accent, on: false)
             }
         }
+        GSpec("CoreAccentPicker", "Every accent as a named swatch; the chosen one has a check and a ring.") {
+            CoreAccentPicker(selection: $pickedAccent).frame(maxWidth: Space.s8 * 16)
+        }
+        GSpec(
+            "CoreSelectionFill", "A list row's background: the selection glides between rows, hover is the quiet well."
+        ) {
+            VStack(alignment: .leading, spacing: Space.s1) {
+                ForEach(["Selected", "Hover", "Rest"], id: \.self) { name in
+                    Text(name).coreFont(size: MacTextSize.row)
+                        .padding(.horizontal, Space.s2)
+                        .frame(width: Space.s8 * 6, height: MacSize.controlMd, alignment: .leading)
+                        .background {
+                            CoreSelectionFill(
+                                selected: name == "Selected", hover: name == "Hover", id: "g", glide: glide)
+                        }
+                }
+            }
+        }
+        GSpec(
+            "CoreQuietButtonStyle", "A quiet control in chrome: no fill at rest, the well on hover, selection when on."
+        ) {
+            HStack(spacing: Space.s2) {
+                GVariant("Rest") { quietIcon(selected: false) }
+                GVariant("Hover") { quietIcon(selected: false).environment(\.coreForcedInteraction, .hover) }
+                GVariant("Selected") { quietIcon(selected: true) }
+            }
+        }
+    }
+
+    func quietIcon(selected: Bool) -> some View {
+        Button {
+        } label: {
+            Image(systemName: "bell").coreFont(size: MacTextSize.title)
+                .frame(width: MacSize.controlMd, height: MacSize.controlMd)
+        }
+        .buttonStyle(CoreQuietButtonStyle(selected: selected))
     }
 
     func checkBinding(_ name: String) -> Binding<Bool> {

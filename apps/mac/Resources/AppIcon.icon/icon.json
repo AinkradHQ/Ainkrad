@@ -1,0 +1,63 @@
+{
+  "fill": "automatic",
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Purple-Light.svg",
+          "name": "Purple-Light",
+          "position": {
+            "scale": 2.7,
+            "translation-in-points": [
+              0,
+              5.684341886080802e-14
+            ]
+          },
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "image-name": "Purple-Dark.svg",
+          "name": "Purple-Dark",
+          "position": {
+            "scale": 2.7,
+            "translation-in-points": [
+              0,
+              20
+            ]
+          },
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.6
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

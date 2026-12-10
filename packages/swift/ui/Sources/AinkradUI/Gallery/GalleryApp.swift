@@ -76,6 +76,8 @@ public struct AinkradGallery: View {
     @State var slider = 0.6
     @State var mode = SurfaceMode.blurred
     @State var menuOpen = true
+    @State var pickedAccent = CoreAccent.blue
+    @Namespace var glide
     // Scenarios the Mac can ask for, forced here so they can be checked without System Settings.
     @State var contrast: Bool
     @State var solid: Bool

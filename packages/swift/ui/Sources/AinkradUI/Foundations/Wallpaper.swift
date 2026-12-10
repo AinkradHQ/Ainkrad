@@ -32,8 +32,9 @@ extension Image {
 
 /// The desktop background (Ahmed, 2026-11-15): Settings, Appearance. Twenty-four wallpapers, twelve photos and twelve
 /// rendered landscapes, each with a night and a day version; Sky and Plain after them. The images are not in this
-/// package: they load from the app bundle (`Bundle.main`), which ships them (57 MB) as `wall-<name>-<night|day>.heic`
-/// (5K) and `-thumb.jpg`, plus the Sky's `HomeSky` and `HomeSkyDay` images.
+/// package: they load from the app bundle (`Bundle.main`) as `wall-<name>-<night|day>.heic` (5K) and `-thumb.jpg`, plus the
+/// Sky's `HomeSky` and `HomeSkyDay` images. Which of them an app ships, and its default, are the app's call (the Mac app
+/// ships every preview and Tide in full, and downloads the rest on first pick).
 ///
 /// Added in 0.10 (E2-7, D-12). Photos: free to use under the Unsplash License (unsplash.com/license), no people, graded
 /// to a night and a day version and cropped to 16:10. Source page, photographer:
