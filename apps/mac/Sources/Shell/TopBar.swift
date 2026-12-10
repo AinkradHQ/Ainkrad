@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The one bar across the top (approved mockup `Designs/rebuild/mac-shell/desktop.html`). No background: it floats on
 /// the wallpaper. Left, a tab for each window on the screen; right, the strip map, the status icons (no
-/// text: colour and motion say the state, the details open in a dropdown), and the A mark. Go to or do has no
+/// text: colour and motion say the state, the details open in a dropdown). Go to or do has no
 /// icon: ⌘K opens it.
 struct TopBar: View {
     /// As the old Core app's bar: a large control plus room above and below.
@@ -21,10 +21,6 @@ struct TopBar: View {
             Spacer(minLength: Space.s3)
             StripMap().padding(.trailing, 6)
             ForEach(StatusMenu.allCases, id: \.self) { StatusIcon(menu: $0) }
-            Image("AinkradMark").resizable().scaledToFit().frame(width: 18, height: 18)
-                .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                .help("Ainkrad")
-                .accessibilityLabel("Ainkrad")
         }
         .padding(.trailing, Space.s4)
         .frame(height: Self.height)
