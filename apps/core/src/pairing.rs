@@ -131,6 +131,11 @@ pub fn core_url() -> String {
     laravel::config().app.url.trim_end_matches('/').to_owned()
 }
 
+/// The link that pairs an app: pasted into it, or opened, it fills in this Core and the code.
+pub fn pair_link(code: &str) -> String {
+    format!("ainkrad://pair?core={}&code={code}", core_url())
+}
+
 /// The one line that installs `ainkrad` on a new computer and joins it to this Core: the script
 /// at `/j/{code}` has both filled in.
 pub fn install_line(code: &str) -> String {

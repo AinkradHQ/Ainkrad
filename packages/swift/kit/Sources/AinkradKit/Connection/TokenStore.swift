@@ -28,42 +28,67 @@ public struct KeychainTokenStore: TokenStore {
     }
 
     public func token(for endpoint: CoreEndpoint) throws -> String? {
-        var query = baseQuery(for: endpoint)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else { throw Failure(status: status) }
-        return String(decoding: data, as: UTF8.self)
+        try withKeychain { protected in
+            var query = baseQuery(for: endpoint, protected: protected)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            if status == errSecItemNotFound { return (status, nil) }
+            return (status, (item as? Data).map { String(decoding: $0, as: UTF8.self) })
+        }
     }
 
     public func save(_ token: String, for endpoint: CoreEndpoint) throws {
-        let value: [String: Any] = [kSecValueData as String: Data(token.utf8)]
-        let status = SecItemUpdate(baseQuery(for: endpoint) as CFDictionary, value as CFDictionary)
-        if status == errSecSuccess { return }
-        guard status == errSecItemNotFound else { throw Failure(status: status) }
-        var item = baseQuery(for: endpoint)
-        item.merge(value) { _, new in new }
-        // After first unlock, not "when unlocked": the event stream reconnects while the screen
-        // is locked, and it needs the token to do so. "This device only" keeps it off other Macs.
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let added = SecItemAdd(item as CFDictionary, nil)
-        guard added == errSecSuccess else { throw Failure(status: added) }
+        try withKeychain { protected in
+            let value: [String: Any] = [kSecValueData as String: Data(token.utf8)]
+            let query = baseQuery(for: endpoint, protected: protected)
+            let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+            guard status == errSecItemNotFound else { return (status, ()) }
+            var item = query
+            item.merge(value) { _, new in new }
+            // After first unlock, not "when unlocked": the event stream reconnects while the screen
+            // is locked, and it needs the token to do so. "This device only" keeps it off other Macs.
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            return (SecItemAdd(item as CFDictionary, nil), ())
+        }
     }
 
     public func removeToken(for endpoint: CoreEndpoint) throws {
-        let status = SecItemDelete(baseQuery(for: endpoint) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+        try withKeychain { protected in
+            let status = SecItemDelete(baseQuery(for: endpoint, protected: protected) as CFDictionary)
+            return (status == errSecItemNotFound ? errSecSuccess : status, ())
+        }
     }
 
-    private func baseQuery(for endpoint: CoreEndpoint) -> [String: Any] {
+    /// Runs `body` on the data protection keychain when this build may use it, else on the login keychain.
+    private func withKeychain<Value>(_ body: (_ protected: Bool) -> (OSStatus, Value)) throws -> Value {
+        let (status, value) = body(Self.dataProtection)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+        return value
+    }
+
+    /// The data protection keychain needs an app identifier or access group in the signature. Ad hoc signed dev builds
+    /// have neither: there it fails to write (`errSecMissingEntitlement`) and finds nothing on read, so they use the
+    /// login keychain.
+    private static let dataProtection: Bool = {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        return ["com.apple.application-identifier", "keychain-access-groups"].contains {
+            SecTaskCopyValueForEntitlement(task, $0 as CFString, nil) != nil
+        }
+        #else
+        return true
+        #endif
+    }()
+
+    private func baseQuery(for endpoint: CoreEndpoint, protected: Bool) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: endpoint.url.absoluteString,
             // The macOS file keychain ignores accessibility; the data protection one honours it.
-            kSecUseDataProtectionKeychain as String: true,
+            kSecUseDataProtectionKeychain as String: protected,
         ]
     }
 }

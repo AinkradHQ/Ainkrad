@@ -10,6 +10,7 @@ struct ShellView: View {
     static let designSize = CGSize(width: 1440, height: 900)
 
     @Environment(ShellModel.self) private var shell
+    @Environment(SetupModel.self) private var setup
 
     var body: some View {
         @Bindable var shell = shell
@@ -32,6 +33,11 @@ struct ShellView: View {
         .overlay {
             if shell.launcherOpen { LauncherOverlay() }
         }
+        .overlay {
+            if setup.visible { SetupOverlay().transition(.opacity) }
+        }
+        .coreAnimation(Motion.out(Motion.ui), value: setup.visible)
+        .onChange(of: setup.visible, initial: true) { _, visible in shell.locked = visible }
         .coreToast($shell.toast)
         .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
         .background(ShellKeys(shell: shell))
@@ -43,6 +49,7 @@ struct ShellView: View {
 /// in when the desktop shows.
 struct Greeting: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(SetupModel.self) private var setup
     @ObservedObject private var shortcuts = ShortcutStore.shared
     @Environment(\.colorScheme) private var scheme
     @State private var shown = false
@@ -60,7 +67,8 @@ struct Greeting: View {
                     Text(Self.name.map { "\(greeting), \($0)" } ?? greeting)
                         .coreFont(size: MacTextSize.greeting, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
-                    if let keys = shortcuts.combo(.goTo)?.display {
+                    // Until this Mac has a Core, the keys wait (`ShellModel.locked`), so the hint waits too.
+                    if !setup.visible, let keys = shortcuts.combo(.goTo)?.display {
                         HStack(spacing: Space.s2) {
                             Text("Press")
                             CoreKeycap(keys)

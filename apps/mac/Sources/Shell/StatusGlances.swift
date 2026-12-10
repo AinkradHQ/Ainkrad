@@ -45,7 +45,7 @@ struct CoreGlance: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        GlancePanel(title: "Home Core", width: 280) {
+        GlancePanel(title: shell.coreName.map { "\($0) Core" } ?? "Core", width: 280) {
             GlanceRow("Status") {
                 HStack(spacing: 6) {
                     StatusDot(color: shell.link.color)

@@ -5,6 +5,8 @@ import SwiftUI
 @main
 struct AinkradMacApp: App {
     @State private var shell: ShellModel
+    @State private var account: CoreAccount
+    @State private var setup: SetupModel
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
     /// Watched so the menu bar is rebuilt when a shortcut changes: `Commands` don't follow the store on their own.
     @ObservedObject private var keys = ShortcutStore.shared
@@ -33,7 +35,22 @@ struct AinkradMacApp: App {
             }
         }
         #endif
+        let account = CoreAccount(shell: shell)
+        let setup = SetupModel(account: account)
+        #if DEBUG
+        if CommandLine.arguments.contains("-shellPreview") {
+            // `-setupPage link|manual|whereItRuns|install|pair|firstMachine[,error|warning|joined]`: Setup as a
+            // screenshot needs it, with made-up data and no Core; without it, a paired Mac.
+            account.preview(paired: UserDefaults.standard.string(forKey: "setupPage") == nil)
+            if let page = UserDefaults.standard.string(forKey: "setupPage") {
+                shell.link = .notConnected
+                setup.preview(page)
+            }
+        }
+        #endif
         _shell = State(initialValue: shell)
+        _account = State(initialValue: account)
+        _setup = State(initialValue: setup)
     }
 
     var body: some Scene {
@@ -42,16 +59,20 @@ struct AinkradMacApp: App {
                 ShellView()
                     .background(MainWindow())
                     .environment(shell)
+                    .environment(setup)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     .onAppear { theme.apply() }
                     .onChange(of: theme) { theme.apply() }
+                    .task { await account.restore() }
+                    // `ainkrad://pair?core=…&code=…`, clicked where the Core printed it.
+                    .onOpenURL { setup.open($0) }
             }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
-        .commands { ShellCommands(shell: shell, keys: keys) }
+        .commands { ShellCommands(shell: shell, keys: keys, locked: shell.locked) }
     }
 }
 
@@ -62,6 +83,8 @@ struct AinkradMacApp: App {
 struct ShellCommands: Commands {
     let shell: ShellModel
     @ObservedObject var keys: ShortcutStore
+    /// No Core yet: every item shows, greyed out, until Setup is done.
+    let locked: Bool
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
@@ -97,5 +120,6 @@ struct ShellCommands: Commands {
     private func item(_ command: ShellShortcut) -> some View {
         Button(command.title) { shell.run(command) }
             .keyboardShortcut(command.outsideText ? nil : keys.combo(command)?.shortcut)
+            .disabled(locked)
     }
 }

@@ -96,6 +96,33 @@ extension AinkradGallery {
                 .frame(maxWidth: Space.s8 * 17)
             }
         }
+        GSpec("CoreTwoPaneCard", "A dialog that explains while it asks: a picture on its stage, the content beside it.")
+        {
+            CoreTwoPaneCard(visualWidth: 220, minHeight: 200) {
+                CoreArtTile("server.rack").coreFloat()
+            } content: {
+                VStack(alignment: .leading, spacing: Space.s3) {
+                    Text("Connect to your Core").coreFont(size: MacTextSize.large, weight: .semibold)
+                    Text("The content pane: a title, a short form, its buttons.").foregroundStyle(GlassInk.secondary)
+                }
+            }
+            .frame(width: 560)
+        }
+        GSpec("CoreSuggestion, CoreSearching", "One thing to act on or wait for; a search in progress.") {
+            VStack(spacing: Space.s2) {
+                CoreSuggestion(
+                    symbol: "doc.on.clipboard", title: "Use the link you copied", detail: "core.example:7420"
+                ) {
+                    Button("Connect") {}.buttonStyle(CoreButtonStyle(.prominent))
+                }
+                CoreSuggestion(
+                    symbol: "cpu", title: "Waiting for the machine…", detail: "It shows here as soon as it joins.",
+                    look: .waiting)
+                CoreSuggestion(symbol: "checkmark", title: "build-box joined", detail: "2 agents ready", look: .done)
+                CoreSearching("Looking for Cores on this network…")
+            }
+            .frame(maxWidth: Space.s8 * 14)
+        }
         GSpec("CoreDialogPanel, CoreDialogFooter", "A titled panel, and the footer every dialog shares.") {
             VStack(alignment: .leading, spacing: Space.s3) {
                 CoreDialogPanel("Panel title", symbol: "sparkles") {

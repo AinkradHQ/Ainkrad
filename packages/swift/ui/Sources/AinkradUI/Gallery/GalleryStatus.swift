@@ -21,6 +21,41 @@ extension AinkradGallery {
                 GVariant("zero shown") { CountBadge(0, tone: .neutral, showsZero: true) }
             }
         }
+        GSpec("CoreConnectionMap", "Things that link up: each tile lights as it comes in; a linked line draws itself.")
+        {
+            CoreConnectionMap([
+                CoreMapNode(id: "a", symbol: "desktopcomputer", title: "This Mac", detail: "Ready", state: .ready),
+                CoreMapNode(id: "b", symbol: "server.rack", title: "home", detail: "Connected", state: .done),
+                CoreMapNode(id: "c", symbol: "cpu", title: "Machine", detail: "Waiting…", state: .waiting),
+            ])
+        }
+        GSpec(
+            "CoreArtTile, CoreArtStop, CoreArtSlot, CoreArtCard, CoreLinkLine",
+            "Parts of a picture, with coreFloat and coreRipple."
+        ) {
+            HStack(alignment: .top, spacing: Space.s2) {
+                CoreArtStop("This Mac") { CoreArtTile("desktopcomputer") }
+                CoreLinkLine(on: true).frame(width: 50, height: 64)
+                CoreArtStop("home") { CoreArtTile("server.rack", tone: .positive, badge: "checkmark") }
+                CoreLinkLine(on: false, busy: true).frame(width: 50, height: 64)
+                CoreArtStop("Your first machine", quiet: true) { CoreArtSlot() }
+                CoreArtCard(symbol: "link", title: "Pairing link", detail: "ABCD-1234").coreFloat()
+            }
+            .padding(Space.s4)
+        }
+        GSpec("CoreHostArt", "Where something runs: servers, a computer, containers.") {
+            HStack(alignment: .bottom, spacing: Space.s6) {
+                CoreHostArt(.servers)
+                CoreHostArt(.computer(mark: Image(systemName: "a.square")))
+                CoreHostArt(.containers)
+            }
+            .padding(Space.s4)
+        }
+        GSpec("CoreTerminalArt", "A terminal in a picture: its lines appear one by one.") {
+            CoreTerminalArt([
+                .init("$ ainkrad-core pair"), .init("ABCD-1234", tone: .neutral), .init("✓ Ready", tone: .positive),
+            ])
+        }
         GSpec("CoreChip", "A neutral label: a fact, never a state.") {
             HStack(spacing: Space.s3) {
                 CoreChip("Cloud")

@@ -1,0 +1,124 @@
+import AinkradKit
+import Foundation
+import Observation
+import OpenAPIRuntime
+import OpenAPIURLSession
+
+/// This Mac's Core: its address (in the defaults), its device token (in the Keychain) and the live connection. It keeps
+/// the top bar's Core icon (`ShellModel.link`) and the Core menu's rows up to date. Every feature talks to Core through
+/// `connection`.
+@MainActor @Observable
+final class CoreAccount {
+    static let endpointKey = "coreEndpoint"
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let tokens: any TokenStore
+    @ObservationIgnored private let shell: ShellModel
+    /// How requests reach Core: `URLSession`, or a scripted Core in tests.
+    @ObservationIgnored private let transport: any ClientTransport
+    /// The connection, once this Mac is paired; nil until then.
+    private(set) var connection: CoreConnection?
+    /// A debug screenshot launch: no Keychain, no Core.
+    @ObservationIgnored private var previewing = false
+    /// The launch's reconnect has run: until then nobody knows whether Setup is needed.
+    private(set) var restored = false
+
+    init(
+        shell: ShellModel, defaults: UserDefaults = .standard, tokens: any TokenStore = KeychainTokenStore(),
+        transport: any ClientTransport = URLSessionTransport()
+    ) {
+        self.shell = shell
+        self.defaults = defaults
+        self.tokens = tokens
+        self.transport = transport
+    }
+
+    /// The Core this Mac was paired with, if it was.
+    private var savedEndpoint: CoreEndpoint? {
+        defaults.string(forKey: Self.endpointKey).flatMap { try? CoreEndpoint($0) }
+    }
+
+    /// At launch: reconnects to the saved Core. A revoked token forgets the pairing, so Setup shows again; an
+    /// unreachable Core keeps it (the icon says "Reconnecting…").
+    func restore() async {
+        defer { restored = true }
+        guard !previewing, let endpoint = savedEndpoint else { return }
+        let tokens = self.tokens
+        // The Keychain can stall (an item an earlier build wrote makes macOS check access): never on the main thread.
+        guard let token = await Task.detached(operation: { try? tokens.token(for: endpoint) }).value else { return }
+        let connection = CoreConnection(endpoint: endpoint, token: token, transport: transport)
+        self.connection = connection
+        shell.coreAddress = endpoint.display
+        do {
+            let core = try await connection.connect()
+            // Health needs no token: `/me` is what tells a revoked one.
+            _ = try await connection.call { try await $0.getMe().ok.body.json }
+            show(core)
+        } catch .unauthenticated {
+            await forget(endpoint)
+        } catch .incompatible {
+            shell.link = .updateCore
+        } catch {
+            shell.link = .reconnecting
+        }
+    }
+
+    /// Pairs with the Core at `endpoint` using a one-time `code`, then keeps the token and the address.
+    func pair(_ endpoint: CoreEndpoint, code: String) async throws(CoreError) {
+        let paired = try await CoreConnection.pair(
+            at: endpoint, code: code, name: Self.deviceName, platform: Self.platform, transport: transport)
+        do {
+            let tokens = self.tokens
+            try await Task.detached { try tokens.save(paired.token, for: endpoint) }.value
+        } catch {
+            // ponytail: the claimed device stays on Core unused; Machines → Apps can remove it once that screen exists.
+            throw .unexpected(status: nil)
+        }
+        defaults.set(endpoint.url.absoluteString, forKey: Self.endpointKey)
+        connection = CoreConnection(endpoint: endpoint, token: paired.token, transport: transport)
+        shell.coreAddress = endpoint.display
+        show(paired.core)
+    }
+
+    private func show(_ core: Components.Schemas.Health) {
+        shell.link = .connected
+        shell.coreName = core.name
+        shell.coreVersion = core.version
+    }
+
+    /// The token was revoked: forget the pairing, so Setup shows again. The Keychain delete is awaited, so a pairing
+    /// that follows at once can't have its new token removed by it.
+    private func forget(_ endpoint: CoreEndpoint) async {
+        let tokens = self.tokens
+        await Task.detached { try? tokens.removeToken(for: endpoint) }.value
+        defaults.removeObject(forKey: Self.endpointKey)
+        connection = nil
+        shell.link = .notConnected
+        shell.coreAddress = nil
+        shell.coreName = nil
+        shell.coreVersion = nil
+    }
+
+    /// The name Core lists this Mac under: the one in System Settings → General → About.
+    private static var deviceName: String { Host.current().localizedName ?? "Mac" }
+
+    private static var platform: String {
+        #if arch(arm64)
+        "macos-arm64"
+        #else
+        "macos-x86_64"
+        #endif
+    }
+}
+
+#if DEBUG
+extension CoreAccount {
+    /// For `-shellPreview`: paired (a connection that is never used) or not, without touching the Keychain.
+    func preview(paired: Bool) {
+        previewing = true
+        if paired, let endpoint = try? CoreEndpoint("https://home-core.local:7420") {
+            connection = CoreConnection(endpoint: endpoint, token: "preview")
+        }
+    }
+}
+#endif

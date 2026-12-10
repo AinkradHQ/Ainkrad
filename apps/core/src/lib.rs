@@ -4,6 +4,7 @@
 mod app;
 pub mod config;
 mod console;
+pub mod discovery;
 pub mod event_log;
 pub mod events;
 pub mod github;

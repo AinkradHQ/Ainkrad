@@ -36,6 +36,8 @@ public enum GlassInk {
     public static let dim = adaptive(.white.opacity(0.1), day: dayInk.opacity(0.05))
     public static let dimHover = adaptive(.white.opacity(0.16), day: dayInk.opacity(0.08))
     /// Neutral card tint (rows, banners): never an accent fill on a large surface, never a dark slab.
+    /// The stage a picture sits on inside a panel (`CoreTwoPaneCard`): a step darker than the glass, plain.
+    public static let stage = adaptive(.black.opacity(0.18), day: dayInk.opacity(0.04))
     public static let card = adaptive(.white.opacity(0.08), day: dayInk.opacity(0.04))
 
     public static let slate = Color(red: 0.55, green: 0.6, blue: 0.7)
