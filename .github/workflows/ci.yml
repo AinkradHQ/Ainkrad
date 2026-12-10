@@ -81,6 +81,16 @@ jobs:
         with:
           workspaces: ${{ matrix.kind == 'laravel' && matrix.dir || 'config/rust' }}
 
+      # A Swift package builds its dependencies from source (AinkradKit's OpenAPI generator alone takes minutes), so its
+      # .build folder is kept between runs. SwiftPM rebuilds what changed, and all of it when the compiler changes.
+      - name: Cache Swift builds
+        if: matrix.kind == 'swift-lib'
+        uses: actions/cache@v6
+        with:
+          path: ${{ matrix.dir }}/.build
+          key: swiftpm-${{ runner.os }}-${{ matrix.dir }}-${{ hashFiles(format('{0}/Package.resolved', matrix.dir), format('{0}/Package.swift', matrix.dir)) }}
+          restore-keys: swiftpm-${{ runner.os }}-${{ matrix.dir }}-
+
       - name: Set up Node
         if: contains(fromJson('["laravel", "web", "ts-lib"]'), matrix.kind)
         uses: actions/setup-node@v6
