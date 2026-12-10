@@ -27,22 +27,31 @@ public struct NearbyCore: Hashable, Sendable, Identifiable {
 public enum CoreDiscovery {
     public static let serviceType = "_ainkrad._tcp"
 
-    /// The Cores that are announced and answer, each time that list changes, until the task is cancelled. Sorted by name.
-    /// An announcement outlives a Core that stopped without saying goodbye (a crash, a cut network), so each one is
-    /// checked, and checked again every `recheck`.
-    public static func browse(recheck: Duration = .seconds(2)) -> AsyncStream<[NearbyCore]> {
+    /// Asks a Core its name (`GET /api/health`); nil when it doesn't answer in a moment.
+    public typealias Probe = @Sendable (CoreEndpoint) async -> String?
+
+    /// The Cores that are announced and answer to their name, each time that list changes, until the task is cancelled
+    /// or browsing stops (Local Network access turned off). Sorted by name. An announcement outlives a Core that stopped
+    /// without saying goodbye (a crash, a cut network), so each one is checked, and checked again every `recheck`.
+    public static func browse(recheck: Duration = .seconds(2), probe: @escaping Probe = health) -> AsyncStream<
+        [NearbyCore]
+    > {
         AsyncStream { continuation in
             let task = Task {
                 let announced = Announced()
-                let browsing = Task { for await cores in announcements() { await announced.set(cores) } }
+                let browsing = Task {
+                    for await cores in announcements() { await announced.set(cores) }
+                    await announced.end()
+                }
                 defer { browsing.cancel() }
                 var last: [NearbyCore]?
-                while !Task.isCancelled {
-                    let alive = await answering(await announced.cores)
+                while !Task.isCancelled, await !announced.ended {
+                    let alive = await answering(await announced.cores, probe: probe)
                     if alive != last {
                         continuation.yield(alive)
                         last = alive
                     }
+                    // Quick while nothing is listed yet, so a Core shows as soon as it is found.
                     try? await Task.sleep(for: last?.isEmpty == false ? recheck : .milliseconds(500))
                 }
                 continuation.finish()
@@ -51,16 +60,12 @@ public enum CoreDiscovery {
         }
     }
 
-    /// The Cores whose health check answers within a moment, sorted by name.
-    static func answering(_ cores: [NearbyCore]) async -> [NearbyCore] {
+    /// The Cores that answer with the name they announce, sorted by name. The name check matters for a Core announced
+    /// at a loopback address: on another computer that address is that computer itself.
+    static func answering(_ cores: [NearbyCore], probe: @escaping Probe) async -> [NearbyCore] {
         await withTaskGroup(of: NearbyCore?.self) { group in
             for core in cores {
-                group.addTask {
-                    var request = URLRequest(url: core.endpoint.apiURL.appending(path: "health"), timeoutInterval: 1.5)
-                    request.cachePolicy = .reloadIgnoringLocalCacheData
-                    let response = try? await URLSession.shared.data(for: request).1 as? HTTPURLResponse
-                    return response?.statusCode == 200 ? core : nil
-                }
+                group.addTask { await probe(core.endpoint) == core.name ? core : nil }
             }
             var alive: [NearbyCore] = []
             for await core in group { if let core { alive.append(core) } }
@@ -68,7 +73,18 @@ public enum CoreDiscovery {
         }
     }
 
-    /// What Bonjour announces, each time it changes.
+    /// The real probe: an unauthenticated health check with a short timeout.
+    @Sendable public static func health(_ endpoint: CoreEndpoint) async -> String? {
+        var request = URLRequest(url: endpoint.apiURL.appending(path: "health"), timeoutInterval: 1.5)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+            (response as? HTTPURLResponse)?.statusCode == 200
+        else { return nil }
+        struct Health: Decodable { let name: String }
+        return try? JSONDecoder().decode(Health.self, from: data).name
+    }
+
+    /// What Bonjour announces, each time it changes; it ends when browsing fails.
     static func announcements() -> AsyncStream<[NearbyCore]> {
         AsyncStream { continuation in
             let browser = NWBrowser(for: .bonjourWithTXTRecord(type: serviceType, domain: nil), using: .tcp)
@@ -93,5 +109,7 @@ public enum CoreDiscovery {
 /// The latest announcements, shared between the browse and the checks.
 private actor Announced {
     private(set) var cores: [NearbyCore] = []
+    private(set) var ended = false
     func set(_ cores: [NearbyCore]) { self.cores = cores }
+    func end() { ended = true }
 }

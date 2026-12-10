@@ -90,33 +90,33 @@ struct SetupCard: View {
             } else if setup.copied != nil || setup.picked != nil { .ready } else { .idle }
         let machine: CoreMapNode.State =
             setup.joined != nil ? .done : setup.page == .firstMachine ? .waiting : .idle
-        let coreDetail = ["Not yet", "Found", "Connecting…", "Connected"][core.rank]
         return [
             CoreMapNode(id: "mac", symbol: "desktopcomputer", title: "This Mac", detail: "Ready", state: .ready),
             CoreMapNode(
                 id: "core", symbol: "server.rack", title: core == .idle ? "Core" : coreName ?? "Core",
-                detail: coreDetail, state: core),
+                detail: Self.coreDetail(core), state: core),
             CoreMapNode(
                 id: "machine", symbol: "cpu", title: setup.joined?.name ?? "Machine",
-                detail: machine == .done ? "Joined" : machine == .waiting ? "Waiting…" : "Later", state: machine),
+                detail: Self.machineDetail(machine), state: machine),
         ]
     }
-}
 
-extension CoreMapNode.State {
-    fileprivate var rank: Int {
-        switch self {
-        case .idle: 0
-        case .ready: 1
-        case .waiting: 2
-        case .done: 3
+    private static func coreDetail(_ state: CoreMapNode.State) -> String {
+        switch state {
+        case .idle: "Not yet"
+        case .ready: "Found"
+        case .waiting: "Connecting…"
+        case .done: "Connected"
         }
     }
-}
 
-extension CoreEndpoint {
-    /// The first part of the host, for a Core whose name isn't known yet: `home-core` for home-core.local.
-    var shortName: String { url.host()?.split(separator: ".").first.map(String.init) ?? display }
+    private static func machineDetail(_ state: CoreMapNode.State) -> String {
+        switch state {
+        case .done: "Joined"
+        case .waiting: "Waiting…"
+        case .idle, .ready: "Later"
+        }
+    }
 }
 
 extension SetupModel.Page {

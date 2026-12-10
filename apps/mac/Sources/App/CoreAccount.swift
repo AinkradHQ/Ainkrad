@@ -1,6 +1,8 @@
 import AinkradKit
 import Foundation
 import Observation
+import OpenAPIRuntime
+import OpenAPIURLSession
 
 /// This Mac's Core: its address (in the defaults), its device token (in the Keychain) and the live connection. It keeps
 /// the top bar's Core icon (`ShellModel.link`) and the Core menu's rows up to date. Every feature talks to Core through
@@ -12,6 +14,8 @@ final class CoreAccount {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let tokens: any TokenStore
     @ObservationIgnored private let shell: ShellModel
+    /// How requests reach Core: `URLSession`, or a scripted Core in tests.
+    @ObservationIgnored private let transport: any ClientTransport
     /// The connection, once this Mac is paired; nil until then.
     private(set) var connection: CoreConnection?
     /// A debug screenshot launch: no Keychain, no Core.
@@ -19,10 +23,14 @@ final class CoreAccount {
     /// The launch's reconnect has run: until then nobody knows whether Setup is needed.
     private(set) var restored = false
 
-    init(shell: ShellModel, defaults: UserDefaults = .standard, tokens: any TokenStore = KeychainTokenStore()) {
+    init(
+        shell: ShellModel, defaults: UserDefaults = .standard, tokens: any TokenStore = KeychainTokenStore(),
+        transport: any ClientTransport = URLSessionTransport()
+    ) {
         self.shell = shell
         self.defaults = defaults
         self.tokens = tokens
+        self.transport = transport
     }
 
     /// The Core this Mac was paired with, if it was.
@@ -38,13 +46,16 @@ final class CoreAccount {
         let tokens = self.tokens
         // The Keychain can stall (an item an earlier build wrote makes macOS check access): never on the main thread.
         guard let token = await Task.detached(operation: { try? tokens.token(for: endpoint) }).value else { return }
-        let connection = CoreConnection(endpoint: endpoint, token: token)
+        let connection = CoreConnection(endpoint: endpoint, token: token, transport: transport)
         self.connection = connection
         shell.coreAddress = endpoint.display
         do {
-            show(try await connection.connect())
+            let core = try await connection.connect()
+            // Health needs no token: `/me` is what tells a revoked one.
+            _ = try await connection.call { try await $0.getMe().ok.body.json }
+            show(core)
         } catch .unauthenticated {
-            forget(endpoint)
+            await forget(endpoint)
         } catch .incompatible {
             shell.link = .updateCore
         } catch {
@@ -55,7 +66,7 @@ final class CoreAccount {
     /// Pairs with the Core at `endpoint` using a one-time `code`, then keeps the token and the address.
     func pair(_ endpoint: CoreEndpoint, code: String) async throws(CoreError) {
         let paired = try await CoreConnection.pair(
-            at: endpoint, code: code, name: Self.deviceName, platform: Self.platform)
+            at: endpoint, code: code, name: Self.deviceName, platform: Self.platform, transport: transport)
         do {
             let tokens = self.tokens
             try await Task.detached { try tokens.save(paired.token, for: endpoint) }.value
@@ -64,7 +75,7 @@ final class CoreAccount {
             throw .unexpected(status: nil)
         }
         defaults.set(endpoint.url.absoluteString, forKey: Self.endpointKey)
-        connection = CoreConnection(endpoint: endpoint, token: paired.token)
+        connection = CoreConnection(endpoint: endpoint, token: paired.token, transport: transport)
         shell.coreAddress = endpoint.display
         show(paired.core)
     }
@@ -75,9 +86,11 @@ final class CoreAccount {
         shell.coreVersion = core.version
     }
 
-    private func forget(_ endpoint: CoreEndpoint) {
+    /// The token was revoked: forget the pairing, so Setup shows again. The Keychain delete is awaited, so a pairing
+    /// that follows at once can't have its new token removed by it.
+    private func forget(_ endpoint: CoreEndpoint) async {
         let tokens = self.tokens
-        Task.detached { try? tokens.removeToken(for: endpoint) }
+        await Task.detached { try? tokens.removeToken(for: endpoint) }.value
         defaults.removeObject(forKey: Self.endpointKey)
         connection = nil
         shell.link = .notConnected
@@ -109,24 +122,3 @@ extension CoreAccount {
     }
 }
 #endif
-
-extension CoreEndpoint {
-    /// The address as people write it: host and port, without the scheme.
-    var display: String {
-        guard let host = url.host() else { return url.absoluteString }
-        return url.port.map { "\(host):\($0)" } ?? host
-    }
-
-    /// An address as typed in Setup, where the scheme is usually left out: https, or http for a Core on this Mac (as
-    /// `ak dev` runs it).
-    init(typed text: String) throws(Invalid) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.contains("://") else {
-            try self.init(trimmed)
-            return
-        }
-        let host = trimmed.split(separator: ":").first.map { $0.lowercased() } ?? ""
-        let local = ["localhost", "127.0.0.1"].contains(host) || trimmed.hasPrefix("[::1]")
-        try self.init((local ? "http://" : "https://") + trimmed)
-    }
-}

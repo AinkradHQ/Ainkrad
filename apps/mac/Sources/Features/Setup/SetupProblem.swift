@@ -2,7 +2,10 @@ import AinkradKit
 import Foundation
 
 /// Why Connect didn't work, in words the person can act on.
-struct Problem: Equatable, Sendable {
+struct SetupProblem: Equatable, Sendable {
+    /// How long a pairing or join code works, as Core sets it (`pairing.rs`).
+    static let codeLifetime = "10 minutes"
+
     let title: String
     let text: String
     /// A warning (amber) rather than an error (red): nothing is wrong with what they typed.
@@ -25,7 +28,9 @@ struct Problem: Equatable, Sendable {
         case CoreError.invalid:
             self.init(
                 title: "That code didn't work.",
-                text: "A code works once, for 10 minutes. On the Core, run ainkrad-core pair for a new one.")
+                text:
+                    "A code works once, for \(SetupProblem.codeLifetime). On the Core, run ainkrad-core pair for a new one."
+            )
         case CoreError.unreachable:
             self.init(
                 title: "Can't reach \(endpoint?.display ?? "the Core").",

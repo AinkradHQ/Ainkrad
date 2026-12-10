@@ -51,7 +51,7 @@ struct CodePage: View {
         let core = setup.picked
         SetupHeader("Connect to \(core?.name ?? "your Core")", "Enter the code the Core printed.", back: .connect)
         if let core {
-            CoreRow(core.name, subtitle: core.endpoint.display, symbol: "server.rack", selected: true, action: {}) {
+            CoreRow(core.name, subtitle: core.endpoint.display, symbol: "server.rack", selected: true) {
                 CoreChip("On this network")
             }
         }
@@ -170,7 +170,7 @@ struct MachinePage: View {
             CoreFieldLabel("On a Linux server or a Mac, run")
             if let line = setup.joinLine {
                 CoreCommand(line)
-                Text("Works once, for 10 minutes.").coreFont(size: MacTextSize.detail)
+                Text("Works once, for \(SetupProblem.codeLifetime).").coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.tertiary).padding(.top, Space.s1)
             } else if setup.joinFailed {
                 CoreNotice(

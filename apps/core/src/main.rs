@@ -6,13 +6,17 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> ExitCode {
     // Core migrates itself before it serves, so an upgrade is: replace the binary, restart.
+    let mut builder = app::configure();
     if serving() {
         if let Err(code) = migrate() {
             return code;
         }
-        app::discovery::serving();
+        builder = builder.booted(async |_| {
+            app::discovery::announce();
+            Ok(())
+        });
     }
-    let code = app::configure().run();
+    let code = builder.run();
     app::discovery::withdraw();
     code
 }

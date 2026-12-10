@@ -15,7 +15,7 @@ public struct CoreEndpoint: Hashable, Sendable {
     }
 
     /// The hosts `http` is allowed for.
-    private static let loopbackHosts: Set<String> = ["127.0.0.1", "::1", "[::1]", "localhost"]
+    static let loopbackHosts: Set<String> = ["127.0.0.1", "::1", "[::1]", "localhost"]
 
     /// The Core's base URL, without a trailing slash, like `https://core.example`.
     public let url: URL
@@ -44,6 +44,36 @@ public struct CoreEndpoint: Hashable, Sendable {
         self.url = url
     }
 
+    /// An address as typed by hand, where the scheme is usually left out: `https`, or `http` for a Core on this computer
+    /// (as `ak dev` runs it). A bare IPv6 address gets its brackets.
+    public init(typed text: String) throws(Invalid) {
+        var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.contains("://") else {
+            try self.init(address)
+            return
+        }
+        if address.filter({ $0 == ":" }).count > 1, !address.hasPrefix("[") { address = "[\(address)]" }
+        let host =
+            address.hasPrefix("[") ? String(address.prefix { $0 != "]" }) + "]" : String(address.prefix { $0 != ":" })
+        try self.init((Self.loopbackHosts.contains(host.lowercased()) ? "http://" : "https://") + address)
+    }
+
     /// Where the REST API lives: every route is under `/api`.
     var apiURL: URL { url.appending(path: "api") }
+
+    /// The address as people write it: host and port, without the scheme, like `core.example:7420`.
+    public var display: String {
+        guard let host = url.host(percentEncoded: false) else { return url.absoluteString }
+        let shown = host.contains(":") ? "[\(host)]" : host
+        return url.port.map { "\(shown):\($0)" } ?? shown
+    }
+
+    /// A name for a Core whose own name isn't known yet: the host's first label, `home-core` for home-core.local.
+    public var shortName: String {
+        guard let host = url.host(percentEncoded: false), !host.contains(":") else { return display }
+        return host.split(separator: ".").first.map(String.init) ?? display
+    }
+
+    /// The Core is on this computer: its address only works here.
+    public var isLoopback: Bool { Self.loopbackHosts.contains(url.host(percentEncoded: false)?.lowercased() ?? "") }
 }

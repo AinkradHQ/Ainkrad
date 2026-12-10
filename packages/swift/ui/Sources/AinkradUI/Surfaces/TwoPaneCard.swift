@@ -9,7 +9,7 @@ public struct CoreTwoPaneCard<Visual: View, Content: View>: View {
     let content: Content
 
     public init(
-        visualWidth: CGFloat = 360, minHeight: CGFloat = 470, @ViewBuilder visual: () -> Visual,
+        visualWidth: CGFloat, minHeight: CGFloat, @ViewBuilder visual: () -> Visual,
         @ViewBuilder content: () -> Content
     ) {
         self.visualWidth = visualWidth

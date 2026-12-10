@@ -47,7 +47,7 @@ final class SetupModel {
     /// A pairing link found on the clipboard: offered on the first page, used at once on the guide's pair step.
     private(set) var copied: PairingLink?
     /// What went wrong with the last Connect, in words.
-    private(set) var problem: Problem?
+    private(set) var problem: SetupProblem?
     private(set) var connecting = false
     private(set) var connected = false
     /// The first-machine step's join line, and the machine once it joined.
@@ -86,6 +86,8 @@ final class SetupModel {
         problem = nil
         if page == .connect { picked = nil }
         self.page = page
+        // The guide's last step connects with a link as soon as there is one, even one copied on an earlier step.
+        if page == .pair, let copied { Task { await connect(copied) } }
     }
 
     /// A Core from the network: only its code is left to ask.
@@ -118,7 +120,7 @@ final class SetupModel {
                 (endpoint, code) = (link.endpoint, link.code)
             }
         } catch {
-            problem = Problem(error)
+            problem = SetupProblem(error)
             return
         }
         problem = nil
@@ -127,7 +129,7 @@ final class SetupModel {
         do {
             try await account.pair(endpoint, code: code)
         } catch {
-            problem = Problem(error, endpoint: endpoint)
+            problem = SetupProblem(error, endpoint: endpoint)
             return
         }
         connected = true
@@ -157,22 +159,27 @@ final class SetupModel {
         for await text in Clipboard.links() { noticed(clipboard: text) }
     }
 
-    /// The machine step: makes a join code, then watches for a new machine until one joins or the step ends.
-    func watchForMachine() async {
+    /// The machine step: notes the machines already there, makes a join code, then watches until a new one joins or the
+    /// step ends. A failed check (a blip on the network) is tried again on the next round.
+    func watchForMachine(every interval: Duration = .seconds(2)) async {
         guard let connection = account.connection else { return }
         do {
+            let known = Set(try await connection.call { try await $0.listRunners().ok.body.json }.map(\.id))
             joinLine = try await connection.call {
                 try await $0.createPairCode(body: .json(.init(kind: .runner))).ok.body.json.install
             }
-            let known = Set(try await connection.call { try await $0.listRunners().ok.body.json }.map(\.id))
-            // ponytail: polls every 2 s; follow `runner.online` on the event stream once Home keeps one open (E2-4).
-            while !Task.isCancelled, joined == nil {
-                try await Task.sleep(for: .seconds(2))
-                let runners = try await connection.call { try await $0.listRunners().ok.body.json }
+            // ponytail: polls; follow `runner.online` on the event stream once Home keeps one open (E2-4).
+            while joined == nil {
+                try await Task.sleep(for: interval)
+                guard let runners = try? await connection.call({ try await $0.listRunners().ok.body.json }) else {
+                    continue
+                }
                 if let new = runners.first(where: { !known.contains($0.id) }) {
                     joined = Machine(name: new.name, readyAgents: new.agents.filter(\.ready).map(\.name))
                 }
             }
+        } catch is CancellationError {
+            return
         } catch {
             if joinLine == nil { joinFailed = true }
         }
@@ -198,9 +205,9 @@ extension SetupModel {
         address = "home-core.local:7420"
         code = "K7QF-2M9X"
         if parts.contains("error") {
-            problem = Problem(CoreError.invalid(message: "", fields: [:]))
+            problem = SetupProblem(CoreError.invalid(message: "", fields: [:]))
         } else if parts.contains("warning") {
-            problem = Problem(CoreError.incompatible(coreAPI: 0))
+            problem = SetupProblem(CoreError.incompatible(coreAPI: 0))
         }
         if parts.contains("connecting") { connecting = true }
         if parts.contains("connected") { connected = true }

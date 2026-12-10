@@ -63,11 +63,42 @@ struct DiscoveryTests {
     }
 }
 
-/// A Core that is announced but doesn't answer is never listed.
+/// Only Cores that answer, with the name they announce, are listed.
 struct DiscoveryLivenessTests {
-    @Test func aCoreThatDoesNotAnswerIsDropped() async throws {
-        // Port 9 on this Mac: nothing listens, so the check is refused at once.
-        let gone = NearbyCore(name: "gone", endpoint: try CoreEndpoint("http://127.0.0.1:9"))
-        #expect(await CoreDiscovery.answering([gone]).isEmpty)
+    @Test func aCoreIsListedOnlyWhenItAnswersWithItsName() async throws {
+        let home = NearbyCore(name: "home", endpoint: try CoreEndpoint("https://home.example"))
+        let gone = NearbyCore(name: "gone", endpoint: try CoreEndpoint("https://gone.example"))
+        let other = NearbyCore(name: "studio", endpoint: try CoreEndpoint("http://127.0.0.1:7420"))
+        let answers: [String: String] = ["home.example": "home", "127.0.0.1": "this-mac"]
+        let alive = await CoreDiscovery.answering([gone, other, home]) { answers[$0.url.host() ?? ""] }
+        #expect(alive == [home])
+    }
+}
+
+/// Addresses as people type them, and as the app shows them.
+struct TypedEndpointTests {
+    @Test(arguments: [
+        ("core.example", "https://core.example"),
+        ("core.example:7420", "https://core.example:7420"),
+        ("localhost:7420", "http://localhost:7420"),
+        ("127.0.0.1:7420", "http://127.0.0.1:7420"),
+        ("[::1]:7420", "http://[::1]:7420"),
+        ("fe80::1", "https://[fe80::1]"),
+        ("https://core.example/", "https://core.example"),
+    ])
+    func typedAddressesGetTheirScheme(typed: String, url: String) throws {
+        #expect(try CoreEndpoint(typed: typed).url.absoluteString == url)
+    }
+
+    @Test func displayAndShortName() throws {
+        let endpoint = try CoreEndpoint("https://home-core.local:7420")
+        #expect(endpoint.display == "home-core.local:7420")
+        #expect(endpoint.shortName == "home-core")
+        #expect(try CoreEndpoint("http://[::1]:7420").display == "[::1]:7420")
+        #expect(try CoreEndpoint("http://127.0.0.1:7420").isLoopback)
+    }
+
+    @Test func aPairingLinkHostIgnoresCase() throws {
+        #expect(try PairingLink("AINKRAD://PAIR?core=https://core.example&code=K7QF-2M9X").code == "K7QF-2M9X")
     }
 }

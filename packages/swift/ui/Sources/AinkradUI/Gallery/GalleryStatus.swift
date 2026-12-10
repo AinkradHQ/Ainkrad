@@ -29,12 +29,25 @@ extension AinkradGallery {
                 CoreMapNode(id: "c", symbol: "cpu", title: "Machine", detail: "Waiting…", state: .waiting),
             ])
         }
-        GSpec("CoreArtTile, CoreArtCard, CoreLinkLine", "Parts of a picture, with coreFloat and coreRipple loops.") {
-            HStack(spacing: Space.s4) {
-                CoreArtTile("desktopcomputer")
-                CoreLinkLine(on: true).frame(width: 60)
-                CoreArtTile("server.rack", tone: .positive).coreRipple()
+        GSpec(
+            "CoreArtTile, CoreArtStop, CoreArtSlot, CoreArtCard, CoreLinkLine",
+            "Parts of a picture, with coreFloat and coreRipple."
+        ) {
+            HStack(alignment: .top, spacing: Space.s2) {
+                CoreArtStop("This Mac") { CoreArtTile("desktopcomputer") }
+                CoreLinkLine(on: true).frame(width: 50, height: 64)
+                CoreArtStop("home") { CoreArtTile("server.rack", tone: .positive, badge: "checkmark") }
+                CoreLinkLine(on: false, busy: true).frame(width: 50, height: 64)
+                CoreArtStop("Your first machine", quiet: true) { CoreArtSlot() }
                 CoreArtCard(symbol: "link", title: "Pairing link", detail: "ABCD-1234").coreFloat()
+            }
+            .padding(Space.s4)
+        }
+        GSpec("CoreHostArt", "Where something runs: servers, a computer, containers.") {
+            HStack(alignment: .bottom, spacing: Space.s6) {
+                CoreHostArt(.servers)
+                CoreHostArt(.computer(mark: Image(systemName: "a.square")))
+                CoreHostArt(.containers)
             }
             .padding(Space.s4)
         }

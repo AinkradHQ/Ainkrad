@@ -72,7 +72,7 @@ struct AinkradMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
-        .commands { ShellCommands(shell: shell, keys: keys, locked: setup.visible) }
+        .commands { ShellCommands(shell: shell, keys: keys, locked: shell.locked) }
     }
 }
 

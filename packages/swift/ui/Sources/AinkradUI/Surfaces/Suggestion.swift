@@ -34,7 +34,7 @@ public struct CoreSuggestion<Detail: View, Trailing: View>: View {
     public var body: some View {
         HStack(spacing: Space.s3) {
             Image(systemName: symbol).coreFont(size: MacTextSize.title, weight: .semibold)
-                .foregroundStyle(look == .waiting ? GlassInk.live : .white)
+                .foregroundStyle(glyph)
                 .frame(width: 36, height: 36)
                 .background(tile, in: coreShape(Radius.control))
                 .coreBreathing(look == .waiting)
@@ -60,6 +60,14 @@ public struct CoreSuggestion<Detail: View, Trailing: View>: View {
         switch look {
         case .offer: palette.accent.buttonFill
         case .waiting: GlassInk.well
+        case .done: GlassInk.green.opacity(0.16)
+        }
+    }
+
+    private var glyph: Color {
+        switch look {
+        case .offer: palette.accent.buttonInk
+        case .waiting: GlassInk.live
         case .done: GlassInk.green
         }
     }
@@ -87,11 +95,10 @@ extension CoreSuggestion where Detail == Text {
     }
 }
 
-/// A search in progress, as a quiet row: three bars that rise and fall, and what is being looked for.
+/// A search in progress, as a quiet row: three bars that rise and fall, and what is being looked for. Reduce Motion: the
+/// bars breathe.
 public struct CoreSearching: View {
     let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var low = false
 
     public init(_ text: String) { self.text = text }
 
@@ -99,21 +106,33 @@ public struct CoreSearching: View {
         HStack(spacing: Space.s3) {
             HStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { i in
-                    coreShape(1).fill(GlassInk.tertiary)
-                        .frame(width: 4, height: 12)
-                        .scaleEffect(y: low && !reduce ? 0.6 : 1)
-                        .opacity(low ? 0.3 : 1)
-                        .animation(
-                            .easeInOut(duration: 0.6).repeatForever(autoreverses: true).delay(Double(i) * 0.15),
-                            value: low)
+                    LoopPhase(
+                        on: true,
+                        animation: .easeInOut(duration: 0.6).repeatForever(autoreverses: true).delay(Double(i) * 0.15)
+                    ) { low in
+                        coreShape(1).fill(GlassInk.tertiary)
+                            .frame(width: 4, height: 12)
+                            .scaleEffect(y: low ? 0.6 : 1)
+                            .opacity(low ? 0.3 : 1)
+                    }
                 }
             }
+            .coreBreathingUnderReduceMotion()
             .accessibilityHidden(true)
             Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Space.s3).frame(height: 40)
         .background(GlassInk.well, in: coreShape(Radius.control))
-        .onAppear { low = true }
     }
+}
+
+extension View {
+    /// Breathes only under Reduce Motion: the still stand-in for a loop that doesn't run then.
+    func coreBreathingUnderReduceMotion() -> some View { modifier(ReducedBreathing()) }
+}
+
+private struct ReducedBreathing: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func body(content: Content) -> some View { content.coreBreathing(reduce) }
 }

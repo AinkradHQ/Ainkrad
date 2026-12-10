@@ -17,7 +17,8 @@ public struct PairingLink: Hashable, Sendable {
     /// Reads `text` as pasted; surrounding spaces don't matter.
     public init(_ text: String) throws(Invalid) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "ainkrad", parts.host == "pair"
+        guard let parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "ainkrad",
+            parts.host?.lowercased() == "pair"
         else { throw .notALink }
         let value = { (name: String) in
             parts.queryItems?.first { $0.name == name }?.value?.trimmingCharacters(in: .whitespaces) ?? ""

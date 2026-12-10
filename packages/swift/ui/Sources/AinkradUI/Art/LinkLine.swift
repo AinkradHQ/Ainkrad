@@ -49,40 +49,42 @@ private struct Segment: Shape {
 /// Connecting: a short live stretch that runs from the start to the far end, again and again.
 private struct Pulse: View {
     let vertical: Bool
-    @State private var at: CGFloat = 0
 
     var body: some View {
-        GeometryReader { g in
-            let length = (vertical ? g.size.height : g.size.width) * 0.3
-            LinearGradient(
-                colors: [GlassInk.live.opacity(0), GlassInk.live, GlassInk.live.opacity(0)],
-                startPoint: vertical ? .top : .leading, endPoint: vertical ? .bottom : .trailing
-            )
-            .frame(width: vertical ? g.size.width : length, height: vertical ? length : g.size.height)
-            .clipShape(coreShape(1.5))
-            .offset(x: vertical ? 0 : at * g.size.width, y: vertical ? at * g.size.height : 0)
+        LoopPhase(on: true, animation: .easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { end in
+            GeometryReader { g in
+                let length = (vertical ? g.size.height : g.size.width) * 0.3
+                let at = end ? 0.7 : 0
+                LinearGradient(
+                    colors: [GlassInk.live.opacity(0), GlassInk.live, GlassInk.live.opacity(0)],
+                    startPoint: vertical ? .top : .leading, endPoint: vertical ? .bottom : .trailing
+                )
+                .frame(width: vertical ? g.size.width : length, height: vertical ? length : g.size.height)
+                .clipShape(coreShape(1.5))
+                .offset(x: vertical ? 0 : at * g.size.width, y: vertical ? at * g.size.height : 0)
+            }
         }
         .allowsHitTesting(false)
-        .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { at = 0.7 } }
     }
 }
 
 /// A short bright stretch that runs along a linked line every few seconds.
 private struct Glint: View {
     let vertical: Bool
-    @State private var at: CGFloat = -0.2
 
     var body: some View {
-        GeometryReader { g in
-            LinearGradient(
-                colors: [.clear, .white.opacity(0.85), .clear], startPoint: vertical ? .top : .leading,
-                endPoint: vertical ? .bottom : .trailing
-            )
-            .frame(width: vertical ? g.size.width : 18, height: vertical ? 18 : g.size.height)
-            .offset(x: vertical ? 0 : at * g.size.width, y: vertical ? at * g.size.height : 0)
+        LoopPhase(on: true, animation: .easeInOut(duration: 2.4).repeatForever(autoreverses: false)) { end in
+            GeometryReader { g in
+                let at = end ? 1.1 : -0.2
+                LinearGradient(
+                    colors: [.clear, .white.opacity(0.85), .clear], startPoint: vertical ? .top : .leading,
+                    endPoint: vertical ? .bottom : .trailing
+                )
+                .frame(width: vertical ? g.size.width : 18, height: vertical ? 18 : g.size.height)
+                .offset(x: vertical ? 0 : at * g.size.width, y: vertical ? at * g.size.height : 0)
+            }
+            .clipped()
         }
-        .clipped()
         .allowsHitTesting(false)
-        .onAppear { withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: false)) { at = 1.1 } }
     }
 }

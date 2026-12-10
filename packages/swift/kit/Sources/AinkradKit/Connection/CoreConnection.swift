@@ -29,6 +29,12 @@ public actor CoreConnection {
         )
     }
 
+    /// What pairing gives back: the device token to keep (``TokenStore``) and what the Core said about itself.
+    public struct Pairing: Sendable {
+        public let token: String
+        public let core: Components.Schemas.Health
+    }
+
     /// Pairs this app with the Core at `endpoint`: checks it speaks this build's API, then trades the one-time `code`
     /// for a device token. Save the token (``TokenStore``) and connect with it. A wrong or used code is
     /// ``CoreError/invalid(message:fields:)`` with a `code` field.
@@ -38,7 +44,7 @@ public actor CoreConnection {
         name: String,
         platform: String,
         transport: any ClientTransport = URLSessionTransport()
-    ) async throws(CoreError) -> (token: String, core: Components.Schemas.Health) {
+    ) async throws(CoreError) -> Pairing {
         // No token yet: claiming is open, and the health check never needs one.
         let core = CoreConnection(endpoint: endpoint, middlewares: [ErrorMapping()], transport: transport)
         let health = try await core.connect()
@@ -46,7 +52,7 @@ public actor CoreConnection {
             try await $0.claimPairing(body: .json(.init(code: code, name: name, kind: .app, platform: platform)))
                 .ok.body.json
         }
-        return (paired.token, health)
+        return Pairing(token: paired.token, core: health)
     }
 
     /// Checks that Core is up and speaks this build's API, and returns what it said about
