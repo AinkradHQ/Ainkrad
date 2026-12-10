@@ -10,7 +10,6 @@ struct TopBar: View {
     /// As the old Core app's bar: a large control plus room above and below.
     nonisolated static let height: CGFloat = MacSize.controlLg + Space.s5
     @Environment(ShellModel.self) private var shell
-    @State private var fullScreen = false
     /// Full screen: the pointer is in the lights' corner, so they show and the tabs make room for them.
     @State private var lightsShown = false
 
@@ -18,7 +17,7 @@ struct TopBar: View {
         HStack(spacing: Space.s1) {
             // In a window the tabs start past the lights. In full screen, as in Safari, the lights are hidden and the tabs
             // take their place, sliding aside when the lights show.
-            TabRow().padding(.leading, !fullScreen || lightsShown ? MainWindow.lightsInset : Space.s4)
+            TabRow().padding(.leading, !shell.fullScreen || lightsShown ? MainWindow.lightsInset : Space.s4)
             Spacer(minLength: Space.s3)
             StripMap().padding(.trailing, 6)
             ForEach(StatusMenu.allCases, id: \.self) { StatusIcon(menu: $0) }
@@ -30,24 +29,24 @@ struct TopBar: View {
         .padding(.trailing, Space.s4)
         .frame(height: Self.height)
         .overlay(alignment: .leading) {
-            if fullScreen {
+            if shell.fullScreen {
                 FullScreenLights { shown in
                     withAnimation(Motion.out(Motion.ui)) { lightsShown = shown }
                 }
                 .frame(width: MainWindow.lightsInset, height: Self.height)
             }
         }
-        .coreAnimation(Motion.out(Motion.ui), value: fullScreen)
-        .onAppear { fullScreen = NSApp.mainWindow?.styleMask.contains(.fullScreen) ?? false }
+        .coreAnimation(Motion.out(Motion.ui), value: shell.fullScreen)
+        .onAppear { shell.fullScreen = NSApp.mainWindow?.styleMask.contains(.fullScreen) ?? false }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
-            fullScreen = true
+            shell.fullScreen = true
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
             // At once: the window's own lights come back as full screen ends, and two sets must never show together.
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) {
-                fullScreen = false
+                shell.fullScreen = false
                 lightsShown = false
             }
         }

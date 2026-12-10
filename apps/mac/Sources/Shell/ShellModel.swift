@@ -48,6 +48,8 @@ final class ShellModel {
         self.defaults = defaults
         settings = SettingsNavigator(defaults: defaults)
     }
+    /// The window is in full screen: the top bar holds the system's lights (`FullScreenLights`). Set by the top bar.
+    var fullScreen = false
     /// No Core yet: Setup covers the screen and every command, key and swipe waits (`SetupModel.visible`).
     var locked = false {
         didSet {
