@@ -108,7 +108,7 @@ public struct CoreSearching: View {
                 ForEach(0..<3, id: \.self) { i in
                     LoopPhase(
                         on: true,
-                        animation: .easeInOut(duration: 0.6).repeatForever(autoreverses: true).delay(Double(i) * 0.15)
+                        leg: .easeInOut(duration: 0.6), reverses: true, start: .milliseconds(150 * i)
                     ) { low in
                         coreShape(1).fill(GlassInk.tertiary)
                             .frame(width: 4, height: 12)

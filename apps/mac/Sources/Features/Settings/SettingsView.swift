@@ -89,6 +89,7 @@ private struct SettingsContent: View {
         switch page {
         case .appearance: AppearanceSettings(tab: tab ?? .look)
         case .keyboard: KeyboardSettings()
+        case .lock: LockSettings()
         }
     }
 }
@@ -166,6 +167,7 @@ struct SettingsOverlay: View {
             }
             .frame(width: g.size.width, height: g.size.height)
         }
+        .keepsFullScreenLights()
         .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Settings")

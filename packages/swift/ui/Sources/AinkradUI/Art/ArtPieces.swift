@@ -13,7 +13,7 @@ extension View {
 
     /// Floats a few points up and down, slowly, while `on`. Reduce Motion holds it still.
     public func coreFloat(_ on: Bool = true) -> some View {
-        LoopPhase(on: on, animation: .easeInOut(duration: 2.5).repeatForever(autoreverses: true)) { up in
+        LoopPhase(on: on, leg: .easeInOut(duration: 2.5), reverses: true) { up in
             offset(y: up ? -5 : 0)
         }
     }
@@ -33,7 +33,7 @@ private struct Ripple: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background {
-                LoopPhase(on: on, animation: .easeOut(duration: 2.8).repeatForever(autoreverses: false)) { spread in
+                LoopPhase(on: on, leg: .easeOut(duration: 2.8)) { spread in
                     coreShape(radius).stroke(GlassInk.live, lineWidth: 1.5)
                         .scaleEffect(spread ? 1.8 : 1).opacity(on && !reduce ? (spread ? 0 : 0.55) : 0)
                 }

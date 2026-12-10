@@ -7,6 +7,7 @@ struct AinkradMacApp: App {
     @State private var shell: ShellModel
     @State private var account: CoreAccount
     @State private var setup: SetupModel
+    @State private var lock: LockModel
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
     /// Watched so the menu bar is rebuilt when a shortcut changes: `Commands` don't follow the store on their own.
     @ObservedObject private var keys = ShortcutStore.shared
@@ -48,6 +49,13 @@ struct AinkradMacApp: App {
             }
         }
         #endif
+        let lock = LockModel()
+        #if DEBUG
+        if CommandLine.arguments.contains("-shellPreview") {
+            lock.preview(UserDefaults.standard.string(forKey: "lockPreview"))
+        }
+        #endif
+        _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
         _setup = State(initialValue: setup)
@@ -60,11 +68,13 @@ struct AinkradMacApp: App {
                     .background(MainWindow())
                     .environment(shell)
                     .environment(setup)
+                    .environment(lock)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     .onAppear { theme.apply() }
                     .onChange(of: theme) { theme.apply() }
                     .task { await account.restore() }
+                    .task { await lock.watchTheMac() }
                     // `ainkrad://pair?core=…&code=…`, clicked where the Core printed it.
                     .onOpenURL { setup.open($0) }
             }

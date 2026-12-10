@@ -42,6 +42,11 @@ pub fn list(json: bool) -> Result<()> {
 pub fn join(url: &str, code: &str, name: Option<String>, no_service: bool) -> Result<()> {
     let state = State::locate()?;
     let joined = ainkrad_runner::join::join(&state, url, code, name)?;
+    if let Some(old) = &joined.replaced {
+        println!(
+            "The old pairing with {old} no longer worked (Core removed this machine, or was reset): replaced it."
+        );
+    }
     println!(
         "Joined {} as {} ({}).",
         joined.core_name, joined.device.name, joined.device.id

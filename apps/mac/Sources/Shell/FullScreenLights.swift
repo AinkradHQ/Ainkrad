@@ -6,6 +6,25 @@ import SwiftUI
 /// `MainWindow.placeLights` puts them in a window, so they look and behave as in a window (and as Safari's in full
 /// screen). Minimize is greyed, as Safari shows it in full screen (see `disabledMinimize`). As in Safari, they stay hidden until the pointer
 /// comes to their corner, then fade in, and fade out when it leaves.
+extension View {
+    /// For an overlay that darkens the whole window (Setup, Settings): in full screen the lights live in the top bar,
+    /// under the dark screen, so a second set sits on top and close / leave full screen stay as bright as ever. In a
+    /// window the system's own lights are above it already.
+    func keepsFullScreenLights() -> some View { modifier(LightsOnTop()) }
+}
+
+private struct LightsOnTop: ViewModifier {
+    @Environment(ShellModel.self) private var shell
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .topLeading) {
+            if shell.fullScreen {
+                FullScreenLights { _ in }.frame(width: MainWindow.lightsInset, height: TopBar.height)
+            }
+        }
+    }
+}
+
 struct FullScreenLights: NSViewRepresentable {
     let shown: (Bool) -> Void
 

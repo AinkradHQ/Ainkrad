@@ -80,7 +80,8 @@ private struct ValueBounce<V: Equatable>: ViewModifier {
     }
 }
 
-// Motion that loops, gated once here so a call site never forgets Reduce Motion.
+// Motion that loops, gated once here so a call site never forgets Reduce Motion. Every loop runs on `PhaseAnimator`
+// (`LoopPhase`), never a hand-made `repeatForever`: one of those never ends, and kept its view on screen after removal.
 extension View {
     /// Opacity breathing between 1 and 0.6 while `on`, `Motion.tick * 2` each way, ease in and out. The one Reduce Motion
     /// form of every loop: opacity only, never scale or offset. Safe to use on its own for a state that should breathe.
@@ -88,12 +89,6 @@ extension View {
     /// A repeating symbol pulse while `active`; under Reduce Motion it breathes in opacity instead (never still).
     public func corePulse(_ active: Bool = true) -> some View {
         modifier(LoopingSymbol(active: active))
-    }
-    /// An animation (usually a repeating one). Under Reduce Motion it does not run; the view breathes in opacity instead
-    /// (only when `animation` is not nil), so a loop is never frozen. A caller that draws its own dim state from `value`
-    /// should leave it undimmed under Reduce Motion (`@Environment(\.accessibilityReduceMotion)`).
-    public func coreLoop<V: Equatable>(_ animation: Animation?, value: V) -> some View {
-        modifier(ReducedAnimation(animation: animation, value: value))
     }
 }
 
@@ -108,24 +103,26 @@ private struct LoopingSymbol: ViewModifier {
 
 private struct Breathing: ViewModifier {
     let on: Bool
-    @State private var dim = false
     func body(content: Content) -> some View {
-        content.opacity(on && dim ? 0.6 : 1)
-            .task(id: on) {
-                withAnimation(nil) { dim = false }
-                guard on else { return }
-                try? await Task.sleep(for: .milliseconds(60))
-                withAnimation(.easeInOut(duration: Motion.tick * 2).repeatForever(autoreverses: true)) { dim = true }
-            }
+        // Breathing is the Reduce Motion form itself, so it runs then too (opacity only).
+        LoopBreath(on: on) { dim in content.opacity(dim ? 0.6 : 1) }
     }
 }
 
-private struct ReducedAnimation<V: Equatable>: ViewModifier {
-    let animation: Animation?
-    let value: V
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    func body(content: Content) -> some View {
-        content.animation(reduce ? nil : animation, value: value).coreBreathing(reduce && animation != nil)
+/// `LoopPhase`'s loop without its Reduce Motion gate: breathing is what Reduce Motion falls back to.
+private struct LoopBreath<Content: View>: View {
+    let on: Bool
+    @ViewBuilder let content: (Bool) -> Content
+    var body: some View {
+        if on {
+            PhaseAnimator([false, true]) { dim in
+                content(dim)
+            } animation: { _ in
+                .easeInOut(duration: Motion.tick * 2)
+            }
+        } else {
+            content(false)
+        }
     }
 }
 
@@ -141,5 +138,29 @@ private struct ModalEntrance: ViewModifier {
         content.scaleEffect(shown || reduce ? 1 : 0.97).opacity(shown ? 1 : 0)
             .animation(Motion.modal(shown, reduce), value: shown)
             .onAppear { shown = true }
+    }
+}
+
+extension View {
+    /// A short side-to-side nudge each time `trigger` changes: "no" (a wrong password, a finger not recognised). Reduce
+    /// Motion: none (the message beside it says it).
+    public func coreShake(_ trigger: Int) -> some View { modifier(Shake(trigger: trigger)) }
+}
+
+private struct Shake: ViewModifier {
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func body(content: Content) -> some View {
+        let still = reduce
+        return content.keyframeAnimator(initialValue: CGFloat(0), trigger: trigger) { view, x in
+            view.offset(x: still ? 0 : x)
+        } keyframes: { _ in
+            KeyframeTrack {
+                CubicKeyframe(-7, duration: 0.07)
+                CubicKeyframe(6, duration: 0.09)
+                CubicKeyframe(-3, duration: 0.08)
+                CubicKeyframe(0, duration: 0.1)
+            }
+        }
     }
 }
