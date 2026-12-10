@@ -43,6 +43,17 @@ extension AinkradGallery {
             }
             .padding(Space.s4)
         }
+        GSpec("CoreSensorTile, CorePasswordField", "A lock screen's parts: the sensor listens, refuses, accepts.") {
+            HStack(alignment: .center, spacing: Space.s8) {
+                ForEach([CoreSensorState.listening, .refused, .accepted], id: \.self) { state in
+                    GVariant("\(state)") {
+                        CoreSensorTile(state, size: 88) { Image(systemName: "touchid").coreFont(size: 40) }
+                    }
+                }
+                GVariant("password") { GalleryPassword() }
+            }
+            .padding(Space.s6)
+        }
         GSpec("CoreHostArt", "Where something runs: servers, a computer, containers.") {
             HStack(alignment: .bottom, spacing: Space.s6) {
                 CoreHostArt(.servers)
@@ -173,6 +184,17 @@ extension AinkradGallery {
                     CoreSpark([8, 6, 9, 3, 2, 1, 0], tone: .critical).frame(width: 120, height: 28)
                 }
             }
+        }
+    }
+}
+/// The gallery's password field: holds its own text.
+private struct GalleryPassword: View {
+    @State private var text = ""
+    @State private var refusals = 0
+    var body: some View {
+        CorePasswordField("Password", text: $text, refusals: refusals) {
+            text = ""
+            refusals += 1
         }
     }
 }

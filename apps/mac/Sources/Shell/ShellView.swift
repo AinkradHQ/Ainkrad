@@ -11,6 +11,8 @@ struct ShellView: View {
 
     @Environment(ShellModel.self) private var shell
     @Environment(SetupModel.self) private var setup
+    @Environment(LockModel.self) private var lock
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         @Bindable var shell = shell
@@ -37,7 +39,18 @@ struct ShellView: View {
             if setup.visible { SetupOverlay().transition(.opacity) }
         }
         .coreAnimation(Motion.out(Motion.ui), value: setup.visible)
-        .onChange(of: setup.visible, initial: true) { _, visible in shell.locked = visible }
+        // Locked: the app is frosted past reading and set back a little, and the lock screen sits on it. Unlocking is one
+        // motion: the lock lifts toward you and fades while the app comes forward and clears. Locking plays it back.
+        // Reduce Motion: a fade only.
+        .blur(radius: lock.state == .open ? 0 : 28)
+        .scaleEffect(lock.state == .open || reduce ? 1 : 0.97)
+        .overlay {
+            if lock.locked {
+                LockScreen().transition(reduce ? .opacity : .opacity.combined(with: .scale(scale: 1.04)))
+            }
+        }
+        .coreAnimation(Motion.out(Motion.move), value: lock.state)
+        .onChange(of: setup.visible || lock.locked, initial: true) { _, held in shell.locked = held }
         .coreToast($shell.toast)
         .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
         .background(ShellKeys(shell: shell))
@@ -54,7 +67,6 @@ struct Greeting: View {
     @Environment(\.colorScheme) private var scheme
     @State private var shown = false
 
-    private static let name = NSFullUserName().split(separator: " ").first.map(String.init)
     private static let stage = ShellView.designSize
 
     var body: some View {
@@ -64,7 +76,7 @@ struct Greeting: View {
             TimelineView(.everyMinute) { context in
                 let greeting = ShellModel.greeting(context.date)
                 VStack(spacing: Space.s2) {
-                    Text(Self.name.map { "\(greeting), \($0)" } ?? greeting)
+                    Text(ShellModel.firstName.map { "\(greeting), \($0)" } ?? greeting)
                         .coreFont(size: MacTextSize.greeting, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
                     // Until this Mac has a Core, the keys wait (`ShellModel.locked`), so the hint waits too.

@@ -293,6 +293,9 @@ final class ShellModel {
 
     // MARK: What the shell shows
 
+    /// The Mac account's first name, for greetings; nil when the account has none.
+    static let firstName = NSFullUserName().split(separator: " ").first.map(String.init)
+
     /// The desktop's greeting: "Good morning", "Good afternoon" or "Good evening".
     static func greeting(_ date: Date, calendar: Calendar = .current) -> String {
         switch calendar.component(.hour, from: date) {

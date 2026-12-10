@@ -51,7 +51,7 @@ private struct Pulse: View {
     let vertical: Bool
 
     var body: some View {
-        LoopPhase(on: true, animation: .easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { end in
+        LoopPhase(on: true, leg: .easeInOut(duration: 1.1)) { end in
             GeometryReader { g in
                 let length = (vertical ? g.size.height : g.size.width) * 0.3
                 let at = end ? 0.7 : 0
@@ -73,7 +73,7 @@ private struct Glint: View {
     let vertical: Bool
 
     var body: some View {
-        LoopPhase(on: true, animation: .easeInOut(duration: 2.4).repeatForever(autoreverses: false)) { end in
+        LoopPhase(on: true, leg: .easeInOut(duration: 2.4)) { end in
             GeometryReader { g in
                 let at = end ? 1.1 : -0.2
                 LinearGradient(

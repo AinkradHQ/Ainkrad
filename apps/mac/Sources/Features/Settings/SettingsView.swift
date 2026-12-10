@@ -89,6 +89,7 @@ private struct SettingsContent: View {
         switch page {
         case .appearance: AppearanceSettings(tab: tab ?? .look)
         case .keyboard: KeyboardSettings()
+        case .lock: LockSettings()
         }
     }
 }
