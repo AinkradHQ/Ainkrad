@@ -48,6 +48,15 @@ final class ShellModel {
         self.defaults = defaults
         settings = SettingsNavigator(defaults: defaults)
     }
+    /// No Core yet: Setup covers the screen and every command, key and swipe waits (`SetupModel.visible`).
+    var locked = false {
+        didSet {
+            guard locked else { return }
+            settingsOpen = false
+            launcherOpen = false
+            openMenu = nil
+        }
+    }
     /// Settings shown as the overlay over the screen (the default way to open them).
     var settingsOpen = false { didSet { if settingsOpen { openMenu = nil } } }
     /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop.
@@ -77,6 +86,7 @@ final class ShellModel {
     /// Shows a screen: the desktop, an open window, or a new window for an app that is not open.
     /// Settings open as the overlay unless the person chose a window for them.
     func go(_ route: Route) {
+        guard !locked else { return }
         launcherOpen = false
         openMenu = nil
         if route == .settings, SettingsPlace(defaults) == .overlay {
@@ -116,7 +126,7 @@ final class ShellModel {
     func close(_ route: Route) { strip.close(route) }
 
     /// Nothing covers the strip: no Settings overlay, no launcher. Only then do the screen keys and swipes move it.
-    var stripInFront: Bool { !settingsOpen && !launcherOpen }
+    var stripInFront: Bool { !locked && !settingsOpen && !launcherOpen }
 
     /// The desktop is on screen (or a tile of the overview) and nothing covers it: its greeting shows.
     var desktopInFront: Bool { (route == .home || strip.overview) && !settingsOpen }
@@ -174,6 +184,7 @@ final class ShellModel {
 
     /// Every command, from the menu bar, the keys (`ShellKeys`) or the launcher.
     func run(_ command: ShellShortcut) {
+        guard !locked else { return }
         if let route = command.route {
             command == .settings ? toggleSettings() : go(route)
             return

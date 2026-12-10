@@ -2,7 +2,21 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
-/// The Setup card on the desktop, under the greeting (mockup `Designs/rebuild/setup/index.html`): one glass panel whose
+/// Setup over the whole window, as the Settings overlay: the screen goes dark behind the card, and nothing behind it
+/// answers until this Mac has a Core.
+struct SetupOverlay: View {
+    var body: some View {
+        ZStack {
+            Scrim(opacity: 0.55) {}
+            SetupCard().coreModalEntrance()
+        }
+        .ignoresSafeArea()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Setup")
+    }
+}
+
+/// The Setup card, centred over the dark screen (mockup `Designs/rebuild/setup/index.html`): one glass panel whose
 /// page changes in place. Return connects, Esc goes back a step in the guide.
 struct SetupCard: View {
     @Environment(SetupModel.self) private var setup

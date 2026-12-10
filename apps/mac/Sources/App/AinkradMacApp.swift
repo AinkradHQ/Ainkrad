@@ -72,7 +72,7 @@ struct AinkradMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
-        .commands { ShellCommands(shell: shell, keys: keys) }
+        .commands { ShellCommands(shell: shell, keys: keys, locked: setup.visible) }
     }
 }
 
@@ -83,6 +83,8 @@ struct AinkradMacApp: App {
 struct ShellCommands: Commands {
     let shell: ShellModel
     @ObservedObject var keys: ShortcutStore
+    /// No Core yet: every item shows, greyed out, until Setup is done.
+    let locked: Bool
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
@@ -118,5 +120,6 @@ struct ShellCommands: Commands {
     private func item(_ command: ShellShortcut) -> some View {
         Button(command.title) { shell.run(command) }
             .keyboardShortcut(command.outsideText ? nil : keys.combo(command)?.shortcut)
+            .disabled(locked)
     }
 }

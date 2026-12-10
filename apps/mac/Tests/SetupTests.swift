@@ -67,3 +67,23 @@ private struct NoTokens: TokenStore {
     func save(_ token: String, for endpoint: CoreEndpoint) throws {}
     func removeToken(for endpoint: CoreEndpoint) throws {}
 }
+
+/// Until Setup is done, nothing behind it answers.
+@MainActor
+struct ShellLockTests {
+    @Test func aLockedShellRunsNothingAndClosesWhatWasOpen() {
+        let scratch = Scratch()
+        let shell = ShellModel(defaults: scratch.defaults)
+        shell.launcherOpen = true
+        shell.locked = true
+        #expect(!shell.launcherOpen)
+        #expect(!shell.stripInFront)
+        shell.run(.goTo)
+        shell.go(.sessions)
+        #expect(!shell.launcherOpen)
+        #expect(shell.route == .home)
+        shell.locked = false
+        shell.go(.sessions)
+        #expect(shell.route == .sessions)
+    }
+}

@@ -10,6 +10,7 @@ struct ShellView: View {
     static let designSize = CGSize(width: 1440, height: 900)
 
     @Environment(ShellModel.self) private var shell
+    @Environment(SetupModel.self) private var setup
 
     var body: some View {
         @Bindable var shell = shell
@@ -32,6 +33,11 @@ struct ShellView: View {
         .overlay {
             if shell.launcherOpen { LauncherOverlay() }
         }
+        .overlay {
+            if setup.visible { SetupOverlay().transition(.opacity) }
+        }
+        .coreAnimation(Motion.out(Motion.ui), value: setup.visible)
+        .onChange(of: setup.visible, initial: true) { _, visible in shell.locked = visible }
         .coreToast($shell.toast)
         .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
         .background(ShellKeys(shell: shell))
@@ -61,10 +67,8 @@ struct Greeting: View {
                     Text(Self.name.map { "\(greeting), \($0)" } ?? greeting)
                         .coreFont(size: MacTextSize.greeting, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
-                    if setup.visible {
-                        // Until this Mac has a Core, Setup is the one thing on the desktop.
-                        SetupCard().padding(.top, Space.s5).transition(.opacity.combined(with: .scale(scale: 0.98)))
-                    } else if let keys = shortcuts.combo(.goTo)?.display {
+                    // Until this Mac has a Core, the keys wait (`ShellModel.locked`), so the hint waits too.
+                    if !setup.visible, let keys = shortcuts.combo(.goTo)?.display {
                         HStack(spacing: Space.s2) {
                             Text("Press")
                             CoreKeycap(keys)
@@ -80,7 +84,6 @@ struct Greeting: View {
                     radius: 12, y: 1
                 )
                 .scaleEffect(scale, anchor: .top)
-                .coreAnimation(Motion.out(Motion.move), value: setup.visible)
             }
             .frame(maxWidth: .infinity)
             // A quarter of the way down, as the old Core app (`greetingTop`: 24 % of the screen).
