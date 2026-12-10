@@ -1,0 +1,195 @@
+import AppKit
+import Foundation
+import LocalAuthentication
+import Observation
+
+/// When Ainkrad locks itself (Settings → Lock).
+enum LockWhen: String, CaseIterable, Sendable {
+    /// At launch, and when the Mac sleeps or its screen locks.
+    case macLocks
+    /// As `macLocks`, and when Ainkrad comes back after `LockModel.awayLimit` in the background.
+    case alsoAway
+    case never
+
+    static let key = "lockWhen"
+}
+
+/// The lock screen (E2-3, mockup `Designs/rebuild/lock/index.html` v2): like the Mac's own, it opens with no button
+/// first. Touch ID listens the moment it shows (in the screen, not a system sheet), and typing goes straight into the
+/// password field. Local only: Core isn't involved, and sessions keep running.
+@MainActor @Observable
+final class LockModel {
+    enum State: Equatable {
+        case open
+        case locked
+        /// Accepted: the check shows, then the lock lifts.
+        case opening
+    }
+
+    enum Problem: Equatable {
+        case notRecognised
+        case wrongPassword
+        case touchIDOff
+    }
+
+    static let awayLimit: Duration = .seconds(15 * 60)
+
+    private(set) var state: State = .open
+    var password = "" { didSet { if !password.isEmpty, problem == .wrongPassword { problem = nil } } }
+    private(set) var problem: Problem?
+    /// Each refused finger: the sensor nudges.
+    private(set) var refusedFingers = 0
+    /// Each wrong password: the field nudges.
+    private(set) var wrongPasswords = 0
+    /// The context the sensor's view shows and the finger is read into; a new one for each read.
+    private(set) var reader: LAContext?
+    private(set) var hasSensor = true
+    private(set) var checking = false
+    /// Ainkrad is the app in front: Touch ID listens only then.
+    private(set) var inFront = NSApplication.shared.isActive
+
+    @ObservationIgnored private let auth: any Authenticator
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var leftAt: ContinuousClock.Instant?
+    @ObservationIgnored private let clock = ContinuousClock()
+    /// How long the check shows before the lock lifts.
+    @ObservationIgnored var openingPause: Duration = .milliseconds(900)
+    /// A debug screenshot launch: no sensor read, no password check.
+    @ObservationIgnored private var previewing = false
+
+    var locked: Bool { state != .open }
+
+    var when: LockWhen {
+        get { defaults.string(forKey: LockWhen.key).flatMap(LockWhen.init) ?? .macLocks }
+        set { defaults.set(newValue.rawValue, forKey: LockWhen.key) }
+    }
+
+    /// Locked from the start when the lock is on: nothing shows before it.
+    init(auth: any Authenticator = MacAuthenticator(), defaults: UserDefaults = .standard) {
+        self.auth = auth
+        self.defaults = defaults
+        lock()
+    }
+
+    /// Locks, unless the lock is off or this Mac isn't paired yet (Setup shows, and there's nothing to keep).
+    func lock() {
+        guard when != .never, defaults.string(forKey: CoreAccount.endpointKey) != nil else { return }
+        state = .locked
+        password = ""
+        problem = nil
+        reader = nil
+    }
+
+    /// Reads fingers until one is accepted, the lock lifts or listening stops; the lock screen runs it while it shows
+    /// and Ainkrad is in front.
+    func listen() async {
+        guard !previewing else { return }
+        hasSensor = auth.hasSensor()
+        while state == .locked, hasSensor, problem != .touchIDOff, !Task.isCancelled {
+            let context = LAContext()
+            reader = context
+            // Let the sensor's view show this context before the read starts.
+            try? await Task.sleep(for: .milliseconds(150))
+            // LAContext may be invalidated from any thread: it ends the read when listening stops.
+            nonisolated(unsafe) let reading = context
+            let result = await withTaskCancellationHandler {
+                await auth.readFinger(context)
+            } onCancel: {
+                reading.invalidate()
+            }
+            guard state == .locked else { return }
+            switch result {
+            case .accepted:
+                await open()
+                return
+            case .refused:
+                refusedFingers += 1
+                problem = .notRecognised
+            case .lockedOut:
+                problem = .touchIDOff
+            case .stopped:
+                return
+            }
+        }
+    }
+
+    /// Return in the password field.
+    func submit() async {
+        guard state == .locked, !password.isEmpty, !checking else { return }
+        checking = true
+        defer { checking = false }
+        let typed = password
+        if await auth.checkPassword(typed) {
+            await open()
+        } else {
+            password = ""
+            wrongPasswords += 1
+            problem = .wrongPassword
+        }
+    }
+
+    private func open() async {
+        reader?.invalidate()
+        reader = nil
+        password = ""
+        problem = nil
+        state = .opening
+        try? await Task.sleep(for: openingPause)
+        if state == .opening { state = .open }
+    }
+
+    /// Ainkrad went to the background.
+    func appLeft() {
+        inFront = false
+        leftAt = clock.now
+    }
+
+    /// Ainkrad came back: after a long time away, it locks (`alsoAway`).
+    func appReturned() {
+        inFront = true
+        if problem == .notRecognised { problem = nil }
+        defer { leftAt = nil }
+        guard when == .alsoAway, let leftAt, clock.now - leftAt >= Self.awayLimit else { return }
+        lock()
+    }
+
+    /// Locks when the Mac sleeps or its screen locks, and follows Ainkrad going to the background and back, for as long
+    /// as the app runs.
+    func watchTheMac() async {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let screen = DistributedNotificationCenter.default()
+        let app = NotificationCenter.default
+        async let sleeps: Void = follow(workspace, NSWorkspace.willSleepNotification) { $0.lock() }
+        async let screenLocks: Void = follow(screen, .init("com.apple.screenIsLocked")) { $0.lock() }
+        async let leaves: Void = follow(app, NSApplication.didResignActiveNotification) { $0.appLeft() }
+        async let returns: Void = follow(app, NSApplication.didBecomeActiveNotification) { $0.appReturned() }
+        _ = await (sleeps, screenLocks, leaves, returns)
+    }
+
+    private func follow(
+        _ center: NotificationCenter, _ name: Notification.Name, _ act: @MainActor (LockModel) -> Void
+    ) async {
+        for await _ in center.notifications(named: name).map({ _ in () }) { act(self) }
+    }
+}
+
+#if DEBUG
+extension LockModel {
+    /// For `-shellPreview`: open, or with `-lockPreview listening|refused|wrong|nosensor|opening` the lock screen, with
+    /// no sensor read or password.
+    func preview(_ look: String?) {
+        previewing = true
+        guard let look else {
+            state = .open
+            return
+        }
+        state = look == "opening" ? .opening : .locked
+        hasSensor = look != "nosensor"
+        switch look {
+        case "refused": problem = .notRecognised
+        case "wrong": problem = .wrongPassword
+        default: break
+        }
+    }
+}
+#endif

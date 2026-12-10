@@ -143,3 +143,27 @@ private struct ModalEntrance: ViewModifier {
             .onAppear { shown = true }
     }
 }
+
+extension View {
+    /// A short side-to-side nudge each time `trigger` changes: "no" (a wrong password, a finger not recognised). Reduce
+    /// Motion: none (the message beside it says it).
+    public func coreShake(_ trigger: Int) -> some View { modifier(Shake(trigger: trigger)) }
+}
+
+private struct Shake: ViewModifier {
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func body(content: Content) -> some View {
+        let still = reduce
+        return content.keyframeAnimator(initialValue: CGFloat(0), trigger: trigger) { view, x in
+            view.offset(x: still ? 0 : x)
+        } keyframes: { _ in
+            KeyframeTrack {
+                CubicKeyframe(-7, duration: 0.07)
+                CubicKeyframe(6, duration: 0.09)
+                CubicKeyframe(-3, duration: 0.08)
+                CubicKeyframe(0, duration: 0.1)
+            }
+        }
+    }
+}

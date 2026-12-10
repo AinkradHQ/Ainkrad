@@ -11,6 +11,7 @@ struct ShellView: View {
 
     @Environment(ShellModel.self) private var shell
     @Environment(SetupModel.self) private var setup
+    @Environment(LockModel.self) private var lock
 
     var body: some View {
         @Bindable var shell = shell
@@ -37,7 +38,13 @@ struct ShellView: View {
             if setup.visible { SetupOverlay().transition(.opacity) }
         }
         .coreAnimation(Motion.out(Motion.ui), value: setup.visible)
-        .onChange(of: setup.visible, initial: true) { _, visible in shell.locked = visible }
+        // Locked: the whole app is frosted past reading, and the lock screen sits on it.
+        .blur(radius: lock.state == .locked ? 28 : 0)
+        .overlay {
+            if lock.locked { LockScreen().transition(.opacity) }
+        }
+        .coreAnimation(Motion.out(Motion.move), value: lock.state)
+        .onChange(of: setup.visible || lock.locked, initial: true) { _, held in shell.locked = held }
         .coreToast($shell.toast)
         .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
         .background(ShellKeys(shell: shell))

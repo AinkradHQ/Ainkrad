@@ -21,11 +21,11 @@ enum SettingsTab: String, Sendable {
 
 /// One Settings page: where it is listed, what it is called, and its tabs (none for most).
 enum SettingsPage: String, CaseIterable, Sendable {
-    case appearance, keyboard
+    case appearance, keyboard, lock
 
     var group: SettingsGroup {
         switch self {
-        case .appearance, .keyboard: .general
+        case .appearance, .keyboard, .lock: .general
         }
     }
 
@@ -36,6 +36,7 @@ enum SettingsPage: String, CaseIterable, Sendable {
         switch self {
         case .appearance: "Night, day, accent, wallpaper and the window"
         case .keyboard: "Every shortcut, in one place"
+        case .lock: "Touch ID before Ainkrad shows anything"
         }
     }
 
@@ -43,13 +44,14 @@ enum SettingsPage: String, CaseIterable, Sendable {
         switch self {
         case .appearance: "circle.lefthalf.filled"
         case .keyboard: "keyboard"
+        case .lock: "lock"
         }
     }
 
     var tabs: [SettingsTab] {
         switch self {
         case .appearance: [.look, .wallpaper]
-        case .keyboard: []
+        case .keyboard, .lock: []
         }
     }
 
