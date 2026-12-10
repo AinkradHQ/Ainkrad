@@ -20,11 +20,17 @@ if [ -n "$base" ] && ! [[ "$base" =~ ^0+$ ]] && git cat-file -e "$base" 2>/dev/n
   fi
 fi
 
-# Swift parts need macOS runners; everything else runs on Linux.
-printf '['; sep=''
+# Each Linux part gets its own job. Swift parts need macOS, and GitHub's hosted Macs are scarce (a job left waiting is
+# cancelled after a while), so they share one job: one Mac per run, not one per part.
+printf '['; sep=''; swift=''; swift_kind='swift-lib'
 for p in $selected; do
   kind="$(kind_of "$p")"
-  case "$kind" in swift|swift-lib) os=macos-latest ;; *) os=ubuntu-latest ;; esac
-  printf '%s{"dir":"%s","kind":"%s","os":"%s"}' "$sep" "$p" "$kind" "$os"; sep=','
+  case "$kind" in
+    swift) swift="${swift:+$swift }$p"; swift_kind=swift ;;
+    swift-lib) swift="${swift:+$swift }$p" ;;
+    *) printf '%s{"dir":"%s","kind":"%s","os":"ubuntu-latest"}' "$sep" "$p" "$kind"; sep=',' ;;
+  esac
 done
+# `kind` is swift when an app is among them (it needs XcodeGen), swift-lib otherwise.
+[ -n "$swift" ] && printf '%s{"dir":"%s","kind":"%s","os":"macos-latest"}' "$sep" "$swift" "$swift_kind"
 printf ']\n'
