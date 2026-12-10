@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The main window's AppKit side: the system traffic lights moved into the sidebar island, native full screen at
-/// launch, and "Always full screen" (Settings, General) bringing it back when it leaves. Nothing blocks resizing or
+/// The main window's AppKit side: the system traffic lights moved into the top bar's left end, native full screen at
+/// launch, and "Always full screen" (Settings → Appearance) bringing it back when it leaves. Nothing blocks resizing or
 /// leaving full screen while that setting is off.
 struct MainWindow: NSViewRepresentable {
     static let alwaysFullScreenKey = "mac.alwaysFullScreen"
@@ -11,11 +11,6 @@ struct MainWindow: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     @MainActor private static weak var window: NSWindow?
-
-    /// The sidebar went to the rail or back: the lights hide in the rail, as in the mockup.
-    @MainActor static func railChanged(_ rail: Bool) {
-        if let window { placeLights(window, hidden: rail) }
-    }
 
     @MainActor static var alwaysFullScreen: Bool { UserDefaults.standard.bool(forKey: alwaysFullScreenKey) }
 
@@ -26,18 +21,19 @@ struct MainWindow: NSViewRepresentable {
 
     // MARK: Traffic lights
 
-    /// Where the sidebar's chrome row puts the lights: 16 pt window edge + 8 pt island padding + 8 pt row padding, and
-    /// the row's centre 16 + 12 + 14 pt from the top.
-    private static let lightsX: CGFloat = 32
-    private static let lightsCentreY: CGFloat = 42
-    private static let lightsStep: CGFloat = 20
+    /// The lights sit at the top bar's left end: 16 pt from the edge, centred on the bar.
+    static let lightsX: CGFloat = 16
+    private static let lightsCentreY = TopBar.height / 2
+    static let lightsStep: CGFloat = 20
+    static let lightSize: CGFloat = 12
+    /// Where the top bar's own content may start in a window: past the three lights and a gap.
+    static let lightsInset = lightsX + 2 * lightsStep + lightSize + 16
 
     /// Moves the standard buttons by growing their titlebar container (the way Electron's `trafficLightPosition` does
     /// it). Full screen keeps the system's own placement.
-    @MainActor static func placeLights(_ window: NSWindow, hidden: Bool) {
+    @MainActor static func placeLights(_ window: NSWindow) {
         let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         let buttons = kinds.compactMap { window.standardWindowButton($0) }
-        for button in buttons { button.isHidden = hidden }
         guard !window.styleMask.contains(.fullScreen), let first = buttons.first,
             let container = first.superview?.superview
         else { return }
@@ -49,12 +45,21 @@ struct MainWindow: NSViewRepresentable {
             let size = button.frame.size
             button.setFrameOrigin(
                 NSPoint(
-                    x: lightsX - (size.width - 12) / 2 + CGFloat(i) * lightsStep,
+                    x: lightsX - (size.width - lightSize) / 2 + CGFloat(i) * lightsStep,
                     y: (frame.height - size.height) / 2))
         }
     }
 
     // MARK: Full screen
+
+    /// In full screen the system's title bar and menu bar would slide down over the top bar when the pointer reaches the
+    /// top edge, with the lights in them. They stay hidden instead, as in the old Core app, and the top bar holds the
+    /// system's own lights (`FullScreenLights`) where they sit in a window. Menu commands stay on their shortcuts.
+    /// Re-applied on every activation, because the options only hold while the app is frontmost.
+    @MainActor private static func hideChrome(_ window: NSWindow) {
+        guard window.styleMask.contains(.fullScreen) else { return }
+        NSApp.presentationOptions = [.fullScreen, .hideDock, .hideMenuBar]
+    }
 
     @MainActor fileprivate static func attach(_ window: NSWindow) {
         self.window = window
@@ -62,8 +67,7 @@ struct MainWindow: NSViewRepresentable {
         window.titlebarAppearsTransparent = true
         window.styleMask.insert(.fullSizeContentView)
         window.collectionBehavior.insert(.fullScreenPrimary)
-        let rail = UserDefaults.standard.bool(forKey: "shell.rail")
-        placeLights(window, hidden: rail)
+        placeLights(window)
         let center = NotificationCenter.default
         for name in [
             NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
@@ -73,41 +77,57 @@ struct MainWindow: NSViewRepresentable {
                 let exited = note.name == NSWindow.didExitFullScreenNotification
                 MainActor.assumeIsolated {
                     guard let window = Self.window else { return }
-                    placeLights(window, hidden: UserDefaults.standard.bool(forKey: "shell.rail"))
+                    placeLights(window)
                     if exited && alwaysFullScreen { window.toggleFullScreen(nil) }
                 }
+            }
+        }
+        // macOS lays a single light out again on its own (minimize, when its enabled state changes around full screen),
+        // so each one is put back whenever its frame moves. Placing it where it already is posts nothing, so no loop.
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(kind) else { continue }
+            button.postsFrameChangedNotifications = true
+            center.addObserver(forName: NSView.frameDidChangeNotification, object: button, queue: .main) { _ in
+                MainActor.assumeIsolated { if let window = Self.window { placeLights(window) } }
+            }
+        }
+        // Through full screen, from its start to its very end, the window's own lights stay hidden: the top bar holds
+        // the full-screen ones, and two sets must never show at once.
+        for (name, hidden) in [
+            (NSWindow.willEnterFullScreenNotification, true), (NSWindow.didExitFullScreenNotification, false),
+        ] {
+            center.addObserver(forName: name, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    guard let window = Self.window else { return }
+                    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                        window.standardWindowButton(kind)?.isHidden = hidden
+                    }
+                    placeLights(window)
+                }
+            }
+        }
+        // The options are full screen's only; leaving it gives the menu bar and the Dock back.
+        center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated { NSApp.presentationOptions = [] }
+        }
+        for (name, object) in [
+            (NSWindow.didEnterFullScreenNotification, window as AnyObject?),
+            (NSApplication.didBecomeActiveNotification, nil),
+        ] {
+            center.addObserver(forName: name, object: object, queue: .main) { _ in
+                MainActor.assumeIsolated { if let window = Self.window { hideChrome(window) } }
             }
         }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") {
             FileHandle.standardError.write(Data("ainkrad.window \(window.windowNumber)\n".utf8))
             NSApp.activate()
-            // `-shellOpen settings`: open Settings for its screenshot and name its window.
-            if UserDefaults.standard.string(forKey: "shellOpen") == "settings" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    MainActor.assumeIsolated {
-                        // The app menu's "Settings…" (⌘,), as a person would choose it.
-                        if let menu = NSApp.mainMenu?.items.first?.submenu,
-                            let at = menu.items.firstIndex(where: { $0.keyEquivalent == "," })
-                        {
-                            menu.performActionForItem(at: at)
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            MainActor.assumeIsolated {
-                                let settings = NSApp.windows.first { $0.isVisible && $0 !== Self.window }
-                                let number = settings?.windowNumber ?? 0
-                                FileHandle.standardError.write(Data("ainkrad.settings \(number)\n".utf8))
-                            }
-                        }
-                    }
-                }
-            }
         }
         if CommandLine.arguments.contains("-shellNoFullScreen") {
             // The mockup's size, for side-by-side screenshots.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 MainActor.assumeIsolated {
-                    Self.window?.setContentSize(NSSize(width: 1440, height: 900))
+                    Self.window?.setContentSize(ShellView.designSize)
                     Self.window?.center()
                 }
             }

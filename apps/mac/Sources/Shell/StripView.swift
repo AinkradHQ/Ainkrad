@@ -1,0 +1,258 @@
+import AinkradUI
+import SwiftUI
+
+/// The strip (`Strip`, laid out by `StripLayout`): the desktop's greeting on page 0, then every window at its place.
+/// Windows are drawn flat, keyed by app, so any change glides each one from where it was to where it lands: a split,
+/// a close, a move or a stack. Full screen grows the window over its screen while the rest fade; the overview zooms
+/// the whole strip out and a click picks a window. Reduce Motion turns the glides into the short shell fade.
+struct StripView: View {
+    @Environment(ShellModel.self) private var shell
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    /// While full screen switches windows, the one leaving stays under the new one until it has landed.
+    @State private var leaving: Route?
+
+    var body: some View {
+        GeometryReader { g in
+            let strip = shell.strip
+            let layout = StripLayout(size: g.size, strip: strip)
+            ZStack(alignment: .topLeading) {
+                if strip.overview {
+                    DesktopTile(frame: layout.desktop) { shell.focusWindow(nil) }
+                    NewScreenTile(frame: layout.newScreen)
+                }
+                Greeting().frame(width: g.size.width, height: g.size.height).allowsHitTesting(!strip.overview)
+                ForEach(layout.windows, id: \.app) { item in
+                    window(item.app, frame: frame(of: item.app, item.frame, layout), scale: zoom(layout))
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+            .offset(x: strip.overview ? layout.overviewShift : -layout.pageOffset)
+            .scaleEffect(zoom(layout))
+            .coreAnimation(Motion.out(Motion.move), value: strip)
+            .coreAnimation(Motion.out(Motion.move), value: shell.drag == nil)
+            .overlay(alignment: .topLeading) { DropHint(target: shell.dropTarget) }
+            .onAppear { shell.stripSize = g.size }
+            .onChange(of: g.size) { _, size in shell.stripSize = size }
+            .onChange(of: strip.zoomed) { old, new in switched(from: old, to: new) }
+        }
+    }
+
+    private func zoom(_ layout: StripLayout) -> CGFloat { shell.strip.overview ? layout.overviewScale : 1 }
+
+    /// One window at `frame`. A dragged one follows the pointer: the strip is drawn at `scale`, so the pointer's travel
+    /// is divided by it. In the overview a window is picked with a click, or dragged by anywhere on it.
+    private func window(_ app: Route, frame: CGRect, scale: CGFloat) -> some View {
+        let strip = shell.strip
+        let dragged = shell.drag?.app == app ? shell.drag : nil
+        let shown = strip.zoomed == nil || app == strip.zoomed || app == leaving
+        return WindowSurface(app: app, focused: strip.focused == app && !strip.overview)
+            .frame(width: frame.width, height: frame.height)
+            .overlay {
+                if strip.overview {
+                    OverviewPick { shell.focusWindow(app) }
+                        .overlay {
+                            DragHandle(
+                                grab: shell.canDrag, changed: { shell.dragging(app, by: $0, at: $1) },
+                                ended: shell.endDrag, tapped: { shell.focusWindow(app) })
+                        }
+                } else {
+                    DragHandle(option: true, changed: { shell.dragging(app, by: $0, at: $1) }, ended: shell.endDrag)
+                }
+            }
+            .modifier(WindowGrip(app: app, enabled: shell.canDrag && !strip.overview, dragging: dragged != nil))
+            .scaleEffect(dragged == nil || reduce ? 1 : 0.96)
+            .offset(
+                x: frame.minX + (dragged?.translation.width ?? 0) / scale,
+                y: frame.minY + (dragged?.translation.height ?? 0) / scale
+            )
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .zIndex(dragged != nil ? 3 : app == strip.zoomed ? 2 : app == leaving ? 1 : 0)
+            .simultaneousGesture(TapGesture().onEnded { shell.focusWindow(app) })
+            .transition(.opacity.combined(with: .offset(y: coreMove(reduce, 12))))
+    }
+
+    /// A window's frame: its tile, or, while its screen is full screen, the whole screen. Every window of that screen
+    /// holds it, so a tab only swaps which one shows: the new one slides in from its side of the tabs (24 pt, as in
+    /// the mockup) over the old one, and nothing resizes.
+    private func frame(of app: Route, _ tile: CGRect, _ layout: StripLayout) -> CGRect {
+        let strip = shell.strip
+        guard let zoomed = strip.zoomed, let at = strip.tabs.firstIndex(of: app),
+            let shown = strip.tabs.firstIndex(of: zoomed)
+        else { return tile }
+        let side: CGFloat = app == zoomed || app == leaving ? 0 : at < shown ? -1 : 1
+        return layout.fullScreen.offsetBy(dx: side * 24, dy: 0)
+    }
+
+    /// Full screen moved from one window to another: keep the old one under the new until the new one has landed.
+    private func switched(from old: Route?, to new: Route?) {
+        guard let old, new != nil else { return }
+        leaving = old
+        Task {
+            try? await Task.sleep(for: .seconds(Motion.move))
+            if leaving == old { leaving = nil }
+        }
+    }
+}
+
+/// One window on the strip: a glass surface holding an app's screen. No title bar: its tab in the top bar names it.
+/// The focused one has a brighter rim.
+struct WindowSurface: View {
+    let app: Route
+    var focused = false
+
+    var body: some View {
+        screen
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .coreFrame(radius: Radius.pane)
+            .overlay {
+                coreShape(Radius.pane)
+                    .strokeBorder(GlassInk.adaptive(.white.opacity(0.26), day: .white.opacity(0.95)), lineWidth: 1)
+                    .opacity(focused ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(app.title)
+            .accessibilityAddTraits(focused ? .isSelected : [])
+    }
+
+    @ViewBuilder private var screen: some View {
+        switch app {
+        case .home: EmptyView()
+        case .sessions: SessionsScreen()
+        case .projects: ProjectsScreen()
+        case .machines: MachinesScreen()
+        case .settings: SettingsView()
+        }
+    }
+}
+
+/// The desktop in the overview: a quiet framed tile under its greeting, picked like a window.
+private struct DesktopTile: View {
+    let frame: CGRect
+    let action: () -> Void
+
+    var body: some View {
+        OverviewTile(frame: frame) { OverviewPick(action: action) }
+            .accessibilityLabel(Route.home.title)
+    }
+}
+
+/// The overview's last tile: a quiet frame after the last screen. A window dropped on it gets a screen of its own.
+private struct NewScreenTile: View {
+    let frame: CGRect
+
+    var body: some View {
+        OverviewTile(frame: frame) {
+            // Drawn at the overview's zoom (about 40%), so the words are sized to read at that scale.
+            VStack(spacing: Space.s4) {
+                Image(systemName: "plus").font(.system(size: 88, weight: .light))
+                Text("New screen").coreFont(size: 52, weight: .semibold)
+                Text("Drop a window here").coreFont(size: 32).foregroundStyle(GlassInk.secondary)
+            }
+            .foregroundStyle(GlassInk.primary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One of the overview's own tiles (the desktop, the new screen) at `frame`: the windows' glass, lighter, so it reads as
+/// a screen on a dark wallpaper and a light one.
+private struct OverviewTile<Content: View>: View {
+    let frame: CGRect
+    @ViewBuilder let content: Content
+
+    private static var glass: Double { 0.55 }
+
+    var body: some View {
+        Color.clear
+            .coreFrame(radius: Radius.pane)
+            .opacity(Self.glass)
+            .overlay { content }
+            .frame(width: frame.width, height: frame.height)
+            .offset(x: frame.minX, y: frame.minY)
+            .transition(.opacity)
+    }
+}
+
+/// In the overview, a window (or the desktop) is one big button: hover rims it, a click goes there.
+private struct OverviewPick: View {
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        coreShape(Radius.pane)
+            .fill(Color.clear)
+            .contentShape(coreShape(Radius.pane))
+            .overlay {
+                coreShape(Radius.pane).strokeBorder(.white.opacity(hover ? 0.5 : 0), lineWidth: 2)
+            }
+            .onTapGesture(perform: action)
+            .onHover { hover = $0 }
+            .animation(Motion.out(Motion.hover), value: hover)
+            .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Where a dragged window would land: a bar between columns, or a rim over the window it would stack with.
+private struct DropHint: View {
+    let target: StripLayout.DropTarget?
+    @Environment(\.corePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        if let target {
+            let tint = palette.accent.fill
+            Group {
+                switch target.action {
+                case .move:
+                    coreShape(2).fill(tint)
+                case .stack, .newScreen:
+                    coreShape(Radius.pane).fill(tint.opacity(0.18))
+                        .overlay { coreShape(Radius.pane).strokeBorder(tint, lineWidth: 1.5) }
+                }
+            }
+            .frame(width: target.hint.width, height: target.hint.height)
+            .offset(x: target.hint.minX, y: target.hint.minY)
+            .allowsHitTesting(false)
+            .animation(reduce ? nil : Motion.out(Motion.ui), value: target)
+            .transition(.opacity)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The grip on a window's top edge, as in the old Core app: it shows while the pointer is over the window (and stays
+/// while held), with the grab hand. Drag it to move the window; the tab and ⌥-drag do the same.
+private struct WindowGrip: ViewModifier {
+    let app: Route
+    let enabled: Bool
+    let dragging: Bool
+    @Environment(ShellModel.self) private var shell
+    @State private var hovering = false
+    @State private var gripHover = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if enabled && (dragging || hovering) {
+                    coreShape(2.5).fill(GlassInk.primary.opacity(gripHover || dragging ? 0.75 : 0.4))
+                        .frame(width: gripHover || dragging ? 64 : 44, height: 5)
+                        .padding(.vertical, Space.s2)
+                        .padding(.horizontal, Space.s6)
+                        .overlay {
+                            DragHandle(
+                                grab: true, changed: { shell.dragging(app, by: $0, at: $1) }, ended: shell.endDrag,
+                                tapped: { shell.focusWindow(app) })
+                        }
+                        .onHover { gripHover = $0 }
+                        .help("Drag to move this window")
+                        .transition(.opacity)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onHover { hovering = $0 }
+            .animation(Motion.out(Motion.hover), value: hovering)
+            .animation(.spring(duration: 0.2), value: gripHover)
+    }
+}

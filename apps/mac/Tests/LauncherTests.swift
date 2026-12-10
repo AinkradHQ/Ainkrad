@@ -39,8 +39,9 @@ struct LauncherTests {
         let shell = ShellModel()
         shell.asks = [ShellItem(id: "a", title: "Run npm install", detail: "Lumen")]
         let titles = Launcher.entries(shell).filter { $0.group == .act }.map(\.title)
-        #expect(
-            titles == ["New AI Session", "New AI Session (advanced)…", "Allow once: Run npm install", "Add machine…"])
+        #expect(titles.first == "Allow once: Run npm install")
+        let commands = ShellShortcut.allCases.filter { $0.route == nil && $0 != .goTo }.map(\.title)
+        #expect(Array(titles.dropFirst()) == commands)
     }
 
     @Test func bestHitLeadsAndItsGroupComesFirst() {
@@ -54,6 +55,6 @@ struct LauncherTests {
 
     @Test func keywordsFindWithLessWeight() {
         let rows = Launcher.rank(Launcher.entries(ShellModel()), query: "runner")
-        #expect(rows.first?.entry.target == .action(.addMachine))
+        #expect(rows.first?.entry.target == .command(.addMachine))
     }
 }

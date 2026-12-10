@@ -1,3 +1,4 @@
+import AinkradUI
 import Foundation
 import Testing
 
@@ -7,41 +8,69 @@ import Testing
 struct ShellModelTests {
     private func items(_ n: Int) -> [ShellItem] { (0..<n).map { ShellItem(id: "\($0)", title: "t\($0)", detail: "") } }
 
-    @Test func unknownCountsHideEverything() {
+    @Test func unknownCountsStayQuiet() {
         let shell = ShellModel()
-        for route in Route.allCases { #expect(shell.badge(for: route) == nil) }
-        #expect(!shell.isRunning)
         #expect(shell.link == .notConnected)
-        #expect(shell.subtitle(for: .machines) == "")
+        #expect(StatusLook(.machines, shell).dot == nil && StatusLook(.running, shell).dot == nil)
+        #expect(StatusLook(.asks, shell).label == "Nothing needs you")
     }
 
-    @Test func openQuestionsShowAmberOverRunning() {
+    @Test func runningSessionsBreatheAndCount() {
         let shell = ShellModel()
+        shell.running = items(1)
+        #expect(StatusLook(.running, shell).label == "1 AI Session running")
+        #expect(StatusLook(.running, shell).breathe != nil)
         shell.running = items(3)
-        shell.asks = items(2)
-        #expect(shell.badge(for: .sessions) == NavBadge(text: "2", needsYou: true))
-        #expect(shell.isRunning)
-    }
-
-    @Test func noQuestionsShowTheRunningCount() {
-        let shell = ShellModel()
-        shell.running = items(3)
-        shell.asks = []
-        #expect(shell.badge(for: .sessions) == NavBadge(text: "3", needsYou: false))
+        #expect(StatusLook(.running, shell).label == "3 AI Sessions running")
         shell.running = []
-        #expect(shell.badge(for: .sessions) == nil)
-        #expect(!shell.isRunning)
+        #expect(StatusLook(.running, shell).breathe == nil)
     }
 
-    @Test func projectsAndMachinesBadges() {
+    @Test func machinesDotFollowsHowManyAreOnline() {
         let shell = ShellModel()
-        shell.projects = items(6)
+        shell.machinesTotal = 2
         shell.machinesOnline = 2
-        #expect(shell.badge(for: .machines) == nil)
-        shell.machinesTotal = 3
-        #expect(shell.badge(for: .projects) == NavBadge(text: "6", needsYou: false))
-        #expect(shell.badge(for: .machines) == NavBadge(text: "2/3", needsYou: false))
-        #expect(shell.badge(for: .home) == nil)
+        #expect(StatusLook(.machines, shell).dot == GlassInk.green)
+        shell.machinesOnline = 1
+        #expect(StatusLook(.machines, shell).dot == GlassInk.amber)
+        shell.machinesOnline = 0
+        #expect(StatusLook(.machines, shell).dot == GlassInk.red)
+    }
+
+    @Test func aDropOnNothingFloatsBackAndOnAWindowStacks() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.stripSize = CGSize(width: 1440, height: 900)
+        shell.dragging(.projects, by: .zero, at: CGPoint(x: -100, y: 450))
+        shell.endDrag()
+        #expect(shell.strip.columns.count == 2 && shell.drag == nil)
+        shell.dragging(.projects, by: .zero, at: CGPoint(x: 360, y: 20))
+        #expect(shell.dropTarget?.action == .stack(onto: 0))
+        shell.endDrag()
+        #expect(shell.strip.columns.map(\.apps) == [[.sessions, .projects]])
+    }
+
+    @Test func aTabInFullScreenSwapsTheFullScreenWindow() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.toggleZoom()
+        shell.focusWindow(.sessions)
+        #expect(shell.strip.zoomed == .sessions && shell.route == .sessions)
+    }
+
+    @Test func screenKeysWaitWhileAnOverlayCoversTheStrip() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.launcherOpen = true
+        shell.focusNext(-1)
+        shell.toggleZoom()
+        #expect(shell.route == .machines && shell.strip.zoomed == nil)
+        shell.launcherOpen = false
+        shell.focusNext(-1)
+        #expect(shell.route == .projects)
     }
 
     @Test func answeringRemovesTheQuestionAndClosesTheLauncher() {
@@ -56,44 +85,71 @@ struct ShellModelTests {
 
     @Test func goingSomewhereClosesOverlays() {
         let shell = ShellModel()
-        shell.glanceOpen = true
+        shell.openMenu = .asks
         shell.launcherOpen = true
-        #expect(!shell.glanceOpen)
+        #expect(shell.openMenu == nil)
+        shell.openMenu = .core
+        #expect(!shell.launcherOpen)
         shell.go(.projects)
         #expect(shell.route == .projects && !shell.launcherOpen)
     }
 
-    @Test func dayPartNamesTheTimeOfDay() {
+    @Test func greetingFollowsTheTimeOfDay() {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 9))!
-        #expect(ShellModel.dayPart(date, calendar: cal).hasSuffix("morning"))
+        #expect(ShellModel.greeting(date, calendar: cal) == "Good morning")
+        let late = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 23))!
+        #expect(ShellModel.greeting(late, calendar: cal) == "Good evening")
     }
 }
 
 @MainActor
-struct CustomWallpaperTests {
-    private func temp() -> (UserDefaults, URL) {
-        let name = "test.\(UUID().uuidString)"
-        let folder = FileManager.default.temporaryDirectory.appending(path: name)
-        return (UserDefaults(suiteName: name)!, folder)
+struct SettingsPlaceTests {
+    private let scratch = Scratch()
+
+    private func shell(_ place: SettingsPlace?) -> ShellModel {
+        if let place { scratch.defaults.set(place.rawValue, forKey: SettingsPlace.key) }
+        return ShellModel(defaults: scratch.defaults)
     }
 
-    @Test func missingFileFallsBackToRidge() {
-        let (defaults, folder) = temp()
-        defaults.set("custom-gone.png", forKey: CustomWallpaper.key)
-        let wallpaper = CustomWallpaper(defaults: defaults, folder: folder)
-        #expect(wallpaper.image == nil)
-        #expect(defaults.string(forKey: CustomWallpaper.key) == nil)
+    @Test func commandCommaTogglesTheOverlay() {
+        let shell = shell(.overlay)
+        shell.toggleSettings()
+        #expect(shell.settingsOpen)
+        shell.toggleSettings()
+        #expect(!shell.settingsOpen)
     }
 
-    @Test func unreadableFileIsRefusedAndRidgeStays() throws {
-        let (defaults, folder) = temp()
-        let junk = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
-        try Data("not an image".utf8).write(to: junk)
-        let wallpaper = CustomWallpaper(defaults: defaults, folder: folder)
-        #expect(throws: CustomWallpaper.ChooseError.self) { try wallpaper.choose(junk) }
-        #expect(wallpaper.image == nil)
-        #expect(defaults.string(forKey: CustomWallpaper.key) == nil)
+    @Test func commandCommaTogglesTheWindow() {
+        let shell = shell(.window)
+        shell.toggleSettings()
+        #expect(shell.route == .settings)
+        shell.toggleSettings()
+        #expect(shell.route == .home && !shell.strip.openApps.contains(.settings))
+    }
+
+    @Test func settingsOpenAsTheOverlayByDefault() {
+        let shell = shell(nil)
+        shell.openMenu = .core
+        shell.go(.settings)
+        #expect(shell.settingsOpen && shell.strip.columns.isEmpty && shell.openMenu == nil)
+        shell.closeFront()
+        #expect(!shell.settingsOpen)
+    }
+
+    @Test func theWindowChoiceOpensThemOnTheStrip() {
+        let shell = shell(.window)
+        shell.go(.settings)
+        #expect(!shell.settingsOpen && shell.route == .settings)
+        shell.closeFront()
+        #expect(shell.route == .home)
+    }
+
+    @Test func openInAWindowMovesTheOverlayToTheStrip() {
+        let shell = shell(nil)
+        shell.go(.settings)
+        shell.openSettingsWindow()
+        #expect(!shell.settingsOpen && shell.route == .settings)
     }
 }

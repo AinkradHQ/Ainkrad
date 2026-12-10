@@ -1,11 +1,13 @@
 import AinkradUI
+import AppKit
 import SwiftUI
 
 @main
 struct AinkradMacApp: App {
     @State private var shell: ShellModel
-    @AppStorage("shell.rail") private var rail = false
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
+    /// Watched so the menu bar is rebuilt when a shortcut changes: `Commands` don't follow the store on their own.
+    @ObservedObject private var keys = ShortcutStore.shared
 
     /// Under unit tests the app is only the test host: no window, no full screen.
     private static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -15,11 +17,20 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") {
             shell.fillPreview()
-            // `-shellOpen launcher|glance|core`: open an overlay for its screenshot.
-            let open = UserDefaults.standard.string(forKey: "shellOpen")
+            // `-shellOpen launcher|machines|running|asks|core|sessions,projects,zoom|overview|width|left`: open and
+            // arrange what a screenshot needs, in order.
+            let open = UserDefaults.standard.string(forKey: "shellOpen") ?? ""
             shell.launcherOpen = open == "launcher"
-            shell.glanceOpen = open == "glance"
-            shell.coreMenuOpen = open == "core"
+            shell.openMenu = StatusMenu(rawValue: open)
+            for name in open.split(separator: ",") {
+                switch name {
+                case "zoom": shell.toggleZoom()
+                case "overview": shell.toggleOverview()
+                case "width": shell.cycleWidth()
+                case "left": shell.focusNext(-1)
+                default: if let route = Route(rawValue: String(name)) { shell.go(route) }
+                }
+            }
         }
         #endif
         _shell = State(initialValue: shell)
@@ -31,60 +42,60 @@ struct AinkradMacApp: App {
                 ShellView()
                     .background(MainWindow())
                     .environment(shell)
-                    .environment(CustomWallpaper.shared)
+                    .environment(Wallpapers.shared)
                     .coreTheme()
                     .onAppear { theme.apply() }
                     .onChange(of: theme) { theme.apply() }
             }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1440, height: 900)
+        .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
-        .commands { ShellCommands(shell: shell, rail: $rail) }
-
-        // A plain window rather than the `Settings` scene: that scene forces a system tab toolbar (the Mac's accent and a
-        // separator line). ⌘, opens it from the app menu (`ShellCommands`).
-        Window("Settings", id: SettingsView.windowID) {
-            if !Self.isTesting {
-                SettingsView()
-                    .environment(CustomWallpaper.shared)
-                    .coreTheme()
-            }
-        }
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
+        .commands { ShellCommands(shell: shell, keys: keys) }
     }
 }
 
-/// The menu bar: ⌘N and ⌥⌘N in File, ⌃⌘S in View, ⌘K and ⌘1–4 in Go. Settings (⌘,) comes with the Settings scene.
+/// The menu bar: every command, at the keys the person gave it (Settings → Keyboard). File makes things, Go opens apps
+/// and the top bar's menus, Window arranges windows and screens. The commands `ShellKeys` catches (they must leave text
+/// fields alone) are listed without keys. Settings (⌘,) opens over the screen, or as a window on the strip (Settings →
+/// Appearance → Open Settings).
 struct ShellCommands: Commands {
     let shell: ShellModel
-    @Binding var rail: Bool
-    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var keys: ShortcutStore
 
     var body: some Commands {
-        CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { openWindow(id: SettingsView.windowID) }
-                .keyboardShortcut(",")
-        }
+        CommandGroup(replacing: .appSettings) { item(.settings) }
         CommandGroup(replacing: .newItem) {
-            Button("New AI Session") { shell.perform(.newSession) }
-                .keyboardShortcut("n")
-            Button("New AI Session (advanced)…") { shell.perform(.newSessionAdvanced) }
-                .keyboardShortcut("n", modifiers: [.command, .option])
-        }
-        CommandGroup(replacing: .sidebar) {
-            Button(rail ? "Show labels" : "Hide labels") { rail.toggle() }
-                .keyboardShortcut("s", modifiers: [.command, .control])
-        }
-        CommandMenu("Go") {
-            Button("Go to or do…") { shell.launcherOpen.toggle() }
-                .keyboardShortcut("k")
+            item(.newSession)
+            item(.newSessionAdvanced)
             Divider()
-            ForEach(Route.allCases, id: \.self) { route in
-                Button(route.title) { shell.go(route) }
-                    .keyboardShortcut(KeyEquivalent(Character("\(route.number)")))
-            }
+            item(.newProject)
+            item(.addMachine)
         }
+        // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
+        CommandGroup(replacing: .saveItem) { item(.closeWindow) }
+        CommandMenu("Go") {
+            item(.goTo)
+            Divider()
+            items(.apps)
+            Divider()
+            items(.topBar)
+        }
+        CommandGroup(before: .windowArrangement) {
+            items(.windows, except: [.closeWindow])
+            Divider()
+            items(.screens)
+            Divider()
+        }
+        CommandGroup(replacing: .help) { item(.keyboardShortcuts) }
+    }
+
+    @ViewBuilder private func items(_ group: ShellShortcut.Group, except: [ShellShortcut] = []) -> some View {
+        ForEach(ShellShortcut.allCases.filter { $0.group == group && !except.contains($0) }, id: \.self) { item($0) }
+    }
+
+    private func item(_ command: ShellShortcut) -> some View {
+        Button(command.title) { shell.run(command) }
+            .keyboardShortcut(command.outsideText ? nil : keys.combo(command)?.shortcut)
     }
 }

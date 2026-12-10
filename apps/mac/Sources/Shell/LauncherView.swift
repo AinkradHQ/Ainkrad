@@ -1,4 +1,5 @@
 import AinkradUI
+import AppKit
 import SwiftUI
 
 /// ⌘K: a dimmed window with the launcher near the top. Type to filter; ↑ ↓ move, Return runs, Esc or a click outside
@@ -9,9 +10,7 @@ struct LauncherOverlay: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .top) {
-                Color.black.opacity(0.16)
-                    .contentShape(Rectangle())
-                    .onTapGesture { shell.launcherOpen = false }
+                Scrim(opacity: 0.16) { shell.launcherOpen = false }
                 LauncherPanel()
                     .padding(.top, g.size.height * 0.12)
                     .coreModalEntrance()
@@ -21,10 +20,16 @@ struct LauncherOverlay: View {
     }
 }
 
+/// The launcher, as the old Core app drew it: the A mark and a large field, then the rows, each an icon tile, its title
+/// (the matched letters in the accent) and its keys, with one highlight that glides between rows; hints at the foot.
 private struct LauncherPanel: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var query = ""
     @State private var selected = 0
+    /// When the keyboard last moved the selection: rows scrolling under a still pointer must not take it back.
+    @State private var keyAt = Date.distantPast
+    @Namespace private var glide
     @FocusState private var typing: Bool
 
     private var rows: [LauncherRow] { Launcher.rank(Launcher.entries(shell), query: query) }
@@ -32,30 +37,41 @@ private struct LauncherPanel: View {
     var body: some View {
         let rows = rows
         VStack(alignment: .leading, spacing: 0) {
-            // ponytail: a bare field; AinkradUI's CoreTextField carries a label and a field surface the launcher
-            // does not want. Proposed for AinkradUI as a search-field style.
-            TextField("Go to or do anything…", text: $query)
+            HStack(spacing: Space.s3) {
+                Image("AinkradMark").resizable().scaledToFit().frame(width: 22, height: 22)
+                    .accessibilityHidden(true)
+                // ponytail: a bare field; AinkradUI's CoreTextField carries a label and a field surface the launcher
+                // does not want. Proposed for AinkradUI as a search-field style.
+                TextField(
+                    "Launcher", text: $query,
+                    prompt: Text("Go to or do anything…").foregroundStyle(GlassInk.secondary)
+                )
                 .textFieldStyle(.plain)
-                .coreFont(size: 17)
+                .coreFont(size: MacTextSize.large)
+                .foregroundStyle(GlassInk.primary)
                 .focused($typing)
-                .padding(.horizontal, Space.s3)
-                .frame(height: 44)
                 .onSubmit { run(rows) }
                 .onKeyPress(.downArrow) { move(1, rows.count) }
                 .onKeyPress(.upArrow) { move(-1, rows.count) }
                 .accessibilityLabel("Go to or do anything")
+            }
+            .padding(.horizontal, Space.s4)
+            .frame(height: Self.fieldHeight)
             ScrollViewReader { proxy in
                 ScrollView {
-                    list(rows)
+                    list(rows).padding(.horizontal, Space.s2)
                 }
                 .scrollIndicators(.never)
-                .scrollTargetBehavior(.viewAligned)
                 .frame(height: Self.listHeight(rows))
-                .onChange(of: selected) { proxy.scrollTo(selected) }
+                .onChange(of: selected) {
+                    guard Date().timeIntervalSince(keyAt) < 0.3 else { return }
+                    withAnimation(reduce ? nil : Motion.out(Motion.ui)) { proxy.scrollTo(selected) }
+                }
             }
+            footer
         }
-        .frame(width: 600 - Space.s4)
-        .corePanel(radius: Radius.pane, padding: Space.s2)
+        .frame(width: 640)
+        .coreFrame(radius: Radius.pane + Space.s1)
         .onAppear { typing = true }
         .onChange(of: query) { selected = 0 }
         .coreEscape {
@@ -66,34 +82,65 @@ private struct LauncherPanel: View {
         .accessibilityLabel("Launcher")
     }
 
+    static let fieldHeight: CGFloat = 60
+
     @ViewBuilder private func list(_ rows: [LauncherRow]) -> some View {
         if rows.isEmpty {
-            GroupTitle(text: "No match")
+            VStack(alignment: .leading, spacing: Space.s1) {
+                Text("Nothing matches “\(query)”").coreFont(size: MacTextSize.headline, weight: .semibold)
+                Text("Try fewer letters, or the first letters of each word.").coreFont(size: MacTextSize.body)
+                    .foregroundStyle(GlassInk.secondary)
+            }
+            .foregroundStyle(GlassInk.primary)
+            .padding(Space.s3)
+            .frame(maxWidth: .infinity, minHeight: Self.emptyHeight, alignment: .topLeading)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { n, row in
-                    // Header and row scroll as one unit, so snapping never strands a header.
                     VStack(alignment: .leading, spacing: 0) {
                         if n == 0 || rows[n - 1].entry.group != row.entry.group {
                             GroupTitle(text: row.entry.group.title)
                         }
-                        Item(row: row, on: n == selected)
-                            .onHover { if $0 { selected = n } }
-                            .onTapGesture {
-                                selected = n
-                                run(rows)
-                            }
+                        Item(row: row, on: n == selected, glide: glide) {
+                            if Date().timeIntervalSince(keyAt) > 0.3 { selected = n }
+                        } action: {
+                            selected = n
+                            run(rows)
+                        }
                     }
                     .id(n)
                 }
             }
-            .scrollTargetLayout()
+            .coreAnimation(Motion.out(Motion.hover), value: selected)
         }
     }
 
-    /// The list's height: whole headers and rows from the top, up to 420 pt, so the resting list never cuts a row.
-    static func listHeight(_ rows: [LauncherRow], max: CGFloat = 420) -> CGFloat {
-        guard !rows.isEmpty else { return GroupTitle.height }
+    private var footer: some View {
+        HStack(spacing: Space.s4) {
+            hint("↑↓", "move")
+            hint("↩", "open")
+            hint("esc", "close")
+        }
+        .coreFont(size: MacTextSize.meta)
+        .foregroundStyle(GlassInk.secondary)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.horizontal, Space.s4)
+        .frame(height: Self.footerHeight)
+    }
+
+    private func hint(_ keys: String, _ label: String) -> some View {
+        HStack(spacing: Space.s1) {
+            CoreKeycap(keys)
+            Text(label)
+        }
+    }
+
+    static let footerHeight: CGFloat = 44
+    static let emptyHeight: CGFloat = 64
+
+    /// The list's height: whole headers and rows from the top, up to 440 pt, so the resting list never cuts a row.
+    static func listHeight(_ rows: [LauncherRow], max: CGFloat = 440) -> CGFloat {
+        guard !rows.isEmpty else { return emptyHeight }
         var height: CGFloat = 0
         for (n, row) in rows.enumerated() {
             let header = n == 0 || rows[n - 1].entry.group != row.entry.group
@@ -106,6 +153,7 @@ private struct LauncherPanel: View {
 
     private func move(_ step: Int, _ count: Int) -> KeyPress.Result {
         guard count > 0 else { return .handled }
+        keyAt = Date()
         selected = (selected + step + count) % count
         return .handled
     }
@@ -115,53 +163,80 @@ private struct LauncherPanel: View {
         switch rows[selected].entry.target {
         case .route(let route): shell.go(route)
         case .action(let action): shell.perform(action)
+        case .command(let command):
+            shell.launcherOpen = false
+            shell.run(command)
         }
     }
 }
 
 private struct GroupTitle: View {
-    static let height: CGFloat = 28
+    static let height: CGFloat = 30
     let text: String
     var body: some View {
-        Text(text).coreFont(size: MacTextSize.meta, weight: .semibold).foregroundStyle(ShellInk.tertiary)
-            .padding(.horizontal, Space.s3).padding(.bottom, Space.s1)
+        Text(text).coreFont(size: MacTextSize.meta, weight: .semibold).foregroundStyle(GlassInk.secondary)
+            .padding(.horizontal, Space.s2).padding(.bottom, Space.s1)
             .frame(height: Self.height, alignment: .bottomLeading)
             .accessibilityAddTraits(.isHeader)
     }
 }
 
+/// One row: its icon tile in the group's hue, the title with the matched letters in the accent, its keys.
 private struct Item: View {
-    static let height: CGFloat = 36
+    static let height: CGFloat = MacSize.controlLg + Space.s3
     let row: LauncherRow
     let on: Bool
+    let glide: Namespace.ID
+    let hover: () -> Void
+    let action: () -> Void
+    @Environment(\.corePalette) private var palette
+    @State private var lastPoint: CGPoint?
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: row.entry.symbol).coreFont(size: MacTextSize.meta + 1)
-                .foregroundStyle(GlassInk.secondary)
-                .frame(width: Space.s6, height: Space.s6)
-                .background(GlassInk.well, in: coreShape(Radius.chip))
-            title.lineLimit(1)
-            Spacer(minLength: Space.s2)
-            if !row.entry.key.isEmpty { KeyHint(row.entry.key) }
+        Button(action: action) {
+            HStack(spacing: Space.s3) {
+                IconTile(row.entry.symbol, hue: hue, size: MacSize.controlLg - Space.s1, bounce: false)
+                title.lineLimit(1)
+                Spacer(minLength: Space.s2)
+                if !row.entry.key.isEmpty { CoreKeycap(row.entry.key) }
+            }
+            .foregroundStyle(GlassInk.primary)
+            .padding(.horizontal, Space.s2)
+            .frame(height: Self.height)
+            // One quiet fill that glides between rows, no outline.
+            .background { CoreSelectionFill(selected: on, id: "selection", glide: glide) }
+            .contentShape(coreShape(Radius.control))
         }
-        .foregroundStyle(on ? GlassInk.primary : GlassInk.secondary)
-        .padding(.horizontal, 10)
-        .frame(height: Self.height)
-        .background(on ? GlassInk.selection : .clear, in: coreShape(Radius.control))
-        .contentShape(coreShape(Radius.control))
+        .buttonStyle(.plain)
+        // Only a pointer that really moves selects: rows scrolling under a still one must not.
+        .onContinuousHover { phase in
+            guard case .active = phase else {
+                lastPoint = nil
+                return
+            }
+            let p = NSEvent.mouseLocation
+            if let last = lastPoint, last != p { hover() }
+            lastPoint = p
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// The matched letters in bold.
-    private var title: Text {
+    private var hue: Hue {
+        if case .action(.answer) = row.entry.target { return .amber }
+        return row.entry.group == .act ? .slate : .accent
+    }
+
+    /// The matched letters in bold, in the accent.
+    private var title: some View {
         var text = AttributedString(row.entry.title)
         let count = text.characters.count
         for i in Set(row.matched) where i < count {
             let at = text.characters.index(text.startIndex, offsetBy: i)
-            text[at..<text.characters.index(after: at)].inlinePresentationIntent = .stronglyEmphasized
+            let range = at..<text.characters.index(after: at)
+            text[range].inlinePresentationIntent = .stronglyEmphasized
+            text[range].foregroundColor = palette.accent.ink
         }
-        return Text(text)
+        return Text(text).coreFont(size: MacTextSize.headline, weight: .medium)
     }
 }

@@ -1,0 +1,173 @@
+import AinkradUI
+import SwiftUI
+
+/// Settings (⌘,), as the old Core app drew it: the logo and the pages on the left, each with its icon tile; on the right
+/// the page's icon, title and line, its tabs, then its sections as glass cards. The same view fills the overlay (the
+/// default) and a window on the strip; only the overlay shows its own buttons. In a narrow window (a third of the
+/// screen) the list keeps only its icons and the header gets smaller, so the page keeps its room.
+struct SettingsView: View {
+    var inOverlay = false
+    @Environment(ShellModel.self) private var shell
+    @State private var compact = false
+
+    /// Narrower than this, Settings go compact.
+    private nonisolated static let compactWidth: CGFloat = 760
+
+    var body: some View {
+        let navigator = shell.settings
+        let margin = compact ? Space.s4 : Space.s6
+        HStack(spacing: 0) {
+            SettingsSidebar(navigator: navigator, compact: compact)
+            VStack(alignment: .leading, spacing: Space.s4) {
+                HStack(alignment: .top, spacing: Space.s4) {
+                    PageHeader(page: navigator.page, compact: compact)
+                    Spacer(minLength: Space.s3)
+                    if inOverlay { OverlayButtons() }
+                }
+                if let tab = navigator.tab {
+                    CoreTabs(
+                        "\(navigator.page.title) tabs",
+                        tabs: navigator.page.tabs.map { CoreTab($0, $0.title) },
+                        selection: Binding(get: { tab }, set: navigator.select))
+                }
+                // The scroller runs to the panel's right edge: the page's margin is inside it.
+                ScrollView {
+                    SettingsContent(page: navigator.page, tab: navigator.tab)
+                        .padding(.horizontal, margin)
+                        .padding(.bottom, Space.s5)
+                        .id("\(navigator.page)-\(navigator.tab?.rawValue ?? "")")
+                        .transition(.opacity)
+                }
+                .scrollIndicators(.automatic)
+                .padding(.horizontal, -margin)
+            }
+            .padding([.top, .horizontal], margin)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .coreAnimation(Motion.out(Motion.ui), value: navigator.page)
+            .coreAnimation(Motion.out(Motion.ui), value: navigator.tab)
+        }
+        .foregroundStyle(GlassInk.primary)
+        .onGeometryChange(for: Bool.self) {
+            $0.size.width < Self.compactWidth
+        } action: {
+            compact = $0
+        }
+        .coreAnimation(Motion.out(Motion.ui), value: compact)
+    }
+}
+
+/// The page's icon tile, title and line.
+private struct PageHeader: View {
+    let page: SettingsPage
+    let compact: Bool
+
+    var body: some View {
+        HStack(spacing: compact ? Space.s3 : Space.s4) {
+            IconTile(page.symbol, hue: .slate, size: compact ? MacSize.controlLg + Space.s2 : 56, bounce: page)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.title)
+                    .coreFont(size: compact ? MacTextSize.large : MacTextSize.pageTitle, weight: .bold)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Text(page.subtitle)
+                    .coreFont(size: compact ? MacTextSize.body : MacTextSize.title)
+                    .foregroundStyle(GlassInk.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .id(page)
+        .transition(.opacity)
+    }
+}
+
+/// The page for a page and tab.
+private struct SettingsContent: View {
+    let page: SettingsPage
+    let tab: SettingsTab?
+
+    var body: some View {
+        switch page {
+        case .appearance: AppearanceSettings(tab: tab ?? .look)
+        case .keyboard: KeyboardSettings()
+        }
+    }
+}
+
+/// The logo and "Settings", then the pages under their headings; compact, the logo and the pages' icons only.
+private struct SettingsSidebar: View {
+    let navigator: SettingsNavigator
+    let compact: Bool
+
+    var body: some View {
+        Sidebar(compact: compact) {
+            HStack(spacing: Space.s2) {
+                Image("AinkradMark").resizable().scaledToFit().frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
+                if !compact {
+                    Text("Settings").coreFont(size: MacTextSize.sidebarTitle, weight: .semibold)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+        } content: { glide in
+            ForEach(SettingsGroup.allCases, id: \.self) { group in
+                if !compact { SidebarHeading(group.title) }
+                ForEach(SettingsPage.pages(in: group), id: \.self) { page in
+                    SidebarRow(
+                        title: page.title, symbol: page.symbol, hue: .slate, selected: navigator.page == page,
+                        compact: compact, glide: glide
+                    ) { navigator.open(page) }
+                }
+            }
+        }
+    }
+}
+
+/// The overlay's own way out: into a window on the strip, or closed.
+private struct OverlayButtons: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        HStack(spacing: Space.s1) {
+            CoreIconButton(symbol: "macwindow", label: "Open in a window") { shell.openSettingsWindow() }
+            CoreIconButton(symbol: "xmark", label: "Close Settings (Esc)") { shell.settingsOpen = false }
+        }
+    }
+}
+
+/// Settings over the screen: the screen dims and the panel rises in the middle, most of the screen in size. Esc, ⌘W,
+/// a click outside or × close it.
+struct SettingsOverlay: View {
+    @Environment(ShellModel.self) private var shell
+
+    private enum Metrics {
+        /// Most of the screen, as the old Core app's Settings; capped only on very large displays.
+        static let share = CGSize(width: 0.88, height: 0.86)
+        static let maxSize = CGSize(width: 2000, height: 1400)
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                // The screen goes dark behind the panel, as in the old Core app, so the panel is the only thing in view.
+                Scrim(opacity: 0.55) { shell.settingsOpen = false }
+                SettingsView(inOverlay: true)
+                    .frame(
+                        width: min(Metrics.maxSize.width, g.size.width * Metrics.share.width),
+                        height: min(Metrics.maxSize.height, g.size.height * Metrics.share.height)
+                    )
+                    .coreFrame(radius: Radius.pane)
+                    .coreModalEntrance()
+                    .coreEscape {
+                        // While a shortcut is being recorded, Esc cancels the recording instead.
+                        guard !ShortcutStore.shared.recording else { return false }
+                        shell.settingsOpen = false
+                        return true
+                    }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .ignoresSafeArea()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings")
+    }
+}

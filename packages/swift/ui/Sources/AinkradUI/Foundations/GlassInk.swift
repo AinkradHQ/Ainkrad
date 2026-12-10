@@ -17,6 +17,10 @@ public enum GlassInk {
     // forced dark (the terminal) keeps the night values.
     public static let primary = adaptive(.white, day: dayInk)
     public static let secondary = adaptive(.white.opacity(0.72), day: dayInk.opacity(0.68))
+    /// The third text level: a detail line, an empty state, a row's name beside its value.
+    public static let tertiary = adaptive(.white.opacity(0.5), day: dayInk.opacity(0.5))
+    /// Something is running: the calm blue of a live AI Session (Dawn Blue at night).
+    public static let live = adaptive(Color(hex: 0x8EC5FF), day: Color(hex: 0x2F6FD6))
     public static let track = adaptive(.white.opacity(0.24), day: dayInk.opacity(0.14))
     // Day wells are a faint ink tint, darker than the pane: white on a near-white pane could not be seen (Ahmed,
     // 2026-11-15). Night keeps its light wells.

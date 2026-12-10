@@ -1,29 +1,45 @@
+import SwiftUI
+
 /// Every screen the shell can show. Features link to each other only through this enum: a feature folder never
 /// imports another feature's types.
 enum Route: String, CaseIterable, Hashable, Sendable {
-    case home, sessions, projects, machines
+    case home, sessions, projects, machines, settings
 
     var title: String {
         switch self {
-        case .home: "Home"
+        case .home: "Desktop"
         case .sessions: "AI Sessions"
         case .projects: "Projects"
         case .machines: "Machines"
+        case .settings: "Settings"
         }
     }
 
     var symbol: String {
         switch self {
-        case .home: "house"
+        case .home: "desktopcomputer"
         case .sessions: "display"
         case .projects: "square.grid.2x2"
         case .machines: "rectangle.split.1x2"
+        case .settings: "slider.horizontal.3"
         }
     }
 
-    /// ⌘1 to ⌘4, in sidebar order.
-    var number: Int { (Self.allCases.firstIndex(of: self) ?? 0) + 1 }
-    var key: String { "⌘\(number)" }
+    /// The command that opens it: ⇧⌘ and the app's first letter, ⌘, for Settings, unless the person changed them.
+    var command: ShellShortcut {
+        switch self {
+        case .home: .goDesktop
+        case .sessions: .goSessions
+        case .projects: .goProjects
+        case .machines: .goMachines
+        case .settings: .settings
+        }
+    }
+
+    @MainActor var key: String { command.keys }
+
+    /// The apps with their own screen and number, in launcher order: every route but Settings.
+    static let apps = allCases.filter { $0 != .settings }
 }
 
 /// What the shell can do besides going somewhere. The real flows arrive with their stories (E2-2, E3); until then

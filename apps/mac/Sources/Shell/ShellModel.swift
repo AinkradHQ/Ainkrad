@@ -10,7 +10,7 @@ struct ShellItem: Identifiable, Equatable, Sendable {
     let detail: String
 }
 
-/// The Core link as the title row's Core button shows it.
+/// The Core link as the top bar's Core icon shows it.
 enum CoreLink: Equatable, Sendable {
     case notConnected, connected, reconnecting, updateCore
 
@@ -24,30 +24,44 @@ enum CoreLink: Equatable, Sendable {
     }
 }
 
-/// A sidebar item's one badge.
-struct NavBadge: Equatable, Sendable {
-    let text: String
-    /// Amber: open questions wait for the person.
-    let needsYou: Bool
+/// A window on its way somewhere: `translation` moves it under the pointer, `location` finds where it would land.
+struct WindowDrag: Equatable, Sendable {
+    let app: Route
+    var translation: CGSize
+    var location: CGPoint
 }
+
+/// The top bar's status icons, each opening its dropdown.
+enum StatusMenu: String, CaseIterable, Sendable { case machines, running, asks, core }
 
 /// The shell's state: where the person is, what is open, and the live counts. Every count is optional: nil means
 /// nobody knows yet (no Core, no store), and the item that shows it hides. The stores (E2-2, E2-4) fill them; there
 /// is no sample data outside the debug `-shellPreview` launch argument.
 @MainActor @Observable
 final class ShellModel {
-    var route: Route = .home
-    var launcherOpen = false {
-        didSet {
-            if launcherOpen {
-                glanceOpen = false
-                coreMenuOpen = false
-            }
-        }
+    /// Where the shell's preferences live: read at each use, so a change applies the next time. Tests pass their own.
+    @ObservationIgnored let defaults: UserDefaults
+    /// Which Settings page and tab show, wherever Settings open.
+    let settings: SettingsNavigator
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        settings = SettingsNavigator(defaults: defaults)
     }
-    var glanceOpen = false { didSet { if glanceOpen { coreMenuOpen = false } } }
-    var coreMenuOpen = false { didSet { if coreMenuOpen { glanceOpen = false } } }
+    /// Settings shown as the overlay over the screen (the default way to open them).
+    var settingsOpen = false { didSet { if settingsOpen { openMenu = nil } } }
+    /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop.
+    var strip = Strip()
+    var route: Route { strip.focused ?? .home }
+    var launcherOpen = false { didSet { if launcherOpen { openMenu = nil } } }
+    /// The status dropdown that is open, if any: one at a time.
+    var openMenu: StatusMenu? { didSet { if openMenu != nil { launcherOpen = false } } }
     var toast: ToastItem?
+    /// A window being dragged by its tab (or ⌥ on the window): how far it has moved and where the pointer is, in the
+    /// strip's space.
+    var drag: WindowDrag?
+    /// The strip's size, for working out where a drag would land. Set by the strip view as it lays out.
+    @ObservationIgnored var stripSize = CGSize.zero
 
     var asks: [ShellItem]?
     var running: [ShellItem]?
@@ -59,11 +73,192 @@ final class ShellModel {
     var coreAddress: String?
     var coreVersion: String?
 
+    /// Shows a screen: the desktop, an open window, or a new window for an app that is not open.
+    /// Settings open as the overlay unless the person chose a window for them.
     func go(_ route: Route) {
-        self.route = route
         launcherOpen = false
-        glanceOpen = false
-        coreMenuOpen = false
+        openMenu = nil
+        if route == .settings, SettingsPlace(defaults) == .overlay {
+            settingsOpen = true
+            return
+        }
+        settingsOpen = false
+        strip.open(route)
+    }
+
+    /// ⌘,: opens Settings, or closes them when they are already in front (the overlay, or their focused window).
+    func toggleSettings() {
+        if settingsOpen {
+            settingsOpen = false
+        } else if route == .settings {
+            close(.settings)
+        } else {
+            go(.settings)
+        }
+    }
+
+    /// The overlay's "Open in a window": Settings move onto the strip this once.
+    func openSettingsWindow() {
+        settingsOpen = false
+        strip.open(.settings)
+    }
+
+    /// ⌘W: the Settings overlay first, else the focused window.
+    func closeFront() {
+        if settingsOpen {
+            settingsOpen = false
+        } else if route != .home {
+            close(route)
+        }
+    }
+
+    func close(_ route: Route) { strip.close(route) }
+
+    /// Nothing covers the strip: no Settings overlay, no launcher. Only then do the screen keys and swipes move it.
+    var stripInFront: Bool { !settingsOpen && !launcherOpen }
+
+    /// The desktop is on screen (or a tile of the overview) and nothing covers it: its greeting shows.
+    var desktopInFront: Bool { (route == .home || strip.overview) && !settingsOpen }
+
+    /// A whole screen right (+1) or left (-1), when the strip is in front.
+    func step(_ delta: Int) { arrange { $0.step(delta) } }
+
+    /// ⌘← ⌘→: the window before or after.
+    func focusNext(_ delta: Int) { arrange { $0.focusNext(delta) } }
+
+    /// ⌘R: the focused window's next width.
+    func cycleWidth() { arrange { $0.cycleWidth() } }
+
+    /// ⌃⌘← ⌃⌘→: the focused window moves to the screen before or after; past either end, to a new one.
+    func moveToScreen(_ delta: Int) {
+        guard let app = strip.focused else { return }
+        arrange { $0.moveToScreen(app, by: delta) }
+    }
+
+    /// ⌥⌘← ⌥⌘→: the focused window one place left or right; a stacked one steps out of its stack on that side.
+    func moveWindow(_ delta: Int) {
+        guard let app = strip.focused else { return }
+        arrange { $0.shift(app, by: delta) }
+    }
+
+    /// ⌥⌘↓: the focused window stacks under the window beside it (left, or right for the first).
+    func stackWindow() {
+        guard let app = strip.focused else { return }
+        arrange { $0.stackBeside(app) }
+    }
+
+    /// ⌥⌘↑: the focused window leaves its stack for a column of its own, just right of it.
+    func unstackWindow() {
+        guard let app = strip.focused else { return }
+        arrange { $0.unstack(app) }
+    }
+
+    /// ⌃⌘N: the focused window gets a screen of its own, at the end.
+    func moveToNewScreen() {
+        guard let app = strip.focused else { return }
+        arrange { $0.moveToNewScreen(app) }
+    }
+
+    /// ⌥⇧⌘M, A, N, C: a status menu of the top bar, or closes it.
+    func toggleMenu(_ menu: StatusMenu) {
+        settingsOpen = false
+        openMenu = openMenu == menu ? nil : menu
+    }
+
+    /// ⌘/: Settings at their Keyboard page.
+    func showKeyboardShortcuts() {
+        settings.open(.keyboard)
+        go(.settings)
+    }
+
+    /// Every command, from the menu bar, the keys (`ShellKeys`) or the launcher.
+    func run(_ command: ShellShortcut) {
+        if let route = command.route {
+            command == .settings ? toggleSettings() : go(route)
+            return
+        }
+        switch command {
+        case .goTo: launcherOpen.toggle()
+        case .newSession: perform(.newSession)
+        case .newSessionAdvanced: perform(.newSessionAdvanced)
+        case .newProject: perform(.newProject)
+        case .addMachine: perform(.addMachine)
+        case .keyboardShortcuts: showKeyboardShortcuts()
+        case .showMachines: toggleMenu(.machines)
+        case .showRunning: toggleMenu(.running)
+        case .showNotifications: toggleMenu(.asks)
+        case .showCore: toggleMenu(.core)
+        case .closeWindow: closeFront()
+        case .nextWindow: focusNext(1)
+        case .previousWindow: focusNext(-1)
+        case .cycleWidth: cycleWidth()
+        case .fullScreen: toggleZoom()
+        case .overview: toggleOverview()
+        case .moveWindowLeft: moveWindow(-1)
+        case .moveWindowRight: moveWindow(1)
+        case .stackWindow: stackWindow()
+        case .unstackWindow: unstackWindow()
+        case .nextScreen: step(1)
+        case .previousScreen: step(-1)
+        case .moveToNextScreen: moveToScreen(1)
+        case .moveToPreviousScreen: moveToScreen(-1)
+        case .moveToNewScreen: moveToNewScreen()
+        case .settings, .goDesktop, .goSessions, .goProjects, .goMachines: break
+        }
+    }
+
+    /// ⌘F: full screen for the focused window's screen, or back.
+    func toggleZoom() { arrange { $0.toggleZoom() } }
+
+    /// ⌘O: the whole strip, or back.
+    func toggleOverview() { arrange { $0.toggleOverview() } }
+
+    /// Esc on the strip: leaves full screen, then the overview. False when there was nothing to leave (or a dropdown is
+    /// open: Esc closes that first).
+    func back() -> Bool {
+        guard stripInFront, openMenu == nil else { return false }
+        return strip.back()
+    }
+
+    /// Shows a window that is already on the strip, or the desktop for nil: a tab click, a click on a window, a pick in
+    /// the overview. Unlike `go`, Settings stay in their window here.
+    func focusWindow(_ app: Route?) {
+        arrange { $0.focus(app) }
+    }
+
+    // MARK: Dragging
+
+    /// Where the window being dragged would land; nil floats it back.
+    var dropTarget: StripLayout.DropTarget? {
+        drag.flatMap { StripLayout(size: stripSize, strip: strip).target(at: $0.location, dragging: $0.app) }
+    }
+
+    /// Windows can be dragged: more than one is open and nothing fills the screen. In the overview a drag can also
+    /// take a window to another screen, or to a new one.
+    var canDrag: Bool { stripInFront && strip.zoomed == nil && strip.openApps.count > 1 }
+
+    /// The pointer moved while dragging `app`.
+    func dragging(_ app: Route, by translation: CGSize, at location: CGPoint) {
+        guard canDrag else { return }
+        drag = WindowDrag(app: app, translation: translation, location: location)
+    }
+
+    /// The drag ended: the window moves or stacks where it was dropped, or floats back.
+    func endDrag() {
+        defer { drag = nil }
+        guard let drag, let target = dropTarget else { return }
+        switch target.action {
+        case .move(let index): strip.move(drag.app, to: index)
+        case .stack(let index): strip.stack(drag.app, onto: index)
+        case .newScreen: strip.moveToNewScreen(drag.app)
+        }
+    }
+
+    /// Changes the strip's arrangement while nothing covers it; an open dropdown closes.
+    private func arrange(_ change: (inout Strip) -> Void) {
+        guard stripInFront else { return }
+        change(&strip)
+        openMenu = nil
     }
 
     func perform(_ action: ShellAction) {
@@ -84,55 +279,13 @@ final class ShellModel {
 
     // MARK: What the shell shows
 
-    /// AI Sessions shows the open questions in amber; with none, the running count. Projects shows its count,
-    /// Machines "online/total". Nil (or nothing to count) hides the badge.
-    func badge(for route: Route) -> NavBadge? {
-        switch route {
-        case .home: return nil
-        case .sessions:
-            if let asks = asks?.count, asks > 0 { return NavBadge(text: "\(asks)", needsYou: true) }
-            if let running = running?.count, running > 0 { return NavBadge(text: "\(running)", needsYou: false) }
-            return nil
-        case .projects:
-            guard let count = projects?.count, count > 0 else { return nil }
-            return NavBadge(text: "\(count)", needsYou: false)
-        case .machines:
-            guard let online = machinesOnline, let total = machinesTotal, total > 0 else { return nil }
-            return NavBadge(text: "\(online)/\(total)", needsYou: false)
+    /// The desktop's greeting: "Good morning", "Good afternoon" or "Good evening".
+    static func greeting(_ date: Date, calendar: Calendar = .current) -> String {
+        switch calendar.component(.hour, from: date) {
+        case 5..<12: "Good morning"
+        case 12..<17: "Good afternoon"
+        default: "Good evening"
         }
-    }
-
-    /// The thin live line under AI Sessions moves while any session runs.
-    var isRunning: Bool { (running?.count ?? 0) > 0 }
-
-    /// The screen title's second part.
-    func subtitle(for route: Route, now: Date = .now) -> String {
-        switch route {
-        case .home: return Self.dayPart(now)
-        case .sessions:
-            guard let running = running?.count, let asks = asks?.count else { return "" }
-            return asks > 0 ? "\(running) running · \(asks) need you" : "\(running) running"
-        case .projects:
-            guard let count = projects?.count else { return "" }
-            return count == 1 ? "1 project" : "\(count) projects"
-        case .machines:
-            guard let online = machinesOnline, let total = machinesTotal else { return "" }
-            return "\(online) of \(total) online"
-        }
-    }
-
-    /// "Tuesday morning".
-    static func dayPart(_ date: Date, calendar: Calendar = .current) -> String {
-        let hour = calendar.component(.hour, from: date)
-        let part =
-            switch hour {
-            case 5..<12: "morning"
-            case 12..<17: "afternoon"
-            case 17..<22: "evening"
-            default: "night"
-            }
-        let day = date.formatted(.dateTime.weekday(.wide))
-        return "\(day) \(part)"
     }
 }
 

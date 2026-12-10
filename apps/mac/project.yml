@@ -18,7 +18,7 @@ targets:
     platform: macOS
     sources:
       - Sources
-      # Only the default wallpaper (Ridge) ships for now; AinkradUI loads it from the app bundle.
+      # Every wallpaper's previews, and Tide in full (the default); the others download on first pick (Wallpapers.swift).
       - path: Resources/Wallpapers
         buildPhase: resources
       # The app icon (Icon Composer) and the in-app mark (vector, from the icon's anchor A).
