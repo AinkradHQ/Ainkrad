@@ -106,7 +106,7 @@ private struct WindowTab: View {
         // The handle lies over the whole tab, the close button over the handle.
         .overlay {
             DragHandle(
-                changed: { shell.dragging(app, by: $0, at: $1) }, ended: shell.endDrag,
+                changed: { shell.dragging(app, by: $0, at: $1) }, ended: { shell.endDrag() },
                 tapped: { shell.focusWindow(app) })
         }
         .overlay(alignment: .trailing) {

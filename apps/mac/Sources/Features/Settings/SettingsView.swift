@@ -28,7 +28,7 @@ struct SettingsView: View {
                     CoreTabs(
                         "\(navigator.page.title) tabs",
                         tabs: navigator.page.tabs.map { CoreTab($0, $0.title) },
-                        selection: Binding(get: { tab }, set: navigator.select))
+                        selection: Binding(get: { tab }, set: { navigator.select($0) }))
                 }
                 // The scroller runs to the panel's right edge: the page's margin is inside it.
                 ScrollView {

@@ -53,10 +53,11 @@ struct StripView: View {
                         .overlay {
                             DragHandle(
                                 grab: shell.canDrag, changed: { shell.dragging(app, by: $0, at: $1) },
-                                ended: shell.endDrag, tapped: { shell.focusWindow(app) })
+                                ended: { shell.endDrag() }, tapped: { shell.focusWindow(app) })
                         }
                 } else {
-                    DragHandle(option: true, changed: { shell.dragging(app, by: $0, at: $1) }, ended: shell.endDrag)
+                    DragHandle(
+                        option: true, changed: { shell.dragging(app, by: $0, at: $1) }, ended: { shell.endDrag() })
                 }
             }
             .modifier(WindowGrip(app: app, enabled: shell.canDrag && !strip.overview, dragging: dragged != nil))
@@ -242,7 +243,8 @@ private struct WindowGrip: ViewModifier {
                         .padding(.horizontal, Space.s6)
                         .overlay {
                             DragHandle(
-                                grab: true, changed: { shell.dragging(app, by: $0, at: $1) }, ended: shell.endDrag,
+                                grab: true, changed: { shell.dragging(app, by: $0, at: $1) },
+                                ended: { shell.endDrag() },
                                 tapped: { shell.focusWindow(app) })
                         }
                         .onHover { gripHover = $0 }
