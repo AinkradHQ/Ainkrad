@@ -65,7 +65,7 @@ private struct Halo: View {
     @Environment(\.corePalette) private var palette
 
     var body: some View {
-        LoopPhase(on: on, animation: .easeOut(duration: 3.2).repeatForever(autoreverses: false).delay(delay)) { out in
+        LoopPhase(on: on, leg: .easeOut(duration: 3.2), start: .seconds(delay)) { out in
             coreShape(radius).strokeBorder(palette.accent.fill.opacity(0.6), lineWidth: 1.5)
                 .scaleEffect(out ? 1.45 : 1).opacity(on ? (out ? 0 : 0.7) : 0)
         }

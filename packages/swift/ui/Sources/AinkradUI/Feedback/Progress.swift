@@ -1,20 +1,17 @@
 import SwiftUI
 
 /// Progress with no end in sight: a rounded bar with a segment that slides, 30 frames a second. Reduce Motion: the whole
-/// bar beats between 0.4 and 1 opacity over `Motion.tick` instead of sliding. Never a circle. The one busy bar; pass a
+/// bar breathes instead of sliding. Never a circle. The one busy bar; pass a
 /// frame width from outside.
 public struct CoreBusyBar: View {
     @Environment(\.corePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var beat = false
     public init() {}
 
     public var body: some View {
         Group {
             if reduce {
-                coreShape(Space.s1 / 2).fill(palette.accent.ink).opacity(beat ? 1 : 0.4)
-                    .animation(.easeInOut(duration: Motion.tick).repeatForever(autoreverses: true), value: beat)
-                    .onAppear { beat = true }
+                coreShape(Space.s1 / 2).fill(palette.accent.ink).coreBreathing()
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate / (Motion.tick * 1.5)
@@ -40,15 +37,14 @@ public struct CoreBusyBar: View {
 /// (under Reduce Motion it breathes 1 to 0.6 on the slower fade instead). Size it with a frame.
 public struct CoreSkeleton<S: Shape>: View {
     let shape: S
-    @State private var beat = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     public init(_ shape: S) { self.shape = shape }
     public var body: some View {
-        shape.fill(GlassInk.wellHover)
-            .opacity(reduce || beat ? 1 : 0.5)
-            .coreLoop(.easeInOut(duration: Motion.tick).repeatForever(autoreverses: true), value: beat)
-            .onAppear { beat = true }
-            .accessibilityHidden(true)
+        LoopPhase(on: true, leg: .easeInOut(duration: Motion.tick), reverses: true) { full in
+            shape.fill(GlassInk.wellHover).opacity(reduce || full ? 1 : 0.5)
+        }
+        .coreBreathingUnderReduceMotion()
+        .accessibilityHidden(true)
     }
 }
 
