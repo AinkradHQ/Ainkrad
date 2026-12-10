@@ -15,8 +15,8 @@ use crate::pairing;
 pub const SERVICE_TYPE: &str = "_ainkrad._tcp.local.";
 
 static SERVING: AtomicBool = AtomicBool::new(false);
-/// The responder, kept for the life of the process: dropping it would withdraw the announcement.
-static DAEMON: OnceLock<ServiceDaemon> = OnceLock::new();
+/// The responder and the announced name, kept while Core serves; `withdraw` takes the announcement back.
+static DAEMON: OnceLock<(ServiceDaemon, String)> = OnceLock::new();
 
 /// `main` calls this when the run serves, so a console command (`pair`, `migrate`) never announces.
 pub fn serving() {
@@ -31,14 +31,25 @@ pub fn announce() {
     }
     let port = laravel::config().server.port;
     match responder(&core.name, port) {
-        Ok(daemon) => {
-            let _ = DAEMON.set(daemon);
+        Ok(announced) => {
+            let _ = DAEMON.set(announced);
         }
         Err(error) => tracing::warn!(%error, "Core isn't announced on the local network"),
     }
 }
 
-fn responder(name: &str, port: u16) -> Result<ServiceDaemon, mdns_sd::Error> {
+/// Core stopped: says goodbye on the network, so apps drop it at once instead of when their cache expires.
+pub fn withdraw() {
+    let Some((daemon, fullname)) = DAEMON.get() else {
+        return;
+    };
+    if let Ok(done) = daemon.unregister(fullname) {
+        let _ = done.recv_timeout(std::time::Duration::from_secs(1));
+    }
+    let _ = daemon.shutdown();
+}
+
+fn responder(name: &str, port: u16) -> Result<(ServiceDaemon, String), mdns_sd::Error> {
     let daemon = ServiceDaemon::new()?;
     let properties = HashMap::from([
         ("url".to_owned(), pairing::core_url()),
@@ -46,8 +57,9 @@ fn responder(name: &str, port: u16) -> Result<ServiceDaemon, mdns_sd::Error> {
     ]);
     let service = ServiceInfo::new(SERVICE_TYPE, name, &host_name(name), "", port, properties)?
         .enable_addr_auto();
+    let fullname = service.get_fullname().to_owned();
     daemon.register(service)?;
-    Ok(daemon)
+    Ok((daemon, fullname))
 }
 
 /// A `.local.` host name for the record: the Core's name in letters, digits and dashes. Apps connect with the TXT

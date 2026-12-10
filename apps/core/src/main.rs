@@ -12,7 +12,9 @@ fn main() -> ExitCode {
         }
         app::discovery::serving();
     }
-    app::configure().run()
+    let code = app::configure().run();
+    app::discovery::withdraw();
+    code
 }
 
 /// No command (flags such as `-v` aside), or `serve`, without asking for help.

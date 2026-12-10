@@ -62,3 +62,12 @@ struct DiscoveryTests {
         #expect(NearbyCore(name: "home", txt: ["url": "http://home.example"]) == nil)
     }
 }
+
+/// A Core that is announced but doesn't answer is never listed.
+struct DiscoveryLivenessTests {
+    @Test func aCoreThatDoesNotAnswerIsDropped() async throws {
+        // Port 9 on this Mac: nothing listens, so the check is refused at once.
+        let gone = NearbyCore(name: "gone", endpoint: try CoreEndpoint("http://127.0.0.1:9"))
+        #expect(await CoreDiscovery.answering([gone]).isEmpty)
+    }
+}
