@@ -52,3 +52,13 @@ struct PairingTests {
         #expect(await transport.requests.count == 1)
     }
 }
+
+/// A Core's announcement becomes a nearby Core only when its `url` is one the app may use.
+struct DiscoveryTests {
+    @Test func anAnnouncementWithAUsableURLIsANearbyCore() throws {
+        let core = try #require(NearbyCore(name: "home", txt: ["url": "https://home.example:7420", "api": "1"]))
+        #expect(core.endpoint.url.absoluteString == "https://home.example:7420")
+        #expect(NearbyCore(name: "home", txt: [:]) == nil)
+        #expect(NearbyCore(name: "home", txt: ["url": "http://home.example"]) == nil)
+    }
+}

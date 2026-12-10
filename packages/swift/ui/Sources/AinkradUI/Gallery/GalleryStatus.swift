@@ -21,6 +21,28 @@ extension AinkradGallery {
                 GVariant("zero shown") { CountBadge(0, tone: .neutral, showsZero: true) }
             }
         }
+        GSpec("CoreConnectionMap", "Things that link up: each tile lights as it comes in; a linked line draws itself.")
+        {
+            CoreConnectionMap([
+                CoreMapNode(id: "a", symbol: "desktopcomputer", title: "This Mac", detail: "Ready", state: .ready),
+                CoreMapNode(id: "b", symbol: "server.rack", title: "home", detail: "Connected", state: .done),
+                CoreMapNode(id: "c", symbol: "cpu", title: "Machine", detail: "Waiting…", state: .waiting),
+            ])
+        }
+        GSpec("CoreArtTile, CoreArtCard, CoreLinkLine", "Parts of a picture, with coreFloat and coreRipple loops.") {
+            HStack(spacing: Space.s4) {
+                CoreArtTile("desktopcomputer")
+                CoreLinkLine(on: true).frame(width: 60)
+                CoreArtTile("server.rack", tone: .positive).coreRipple()
+                CoreArtCard(symbol: "link", title: "Pairing link", detail: "ABCD-1234").coreFloat()
+            }
+            .padding(Space.s4)
+        }
+        GSpec("CoreTerminalArt", "A terminal in a picture: its lines appear one by one.") {
+            CoreTerminalArt([
+                .init("$ ainkrad-core pair"), .init("ABCD-1234", tone: .neutral), .init("✓ Ready", tone: .positive),
+            ])
+        }
         GSpec("CoreChip", "A neutral label: a fact, never a state.") {
             HStack(spacing: Space.s3) {
                 CoreChip("Cloud")

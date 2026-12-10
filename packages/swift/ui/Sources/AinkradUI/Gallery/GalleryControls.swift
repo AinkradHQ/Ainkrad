@@ -84,6 +84,11 @@ extension AinkradGallery {
     // MARK: Inputs
 
     @ViewBuilder var inputs: some View {
+        #if os(macOS)
+        GSpec("CoreCommand", "A command to run elsewhere, with Copy.") {
+            CoreCommand("curl -fsSL https://core.example/j/ABCD-1234 | sh").frame(maxWidth: Space.s8 * 14)
+        }
+        #endif
         GSpec("CoreTextField", "A labelled field. The edge shows only on focus, error or Increase Contrast.") {
             HStack(alignment: .top, spacing: Space.s4) {
                 ForEach(fieldStates, id: \.self) { s in
