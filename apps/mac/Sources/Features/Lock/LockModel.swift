@@ -53,7 +53,7 @@ final class LockModel {
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
     @ObservationIgnored private let clock = ContinuousClock()
     /// How long the check shows before the lock lifts.
-    @ObservationIgnored var openingPause: Duration = .milliseconds(900)
+    @ObservationIgnored var openingPause: Duration = .milliseconds(550)
     /// A debug screenshot launch: no sensor read, no password check.
     @ObservationIgnored private var previewing = false
 

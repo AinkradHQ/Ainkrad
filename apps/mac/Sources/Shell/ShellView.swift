@@ -12,6 +12,7 @@ struct ShellView: View {
     @Environment(ShellModel.self) private var shell
     @Environment(SetupModel.self) private var setup
     @Environment(LockModel.self) private var lock
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         @Bindable var shell = shell
@@ -38,10 +39,15 @@ struct ShellView: View {
             if setup.visible { SetupOverlay().transition(.opacity) }
         }
         .coreAnimation(Motion.out(Motion.ui), value: setup.visible)
-        // Locked: the whole app is frosted past reading, and the lock screen sits on it.
-        .blur(radius: lock.state == .locked ? 28 : 0)
+        // Locked: the app is frosted past reading and set back a little, and the lock screen sits on it. Unlocking is one
+        // motion: the lock lifts toward you and fades while the app comes forward and clears. Locking plays it back.
+        // Reduce Motion: a fade only.
+        .blur(radius: lock.state == .open ? 0 : 28)
+        .scaleEffect(lock.state == .open || reduce ? 1 : 0.97)
         .overlay {
-            if lock.locked { LockScreen().transition(.opacity) }
+            if lock.locked {
+                LockScreen().transition(reduce ? .opacity : .opacity.combined(with: .scale(scale: 1.04)))
+            }
         }
         .coreAnimation(Motion.out(Motion.move), value: lock.state)
         .onChange(of: setup.visible || lock.locked, initial: true) { _, held in shell.locked = held }

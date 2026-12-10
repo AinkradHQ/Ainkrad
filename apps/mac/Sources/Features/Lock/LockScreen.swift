@@ -26,8 +26,6 @@ struct LockScreen: View {
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                     .padding(.bottom, Space.s8)
             }
-            .opacity(lock.state == .opening ? 0 : 1)
-            .animation(Motion.out(Motion.move).delay(0.35), value: lock.state)
         }
         .keepsFullScreenLights()
         .accessibilityElement(children: .contain)
@@ -82,8 +80,9 @@ struct LockScreen: View {
     }
 
     private var sensor: CoreSensorState {
+        // Opened stays opened while the lock fades out: no flash back to the fingerprint.
         switch lock.state {
-        case .opening: .accepted
+        case .opening, .open: .accepted
         case .locked where lock.problem == .notRecognised: .refused
         default: .listening
         }
@@ -91,7 +90,7 @@ struct LockScreen: View {
 
     /// One line under the field: how to get in, or what went wrong and what to do next.
     private var line: String {
-        if lock.state == .opening { return "Opening Ainkrad…" }
+        if lock.state != .locked { return "Opening Ainkrad…" }
         switch lock.problem {
         case .notRecognised: return "That fingerprint didn't match. Try again, or type your password."
         case .wrongPassword: return "That password didn't work. Give it another try."
