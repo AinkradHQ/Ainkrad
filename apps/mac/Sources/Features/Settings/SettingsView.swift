@@ -166,6 +166,7 @@ struct SettingsOverlay: View {
             }
             .frame(width: g.size.width, height: g.size.height)
         }
+        .keepsFullScreenLights()
         .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Settings")
