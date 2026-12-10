@@ -3,46 +3,29 @@ import LocalAuthentication
 import LocalAuthenticationEmbeddedUI
 import SwiftUI
 
-/// The lock screen (mockup `Designs/rebuild/lock/index.html` v2, variant B): straight on the frosted desktop, no card.
-/// The date, the sensor (Touch ID reads in it), "Ainkrad is locked", the password field with the cursor in it, and one
-/// line of reassurance. Nothing to press first.
+/// The lock screen, laid out as the Mac's own: the time large at the top, the way in at the centre (sensor, a welcome,
+/// the password field with the cursor in it, one line that guides or explains), and the reassurance at the foot.
+/// Straight on the frosted desktop, no card; nothing to press first.
 struct LockScreen: View {
     @Environment(LockModel.self) private var lock
+
+    /// The clock reads across the room, as the Mac's lock screen does.
+    private static let clockSize: CGFloat = 76
 
     var body: some View {
         @Bindable var lock = lock
         ZStack {
             Rectangle().fill(GlassInk.adaptive(.black.opacity(0.32), day: .white.opacity(0.42)))
                 .ignoresSafeArea().accessibilityHidden(true)
-            VStack(spacing: Space.s5) {
-                TimelineView(.everyMinute) { context in
-                    Text(context.date.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute()))
-                        .coreFont(size: MacTextSize.row).foregroundStyle(GlassInk.secondary)
-                }
-                CoreSensorTile(sensor, refusals: lock.refusedFingers) {
-                    if lock.hasSensor, let reader = lock.reader {
-                        TouchIDReader(context: reader).id(ObjectIdentifier(reader))
-                    } else {
-                        Image(systemName: lock.hasSensor ? "touchid" : "lock")
-                            .coreFont(size: 52, weight: .light).foregroundStyle(GlassInk.primary)
-                    }
-                }
-                .accessibilityLabel(lock.hasSensor ? "Touch ID: touch the sensor" : "Locked")
-                Text(lock.state == .opening ? "Welcome back" : "Ainkrad is locked")
-                    .coreFont(size: MacTextSize.greeting, weight: .bold)
-                    .contentTransition(.opacity)
-                    .accessibilityAddTraits(.isHeader)
-                CorePasswordField(placeholder, text: $lock.password, refusals: lock.wrongPasswords) {
-                    Task { await lock.submit() }
-                }
-                .disabled(lock.state != .locked)
-                Text(message ?? " ").coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(message == nil ? .clear : GlassInk.amberInk)
-                    .contentTransition(.opacity)
-                Label("Your AI Sessions keep running while it's locked.", systemImage: "clock")
+            VStack(spacing: 0) {
+                clock.padding(.top, Space.s8 * 2)
+                Spacer(minLength: Space.s6)
+                wayIn
+                Spacer(minLength: Space.s6)
+                Text("Your AI Sessions keep working while Ainkrad is locked.")
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                    .padding(.bottom, Space.s8)
             }
-            .offset(y: -Space.s8)
             .opacity(lock.state == .opening ? 0 : 1)
             .animation(Motion.out(Motion.move).delay(0.35), value: lock.state)
         }
@@ -57,6 +40,47 @@ struct LockScreen: View {
         }
     }
 
+    private var clock: some View {
+        TimelineView(.everyMinute) { context in
+            VStack(spacing: Space.s1) {
+                Text(context.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                    .coreFont(size: MacTextSize.large, weight: .medium).foregroundStyle(GlassInk.secondary)
+                Text(context.date.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
+                    .coreFont(size: Self.clockSize, weight: .semibold).foregroundStyle(GlassInk.primary)
+                    .monospacedDigit()
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var wayIn: some View {
+        @Bindable var lock = lock
+        return VStack(spacing: Space.s4) {
+            CoreSensorTile(sensor, refusals: lock.refusedFingers, size: 112) {
+                if lock.hasSensor, let reader = lock.reader {
+                    TouchIDReader(context: reader).id(ObjectIdentifier(reader))
+                } else {
+                    Image(systemName: lock.hasSensor ? "touchid" : "lock")
+                        .coreFont(size: 44, weight: .light).foregroundStyle(GlassInk.primary)
+                }
+            }
+            .accessibilityLabel(lock.hasSensor ? "Touch ID: touch the sensor" : "Locked")
+            .padding(.bottom, Space.s2)
+            Text(ShellModel.firstName.map { "Welcome back, \($0)" } ?? "Welcome back")
+                .coreFont(size: MacTextSize.greeting, weight: .semibold)
+                .accessibilityAddTraits(.isHeader)
+            CorePasswordField("Password", text: $lock.password, refusals: lock.wrongPasswords) {
+                Task { await lock.submit() }
+            }
+            .disabled(lock.state != .locked)
+            Text(line).coreFont(size: MacTextSize.body)
+                .foregroundStyle(lock.problem == nil ? GlassInk.secondary : GlassInk.amberInk)
+                .multilineTextAlignment(.center)
+                .contentTransition(.opacity)
+                .animation(Motion.out(Motion.ui), value: line)
+        }
+    }
+
     private var sensor: CoreSensorState {
         switch lock.state {
         case .opening: .accepted
@@ -65,14 +89,16 @@ struct LockScreen: View {
         }
     }
 
-    private var placeholder: String { lock.hasSensor ? "Touch ID or enter your password" : "Enter your password" }
-
-    private var message: String? {
+    /// One line under the field: how to get in, or what went wrong and what to do next.
+    private var line: String {
+        if lock.state == .opening { return "Opening Ainkrad…" }
         switch lock.problem {
-        case .notRecognised: "Not recognised. Try again or enter your password."
-        case .wrongPassword: "Wrong password."
-        case .touchIDOff: "Touch ID is off until you enter your password."
-        case nil: nil
+        case .notRecognised: return "That fingerprint didn't match. Try again, or type your password."
+        case .wrongPassword: return "That password didn't work. Give it another try."
+        case .touchIDOff: return "Touch ID is resting. Type your password to continue."
+        case nil:
+            return lock.hasSensor
+                ? "Touch the sensor, or type your Mac password." : "Type your Mac password to continue."
         }
     }
 }

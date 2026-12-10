@@ -61,7 +61,6 @@ struct Greeting: View {
     @Environment(\.colorScheme) private var scheme
     @State private var shown = false
 
-    private static let name = NSFullUserName().split(separator: " ").first.map(String.init)
     private static let stage = ShellView.designSize
 
     var body: some View {
@@ -71,7 +70,7 @@ struct Greeting: View {
             TimelineView(.everyMinute) { context in
                 let greeting = ShellModel.greeting(context.date)
                 VStack(spacing: Space.s2) {
-                    Text(Self.name.map { "\(greeting), \($0)" } ?? greeting)
+                    Text(ShellModel.firstName.map { "\(greeting), \($0)" } ?? greeting)
                         .coreFont(size: MacTextSize.greeting, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
                     // Until this Mac has a Core, the keys wait (`ShellModel.locked`), so the hint waits too.
