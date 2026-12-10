@@ -13,7 +13,6 @@ struct LockScreen: View {
     private static let clockSize: CGFloat = 76
 
     var body: some View {
-        @Bindable var lock = lock
         ZStack {
             Rectangle().fill(GlassInk.adaptive(.black.opacity(0.32), day: .white.opacity(0.42)))
                 .ignoresSafeArea().accessibilityHidden(true)
@@ -70,7 +69,7 @@ struct LockScreen: View {
             CorePasswordField("Password", text: $lock.password, refusals: lock.wrongPasswords) {
                 Task { await lock.submit() }
             }
-            .disabled(lock.state != .locked)
+            .disabled(lock.state != .locked || lock.checking)
             Text(line).coreFont(size: MacTextSize.body)
                 .foregroundStyle(lock.problem == nil ? GlassInk.secondary : GlassInk.amberInk)
                 .multilineTextAlignment(.center)

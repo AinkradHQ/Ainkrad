@@ -37,6 +37,15 @@ struct LockTests {
         #expect(lock.problem == nil)
     }
 
+    @Test func lockingAgainWhileLockedChangesNothing() async {
+        let (lock, _) = make(fingers: [.refused])
+        await lock.listen()
+        lock.password = "sa"
+        lock.lock()  // the Mac sleeps while the lock shows
+        #expect(lock.password == "sa")
+        #expect(lock.problem == .notRecognised)
+    }
+
     @Test func aLockoutAsksForThePassword() async {
         let (lock, _) = make(fingers: [.lockedOut])
         await lock.listen()

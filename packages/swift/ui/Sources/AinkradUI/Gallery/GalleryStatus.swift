@@ -192,7 +192,7 @@ private struct GalleryPassword: View {
     @State private var text = ""
     @State private var refusals = 0
     var body: some View {
-        CorePasswordField("Touch ID or enter your password", text: $text, refusals: refusals) {
+        CorePasswordField("Password", text: $text, refusals: refusals) {
             text = ""
             refusals += 1
         }

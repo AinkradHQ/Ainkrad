@@ -8,7 +8,7 @@ struct LockSettings: View {
     var body: some View {
         GlassSection(
             "Lock Ainkrad",
-            sub: "Touch ID or your Mac password opens it. Your AI Sessions keep running while it's locked.",
+            sub: "Touch ID or your Mac password opens it. Your AI Sessions keep working while it's locked.",
             symbol: "lock", hue: .accent
         ) {
             VStack(spacing: Space.s1) {

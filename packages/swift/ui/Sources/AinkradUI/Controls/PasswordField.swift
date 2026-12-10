@@ -37,6 +37,7 @@ public struct CorePasswordField: View {
                 }
                 .buttonStyle(CoreQuietButtonStyle())
                 .opacity(text.isEmpty ? 0 : 1)
+                .disabled(text.isEmpty)
                 .padding(.trailing, Space.s2)
                 .accessibilityLabel("Unlock")
             }

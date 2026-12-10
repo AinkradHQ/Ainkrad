@@ -44,6 +44,7 @@ final class LockModel {
     /// The context the sensor's view shows and the finger is read into; a new one for each read.
     private(set) var reader: LAContext?
     private(set) var hasSensor = true
+    /// A typed password is being checked: the field waits.
     private(set) var checking = false
     /// Ainkrad is the app in front: Touch ID listens only then.
     private(set) var inFront = NSApplication.shared.isActive
@@ -71,9 +72,10 @@ final class LockModel {
         lock()
     }
 
-    /// Locks, unless the lock is off or this Mac isn't paired yet (Setup shows, and there's nothing to keep).
+    /// Locks, unless the lock is off or this Mac isn't paired yet (Setup shows, and there's nothing to keep). Already
+    /// locked, it changes nothing: the read waiting for a finger keeps its view.
     func lock() {
-        guard when != .never, defaults.string(forKey: CoreAccount.endpointKey) != nil else { return }
+        guard state != .locked, when != .never, defaults.string(forKey: CoreAccount.endpointKey) != nil else { return }
         state = .locked
         password = ""
         problem = nil
