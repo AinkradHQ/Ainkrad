@@ -9,6 +9,7 @@ target/
 # Swift / Xcode (projects are generated from project.yml)
 *.xcodeproj/
 *.xcworkspace/
+apps/mac/Resources/Info.plist
 !Package.swift
 .build/
 .swiftpm/

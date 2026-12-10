@@ -43,6 +43,7 @@ struct ShellView: View {
 /// in when the desktop shows.
 struct Greeting: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(SetupModel.self) private var setup
     @ObservedObject private var shortcuts = ShortcutStore.shared
     @Environment(\.colorScheme) private var scheme
     @State private var shown = false
@@ -60,7 +61,10 @@ struct Greeting: View {
                     Text(Self.name.map { "\(greeting), \($0)" } ?? greeting)
                         .coreFont(size: MacTextSize.greeting, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
-                    if let keys = shortcuts.combo(.goTo)?.display {
+                    if setup.visible {
+                        // Until this Mac has a Core, Setup is the one thing on the desktop.
+                        SetupCard().padding(.top, Space.s5).transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    } else if let keys = shortcuts.combo(.goTo)?.display {
                         HStack(spacing: Space.s2) {
                             Text("Press")
                             CoreKeycap(keys)
@@ -76,6 +80,7 @@ struct Greeting: View {
                     radius: 12, y: 1
                 )
                 .scaleEffect(scale, anchor: .top)
+                .coreAnimation(Motion.out(Motion.move), value: setup.visible)
             }
             .frame(maxWidth: .infinity)
             // A quarter of the way down, as the old Core app (`greetingTop`: 24 % of the screen).

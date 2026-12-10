@@ -15,13 +15,38 @@ public actor CoreConnection {
     /// `transport` is for tests; the app uses `URLSession`, which streams response bodies, as
     /// the event stream needs.
     public init(endpoint: CoreEndpoint, token: String, transport: any ClientTransport = URLSessionTransport()) {
+        self.init(
+            endpoint: endpoint, middlewares: [BearerAuthentication(token: token), ErrorMapping()], transport: transport)
+    }
+
+    private init(endpoint: CoreEndpoint, middlewares: [any ClientMiddleware], transport: any ClientTransport) {
         self.endpoint = endpoint
         client = Client(
             serverURL: endpoint.apiURL,
             configuration: Configuration(dateTranscoder: RFC3339()),
             transport: transport,
-            middlewares: [BearerAuthentication(token: token), ErrorMapping()]
+            middlewares: middlewares
         )
+    }
+
+    /// Pairs this app with the Core at `endpoint`: checks it speaks this build's API, then trades the one-time `code`
+    /// for a device token. Save the token (``TokenStore``) and connect with it. A wrong or used code is
+    /// ``CoreError/invalid(message:fields:)`` with a `code` field.
+    public static func pair(
+        at endpoint: CoreEndpoint,
+        code: String,
+        name: String,
+        platform: String,
+        transport: any ClientTransport = URLSessionTransport()
+    ) async throws(CoreError) -> (token: String, core: Components.Schemas.Health) {
+        // No token yet: claiming is open, and the health check never needs one.
+        let core = CoreConnection(endpoint: endpoint, middlewares: [ErrorMapping()], transport: transport)
+        let health = try await core.connect()
+        let paired = try await core.call {
+            try await $0.claimPairing(body: .json(.init(code: code, name: name, kind: .app, platform: platform)))
+                .ok.body.json
+        }
+        return (paired.token, health)
     }
 
     /// Checks that Core is up and speaks this build's API, and returns what it said about
@@ -38,7 +63,7 @@ public actor CoreConnection {
     ///
     ///     let projects = try await connection.call { try await $0.listProjects().ok.body.json }
     public func call<Value: Sendable>(
-        _ operation: (Client) async throws -> Value
+        _ operation: @Sendable (Client) async throws -> Value
     ) async throws(CoreError) -> Value {
         do {
             return try await operation(client)

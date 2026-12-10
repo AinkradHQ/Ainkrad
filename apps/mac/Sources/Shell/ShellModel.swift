@@ -69,7 +69,8 @@ final class ShellModel {
     var machinesOnline: Int?
     var machinesTotal: Int?
     var link: CoreLink = .notConnected
-    /// The Core's address and version for the Core menu; each row hides while unknown.
+    /// The Core's name, address and version for the Core menu; each row hides while unknown.
+    var coreName: String?
     var coreAddress: String?
     var coreVersion: String?
 
@@ -308,6 +309,7 @@ extension ShellModel {
         machinesOnline = 2
         machinesTotal = 3
         link = .connected
+        coreName = "Home"
         coreAddress = "home-core.local:7420"
         coreVersion = "0.1.0"
     }

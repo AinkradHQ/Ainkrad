@@ -284,7 +284,7 @@ struct StatusLook {
             }
         case .core:
             symbol = "server.rack"
-            label = "Home Core: \(shell.link.label)"
+            label = "\(shell.coreName.map { "\($0) Core" } ?? "Core"): \(shell.link.label)"
             dot = shell.link == .notConnected ? nil : shell.link.color
             breathe = shell.link == .reconnecting ? 0.9 : nil
             state = shell.link.label

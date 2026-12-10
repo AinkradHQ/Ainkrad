@@ -17,8 +17,11 @@ async fn pair(
     let kind = if runner { Kind::Runner } else { Kind::App };
     let (code, expires_at) = pairing::issue_code(kind, None).await?;
     console.line(&code);
+    // The code stays the first line: scripts read it with `head -1`.
     if runner {
         console.note("On the machine, run", pairing::install_line(&code));
+    } else {
+        console.note("Or paste this link in the app", pairing::pair_link(&code));
     }
     console.info(format!("Works once, until {expires_at}."));
     Ok(())
