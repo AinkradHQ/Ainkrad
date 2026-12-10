@@ -41,7 +41,7 @@ public struct CoreConnectionMap: View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(Array(nodes.enumerated()), id: \.element.id) { i, node in
                 if i > 0 {
-                    CoreLinkLine(on: node.state == .done)
+                    CoreLinkLine(on: node.state == .done, busy: node.state == .waiting)
                         .frame(height: Self.tile)
                         .padding(.horizontal, -(Self.column - Self.tile) / 2 + Space.s1)
                 }

@@ -44,12 +44,15 @@ private struct LinkArt: View {
                 tone: have ? .positive : .accent
             )
             .coreFloat(!have)
-            .offset(x: have && !reduce ? -26 : 0, y: have && !reduce ? 22 : 0)
+            .offset(x: reduce ? 0 : cardX(have), y: reduce ? 0 : have ? 22 : 0)
+            .scaleEffect(setup.connecting && !reduce ? 0.9 : 1)
             .opacity(setup.connected ? 0 : 1)
             .coreAnimation(.easeInOut(duration: 0.8), value: have)
+            .coreAnimation(.easeInOut(duration: 0.9), value: setup.connecting)
+            .coreAnimation(Motion.out(Motion.move), value: setup.connected)
             HStack(alignment: .top, spacing: 0) {
                 Stop(name: "This Mac") { CoreArtTile("desktopcomputer") }
-                CoreLinkLine(on: setup.connected).frame(width: 70, height: 64)
+                CoreLinkLine(on: setup.connected, busy: setup.connecting).frame(width: 70, height: 64)
                 Stop(name: have || setup.page == .manual ? coreName ?? "Your Core" : "Your Core") {
                     CoreArtTile("server.rack", tone: setup.connected ? .positive : nil)
                         .coreRipple(searching && !setup.connected)
@@ -58,6 +61,9 @@ private struct LinkArt: View {
             }
         }
     }
+
+    /// The card waits by this Mac once there is a link, and travels toward the Core while connecting.
+    private func cardX(_ have: Bool) -> CGFloat { setup.connecting || setup.connected ? 12 : have ? -26 : 0 }
 
     private var cardTitle: String {
         switch setup.page {

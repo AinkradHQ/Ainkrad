@@ -34,7 +34,10 @@ final class CoreAccount {
     /// unreachable Core keeps it (the icon says "Reconnecting…").
     func restore() async {
         defer { restored = true }
-        guard !previewing, let endpoint = savedEndpoint, let token = try? tokens.token(for: endpoint) else { return }
+        guard !previewing, let endpoint = savedEndpoint else { return }
+        let tokens = self.tokens
+        // The Keychain can stall (an item an earlier build wrote makes macOS check access): never on the main thread.
+        guard let token = await Task.detached(operation: { try? tokens.token(for: endpoint) }).value else { return }
         let connection = CoreConnection(endpoint: endpoint, token: token)
         self.connection = connection
         shell.coreAddress = endpoint.display
@@ -54,7 +57,8 @@ final class CoreAccount {
         let paired = try await CoreConnection.pair(
             at: endpoint, code: code, name: Self.deviceName, platform: Self.platform)
         do {
-            try tokens.save(paired.token, for: endpoint)
+            let tokens = self.tokens
+            try await Task.detached { try tokens.save(paired.token, for: endpoint) }.value
         } catch {
             // ponytail: the claimed device stays on Core unused; Machines → Apps can remove it once that screen exists.
             throw .unexpected(status: nil)
@@ -72,7 +76,8 @@ final class CoreAccount {
     }
 
     private func forget(_ endpoint: CoreEndpoint) {
-        try? tokens.removeToken(for: endpoint)
+        let tokens = self.tokens
+        Task.detached { try? tokens.removeToken(for: endpoint) }
         defaults.removeObject(forKey: Self.endpointKey)
         connection = nil
         shell.link = .notConnected
