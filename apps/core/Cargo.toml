@@ -21,6 +21,8 @@ futures-util = "0.3"
 hex = "0.4"
 # Upgrade on purpose, one version at a time, reading the bundled UPGRADE.md.
 laravel-rust = { version = "=0.2.0", default-features = false, features = ["database-postgres"] }
+# Bonjour: Core announces itself on the local network (discovery.rs).
+mdns-sd = "0.13"
 mimalloc = "0.1"
 # backup: the database password goes to pg_dump through PGPASSWORD, decoded.
 percent-encoding = "2"

@@ -14,6 +14,10 @@ pub fn configure() -> ApplicationBuilder {
         .with_errors(|errors, _| {
             errors.respond(http::errors::envelope);
         })
+        .booted(async |_| {
+            crate::discovery::announce();
+            Ok(())
+        })
         .with_routing(|routing, _| {
             routing
                 .api(routes::api::routes)
