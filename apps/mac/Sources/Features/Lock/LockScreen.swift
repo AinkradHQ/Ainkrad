@@ -49,8 +49,9 @@ struct LockScreen: View {
         .keepsFullScreenLights()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Ainkrad is locked")
-        // Touch ID listens while the lock shows and Ainkrad is in front; it starts again when Ainkrad comes back.
-        .task(id: lock.state == .locked && lock.inFront) {
+        // Touch ID listens while the lock shows and Ainkrad is in front; it starts again when Ainkrad comes back. Keyed
+        // on `locked` (opening too), so an accepted read isn't cancelled while the lock lifts.
+        .task(id: lock.locked && lock.inFront) {
             guard lock.state == .locked, lock.inFront else { return }
             await lock.listen()
         }

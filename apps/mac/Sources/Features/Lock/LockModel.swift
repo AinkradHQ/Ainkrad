@@ -90,7 +90,9 @@ final class LockModel {
             reader = context
             // Let the sensor's view show this context before the read starts.
             try? await Task.sleep(for: .milliseconds(150))
-            // LAContext may be invalidated from any thread: it ends the read when listening stops.
+            // Listening stopped mid-read (Ainkrad went to the background): end the read. Only then: a context that
+            // answered is left alone, as invalidating it while its view finishes left the window ignoring clicks.
+            // LAContext may be invalidated from any thread.
             nonisolated(unsafe) let reading = context
             let result = await withTaskCancellationHandler {
                 await auth.readFinger(context)
@@ -100,7 +102,7 @@ final class LockModel {
             guard state == .locked else { return }
             switch result {
             case .accepted:
-                await open()
+                await open(byFinger: true)
                 return
             case .refused:
                 refusedFingers += 1
@@ -120,7 +122,7 @@ final class LockModel {
         defer { checking = false }
         let typed = password
         if await auth.checkPassword(typed) {
-            await open()
+            await open(byFinger: false)
         } else {
             password = ""
             wrongPasswords += 1
@@ -128,14 +130,18 @@ final class LockModel {
         }
     }
 
-    private func open() async {
-        reader?.invalidate()
-        reader = nil
+    /// Accepted: the check shows, then the lock lifts. The sensor's view stays until the lock is gone, so the system
+    /// finishes with it in place.
+    private func open(byFinger: Bool) async {
+        // Opened by the password: end the read still waiting for a finger, while its view is still there.
+        if !byFinger { reader?.invalidate() }
         password = ""
         problem = nil
         state = .opening
         try? await Task.sleep(for: openingPause)
-        if state == .opening { state = .open }
+        guard state == .opening else { return }
+        state = .open
+        reader = nil
     }
 
     /// Ainkrad went to the background.
