@@ -59,6 +59,33 @@ struct SetupTests {
         setup.code = "K7QF-2M9X"
         #expect(setup.canConnect)
     }
+
+    @Test func aCopiedPairingLinkIsOfferedAndOtherTextIsIgnored() {
+        let scratch = Scratch()
+        let setup = SetupModel(
+            account: CoreAccount(
+                shell: ShellModel(defaults: scratch.defaults), defaults: scratch.defaults, tokens: NoTokens()))
+        setup.noticed(clipboard: "some notes")
+        setup.noticed(clipboard: nil)
+        #expect(setup.copied == nil)
+        setup.noticed(clipboard: "  ainkrad://pair?core=https://home-core.local:7420&code=K7QF-2M9X\n")
+        #expect(setup.copied?.code == "K7QF-2M9X")
+        #expect(setup.page == .connect)
+    }
+
+    @Test func aNearbyCoreAsksOnlyForItsCode() throws {
+        let scratch = Scratch()
+        let setup = SetupModel(
+            account: CoreAccount(
+                shell: ShellModel(defaults: scratch.defaults), defaults: scratch.defaults, tokens: NoTokens()))
+        setup.pick(NearbyCore(name: "home-core", endpoint: try CoreEndpoint("https://home-core.local:7420")))
+        #expect(setup.page == .code)
+        #expect(!setup.canConnect)
+        setup.code = "K7QF-2M9X"
+        #expect(setup.canConnect)
+        setup.go(.connect)
+        #expect(setup.picked == nil)
+    }
 }
 
 /// A token store with nothing in it, that keeps nothing.

@@ -36,6 +36,9 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.ainkrad.mac.pair
             CFBundleURLSchemes: [ainkrad]
+        # Setup lists Cores on this network (Core announces _ainkrad._tcp, see apps/core/src/discovery.rs).
+        NSBonjourServices: [_ainkrad._tcp]
+        NSLocalNetworkUsageDescription: Ainkrad looks for your Core on this network, so you can connect without typing its address.
     settings:
       base:
         PRODUCT_NAME: Ainkrad

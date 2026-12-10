@@ -2,13 +2,13 @@ import AinkradKit
 import Foundation
 import Observation
 
-/// First launch, as the approved mockup (`Designs/rebuild/setup/index.html`): connect to a Core with its pairing link
-/// (or its address and a code), or follow the guide to set one up, then add a first machine. The card shows on the
-/// desktop until this Mac is paired and the machine step is done or skipped.
+/// First launch, as the approved mockup (`Designs/rebuild/setup/index.html`, v2): connect to a Core (a copied link, a Core
+/// on this network and its code, a pasted link, or its address and code), or follow the guide to set one up, then add a
+/// first machine. The card shows until this Mac is paired and the machine step is done or skipped.
 @MainActor @Observable
 final class SetupModel {
     enum Page: String, CaseIterable, Sendable {
-        case link, manual, whereItRuns, install, pair, firstMachine
+        case connect, code, manual, whereItRuns, install, pair, firstMachine
 
         /// The guide's step, from 0, for its stepper; nil outside the guide.
         var guideStep: Int? {
@@ -34,13 +34,18 @@ final class SetupModel {
     }
 
     @ObservationIgnored private let account: CoreAccount
-    private(set) var page: Page = .link
+    private(set) var page: Page = .connect
     /// Set while the person moves back, so the page slides in from the other side.
     private(set) var back = false
     var linkText = "" { didSet { if linkText != oldValue { problem = nil } } }
     var address = "" { didSet { if address != oldValue { problem = nil } } }
     var code = "" { didSet { if code != oldValue { problem = nil } } }
     var place: Place = .linux
+    /// Cores announcing themselves on this network, and the one picked (the code page asks for its code).
+    private(set) var nearby: [NearbyCore] = []
+    private(set) var picked: NearbyCore?
+    /// A pairing link found on the clipboard: offered on the first page, used at once on the guide's pair step.
+    private(set) var copied: PairingLink?
     /// What went wrong with the last Connect, in words.
     private(set) var problem: Problem?
     private(set) var connecting = false
@@ -52,6 +57,8 @@ final class SetupModel {
     private(set) var joinFailed = false
     /// The machine step is done or skipped: the card goes away.
     private(set) var finished = false
+    /// A `-setupPage` preview: made-up data, so the network and the clipboard are left alone.
+    @ObservationIgnored private var previewing = false
 
     init(account: CoreAccount) {
         self.account = account
@@ -67,29 +74,44 @@ final class SetupModel {
 
     var canConnect: Bool {
         guard !connecting else { return false }
-        return page == .manual ? !address.isEmpty && !code.isEmpty : link != nil
+        switch page {
+        case .manual: return !address.isEmpty && !code.isEmpty
+        case .code: return !code.isEmpty
+        default: return link != nil
+        }
     }
 
     func go(_ page: Page) {
         back = (Page.allCases.firstIndex(of: page) ?? 0) < (Page.allCases.firstIndex(of: self.page) ?? 0)
         problem = nil
+        if page == .connect { picked = nil }
         self.page = page
+    }
+
+    /// A Core from the network: only its code is left to ask.
+    func pick(_ core: NearbyCore) {
+        picked = core
+        go(.code)
     }
 
     /// An `ainkrad://pair` link opened from elsewhere: it fills the link field.
     func open(_ url: URL) {
         guard account.connection == nil, (try? PairingLink(url.absoluteString)) != nil else { return }
         linkText = url.absoluteString
-        if page != .pair { go(.link) }
+        if page != .pair { go(.connect) }
     }
 
-    /// Connect: checks the Core, claims the code, keeps the token, then moves on to the machine step.
-    func connect() async {
+    /// Connect: checks the Core, claims the code, keeps the token, then moves on to the machine step. `link` is a
+    /// copied link; without one, the page's own fields are used.
+    func connect(_ link: PairingLink? = nil) async {
+        guard !connecting else { return }
         let endpoint: CoreEndpoint
         let code: String
         do {
-            if page == .manual {
-                endpoint = try CoreEndpoint(typed: address)
+            if let link {
+                (endpoint, code) = (link.endpoint, link.code)
+            } else if page == .manual || page == .code {
+                endpoint = try picked?.endpoint ?? CoreEndpoint(typed: address)
                 code = self.code.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
                 let link = try PairingLink(linkText)
@@ -99,6 +121,7 @@ final class SetupModel {
             problem = Problem(error)
             return
         }
+        problem = nil
         connecting = true
         defer { connecting = false }
         do {
@@ -108,9 +131,30 @@ final class SetupModel {
             return
         }
         connected = true
-        try? await Task.sleep(for: .milliseconds(650))
+        try? await Task.sleep(for: .milliseconds(1100))
         connected = false
         go(.firstMachine)
+    }
+
+    /// The clipboard changed: a pairing link on it is offered, and on the guide's pair step it connects by itself.
+    func noticed(clipboard text: String?) {
+        guard let text, let link = try? PairingLink(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+            link != copied
+        else { return }
+        copied = link
+        if page == .pair { Task { await connect(link) } }
+    }
+
+    /// Cores on this network, while the card shows.
+    func watchNearby() async {
+        guard !previewing else { return }
+        for await cores in CoreDiscovery.browse() { nearby = cores }
+    }
+
+    /// A pairing link copied anywhere, while the card shows (see `Clipboard`).
+    func watchClipboard() async {
+        guard !previewing else { return }
+        for await text in Clipboard.links() { noticed(clipboard: text) }
     }
 
     /// The machine step: makes a join code, then watches for a new machine until one joins or the step ends.
@@ -137,67 +181,20 @@ final class SetupModel {
     func finish() { finished = true }
 }
 
-/// Why Connect didn't work, in words the person can act on.
-struct Problem: Equatable, Sendable {
-    let title: String
-    let text: String
-    /// A warning (amber) rather than an error (red): nothing is wrong with what they typed.
-    var warning = false
-
-    init(title: String, text: String, warning: Bool = false) {
-        self.title = title
-        self.text = text
-        self.warning = warning
-    }
-
-    init(_ error: any Error, endpoint: CoreEndpoint? = nil) {
-        switch error {
-        case PairingLink.Invalid.notALink:
-            self.init(
-                title: "That isn't a pairing link.", text: "It starts with ainkrad://pair. Copy it again from the Core."
-            )
-        case PairingLink.Invalid.endpoint(let invalid): self.init(invalid)
-        case let invalid as CoreEndpoint.Invalid: self.init(invalid)
-        case CoreError.invalid:
-            self.init(
-                title: "That code didn't work.",
-                text: "A code works once, for 10 minutes. On the Core, run ainkrad-core pair for a new one.")
-        case CoreError.unreachable:
-            self.init(
-                title: "Can't reach \(endpoint?.display ?? "the Core").",
-                text: "Check the address, and that the Core is running and this Mac can reach it.")
-        case CoreError.incompatible(let api) where api > CoreConnection.supportedAPI:
-            self.init(
-                title: "This app is too old for the Core.", text: "Update Ainkrad, then connect again.", warning: true)
-        case CoreError.incompatible:
-            self.init(
-                title: "This Core is too old for the app.",
-                text: "Update it on the Core, then connect again.", warning: true)
-        case CoreError.rateLimited:
-            self.init(title: "Too many tries.", text: "Wait a minute, then try again.", warning: true)
-        default:
-            self.init(title: "That didn't work.", text: "Something unexpected went wrong. Try again.")
-        }
-    }
-
-    private init(_ invalid: CoreEndpoint.Invalid) {
-        switch invalid {
-        case .insecure:
-            self.init(title: "Use an https address.", text: "Plain http only works for a Core on this Mac.")
-        case .notAURL, .unsupportedScheme:
-            self.init(
-                title: "That isn't a Core address.", text: "It looks like core.example.com or core.example.com:7420.")
-        }
-    }
-}
-
 #if DEBUG
 extension SetupModel {
     /// For `-setupPage`: a page with made-up data, and a problem or a joined machine when asked.
     func preview(_ spec: String) {
         let parts = spec.split(separator: ",").map(String.init)
-        page = Page(rawValue: parts.first ?? "") ?? .link
-        linkText = page == .manual ? "" : "ainkrad://pair?core=https://home-core.local:7420&code=K7QF-2M9X"
+        previewing = true
+        page = Page(rawValue: parts.first ?? "") ?? .connect
+        let link = "ainkrad://pair?core=https://home-core.local:7420&code=K7QF-2M9X"
+        nearby = [
+            NearbyCore(name: "home-core", endpoint: try! CoreEndpoint("https://home-core.local:7420")),
+            NearbyCore(name: "studio", endpoint: try! CoreEndpoint("https://studio.local:7420")),
+        ]
+        if parts.contains("copied") || parts.contains("connecting") { copied = try? PairingLink(link) }
+        if page == .code { picked = nearby.first }
         address = "home-core.local:7420"
         code = "K7QF-2M9X"
         if parts.contains("error") {
@@ -205,6 +202,8 @@ extension SetupModel {
         } else if parts.contains("warning") {
             problem = Problem(CoreError.incompatible(coreAPI: 0))
         }
+        if parts.contains("connecting") { connecting = true }
+        if parts.contains("connected") { connected = true }
         if page == .firstMachine {
             connected = false
             joinLine = "curl -fsSL https://home-core.local:7420/j/R4WD-8KTZ | sh"
