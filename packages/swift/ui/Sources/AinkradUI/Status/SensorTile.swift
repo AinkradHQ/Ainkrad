@@ -30,10 +30,8 @@ public struct CoreSensorTile<Content: View>: View {
     public var body: some View {
         ZStack {
             ForEach(0..<2, id: \.self) { i in Halo(radius: radius, delay: Double(i) * 1.6, on: state == .listening) }
-            // The system's Touch ID view fills what it gets: a fifth of the tile each side keeps it off the edge.
             content
                 .opacity(state == .accepted ? 0 : 1)
-                .padding(size * 0.2)
                 .frame(width: size, height: size)
                 .coreFrame(radius: radius)
                 .overlay { coreShape(radius).fill(tint) }

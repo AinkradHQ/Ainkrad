@@ -77,11 +77,31 @@ struct LockScreen: View {
     }
 }
 
-/// The system's Touch ID view: the finger is read inside it, not in a sheet, while `context` is evaluated.
+/// The system's Touch ID view: the finger is read inside it, not in a sheet, while `context` is evaluated. It draws its
+/// fingerprint edge to edge and asks for 128 points, so it sits in a holder that sets its frame: a fifth of the tile
+/// is left free on each side.
 private struct TouchIDReader: NSViewRepresentable {
     let context: LAContext
-    func makeNSView(context: Context) -> LAAuthenticationView {
-        LAAuthenticationView(context: self.context, controlSize: .large)
+    func makeNSView(context: Context) -> Holder {
+        Holder(LAAuthenticationView(context: self.context, controlSize: .large))
     }
-    func updateNSView(_ nsView: LAAuthenticationView, context: Context) {}
+    func updateNSView(_ nsView: Holder, context: Context) {}
+
+    final class Holder: NSView {
+        private let reader: NSView
+        init(_ reader: NSView) {
+            self.reader = reader
+            super.init(frame: .zero)
+            reader.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(reader)
+        }
+        required init?(coder: NSCoder) { nil }
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+        override func layout() {
+            super.layout()
+            reader.frame = bounds.insetBy(dx: bounds.width * 0.2, dy: bounds.height * 0.2)
+        }
+    }
 }
