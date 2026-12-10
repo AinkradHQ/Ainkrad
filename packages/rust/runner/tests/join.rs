@@ -121,3 +121,39 @@ fn leave_keeps_the_token_while_core_is_unreachable() {
     assert!(error.starts_with("Couldn't talk to Core"), "{error}");
     assert!(state.credentials().unwrap().is_some());
 }
+
+#[test]
+fn a_dead_pairing_is_replaced_and_a_live_one_kept() {
+    let me = format!(r#"{{"device":{DEVICE},"core":{{"name":"Home","version":"0.0.0","api":1}}}}"#);
+    let claimed = |token: &str| format!(r#"{{"token":"{token}","device":{DEVICE}}}"#);
+    let refused = r#"{"error":{"code":"unauthenticated","message":"Unknown token."}}"#.to_owned();
+    let (url, core) = fake_core(vec![
+        (200, claimed("ak_run_old")),
+        (200, me.clone()),
+        // A second join while Core still knows the machine: kept.
+        (200, me.clone()),
+        // Core was reset: the saved token is refused, so the join goes ahead.
+        (401, refused),
+        (200, claimed("ak_run_new")),
+        (200, me),
+    ]);
+    let root = tempfile::tempdir().unwrap();
+    let state = State::at(root.path().join("machine"));
+
+    assert!(
+        join(&state, &url, "abcd-1234", None)
+            .unwrap()
+            .replaced
+            .is_none()
+    );
+    let again = join(&state, &url, "abcd-1234", None)
+        .unwrap_err()
+        .to_string();
+    assert!(again.contains("already joined"), "{again}");
+    let joined = join(&state, &url, "efgh-5678", None).unwrap();
+
+    assert_eq!(joined.replaced.as_deref(), Some(url.as_str()));
+    assert_eq!(state.credentials().unwrap().unwrap().token, "ak_run_new");
+    let seen = core.join().unwrap();
+    assert!(seen[2].starts_with("GET /api/me") && seen[2].contains("Bearer ak_run_old"));
+}

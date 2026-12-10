@@ -27,15 +27,32 @@ pub struct Joined {
     pub dir: PathBuf,
     /// Whether the default `config.toml` was written (an existing one is kept).
     pub config_written: bool,
+    /// The Core of a saved pairing that it no longer accepted (it removed this machine, or was reset): this join
+    /// replaced it.
+    pub replaced: Option<String>,
 }
 
-/// Joins the Core at `url` with `code`. `name` defaults to the host name.
+/// Joins the Core at `url` with `code`. `name` defaults to the host name. A saved pairing is kept (joining twice would
+/// orphan its token) unless its Core refuses the token: then it is dead, and this join replaces it.
 pub fn join(state: &State, url: &str, code: &str, name: Option<String>) -> Result<Joined> {
+    let mut replaced = None;
     if let Some(credentials) = state.credentials()? {
-        return Err(Error::AlreadyJoined {
-            core: credentials.core_url,
-            dir: state.dir().to_owned(),
-        });
+        let saved = Core::new(&credentials.core_url);
+        match saved.call::<serde::de::IgnoredAny>(
+            "GET",
+            "/api/me",
+            Some(&credentials.token),
+            None::<&()>,
+        ) {
+            Err(Error::Unauthenticated(_)) => replaced = Some(credentials.core_url),
+            // Still paired, or its Core can't be asked right now: keep it.
+            _ => {
+                return Err(Error::AlreadyJoined {
+                    core: credentials.core_url,
+                    dir: state.dir().to_owned(),
+                });
+            }
+        }
     }
     let core_url = core_url(url)?;
     let core = Core::new(&core_url);
@@ -66,6 +83,7 @@ pub fn join(state: &State, url: &str, code: &str, name: Option<String>) -> Resul
         device: me.device,
         dir: state.dir().to_owned(),
         config_written,
+        replaced,
     })
 }
 

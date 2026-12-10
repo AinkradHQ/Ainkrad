@@ -107,7 +107,17 @@ dev_all() {
     for _ in $(seq 1 120); do curl -sf "$url/api/health" >/dev/null && break; sleep 0.5; done
     curl -sf "$url/api/health" >/dev/null || die "Core didn't start at $url"
   fi
-  if [ ! -f "$AINKRAD_MACHINE_DIR/credentials.json" ]; then
+  # A saved pairing this Core no longer accepts (its database was reset): pair again, replacing it.
+  local creds="$AINKRAD_MACHINE_DIR/credentials.json" token
+  if [ -f "$creds" ]; then
+    token="$(sed -n 's/.*"token" *: *"\([^"]*\)".*/\1/p' "$creds")"
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$url/api/me")" = 401 ]; then
+      step "the dev machine's pairing is no longer valid: pairing again"
+      code="$(cd "$ROOT/apps/core" && "$core_dir/debug/ainkrad-core" pair --runner | head -1)"
+      "$cli" machine join "$url" --code "$code" --name "$(hostname -s)-dev" --no-service
+    fi
+  fi
+  if [ ! -f "$creds" ]; then
     step "pair a machine"
     code="$(cd "$ROOT/apps/core" && "$core_dir/debug/ainkrad-core" pair --runner | head -1)"
     "$cli" machine join "$url" --code "$code" --name "$(hostname -s)-dev" --no-service

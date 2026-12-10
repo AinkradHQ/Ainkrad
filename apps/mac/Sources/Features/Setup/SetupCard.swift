@@ -6,20 +6,13 @@ import SwiftUI
 /// answers until this Mac has a Core. While it shows, it looks for Cores on the network and for a copied pairing link.
 struct SetupOverlay: View {
     @Environment(SetupModel.self) private var setup
-    @Environment(ShellModel.self) private var shell
 
     var body: some View {
         ZStack {
             Scrim(opacity: 0.55) {}
             SetupCard().coreModalEntrance()
         }
-        // In full screen the lights live in the top bar, under the dark screen: a second set sits on top, so close and
-        // leave full screen stay as bright as ever (in a window the system's own lights are above it already).
-        .overlay(alignment: .topLeading) {
-            if shell.fullScreen {
-                FullScreenLights { _ in }.frame(width: MainWindow.lightsInset, height: TopBar.height)
-            }
-        }
+        .keepsFullScreenLights()
         .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Setup")
