@@ -94,7 +94,7 @@ jobs:
 
       - name: Set up Node
         if: contains(fromJson('["laravel", "web", "ts-lib"]'), matrix.kind)
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
