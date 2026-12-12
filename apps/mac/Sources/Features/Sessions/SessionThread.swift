@@ -105,7 +105,6 @@ private struct ThreadBlockView: View {
     /// The newest steps card: it shows the session's live state.
     let lastSteps: Int?
     @Environment(SessionsModel.self) private var model
-    @Environment(\.corePalette) private var palette
 
     var body: some View {
         switch block {
@@ -155,8 +154,7 @@ private struct ThoughtView: View {
                 withAnimation(Motion.out(Motion.ui)) { open.toggle() }
             } label: {
                 HStack(spacing: Space.s2) {
-                    Image(systemName: "chevron.right").coreFont(size: MacTextSize.meta, weight: .semibold)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                    CoreDisclosureChevron(open: open)
                     Text(seconds >= 1 ? "Thought for \(CoreFormat.span(seconds))" : "Thought")
                 }
                 .coreFont(size: MacTextSize.detail)
@@ -181,13 +179,22 @@ private struct WorkingLine: View {
     var body: some View {
         HStack(spacing: Space.s2) {
             ProgressView().controlSize(.mini)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text("Working · \(CoreFormat.span(Int(context.date.timeIntervalSince(since))))")
-            }
+            WorkingTime(since: since)
         }
         .coreFont(size: MacTextSize.detail)
         .foregroundStyle(GlassInk.tertiary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Working · 12 s", counting up from `since`: the header's state and the line under the last block.
+struct WorkingTime: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text("Working · \(CoreFormat.span(Int(context.date.timeIntervalSince(since))))")
+        }
     }
 }
 
@@ -202,6 +209,9 @@ private struct YouBubble: View {
     @Environment(SessionsModel.self) private var model
     @State private var hover = false
     @State private var asking = false
+
+    /// The room left of a bubble, so yours never runs the thread's full width.
+    private static let leftRoom = Space.s8 * 2
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.s1) {
@@ -225,7 +235,7 @@ private struct YouBubble: View {
             }
             bubble
         }
-        .padding(.leading, Space.s8 * 2)
+        .padding(.leading, Self.leftRoom)
         .onHover { hover = $0 }
         // The button only shows on hover; VoiceOver and the keyboard reach it here.
         .accessibilityAction(named: "Put Files Back") {

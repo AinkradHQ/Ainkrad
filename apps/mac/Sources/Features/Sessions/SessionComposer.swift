@@ -2,6 +2,16 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
+/// The plan strip's bar, and the footer's context bar.
+private let planMeterWidth: CGFloat = 64
+private let contextMeterWidth: CGFloat = 40
+/// The tallest a plan to approve gets in the ask before it scrolls.
+private let askPlanHeight: CGFloat = 320
+/// The tallest each edit in the ask gets before it scrolls.
+private let askDiffHeight: CGFloat = 180
+/// A suggestion row's top and bottom padding.
+private let suggestionPadding: CGFloat = Space.s1 + 2
+
 /// The box under the conversation, and what sits on it: what it asks you (so the answer is under your hands), its plan's
 /// progress, the follow-ups waiting to be read, and a footer with the branch, how full the context is and the cost.
 struct SessionComposer: View {
@@ -36,7 +46,7 @@ struct SessionComposer: View {
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
                 busy: model.sending, focus: $focused, send: { Task { await model.sendReply() } }
             ) {
-                ToolLabel(symbol: "sparkle", title: model.agentName(session))
+                CoreToolLabel(symbol: "sparkle", title: model.agentName(session))
                 CoreIconButton(symbol: "paperclip", label: "Attach images") { model.attach(pickImages()) }
                     .help("Attach images to send with your message, or drop or paste them")
                 SessionModeMenu(session: session, option: timeline?.setting("mode"))
@@ -106,7 +116,7 @@ private struct SessionModeMenu: View {
             option?.options.map { ($0.value, $0.name) } ?? offered.map { ($0.id, $0.name) }
         let current = option?.currentValue ?? session.mode ?? choices.first?.value
         let name = choices.first { $0.value == current }?.name ?? current ?? "Default"
-        QuietPicker(symbol: ModeSymbol.of(current), title: name, help: "Pick how much it may do before it asks") {
+        CoreQuietPicker(symbol: ModeSymbol.of(current), title: name, help: "Pick how much it may do before it asks") {
             choices.map { choice in
                 CoreDropdownItem(
                     choice.name, id: choice.value, symbol: ModeSymbol.of(choice.value),
@@ -128,7 +138,7 @@ private struct SettingMenu: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        QuietPicker(symbol: symbol, title: option.current?.name ?? option.name, help: help) {
+        CoreQuietPicker(symbol: symbol, title: option.current?.name ?? option.name, help: help) {
             option.options.map { choice in
                 CoreDropdownItem(
                     choice.name, id: choice.value, enabled: !session.state.isOver,
@@ -151,15 +161,18 @@ private struct PlanStrip: View {
         let done = plan.count { $0.status == .completed }
         let current = plan.first { $0.status == .inProgress } ?? plan.first { $0.status == .pending }
         Button {
-            withAnimation(Motion.out(Motion.move)) { model.panel = .plan }
+            model.open(.plan)
         } label: {
             HStack(spacing: Space.s3) {
                 Image(systemName: "list.bullet.rectangle").foregroundStyle(GlassInk.tertiary)
                 Text("Plan · \(done) of \(plan.count)").foregroundStyle(GlassInk.secondary)
                 if let current { Text(current.content).foregroundStyle(GlassInk.primary).lineLimit(1) }
                 Spacer(minLength: Space.s2)
-                MeterBar(fraction: Double(done) / Double(max(1, plan.count)), tint: palette.tone(.positive))
-                    .frame(width: 64)
+                CoreMeter(
+                    Double(done) / Double(max(1, plan.count)), label: "Plan progress", tint: palette.tone(.positive),
+                    track: GlassInk.well
+                )
+                .frame(width: planMeterWidth)
             }
             .coreFont(size: MacTextSize.detail)
             .padding(.horizontal, Space.s3)
@@ -194,7 +207,7 @@ private struct AskDock: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Space.s3)
                 }
-                .frame(maxHeight: 320)
+                .frame(maxHeight: askPlanHeight)
                 .fixedSize(horizontal: false, vertical: true)
                 .coreWell(radius: Radius.control)
                 Text("To change it, say what to change in the box, then send.")
@@ -208,7 +221,7 @@ private struct AskDock: View {
             }
             ForEach(Array(ask.diffs.enumerated()), id: \.offset) { _, diff in
                 Text(diff.path).coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.secondary)
-                CoreDiffView(DiffLine.lines(old: diff.oldText, new: diff.newText), maxHeight: 180)
+                CoreDiffView(DiffLine.lines(old: diff.oldText, new: diff.newText), maxHeight: askDiffHeight)
             }
             if ask.diffs.isEmpty, ask.command == nil, !ask.paths.isEmpty {
                 Text(ask.paths.joined(separator: ", ")).coreFont(size: MacTextSize.detail)
@@ -266,18 +279,21 @@ private struct ComposerFooter: View {
     var body: some View {
         HStack(spacing: Space.s3) {
             let base = model.stores.projects[session.projectId]?.defaultBranch
-            ToolLabel(
+            CoreToolLabel(
                 symbol: "arrow.triangle.branch",
                 title: session.branch.map { [$0, base].compactMap { $0 }.joined(separator: " → ") } ?? "No branch yet"
             )
             .help("The work lands on this branch, made from its base")
             Spacer(minLength: Space.s2)
             if let usage {
-                let full = usage.fraction >= 0.8
+                let full = usage.nearlyFull
                 HStack(spacing: Space.s2) {
-                    MeterBar(fraction: usage.fraction, tint: full ? palette.tone(.caution) : GlassInk.secondary)
-                        .frame(width: 40)
-                    Text("Context \(Int((usage.fraction * 100).rounded()))%")
+                    CoreMeter(
+                        usage.fraction, label: "Context used", tint: full ? palette.tone(.caution) : GlassInk.secondary,
+                        track: GlassInk.well
+                    )
+                    .frame(width: contextMeterWidth)
+                    Text("Context \(usage.percent)")
                 }
                 .foregroundStyle(full ? palette.tone(.caution) : GlassInk.tertiary)
                 .help("\(usage.used.formatted()) of \(usage.size.formatted()) tokens of context used")
@@ -288,23 +304,6 @@ private struct ComposerFooter: View {
             }
         }
         .coreFont(size: MacTextSize.meta)
-    }
-}
-
-/// A thin rounded bar filled to `fraction`.
-struct MeterBar: View {
-    let fraction: Double
-    let tint: Color
-
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                coreShape(2).fill(GlassInk.well)
-                coreShape(2).fill(tint).frame(width: g.size.width * min(1, max(0, fraction)))
-            }
-        }
-        .frame(height: 4)
-        .accessibilityValue("\(Int(fraction * 100)) percent")
     }
 }
 
@@ -334,7 +333,7 @@ struct CommandSuggestions: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, Space.s3)
-                        .padding(.vertical, Space.s1 + 2)
+                        .padding(.vertical, suggestionPadding)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(CoreQuietPressStyle(hoverFill: true))
@@ -377,8 +376,7 @@ struct CommandSuggestions: View {
     /// What follows an "@" that starts the last word, or nil when the last word isn't a mention.
     static func mention(in text: String) -> Substring? {
         guard let at = text.lastIndex(of: "@") else { return nil }
-        let before = text[..<at].last
-        guard before == nil || before!.isWhitespace else { return nil }
+        if let before = text[..<at].last, !before.isWhitespace { return nil }
         let typed = text[text.index(after: at)...]
         return typed.contains(where: \.isWhitespace) ? nil : typed
     }
@@ -417,20 +415,5 @@ private struct StartingNotice: View {
                 text: "It isn't connected to the Core right now. This AI Session starts as soon as it is.",
                 tone: .caution)
         }
-    }
-}
-
-/// A quiet symbol and words in the composer's row.
-struct ToolLabel: View {
-    let symbol: String
-    let title: String
-
-    var body: some View {
-        HStack(spacing: Space.s1 + 2) {
-            Image(systemName: symbol).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
-            Text(title).coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(GlassInk.secondary)
-        }
-        .lineLimit(1)
-        .padding(.horizontal, Space.s2)
     }
 }

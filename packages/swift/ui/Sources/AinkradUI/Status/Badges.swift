@@ -135,3 +135,45 @@ public struct IconTile<Trigger: Equatable>: View {
 extension IconTile where Trigger == Int {
     public init(_ symbol: String, hue: Hue, size: CGFloat = 32) { self.init(symbol, hue: hue, size: size, bounce: 0) }
 }
+
+/// A state's small square in its colour, for a list row or a line of text; pair it with words, the colour alone never
+/// says which. A live state breathes (`breathe`: seconds per breath); a change of `state` pops it once.
+public struct StatusDot: View {
+    let color: Color
+    let size: CGFloat
+    let breathe: Double?
+    let state: String
+    @State private var low = false
+
+    /// The smaller square, as in a header's quiet line or the top bar.
+    public static let small: CGFloat = 7
+
+    public init(color: Color, size: CGFloat = Space.s2, breathe: Double? = nil, state: String = "") {
+        self.color = color
+        self.size = size
+        self.breathe = breathe
+        self.state = state
+    }
+
+    public var body: some View {
+        coreShape(2).fill(color).frame(width: size, height: size)
+            .opacity(low ? 0.3 : 1)
+            .keyframeAnimator(initialValue: 1.0, trigger: state) { dot, scale in
+                dot.scaleEffect(scale)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    CubicKeyframe(1.6, duration: 0.16)
+                    CubicKeyframe(1, duration: 0.24)
+                }
+            }
+            .task(id: breathe) {
+                low = false
+                guard let breathe else { return }
+                while !Task.isCancelled {
+                    withAnimation(.easeInOut(duration: breathe / 2)) { low.toggle() }
+                    try? await Task.sleep(for: .seconds(breathe / 2))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}

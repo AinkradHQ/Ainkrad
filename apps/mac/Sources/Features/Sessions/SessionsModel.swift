@@ -148,10 +148,10 @@ final class SessionsModel {
         attachments[id]?.removeAll { $0 == image }
     }
 
-    /// Sends one message to a session that is ready for it.
-    private func prompt(_ text: String, images: [ImageAttachment] = [], to id: String) async {
+    /// Sends one message to a session that is ready for it. A `queued` one goes out on its own, past the busy box.
+    private func prompt(_ text: String, images: [ImageAttachment] = [], to id: String, queued: Bool = false) async {
         let payload = images.isEmpty ? nil : images.map(\.payload)
-        await send { core throws(CoreError) in
+        await send(queued: queued) { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.promptSession(path: .init(id: id), body: .json(.init(text: text, attachments: payload)))
                     .accepted
@@ -200,24 +200,8 @@ final class SessionsModel {
                 continue
             }
             pending[id]?.remove(at: index)
-            let saved = sending
-            sending = false
-            await prompt(message.text, images: message.images, to: id)
-            sending = saved
+            await prompt(message.text, images: message.images, to: id, queued: true)
             if problem != nil, selection == id, reply.isEmpty { reply = message.text }
-        }
-    }
-
-    /// The messages still waiting: those the thread doesn't show yet.
-    func waiting(_ id: String) -> [PendingMessage] {
-        guard let queued = pending[id], !queued.isEmpty else { return [] }
-        var sent = (stores.histories[id]?.items ?? []).suffix(40).compactMap { item -> String? in
-            if case .user(let text) = item.content { text } else { nil }
-        }
-        return queued.filter { message in
-            guard !message.queued, let index = sent.firstIndex(of: message.text) else { return true }
-            sent.remove(at: index)
-            return false
         }
     }
 
@@ -248,8 +232,6 @@ final class SessionsModel {
             _ = try await core.call { try await $0.endSession(path: .init(id: id)).accepted }
         }
     }
-
-    func changesFor(_ id: String) -> Changes? { changes[id] }
 
     /// Opens the side panel on a tab.
     func open(_ tab: SidePanel) {
@@ -369,8 +351,8 @@ final class SessionsModel {
         let listed = try? await connection.call {
             try await $0.listSessionFiles(path: .init(id: id)).ok.body.json.files
         }
-        files[id] = listed ?? []
-        if listed == nil { files[id] = nil }
+        // A failed read leaves it unloaded, so the next "@" tries again.
+        files[id] = listed
     }
 
     /// Puts a session's files back as a checkpoint holds them, then reads the changes again.
@@ -396,8 +378,6 @@ final class SessionsModel {
 
     /// The session whose branch is being pushed for a pull request.
     var pushing: String?
-
-    /// Commits and pushes the session's branch, opens a pull request, and shows it in the browser.
     /// The session whose branch is being renamed (Rename Branch…).
     var naming: String?
 
@@ -491,193 +471,21 @@ final class SessionsModel {
         }
     }
 
-    /// Runs one request to Core with the box busy, and keeps its failure in words.
-    private func send(_ request: (CoreConnection) async throws(CoreError) -> Void) async {
-        guard !sending else { return }
+    /// Runs one request to Core with the box busy, and keeps its failure in words. A `queued` message goes out whether
+    /// or not the box is busy, and leaves it as it is: only the person's own requests make it busy.
+    private func send(queued: Bool = false, _ request: (CoreConnection) async throws(CoreError) -> Void) async {
+        guard queued || !sending else { return }
         guard let connection = connection() else {
             problem = "This Mac isn't connected to a Core yet."
             return
         }
-        sending = true
+        if !queued { sending = true }
         problem = nil
-        defer { sending = false }
+        defer { if !queued { sending = false } }
         do {
             try await request(connection)
         } catch {
             problem = error.line
         }
-    }
-
-    /// The list for what the person chose, at `now`.
-    func list(at now: Date = .now) -> SessionList {
-        // Archived sessions leave the list; Find still finds them.
-        let sessions = query.isEmpty ? stores.sessions.records.filter { $0.archived != true } : stores.sessions.records
-        return SessionList(
-            sessions: sessions, projects: stores.projects.records, query: query,
-            project: projectFilter, now: now)
-    }
-
-    var selected: Session? { selection.flatMap { stores.sessions[$0] } }
-
-    /// What a session did last, from its conversation once loaded: its newest step, or the start of its newest answer.
-    func lastAction(_ id: String) -> String? {
-        for item in (stores.histories[id]?.items ?? []).reversed() {
-            switch item.content {
-            case .step(let step): return StepText.title(step)
-            case .message(let message):
-                if let sentence = Self.firstSentence(message.text) { return sentence }
-            default: continue
-            }
-        }
-        return nil
-    }
-
-    /// The first sentence of prose in an answer, as read: code blocks and tables skipped, Markdown marks left out.
-    nonisolated static func firstSentence(_ text: String) -> String? {
-        var fenced = false
-        for raw in text.split(separator: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") {
-                fenced.toggle()
-                continue
-            }
-            if fenced || line.hasPrefix("|") || line.hasPrefix(">") { continue }
-            let read = (try? AttributedString(markdown: line)).map { String($0.characters) } ?? line
-            let plain = read.trimmingCharacters(in: .whitespaces.union(.init(charactersIn: "#*-")))
-            guard !plain.isEmpty else { continue }
-            if let end = plain.range(of: ". ") { return String(plain[...end.lowerBound]) }
-            if let end = plain.range(of: ": ") { return String(plain[..<end.lowerBound]) }
-            return plain
-        }
-        return nil
-    }
-
-    /// The paths that differ on the session's branch, once read.
-    func changedPaths(_ id: String) -> [String] {
-        guard case .loaded(let files) = changes[id] else { return [] }
-        return files.map(\.path)
-    }
-
-    /// The size of what's on the session's branch: the machine's diff once read, else the edits in its conversation.
-    /// A file made by a command is only in the first.
-    func changeCounts(_ id: String) -> (added: Int, removed: Int)? {
-        guard case .loaded(let files) = changes[id] else { return editCounts(id) }
-        guard !files.isEmpty else { return nil }
-        let counts = files.map { DiffLine.counts(DiffLine.lines(patch: $0.patch)) }
-        return (counts.map(\.added).reduce(0, +), counts.map(\.removed).reduce(0, +))
-    }
-
-    /// The size of a session's edits, once its conversation is loaded.
-    private func editCounts(_ id: String) -> (added: Int, removed: Int)? {
-        guard let edits = stores.histories[id]?.edits, !edits.isEmpty else { return nil }
-        let counts = edits.map { DiffLine.counts(DiffLine.lines(old: $0.oldText, new: $0.newText)) }
-        return (counts.map(\.added).reduce(0, +), counts.map(\.removed).reduce(0, +))
-    }
-
-    /// Opens the `n`th session in the list's order (⌘1…9).
-    func jump(_ n: Int) {
-        let order = list().order
-        if order.indices.contains(n - 1) { selection = order[n - 1].id }
-    }
-
-    /// The project's name, or nil when this Mac doesn't know it.
-    func projectName(_ id: String) -> String? { stores.projects[id]?.name }
-
-    /// What the session's machine says about its agent: its name, modes and models.
-    func agentInfo(_ session: Session) -> Components.Schemas.AgentInfo? {
-        stores.runners[session.runnerId]?.agents.first { $0.id == session.agent }
-    }
-
-    /// The agent's name as its machine gives it ("Claude Code"), or its id. The one name used everywhere.
-    func agentName(_ session: Session) -> String {
-        agentInfo(session)?.name ?? session.agent.capitalized
-    }
-
-    /// The machine's name, or nil when this Mac doesn't know it.
-    func machineName(_ id: String) -> String? { stores.runners[id]?.name }
-
-    /// Selects the session before (-1) or after (+1) the open one, in the list's order. Nothing open picks the first.
-    func move(_ delta: Int) {
-        let order = list().order.map(\.id)
-        guard !order.isEmpty else { return }
-        guard let current = selection.flatMap(order.firstIndex(of:)) else {
-            selection = order.first
-            return
-        }
-        selection = order[max(0, min(order.count - 1, current + delta))]
-    }
-
-    func toggleFold(_ group: String) {
-        if folded.contains(group) { folded.remove(group) } else { folded.insert(group) }
-    }
-
-    func toggleEarlier(_ project: String) {
-        if showsEarlier.contains(project) { showsEarlier.remove(project) } else { showsEarlier.insert(project) }
-    }
-}
-
-/// The side panel's tabs.
-enum SidePanel: String, CaseIterable, Sendable {
-    case changes, plan, files, usage
-
-    var title: String {
-        switch self {
-        case .changes: "Changes"
-        case .plan: "Plan"
-        case .files: "Files"
-        case .usage: "Usage"
-        }
-    }
-}
-
-/// A session's changes against its base branch, from its machine.
-enum Changes: Equatable {
-    case loaded([File])
-    case failed(String)
-
-    struct File: Equatable {
-        let path: String
-        /// added, modified, deleted or renamed.
-        let status: String
-        let patch: String
-    }
-}
-
-/// A message for a session that its agent hasn't picked up yet: sent and on its way, or queued here until the
-/// session can take it.
-struct PendingMessage: Equatable {
-    let text: String
-    var images: [ImageAttachment] = []
-    var queued = false
-    var sentAt = Date.now
-}
-
-extension Session {
-    /// Core takes a new message now: it waits for one, or was interrupted.
-    var takesPrompt: Bool { state == .waiting || state == .interrupted }
-    /// Its files can be put back: the agent isn't working on them.
-    /// Its branch can go up as a pull request: the agent isn't in the middle of a step.
-    var canOpenPullRequest: Bool { takesPrompt || state.isOver }
-    var canRewind: Bool { ![.starting, .working, .asking].contains(state) }
-    /// The pull request opened from one of its branches, if there is one.
-    func pullRequest(_ branch: String?) -> URL? {
-        (branches ?? []).first { $0.name == branch }?.prUrl.flatMap(URL.init(string:))
-    }
-    /// A name for changes the agent made without a branch, the way a developer would write it: a type from the
-    /// title's words (`fix/`, `docs/`, `test/`, else `feat/`) and the title as a slug.
-    var suggestedBranch: String {
-        let words = title.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)
-        let type =
-            if words.contains(where: { ["fix", "bug", "broken", "crash", "error"].contains($0) }) {
-                "fix"
-            } else if words.contains(where: { ["readme", "docs", "doc", "documentation", "md"].contains($0) }) {
-                "docs"
-            } else if words.contains(where: { ["test", "tests"].contains($0) }) {
-                "test"
-            } else {
-                "feat"
-            }
-        let slug = words.prefix(6).joined(separator: "-")
-        return "\(type)/\(slug.isEmpty ? "change" : String(slug.prefix(48)))"
     }
 }

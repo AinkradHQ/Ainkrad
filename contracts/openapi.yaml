@@ -503,6 +503,7 @@ paths:
               schema: { $ref: "#/components/schemas/Session" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "502": { description: "GitHub refused or didn't answer" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
@@ -551,6 +552,7 @@ paths:
         "204": { description: Taken back }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /sessions/{id}/rewind:
@@ -572,6 +574,7 @@ paths:
         "204": { description: Put back }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /sessions/{id}/restore:
@@ -587,6 +590,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict", description: "This AI Session wasn't deleted." }
 
   /sessions/{id}/updates:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -646,6 +650,8 @@ paths:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "413": { description: "The body is larger than every image at its largest plus the text" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /sessions/{id}/answer:
@@ -696,6 +702,7 @@ paths:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /sessions/{id}/config:
@@ -718,6 +725,7 @@ paths:
         "202": { description: "Sent to the machine; the new settings arrive as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /sessions/{id}/end:
@@ -972,7 +980,9 @@ components:
         branch: { type: [string, "null"], description: "The branch checked out now; null before the agent makes one" }
         branches:
           type: array
-          description: Every branch the session made, oldest first, each with its pull request once opened.
+          description: >-
+            Every branch the session made, oldest first, each with its pull request once opened. Core always
+            sends it; events stored before it existed leave it out, so clients read it as empty then.
           items: { $ref: "#/components/schemas/SessionBranch" }
         mode: { type: [string, "null"] }
         pending_ask:
@@ -992,7 +1002,11 @@ components:
         prompt:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
-        archived: { type: boolean, description: "Put away: lists leave it out, search still finds it." }
+        archived:
+          type: boolean
+          description: >-
+            Put away: lists leave it out, search still finds it. Core always sends it; events stored before it
+            existed leave it out, so clients read it as false then.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     SessionBranch:
@@ -1068,6 +1082,7 @@ components:
         mode: default
         pending_ask: null
         usage: { input: 0, output: 0, cost_usd: null }
+        archived: false
         created_at: "2026-12-04T10:00:00Z"
         updated_at: "2026-12-04T10:00:00Z"
 

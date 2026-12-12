@@ -9,7 +9,7 @@ use laravel::model::{create, update};
 
 use crate::event_log;
 use crate::http::errors::problem;
-use crate::hub::{Hub, NoReply};
+use crate::hub::Hub;
 use crate::logins;
 use crate::models::{Device, Kind, Project, Session, State};
 use crate::session_state::{self, Action, Input, Snapshot};
@@ -32,6 +32,14 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
     let runner_id = pick_runner(&hub, new.runner_id.or(new.project.runner_id.clone())).await?;
     // Without one, the agent makes its own branches as it works, named the way the repo names them.
     let branch = new.branch;
+    if let Some(name) = &branch
+        && branches_on_repo(&new.project).await?.contains(name)
+    {
+        return Err(problem(
+            422,
+            "Another session on this repo already uses that branch.",
+        ));
+    }
     let session = db::transaction(async |_| {
         let session = create!(Session {
             id: String::from(SessionId::generate()),
@@ -132,10 +140,18 @@ pub async fn prompt(
     send_moved(session, Input::Machine(&SessionState::Working, None), frame).await
 }
 
-/// Images in a prompt: at most four PNG, JPEG, GIF or WebP files of up to 5 MB each.
+/// The most images one prompt carries.
+pub const MAX_IMAGES: usize = 4;
+/// The most base64 text one image may be: base64 grows by a third, so 5 MB of image is about
+/// 6.7 MB of text.
+pub const MAX_IMAGE_BYTES: usize = 7_000_000;
+/// The largest prompt body: every image at its largest, plus room for the text and the JSON.
+pub const MAX_PROMPT_BODY: usize = MAX_IMAGES * MAX_IMAGE_BYTES + 2_000_000;
+
+/// Images in a prompt: at most [`MAX_IMAGES`] PNG, JPEG, GIF or WebP files of up to 5 MB each.
 fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
     const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-    if attachments.len() > 4 {
+    if attachments.len() > MAX_IMAGES {
         return Err(problem(422, "Send at most four images at a time."));
     }
     for image in attachments {
@@ -150,8 +166,7 @@ fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
                 "Only PNG, JPEG, GIF and WebP images can be sent.",
             ));
         }
-        // Base64 grows by a third: 5 MB of image is about 6.7 MB of text.
-        if data.len() > 7_000_000 {
+        if data.len() > MAX_IMAGE_BYTES {
             return Err(problem(422, "Each image can be at most 5 MB."));
         }
     }
@@ -263,6 +278,10 @@ pub async fn delete(session: &mut Session, gone: bool) -> laravel::Result<()> {
     if gone && !matches!(session.state, State::Ended | State::Failed) {
         return Err(problem(409, "End this AI Session before you delete it."));
     }
+    // Restoring a live one would announce it as created a second time.
+    if !gone && session.deleted_at.is_none() {
+        return Err(problem(409, "This AI Session wasn't deleted."));
+    }
     let deleted_at = gone.then(|| laravel::now().timestamp());
     db::transaction(async |_| {
         update!(session { deleted_at }).await?;
@@ -275,216 +294,6 @@ pub async fn delete(session: &mut Session, gone: bool) -> laravel::Result<()> {
         Ok(())
     })
     .await
-}
-
-/// The session's files from its machine, for `@` mentions: `{files: [...]}`.
-pub async fn files(session: &Session) -> laravel::Result<serde_json::Value> {
-    check(session, Action::Diff, "The session hasn't started yet.")?;
-    let hub = laravel::resolve::<Hub>().await?;
-    let session_id = session.id.clone();
-    let reply = hub
-        .request(&session.runner_id, |req| Down::SessionFiles {
-            req,
-            session_id: session_id.into(),
-        })
-        .await
-        .map_err(|why| match why {
-            NoReply::Offline => problem(503, "That machine isn't connected."),
-            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
-        })?;
-    match (reply.ok, reply.data) {
-        (true, Some(data)) => Ok(data),
-        _ => Err(problem(409, "The machine couldn't list the files.")),
-    }
-}
-
-/// Puts the session's files back as a checkpoint holds them, on its machine.
-pub async fn rewind(session: &Session, checkpoint: String) -> laravel::Result<()> {
-    check(
-        session,
-        Action::Rewind,
-        "Stop it first: it's working on these files.",
-    )?;
-    let hub = laravel::resolve::<Hub>().await?;
-    let session_id = session.id.clone();
-    let reply = hub
-        .request(&session.runner_id, |req| Down::SessionRewind {
-            req,
-            session_id: session_id.into(),
-            checkpoint,
-        })
-        .await
-        .map_err(|why| match why {
-            NoReply::Offline => problem(503, "That machine isn't connected."),
-            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
-        })?;
-    if reply.ok {
-        Ok(())
-    } else {
-        tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't rewind");
-        Err(problem(409, "The machine couldn't put the files back."))
-    }
-}
-
-/// Takes one hunk back in the session's worktree, on its machine.
-pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
-    check(session, Action::Diff, "The session hasn't started yet.")?;
-    let hub = laravel::resolve::<Hub>().await?;
-    let session_id = session.id.clone();
-    let reply = hub
-        .request(&session.runner_id, |req| Down::SessionRevert {
-            req,
-            session_id: session_id.into(),
-            patch,
-        })
-        .await
-        .map_err(|why| match why {
-            NoReply::Offline => problem(503, "That machine isn't connected."),
-            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
-        })?;
-    if reply.ok {
-        Ok(())
-    } else {
-        tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't revert a hunk");
-        Err(problem(
-            409,
-            "That change no longer matches the file, so it was left as it is. Check the changes again.",
-        ))
-    }
-}
-
-/// Pushes one of the session's branches (the one checked out when `branch` is `None`; in a
-/// worktree with no branch yet, `branch` is made) and opens its pull request, or finds the one
-/// already open. Its title is the branch's last commit, so each branch reads as its own change.
-pub async fn open_pr(mut session: Session, branch: Option<String>) -> laravel::Result<Session> {
-    check(&session, Action::Diff, "The session hasn't started yet.")?;
-    let project = Project::find(&session.project_id)
-        .await?
-        .ok_or_else(|| problem(409, "This session's project was deleted."))?;
-    let url = project
-        .repo_url
-        .clone()
-        .ok_or_else(|| problem(409, "This project has no repo to open a pull request on."))?;
-    let hub = laravel::resolve::<Hub>().await?;
-    let session_id = session.id.clone();
-    let message = session.title.clone();
-    let reply = hub
-        .request_within(
-            &session.runner_id,
-            std::time::Duration::from_secs(60),
-            |req| Down::SessionPush {
-                req,
-                session_id: session_id.into(),
-                branch,
-                message,
-            },
-        )
-        .await
-        .map_err(|why| match why {
-            NoReply::Offline => problem(503, "That machine isn't connected."),
-            NoReply::Timeout => problem(
-                503,
-                "The machine didn't finish the push in time. Try again.",
-            ),
-        })?;
-    let data = match (reply.ok, reply.data) {
-        (true, Some(data)) => data,
-        _ => {
-            let why = reply.error.unwrap_or_default();
-            tracing::warn!(session = %session.id, error = %why, "the machine couldn't push");
-            // Said so the person can fix it: a missing name, a taken one, one git refuses.
-            let said = if why.contains("Name a branch") {
-                "Name a branch for these changes first."
-            } else if why.contains("already exists") {
-                "A branch with that name already exists. Pick another."
-            } else if why.contains("isn't a branch name") {
-                "Git doesn't accept that branch name."
-            } else if why.contains("has no branch") {
-                "This AI Session has no such branch."
-            } else {
-                "The machine couldn't push the branch."
-            };
-            return Err(problem(409, said));
-        }
-    };
-    let text = |key: &str| data[key].as_str().unwrap_or_default().to_owned();
-    let pushed = text("branch");
-    let names: Vec<String> = serde_json::from_value(data["names"].clone()).unwrap_or_default();
-    let current = data["current"].as_str().map(str::to_owned);
-    let title = Some(text("subject"))
-        .filter(|subject| !subject.is_empty())
-        .unwrap_or_else(|| session.title.clone());
-    let base = (session.base != "HEAD").then(|| session.base.clone());
-    let body = format!(
-        "From an AI Session. Its task:\n\n> {}",
-        session.prompt.replace('\n', "\n> ")
-    );
-    let pr = crate::github::open_pr(&url, &pushed, base.as_deref(), &title, &body).await?;
-    db::transaction(async |_| {
-        let mut snapshot = Snapshot::of(&session);
-        snapshot.branches(current, &names);
-        if let Some(entry) = snapshot.branches.iter_mut().find(|b| b.name == pushed) {
-            entry.pr_url = Some(pr);
-        } else {
-            snapshot.branches.push(api::SessionBranch {
-                name: pushed,
-                pr_url: Some(pr),
-            });
-        }
-        session_updates::save(&mut session, snapshot).await
-    })
-    .await?;
-    Ok(session)
-}
-
-/// Renames the branch the session is on (or makes one for changes made without), before its pull request opens.
-pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<Session> {
-    check(&session, Action::Diff, "The session hasn't started yet.")?;
-    if session.pull_request_open() {
-        return Err(problem(
-            409,
-            "Its pull request is open from this branch, so its name stays.",
-        ));
-    }
-    let hub = laravel::resolve::<Hub>().await?;
-    let session_id = session.id.clone();
-    let reply = hub
-        .request(&session.runner_id, |req| Down::SessionBranch {
-            req,
-            session_id: session_id.into(),
-            name,
-        })
-        .await
-        .map_err(|why| match why {
-            NoReply::Offline => problem(503, "That machine isn't connected."),
-            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
-        })?;
-    let data = match (reply.ok, reply.data) {
-        (true, Some(data)) => data,
-        _ => {
-            let why = reply.error.unwrap_or_default();
-            tracing::warn!(session = %session.id, error = %why, "the machine couldn't name the branch");
-            return Err(problem(
-                409,
-                if why.contains("already exists") {
-                    "A branch with that name already exists. Pick another."
-                } else if why.contains("isn't a branch name") {
-                    "Git doesn't accept that branch name."
-                } else {
-                    "The machine couldn't rename the branch."
-                },
-            ));
-        }
-    };
-    let names: Vec<String> = serde_json::from_value(data["names"].clone()).unwrap_or_default();
-    let current = data["current"].as_str().map(str::to_owned);
-    db::transaction(async |_| {
-        let mut snapshot = Snapshot::of(&session);
-        snapshot.branches(current, &names);
-        session_updates::save(&mut session, snapshot).await
-    })
-    .await?;
-    Ok(session)
 }
 
 /// Ends the session at once; the machine hears now, or on its next hello.
@@ -503,31 +312,12 @@ pub async fn end(session: Session) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The session's changes against its base, computed by the machine.
-pub async fn diff(session: &Session) -> laravel::Result<serde_json::Value> {
-    check(session, Action::Diff, "The session hasn't started yet.")?;
-    let hub = laravel::resolve::<Hub>().await?;
-    let session_id = session.id.clone();
-    let reply = hub
-        .request(&session.runner_id, |req| Down::SessionDiff {
-            req,
-            session_id: session_id.into(),
-        })
-        .await
-        .map_err(|why| match why {
-            NoReply::Offline => problem(503, "That machine isn't connected."),
-            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
-        })?;
-    match (reply.ok, reply.data) {
-        (true, Some(data)) => Ok(data),
-        _ => {
-            tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't compute a diff");
-            Err(problem(409, "The machine couldn't compute the diff."))
-        }
-    }
-}
-
-fn check(session: &Session, action: Action, message: &'static str) -> laravel::Result<()> {
+/// 409 with `message` unless `action` makes sense in the session's state.
+pub(crate) fn check(
+    session: &Session,
+    action: Action,
+    message: &'static str,
+) -> laravel::Result<()> {
     if session_state::allows(session.state, action) {
         Ok(())
     } else {
@@ -571,6 +361,31 @@ async fn moved(mut session: Session, input: Input<'_>) -> laravel::Result<()> {
         db::transaction(async |_| session_updates::save(&mut session, snapshot).await).await?;
     }
     Ok(())
+}
+
+/// Every branch of every session on the project's repo, deleted ones included: sessions of
+/// projects on one repo share its clone on the machine, so a name can't be used twice.
+async fn branches_on_repo(project: &Project) -> laravel::Result<Vec<String>> {
+    let projects: Vec<String> = match &project.repo_url {
+        Some(url) => Project::query()
+            .filter(Project::repo_url.eq(url.clone()))
+            .get()
+            .await?
+            .into_iter()
+            .map(|project| project.id)
+            .collect(),
+        None => vec![project.id.clone()],
+    };
+    Ok(Session::query()
+        .filter(Session::project_id.is_in(&projects))
+        .get()
+        .await?
+        .into_iter()
+        .flat_map(|session| {
+            let made = session.branches.0.into_iter().map(|b| b.name);
+            session.branch.into_iter().chain(made)
+        })
+        .collect())
 }
 
 /// The asked-for machine, else the only one linked now.

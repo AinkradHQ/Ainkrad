@@ -57,10 +57,10 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
             route.get("/sessions/{session}/files", session_history::files);
-            // Up to four images of 5 MB each, base64 in the JSON.
+            // Images ride base64 in the JSON: the limit follows the image limits.
             route
                 .post("/sessions/{session}/prompt", session_actions::prompt)
-                .middleware(LimitBody::megabytes(30));
+                .middleware(LimitBody::bytes(crate::sessions::MAX_PROMPT_BODY));
             route.post("/sessions/{session}/answer", session_actions::answer);
             route.post("/sessions/{session}/cancel", session_actions::cancel);
             route.post("/sessions/{session}/mode", session_actions::mode);

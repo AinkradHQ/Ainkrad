@@ -1,0 +1,97 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+
+/// The side panel's tabs.
+enum SidePanel: String, CaseIterable, Sendable {
+    case changes, plan, files, usage
+
+    var title: String {
+        switch self {
+        case .changes: "Changes"
+        case .plan: "Plan"
+        case .files: "Files"
+        case .usage: "Usage"
+        }
+    }
+}
+
+/// A session's changes against its base branch, from its machine.
+enum Changes: Equatable {
+    case loaded([File])
+    case failed(String)
+
+    struct File: Equatable {
+        let path: String
+        /// added, modified, deleted or renamed.
+        let status: String
+        let patch: String
+    }
+}
+
+/// A message for a session that its agent hasn't picked up yet: sent and on its way, or queued here until the
+/// session can take it.
+struct PendingMessage: Equatable {
+    let text: String
+    var images: [ImageAttachment] = []
+    var queued = false
+    var sentAt = Date.now
+}
+
+extension Session {
+    /// Core takes a new message now: it waits for one, or was interrupted.
+    var takesPrompt: Bool { state == .waiting || state == .interrupted }
+    /// Its branch can go up as a pull request: the agent isn't in the middle of a step.
+    var canOpenPullRequest: Bool { takesPrompt || state.isOver }
+    /// Its files can be put back: the agent isn't working on them.
+    var canRewind: Bool { !state.isBusy }
+    /// The pull request opened from one of its branches, if there is one.
+    func pullRequest(_ branch: String?) -> URL? {
+        (branches ?? []).first { $0.name == branch }?.prUrl.flatMap(URL.init(string:))
+    }
+    /// A name for changes the agent made without a branch, the way a developer would write it: a type from the
+    /// title's words (`fix/`, `docs/`, `test/`, else `feat/`) and the title as a slug.
+    var suggestedBranch: String {
+        let words = title.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)
+        let type =
+            if words.contains(where: { ["fix", "bug", "broken", "crash", "error"].contains($0) }) {
+                "fix"
+            } else if words.contains(where: { ["readme", "docs", "doc", "documentation", "md"].contains($0) }) {
+                "docs"
+            } else if words.contains(where: { ["test", "tests"].contains($0) }) {
+                "test"
+            } else {
+                "feat"
+            }
+        let slug = words.prefix(6).joined(separator: "-")
+        return "\(type)/\(slug.isEmpty ? "change" : String(slug.prefix(48)))"
+    }
+}
+
+extension CoreStores {
+    /// How many more sessions a machine can run now, like "2 of 4 free"; nil when it hasn't said how many it runs.
+    func slots(of runner: Runner) -> String? {
+        guard let total = runner.slots, total > 0 else { return nil }
+        // A Ready session gives its slot up when another needs it: only running ones count.
+        let busy = sessions.records.filter { $0.runnerId == runner.id && $0.state.isBusy }.count
+        return busy >= total ? "all \(total) busy, it waits" : "\(total - busy) of \(total) free"
+    }
+
+    /// What the session's machine says about its agent: its name, modes and models.
+    func agentInfo(_ session: Session) -> Components.Schemas.AgentInfo? {
+        runners[session.runnerId]?.agents.first { $0.id == session.agent }
+    }
+
+    /// The agent's name as its machine gives it ("Claude Code"), or its id. The one name used everywhere: the
+    /// window, the bell and the running menu.
+    func agentName(_ session: Session) -> String {
+        agentInfo(session)?.name ?? session.agent.capitalized
+    }
+}
+
+extension SessionTimeline.ContextUsage {
+    /// How full the context is, as the footer and the side panel say it: "42%".
+    var percent: String { "\(Int((fraction * 100).rounded()))%" }
+    /// Nearly full: its meter turns to the caution tone.
+    var nearlyFull: Bool { fraction >= CoreMeter.nearlyFull }
+}

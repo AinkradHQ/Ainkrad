@@ -7,12 +7,18 @@
 //! don't keep the unknown content.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{AgentInfo, SessionState, SessionUpdateRow};
 use crate::ids::{DeviceId, SessionId};
+
+/// How long Core waits for a machine's reply to a request; the machine answers within it.
+pub const REPLY_WITHIN: Duration = Duration::from_secs(10);
+/// How long Core waits for a push, which reaches the network; the machine answers within it.
+pub const PUSH_WITHIN: Duration = Duration::from_secs(60);
 
 /// Machine → Core.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,6 +71,9 @@ pub enum Up {
         /// Why not, when it didn't.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// What went wrong, for the cases Core tells the person apart; older machines leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<ReplyError>,
     },
     /// The answer to [`Down::Ping`].
     #[serde(rename = "pong")]
@@ -72,6 +81,55 @@ pub enum Up {
     /// A frame type this build does not know. Skip it.
     #[serde(other)]
     Unknown,
+}
+
+/// Why a request failed, in [`Up::Reply`]: Core turns each into its own sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyError {
+    /// The session has no repo (or no worktree) on this machine.
+    NoRepo,
+    /// A push from a worktree with no branch, and none was named.
+    NoBranchName,
+    /// A branch with that name is there already.
+    BranchExists,
+    /// A name git doesn't accept as a branch.
+    BadBranchName,
+    /// The session has no branch with that name.
+    NoSuchBranch,
+    /// The branch the session started from, which a push or rename never touches.
+    BaseBranch,
+    /// The branch checked out isn't the one Core expected.
+    BranchMoved,
+    /// A patch to take back no longer matches the files.
+    PatchMismatch,
+    /// Anything else, or a code this build does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// The session's branches, as a machine reports them in a reply.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchesReply {
+    /// The branch checked out; `None` while the worktree is detached.
+    #[serde(default)]
+    pub current: Option<String>,
+    /// Every branch it made that still exists, oldest first.
+    #[serde(default)]
+    pub names: Vec<String>,
+}
+
+/// The reply to [`Down::SessionPush`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushReply {
+    /// The branch pushed.
+    pub branch: String,
+    /// Its last commit's subject.
+    pub subject: String,
+    /// The session's branches after the push; left out when they couldn't be read, and Core
+    /// keeps the list it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branches: Option<BranchesReply>,
 }
 
 /// Where a machine's copy of a session stands, sent in [`Up::Hello`].
@@ -163,8 +221,8 @@ pub enum Down {
         session_id: SessionId,
     },
     /// Push one of the session's branches to the repo; on the branch checked out, commit what is
-    /// left uncommitted (with `message`) first. Answered by [`Up::Reply`] with
-    /// `{branch, subject, current, names}`: `subject` is its last commit's.
+    /// left uncommitted (with `message`) first. Answered by [`Up::Reply`] with a [`PushReply`],
+    /// within [`PUSH_WITHIN`].
     #[serde(rename = "session.push")]
     SessionPush {
         /// Echoed in the reply.
@@ -178,7 +236,7 @@ pub enum Down {
         message: String,
     },
     /// Name the branch checked out `name`, or make it there when the worktree has no branch yet.
-    /// Answered by [`Up::Reply`] with `{current, names}`.
+    /// Answered by [`Up::Reply`] with a [`BranchesReply`].
     #[serde(rename = "session.branch")]
     SessionBranch {
         /// Echoed in the reply.
@@ -187,6 +245,9 @@ pub enum Down {
         session_id: SessionId,
         /// The new name.
         name: String,
+        /// The branch Core expects checked out (`None`: detached); a different one is refused.
+        #[serde(default)]
+        from: Option<String>,
     },
     /// Put the session's files back as a checkpoint holds them. Answered by [`Up::Reply`].
     #[serde(rename = "session.rewind")]
@@ -350,6 +411,27 @@ mod tests {
             json!({ "t": "session.state", "session_id": "ses_1", "state": "failed", "error": "spawn failed" }),
         );
         round_trip::<Up>(json!({ "t": "reply", "req": 7, "ok": true, "data": { "files": [] } }));
+        let failed: Up = round_trip(
+            json!({ "t": "reply", "req": 8, "ok": false, "error": "taken", "code": "branch_exists" }),
+        );
+        assert!(matches!(
+            failed,
+            Up::Reply {
+                code: Some(ReplyError::BranchExists),
+                ..
+            }
+        ));
+        let newer: Up = serde_json::from_value(
+            json!({ "t": "reply", "req": 9, "ok": false, "code": "disk_full" }),
+        )
+        .unwrap();
+        assert!(matches!(
+            newer,
+            Up::Reply {
+                code: Some(ReplyError::Other),
+                ..
+            }
+        ));
         round_trip::<Up>(json!({ "t": "pong" }));
     }
 

@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// How far TextEditor indents its first line: the placeholder sits there too.
+private let editorInset: CGFloat = 5
+/// The tallest the text gets, about eight lines, before it scrolls.
+private let maxTextHeight: CGFloat = Space.s8 * 6
+
 /// Where a person writes to an agent: several lines of text over a row of tools, with the send button at the right end.
 /// Return sends, ⇧Return makes a new line. The send button dims while there is nothing to send. One field surface holds
 /// it all, so the tools read as part of the box.
@@ -13,7 +18,6 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
     let tools: Tools
     let trailing: Trailing
     @FocusState private var ownFocus: Bool
-    @Environment(\.corePalette) private var palette
 
     /// - Parameters:
     ///   - minHeight: the text's height while empty; it grows with the text to about eight lines, then scrolls.
@@ -48,9 +52,7 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
                 sendButton
             }
         }
-        .padding(.horizontal, Space.s2)
-        .padding(.top, Space.s2)
-        .padding(.bottom, Space.s2)
+        .padding(Space.s2)
         .coreFieldSurface(focused: focused, radius: Radius.cardMac)
     }
 
@@ -59,9 +61,10 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
             .coreFont(size: MacTextSize.body)
             .foregroundStyle(GlassInk.primary)
             .scrollContentBackground(.hidden)
-            // TextEditor has no placeholder; drawn where its first line sits (the editor indents its text 5 pt).
+            // TextEditor has no placeholder; drawn where its first line sits.
             .coreFieldPlaceholder(
-                placeholder, empty: text.isEmpty, size: MacTextSize.body, alignment: .topLeading, lines: nil, inset: 5
+                placeholder, empty: text.isEmpty, size: MacTextSize.body, alignment: .topLeading, lines: nil,
+                inset: editorInset
             )
             .focusEffectDisabled()
             .onKeyPress(.return, phases: .down) { press in
@@ -69,7 +72,7 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
                 submit()
                 return .handled
             }
-            .frame(minHeight: minHeight, maxHeight: Space.s8 * 6)
+            .frame(minHeight: minHeight, maxHeight: maxTextHeight)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, Space.s1)
             .accessibilityLabel(placeholder)

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use ainkrad_runner::Error;
 use ainkrad_runner::workspace::{FileDiff, TOO_LARGE, Workspace};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -248,7 +249,10 @@ fn the_agent_makes_its_branches_and_each_one_pushes() {
     // It starts detached at the base, with no branch of its own.
     let work = ws.prepare("ses_1", Some(&url), None, "HEAD").unwrap();
     assert_eq!(ws.branches("ses_1").unwrap(), (None, vec![]));
-    assert!(ws.push("ses_1", None, "x", &env).is_err());
+    assert!(matches!(
+        ws.push("ses_1", None, "x", &env),
+        Err(Error::NoBranchName)
+    ));
 
     // Like a developer: one branch per change, each from the base.
     git(&work, &["switch", "-qc", "feat/greeting"]);
@@ -280,11 +284,32 @@ fn the_agent_makes_its_branches_and_each_one_pushes() {
         git(&origin, &["show", "fix/readme:README.md"]),
         "hello, fixed"
     );
-    assert!(ws.push("ses_1", Some("feat/nope"), "x", &env).is_err());
+    assert!(matches!(
+        ws.push("ses_1", Some("feat/nope"), "x", &env),
+        Err(Error::NoSuchBranch(_))
+    ));
+    // The bare clone holds every branch of the repo: only the session's own push.
+    assert!(matches!(
+        ws.push("ses_1", Some("main"), "x", &env),
+        Err(Error::BaseBranch(_))
+    ));
+    assert!(matches!(
+        ws.push("ses_1", Some("dev"), "x", &env),
+        Err(Error::NoSuchBranch(_))
+    ));
 
     // Renamed before its pull request: the old name leaves the list.
-    ws.name_branch("ses_1", "fix/readme-wording").unwrap();
-    assert!(ws.name_branch("ses_1", "feat/greeting").is_err());
+    // Core's view of the branch checked out must match the machine's.
+    assert!(matches!(
+        ws.name_branch("ses_1", "fix/x", Some("feat/greeting")),
+        Err(Error::BranchMoved)
+    ));
+    ws.name_branch("ses_1", "fix/readme-wording", Some("fix/readme"))
+        .unwrap();
+    assert!(matches!(
+        ws.name_branch("ses_1", "feat/greeting", Some("fix/readme-wording")),
+        Err(Error::BranchExists(_))
+    ));
     assert_eq!(
         ws.branches("ses_1").unwrap().1,
         vec!["feat/greeting".to_owned(), "fix/readme-wording".to_owned()]
@@ -301,6 +326,31 @@ fn the_agent_makes_its_branches_and_each_one_pushes() {
     assert_eq!(
         ws.branches("ses_2").unwrap(),
         (Some("docs/notes".into()), vec!["docs/notes".into()])
+    );
+}
+
+#[test]
+fn branches_left_or_renamed_stay_listed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws.prepare("ses_1", Some(&url), None, "HEAD").unwrap();
+    git(&work, &["switch", "-qc", "feat/x"]);
+    ws.name_branch("ses_1", "feat/renamed", Some("feat/x"))
+        .unwrap();
+    git(&work, &["switch", "-qc", "fix/y"]);
+    assert_eq!(
+        ws.branches("ses_1").unwrap().1,
+        vec!["feat/renamed".to_owned(), "fix/y".to_owned()]
+    );
+    // A session started on its own branch keeps it after switching away.
+    let other = ws
+        .prepare("ses_2", Some(&url), Some("feat/given"), "HEAD")
+        .unwrap();
+    git(&other, &["switch", "-qc", "fix/z"]);
+    assert_eq!(
+        ws.branches("ses_2").unwrap().1,
+        vec!["feat/given".to_owned(), "fix/z".to_owned()]
     );
 }
 

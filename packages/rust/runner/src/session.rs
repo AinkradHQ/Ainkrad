@@ -14,22 +14,31 @@
 //! ponytail: one frame per row, no batching; rows aren't buffered for a dropped link or a restart
 //! (E3-7).
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex};
 
 use ainkrad_protocol::api::{Ask, AskOption, SessionState, Update};
 use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{Down, Resume, SessionStart, Up};
+use ainkrad_protocol::link::{Down, SessionStart, Up};
 use ainkrad_redact::Redactor;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 
 use crate::acp::Agent;
 use crate::outbox::{Meta, Outbox};
+use crate::requests;
 use crate::state::Config;
 use crate::workspace::Workspace;
+
+mod open;
+mod slots;
+mod turn;
+
+pub(crate) use slots::Shared;
+use slots::{resume, run};
+use turn::{Turn, relative};
 
 /// The machine's live sessions.
 pub struct Sessions {
@@ -37,76 +46,7 @@ pub struct Sessions {
     live: HashMap<SessionId, mpsc::UnboundedSender<Command>>,
 }
 
-/// What every session uses.
-pub(crate) struct Shared {
-    /// The state folder.
-    pub(crate) dir: PathBuf,
-    pub(crate) workspace: Workspace,
-    logs: PathBuf,
-    config: Config,
-    pub(crate) redactor: Redactor,
-    pub(crate) outbox: Arc<Outbox>,
-    /// For replies, which skip the outbox: Core waits on them, and a late one is no use.
-    pub(crate) up: mpsc::Sender<Up>,
-    /// One per agent process that may run at once (`max_sessions`). A session holds one only while
-    /// its agent runs: a Ready session waiting for its next prompt gives it up when another needs it.
-    slots: Arc<Semaphore>,
-    /// Sessions waiting for a slot, each asking one idle session to stop its agent.
-    wanted: AtomicUsize,
-    /// Wakes idle sessions, the one idle longest first, to check `wanted`.
-    park: Notify,
-}
-
-impl Shared {
-    /// A slot for an agent: a free one, or the one an idle session gives up. With every slot busy
-    /// working, it waits until a turn ends.
-    async fn slot(&self) -> OwnedSemaphorePermit {
-        if let Ok(slot) = Arc::clone(&self.slots).try_acquire_owned() {
-            return slot;
-        }
-        // ponytail: a request a finished session answered first stays counted, so one idle session
-        // later stops its agent for nobody; it reloads on its next prompt.
-        self.wanted.fetch_add(1, Ordering::SeqCst);
-        self.park.notify_one();
-        Arc::clone(&self.slots)
-            .acquire_owned()
-            .await
-            .unwrap_or_else(|_| unreachable!("the slots are never closed"))
-    }
-
-    /// An idle session takes one request for its slot, if there is one.
-    fn take_request(&self) -> bool {
-        self.wanted
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok()
-    }
-}
-
 /// What Core asks of a running session.
-/// One prompt: its text and the images sent with it (`{type: "image", mime_type, data, name}`).
-struct Turn {
-    text: String,
-    images: Vec<Value>,
-}
-
-impl Turn {
-    /// The ACP prompt blocks (images only when the agent takes them), and the row's attachments:
-    /// each image's name and type, never its bytes.
-    fn blocks(&self, images: bool) -> (Vec<Value>, Vec<Value>) {
-        let mut blocks = vec![json!({ "type": "text", "text": self.text })];
-        let mut attachments = Vec::new();
-        for image in &self.images {
-            if images {
-                blocks.push(json!({ "type": "image", "mimeType": image["mime_type"], "data": image["data"] }));
-            }
-            attachments.push(
-                json!({ "type": "image", "name": image["name"], "mime_type": image["mime_type"] }),
-            );
-        }
-        (blocks, attachments)
-    }
-}
-
 enum Command {
     Prompt(Turn),
     Answer { ask_id: String, option_id: String },
@@ -136,6 +76,7 @@ impl Sessions {
             slots: Arc::new(Semaphore::new(config_slots)),
             wanted: AtomicUsize::new(0),
             park: Notify::new(),
+            said: Mutex::new(HashMap::new()),
         });
         let mut live = HashMap::new();
         for (id, meta) in restored {
@@ -189,58 +130,37 @@ impl Sessions {
             Down::SessionEnd { session_id } => {
                 self.live.remove(&session_id);
                 self.shared.outbox.end(&session_id);
+                self.shared.forget(session_id.as_str());
             }
             Down::Welcome { ack, .. } => self.shared.outbox.welcome(&ack),
             Down::Ack(ack) => self.shared.outbox.ack(&ack),
             Down::SessionDiff { req, session_id } => {
-                tokio::spawn(crate::diff::reply(
-                    Arc::clone(&self.shared),
-                    req,
-                    session_id,
-                ));
+                tokio::spawn(crate::diff::reply(self.shared(), req, session_id));
             }
             Down::SessionRewind {
                 req,
                 session_id,
                 checkpoint,
             } => {
-                tokio::spawn(crate::push::rewind(
-                    Arc::clone(&self.shared),
-                    req,
-                    session_id,
-                    checkpoint,
-                ));
+                tokio::spawn(requests::rewind(self.shared(), req, session_id, checkpoint));
             }
             Down::SessionFiles { req, session_id } => {
-                tokio::spawn(crate::push::files(
-                    Arc::clone(&self.shared),
-                    req,
-                    session_id,
-                ));
+                tokio::spawn(requests::files(self.shared(), req, session_id));
             }
             Down::SessionRevert {
                 req,
                 session_id,
                 patch,
             } => {
-                tokio::spawn(crate::push::revert(
-                    Arc::clone(&self.shared),
-                    req,
-                    session_id,
-                    patch,
-                ));
+                tokio::spawn(requests::revert(self.shared(), req, session_id, patch));
             }
             Down::SessionBranch {
                 req,
                 session_id,
                 name,
+                from,
             } => {
-                tokio::spawn(crate::push::name(
-                    Arc::clone(&self.shared),
-                    req,
-                    session_id,
-                    name,
-                ));
+                tokio::spawn(requests::name(self.shared(), req, session_id, name, from));
             }
             Down::SessionPush {
                 req,
@@ -248,16 +168,15 @@ impl Sessions {
                 branch,
                 message,
             } => {
-                tokio::spawn(crate::push::reply(
-                    Arc::clone(&self.shared),
-                    req,
-                    session_id,
-                    branch,
-                    message,
-                ));
+                let shared = self.shared();
+                tokio::spawn(requests::push(shared, req, session_id, branch, message));
             }
             _ => {}
         }
+    }
+
+    fn shared(&self) -> Arc<Shared> {
+        Arc::clone(&self.shared)
     }
 
     fn send(&self, session_id: &SessionId, command: Command) {
@@ -281,112 +200,6 @@ impl Sessions {
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);
         tokio::spawn(run(Arc::clone(&self.shared), start, receiver, Vec::new()));
-    }
-}
-
-/// A row, so it reaches Core in order after the session's other rows, through a dropped link.
-fn fail(shared: &Shared, session_id: &SessionId, error: String) {
-    tracing::warn!(session = %session_id, %error, "session failed");
-    let failed = Update::State {
-        state: SessionState::Failed,
-        error: Some(error),
-    };
-    shared.outbox.push(session_id, failed);
-}
-
-/// A session without a running agent (one a previous run left, or one that gave up its slot):
-/// waits for a prompt, then reloads the agent's session; again each time it gives the slot up.
-async fn resume(
-    shared: Arc<Shared>,
-    id: SessionId,
-    mut meta: Meta,
-    mut commands: mpsc::UnboundedReceiver<Command>,
-) {
-    loop {
-        let mut mode = meta.mode.clone();
-        let prompt = loop {
-            match commands.recv().await {
-                None => return,
-                Some(Command::Prompt(turn)) => break turn,
-                Some(Command::Mode(chosen)) => mode = Some(chosen),
-                Some(_) => {}
-            }
-        };
-        let start = SessionStart {
-            session_id: id.clone(),
-            agent: meta.agent.clone(),
-            repo_url: meta.repo_url.clone(),
-            branch: meta.branch.clone(),
-            base: meta.base.clone(),
-            prompt: prompt.text,
-            mode,
-            // The resumed agent session keeps the model it was started with.
-            model: None,
-            env: BTreeMap::new(),
-            login: None,
-            github: None,
-            resume: Some(Resume {
-                acp_session_id: meta.acp_id.clone(),
-            }),
-        };
-        match serve(Arc::clone(&shared), start, commands, prompt.images).await {
-            Some((parked, still)) => (meta, commands) = (parked, still),
-            None => return,
-        }
-    }
-}
-
-async fn run(
-    shared: Arc<Shared>,
-    start: SessionStart,
-    commands: mpsc::UnboundedReceiver<Command>,
-    images: Vec<Value>,
-) {
-    let id = start.session_id.clone();
-    if let Some((meta, commands)) = serve(Arc::clone(&shared), start, commands, images).await {
-        resume(shared, id, meta, commands).await;
-    }
-}
-
-/// Runs the agent while the session holds a slot. Returns what resuming needs when it gave the
-/// slot up while idle; nothing once it ended or failed.
-async fn serve(
-    shared: Arc<Shared>,
-    start: SessionStart,
-    commands: mpsc::UnboundedReceiver<Command>,
-    images: Vec<Value>,
-) -> Option<(Meta, mpsc::UnboundedReceiver<Command>)> {
-    let id = start.session_id.clone();
-    let _slot = shared.slot().await;
-    let mut session = match Session::open(Arc::clone(&shared), &start, commands).await {
-        Ok(session) => session,
-        Err(Stop::Failed(error)) => {
-            fail(&shared, &id, error);
-            return None;
-        }
-        Err(Stop::Ended | Stop::Parked) => return None,
-    };
-    let result = session
-        .serve(Turn {
-            text: start.prompt,
-            images,
-        })
-        .await;
-    if let Some(written) = session.written.take() {
-        let state = crate::state::State::at(&shared.dir);
-        tokio::task::spawn_blocking(move || crate::logins::upload(&state, &written));
-    }
-    match result {
-        Err(Stop::Failed(error)) => {
-            fail(&shared, &id, error);
-            None
-        }
-        // Dropping the session stops its agent; the slot goes with `_slot`.
-        Err(Stop::Parked) => {
-            tracing::info!(session = %id, "gave its agent's slot to another session");
-            Some(session.park())
-        }
-        Ok(()) | Err(Stop::Ended) => None,
     }
 }
 
@@ -421,8 +234,6 @@ struct Session {
     root: String,
     /// The login as written at start, sent back to Core if the agent refreshed it.
     written: Option<crate::logins::Written>,
-    /// The last [`Update::Branches`] Core heard, so an unchanged list isn't sent again.
-    said_branches: Option<Update>,
 }
 
 /// What a session waits on.
@@ -432,169 +243,6 @@ enum Heard {
 }
 
 impl Session {
-    async fn open(
-        shared: Arc<Shared>,
-        start: &SessionStart,
-        commands: mpsc::UnboundedReceiver<Command>,
-    ) -> Result<Self, Stop> {
-        let Some(config) = shared.config.agents.get(&start.agent).cloned() else {
-            return Err(Stop::Failed(format!(
-                "This machine has no agent `{}`: add it under [agents] in config.toml.",
-                start.agent
-            )));
-        };
-        crate::github::apply(&shared.dir, start.github.as_ref(), start.resume.is_some())
-            .map_err(|e| Stop::Failed(format!("Couldn't write the GitHub login: {e}")))?;
-        let work = {
-            let shared = Arc::clone(&shared);
-            let (id, url, branch, base) = (
-                start.session_id.to_string(),
-                start.repo_url.clone(),
-                start.branch.clone(),
-                start.base.clone(),
-            );
-            tokio::task::spawn_blocking(move || {
-                shared
-                    .workspace
-                    .prepare(&id, url.as_deref(), branch.as_deref(), &base)
-            })
-            .await
-            .map_err(|e| Stop::Failed(e.to_string()))?
-            .map_err(|e| Stop::Failed(e.to_string()))?
-        };
-        let applied = crate::logins::apply(
-            &shared.dir,
-            &start.agent,
-            &config,
-            start.login.as_ref(),
-            start.resume.is_some(),
-            &shared.redactor,
-        )
-        .map_err(|e| Stop::Failed(format!("Couldn't write the {} login: {e}", config.name)))?;
-        let mut redactor = applied.redactor;
-        let mut env = start.env.clone();
-        env.extend(applied.env);
-        let exe = std::env::current_exe().unwrap_or_default();
-        let github = crate::github::env(&shared.dir, &exe);
-        if let Some(token) = github.get("GH_TOKEN") {
-            redactor.known("github_token", token);
-        }
-        env.extend(github);
-        let log = shared.logs.join(format!("{}.log", start.session_id));
-        let agent = Agent::spawn(&config.command, &work, &env, &log)
-            .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;
-        let meta = Meta {
-            agent: start.agent.clone(),
-            repo_url: start.repo_url.clone(),
-            branch: start.branch.clone(),
-            base: start.base.clone(),
-            mode: start.mode.clone(),
-            acp_id: String::new(),
-            state: SessionState::Working,
-        };
-        let mut session = Self {
-            id: start.session_id.clone(),
-            shared,
-            commands,
-            agent,
-            meta,
-            loading: false,
-            queued: VecDeque::new(),
-            images: false,
-            asks: HashMap::new(),
-            config_requests: HashSet::new(),
-            redactor,
-            root: format!("{}/", work.display()),
-            written: applied.written,
-            // Core starts out knowing of no branches.
-            said_branches: Some(Update::Branches {
-                current: None,
-                names: Vec::new(),
-            }),
-        };
-        let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
-        let init = session.call("initialize", init).await?;
-        let resumable = init["agentCapabilities"]["loadSession"] == true;
-        session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
-        let mut cwd = json!({ "cwd": work, "mcpServers": [] });
-        // ACP's `systemPrompt` (unstable): agents that offer it learn to branch like a developer.
-        let takes_prompt =
-            !init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_null();
-        if takes_prompt && start.repo_url.is_some() && start.branch.is_none() {
-            let text = branching(&start.base);
-            cwd["systemPrompt"] =
-                json!({ "mode": "append", "content": [{ "type": "text", "text": text }] });
-        }
-        // The modes the agent offers; each agent names its own, so another agent's mode is skipped, not sent.
-        let offered: Vec<String>;
-        let answer: Value;
-        match &start.resume {
-            Some(Resume { acp_session_id }) if resumable => {
-                let mut params = cwd;
-                params["sessionId"] = json!(acp_session_id);
-                session.loading = true;
-                let loaded = session.call("session/load", params).await?;
-                session.loading = false;
-                offered = mode_ids(&loaded);
-                answer = loaded;
-                session.meta.acp_id.clone_from(acp_session_id);
-            }
-            resume => {
-                let new = session.call("session/new", cwd).await?;
-                offered = mode_ids(&new);
-                session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
-                answer = new.clone();
-                if resume.is_some() {
-                    let note = "This agent can't reload a session, so it starts a new one: it doesn't remember the earlier turns.";
-                    session.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
-                }
-            }
-        }
-        // A mode is a preference: one the agent doesn't offer or refuses leaves its own, and the session goes on.
-        let offers = |mode: &String| offered.is_empty() || offered.contains(mode);
-        if let Some(mode) = start
-            .mode
-            .clone()
-            .filter(offers)
-            .or(config.ask_mode.filter(offers))
-        {
-            let params = json!({ "sessionId": session.meta.acp_id, "modeId": mode });
-            match session.call("session/set_mode", params).await {
-                Err(Stop::Failed(why)) => {
-                    tracing::warn!(session = %session.id, %why, "mode not set")
-                }
-                Err(stop) => return Err(stop),
-                Ok(_) => {}
-            }
-        }
-        // The model, like the mode, is a preference: one the agent doesn't offer is skipped.
-        let model_option = answer["configOptions"]
-            .as_array()
-            .and_then(|options| options.iter().find(|o| o["category"] == "model"))
-            .and_then(|o| o["id"].as_str());
-        let offers_model = |model: &String| {
-            crate::agents::Offers::from_session(&answer)
-                .models
-                .iter()
-                .any(|m| &m.id == model)
-        };
-        if let (Some(config_id), Some(model)) =
-            (model_option, start.model.clone().filter(offers_model))
-        {
-            let params =
-                json!({ "sessionId": session.meta.acp_id, "configId": config_id, "value": model });
-            match session.call("session/set_config_option", params).await {
-                Err(Stop::Failed(why)) => {
-                    tracing::warn!(session = %session.id, %why, "model not set")
-                }
-                Err(stop) => return Err(stop),
-                Ok(_) => {}
-            }
-        }
-        session.set_state(SessionState::Working);
-        Ok(session)
-    }
-
     /// Runs turns until Core ends the session.
     async fn serve(&mut self, first: Turn) -> Result<(), Stop> {
         let mut next = Some(first);
@@ -639,10 +287,12 @@ impl Session {
         let id = self.id.to_string();
         match tokio::task::spawn_blocking(move || shared.workspace.branches(&id)).await {
             Ok(Ok((current, names))) => {
-                let update = Update::Branches { current, names };
-                if self.said_branches.as_ref() != Some(&update) {
-                    self.said_branches = Some(update.clone());
-                    self.emit(update);
+                let id = self.id.as_str();
+                if self
+                    .shared
+                    .said_branches(id, current.clone(), names.clone())
+                {
+                    self.emit(Update::Branches { current, names });
                 }
             }
             Ok(Err(error)) => tracing::warn!(session = %self.id, %error, "no branches"),
@@ -843,79 +493,5 @@ impl Session {
     fn set_state(&mut self, state: SessionState) {
         self.meta.state = state;
         self.shared.outbox.save(&self.id, &self.meta);
-    }
-}
-
-/// How a session without a branch is told to make its own, the way a developer on the repo would.
-fn branching(base: &str) -> String {
-    let from = if base == "HEAD" {
-        "origin/HEAD".to_owned()
-    } else {
-        format!("origin/{base}")
-    };
-    format!(
-        "You work in a git worktree that starts detached at {from}. Before you change files, \
-         create a branch for the change with `git switch -c <name>`, named the way this repo \
-         names branches (see AGENTS.md, CONTRIBUTING.md or recent branches). If it has no rule, \
-         use <type>/<short-kebab-summary>, where type is feat, fix, docs, refactor, test, perf \
-         or chore, like fix/login-redirect. A separate change gets its own branch, started from \
-         {from} with `git switch -c <name> {from}`. Commit on the branch when a piece of work \
-         is done, with a Conventional Commits message. Never push and never open pull \
-         requests: the person does that from Ainkrad."
-    )
-}
-
-/// The mode ids in a `session/new` or `session/load` answer (`modes.availableModes`); empty when it lists none.
-fn mode_ids(answer: &Value) -> Vec<String> {
-    answer["modes"]["availableModes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|mode| mode["id"].as_str().map(str::to_owned))
-        .collect()
-}
-
-/// Every string in `value` with the worktree `root` taken out, so `/…/work/ses_1/src/a.rs` reads `src/a.rs`.
-fn relative(value: &mut Value, root: &str) {
-    match value {
-        Value::String(s) if s.contains(root) => *s = s.replace(root, ""),
-        Value::Array(items) => items.iter_mut().for_each(|item| relative(item, root)),
-        Value::Object(map) => map.values_mut().for_each(|field| relative(field, root)),
-        _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_read_from_the_repo_root() {
-        let mut update = json!({ "title": "Read /s/work/ses_1/src/a.rs", "locations": [{ "path": "/s/work/ses_1/b.rs" }],
-            "content": [{ "type": "diff", "path": "/elsewhere/c.rs" }] });
-        relative(&mut update, "/s/work/ses_1/");
-        assert_eq!(update["title"], "Read src/a.rs");
-        assert_eq!(update["locations"][0]["path"], "b.rs");
-        assert_eq!(update["content"][0]["path"], "/elsewhere/c.rs");
-    }
-
-    #[test]
-    fn images_become_blocks_and_rows_keep_only_their_names() {
-        let turn = Turn {
-            text: "Look".into(),
-            images: vec![
-                json!({ "type": "image", "mime_type": "image/png", "data": "iVBO", "name": "shot.png" }),
-            ],
-        };
-        let (blocks, rows) = turn.blocks(true);
-        assert_eq!(
-            blocks[1],
-            json!({ "type": "image", "mimeType": "image/png", "data": "iVBO" })
-        );
-        assert_eq!(
-            rows,
-            vec![json!({ "type": "image", "name": "shot.png", "mime_type": "image/png" })]
-        );
-        assert_eq!(turn.blocks(false).0.len(), 1);
     }
 }

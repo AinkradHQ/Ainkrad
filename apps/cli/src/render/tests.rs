@@ -164,3 +164,20 @@ fn edits_count_added_and_removed_lines() {
     assert_eq!(diff_counts(&content), Some((2, 0)));
     assert_eq!(diff_counts(&json!([{ "type": "content" }])), None);
 }
+
+#[test]
+fn one_branch_reads_as_on_branch_only_when_it_is_checked_out() {
+    let branches = |data: Value| {
+        let row =
+            json!({ "seq": 1, "at": "2026-12-04T14:24:00Z", "kind": "branches", "data": data });
+        render(&[serde_json::from_value(row).unwrap()], false)
+    };
+    assert_eq!(
+        branches(json!({ "current": "fix/a", "names": ["fix/a"] })),
+        "  On branch fix/a\n"
+    );
+    assert_eq!(
+        branches(json!({ "current": "main", "names": ["fix/a"] })),
+        "  Branches: fix/a, on main\n"
+    );
+}

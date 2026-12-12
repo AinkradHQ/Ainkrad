@@ -18,13 +18,19 @@ struct SessionRow: View {
     @State private var hover = false
     @Environment(\.corePalette) private var palette
 
+    /// How far below the title's baseline the square's bottom sits, so it reads centred on the title.
+    private nonisolated static let dotDrop: CGFloat = 1
+    /// The space between the title and the line under it.
+    private static let lineGap: CGFloat = 2
+    /// A row's top and bottom padding: a point under the grid, so a row with two lines stays compact.
+    private static let verticalPadding = Space.s2 - 1
+
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
-                coreShape(2).fill(palette.tone(session.state.tone)).frame(width: 8, height: 8)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                StatusDot(color: palette.tone(session.state.tone))
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - Self.dotDrop }
+                VStack(alignment: .leading, spacing: Self.lineGap) {
                     Text(session.title).coreFont(size: MacTextSize.body, weight: .semibold)
                         .foregroundStyle(GlassInk.primary)
                     detail.coreFont(size: MacTextSize.detail)
@@ -36,7 +42,7 @@ struct SessionRow: View {
                 }
             }
             .padding(.horizontal, Space.s3)
-            .padding(.vertical, Space.s2 - 1)
+            .padding(.vertical, Self.verticalPadding)
             .background { CoreSelectionFill(selected: selected, hover: hover, id: "sessions.selection", glide: glide) }
             .contentShape(coreShape(Radius.control))
         }

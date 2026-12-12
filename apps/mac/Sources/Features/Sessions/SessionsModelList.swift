@@ -1,0 +1,126 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import SwiftUI
+
+/// The list and its keys: what it shows, how to move through it, and the names it reads from the stores.
+extension SessionsModel {
+    /// The list for what the person chose, at `now`.
+    func list(at now: Date = .now) -> SessionList {
+        // Archived sessions leave the list; Find still finds them.
+        let sessions = query.isEmpty ? stores.sessions.records.filter { $0.archived != true } : stores.sessions.records
+        return SessionList(
+            sessions: sessions, projects: stores.projects.records, query: query,
+            project: projectFilter, now: now)
+    }
+
+    /// The messages still waiting: those the thread doesn't show yet.
+    func waiting(_ id: String) -> [PendingMessage] {
+        guard let queued = pending[id], !queued.isEmpty else { return [] }
+        var sent = (stores.histories[id]?.items ?? []).suffix(40).compactMap { item -> String? in
+            if case .user(let text) = item.content { text } else { nil }
+        }
+        return queued.filter { message in
+            guard !message.queued, let index = sent.firstIndex(of: message.text) else { return true }
+            sent.remove(at: index)
+            return false
+        }
+    }
+
+    var selected: Session? { selection.flatMap { stores.sessions[$0] } }
+
+    /// What a session did last, from its conversation once loaded: its newest step, or the start of its newest answer.
+    func lastAction(_ id: String) -> String? {
+        for item in (stores.histories[id]?.items ?? []).reversed() {
+            switch item.content {
+            case .step(let step): return StepText.title(step)
+            case .message(let message):
+                if let sentence = Self.firstSentence(message.text) { return sentence }
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// The first sentence of prose in an answer, as read: code blocks and tables skipped, Markdown marks left out.
+    nonisolated static func firstSentence(_ text: String) -> String? {
+        var fenced = false
+        for raw in text.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                fenced.toggle()
+                continue
+            }
+            if fenced || line.hasPrefix("|") || line.hasPrefix(">") { continue }
+            let read = (try? AttributedString(markdown: line)).map { String($0.characters) } ?? line
+            let plain = read.trimmingCharacters(in: .whitespaces.union(.init(charactersIn: "#*-")))
+            guard !plain.isEmpty else { continue }
+            if let end = plain.range(of: ". ") { return String(plain[...end.lowerBound]) }
+            if let end = plain.range(of: ": ") { return String(plain[..<end.lowerBound]) }
+            return plain
+        }
+        return nil
+    }
+
+    /// The paths that differ on the session's branch, once read.
+    func changedPaths(_ id: String) -> [String] {
+        guard case .loaded(let files) = changes[id] else { return [] }
+        return files.map(\.path)
+    }
+
+    /// The size of what's on the session's branch: the machine's diff once read, else the edits in its conversation.
+    /// A file made by a command is only in the first.
+    func changeCounts(_ id: String) -> (added: Int, removed: Int)? {
+        guard case .loaded(let files) = changes[id] else { return editCounts(id) }
+        guard !files.isEmpty else { return nil }
+        return DiffLine.total(files.map { DiffLine.counts(DiffLine.lines(patch: $0.patch)) })
+    }
+
+    /// The size of a session's edits, once its conversation is loaded.
+    private func editCounts(_ id: String) -> (added: Int, removed: Int)? {
+        guard let edits = stores.histories[id]?.edits, !edits.isEmpty else { return nil }
+        return StepText.counts(edits)
+    }
+
+    /// Opens the `n`th session in the list's order (⌘1…9).
+    func jump(_ n: Int) {
+        let order = list().order
+        if order.indices.contains(n - 1) { selection = order[n - 1].id }
+    }
+
+    /// The project's name, or nil when this Mac doesn't know it.
+    func projectName(_ id: String) -> String? { stores.projects[id]?.name }
+
+    /// What the session's machine says about its agent: its name, modes and models.
+    func agentInfo(_ session: Session) -> Components.Schemas.AgentInfo? { stores.agentInfo(session) }
+
+    /// The agent's name, as everywhere else (`CoreStores.agentName`).
+    func agentName(_ session: Session) -> String { stores.agentName(session) }
+
+    /// The machine's name, or nil when this Mac doesn't know it.
+    func machineName(_ id: String) -> String? { stores.runners[id]?.name }
+
+    /// Selects the session before (-1) or after (+1) the open one, in the list's order. Nothing open picks the first.
+    func move(_ delta: Int) {
+        let order = list().order.map(\.id)
+        guard !order.isEmpty else { return }
+        guard let current = selection.flatMap(order.firstIndex(of:)) else {
+            selection = order.first
+            return
+        }
+        selection = order[max(0, min(order.count - 1, current + delta))]
+    }
+
+    func toggleFold(_ group: String) {
+        if folded.contains(group) { folded.remove(group) } else { folded.insert(group) }
+    }
+
+    func toggleEarlier(_ project: String) {
+        if showsEarlier.contains(project) { showsEarlier.remove(project) } else { showsEarlier.insert(project) }
+    }
+
+    /// Hides or shows the list (⌃⌘S), so the conversation can take the whole window.
+    func toggleSidebar() {
+        withAnimation(Motion.out(Motion.move)) { sidebarHidden.toggle() }
+    }
+}

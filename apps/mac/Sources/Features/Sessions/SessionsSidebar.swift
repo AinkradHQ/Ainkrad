@@ -11,6 +11,9 @@ struct SessionsSidebar: View {
     @Namespace private var glide
 
     static let width: CGFloat = 300
+    /// Where the list's top fade ends and its bottom fade begins, as shares of its height.
+    private static let fadeIn = 0.02
+    private static let fadeOut = 0.94
 
     var body: some View {
         @Bindable var model = model
@@ -74,8 +77,8 @@ struct SessionsSidebar: View {
             .mask {
                 LinearGradient(
                     stops: [
-                        .init(color: .clear, location: 0), .init(color: .black, location: 0.02),
-                        .init(color: .black, location: 0.94), .init(color: .clear, location: 1),
+                        .init(color: .clear, location: 0), .init(color: .black, location: Self.fadeIn),
+                        .init(color: .black, location: Self.fadeOut), .init(color: .clear, location: 1),
                     ], startPoint: .top, endPoint: .bottom)
             }
         }
@@ -94,7 +97,8 @@ private struct ProjectFilter: View {
 
     var body: some View {
         let projects = model.stores.projects.records
-        CoreDropdown(
+        CoreFilterDropdown(
+            model.projectFilter.flatMap(model.projectName) ?? "All projects",
             items: [
                 CoreDropdownItem("All projects", checked: model.projectFilter == nil) { model.projectFilter = nil }
             ]
@@ -103,19 +107,7 @@ private struct ProjectFilter: View {
                         project.name, id: project.id, symbol: "folder", checked: model.projectFilter == project.id
                     ) { model.projectFilter = project.id }
                 }
-        ) {
-            HStack(spacing: Space.s1 + 2) {
-                Text(model.projectFilter.flatMap(model.projectName) ?? "All projects").lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").coreFont(size: MacTextSize.meta)
-                    .foregroundStyle(GlassInk.tertiary)
-            }
-            .coreFont(size: MacTextSize.body, weight: .medium)
-            .foregroundStyle(GlassInk.primary)
-            .padding(.horizontal, Space.s3)
-            .frame(height: MacSize.controlMd)
-            .coreFieldSurface()
-            .fixedSize()
-        }
+        )
         .help("Show one project's AI Sessions")
     }
 }
@@ -160,9 +152,7 @@ private struct SessionGroupView: View {
             withAnimation(Motion.out(Motion.ui)) { model.toggleFold(group.id) }
         } label: {
             HStack(spacing: Space.s2) {
-                Image(systemName: "chevron.down").coreFont(size: MacTextSize.meta, weight: .semibold)
-                    .foregroundStyle(GlassInk.tertiary)
-                    .rotationEffect(.degrees(folded ? -90 : 0))
+                CoreDisclosureChevron(open: !folded, heading: true).foregroundStyle(GlassInk.tertiary)
                 Text(group.title).coreFont(size: MacTextSize.detail, weight: .semibold)
                     .foregroundStyle(group.kind == .needsYou ? palette.tone(.caution) : GlassInk.secondary)
                 Spacer(minLength: 0)
@@ -192,8 +182,7 @@ private struct SessionGroupView: View {
                 withAnimation(Motion.out(Motion.ui)) { model.toggleEarlier(group.id) }
             } label: {
                 HStack(spacing: Space.s2) {
-                    Image(systemName: "chevron.right").coreFont(size: MacTextSize.meta, weight: .semibold)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                    CoreDisclosureChevron(open: open)
                     Text(open ? "Earlier" : "\(bucket.sessions.count) earlier")
                 }
                 .coreFont(size: MacTextSize.detail)
@@ -219,6 +208,9 @@ private struct LinkNotice: View {
     @Environment(SessionsModel.self) private var model
     @State private var shown = false
 
+    /// How long the link may be down before the notice shows.
+    private static let grace = Duration.seconds(2)
+
     var body: some View {
         let down = model.stores.reachable == false
         Group {
@@ -235,7 +227,7 @@ private struct LinkNotice: View {
                 withAnimation(Motion.out(Motion.ui)) { shown = false }
                 return
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: Self.grace)
             if !Task.isCancelled { withAnimation(Motion.out(Motion.ui)) { shown = true } }
         }
     }

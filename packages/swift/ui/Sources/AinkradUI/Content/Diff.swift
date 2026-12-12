@@ -43,7 +43,6 @@ public struct DiffLine: Equatable, Sendable {
         return trimmed(all, context: context)
     }
 
-    /// The lines of a unified patch, as `git diff` writes it; file headers are left out.
     /// A text's lines. The newline that ends the last line doesn't start another, and an empty text has none.
     static func split(_ text: String) -> [String] {
         var lines = text.components(separatedBy: "\n")
@@ -51,6 +50,7 @@ public struct DiffLine: Equatable, Sendable {
         return lines
     }
 
+    /// The lines of a unified patch, as `git diff` writes it; file headers are left out.
     public static func lines(patch: String) -> [DiffLine] {
         patch.components(separatedBy: "\n").compactMap { line in
             if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ") {
@@ -67,6 +67,11 @@ public struct DiffLine: Equatable, Sendable {
     /// Added and removed line counts: "+8 −3".
     public static func counts(_ lines: [DiffLine]) -> (added: Int, removed: Int) {
         (lines.count { $0.kind == .added }, lines.count { $0.kind == .removed })
+    }
+
+    /// The sum of several diffs' counts: a branch's or a turn's "+148 −40".
+    public static func total(_ counts: [(added: Int, removed: Int)]) -> (added: Int, removed: Int) {
+        (counts.map(\.added).reduce(0, +), counts.map(\.removed).reduce(0, +))
     }
 
     /// Keeps only `context` unchanged lines around each change; a gap becomes a "…" hunk line.
@@ -149,10 +154,13 @@ public struct CoreDiffView: View {
         }
     }
 
+    /// How strongly an added or removed line's row is tinted.
+    private static let tint = 0.1
+
     private func fill(_ kind: DiffLine.Kind) -> Color {
         switch kind {
-        case .added: palette.tone(.positive).opacity(0.1)
-        case .removed: palette.tone(.critical).opacity(0.1)
+        case .added: palette.tone(.positive).opacity(Self.tint)
+        case .removed: palette.tone(.critical).opacity(Self.tint)
         case .kept, .hunk: .clear
         }
     }

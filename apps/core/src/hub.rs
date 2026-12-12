@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use ainkrad_protocol::link::{Down, Up};
+use ainkrad_protocol::link::{Down, REPLY_WITHIN, Up};
 use axum::extract::ws::{Message, WebSocket};
 use laravel::container::singleton;
 use laravel::db;
@@ -43,6 +43,7 @@ pub struct Reply {
     pub ok: bool,
     pub data: Option<serde_json::Value>,
     pub error: Option<String>,
+    pub code: Option<ainkrad_protocol::link::ReplyError>,
 }
 
 /// Why a request got no reply.
@@ -52,9 +53,6 @@ pub enum NoReply {
     /// It didn't answer within [`REPLY_WITHIN`].
     Timeout,
 }
-
-/// A request waits this long for its reply.
-const REPLY_WITHIN: Duration = Duration::from_secs(10);
 
 struct Link {
     /// Tells this link apart from the one that replaced it.
@@ -332,8 +330,17 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
             ok,
             data,
             error,
+            code,
         } => {
-            hub.resolve(req, Reply { ok, data, error });
+            hub.resolve(
+                req,
+                Reply {
+                    ok,
+                    data,
+                    error,
+                    code,
+                },
+            );
             Ok(())
         }
         Up::Hello { .. } | Up::Pong | Up::Unknown => Ok(()),

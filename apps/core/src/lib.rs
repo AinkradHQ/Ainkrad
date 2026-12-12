@@ -16,6 +16,7 @@ pub mod models;
 pub mod pairing;
 pub mod projects;
 pub mod routes;
+pub mod session_machine;
 pub mod session_state;
 pub mod session_updates;
 pub mod sessions;
