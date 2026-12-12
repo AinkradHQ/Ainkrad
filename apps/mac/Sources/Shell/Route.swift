@@ -51,4 +51,6 @@ enum ShellAction: Hashable, Sendable {
     case newProject
     /// Answer an open question: allow once, or reject.
     case answer(id: String, allow: Bool)
+    /// Open one AI Session in its window.
+    case openSession(id: String)
 }

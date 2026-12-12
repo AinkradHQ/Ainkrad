@@ -62,6 +62,8 @@ pub enum Action {
     Mode,
     End,
     Diff,
+    /// Change its files from outside the agent: only while the agent isn't working on them.
+    Rewind,
 }
 
 /// Whether `action` makes sense in `state`; otherwise the API answers 409.
@@ -74,6 +76,7 @@ pub fn allows(state: State, action: Action) -> bool {
         Action::Mode => !matches!(state, Ended | Failed),
         Action::End => state != Ended,
         Action::Diff => state != Starting,
+        Action::Rewind => !matches!(state, Starting | Working | Asking),
     }
 }
 
@@ -156,7 +159,18 @@ fn acp_update(session: &mut Snapshot, acp: &Value) {
         }
         Some("usage_update") => {
             if let Some(cost) = acp["cost"]["amount"].as_f64() {
-                with_usage(session, |usage| usage.cost_usd = Some(cost));
+                // ACP's cost is the session's total, but Claude's adapter sends each turn's own cost,
+                // once per turn, tagged `_claude/…`: those add up.
+                let per_turn = acp["_meta"]
+                    .as_object()
+                    .is_some_and(|meta| meta.keys().any(|key| key.starts_with("_claude/")));
+                with_usage(session, |usage| {
+                    usage.cost_usd = Some(if per_turn {
+                        usage.cost_usd.unwrap_or(0.0) + cost
+                    } else {
+                        cost
+                    });
+                });
             }
         }
         _ => {}
@@ -166,9 +180,11 @@ fn acp_update(session: &mut Snapshot, acp: &Value) {
 fn add_tokens(session: &mut Snapshot, usage: &Value) {
     let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
     let (input, output) = (tokens("inputTokens"), tokens("outputTokens"));
+    let cached = tokens("cachedReadTokens") + tokens("cachedWriteTokens");
     with_usage(session, |usage| {
         usage.input += input;
         usage.output += output;
+        usage.cached += cached;
     });
 }
 
@@ -234,7 +250,7 @@ mod tests {
         );
         assert_eq!((s.state, s.pending_ask.is_none()), (State::Working, true));
         let end = row(
-            json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn", "usage": { "inputTokens": 8, "outputTokens": 643 } } }),
+            json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn", "usage": { "inputTokens": 8, "outputTokens": 643, "cachedReadTokens": 900, "cachedWriteTokens": 100 } } }),
         );
         apply(&mut s, Input::Row(&end));
         apply(&mut s, Input::Row(&end));
@@ -244,6 +260,7 @@ mod tests {
             Usage {
                 input: 16,
                 output: 1286,
+                cached: 2000,
                 cost_usd: None
             }
         );
@@ -269,6 +286,21 @@ mod tests {
             (State::Working, "README and notes task list")
         );
         assert_eq!(s.usage().cost_usd, Some(0.04));
+        // ACP's cost is a total: a later one replaces it.
+        let cost = |amount: f64, meta: Value| {
+            row(
+                json!({ "kind": "acp", "data": { "sessionUpdate": "usage_update", "used": 1, "size": 2,
+                "cost": { "amount": amount, "currency": "USD" }, "_meta": meta } }),
+            )
+        };
+        apply(&mut s, Input::Row(&cost(0.25, json!({}))));
+        assert_eq!(s.usage().cost_usd, Some(0.25));
+        // Claude's adapter reports each turn's own cost: they add up.
+        apply(
+            &mut s,
+            Input::Row(&cost(0.5, json!({ "_claude/model": "opus" }))),
+        );
+        assert_eq!(s.usage().cost_usd, Some(0.75));
         // An update that changes nothing the API shows reports no change.
         assert!(!apply(
             &mut s,
@@ -328,5 +360,6 @@ mod tests {
         assert!(allows(Working, Action::Cancel) && !allows(Waiting, Action::Cancel));
         assert!(allows(Failed, Action::End) && !allows(Ended, Action::End));
         assert!(!allows(Ended, Action::Mode) && !allows(Starting, Action::Diff));
+        assert!(allows(Ended, Action::Rewind) && !allows(Working, Action::Rewind));
     }
 }

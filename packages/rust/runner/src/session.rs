@@ -14,7 +14,7 @@
 //! ponytail: one frame per row, no batching; rows aren't buffered for a dropped link or a restart
 //! (E3-7).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ pub struct Sessions {
 /// What every session uses.
 pub(crate) struct Shared {
     /// The state folder.
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub(crate) workspace: Workspace,
     logs: PathBuf,
     config: Config,
@@ -50,11 +50,36 @@ pub(crate) struct Shared {
 }
 
 /// What Core asks of a running session.
+/// One prompt: its text and the images sent with it (`{type: "image", mime_type, data, name}`).
+struct Turn {
+    text: String,
+    images: Vec<Value>,
+}
+
+impl Turn {
+    /// The ACP prompt blocks (images only when the agent takes them), and the row's attachments:
+    /// each image's name and type, never its bytes.
+    fn blocks(&self, images: bool) -> (Vec<Value>, Vec<Value>) {
+        let mut blocks = vec![json!({ "type": "text", "text": self.text })];
+        let mut attachments = Vec::new();
+        for image in &self.images {
+            if images {
+                blocks.push(json!({ "type": "image", "mimeType": image["mime_type"], "data": image["data"] }));
+            }
+            attachments.push(
+                json!({ "type": "image", "name": image["name"], "mime_type": image["mime_type"] }),
+            );
+        }
+        (blocks, attachments)
+    }
+}
+
 enum Command {
-    Prompt(String),
+    Prompt(Turn),
     Answer { ask_id: String, option_id: String },
     Cancel,
     Mode(String),
+    Config { id: String, value: String },
 }
 
 impl Sessions {
@@ -95,8 +120,16 @@ impl Sessions {
         match frame {
             Down::SessionStart(start) => self.start(*start),
             Down::SessionPrompt {
-                session_id, text, ..
-            } => self.send(&session_id, Command::Prompt(text)),
+                session_id,
+                text,
+                attachments,
+            } => self.send(
+                &session_id,
+                Command::Prompt(Turn {
+                    text,
+                    images: attachments.unwrap_or_default(),
+                }),
+            ),
             Down::SessionAnswer {
                 session_id,
                 ask_id,
@@ -104,6 +137,17 @@ impl Sessions {
             } => self.send(&session_id, Command::Answer { ask_id, option_id }),
             Down::SessionCancel { session_id } => self.send(&session_id, Command::Cancel),
             Down::SessionMode { session_id, mode } => self.send(&session_id, Command::Mode(mode)),
+            Down::SessionConfig {
+                session_id,
+                config_id,
+                value,
+            } => self.send(
+                &session_id,
+                Command::Config {
+                    id: config_id,
+                    value,
+                },
+            ),
             // Dropping its sender ends the session.
             Down::SessionEnd { session_id } => {
                 self.live.remove(&session_id);
@@ -116,6 +160,49 @@ impl Sessions {
                     Arc::clone(&self.shared),
                     req,
                     session_id,
+                ));
+            }
+            Down::SessionRewind {
+                req,
+                session_id,
+                checkpoint,
+            } => {
+                tokio::spawn(crate::push::rewind(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    checkpoint,
+                ));
+            }
+            Down::SessionFiles { req, session_id } => {
+                tokio::spawn(crate::push::files(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                ));
+            }
+            Down::SessionRevert {
+                req,
+                session_id,
+                patch,
+            } => {
+                tokio::spawn(crate::push::revert(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    patch,
+                ));
+            }
+            Down::SessionPush {
+                req,
+                session_id,
+                message,
+            } => {
+                tokio::spawn(crate::push::reply(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    message,
                 ));
             }
             _ => {}
@@ -148,7 +235,7 @@ impl Sessions {
         }
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);
-        tokio::spawn(run(Arc::clone(&self.shared), start, receiver));
+        tokio::spawn(run(Arc::clone(&self.shared), start, receiver, Vec::new()));
     }
 }
 
@@ -173,7 +260,7 @@ async fn resume(
     let prompt = loop {
         match commands.recv().await {
             None => return,
-            Some(Command::Prompt(text)) => break text,
+            Some(Command::Prompt(turn)) => break turn,
             Some(Command::Mode(chosen)) => mode = Some(chosen),
             Some(_) => {}
         }
@@ -184,8 +271,10 @@ async fn resume(
         repo_url: meta.repo_url,
         branch: meta.branch,
         base: meta.base,
-        prompt,
+        prompt: prompt.text,
         mode,
+        // The resumed agent session keeps the model it was started with.
+        model: None,
         env: BTreeMap::new(),
         login: None,
         github: None,
@@ -193,10 +282,15 @@ async fn resume(
             acp_session_id: meta.acp_id,
         }),
     };
-    run(shared, start, commands).await;
+    run(shared, start, commands, prompt.images).await;
 }
 
-async fn run(shared: Arc<Shared>, start: SessionStart, commands: mpsc::UnboundedReceiver<Command>) {
+async fn run(
+    shared: Arc<Shared>,
+    start: SessionStart,
+    commands: mpsc::UnboundedReceiver<Command>,
+    images: Vec<Value>,
+) {
     let id = start.session_id.clone();
     let mut session = match Session::open(Arc::clone(&shared), &start, commands).await {
         Ok(session) => session,
@@ -204,7 +298,12 @@ async fn run(shared: Arc<Shared>, start: SessionStart, commands: mpsc::Unbounded
         Err(Stop::Ended) => return,
     };
     // Dropping the session stops its agent.
-    let result = session.serve(start.prompt).await;
+    let result = session
+        .serve(Turn {
+            text: start.prompt,
+            images,
+        })
+        .await;
     if let Some(written) = session.written.take() {
         let state = crate::state::State::at(&shared.dir);
         tokio::task::spawn_blocking(move || crate::logins::upload(&state, &written));
@@ -230,11 +329,17 @@ struct Session {
     meta: Meta,
     /// While `session/load` replays the history Core already has: its updates aren't rows.
     loading: bool,
-    queued: VecDeque<String>,
+    queued: VecDeque<Turn>,
+    /// Whether the agent takes images in a prompt (`promptCapabilities.image`).
+    images: bool,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
+    /// `session/set_config_option` requests whose answer (the new settings) becomes a config update.
+    config_requests: HashSet<u64>,
     /// The machine's redactor plus this session's login values.
     redactor: Redactor,
+    /// The worktree, ending in `/`: stripped from the paths the agent sends, so people read them from the repo root.
+    root: String,
     /// The login as written at start, sent back to Core if the agent refreshed it.
     written: Option<crate::logins::Written>,
 }
@@ -314,54 +419,109 @@ impl Session {
             meta,
             loading: false,
             queued: VecDeque::new(),
+            images: false,
             asks: HashMap::new(),
+            config_requests: HashSet::new(),
             redactor,
+            root: format!("{}/", work.display()),
             written: applied.written,
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;
         let resumable = init["agentCapabilities"]["loadSession"] == true;
+        session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
         let cwd = json!({ "cwd": work, "mcpServers": [] });
+        // The modes the agent offers; each agent names its own, so another agent's mode is skipped, not sent.
+        let offered: Vec<String>;
+        let answer: Value;
         match &start.resume {
             Some(Resume { acp_session_id }) if resumable => {
                 let mut params = cwd;
                 params["sessionId"] = json!(acp_session_id);
                 session.loading = true;
-                session.call("session/load", params).await?;
+                let loaded = session.call("session/load", params).await?;
                 session.loading = false;
+                offered = mode_ids(&loaded);
+                answer = loaded;
                 session.meta.acp_id.clone_from(acp_session_id);
             }
             resume => {
                 let new = session.call("session/new", cwd).await?;
+                offered = mode_ids(&new);
                 session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
+                answer = new.clone();
                 if resume.is_some() {
                     let note = "This agent can't reload a session, so it starts a new one: it doesn't remember the earlier turns.";
                     session.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
                 }
             }
         }
-        if let Some(mode) = start.mode.clone().or(config.ask_mode) {
+        // A mode is a preference: one the agent doesn't offer or refuses leaves its own, and the session goes on.
+        let offers = |mode: &String| offered.is_empty() || offered.contains(mode);
+        if let Some(mode) = start
+            .mode
+            .clone()
+            .filter(offers)
+            .or(config.ask_mode.filter(offers))
+        {
             let params = json!({ "sessionId": session.meta.acp_id, "modeId": mode });
-            session.call("session/set_mode", params).await?;
+            match session.call("session/set_mode", params).await {
+                Err(Stop::Failed(why)) => {
+                    tracing::warn!(session = %session.id, %why, "mode not set")
+                }
+                Err(stop) => return Err(stop),
+                Ok(_) => {}
+            }
+        }
+        // The model, like the mode, is a preference: one the agent doesn't offer is skipped.
+        let model_option = answer["configOptions"]
+            .as_array()
+            .and_then(|options| options.iter().find(|o| o["category"] == "model"))
+            .and_then(|o| o["id"].as_str());
+        let offers_model = |model: &String| {
+            crate::agents::Offers::from_session(&answer)
+                .models
+                .iter()
+                .any(|m| &m.id == model)
+        };
+        if let (Some(config_id), Some(model)) =
+            (model_option, start.model.clone().filter(offers_model))
+        {
+            let params =
+                json!({ "sessionId": session.meta.acp_id, "configId": config_id, "value": model });
+            match session.call("session/set_config_option", params).await {
+                Err(Stop::Failed(why)) => {
+                    tracing::warn!(session = %session.id, %why, "model not set")
+                }
+                Err(stop) => return Err(stop),
+                Ok(_) => {}
+            }
         }
         session.set_state(SessionState::Working);
         Ok(session)
     }
 
     /// Runs turns until Core ends the session.
-    async fn serve(&mut self, first: String) -> Result<(), Stop> {
+    async fn serve(&mut self, first: Turn) -> Result<(), Stop> {
         let mut next = Some(first);
         loop {
-            let text = match next.take().or_else(|| self.queued.pop_front()) {
-                Some(text) => text,
+            let turn = match next.take().or_else(|| self.queued.pop_front()) {
+                Some(turn) => turn,
                 None => self.idle().await?,
             };
             self.set_state(SessionState::Working);
+            let (blocks, attachments) = turn.blocks(self.images);
+            let checkpoint = self.checkpoint().await;
             self.emit(Update::User {
-                text: text.clone(),
-                attachments: Vec::new(),
+                text: turn.text.clone(),
+                attachments,
+                checkpoint,
             });
-            let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": [{ "type": "text", "text": text }] });
+            if !turn.images.is_empty() && !self.images {
+                let note = "This agent can't see images, so it gets the text only.";
+                self.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
+            }
+            let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
             let result = self.call("session/prompt", prompt).await?;
             let stop_reason = result["stopReason"]
                 .as_str()
@@ -378,12 +538,26 @@ impl Session {
         }
     }
 
+    /// A snapshot of the files before a turn, to rewind to; none when git can't take one.
+    async fn checkpoint(&self) -> Option<String> {
+        let shared = Arc::clone(&self.shared);
+        let id = self.id.to_string();
+        match tokio::task::spawn_blocking(move || shared.workspace.checkpoint(&id)).await {
+            Ok(Ok(commit)) => Some(commit),
+            Ok(Err(error)) => {
+                tracing::warn!(session = %self.id, %error, "no checkpoint");
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
     /// Between turns: waits for the next prompt, still taking what the agent sends.
-    async fn idle(&mut self) -> Result<String, Stop> {
+    async fn idle(&mut self) -> Result<Turn, Stop> {
         loop {
             match self.hear().await {
                 Heard::Core(None) => return Err(Stop::Ended),
-                Heard::Core(Some(Command::Prompt(text))) => return Ok(text),
+                Heard::Core(Some(Command::Prompt(turn))) => return Ok(turn),
                 Heard::Core(Some(command)) => self.command(command).await,
                 Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
                 Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
@@ -401,7 +575,7 @@ impl Session {
         loop {
             match self.hear().await {
                 Heard::Core(None) => return Err(Stop::Ended),
-                Heard::Core(Some(Command::Prompt(text))) => self.queued.push_back(text),
+                Heard::Core(Some(Command::Prompt(turn))) => self.queued.push_back(turn),
                 Heard::Core(Some(command)) => self.command(command).await,
                 Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
                 Heard::Agent(Some(msg)) if msg.get("method").is_none() && msg["id"] == id => {
@@ -421,7 +595,7 @@ impl Session {
     /// Answers, cancels and mode changes, at any point of a turn.
     async fn command(&mut self, command: Command) {
         match command {
-            Command::Prompt(text) => self.queued.push_back(text),
+            Command::Prompt(turn) => self.queued.push_back(turn),
             Command::Answer { ask_id, option_id } => {
                 let Some(id) = self.asks.remove(&ask_id) else {
                     tracing::warn!(session = %self.id, "skipped an answer to an ask that isn't open");
@@ -446,6 +620,18 @@ impl Session {
             Command::Mode(mode) => {
                 let params = json!({ "sessionId": self.meta.acp_id, "modeId": mode });
                 let _ = self.agent.request("session/set_mode", params).await;
+            }
+            // The agent answers with every setting; `take_from_agent` turns that into a config update.
+            Command::Config { id, value } => {
+                let params =
+                    json!({ "sessionId": self.meta.acp_id, "configId": id, "value": value });
+                if let Ok(request) = self
+                    .agent
+                    .request("session/set_config_option", params)
+                    .await
+                {
+                    self.config_requests.insert(request);
+                }
             }
         }
     }
@@ -472,12 +658,14 @@ impl Session {
             (Some("session/update"), _) => {
                 let mut update = msg["params"]["update"].clone();
                 self.redactor.json(&mut update);
+                relative(&mut update, &self.root);
                 self.emit(Update::Acp(update));
             }
             (Some("session/request_permission"), Some(id)) => {
                 let ask_id = format!("ask-{}", self.shared.outbox.next_seq(&self.id));
                 let mut tool_call = msg["params"]["toolCall"].clone();
                 self.redactor.json(&mut tool_call);
+                relative(&mut tool_call, &self.root);
                 let options = msg["params"]["options"]
                     .as_array()
                     .into_iter()
@@ -504,6 +692,17 @@ impl Session {
                     .write(&json!({ "jsonrpc": "2.0", "id": id, "error": error }))
                     .await;
             }
+            (None, Some(id))
+                if id
+                    .as_u64()
+                    .is_some_and(|id| self.config_requests.remove(&id)) =>
+            {
+                let options = &msg["result"]["configOptions"];
+                if options.is_array() {
+                    let update = json!({ "sessionUpdate": "config_option_update", "configOptions": options });
+                    self.emit(Update::Acp(update));
+                }
+            }
             // Other notifications, and answers nobody waits for (like a late set_mode).
             _ => {}
         }
@@ -516,5 +715,60 @@ impl Session {
     fn set_state(&mut self, state: SessionState) {
         self.meta.state = state;
         self.shared.outbox.save(&self.id, &self.meta);
+    }
+}
+
+/// The mode ids in a `session/new` or `session/load` answer (`modes.availableModes`); empty when it lists none.
+fn mode_ids(answer: &Value) -> Vec<String> {
+    answer["modes"]["availableModes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mode| mode["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Every string in `value` with the worktree `root` taken out, so `/…/work/ses_1/src/a.rs` reads `src/a.rs`.
+fn relative(value: &mut Value, root: &str) {
+    match value {
+        Value::String(s) if s.contains(root) => *s = s.replace(root, ""),
+        Value::Array(items) => items.iter_mut().for_each(|item| relative(item, root)),
+        Value::Object(map) => map.values_mut().for_each(|field| relative(field, root)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_read_from_the_repo_root() {
+        let mut update = json!({ "title": "Read /s/work/ses_1/src/a.rs", "locations": [{ "path": "/s/work/ses_1/b.rs" }],
+            "content": [{ "type": "diff", "path": "/elsewhere/c.rs" }] });
+        relative(&mut update, "/s/work/ses_1/");
+        assert_eq!(update["title"], "Read src/a.rs");
+        assert_eq!(update["locations"][0]["path"], "b.rs");
+        assert_eq!(update["content"][0]["path"], "/elsewhere/c.rs");
+    }
+
+    #[test]
+    fn images_become_blocks_and_rows_keep_only_their_names() {
+        let turn = Turn {
+            text: "Look".into(),
+            images: vec![
+                json!({ "type": "image", "mime_type": "image/png", "data": "iVBO", "name": "shot.png" }),
+            ],
+        };
+        let (blocks, rows) = turn.blocks(true);
+        assert_eq!(
+            blocks[1],
+            json!({ "type": "image", "mimeType": "image/png", "data": "iVBO" })
+        );
+        assert_eq!(
+            rows,
+            vec![json!({ "type": "image", "name": "shot.png", "mime_type": "image/png" })]
+        );
+        assert_eq!(turn.blocks(false).0.len(), 1);
     }
 }

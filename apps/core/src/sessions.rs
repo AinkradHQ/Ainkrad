@@ -23,6 +23,7 @@ pub struct NewSession {
     pub runner_id: Option<String>,
     pub branch: Option<String>,
     pub mode: Option<String>,
+    pub model: Option<String>,
 }
 
 /// Creates a session and sends its start to the machine.
@@ -49,6 +50,7 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
             title: title_for(&new.prompt),
             state: State::Starting,
             mode: new.mode.clone(),
+            model: new.model.clone(),
             branch: branch.clone(),
             // `HEAD` is the repo's default branch, for a project that names none.
             base: new
@@ -101,6 +103,7 @@ async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Re
         base: session.base.clone(),
         prompt: session.prompt.clone(),
         mode: session.mode.clone(),
+        model: session.model.clone(),
         env: Default::default(),
         login,
         github: crate::github::for_start().await?,
@@ -110,18 +113,49 @@ async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Re
 
 /// Sends the user's next turn. The session counts as working at once, so a second prompt
 /// can't slip in before the machine reports back.
-pub async fn prompt(session: Session, text: String) -> laravel::Result<()> {
+pub async fn prompt(
+    session: Session,
+    text: String,
+    attachments: Vec<serde_json::Value>,
+) -> laravel::Result<()> {
     check(
         &session,
         Action::Prompt,
         "This session isn't waiting for a prompt.",
     )?;
+    check_images(&attachments)?;
     let frame = Down::SessionPrompt {
         session_id: session.id.clone().into(),
         text,
-        attachments: None,
+        attachments: (!attachments.is_empty()).then_some(attachments),
     };
     send_moved(session, Input::Machine(&SessionState::Working, None), frame).await
+}
+
+/// Images in a prompt: at most four PNG, JPEG, GIF or WebP files of up to 5 MB each.
+fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
+    const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    if attachments.len() > 4 {
+        return Err(problem(422, "Send at most four images at a time."));
+    }
+    for image in attachments {
+        let typed = image["type"] == "image"
+            && image["mime_type"]
+                .as_str()
+                .is_some_and(|mime| TYPES.contains(&mime));
+        let data = image["data"].as_str().unwrap_or_default();
+        if !typed || data.is_empty() {
+            return Err(problem(
+                422,
+                "Only PNG, JPEG, GIF and WebP images can be sent.",
+            ));
+        }
+        // Base64 grows by a third: 5 MB of image is about 6.7 MB of text.
+        if data.len() > 7_000_000 {
+            return Err(problem(422, "Each image can be at most 5 MB."));
+        }
+    }
+    Ok(())
 }
 
 /// Answers the open permission request.
@@ -188,6 +222,192 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
         Ok(())
     })
     .await
+}
+
+/// Changes one of the agent's settings, like its model.
+pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
+    check(&session, Action::Mode, "This session is over.")?;
+    send(
+        &session,
+        Down::SessionConfig {
+            session_id: session.id.clone().into(),
+            config_id: id,
+            value,
+        },
+    )
+    .await
+}
+
+/// Renames or archives a session; only what was sent changes.
+pub async fn edit(
+    session: &mut Session,
+    title: Option<String>,
+    archived: Option<bool>,
+) -> laravel::Result<()> {
+    let title = title.unwrap_or_else(|| session.title.clone());
+    let archived_at = match archived {
+        Some(true) => session.archived_at.or(Some(laravel::now().timestamp())),
+        Some(false) => None,
+        None => session.archived_at,
+    };
+    db::transaction(async |_| {
+        update!(session { title, archived_at }).await?;
+        event_log::append("session.updated", &session.id, session.to_api()).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Deletes an ended session (`gone`), or brings it back. A running one must be ended first.
+pub async fn delete(session: &mut Session, gone: bool) -> laravel::Result<()> {
+    if gone && !matches!(session.state, State::Ended | State::Failed) {
+        return Err(problem(409, "End this AI Session before you delete it."));
+    }
+    let deleted_at = gone.then(|| laravel::now().timestamp());
+    db::transaction(async |_| {
+        update!(session { deleted_at }).await?;
+        if gone {
+            let id = serde_json::json!({ "id": session.id });
+            event_log::append("session.deleted", &session.id, id).await?;
+        } else {
+            event_log::append("session.created", &session.id, session.to_api()).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The session's files from its machine, for `@` mentions: `{files: [...]}`.
+pub async fn files(session: &Session) -> laravel::Result<serde_json::Value> {
+    check(session, Action::Diff, "The session hasn't started yet.")?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionFiles {
+            req,
+            session_id: session_id.into(),
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    match (reply.ok, reply.data) {
+        (true, Some(data)) => Ok(data),
+        _ => Err(problem(409, "The machine couldn't list the files.")),
+    }
+}
+
+/// Puts the session's files back as a checkpoint holds them, on its machine.
+pub async fn rewind(session: &Session, checkpoint: String) -> laravel::Result<()> {
+    check(
+        session,
+        Action::Rewind,
+        "Stop it first: it's working on these files.",
+    )?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionRewind {
+            req,
+            session_id: session_id.into(),
+            checkpoint,
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    if reply.ok {
+        Ok(())
+    } else {
+        tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't rewind");
+        Err(problem(409, "The machine couldn't put the files back."))
+    }
+}
+
+/// Takes one hunk back in the session's worktree, on its machine.
+pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
+    check(session, Action::Diff, "The session hasn't started yet.")?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionRevert {
+            req,
+            session_id: session_id.into(),
+            patch,
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    if reply.ok {
+        Ok(())
+    } else {
+        tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't revert a hunk");
+        Err(problem(
+            409,
+            "That change no longer matches the file, so it was left as it is. Check the changes again.",
+        ))
+    }
+}
+
+/// Pushes the session's branch from its machine, then opens a pull request for it on GitHub.
+pub async fn open_pr(mut session: Session) -> laravel::Result<Session> {
+    check(&session, Action::Diff, "The session hasn't started yet.")?;
+    let project = Project::find(&session.project_id)
+        .await?
+        .ok_or_else(|| problem(409, "This session's project was deleted."))?;
+    let url = project
+        .repo_url
+        .clone()
+        .ok_or_else(|| problem(409, "This project has no repo to open a pull request on."))?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let message = session.title.clone();
+    let reply = hub
+        .request_within(
+            &session.runner_id,
+            std::time::Duration::from_secs(60),
+            |req| Down::SessionPush {
+                req,
+                session_id: session_id.into(),
+                message,
+            },
+        )
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(
+                503,
+                "The machine didn't finish the push in time. Try again.",
+            ),
+        })?;
+    let branch = match (reply.ok, reply.data) {
+        (true, Some(data)) => data["branch"]
+            .as_str()
+            .unwrap_or(&session.branch)
+            .to_owned(),
+        _ => {
+            let why = reply.error.unwrap_or_default();
+            tracing::warn!(session = %session.id, error = %why, "the machine couldn't push");
+            return Err(problem(409, "The machine couldn't push the branch."));
+        }
+    };
+    let base = (session.base != "HEAD").then(|| session.base.clone());
+    let body = format!(
+        "From an AI Session. Its task:\n\n> {}",
+        session.prompt.replace('\n', "\n> ")
+    );
+    let pr = crate::github::open_pr(&url, &branch, base.as_deref(), &session.title, &body).await?;
+    db::transaction(async |_| {
+        update!(session { pr_url: Some(pr) }).await?;
+        event_log::append("session.updated", &session.id, session.to_api()).await?;
+        Ok(())
+    })
+    .await?;
+    Ok(session)
 }
 
 /// Ends the session at once; the machine hears now, or on its next hello.

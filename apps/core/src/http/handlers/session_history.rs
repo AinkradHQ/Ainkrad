@@ -22,6 +22,11 @@ pub async fn index(session: Session, Query(page): Query<Page>) -> laravel::Resul
     Ok(Json(session_updates::page_body(updates, page.limit)))
 }
 
+/// `GET /api/sessions/{session}/files`: `{files: [path]}`, from the machine.
+pub async fn files(session: Session) -> laravel::Result<Json<Value>> {
+    Ok(Json(sessions::files(&session).await?))
+}
+
 /// `GET /api/sessions/{session}/diff`: `{files: [{path, status, patch}]}`, from the machine.
 pub async fn diff(session: Session) -> laravel::Result<Json<Value>> {
     Ok(Json(sessions::diff(&session).await?))

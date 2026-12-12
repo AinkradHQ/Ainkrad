@@ -46,6 +46,22 @@ struct LockTests {
         #expect(lock.problem == .notRecognised)
     }
 
+    @Test func aReadMacOSEndedIsReadAgainAndNeverLeftBlank() async {
+        let (lock, auth) = make(fingers: [.interrupted, .interrupted, .accepted])
+        lock.retryPause = .zero
+        await lock.listen()
+        #expect(!lock.locked)
+        #expect(auth.reads == 3)
+    }
+
+    @Test func aStoppedReadLeavesNoBlankSensorAndWakingListensAgain() async {
+        let (lock, _) = make(fingers: [.stopped])
+        await lock.listen()
+        #expect(lock.locked && lock.reader == nil)
+        lock.macWoke()
+        #expect(lock.wakes == 1)
+    }
+
     @Test func aLockoutAsksForThePassword() async {
         let (lock, _) = make(fingers: [.lockedOut])
         await lock.listen()

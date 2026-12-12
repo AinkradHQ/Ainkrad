@@ -423,6 +423,7 @@ paths:
                 runner_id: { type: string, description: "Defaults to the project's machine" }
                 branch: { type: string }
                 mode: { type: string }
+                model: { type: string, description: "One of the models the agent offers; its default when left out" }
       responses:
         "201":
           description: Started
@@ -446,6 +447,108 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
               examples: { session: { $ref: "#/components/examples/Session" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateSession
+      tags: [Sessions]
+      summary: Rename or archive a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+                archived: { type: boolean, description: "true puts it away, false brings it back" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteSession
+      tags: [Sessions]
+      summary: Delete an ended session from every list; restore brings it back
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /sessions/{id}/pr:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: openSessionPullRequest
+      tags: [Sessions]
+      summary: Commit and push the session's branch, then open a pull request on GitHub (or return the open one)
+      responses:
+        "200":
+          description: The pull request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { description: "GitHub refused or didn't answer" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/revert:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: revertSessionHunk
+      tags: [Sessions]
+      summary: Take one hunk of the session's changes back, in its worktree
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patch]
+              properties:
+                patch: { type: string, description: "A file header and one hunk, as the diff gave them" }
+      responses:
+        "204": { description: Taken back }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/rewind:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: rewindSession
+      tags: [Sessions]
+      summary: Put the session's files back as they were before one of your messages (its checkpoint)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [checkpoint]
+              properties:
+                checkpoint: { type: string, description: "From the message's user row" }
+      responses:
+        "204": { description: Put back }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/restore:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: restoreSession
+      tags: [Sessions]
+      summary: Bring a deleted session back (Undo)
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /sessions/{id}/updates:
@@ -490,7 +593,18 @@ paths:
               required: [text]
               properties:
                 text: { type: string }
-                attachments: { type: array, items: { type: object } }
+                attachments:
+                  type: array
+                  maxItems: 4
+                  description: Images sent with it, up to 5 MB each
+                  items:
+                    type: object
+                    required: [type, mime_type, data]
+                    properties:
+                      type: { type: string, enum: [image] }
+                      mime_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp] }
+                      data: { type: string, description: Base64 }
+                      name: { type: string }
       responses:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -547,6 +661,28 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
+  /sessions/{id}/config:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: setSessionConfig
+      tags: [Sessions]
+      summary: Change one of the agent's settings, like its model or effort (an ACP session config option)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, value]
+              properties:
+                id: { type: string, description: "The setting's id, as the agent reported it" }
+                value: { type: string, description: "One of its values" }
+      responses:
+        "202": { description: "Sent to the machine; the new settings arrive as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
   /sessions/{id}/end:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
@@ -555,6 +691,26 @@ paths:
       summary: End the session and free the agent
       responses:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/files:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listSessionFiles
+      tags: [Sessions]
+      summary: The files in the session's worktree, for @ mentions (from its machine)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files]
+                properties:
+                  files: { type: array, items: { type: string } }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
@@ -709,6 +865,20 @@ components:
         name: { type: string }
         ready: { type: boolean }
         error: { type: string }
+        modes:
+          type: array
+          description: The modes it offers; a new session starts in the first. Missing when unknown.
+          items: { $ref: "#/components/schemas/Choice" }
+        models:
+          type: array
+          description: The models it offers; a new session starts with the first. Missing when unknown.
+          items: { $ref: "#/components/schemas/Choice" }
+    Choice:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
     Runner:
       type: object
       required: [id, name, platform, online, agents, version, last_seen_at]
@@ -720,6 +890,7 @@ components:
         agents: { type: array, items: { $ref: "#/components/schemas/AgentInfo" } }
         version: { type: [string, "null"] }
         last_seen_at: { type: [string, "null"], format: date-time }
+        slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
     LoginInfo:
       type: object
       required: [agent, kind, version, updated_at, updated_by]
@@ -774,8 +945,14 @@ components:
           properties:
             input: { type: integer }
             output: { type: integer }
+            cached: { type: integer, description: "Input tokens read from or written to the prompt cache, apart from input." }
             cost_usd: { type: [number, "null"] }
         error: { type: string }
+        prompt:
+          type: string
+          description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
+        archived: { type: boolean, description: "Put away: lists leave it out, search still finds it." }
+        pr_url: { type: string, description: "The pull request opened from its branch, once there is one." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Ask:
@@ -803,7 +980,7 @@ components:
         data:
           type: object
           description: |
-            user: {text, attachments}. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
+            user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
             turn_end: {stop_reason, usage?} (usage = the ACP turn usage, unchanged). state: {state, error?}. gap: {from, to}.
     Event:
@@ -815,7 +992,7 @@ components:
         kind:
           type: string
           description: |
-            project.created, project.updated, project.deleted, session.created, session.updated,
+            project.created, project.updated, project.deleted, session.created, session.updated, session.deleted,
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in, github.login_failed. Clients skip kinds they don't know.
         subject: { type: string }

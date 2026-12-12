@@ -24,7 +24,7 @@ struct EventStreamTests {
         #expect(event.seq == 7 && event.kind == "session.update" && event.subject == "ses_1")
         #expect(event.at == Date(timeIntervalSince1970: 1_796_378_400.25))
         let row = try event.data(as: SessionUpdateRow.self)
-        #expect(row.seq == 3 && row.update == .user(text: "Hi"))
+        #expect(row.seq == 3 && row.update == .user(text: "Hi", images: []))
     }
 
     @Test func reconnectsAndResumesAfterTheLastID() async throws {
@@ -48,6 +48,20 @@ struct EventStreamTests {
         await #expect(throws: CoreError.unauthenticated) { try await read(1, from: transport, after: nil) }
     }
 
+    @Test func reportsTheLinkOnceEachTimeItChanges() async throws {
+        let transport = ScriptedTransport([.failure(.cannotConnectToHost), .failure(.cannotConnectToHost), .events(1)])
+        var seen: [String] = []
+        for try await message in fastStream(try connection(transport), after: nil) {
+            switch message {
+            case .link(let up): seen.append(up ? "up" : "down")
+            case .event(let event): seen.append(String(event.seq))
+            case .resync: seen.append("resync")
+            }
+            if seen.count == 3 { break }
+        }
+        #expect(seen == ["down", "up", "1"])
+    }
+
     @Test func cancellingEndsItCleanly() async throws {
         let (body, input) = AsyncStream<ArraySlice<UInt8>>.makeStream()
         input.yield(ArraySlice(sse(1).utf8))  // then stays open, like a quiet Core
@@ -55,7 +69,7 @@ struct EventStreamTests {
         let stream = fastStream(try connection(transport), after: nil)
         let reader = Task {
             var count = 0
-            for try await _ in stream { count += 1 }
+            for try await message in stream { if case .event = message { count += 1 } }
             return count
         }
         while await transport.requests.isEmpty { await Task.yield() }
@@ -78,6 +92,7 @@ struct EventStreamTests {
             switch event {
             case .event(let event): seen.append(String(event.seq))
             case .resync: seen.append("resync")
+            case .link: continue
             }
             if seen.count == count { break }
         }

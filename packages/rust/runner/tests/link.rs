@@ -68,6 +68,7 @@ fn hello() -> Up {
         platform: "linux-x64".into(),
         agents: vec![],
         sessions: vec![],
+        slots: Some(4),
     }
 }
 

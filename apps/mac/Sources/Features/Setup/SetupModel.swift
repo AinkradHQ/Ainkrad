@@ -133,9 +133,12 @@ final class SetupModel {
             return
         }
         connected = true
+        // A Core that already has a machine online needs no first one: the guide ends here.
+        let online = try? await account.connection?.call { try await $0.listRunners().ok.body.json }
+            .contains(where: \.online)
         try? await Task.sleep(for: .milliseconds(1100))
         connected = false
-        go(.firstMachine)
+        if online == true { finish() } else { go(.firstMachine) }
     }
 
     /// The clipboard changed: a pairing link on it is offered, and on the guide's pair step it connects by itself.

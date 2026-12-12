@@ -142,6 +142,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         base: "HEAD".into(),
         prompt: "Go".into(),
         mode: None,
+        model: None,
         env: BTreeMap::new(),
         login: Some(login),
         github: Some(GitHub {

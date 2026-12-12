@@ -12,4 +12,10 @@ public enum CoreFormat {
             ? d.formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 1)))
             : d.formatted(.time(pattern: .minuteSecond(padMinuteToLength: 1)))
     }
+
+    /// How long something took, in at most two units: "4 s", "2 min 15 s", "1 hr 3 min".
+    public static func span(_ seconds: Int) -> String {
+        Duration.seconds(max(0, seconds)).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2))
+    }
 }

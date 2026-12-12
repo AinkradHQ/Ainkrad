@@ -190,3 +190,123 @@ fn a_huge_diff_keeps_the_list_and_drops_only_patches_that_dont_fit() {
         .collect();
     assert_eq!(shown, [true, false, true]);
 }
+
+#[test]
+fn a_push_commits_what_is_left_and_sends_the_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/fix", "main")
+        .unwrap();
+    fs::write(work.join("fix.txt"), "fixed\n").unwrap();
+    let who = [
+        ("GIT_AUTHOR_NAME", "Test"),
+        ("GIT_AUTHOR_EMAIL", "test@example.com"),
+        ("GIT_COMMITTER_NAME", "Test"),
+        ("GIT_COMMITTER_EMAIL", "test@example.com"),
+    ];
+    let env = who
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    assert_eq!(ws.push("ses_1", "Fix it", &env).unwrap(), "ainkrad/fix");
+    let origin = tmp.path().join("origin");
+    assert_eq!(
+        git(&origin, &["log", "-1", "--format=%s", "ainkrad/fix"]),
+        "Fix it"
+    );
+    assert_eq!(git(&origin, &["show", "ainkrad/fix:fix.txt"]), "fixed");
+    // Nothing new: it pushes again without an empty commit.
+    ws.push("ses_1", "Again", &env).unwrap();
+    assert_eq!(
+        git(&origin, &["log", "-1", "--format=%s", "ainkrad/fix"]),
+        "Fix it"
+    );
+}
+
+#[test]
+fn one_hunk_is_taken_back_and_the_rest_stays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/fix", "main")
+        .unwrap();
+    let lines: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
+    fs::write(work.join("n.txt"), lines.join("\n") + "\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "numbers"]);
+    let mut changed = lines.clone();
+    changed[1] = "two".into();
+    changed[27] = "twenty-eight".into();
+    fs::write(work.join("n.txt"), changed.join("\n") + "\n").unwrap();
+    let patch = git(&work, &["diff", "-U1", "--", "n.txt"]);
+    // Header plus the first hunk only.
+    let second = patch.match_indices("\n@@").nth(1).unwrap().0;
+    ws.revert("ses_1", &format!("{}\n", &patch[..second]))
+        .unwrap();
+    let now = fs::read_to_string(work.join("n.txt")).unwrap();
+    assert!(now.contains("\n2\n") && now.contains("twenty-eight"));
+    assert!(ws.revert("ses_1", "not a patch").is_err());
+
+    // A new file, with the patch's last newline trimmed on the way: the file goes.
+    fs::write(work.join("new.md"), "rerun ok\n").unwrap();
+    let out = std::process::Command::new("git")
+        .args(["diff", "--no-index", "--", "/dev/null", "new.md"])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    let added = String::from_utf8(out.stdout).unwrap();
+    ws.revert("ses_1", added.trim_end()).unwrap();
+    assert!(!work.join("new.md").exists());
+}
+
+#[test]
+fn files_lists_tracked_and_new_but_not_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/f", "main")
+        .unwrap();
+    fs::write(work.join(".gitignore"), "secret.env\n").unwrap();
+    fs::write(work.join("secret.env"), "x").unwrap();
+    fs::write(work.join("new.rs"), "x").unwrap();
+    let files = ws.files("ses_1").unwrap();
+    assert!(files.contains(&"README.md".to_owned()) && files.contains(&"new.rs".to_owned()));
+    assert!(!files.contains(&"secret.env".to_owned()));
+}
+
+#[test]
+fn a_checkpoint_puts_the_files_back_and_keeps_the_commits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/c", "main")
+        .unwrap();
+    fs::write(work.join("draft.txt"), "draft\n").unwrap();
+    let before = ws.checkpoint("ses_1").unwrap();
+    // The snapshot changes nothing: the file is still new, the branch where it was.
+    assert_eq!(git(&work, &["status", "--porcelain"]), "?? draft.txt");
+    fs::write(work.join("README.md"), "changed\n").unwrap();
+    fs::remove_file(work.join("draft.txt")).unwrap();
+    fs::write(work.join("later.txt"), "later\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "agent work"]);
+    ws.rewind("ses_1", &before).unwrap();
+    assert_eq!(
+        fs::read_to_string(work.join("README.md")).unwrap(),
+        "hello\n"
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("draft.txt")).unwrap(),
+        "draft\n"
+    );
+    assert!(!work.join("later.txt").exists());
+    assert_eq!(git(&work, &["log", "-1", "--format=%s"]), "agent work");
+    // Only its own checkpoints: any other commit is refused.
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    assert!(ws.rewind("ses_1", &head).is_err());
+}

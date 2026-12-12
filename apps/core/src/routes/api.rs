@@ -1,5 +1,5 @@
 use laravel::auth::Authenticate;
-use laravel::http::middleware::{Throttle, Timeout};
+use laravel::http::middleware::{LimitBody, Throttle, Timeout};
 use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
@@ -47,12 +47,23 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions", sessions::index);
             route.post("/sessions", sessions::store);
             route.get("/sessions/{session}", sessions::show);
+            route.patch("/sessions/{session}", sessions::update);
+            route.delete("/sessions/{session}", sessions::destroy);
+            route.post("/sessions/{session}/restore", sessions::restore);
+            route.post("/sessions/{session}/pr", sessions::pr);
+            route.post("/sessions/{session}/revert", sessions::revert);
+            route.post("/sessions/{session}/rewind", sessions::rewind);
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
-            route.post("/sessions/{session}/prompt", session_actions::prompt);
+            route.get("/sessions/{session}/files", session_history::files);
+            // Up to four images of 5 MB each, base64 in the JSON.
+            route
+                .post("/sessions/{session}/prompt", session_actions::prompt)
+                .middleware(LimitBody::megabytes(30));
             route.post("/sessions/{session}/answer", session_actions::answer);
             route.post("/sessions/{session}/cancel", session_actions::cancel);
             route.post("/sessions/{session}/mode", session_actions::mode);
+            route.post("/sessions/{session}/config", session_actions::config);
             route.post("/sessions/{session}/end", session_actions::end);
         });
 

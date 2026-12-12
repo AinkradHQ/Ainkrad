@@ -48,12 +48,21 @@ final class ShellModel {
         self.defaults = defaults
         settings = SettingsNavigator(defaults: defaults)
     }
+    /// The screen asked for while the shell was locked, opened when it unlocks.
+    @ObservationIgnored private var heldRoute: Route?
     /// The window is in full screen: the top bar holds the system's lights (`FullScreenLights`). Set by the top bar.
     var fullScreen = false
     /// No Core yet: Setup covers the screen and every command, key and swipe waits (`SetupModel.visible`).
     var locked = false {
         didSet {
-            guard locked else { return }
+            guard locked else {
+                // A screen asked for while it was held (Go → AI Sessions at launch, under the lock) opens now.
+                if let route = heldRoute {
+                    heldRoute = nil
+                    go(route)
+                }
+                return
+            }
             settingsOpen = false
             launcherOpen = false
             openMenu = nil
@@ -79,6 +88,12 @@ final class ShellModel {
     var projects: [ShellItem]?
     var machinesOnline: Int?
     var machinesTotal: Int?
+    /// Bumped by New AI Session; the AI Sessions window answers with its start screen.
+    private(set) var newSessionRequest = 0
+    /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
+    @ObservationIgnored var answerAsk: (@MainActor (String, Bool) async -> String?)?
+    /// Opens one AI Session; set by the app.
+    @ObservationIgnored var openSession: (@MainActor (String) -> Void)?
     var link: CoreLink = .notConnected
     /// The Core's name, address and version for the Core menu; each row hides while unknown.
     var coreName: String?
@@ -88,7 +103,10 @@ final class ShellModel {
     /// Shows a screen: the desktop, an open window, or a new window for an app that is not open.
     /// Settings open as the overlay unless the person chose a window for them.
     func go(_ route: Route) {
-        guard !locked else { return }
+        guard !locked else {
+            heldRoute = route
+            return
+        }
         launcherOpen = false
         openMenu = nil
         if route == .settings, SettingsPlace(defaults) == .overlay {
@@ -278,14 +296,26 @@ final class ShellModel {
     func perform(_ action: ShellAction) {
         launcherOpen = false
         switch action {
-        case .newSession: say("New AI Session isn't built yet")
+        case .newSession:
+            // AI Sessions picks this up and shows its start screen with the cursor in the box.
+            newSessionRequest += 1
+            go(.sessions)
         case .newSessionAdvanced: say("New AI Session (advanced) isn't built yet")
         case .addMachine: say("Add machine isn't built yet")
         case .newProject: say("New project isn't built yet")
         case .answer(let id, let allow):
-            // The answer goes to Core with E2-4; the list then follows the store.
+            // The bell drops it at once; the list then follows Core's updates.
             asks?.removeAll { $0.id == id }
-            say(allow ? "Allowed once" : "Rejected")
+            Task {
+                if let problem = await answerAsk?(id, allow) {
+                    toast = ToastItem(problem, kind: .info)
+                } else {
+                    say(allow ? "Allowed once" : "Rejected")
+                }
+            }
+        case .openSession(let id):
+            openSession?(id)
+            go(.sessions)
         }
     }
 

@@ -1,0 +1,233 @@
+import AinkradKit
+import Foundation
+import OpenAPIRuntime
+import Testing
+
+@testable import AinkradMac
+
+/// The AI Sessions list: what needs you first, then each project under Today, This week and Earlier; search and the
+/// project filter narrow it.
+struct SessionListTests {
+    /// Thursday 11 December 2026, 15:00 in UTC.
+    private let now = Date(timeIntervalSince1970: 1_797_087_600)
+    private let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+    private let projects = [project("p1", "Orbit"), project("p2", "Nimbus")]
+
+    @Test func needsYouComesFirstThenEachProjectInItsOrder() {
+        let list = SessionList(
+            sessions: [
+                session("a", "p2", .working, minutesAgo: 1),
+                session("b", "p1", .asking, minutesAgo: 2),
+                session("c", "p1", .ended, minutesAgo: 3),
+            ], projects: projects, now: now, calendar: calendar)
+        #expect(list.groups.map(\.title) == ["Needs you", "Orbit", "Nimbus"])
+        #expect(list.groups[0].buckets.flatMap(\.sessions).map(\.id) == ["b"])
+        #expect(list.order.map(\.id) == ["b", "c", "a"])
+        #expect(list.groups[2].working == 1)
+    }
+
+    @Test func sessionsFallIntoTodayThisWeekAndEarlier() {
+        let list = SessionList(
+            sessions: [
+                session("today", "p1", .ended, minutesAgo: 60),
+                session("week", "p1", .ended, minutesAgo: 60 * 24 * 3),
+                session("old", "p1", .ended, minutesAgo: 60 * 24 * 30),
+            ], projects: projects, now: now, calendar: calendar)
+        let buckets = list.groups[0].buckets
+        #expect(buckets.map(\.age) == [.today, .week, .earlier])
+        #expect(buckets.map { $0.sessions.map(\.id) } == [["today"], ["week"], ["old"]])
+    }
+
+    @Test func searchMatchesEveryWordInTheTitleOrTheProject() {
+        let sessions = [
+            session("a", "p1", .ended, title: "Fix the login test"),
+            session("b", "p2", .ended, title: "Fix the export"),
+        ]
+        let byTitle = SessionList(sessions: sessions, projects: projects, query: "fix LOGIN", now: now)
+        #expect(byTitle.order.map(\.id) == ["a"])
+        let byProject = SessionList(sessions: sessions, projects: projects, query: "nimbus fix", now: now)
+        #expect(byProject.order.map(\.id) == ["b"])
+        #expect(SessionList(sessions: sessions, projects: projects, query: "kubernetes", now: now).isEmpty)
+    }
+
+    @Test func theProjectFilterKeepsOneProjectIncludingWhatNeedsYou() {
+        let list = SessionList(
+            sessions: [session("a", "p1", .asking), session("b", "p2", .asking), session("c", "p2", .ended)],
+            projects: projects, project: "p2", now: now)
+        #expect(list.order.map(\.id) == ["b", "c"])
+    }
+
+    @Test func aSessionOfAnUnknownProjectStillShows() {
+        let list = SessionList(sessions: [session("a", "gone", .ended)], projects: projects, now: now)
+        #expect(list.groups.map(\.title) == ["Other project"])
+    }
+
+    @Test func agesAreShortAndCalendarAware() {
+        func ago(_ minutes: Double) -> String {
+            SessionRow.ago(now.addingTimeInterval(-minutes * 60), now: now, calendar: calendar)
+        }
+        #expect(ago(0.5) == "now")
+        #expect(ago(4) == "4 min")
+        #expect(ago(180) == "3 h")
+        #expect(ago(60 * 20) == "Yesterday")
+        #expect(ago(60 * 24 * 3) == "3 days")
+    }
+
+    @Test func theAskSaysWhatItWants() throws {
+        #expect(try asking("edit", "Edit src/a.ts").askSummary == "Wants to edit src/a.ts")
+        #expect(try asking("execute", "pnpm build").askSummary == "Wants to run a command")
+        #expect(try asking("fetch", "https://example.com").askSummary == "Wants to read a web page")
+        #expect(session("a", "p1", .working).askSummary == nil)
+    }
+
+    @MainActor @Test func aDraftStartsWhereYouWorkedLastOnThatProjectsMachine() {
+        let stores = CoreStores()
+        stores.projects.load(projects)
+        stores.runners.load([
+            Runner(id: "r", name: "studio", platform: "macos", online: true, agents: [], version: nil, lastSeenAt: nil)
+        ])
+        stores.sessions.load([session("a", "p2", .ended)])
+        var draft = SessionDraft()
+        #expect(draft.project(in: stores)?.id == "p2")
+        #expect(draft.runner(in: stores)?.id == "r")
+        #expect(draft.agent(in: stores) == nil)
+        draft.project = "p1"
+        #expect(draft.project(in: stores)?.id == "p1")
+    }
+
+    @MainActor @Test func anOfflineProjectMachineHandsTheStartToAnOnlineOneAndSaysWhy() {
+        let stores = CoreStores()
+        let at = Date(timeIntervalSince1970: 0)
+        stores.projects.load([
+            Project(
+                id: "p", name: "Orbit", repoUrl: nil, defaultBranch: nil, runnerId: "off", createdAt: at, updatedAt: at)
+        ])
+        let claude = Components.Schemas.AgentInfo(
+            id: "claude", name: "Claude Code", ready: true,
+            modes: [.init(id: "default", name: "Manual"), .init(id: "plan", name: "Plan")],
+            models: [.init(id: "sonnet", name: "Sonnet"), .init(id: "opus", name: "Opus")])
+        stores.runners.load([
+            Runner(
+                id: "off", name: "studio", platform: "macos", online: false, agents: [], version: nil, lastSeenAt: nil),
+            Runner(
+                id: "on", name: "laptop", platform: "macos", online: true, agents: [claude], version: nil,
+                lastSeenAt: nil),
+        ])
+        var draft = SessionDraft()
+        #expect(draft.runner(in: stores)?.id == "on")
+        #expect(draft.runnerReason(in: stores) == "studio is offline, so it runs on laptop.")
+        // The agent's own modes; a mode it lacks falls back to its own first.
+        #expect(draft.modes(in: stores).map(\.name) == ["Manual", "Plan"])
+        draft.mode = "acceptEdits"
+        #expect(draft.startMode(in: stores) == nil)
+        draft.mode = "plan"
+        #expect(draft.startMode(in: stores) == "plan")
+        // Models work the same way.
+        draft.model = "gpt-5"
+        #expect(draft.startModel(in: stores) == nil)
+        draft.model = "opus"
+        #expect(draft.startModel(in: stores) == "opus")
+        // No count until the machine says how many it runs.
+        #expect(stores.slots(of: stores.runners["on"]!) == nil)
+        let roomy = Runner(
+            id: "x", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 3)
+        #expect(stores.slots(of: roomy) == "3 of 3 free")
+        // Picking the offline machine on purpose keeps it, with no reason line.
+        draft.runner = "off"
+        #expect(draft.runner(in: stores)?.id == "off")
+        #expect(draft.runnerReason(in: stores) == nil)
+    }
+
+    @MainActor @Test func aMessageWrittenWhileItWorksIsQueuedAndCanBeTakenBack() async {
+        let stores = CoreStores()
+        stores.sessions.load([session("a", "p1", .working)])
+        let model = SessionsModel(stores: stores) { nil }
+        model.selection = "a"
+        model.reply = "Also add tests"
+        await model.sendReply()
+        #expect(model.reply.isEmpty)
+        #expect(model.waiting("a").map(\.text) == ["Also add tests"])
+        #expect(model.waiting("a").first?.queued == true)
+        model.unqueue(model.waiting("a")[0], from: "a")
+        #expect(model.waiting("a").isEmpty)
+        #expect(model.reply == "Also add tests")
+    }
+
+    @Test func machineErrorsReadAsPlainSentences() {
+        #expect(PlainError.sentence("Not logged in.").hasPrefix("The agent isn't signed in"))
+        #expect(
+            PlainError.sentence("git worktree add failed: fatal: x")
+                == "The machine couldn't make a working copy of the project.")
+        #expect(PlainError.sentence("Out of credits") == "Out of credits")
+        #expect(PlainError.sentence("thread 'main' panicked at src/x.rs:1: boom") == "It stopped with an error.")
+        #expect(PlainError.sentence(nil) == "It stopped with an error.")
+    }
+
+    @MainActor @Test func archivedSessionsLeaveTheListButFindStillFindsThem() {
+        let stores = CoreStores()
+        stores.projects.load(projects)
+        var archived = session("b", "p1", .ended, title: "Old login work")
+        archived.archived = true
+        stores.sessions.load([session("a", "p1", .ended, title: "New work"), archived])
+        let model = SessionsModel(stores: stores) { nil }
+        #expect(model.list(at: now).order.map(\.id) == ["a"])
+        model.query = "login"
+        #expect(model.list(at: now).order.map(\.id) == ["b"])
+        // Deleted here, it stays gone until an event newer than the delete brings it back.
+        stores.sessions.remove("a", at: now)
+        stores.sessions.upsert(session("a", "p1", .ended, title: "New work", minutesAgo: 5))
+        #expect(stores.sessions["a"] == nil)
+    }
+
+    @MainActor @Test func newAISessionOpensTheStartScreenOncePerRequest() {
+        let model = SessionsModel(stores: CoreStores()) { nil }
+        model.selection = "a"
+        model.answerNewSession(1)
+        #expect(model.selection == nil)
+        model.selection = "a"
+        model.answerNewSession(1)
+        #expect(model.selection == "a")
+    }
+
+    // MARK: Helpers
+
+    private func asking(_ kind: String, _ title: String) throws -> Session {
+        var session = session("a", "p1", .asking)
+        let call = try OpenAPIObjectContainer(unvalidatedValue: ["kind": kind, "title": title])
+        session.pendingAsk = .init(askId: "ask", toolCall: call, options: [])
+        return session
+    }
+
+    private func session(
+        _ id: String, _ project: String, _ state: Components.Schemas.SessionState, title: String = "Task",
+        minutesAgo: Double = 1
+    ) -> Session {
+        let at = now.addingTimeInterval(-minutesAgo * 60)
+        return Session(
+            id: id, projectId: project, runnerId: "r", agent: "claude", title: title, state: state, branch: "b",
+            mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil), error: nil, createdAt: at,
+            updatedAt: at)
+    }
+}
+
+private func project(_ id: String, _ name: String) -> Project {
+    let at = Date(timeIntervalSince1970: 0)
+    return Project(id: id, name: name, repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: at, updatedAt: at)
+}
+
+struct SessionLayoutTests {
+    @MainActor @Test func theSidePanelNeverMakesTheWindowWiderThanItIs() {
+        // Wide: the panel as wanted, beside the conversation.
+        #expect(SessionDetail.panelFit(available: 1400, wanted: 360) == (360, false))
+        // Tighter: narrower, still beside it.
+        let tight = SessionDetail.panelFit(available: 640, wanted: 360)
+        #expect(!tight.over && tight.width >= SessionDetail.panelMinimum && tight.width < 360)
+        // A half-screen window: over the conversation, inside the window.
+        let narrow = SessionDetail.panelFit(available: 560, wanted: 600)
+        #expect(narrow.over && narrow.width <= 560)
+    }
+}

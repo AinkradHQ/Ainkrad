@@ -1,3 +1,5 @@
+import Foundation
+
 /// What a session's thread shows, folded from its ``SessionUpdateRow``s: user turns, assistant
 /// messages and thinking (chunks merged), steps (merged by tool call), asks and their answers,
 /// turn ends, state changes and gaps, plus the latest plan. A plain value, so the same rows
@@ -11,6 +13,24 @@ public struct SessionTimeline: Equatable, Sendable {
     public private(set) var items: [Item] = []
     /// The agent's plan; each `plan` update replaces the whole list.
     public private(set) var plan: [PlanEntry] = []
+    /// The agent's settings (model, mode, effort) and their current values, as it last reported them.
+    public private(set) var config: [ConfigOption] = []
+    /// How full the context is and what it has cost, as last reported.
+    public private(set) var usage: ContextUsage?
+    /// The `/` commands the agent offers.
+    public private(set) var commands: [AgentCommand] = []
+    /// The names of the images sent with a message, by the message item's id.
+    public private(set) var images: [Int: [String]] = [:]
+    /// The snapshot of the files taken just before a message, by the message item's id.
+    public private(set) var checkpoints: [Int: String] = [:]
+    /// The setting in one category (`model`, `mode`), if the agent reported it.
+    public func setting(_ category: String) -> ConfigOption? { config.first { $0.category == category } }
+
+    /// Every step, in order.
+    public var steps: [Step] { items.compactMap { if case .step(let step) = $0.content { step } else { nil } } }
+
+    /// Every file edit the agent made, in order.
+    public var edits: [FileDiff] { steps.flatMap(\.diffs) }
 
     /// Every row applied, by seq, so a late row can be put in its place.
     private var rows: [SessionUpdateRow] = []
@@ -44,40 +64,59 @@ public struct SessionTimeline: Equatable, Sendable {
 
     private mutating func fold(_ row: SessionUpdateRow) {
         switch row.update {
-        case .user(let text): append(.user(text), seq: row.seq)
-        case .acp(.message(let chunk)): appendText(chunk, seq: row.seq, thought: false)
-        case .acp(.thought(let chunk)): appendText(chunk, seq: row.seq, thought: true)
+        case .user(let text, let sent, let checkpoint):
+            if !sent.isEmpty { images[row.seq] = sent }
+            if let checkpoint { checkpoints[row.seq] = checkpoint }
+            append(.user(text), seq: row.seq, at: row.at)
+        case .acp(.message(let chunk)): appendText(chunk, seq: row.seq, at: row.at, thought: false)
+        case .acp(.thought(let chunk)): appendText(chunk, seq: row.seq, at: row.at, thought: true)
         case .acp(.plan(let entries)): plan = entries
-        case .acp(.toolCall(let fields)): updateStep(fields, seq: row.seq)
+        case .acp(.config(let options)): config = options
+        case .acp(.currentMode(let mode)):
+            if let index = config.firstIndex(where: { $0.category == "mode" }) {
+                let old = config[index]
+                config[index] = ConfigOption(
+                    id: old.id, name: old.name, category: old.category, currentValue: mode, options: old.options)
+            }
+        case .acp(.usage(let reported)): usage = reported
+        case .acp(.commands(let list)): commands = list
+        case .acp(.toolCall(let fields)): updateStep(fields, seq: row.seq, at: row.at)
         case .ask(let request):
             askIndex[request.id] = items.count
             let ask = Ask(
                 id: request.id,
                 stepID: request.toolCall?.id,
                 title: request.toolCall?.title ?? "",
-                options: request.options
+                options: request.options,
+                kind: request.toolCall?.kind,
+                paths: request.toolCall?.paths ?? [],
+                command: request.toolCall?.command,
+                diffs: request.toolCall?.diffs ?? [],
+                plan: request.toolCall?.plan
             )
-            append(.ask(ask), seq: row.seq)
+            append(.ask(ask), seq: row.seq, at: row.at)
         case .answer(let askID, let optionID):
             guard let index = askIndex[askID], case .ask(var ask) = items[index].content else { return }
             ask.chosenOptionID = optionID
             items[index].content = .ask(ask)
-        case .turnEnd(let end): append(.turnEnd(end), seq: row.seq)
-        case .state(let state, let error): append(.state(state, error: error), seq: row.seq)
-        case .gap(let range): append(.gap(range), seq: row.seq)
+            // When it was answered: the time between asking and answering was spent waiting for the user.
+            items[index].updatedAt = row.at
+        case .turnEnd(let end): append(.turnEnd(end), seq: row.seq, at: row.at)
+        case .state(let state, let error): append(.state(state, error: error), seq: row.seq, at: row.at)
+        case .gap(let range): append(.gap(range), seq: row.seq, at: row.at)
         case .acp(.other), .unknown: break
         }
     }
 
-    private mutating func append(_ content: Content, seq: Int) {
-        items.append(Item(id: seq, content: content))
+    private mutating func append(_ content: Content, seq: Int, at: Date) {
+        items.append(Item(id: seq, at: at, updatedAt: at, content: content))
         lastChunk = nil
     }
 
     /// Chunks join the message their `messageId` names; without one, the item the previous
     /// chunk went to, if it's the same kind (assistant text or thinking) and nothing started
     /// in between.
-    private mutating func appendText(_ chunk: TextChunk, seq: Int, thought: Bool) {
+    private mutating func appendText(_ chunk: TextChunk, seq: Int, at: Date, thought: Bool) {
         let target: Int? =
             if let id = chunk.messageID {
                 messageIndex[MessageKey(id: id, thought: thought)]
@@ -89,19 +128,20 @@ public struct SessionTimeline: Equatable, Sendable {
         if let target, var message = items[target].message {
             message.text += chunk.text
             items[target].content = thought ? .thought(message) : .message(message)
+            items[target].updatedAt = at
             lastChunk = ChunkTarget(index: target, thought: thought)
             return
         }
         if let id = chunk.messageID { messageIndex[MessageKey(id: id, thought: thought)] = items.count }
         let message = Message(id: chunk.messageID, text: chunk.text)
-        append(thought ? .thought(message) : .message(message), seq: seq)
+        append(thought ? .thought(message) : .message(message), seq: seq, at: at)
         lastChunk = ChunkTarget(index: items.count - 1, thought: thought)
     }
 
     /// Merges a `tool_call` or `tool_call_update` into its step: only the fields it carries
     /// change. Diffs are kept when a later update replaces `content` with plain output, so the
     /// Changes panel doesn't lose an edit once it completes.
-    private mutating func updateStep(_ fields: ToolCallFields, seq: Int) {
+    private mutating func updateStep(_ fields: ToolCallFields, seq: Int, at: Date) {
         let index = stepIndex[fields.id] ?? items.count
         var step = Step(id: fields.id)
         if index < items.count, case .step(let existing) = items[index].content { step = existing }
@@ -110,11 +150,14 @@ public struct SessionTimeline: Equatable, Sendable {
         if let status = fields.status { step.status = status }
         if let paths = fields.paths { step.paths = paths }
         if let diffs = fields.diffs { step.diffs = diffs }
+        if let output = fields.output { step.output = output }
+        if let command = fields.command { step.command = command }
         if index < items.count {
             items[index].content = .step(step)
+            items[index].updatedAt = at
         } else {
             stepIndex[fields.id] = index
-            append(.step(step), seq: seq)
+            append(.step(step), seq: seq, at: at)
         }
     }
 }

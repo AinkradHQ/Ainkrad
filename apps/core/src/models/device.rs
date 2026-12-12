@@ -48,6 +48,8 @@ pub struct Device {
     pub version: Option<String>,
     /// A machine's agents, from its last hello: `[AgentInfo]`.
     pub agents: Option<serde_json::Value>,
+    /// How many sessions a machine runs at once, from its last hello.
+    pub slots: Option<i32>,
     pub last_seen_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -82,6 +84,7 @@ impl Device {
                 .and_then(|agents| serde_json::from_value(agents).ok())
                 .unwrap_or_default(),
             version: self.version.clone(),
+            slots: self.slots.and_then(|n| u32::try_from(n).ok()),
             last_seen_at: self.last_seen_at,
         }
     }

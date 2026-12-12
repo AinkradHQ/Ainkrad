@@ -297,6 +297,9 @@ pub struct Runner {
     pub version: Option<String>,
     /// When Core last heard from it.
     pub last_seen_at: Option<Timestamp>,
+    /// How many sessions it runs at once, from its last hello.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<u32>,
 }
 
 /// An agent a machine has configured, from its hello.
@@ -311,6 +314,21 @@ pub struct AgentInfo {
     /// Why it is not ready, in one sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The modes it offers (ACP `availableModes`), the one a new session starts in first. Empty when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<Choice>,
+    /// The models it offers (its `model` config option), the one a new session starts with first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<Choice>,
+}
+
+/// One of an agent's choices, like a mode or a model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// What the agent calls it, like `acceptEdits`.
+    pub id: String,
+    /// Shown to people, like `Accept edits`.
+    pub name: String,
 }
 
 /// Where a session is in its life.
@@ -362,6 +380,15 @@ pub struct Session {
     /// Why it failed, for [`SessionState::Failed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The first prompt, as written: a session that failed before its agent saw it can be started again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// Put away: lists leave it out, search still finds it.
+    #[serde(default)]
+    pub archived: bool,
+    /// The pull request opened from its branch, once there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.
@@ -375,6 +402,9 @@ pub struct Usage {
     pub input: u64,
     /// Output tokens.
     pub output: u64,
+    /// Input tokens read from or written to the agent's prompt cache, counted apart from `input`.
+    #[serde(default)]
+    pub cached: u64,
     /// Cost in US dollars, when the agent reports it.
     pub cost_usd: Option<f64>,
 }
@@ -425,6 +455,9 @@ pub enum Update {
         /// Files and images sent with it.
         #[serde(default)]
         attachments: Vec<Value>,
+        /// The snapshot of its files taken just before it, to rewind to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<String>,
     },
     /// One ACP `SessionUpdate`, unchanged. Core never reads inside it.
     Acp(Value),

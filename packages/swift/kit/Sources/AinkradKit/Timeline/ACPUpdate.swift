@@ -10,8 +10,15 @@ enum ACPUpdate: Decodable, Equatable, Sendable {
     case plan([SessionTimeline.PlanEntry])
     /// `tool_call` or `tool_call_update`: the fields of one step that changed.
     case toolCall(ToolCallFields)
-    /// Anything else, like `usage_update` or `available_commands_update`: not part of the
-    /// thread.
+    /// `config_option_update`: the agent's settings (model, mode, effort), each with its choices.
+    case config([SessionTimeline.ConfigOption])
+    /// `current_mode_update`: the mode the agent switched to.
+    case currentMode(String)
+    /// `usage_update`: how full the context is, and what the session has cost.
+    case usage(SessionTimeline.ContextUsage)
+    /// `available_commands_update`: the `/` commands the agent offers.
+    case commands([SessionTimeline.AgentCommand])
+    /// Anything else: not part of the thread.
     case other
 
     init(from decoder: any Decoder) throws {
@@ -21,13 +28,30 @@ enum ACPUpdate: Decodable, Equatable, Sendable {
         case "agent_thought_chunk": self = try TextChunk(from: decoder).map(Self.thought) ?? .other
         case "plan": self = .plan(try update.decode([SessionTimeline.PlanEntry].self, forKey: .entries))
         case "tool_call", "tool_call_update": self = .toolCall(try ToolCallFields(from: decoder))
+        case "config_option_update":
+            self = .config(
+                (try? update.decode([Lenient<SessionTimeline.ConfigOption>].self, forKey: .configOptions))?
+                    .compactMap(\.value) ?? [])
+        case "current_mode_update":
+            self = (try? update.decode(String.self, forKey: .currentModeId)).map(Self.currentMode) ?? .other
+        case "usage_update": self = (try? SessionTimeline.ContextUsage(from: decoder)).map(Self.usage) ?? .other
+        case "available_commands_update":
+            self = .commands(
+                (try? update.decode([Lenient<SessionTimeline.AgentCommand>].self, forKey: .availableCommands))?
+                    .compactMap(\.value) ?? [])
         default: self = .other
         }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionUpdate, entries
+        case sessionUpdate, entries, configOptions, currentModeId, availableCommands
     }
+}
+
+/// One element of a list that may fail to decode without failing the list.
+struct Lenient<Value: Decodable>: Decodable {
+    let value: Value?
+    init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
 }
 
 /// A piece of streamed text and the message it belongs to.
@@ -62,6 +86,12 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     let paths: [String]?
     /// The file edits in `content`; `nil` when the update carries none.
     let diffs: [SessionTimeline.FileDiff]?
+    /// The text in `content` (a command's output, a search result); `nil` when the update carries none.
+    let output: String?
+    /// The command an `execute` step runs, from `rawInput`.
+    let command: String?
+    /// The plan a "leave plan mode" request carries, from `rawInput` (Claude Code's `ExitPlanMode`).
+    let plan: String?
 
     init(from decoder: any Decoder) throws {
         let call = try decoder.container(keyedBy: CodingKeys.self)
@@ -70,28 +100,48 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
         kind = try? call.decodeIfPresent(SessionTimeline.StepKind.self, forKey: .kind)
         status = try? call.decodeIfPresent(SessionTimeline.StepStatus.self, forKey: .status)
         paths = (try? call.decodeIfPresent([Location].self, forKey: .locations))?.map(\.path)
-        let diffs = (try? call.decodeIfPresent([Content].self, forKey: .content))?.compactMap(\.diff) ?? []
+        let content = (try? call.decodeIfPresent([Content].self, forKey: .content)) ?? []
+        let diffs = content.compactMap(\.diff)
         self.diffs = diffs.isEmpty ? nil : diffs
+        let text = content.compactMap(\.text)
+        output = text.isEmpty ? nil : text.joined(separator: "\n")
+        let input = try? call.decodeIfPresent(RawInput.self, forKey: .rawInput)
+        command = input?.command
+        plan = input?.plan
     }
 
     private enum CodingKeys: String, CodingKey {
-        case toolCallId, title, kind, status, locations, content
+        case toolCallId, title, kind, status, locations, content, rawInput
     }
 
     private struct Location: Decodable { let path: String }
+    private struct RawInput: Decodable {
+        let command: String?
+        let plan: String?
+    }
 
-    /// One item of a tool call's `content`; only `diff` items matter here.
+    /// One item of a tool call's `content`: a `diff`, or `content` holding text.
     private struct Content: Decodable {
         let diff: SessionTimeline.FileDiff?
+        let text: String?
 
         init(from decoder: any Decoder) throws {
             let item = try decoder.container(keyedBy: CodingKeys.self)
-            diff =
-                try item.decode(String.self, forKey: .type) == "diff"
-                ? try SessionTimeline.FileDiff(from: decoder) : nil
+            switch try item.decode(String.self, forKey: .type) {
+            case "diff":
+                diff = try? SessionTimeline.FileDiff(from: decoder)
+                text = nil
+            case "content":
+                diff = nil
+                text = try? item.decode(Inner.self, forKey: .content).text
+            default:
+                diff = nil
+                text = nil
+            }
         }
 
-        private enum CodingKeys: String, CodingKey { case type }
+        private enum CodingKeys: String, CodingKey { case type, content }
+        private struct Inner: Decodable { let text: String? }
     }
 }
 

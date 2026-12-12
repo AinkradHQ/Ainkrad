@@ -54,6 +54,7 @@ async fn linked(core: &str, token: &str) -> Socket {
         platform: "linux-x64".into(),
         agents: vec![],
         sessions: vec![],
+        slots: None,
     };
     socket
         .send(Message::text(serde_json::to_string(&hello).unwrap()))
@@ -111,7 +112,7 @@ async fn a_start_waits_for_an_offline_machine_and_goes_out_on_its_hello(app: App
         "state": "starting",
         "branch": "ainkrad/fix-the-login-redirect-it-loops",
         "pending_ask": null,
-        "usage": { "input": 0, "output": 0, "cost_usd": null },
+        "usage": { "input": 0, "output": 0, "cached": 0, "cost_usd": null },
     }));
     let id = created.json()["id"].as_str().unwrap().to_owned();
     let events = app.get("/api/events").token(&token).await.json();
@@ -246,7 +247,7 @@ async fn a_session_is_shown_by_id(app: Application) {
         .await
         .assert_ok()
         .assert_json(
-            json!({ "id": id, "branch": "feature/x", "mode": "plan", "state": "starting" }),
+            json!({ "id": id, "branch": "feature/x", "mode": "plan", "state": "starting", "prompt": "Hi" }),
         );
     app.get("/api/sessions/ses_nope")
         .token(&token)
@@ -303,4 +304,136 @@ async fn a_start_carries_the_agents_login(app: Application) {
         .token(&token)
         .await
         .assert_status(204);
+}
+
+#[laravel::test]
+async fn a_session_is_renamed_archived_deleted_and_restored(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let body =
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner });
+    let id = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body)
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.patch(format!("/api/sessions/{id}"))
+        .token(&token)
+        .json(json!({ "title": "  Login fix  ", "archived": true }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "title": "Login fix", "archived": true }));
+    app.patch(format!("/api/sessions/{id}"))
+        .token(&token)
+        .json(json!({ "title": " " }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "title": "Login fix" }));
+    // Still running: it must be ended first.
+    app.delete(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .assert_status(409);
+    laravel::db::table("sessions")
+        .filter(laravel::db::col("id").eq(id.as_str()))
+        .update(laravel::db::values! { "state": "ended" })
+        .await
+        .unwrap();
+    app.delete(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.get(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .assert_not_found();
+    let listed = app.get("/api/sessions").token(&token).await.json();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["id"] != id.as_str())
+    );
+    app.post(format!("/api/sessions/{id}/restore"))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "id": id, "title": "Login fix" }));
+}
+
+#[laravel::test]
+async fn a_pull_request_needs_a_started_session_and_its_machine(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let body =
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner });
+    let id = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body)
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Still starting: nothing to push yet.
+    app.post(format!("/api/sessions/{id}/pr"))
+        .token(&token)
+        .await
+        .assert_status(409);
+    laravel::db::table("sessions")
+        .filter(laravel::db::col("id").eq(id.as_str()))
+        .update(laravel::db::values! { "state": "waiting" })
+        .await
+        .unwrap();
+    // Its machine isn't linked.
+    app.post(format!("/api/sessions/{id}/pr"))
+        .token(&token)
+        .await
+        .assert_status(503);
+}
+
+#[laravel::test]
+async fn images_in_a_prompt_are_checked(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let body =
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner });
+    let id = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body)
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    laravel::db::table("sessions")
+        .filter(laravel::db::col("id").eq(id.as_str()))
+        .update(laravel::db::values! { "state": "waiting" })
+        .await
+        .unwrap();
+    let png = json!({ "type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo=", "name": "a.png" });
+    let pdf = json!({ "type": "image", "mime_type": "application/pdf", "data": "JVBE" });
+    for attachments in [json!([pdf]), json!([png, png, png, png, png])] {
+        app.post(format!("/api/sessions/{id}/prompt"))
+            .token(&token)
+            .json(json!({ "text": "Look", "attachments": attachments }))
+            .await
+            .assert_status(422);
+    }
+    // A good one passes the check; its machine isn't linked.
+    app.post(format!("/api/sessions/{id}/prompt"))
+        .token(&token)
+        .json(json!({ "text": "Look", "attachments": [png] }))
+        .await
+        .assert_status(503);
 }

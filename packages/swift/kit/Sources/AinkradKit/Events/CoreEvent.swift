@@ -8,6 +8,8 @@ public enum CoreEvent: Sendable {
     /// Events were missed and can't be replayed (the cursor fell out of retention): reload every
     /// store from REST, then keep reading.
     case resync
+    /// The stream connected (`true`) or lost Core and is retrying (`false`); sent when that changes.
+    case link(Bool)
 }
 
 /// One entry of Core's event log (contracts §Events): `{seq, at, kind, subject, data}`.

@@ -29,6 +29,9 @@ pub enum Up {
         agents: Vec<AgentInfo>,
         /// Where its copy of each live session stands.
         sessions: Vec<SessionMark>,
+        /// How many sessions it runs at once (`max_sessions`); older machines leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slots: Option<u32>,
     },
     /// New history rows: batches of up to 64, or every 100 ms.
     #[serde(rename = "session.events")]
@@ -141,6 +144,16 @@ pub enum Down {
         /// An ACP mode id.
         mode: String,
     },
+    /// Change one of the agent's settings, like its model or effort (ACP `session/set_config_option`).
+    #[serde(rename = "session.config")]
+    SessionConfig {
+        /// The session.
+        session_id: SessionId,
+        /// The setting's id, as the agent reported it (`model`, `effort`).
+        config_id: String,
+        /// One of its values.
+        value: String,
+    },
     /// Compute the session's diff. Answered by [`Up::Reply`] with `{files: [...]}`.
     #[serde(rename = "session.diff")]
     SessionDiff {
@@ -148,6 +161,47 @@ pub enum Down {
         req: u64,
         /// The session.
         session_id: SessionId,
+    },
+    /// Commit what the session changed (with `message`) and push its branch to the repo.
+    /// Answered by [`Up::Reply`] with `{branch}`.
+    #[serde(rename = "session.push")]
+    SessionPush {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+        /// The commit message, for changes not yet committed.
+        message: String,
+    },
+    /// Put the session's files back as a checkpoint holds them. Answered by [`Up::Reply`].
+    #[serde(rename = "session.rewind")]
+    SessionRewind {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+        /// A checkpoint from one of its `user` rows.
+        checkpoint: String,
+    },
+    /// List the files in the session's worktree, tracked and new (ignored ones left out).
+    /// Answered by [`Up::Reply`] with `{files: [...]}`.
+    #[serde(rename = "session.files")]
+    SessionFiles {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+    },
+    /// Undo one hunk in the session's worktree: `patch` (a file header and one hunk) is applied
+    /// in reverse. Answered by [`Up::Reply`].
+    #[serde(rename = "session.revert")]
+    SessionRevert {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+        /// The unified diff to take back.
+        patch: String,
     },
     /// Are you there? Answered by [`Up::Pong`].
     #[serde(rename = "ping")]
@@ -185,6 +239,9 @@ pub struct SessionStart {
     /// An ACP mode id; the machine's ask mode when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// The model to start with, one the agent offers; its own default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Extra environment for the agent.
     #[serde(default)]
     pub env: BTreeMap<String, String>,

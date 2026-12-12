@@ -11,6 +11,8 @@ use crate::sessions;
 pub struct Prompt {
     #[validate(required, max_length(100000))]
     text: String,
+    /// Images sent with it: `{type: "image", mime_type, data, name}`, checked by `sessions::prompt`.
+    attachments: Option<Vec<serde_json::Value>>,
 }
 
 #[laravel::input]
@@ -24,13 +26,22 @@ pub struct Answer {
 
 #[laravel::input]
 #[validate(authenticated)]
+pub struct Config {
+    #[validate(required, max_length(100))]
+    id: String,
+    #[validate(required, max_length(200))]
+    value: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub struct Mode {
     #[validate(required, max_length(100))]
     mode: String,
 }
 
 pub async fn prompt(session: Session, Valid(input): Valid<Prompt>) -> laravel::Result<StatusCode> {
-    sessions::prompt(session, input.text).await?;
+    sessions::prompt(session, input.text, input.attachments.unwrap_or_default()).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -46,6 +57,11 @@ pub async fn cancel(session: Session) -> laravel::Result<StatusCode> {
 
 pub async fn mode(session: Session, Valid(input): Valid<Mode>) -> laravel::Result<StatusCode> {
     sessions::set_mode(session, input.mode).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn config(session: Session, Valid(input): Valid<Config>) -> laravel::Result<StatusCode> {
+    sessions::set_config(session, input.id, input.value).await?;
     Ok(StatusCode::ACCEPTED)
 }
 

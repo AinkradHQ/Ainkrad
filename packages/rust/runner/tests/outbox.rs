@@ -48,6 +48,7 @@ fn start(agent: &str) -> (SessionId, Down) {
         base: "HEAD".into(),
         prompt: "Fix it".into(),
         mode: None,
+        model: None,
         env: BTreeMap::new(),
         login: None,
         github: None,

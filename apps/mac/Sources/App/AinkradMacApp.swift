@@ -8,6 +8,9 @@ struct AinkradMacApp: App {
     @State private var account: CoreAccount
     @State private var setup: SetupModel
     @State private var lock: LockModel
+    @State private var sessions: SessionsModel
+    private let feed: ShellFeed
+    private let alerts: SessionAlerts
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
     /// Watched so the menu bar is rebuilt when a shortcut changes: `Commands` don't follow the store on their own.
     @ObservedObject private var keys = ShortcutStore.shared
@@ -55,6 +58,18 @@ struct AinkradMacApp: App {
             lock.preview(UserDefaults.standard.string(forKey: "lockPreview"))
         }
         #endif
+        let sessions = SessionsModel(stores: account.stores) { [account] in account.connection }
+        shell.answerAsk = { [sessions] id, allow in await sessions.answerFromBell(id, allow: allow) }
+        shell.openSession = { [sessions] id in sessions.selection = id }
+        sessions.showToast = { [shell] toast in shell.toast = toast }
+        feed = ShellFeed(shell: shell, stores: account.stores)
+        feed.start()
+        alerts = SessionAlerts(shell: shell, stores: account.stores)
+        alerts.start()
+        #if DEBUG
+        DebugSnapshot.listen()
+        #endif
+        _sessions = State(initialValue: sessions)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -69,11 +84,13 @@ struct AinkradMacApp: App {
                     .environment(shell)
                     .environment(setup)
                     .environment(lock)
+                    .environment(sessions)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     .onAppear { theme.apply() }
                     .onChange(of: theme) { theme.apply() }
                     .task { await account.restore() }
+                    .task(id: account.connectionID) { await account.follow() }
                     .task { await lock.watchTheMac() }
                     // `ainkrad://pair?core=…&code=…`, clicked where the Core printed it.
                     .onOpenURL { setup.open($0) }

@@ -175,6 +175,18 @@ struct SessionTimelineTests {
         #expect(timeline.items.map(\.content) == [.user("Still here")])
     }
 
+    @Test func aMessageKeepsTheNamesOfItsImages() throws {
+        let timeline = SessionTimeline(rows: [
+            try row(
+                5, "user",
+                #"{"text":"Look","attachments":[{"type":"image","name":"shot.png","mime_type":"image/png"}],"checkpoint":"abc"}"#
+            )
+        ])
+        #expect(timeline.items.map(\.content) == [.user("Look")])
+        #expect(timeline.images == [5: ["shot.png"]])
+        #expect(timeline.checkpoints == [5: "abc"])
+    }
+
     @Test func aRowFromTheGeneratedClientReadsTheSame() throws {
         let generated = Components.Schemas.SessionUpdateRow(
             seq: 2,

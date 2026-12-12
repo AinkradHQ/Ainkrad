@@ -1,8 +1,14 @@
+import Foundation
+
 extension SessionTimeline {
     /// One thing the thread shows, in the order it started.
     public struct Item: Identifiable, Equatable, Sendable {
         /// The seq of the row that started it: unique and stable while it grows.
         public let id: Int
+        /// When it started.
+        public let at: Date
+        /// When it last grew (a chunk, a step update): with `at`, how long it took.
+        public internal(set) var updatedAt: Date
         public internal(set) var content: Content
     }
 
@@ -45,6 +51,82 @@ extension SessionTimeline {
         public internal(set) var paths: [String] = []
         /// Its file edits, for the Changes panel.
         public internal(set) var diffs: [FileDiff] = []
+        /// What it printed or found, as text.
+        public internal(set) var output: String?
+        /// The command an `execute` step runs.
+        public internal(set) var command: String?
+    }
+
+    /// One of the agent's settings (ACP session config option): model, mode, effort, …
+    public struct ConfigOption: Decodable, Equatable, Sendable, Identifiable {
+        public let id: String
+        public let name: String
+        /// What it is about: `model`, `mode`, `thought_level`, …
+        public let category: String?
+        public let currentValue: String?
+        public let options: [Choice]
+
+        public var current: Choice? { options.first { $0.value == currentValue } }
+
+        public struct Choice: Decodable, Equatable, Sendable, Identifiable {
+            public let value: String
+            public let name: String
+            public let description: String?
+            public var id: String { value }
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let option = try decoder.container(keyedBy: CodingKeys.self)
+            id = try option.decode(String.self, forKey: .id)
+            name = try option.decode(String.self, forKey: .name)
+            category = try? option.decodeIfPresent(String.self, forKey: .category)
+            currentValue = try? option.decodeIfPresent(String.self, forKey: .currentValue)
+            options = (try? option.decode([Lenient<Choice>].self, forKey: .options))?.compactMap(\.value) ?? []
+        }
+
+        init(id: String, name: String, category: String?, currentValue: String?, options: [Choice]) {
+            self.id = id
+            self.name = name
+            self.category = category
+            self.currentValue = currentValue
+            self.options = options
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, name, category, currentValue, options }
+    }
+
+    /// How full the agent's context is and what the session has cost so far (ACP `usage_update`).
+    public struct ContextUsage: Decodable, Equatable, Sendable {
+        public let used: Int
+        public let size: Int
+        /// Dollars, when the agent reports a cost.
+        public let cost: Double?
+        /// The model that answered, when the agent says (`_meta`).
+        public let model: String?
+
+        public var fraction: Double { size > 0 ? min(1, Double(used) / Double(size)) : 0 }
+
+        public init(from decoder: any Decoder) throws {
+            let usage = try decoder.container(keyedBy: CodingKeys.self)
+            used = try usage.decode(Int.self, forKey: .used)
+            size = try usage.decode(Int.self, forKey: .size)
+            cost = try? usage.decodeIfPresent(Cost.self, forKey: .cost)?.amount
+            model = try? usage.decodeIfPresent([String: AnyScalar].self, forKey: .meta)?["_claude/model"]?.string
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case used, size, cost
+            case meta = "_meta"
+        }
+
+        private struct Cost: Decodable { let amount: Double }
+    }
+
+    /// A `/` command the agent offers.
+    public struct AgentCommand: Decodable, Equatable, Sendable, Identifiable {
+        public let name: String
+        public let description: String
+        public var id: String { name }
     }
 
     /// ACP `ToolKind`: picks the step's icon.
@@ -97,6 +179,16 @@ extension SessionTimeline {
         public let title: String
         /// The choices, in the agent's order.
         public let options: [AskOption]
+        /// What kind of step it wants to take.
+        public let kind: StepKind?
+        /// The files it would touch.
+        public let paths: [String]
+        /// The command it wants to run.
+        public let command: String?
+        /// The edits it wants to make.
+        public let diffs: [FileDiff]
+        /// The plan it asks you to approve before it leaves plan mode, as Markdown.
+        public let plan: String?
         /// The option the user picked; `nil` while open.
         public internal(set) var chosenOptionID: String?
 
@@ -169,4 +261,10 @@ extension SessionTimeline {
         public let cachedReadTokens: Int?
         public let cachedWriteTokens: Int?
     }
+}
+
+/// A JSON value read only for its string, so a `_meta` dictionary of mixed values still decodes.
+struct AnyScalar: Decodable, Sendable {
+    let string: String?
+    init(from decoder: any Decoder) throws { string = try? decoder.singleValueContainer().decode(String.self) }
 }

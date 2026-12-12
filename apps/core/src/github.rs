@@ -321,6 +321,58 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
     }
 }
 
+/// Opens a pull request from `head` into `base` on the project's GitHub repo, or finds the one
+/// already open for `head`. Returns its web address.
+pub async fn open_pr(
+    url: &str,
+    head: &str,
+    base: Option<&str>,
+    title: &str,
+    body: &str,
+) -> laravel::Result<String> {
+    let (owner, repo) = github_repo(url)
+        .ok_or_else(|| problem(409, "Pull requests work for GitHub repos only."))?;
+    let token = token()
+        .await
+        .ok_or_else(|| problem(409, "Log in to GitHub first."))?;
+    let base = match base {
+        Some(base) => base.to_owned(),
+        None => branch_for(url, None)
+            .await?
+            .ok_or_else(|| problem(502, "GitHub didn't say the repo's default branch."))?,
+    };
+    let response = client::post(format!("{API}/repos/{owner}/{repo}/pulls"))
+        .token(&token)
+        .accept_json()
+        .json(json!({ "title": title, "head": head, "base": base, "body": body }))
+        .await?;
+    if response.successful() {
+        let pr: serde_json::Value = response.json()?;
+        return pr["html_url"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| problem(502, "GitHub's answer couldn't be read."));
+    }
+    // 422: most often, one is open already for this branch.
+    let open = client::get(format!("{API}/repos/{owner}/{repo}/pulls"))
+        .query([
+            ("head", format!("{owner}:{head}")),
+            ("state", "open".into()),
+        ])
+        .token(&token)
+        .accept_json()
+        .await?;
+    let found: serde_json::Value = open.json().unwrap_or_default();
+    if let Some(url) = found[0]["html_url"].as_str() {
+        return Ok(url.to_owned());
+    }
+    tracing::warn!(status = %response.status(), "GitHub didn't open a pull request");
+    Err(problem(
+        502,
+        "GitHub didn't open the pull request. Try again.",
+    ))
+}
+
 /// A 404 on a branch only means "no such branch" when the repo itself is visible.
 async fn repo_visible(owner: &str, repo: &str, token: &str) -> bool {
     client::get(format!("{API}/repos/{owner}/{repo}"))

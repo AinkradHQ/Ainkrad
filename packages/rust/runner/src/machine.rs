@@ -50,6 +50,7 @@ pub fn run(state: &State) -> Result<()> {
                 *latest.lock().unwrap_or_else(PoisonError::into_inner) = found;
             }
         });
+        let slots = u32::try_from(config.max_sessions).ok();
         let mut sessions = Sessions::new(state.dir(), config, &credentials.token, to_core);
         let outbox = sessions.outbox();
         tokio::spawn(async move {
@@ -64,6 +65,7 @@ pub fn run(state: &State) -> Result<()> {
             platform: platform(),
             agents: ready.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             sessions: outbox.marks(),
+            slots,
         };
         let stopped = tokio::select! {
             linked = link::run(&credentials, hello, down, up, Backoff::default()) => linked?,
@@ -90,7 +92,12 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionCancel { .. } => "session.cancel",
         Down::SessionEnd { .. } => "session.end",
         Down::SessionMode { .. } => "session.mode",
+        Down::SessionConfig { .. } => "session.config",
         Down::SessionDiff { .. } => "session.diff",
+        Down::SessionPush { .. } => "session.push",
+        Down::SessionRevert { .. } => "session.revert",
+        Down::SessionFiles { .. } => "session.files",
+        Down::SessionRewind { .. } => "session.rewind",
         Down::Ping => "ping",
         Down::Unknown => "unknown",
     }
