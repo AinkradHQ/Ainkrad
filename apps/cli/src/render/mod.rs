@@ -87,7 +87,9 @@ impl Renderer {
             },
             Update::Branches { current, names } => match (current, names.as_slice()) {
                 (_, []) => String::new(),
-                (Some(current), [_]) => self.line(&format!("  On branch {current}")),
+                (Some(current), [only]) if only == current => {
+                    self.line(&format!("  On branch {current}"))
+                }
                 (current, all) => {
                     let now = current
                         .as_deref()
