@@ -204,6 +204,27 @@ impl Workspace {
         Ok(Pushed { branch, subject })
     }
 
+    /// Renames the branch checked out to `name`, or makes `name` there when the worktree is detached.
+    pub fn name_branch(&self, session: &str, name: &str) -> Result<()> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Err(Error::Git("This AI Session has no repo.".into()));
+        }
+        check_branch(name)?;
+        let current = current_branch(&work)?;
+        if current.as_deref() == Some(name) {
+            return Ok(());
+        }
+        if has_branch(&work, name)? {
+            return Err(Error::Git(format!("A branch `{name}` already exists.")));
+        }
+        match current {
+            None => git(&work, ["switch", "--quiet", "-c", name])?,
+            Some(_) => git(&work, ["branch", "-m", name])?,
+        };
+        Ok(())
+    }
+
     /// The branch checked out (`None` while detached) and every branch this worktree switched to
     /// that still exists, oldest first; the base branch is never one of them.
     pub fn branches(&self, session: &str) -> Result<(Option<String>, Vec<String>)> {

@@ -230,6 +230,18 @@ impl Sessions {
                     patch,
                 ));
             }
+            Down::SessionBranch {
+                req,
+                session_id,
+                name,
+            } => {
+                tokio::spawn(crate::push::name(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    name,
+                ));
+            }
             Down::SessionPush {
                 req,
                 session_id,

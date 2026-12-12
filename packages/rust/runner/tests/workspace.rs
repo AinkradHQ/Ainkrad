@@ -282,6 +282,14 @@ fn the_agent_makes_its_branches_and_each_one_pushes() {
     );
     assert!(ws.push("ses_1", Some("feat/nope"), "x", &env).is_err());
 
+    // Renamed before its pull request: the old name leaves the list.
+    ws.name_branch("ses_1", "fix/readme-wording").unwrap();
+    assert!(ws.name_branch("ses_1", "feat/greeting").is_err());
+    assert_eq!(
+        ws.branches("ses_1").unwrap().1,
+        vec!["feat/greeting".to_owned(), "fix/readme-wording".to_owned()]
+    );
+
     // Changes made without a branch get the one named at push time.
     let other = ws.prepare("ses_2", Some(&url), None, "HEAD").unwrap();
     fs::write(other.join("notes.txt"), "notes\n").unwrap();

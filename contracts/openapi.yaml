@@ -506,6 +506,32 @@ paths:
         "502": { description: "GitHub refused or didn't answer" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
+  /sessions/{id}/branch:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: nameSessionBranch
+      tags: [Sessions]
+      summary: Rename the branch the session is on, or name one for changes made without; not once its pull request is open
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, example: "fix/login-redirect" }
+      responses:
+        "200":
+          description: The session, with its branches
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
   /sessions/{id}/revert:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:

@@ -202,6 +202,21 @@ struct SessionListTests {
 
     // MARK: Helpers
 
+    @MainActor @Test func eachBranchHasItsOwnPullRequestAndANameIsSuggested() {
+        var session = session("a", "p1", .waiting, title: "Greet.py wave function, café")
+        session.branches = [
+            .init(name: "feat/wave", prUrl: "https://github.com/o/r/pull/2"), .init(name: "fix/readme", prUrl: nil),
+        ]
+        #expect(session.pullRequest("feat/wave")?.absoluteString == "https://github.com/o/r/pull/2")
+        #expect(session.pullRequest("fix/readme") == nil)
+        #expect(session.pullRequest(nil) == nil)
+        #expect(session.suggestedBranch == "feat/greet-py-wave-function-caf")
+        session.title = "README.md sandbox line append"
+        #expect(session.suggestedBranch == "docs/readme-md-sandbox-line-append")
+        session.title = "Fix the login redirect"
+        #expect(session.suggestedBranch == "fix/fix-the-login-redirect")
+    }
+
     private func asking(_ kind: String, _ title: String) throws -> Session {
         var session = session("a", "p1", .asking)
         let call = try OpenAPIObjectContainer(unvalidatedValue: ["kind": kind, "title": title])

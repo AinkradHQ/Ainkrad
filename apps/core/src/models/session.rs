@@ -62,6 +62,14 @@ pub struct Session {
 }
 
 impl Session {
+    /// The branch it is on has a pull request.
+    pub fn pull_request_open(&self) -> bool {
+        self.branches
+            .0
+            .iter()
+            .any(|b| Some(&b.name) == self.branch.as_ref() && b.pr_url.is_some())
+    }
+
     /// The session as the API shows it.
     pub fn to_api(&self) -> api::Session {
         api::Session {

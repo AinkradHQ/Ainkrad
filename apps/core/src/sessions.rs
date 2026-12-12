@@ -437,6 +437,56 @@ pub async fn open_pr(mut session: Session, branch: Option<String>) -> laravel::R
     Ok(session)
 }
 
+/// Renames the branch the session is on (or makes one for changes made without), before its pull request opens.
+pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<Session> {
+    check(&session, Action::Diff, "The session hasn't started yet.")?;
+    if session.pull_request_open() {
+        return Err(problem(
+            409,
+            "Its pull request is open from this branch, so its name stays.",
+        ));
+    }
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionBranch {
+            req,
+            session_id: session_id.into(),
+            name,
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    let data = match (reply.ok, reply.data) {
+        (true, Some(data)) => data,
+        _ => {
+            let why = reply.error.unwrap_or_default();
+            tracing::warn!(session = %session.id, error = %why, "the machine couldn't name the branch");
+            return Err(problem(
+                409,
+                if why.contains("already exists") {
+                    "A branch with that name already exists. Pick another."
+                } else if why.contains("isn't a branch name") {
+                    "Git doesn't accept that branch name."
+                } else {
+                    "The machine couldn't rename the branch."
+                },
+            ));
+        }
+    };
+    let names: Vec<String> = serde_json::from_value(data["names"].clone()).unwrap_or_default();
+    let current = data["current"].as_str().map(str::to_owned);
+    db::transaction(async |_| {
+        let mut snapshot = Snapshot::of(&session);
+        snapshot.branches(current, &names);
+        session_updates::save(&mut session, snapshot).await
+    })
+    .await?;
+    Ok(session)
+}
+
 /// Ends the session at once; the machine hears now, or on its next hello.
 pub async fn end(session: Session) -> laravel::Result<()> {
     check(&session, Action::End, "This session already ended.")?;

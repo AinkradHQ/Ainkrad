@@ -158,6 +158,7 @@ private struct SessionHeader: View {
         } action: {
             width = $0
         }
+        .sheet(isPresented: naming) { BranchNameSheet(session: session) }
         // Reads the branch again whenever the session changes state, so a finished turn's files show.
         .task(id: "\(session.id) \(session.state)") {
             guard session.state != .working else { return }
@@ -166,6 +167,14 @@ private struct SessionHeader: View {
         .padding(.horizontal, Space.s4)
         .padding(.top, Space.s4)
         .padding(.bottom, Space.s2)
+    }
+
+    private var naming: Binding<Bool> {
+        Binding {
+            model.naming == session.id
+        } set: {
+            if !$0 { model.naming = nil }
+        }
     }
 
     /// "Orbit · claude · Opus 5.5 on studio-mac": what the state doesn't say.
@@ -203,13 +212,14 @@ private struct ChangesButton: View {
     }
 }
 
-/// Opens a pull request from the session's branch, once it's ready; then opens that pull request.
+/// Opens a pull request from the branch checked out, once it's ready; then opens that pull request. Changes made
+/// without a branch ask for its name first.
 private struct PullRequestButton: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        if let url = session.prUrl.flatMap(URL.init(string:)) {
+        if let url = session.pullRequest(session.branch) {
             Button("View Pull Request") { NSWorkspace.shared.open(url) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                 .help("Open its pull request on GitHub")
@@ -230,6 +240,35 @@ private struct PullRequestButton: View {
             .disabled(model.pushing != nil)
             .help("Commit and push its branch, then open a pull request on GitHub")
         }
+    }
+}
+
+/// Renames the branch the session is on (or names one for changes made without), before its pull request opens.
+private struct BranchNameSheet: View {
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+    @State private var name = ""
+
+    var body: some View {
+        CoreSheet("Rename Branch", symbol: "arrow.triangle.branch") {
+            VStack(alignment: .leading, spacing: Space.s3) {
+                Text("Its pull request opens from this branch.")
+                // The field takes Return itself, so it renames too.
+                CoreTextField("Branch", placeholder: "feat/short-summary", text: $name, mono: true)
+                    .onSubmit(rename)
+            }
+        } footer: {
+            CoreDialogFooter(
+                cancel: CoreAction("Cancel", key: .cancel) { model.naming = nil },
+                primary: CoreAction("Rename", key: .primary, run: rename))
+        }
+        .onAppear { name = session.branch ?? session.suggestedBranch }
+    }
+
+    private func rename() {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        Task { await model.nameBranch(session.id, to: trimmed) }
     }
 }
 
@@ -277,13 +316,15 @@ enum SessionActions {
                 model.selection = session.id
                 model.renaming = session.id
             })
-        items.append(
-            CoreDropdownItem("Copy Branch Name", symbol: "arrow.triangle.branch") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(session.branch, forType: .string)
-            })
+        if let branch = session.branch {
+            items.append(
+                CoreDropdownItem("Copy Branch Name", symbol: "arrow.triangle.branch") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(branch, forType: .string)
+                })
+        }
         if session.canOpenPullRequest, model.changeCounts(session.id) != nil {
-            if let url = session.prUrl.flatMap(URL.init(string:)) {
+            if let url = session.pullRequest(session.branch) {
                 items.append(
                     CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") {
                         NSWorkspace.shared.open(url)
@@ -299,6 +340,35 @@ enum SessionActions {
                     {
                         Task { await model.openPullRequest(session.id) }
                     })
+            }
+        }
+        // Its name can change until its pull request opens.
+        if session.canOpenPullRequest, session.pullRequest(session.branch) == nil,
+            session.branch != nil || model.changeCounts(session.id) != nil
+        {
+            items.append(
+                CoreDropdownItem("Rename Branch…", symbol: "character.cursor.ibeam") {
+                    model.selection = session.id
+                    model.naming = session.id
+                })
+        }
+        // The other branches it made: each is its own change, with its own pull request.
+        if session.canOpenPullRequest {
+            for other in (session.branches ?? []) where other.name != session.branch {
+                if let url = other.prUrl.flatMap(URL.init(string:)) {
+                    items.append(
+                        CoreDropdownItem("View Pull Request for \(other.name)", symbol: "arrow.up.right.square") {
+                            NSWorkspace.shared.open(url)
+                        })
+                } else {
+                    items.append(
+                        CoreDropdownItem(
+                            "Open Pull Request for \(other.name)", symbol: "arrow.triangle.pull",
+                            enabled: model.pushing == nil
+                        ) {
+                            Task { await model.openPullRequest(session.id, branch: other.name) }
+                        })
+                }
             }
         }
         if session.archived == true {

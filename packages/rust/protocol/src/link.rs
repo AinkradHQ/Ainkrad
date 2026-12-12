@@ -177,6 +177,17 @@ pub enum Down {
         /// The commit message, for changes not yet committed.
         message: String,
     },
+    /// Name the branch checked out `name`, or make it there when the worktree has no branch yet.
+    /// Answered by [`Up::Reply`] with `{current, names}`.
+    #[serde(rename = "session.branch")]
+    SessionBranch {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+        /// The new name.
+        name: String,
+    },
     /// Put the session's files back as a checkpoint holds them. Answered by [`Up::Reply`].
     #[serde(rename = "session.rewind")]
     SessionRewind {

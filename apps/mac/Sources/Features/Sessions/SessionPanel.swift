@@ -48,7 +48,8 @@ private struct ChangesTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack {
-                Text("On \(session.branch)").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                Text(session.branch.map { "On \($0)" } ?? "No branch yet").coreFont(size: MacTextSize.detail)
+                    .foregroundStyle(GlassInk.tertiary)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
                 CoreIconButton(symbol: "arrow.clockwise", label: "Check the changes again") {

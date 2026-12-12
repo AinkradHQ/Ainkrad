@@ -382,6 +382,17 @@ async fn a_pull_request_needs_a_started_session_and_its_machine(app: Application
         .token(&token)
         .await
         .assert_status(503);
+    // Renaming the branch goes to the machine too; a name git can't take never leaves Core.
+    app.post(format!("/api/sessions/{id}/branch"))
+        .token(&token)
+        .json(json!({ "name": "fix/login" }))
+        .await
+        .assert_status(503);
+    app.post(format!("/api/sessions/{id}/branch"))
+        .token(&token)
+        .json(json!({ "name": "has space" }))
+        .await
+        .assert_status(422);
 }
 
 #[laravel::test]

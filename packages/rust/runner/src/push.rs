@@ -66,6 +66,37 @@ pub(crate) async fn reply(
     let _ = shared.up.send(reply).await;
 }
 
+pub(crate) async fn name(shared: Arc<Shared>, req: u64, session_id: SessionId, name: String) {
+    let work = Arc::clone(&shared);
+    let id = session_id.to_string();
+    let naming = tokio::task::spawn_blocking(move || {
+        work.workspace.name_branch(&id, &name)?;
+        work.workspace.branches(&id)
+    });
+    let reply = match naming
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()))
+    {
+        Ok((current, names)) => Up::Reply {
+            req,
+            ok: true,
+            data: Some(json!({ "current": current, "names": names })),
+            error: None,
+        },
+        Err(error) => {
+            tracing::warn!(session = %session_id, %error, "couldn't name the branch");
+            Up::Reply {
+                req,
+                ok: false,
+                data: None,
+                error: Some(error),
+            }
+        }
+    };
+    let _ = shared.up.send(reply).await;
+}
+
 pub(crate) async fn revert(shared: Arc<Shared>, req: u64, session_id: SessionId, patch: String) {
     let work = Arc::clone(&shared);
     let id = session_id.to_string();
