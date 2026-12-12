@@ -27,7 +27,8 @@ struct SessionComposer: View {
                 PlanStrip(plan: plan)
             }
             if let ask = openAsk(timeline) { AskDock(ask: ask) }
-            CommandSuggestions(text: $model.reply, commands: timeline?.commands ?? [])
+            CommandSuggestions(
+                text: $model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
             CorePromptBox(
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
                 busy: model.sending, focus: $focused, send: { Task { await model.sendReply() } }
@@ -61,6 +62,17 @@ struct SessionComposer: View {
         .frame(maxWidth: .infinity)
         .animation(Motion.out(Motion.ui), value: openAsk(timeline)?.id)
         .onChange(of: model.focusRequest) { _, _ in focused = true }
+        // The file list loads the first time an "@" is typed.
+        .onChange(of: CommandSuggestions.mention(in: model.reply) != nil) { _, mentioning in
+            if mentioning { Task { await model.loadFiles(session.id) } }
+        }
+        .onKeyPress(.tab) {
+            let options = CommandSuggestions.options(
+                model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
+            guard let first = options.first else { return .ignored }
+            model.reply = first.insert
+            return .handled
+        }
     }
 
     private func openAsk(_ timeline: SessionTimeline?) -> SessionTimeline.Ask? {
@@ -284,25 +296,28 @@ struct MeterBar: View {
     }
 }
 
-/// The agent's `/` commands that match what is typed, while the box holds only a command name. A click fills it in.
+/// What the word being typed can become: a `/` command the agent offers, or an `@` file from the session's branch.
+/// Click one, or press Tab for the first.
 struct CommandSuggestions: View {
     @Binding var text: String
     let commands: [SessionTimeline.AgentCommand]
+    var files: [String] = []
 
     var body: some View {
-        let matches = Self.matches(text, in: commands)
-        if !matches.isEmpty {
+        let options = Self.options(text, commands: commands, files: files)
+        if !options.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(matches) { command in
+                ForEach(options, id: \.insert) { option in
                     Button {
-                        text = "/\(command.name) "
+                        text = option.insert
                     } label: {
                         HStack(spacing: Space.s3) {
-                            Text("/\(command.name)").coreFont(
+                            Text(option.title).coreFont(
                                 size: MacTextSize.detail, weight: .semibold, design: .monospaced
                             )
                             .foregroundStyle(GlassInk.primary)
-                            Text(command.description).coreFont(size: MacTextSize.detail)
+                            .lineLimit(1).truncationMode(.head)
+                            Text(option.detail).coreFont(size: MacTextSize.detail)
                                 .foregroundStyle(GlassInk.tertiary).lineLimit(1)
                             Spacer(minLength: 0)
                         }
@@ -318,11 +333,52 @@ struct CommandSuggestions: View {
         }
     }
 
+    /// One suggestion: what it shows, and the whole text once taken.
+    struct Option: Equatable {
+        let title: String
+        let detail: String
+        let insert: String
+    }
+
+    static func options(_ text: String, commands: [SessionTimeline.AgentCommand], files: [String]) -> [Option] {
+        let commandOptions = matches(text, in: commands).map {
+            Option(title: "/\($0.name)", detail: $0.description, insert: "/\($0.name) ")
+        }
+        if !commandOptions.isEmpty { return commandOptions }
+        guard let typed = mention(in: text) else { return [] }
+        let head = text.dropLast(typed.count + 1)
+        return fileMatches(String(typed), in: files).map { path in
+            Option(
+                title: (path as NSString).lastPathComponent, detail: path, insert: head + "@" + path + " ")
+        }
+    }
+
     /// Up to six commands whose name starts with what follows the "/".
     static func matches(_ text: String, in commands: [SessionTimeline.AgentCommand]) -> [SessionTimeline.AgentCommand] {
         guard text.hasPrefix("/"), !text.contains(" "), !text.contains("\n") else { return [] }
         let typed = text.dropFirst().lowercased()
         return Array(commands.filter { $0.name.lowercased().hasPrefix(typed) }.prefix(6))
+    }
+
+    /// What follows an "@" that starts the last word, or nil when the last word isn't a mention.
+    static func mention(in text: String) -> Substring? {
+        guard let at = text.lastIndex(of: "@") else { return nil }
+        let before = text[..<at].last
+        guard before == nil || before!.isWhitespace else { return nil }
+        let typed = text[text.index(after: at)...]
+        return typed.contains(where: \.isWhitespace) ? nil : typed
+    }
+
+    /// Up to eight paths for what was typed: names that start with it first, then paths that contain it.
+    static func fileMatches(_ typed: String, in files: [String]) -> [String] {
+        let typed = typed.lowercased()
+        let named = files.filter { ($0 as NSString).lastPathComponent.lowercased().hasPrefix(typed) }
+        let rest = files.filter { $0.lowercased().contains(typed) && !named.contains($0) }
+        // The closest name first: "login.ts" before "login.test.ts" for "log".
+        let byName = named.sorted {
+            ($0 as NSString).lastPathComponent.count < ($1 as NSString).lastPathComponent.count
+        }
+        return Array((byName + rest).prefix(8))
     }
 }
 

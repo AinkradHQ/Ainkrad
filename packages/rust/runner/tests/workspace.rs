@@ -224,3 +224,45 @@ fn a_push_commits_what_is_left_and_sends_the_branch() {
         "Fix it"
     );
 }
+
+#[test]
+fn one_hunk_is_taken_back_and_the_rest_stays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/fix", "main")
+        .unwrap();
+    let lines: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
+    fs::write(work.join("n.txt"), lines.join("\n") + "\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "numbers"]);
+    let mut changed = lines.clone();
+    changed[1] = "two".into();
+    changed[27] = "twenty-eight".into();
+    fs::write(work.join("n.txt"), changed.join("\n") + "\n").unwrap();
+    let patch = git(&work, &["diff", "-U1", "--", "n.txt"]);
+    // Header plus the first hunk only.
+    let second = patch.match_indices("\n@@").nth(1).unwrap().0;
+    ws.revert("ses_1", &format!("{}\n", &patch[..second]))
+        .unwrap();
+    let now = fs::read_to_string(work.join("n.txt")).unwrap();
+    assert!(now.contains("\n2\n") && now.contains("twenty-eight"));
+    assert!(ws.revert("ses_1", "not a patch").is_err());
+}
+
+#[test]
+fn files_lists_tracked_and_new_but_not_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/f", "main")
+        .unwrap();
+    fs::write(work.join(".gitignore"), "secret.env\n").unwrap();
+    fs::write(work.join("secret.env"), "x").unwrap();
+    fs::write(work.join("new.rs"), "x").unwrap();
+    let files = ws.files("ses_1").unwrap();
+    assert!(files.contains(&"README.md".to_owned()) && files.contains(&"new.rs".to_owned()));
+    assert!(!files.contains(&"secret.env".to_owned()));
+}

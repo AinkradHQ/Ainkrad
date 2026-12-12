@@ -336,6 +336,30 @@ final class SessionsModel {
     /// The session whose name is being edited in the header.
     var renaming: String?
 
+    /// Each session's files, for `@` mentions, once loaded.
+    var files: [String: [String]] = [:]
+
+    /// Loads a session's files from its machine, once.
+    func loadFiles(_ id: String) async {
+        guard files[id] == nil, let connection = connection() else { return }
+        files[id] = []
+        let listed = try? await connection.call {
+            try await $0.listSessionFiles(path: .init(id: id)).ok.body.json.files
+        }
+        files[id] = listed ?? []
+        if listed == nil { files[id] = nil }
+    }
+
+    /// Takes one hunk of a session's changes back, then reads the changes again.
+    func revert(_ id: String, patch: String) async {
+        await send { core throws(CoreError) in
+            _ = try await core.call {
+                try await $0.revertSessionHunk(path: .init(id: id), body: .json(.init(patch: patch))).noContent
+            }
+        }
+        await loadChanges(id)
+    }
+
     /// The session whose branch is being pushed for a pull request.
     var pushing: String?
 

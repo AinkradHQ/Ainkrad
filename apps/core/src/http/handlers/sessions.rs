@@ -31,6 +31,14 @@ pub struct EditSession {
     pub archived: Option<bool>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Revert {
+    /// A file header and one hunk, as the diff gave them.
+    #[validate(required, max_length(2000000))]
+    pub patch: String,
+}
+
 #[laravel::query]
 pub struct Filter {
     project: Option<String>,
@@ -101,6 +109,12 @@ pub async fn destroy(session: Session) -> laravel::Result<StatusCode> {
 pub async fn pr(session: Session) -> laravel::Result<Json<api::Session>> {
     let session = sessions::open_pr(live(session)?).await?;
     Ok(Json(session.to_api()))
+}
+
+/// `POST /api/sessions/{session}/revert`: takes one hunk of its changes back.
+pub async fn revert(session: Session, Valid(input): Valid<Revert>) -> laravel::Result<StatusCode> {
+    sessions::revert(&live(session)?, input.patch).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /api/sessions/{session}/restore`: brings a deleted session back (Undo).

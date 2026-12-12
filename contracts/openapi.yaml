@@ -494,6 +494,27 @@ paths:
         "502": { description: "GitHub refused or didn't answer" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
+  /sessions/{id}/revert:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: revertSessionHunk
+      tags: [Sessions]
+      summary: Take one hunk of the session's changes back, in its worktree
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patch]
+              properties:
+                patch: { type: string, description: "A file header and one hunk, as the diff gave them" }
+      responses:
+        "204": { description: Taken back }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
   /sessions/{id}/restore:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
@@ -637,6 +658,26 @@ paths:
       summary: End the session and free the agent
       responses:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/files:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listSessionFiles
+      tags: [Sessions]
+      summary: The files in the session's worktree, for @ mentions (from its machine)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files]
+                properties:
+                  files: { type: array, items: { type: string } }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/RunnerOffline" }

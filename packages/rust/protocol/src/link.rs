@@ -170,6 +170,26 @@ pub enum Down {
         /// The commit message, for changes not yet committed.
         message: String,
     },
+    /// List the files in the session's worktree, tracked and new (ignored ones left out).
+    /// Answered by [`Up::Reply`] with `{files: [...]}`.
+    #[serde(rename = "session.files")]
+    SessionFiles {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+    },
+    /// Undo one hunk in the session's worktree: `patch` (a file header and one hunk) is applied
+    /// in reverse. Answered by [`Up::Reply`].
+    #[serde(rename = "session.revert")]
+    SessionRevert {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+        /// The unified diff to take back.
+        patch: String,
+    },
     /// Are you there? Answered by [`Up::Pong`].
     #[serde(rename = "ping")]
     Ping,

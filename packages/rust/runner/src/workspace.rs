@@ -43,6 +43,9 @@ pub struct FileDiff {
     pub patch: String,
 }
 
+/// The most files [`Workspace::files`] lists: enough for `@` mentions in a large repo.
+pub const FILES_CAP: usize = 20_000;
+
 impl Workspace {
     /// The workspace in the machine's state folder.
     pub fn at(dir: impl Into<PathBuf>) -> Self {
@@ -174,6 +177,38 @@ impl Workspace {
         let refspec = format!("HEAD:refs/heads/{branch}");
         run(&work, ["push", "-q", "-u", "origin", &refspec], &[0], env)?;
         Ok(branch)
+    }
+
+    /// The session's files from the repo root, tracked and new, ignored ones left out; at most
+    /// [`FILES_CAP`].
+    pub fn files(&self, session: &str) -> Result<Vec<String>> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Err(Error::Git("This machine has no such session.".into()));
+        }
+        let listed = git(&work, ["ls-files", "-co", "--exclude-standard"])?;
+        Ok(text(&listed)
+            .lines()
+            .take(FILES_CAP)
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Takes `patch` back in the session's worktree (`git apply -R`). git refuses paths outside
+    /// the worktree, and a patch that no longer matches leaves every file as it was.
+    pub fn revert(&self, session: &str, patch: &str) -> Result<()> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Err(Error::Git("This machine has no such session.".into()));
+        }
+        let file = self.dir.join(format!("revert-{session}.patch"));
+        fs::write(&file, patch).map_err(|source| io(&file, source))?;
+        let applied = git(
+            &work,
+            ["apply", "-R", "--whitespace=nowarn", &path_arg(&file)],
+        );
+        let _ = fs::remove_file(&file);
+        applied.map(|_| ())
     }
 
     /// What the session changed since it branched from `base`: commits, uncommitted edits and

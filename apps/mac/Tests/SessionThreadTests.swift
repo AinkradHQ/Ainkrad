@@ -114,6 +114,17 @@ struct SessionThreadTests {
         #expect(Session.askLine(kind: open.kind?.rawValue, title: open.title) == "Has a plan, and wants to start on it")
     }
 
+    @Test func aPatchSplitsIntoHunksThatApplyAlone() {
+        let patch =
+            "diff --git a/n.txt b/n.txt\n--- a/n.txt\n+++ b/n.txt\n@@ -1,3 +1,3 @@\n 1\n-2\n+two\n@@ -27,3 +27,3 @@\n 27\n-28\n+twenty-eight\n"
+        let split = PatchHunks(patch)
+        #expect(split.hunks.count == 2)
+        #expect(split.hunks[1] == "@@ -27,3 +27,3 @@\n 27\n-28\n+twenty-eight")
+        #expect(
+            split.patch(split.hunks[0])
+                == "diff --git a/n.txt b/n.txt\n--- a/n.txt\n+++ b/n.txt\n@@ -1,3 +1,3 @@\n 1\n-2\n+two\n")
+    }
+
     @Test func theRowReadsTheFirstSentenceOfProse() {
         #expect(SessionsModel.firstSentence("```swift\nlet a = 1\n```\n**Done.** Tests pass now. More.") == "Done.")
         #expect(SessionsModel.firstSentence("| a | b |\n## Fixed the login\nDetails") == "Fixed the login")
@@ -149,6 +160,11 @@ struct SessionThreadTests {
         #expect(timeline.usage?.cost == 0.84)
         #expect(CommandSuggestions.matches("/re", in: timeline.commands).map(\.name) == ["review"])
         #expect(CommandSuggestions.matches("/review now", in: timeline.commands).isEmpty)
+        let files = ["src/auth/login.ts", "src/login.test.ts", "README.md", "docs/logins.md"]
+        let found = CommandSuggestions.options("Fix @log", commands: [], files: files)
+        #expect(found.map(\.detail) == ["src/auth/login.ts", "docs/logins.md", "src/login.test.ts"])
+        #expect(found.first?.insert == "Fix @src/auth/login.ts ")
+        #expect(CommandSuggestions.options("mail me@log", commands: [], files: files).isEmpty)
     }
 
     @Test func filesListEachPathOnceWithItsLastAction() throws {

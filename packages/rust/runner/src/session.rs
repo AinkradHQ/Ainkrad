@@ -130,6 +130,25 @@ impl Sessions {
                     session_id,
                 ));
             }
+            Down::SessionFiles { req, session_id } => {
+                tokio::spawn(crate::push::files(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                ));
+            }
+            Down::SessionRevert {
+                req,
+                session_id,
+                patch,
+            } => {
+                tokio::spawn(crate::push::revert(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    patch,
+                ));
+            }
             Down::SessionPush {
                 req,
                 session_id,

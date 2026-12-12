@@ -243,6 +243,54 @@ pub async fn delete(session: &mut Session, gone: bool) -> laravel::Result<()> {
     .await
 }
 
+/// The session's files from its machine, for `@` mentions: `{files: [...]}`.
+pub async fn files(session: &Session) -> laravel::Result<serde_json::Value> {
+    check(session, Action::Diff, "The session hasn't started yet.")?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionFiles {
+            req,
+            session_id: session_id.into(),
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    match (reply.ok, reply.data) {
+        (true, Some(data)) => Ok(data),
+        _ => Err(problem(409, "The machine couldn't list the files.")),
+    }
+}
+
+/// Takes one hunk back in the session's worktree, on its machine.
+pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
+    check(session, Action::Diff, "The session hasn't started yet.")?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionRevert {
+            req,
+            session_id: session_id.into(),
+            patch,
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    if reply.ok {
+        Ok(())
+    } else {
+        tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't revert a hunk");
+        Err(problem(
+            409,
+            "That change no longer matches the file, so it was left as it is. Check the changes again.",
+        ))
+    }
+}
+
 /// Pushes the session's branch from its machine, then opens a pull request for it on GitHub.
 pub async fn open_pr(mut session: Session) -> laravel::Result<Session> {
     check(&session, Action::Diff, "The session hasn't started yet.")?;

@@ -63,7 +63,9 @@ private struct ChangesTab: View {
                     .foregroundStyle(GlassInk.secondary)
             case .loaded(let files):
                 ForEach(files, id: \.path) { file in
-                    FileChange(path: file.path, status: file.status, lines: DiffLine.lines(patch: file.patch))
+                    FileChange(
+                        path: file.path, status: file.status, lines: DiffLine.lines(patch: file.patch),
+                        patch: file.patch, sessionID: session.id)
                 }
             case .failed(let why):
                 CoreNotice(
@@ -88,6 +90,10 @@ private struct FileChange: View {
     let path: String
     let status: String
     let lines: [DiffLine]
+    /// The file's git patch, when it came from the branch: each hunk can then be taken back.
+    var patch: String? = nil
+    var sessionID: String? = nil
+    @Environment(SessionsModel.self) private var model
     @State private var open = false
 
     var body: some View {
@@ -109,7 +115,21 @@ private struct FileChange: View {
             }
             .buttonStyle(CoreQuietPressStyle())
             .help(path)
-            if open { CoreDiffView(lines, maxHeight: 360) }
+            if open {
+                if let patch, let sessionID, case let split = PatchHunks(patch), !split.hunks.isEmpty {
+                    ForEach(Array(split.hunks.enumerated()), id: \.offset) { _, hunk in
+                        VStack(alignment: .trailing, spacing: Space.s1) {
+                            CoreDiffView(DiffLine.lines(patch: hunk), maxHeight: 240)
+                            Button("Revert") { Task { await model.revert(sessionID, patch: split.patch(hunk)) } }
+                                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                                .disabled(model.sending)
+                                .help("Take this change back in its working copy")
+                        }
+                    }
+                } else {
+                    CoreDiffView(lines, maxHeight: 360)
+                }
+            }
         }
     }
 }
@@ -255,4 +275,34 @@ private struct UsageTab: View {
             .coreFont(size: MacTextSize.body)
         }
     }
+}
+
+/// A file's git patch cut into its hunks, so each can be taken back on its own.
+struct PatchHunks {
+    /// The lines before the first hunk: `diff --git`, `---`, `+++`.
+    let header: String
+    let hunks: [String]
+
+    init(_ patch: String) {
+        var header: [String] = []
+        var hunks: [[String]] = []
+        for line in patch.components(separatedBy: "\n") {
+            if line.hasPrefix("@@") {
+                hunks.append([line])
+            } else if hunks.isEmpty {
+                header.append(line)
+            } else if !line.isEmpty || !hunks[hunks.count - 1].isEmpty {
+                hunks[hunks.count - 1].append(line)
+            }
+        }
+        self.header = header.joined(separator: "\n")
+        self.hunks = hunks.map { lines in
+            var lines = lines
+            while lines.last == "" { lines.removeLast() }
+            return lines.joined(separator: "\n")
+        }
+    }
+
+    /// A patch of the header and one hunk, as git applies it.
+    func patch(_ hunk: String) -> String { header + "\n" + hunk + "\n" }
 }
