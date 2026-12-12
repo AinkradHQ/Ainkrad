@@ -47,7 +47,7 @@ extension Session {
     var canRewind: Bool { !state.isBusy }
     /// The pull request opened from one of its branches, if there is one.
     func pullRequest(_ branch: String?) -> URL? {
-        branches.first { $0.name == branch }?.prUrl.flatMap(URL.init(string:))
+        (branches ?? []).first { $0.name == branch }?.prUrl.flatMap(URL.init(string:))
     }
     /// A name for changes the agent made without a branch, the way a developer would write it: a type from the
     /// title's words (`fix/`, `docs/`, `test/`, else `feat/`) and the title as a slug.

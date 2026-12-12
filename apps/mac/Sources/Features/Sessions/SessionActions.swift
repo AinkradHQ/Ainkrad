@@ -74,7 +74,7 @@ enum SessionActions {
     /// The other branches it made: each is its own change, with its own pull request.
     private static func otherBranches(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
         guard session.canOpenPullRequest else { return [] }
-        return session.branches.filter { $0.name != session.branch }.map { other in
+        return (session.branches ?? []).filter { $0.name != session.branch }.map { other in
             if let url = other.prUrl.flatMap(URL.init(string:)) {
                 CoreDropdownItem("View Pull Request for \(other.name)", symbol: "arrow.up.right.square") {
                     NSWorkspace.shared.open(url)
@@ -92,7 +92,7 @@ enum SessionActions {
     /// Archive or Unarchive, then Delete or End AI Session.
     private static func keeping(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
         let archive =
-            session.archived
+            session.archived == true
             ? CoreDropdownItem("Unarchive", symbol: "tray.and.arrow.up") {
                 Task { await model.archive(session.id, false) }
             }

@@ -969,7 +969,7 @@ components:
         it. failed: the agent could not start (see `error`).
     Session:
       type: object
-      required: [id, project_id, runner_id, agent, title, state, branch, branches, mode, archived, usage, created_at, updated_at]
+      required: [id, project_id, runner_id, agent, title, state, branch, mode, usage, created_at, updated_at]
       properties:
         id: { type: string }
         project_id: { type: string }
@@ -980,7 +980,9 @@ components:
         branch: { type: [string, "null"], description: "The branch checked out now; null before the agent makes one" }
         branches:
           type: array
-          description: Every branch the session made, oldest first, each with its pull request once opened.
+          description: >-
+            Every branch the session made, oldest first, each with its pull request once opened. Core always
+            sends it; events stored before it existed leave it out, so clients read it as empty then.
           items: { $ref: "#/components/schemas/SessionBranch" }
         mode: { type: [string, "null"] }
         pending_ask:
@@ -1000,7 +1002,11 @@ components:
         prompt:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
-        archived: { type: boolean, description: "Put away: lists leave it out, search still finds it." }
+        archived:
+          type: boolean
+          description: >-
+            Put away: lists leave it out, search still finds it. Core always sends it; events stored before it
+            existed leave it out, so clients read it as false then.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     SessionBranch:
