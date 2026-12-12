@@ -65,6 +65,9 @@ struct AinkradMacApp: App {
         feed.start()
         alerts = SessionAlerts(shell: shell, stores: account.stores)
         alerts.start()
+        #if DEBUG
+        DebugSnapshot.listen()
+        #endif
         _sessions = State(initialValue: sessions)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
