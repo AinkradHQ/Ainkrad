@@ -159,7 +159,18 @@ fn acp_update(session: &mut Snapshot, acp: &Value) {
         }
         Some("usage_update") => {
             if let Some(cost) = acp["cost"]["amount"].as_f64() {
-                with_usage(session, |usage| usage.cost_usd = Some(cost));
+                // ACP's cost is the session's total, but Claude's adapter sends each turn's own cost,
+                // once per turn, tagged `_claude/…`: those add up.
+                let per_turn = acp["_meta"]
+                    .as_object()
+                    .is_some_and(|meta| meta.keys().any(|key| key.starts_with("_claude/")));
+                with_usage(session, |usage| {
+                    usage.cost_usd = Some(if per_turn {
+                        usage.cost_usd.unwrap_or(0.0) + cost
+                    } else {
+                        cost
+                    });
+                });
             }
         }
         _ => {}
@@ -275,6 +286,21 @@ mod tests {
             (State::Working, "README and notes task list")
         );
         assert_eq!(s.usage().cost_usd, Some(0.04));
+        // ACP's cost is a total: a later one replaces it.
+        let cost = |amount: f64, meta: Value| {
+            row(
+                json!({ "kind": "acp", "data": { "sessionUpdate": "usage_update", "used": 1, "size": 2,
+                "cost": { "amount": amount, "currency": "USD" }, "_meta": meta } }),
+            )
+        };
+        apply(&mut s, Input::Row(&cost(0.25, json!({}))));
+        assert_eq!(s.usage().cost_usd, Some(0.25));
+        // Claude's adapter reports each turn's own cost: they add up.
+        apply(
+            &mut s,
+            Input::Row(&cost(0.5, json!({ "_claude/model": "opus" }))),
+        );
+        assert_eq!(s.usage().cost_usd, Some(0.75));
         // An update that changes nothing the API shows reports no change.
         assert!(!apply(
             &mut s,

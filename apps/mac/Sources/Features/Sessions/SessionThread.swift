@@ -227,6 +227,10 @@ private struct YouBubble: View {
         }
         .padding(.leading, Space.s8 * 2)
         .onHover { hover = $0 }
+        // The button only shows on hover; VoiceOver and the keyboard reach it here.
+        .accessibilityAction(named: "Put Files Back") {
+            if checkpoint != nil, session.canRewind { asking = true }
+        }
     }
 
     private var bubble: some View {

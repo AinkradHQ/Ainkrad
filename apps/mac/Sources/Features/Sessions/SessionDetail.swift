@@ -158,6 +158,11 @@ private struct SessionHeader: View {
         } action: {
             width = $0
         }
+        // Reads the branch again whenever the session changes state, so a finished turn's files show.
+        .task(id: "\(session.id) \(session.state)") {
+            guard session.state != .working else { return }
+            await model.loadChanges(session.id)
+        }
         .padding(.horizontal, Space.s4)
         .padding(.top, Space.s4)
         .padding(.bottom, Space.s2)
@@ -172,35 +177,28 @@ private struct SessionHeader: View {
     }
 }
 
-/// "Changes +148 −40": the edits it made in this conversation; opens the Changes tab.
+/// "Changes +148 −40": what is on the session's branch; opens the Changes tab.
 private struct ChangesButton: View {
     let session: Session
     var withPullRequest = true
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        Group {
-            if let counts = model.changeCounts(session.id) {
-                Button {
-                    model.open(.changes)
-                } label: {
-                    HStack(spacing: Space.s2) {
-                        Text("Changes")
-                        CoreDiffCounts(added: counts.added, removed: counts.removed)
-                    }
-                }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                .fixedSize()
-                .help("Review what it changed")
-                if withPullRequest, session.canOpenPullRequest {
-                    PullRequestButton(session: session).fixedSize()
+        if let counts = model.changeCounts(session.id) {
+            Button {
+                model.open(.changes)
+            } label: {
+                HStack(spacing: Space.s2) {
+                    Text("Changes")
+                    CoreDiffCounts(added: counts.added, removed: counts.removed)
                 }
             }
-        }
-        // Reads the branch again whenever the session changes state, so a finished turn's files show.
-        .task(id: "\(session.id) \(session.state)") {
-            guard session.state != .working else { return }
-            await model.loadChanges(session.id)
+            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            .fixedSize()
+            .help("Review what it changed")
+            if withPullRequest, session.canOpenPullRequest {
+                PullRequestButton(session: session).fixedSize()
+            }
         }
     }
 }

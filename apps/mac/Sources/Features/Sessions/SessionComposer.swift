@@ -282,7 +282,7 @@ private struct ComposerFooter: View {
                 .foregroundStyle(full ? palette.tone(.caution) : GlassInk.tertiary)
                 .help("\(usage.used.formatted()) of \(usage.size.formatted()) tokens of context used")
             }
-            if let cost = usage?.cost ?? session.usage.costUsd, cost > 0 {
+            if let cost = session.usage.costUsd ?? usage?.cost, cost > 0 {
                 Text(cost.formatted(.currency(code: "USD"))).foregroundStyle(GlassInk.tertiary)
                     .help("What this AI Session has cost so far")
             }
@@ -360,8 +360,10 @@ struct CommandSuggestions: View {
         guard let typed = mention(in: text) else { return [] }
         let head = text.dropLast(typed.count + 1)
         return fileMatches(String(typed), in: files).map { path in
+            // The name, then its folder: a file at the top shows no second copy of its name.
             Option(
-                title: (path as NSString).lastPathComponent, detail: path, insert: head + "@" + path + " ")
+                title: (path as NSString).lastPathComponent, detail: (path as NSString).deletingLastPathComponent,
+                insert: head + "@" + path + " ")
         }
     }
 

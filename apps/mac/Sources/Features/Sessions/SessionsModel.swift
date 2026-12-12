@@ -529,6 +529,12 @@ final class SessionsModel {
         return nil
     }
 
+    /// The paths that differ on the session's branch, once read.
+    func changedPaths(_ id: String) -> [String] {
+        guard case .loaded(let files) = changes[id] else { return [] }
+        return files.map(\.path)
+    }
+
     /// The size of what's on the session's branch: the machine's diff once read, else the edits in its conversation.
     /// A file made by a command is only in the first.
     func changeCounts(_ id: String) -> (added: Int, removed: Int)? {

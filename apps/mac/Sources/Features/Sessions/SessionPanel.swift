@@ -24,7 +24,7 @@ struct SessionPanel: View {
                     switch tab {
                     case .changes: ChangesTab(session: session, edits: timeline?.edits ?? [])
                     case .plan: PlanTab(plan: timeline?.plan ?? [])
-                    case .files: FilesTab(steps: timeline?.steps ?? [])
+                    case .files: FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id))
                     case .usage: UsageTab(session: session, timeline: timeline)
                     }
                 }
@@ -174,11 +174,13 @@ private struct PlanTab: View {
 /// The files it read, edited or searched, newest last; a click copies the path.
 struct FilesTab: View {
     let steps: [SessionTimeline.Step]
+    /// The files on its branch that differ from the base, including those a command wrote.
+    var changed: [String] = []
     @Environment(SessionsModel.self) private var model
     @State private var copied: String?
 
     var body: some View {
-        let files = Self.files(steps)
+        let files = Self.files(steps, changed: changed)
         if files.isEmpty {
             Text("It hasn't touched any files yet.").coreFont(size: MacTextSize.body).foregroundStyle(
                 GlassInk.secondary)
@@ -217,8 +219,10 @@ struct FilesTab: View {
         }
     }
 
-    /// Each path once, with the last thing done to it.
-    static func files(_ steps: [SessionTimeline.Step]) -> [(path: String, kind: SessionTimeline.StepKind)] {
+    /// Each path once, with the last thing done to it; a file changed on the branch counts as edited.
+    static func files(_ steps: [SessionTimeline.Step], changed: [String] = []) -> [(
+        path: String, kind: SessionTimeline.StepKind
+    )] {
         var order: [String] = []
         var kinds: [String: SessionTimeline.StepKind] = [:]
         for step in steps {
@@ -226,6 +230,10 @@ struct FilesTab: View {
                 if kinds[path] == nil { order.append(path) }
                 kinds[path] = step.diffs.isEmpty ? step.kind : .edit
             }
+        }
+        for path in changed {
+            if kinds[path] == nil { order.append(path) }
+            kinds[path] = .edit
         }
         return order.map { ($0, kinds[$0] ?? .other) }
     }
@@ -256,7 +264,7 @@ private struct UsageTab: View {
             if let cached = session.usage.cached, cached > 0 {
                 Row(title: "Tokens from cache", value: cached.formatted())
             }
-            if let cost = timeline?.usage?.cost ?? session.usage.costUsd {
+            if let cost = session.usage.costUsd ?? timeline?.usage?.cost {
                 Row(title: "Cost", value: cost.formatted(.currency(code: "USD")))
             }
         }

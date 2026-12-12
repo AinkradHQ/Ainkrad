@@ -162,7 +162,7 @@ struct SessionThreadTests {
         #expect(CommandSuggestions.matches("/review now", in: timeline.commands).isEmpty)
         let files = ["src/auth/login.ts", "src/login.test.ts", "README.md", "docs/logins.md"]
         let found = CommandSuggestions.options("Fix @log", commands: [], files: files)
-        #expect(found.map(\.detail) == ["src/auth/login.ts", "docs/logins.md", "src/login.test.ts"])
+        #expect(found.map(\.detail) == ["src/auth", "docs", "src"])
         #expect(found.first?.insert == "Fix @src/auth/login.ts ")
         #expect(CommandSuggestions.options("mail me@log", commands: [], files: files).isEmpty)
     }
@@ -174,6 +174,10 @@ struct SessionThreadTests {
         let files = FilesTab.files(try timeline([(0, "acp", read), (1, "acp", edit)]).steps)
         #expect(files.map(\.path) == ["/r/a.ts"])
         #expect(files.first?.kind == .edit)
+        // A file a command wrote is only in the branch's changes.
+        let both = FilesTab.files(try timeline([(0, "acp", read)]).steps, changed: ["/r/a.ts", "docs/new.md"])
+        #expect(both.map(\.path) == ["/r/a.ts", "docs/new.md"])
+        #expect(both.allSatisfy { $0.kind == .edit })
     }
 
     @Test func aSentMessageShowsUntilTheAgentEchoesIt() throws {
