@@ -1,4 +1,5 @@
 import AinkradUI
+import AppKit
 import SwiftUI
 
 /// AI Sessions: the list on the left, the open session on the right. Its own keys work only while its window has
@@ -27,7 +28,8 @@ struct SessionsScreen: View {
     private var focused: Bool { shell.route == .sessions && shell.stripInFront }
 
     private func move(_ delta: Int) -> KeyPress.Result {
-        guard focused else { return .ignored }
+        // While a text box has focus the arrows move its cursor, never the list.
+        guard focused, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
         model.move(delta)
         return .handled
     }

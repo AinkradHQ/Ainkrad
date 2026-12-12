@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use ainkrad_protocol::api::AgentInfo;
+use ainkrad_protocol::api::{AgentInfo, Choice};
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -36,19 +36,81 @@ async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
     let log = dir.join("logs").join(format!("probe-{id}.log"));
     let cwd = dir.join("probe").join(id);
     // Its last stderr line goes to Core: mask it like every row.
-    let error = check(agent, &cwd, &log)
-        .await
-        .err()
-        .map(|why| Redactor::new().text(&why).into_owned());
+    let (offers, error) = match check(agent, &cwd, &log).await {
+        Ok(offers) => (offers, None),
+        Err(why) => (
+            Offers::default(),
+            Some(Redactor::new().text(&why).into_owned()),
+        ),
+    };
     AgentInfo {
         id: id.to_owned(),
         name: agent.name.clone(),
         ready: error.is_none(),
         error,
+        modes: offers.modes,
+        models: offers.models,
     }
 }
 
-async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<(), String> {
+/// What an agent offers a new session: its modes and models, each with the one it starts in first.
+#[derive(Debug, Default, PartialEq)]
+pub struct Offers {
+    pub modes: Vec<Choice>,
+    pub models: Vec<Choice>,
+}
+
+impl Offers {
+    /// Reads them from the agent's answer to `session/new`.
+    pub fn from_session(answer: &Value) -> Self {
+        let modes = &answer["modes"];
+        let model = answer["configOptions"]
+            .as_array()
+            .and_then(|options| options.iter().find(|o| o["category"] == "model"));
+        Self {
+            modes: first(
+                choices(&modes["availableModes"], "id"),
+                modes["currentModeId"].as_str(),
+            ),
+            models: match model {
+                Some(option) => first(
+                    choices(&option["options"], "value"),
+                    option["currentValue"].as_str(),
+                ),
+                None => first(
+                    choices(&answer["models"]["availableModels"], "modelId"),
+                    answer["models"]["currentModelId"].as_str(),
+                ),
+            },
+        }
+    }
+}
+
+fn choices(list: &Value, key: &str) -> Vec<Choice> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = item[key].as_str()?;
+            let name = item["name"].as_str().unwrap_or(id);
+            Some(Choice {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Puts the current choice first.
+fn first(mut list: Vec<Choice>, current: Option<&str>) -> Vec<Choice> {
+    if let Some(at) = current.and_then(|c| list.iter().position(|x| x.id == c)) {
+        let chosen = list.remove(at);
+        list.insert(0, chosen);
+    }
+    list
+}
+
+async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, String> {
     std::fs::create_dir_all(cwd)
         .map_err(|e| format!("Couldn't make a folder to try it in: {e}"))?;
     let result = run(config, cwd, log).await;
@@ -59,7 +121,7 @@ async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<(), Strin
     })
 }
 
-async fn run(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<(), String> {
+async fn run(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, String> {
     let mut agent =
         Agent::spawn(&config.command, cwd, &BTreeMap::new(), log).map_err(|e| {
             match (e.kind(), config.command.first()) {
@@ -72,7 +134,7 @@ async fn run(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<(), String>
     let deadline = Instant::now() + START;
     let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
     call(&mut agent, "initialize", init, deadline).await?;
-    call(
+    let session = call(
         &mut agent,
         "session/new",
         json!({ "cwd": cwd, "mcpServers": [] }),
@@ -85,7 +147,7 @@ async fn run(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<(), String>
             return Err(NOT_LOGGED_IN.into());
         }
     }
-    Ok(())
+    Ok(Offers::from_session(&session))
 }
 
 const NOT_LOGGED_IN: &str = "Not logged in.";
@@ -95,7 +157,7 @@ async fn call(
     method: &str,
     params: Value,
     deadline: Instant,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     let id = agent
         .request(method, params)
         .await
@@ -121,7 +183,7 @@ async fn call(
             continue;
         }
         return match msg.get("error") {
-            None => Ok(()),
+            None => Ok(msg["result"].clone()),
             // ACP's "authentication required".
             Some(error) if error["code"] == -32000 => Err(NOT_LOGGED_IN.into()),
             Some(error) => Err(format!(
@@ -145,4 +207,43 @@ fn last_line(log: &Path) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())?;
     Some(line.chars().take(200).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offers_come_from_the_session_answer_current_first() {
+        // Claude Code's answer: modes, and the model as a config option.
+        let claude = json!({
+            "modes": { "currentModeId": "default", "availableModes": [
+                { "id": "acceptEdits", "name": "Accept edits" }, { "id": "default", "name": "Manual" } ] },
+            "configOptions": [ { "id": "model", "category": "model", "currentValue": "opus",
+                "options": [ { "value": "sonnet", "name": "Sonnet" }, { "value": "opus", "name": "Opus" } ] } ]
+        });
+        let offers = Offers::from_session(&claude);
+        assert_eq!(
+            offers
+                .modes
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["default", "acceptEdits"]
+        );
+        assert_eq!(offers.modes[0].name, "Manual");
+        assert_eq!(
+            offers
+                .models
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["opus", "sonnet"]
+        );
+        // The older `models` shape, and an agent with neither.
+        let older = json!({ "models": { "currentModelId": "b", "availableModels": [
+            { "modelId": "a", "name": "A" }, { "modelId": "b", "name": "B" } ] } });
+        assert_eq!(Offers::from_session(&older).models[0].id, "b");
+        assert_eq!(Offers::from_session(&json!({})), Offers::default());
+    }
 }

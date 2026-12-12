@@ -32,7 +32,7 @@ struct SessionComposer: View {
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
                 busy: model.sending, focus: $focused, send: { Task { await model.sendReply() } }
             ) {
-                ToolLabel(symbol: "sparkle", title: session.agent.capitalized)
+                ToolLabel(symbol: "sparkle", title: model.agentName(session))
                 SessionModeMenu(session: session, option: timeline?.setting("mode"))
                 if let option = timeline?.setting("model") {
                     SettingMenu(session: session, option: option, symbol: "cpu", help: "Pick the model it answers with")
@@ -70,21 +70,22 @@ struct SessionComposer: View {
     }
 }
 
-/// The mode, as a menu of the modes the agent offers; before it has said, the three every agent has.
+/// The mode, as a menu of the modes the agent offers: from the session once it has said, else from its machine.
 private struct SessionModeMenu: View {
     let session: Session
     let option: SessionTimeline.ConfigOption?
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let current = option?.currentValue ?? session.mode ?? SessionMode.ask.rawValue
+        let offered = model.agentInfo(session)?.modes ?? []
         let choices: [(value: String, name: String)] =
-            option?.options.map { ($0.value, $0.name) } ?? SessionMode.allCases.map { ($0.rawValue, $0.title) }
-        let name = choices.first { $0.value == current }?.name ?? SessionMode(current).title
-        QuietPicker(symbol: SessionMode(current).symbol, title: name, help: "Pick how much it may do before it asks") {
+            option?.options.map { ($0.value, $0.name) } ?? offered.map { ($0.id, $0.name) }
+        let current = option?.currentValue ?? session.mode ?? choices.first?.value
+        let name = choices.first { $0.value == current }?.name ?? current ?? "Default"
+        QuietPicker(symbol: ModeSymbol.of(current), title: name, help: "Pick how much it may do before it asks") {
             choices.map { choice in
                 CoreDropdownItem(
-                    choice.name, id: choice.value, symbol: SessionMode(choice.value).symbol,
+                    choice.name, id: choice.value, symbol: ModeSymbol.of(choice.value),
                     enabled: !session.state.isOver, checked: choice.value == current
                 ) {
                     Task { await model.setMode(choice.value) }

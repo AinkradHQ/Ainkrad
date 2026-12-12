@@ -41,12 +41,12 @@ private struct ThreadScroll: View {
                         ThreadBlockView(block: block, sessionID: session.id)
                     }
                     let waiting = model.waiting(session.id)
-                    ForEach(Array(waiting.enumerated()), id: \.offset) { index, message in
+                    ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
                             YouBubble(text: message.text)
-                            PendingCaption(
-                                message: message, session: session, agent: model.agentName(session),
-                                behindWork: index == 0 && session.state == .working)
+                            PendingCaption(message: message, session: session, agent: model.agentName(session)) {
+                                model.unqueue(message, from: session.id)
+                            }
                         }
                     }
                     if session.state.isRunning && waiting.isEmpty { WorkingLine(since: session.updatedAt) }
@@ -123,10 +123,10 @@ private struct ThreadBlockView: View {
             case .caution:
                 CoreNotice(symbol: "exclamationmark.triangle", title: note.text, tone: .caution)
             case .critical:
-                CoreNotice(symbol: "xmark.octagon", title: note.text, tone: .critical) {
+                CoreNotice(symbol: "xmark.octagon", title: note.text, text: note.detail ?? "", tone: .critical) {
                     Button("Try Again") { Task { await model.retry() } }
                         .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                        .help("Send your last message again")
+                        .help("Send your last message again; a session that failed to start begins again")
                 }
             }
         }
@@ -203,15 +203,23 @@ private struct PendingCaption: View {
     let message: PendingMessage
     let session: Session
     let agent: String
-    /// It waits for the current step to end.
-    let behindWork: Bool
+    /// Drops a queued message.
+    let drop: () -> Void
 
     var body: some View {
         HStack(spacing: Space.s2) {
-            ProgressView().controlSize(.mini)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let seconds = Int(context.date.timeIntervalSince(message.sentAt))
-                Text(seconds >= 1 ? "\(reason) · \(CoreFormat.span(seconds))" : reason)
+            if message.queued {
+                Image(systemName: "clock")
+                Text("Queued · sends when this step ends")
+                Button("Remove", systemImage: "xmark", action: drop)
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                    .help("Take it out of the queue; its words go back in the box")
+            } else {
+                ProgressView().controlSize(.mini)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let seconds = Int(context.date.timeIntervalSince(message.sentAt))
+                    Text(seconds >= 1 ? "\(reason) · \(CoreFormat.span(seconds))" : reason)
+                }
             }
         }
         .coreFont(size: MacTextSize.meta)
@@ -220,7 +228,6 @@ private struct PendingCaption: View {
     }
 
     private var reason: String {
-        if behindWork { return "Queued: it reads this after the current step" }
         if session.state == .starting { return "Starting \(agent)" }
         return "Sent · waiting for \(agent)"
     }

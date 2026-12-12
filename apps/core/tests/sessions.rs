@@ -246,7 +246,7 @@ async fn a_session_is_shown_by_id(app: Application) {
         .await
         .assert_ok()
         .assert_json(
-            json!({ "id": id, "branch": "feature/x", "mode": "plan", "state": "starting" }),
+            json!({ "id": id, "branch": "feature/x", "mode": "plan", "state": "starting", "prompt": "Hi" }),
         );
     app.get("/api/sessions/ses_nope")
         .token(&token)

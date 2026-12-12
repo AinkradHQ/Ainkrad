@@ -61,6 +61,7 @@ final class SessionsModel {
         self.stores = stores
         self.connection = connection
         selection = UserDefaults.standard.string(forKey: Self.selectionKey)
+        watchQueue()
     }
 
     private static let selectionKey = "sessions.selection"
@@ -93,7 +94,7 @@ final class SessionsModel {
             problem = "That machine has no agent ready. Set one up on it, or pick another machine."
             return
         }
-        let mode = draft.mode.rawValue
+        let mode = draft.startMode(in: stores)
         let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         await send { core throws(CoreError) in
             let session = try await core.call {
@@ -111,11 +112,22 @@ final class SessionsModel {
         }
     }
 
-    /// Sends what is written to the open session. Its answer arrives as updates.
+    /// Sends what is written to the open session. Its answer arrives as updates. While it works, the message waits
+    /// here, queued, and goes out when the session is ready for it.
     func sendReply() async {
         guard let id = selection else { return }
         let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
+            replies[id] = ""
+            pending[id, default: []].append(PendingMessage(text: text, queued: true))
+            return
+        }
+        await prompt(text, to: id)
+    }
+
+    /// Sends one message to a session that is ready for it.
+    private func prompt(_ text: String, to id: String) async {
         await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.promptSession(path: .init(id: id), body: .json(.init(text: text, attachments: nil)))
@@ -131,6 +143,47 @@ final class SessionsModel {
         pending[id, default: []].append(PendingMessage(text: text))
     }
 
+    /// Drops a queued message before it goes out; its words go back in the box.
+    func unqueue(_ message: PendingMessage, from id: String) {
+        pending[id]?.removeAll { $0 == message }
+        if reply.isEmpty, selection == id { reply = message.text }
+    }
+
+    /// Sessions holding a queued message that can take it now.
+    private var readyQueues: [String] {
+        pending.compactMap { id, messages in
+            messages.contains(where: \.queued) && stores.sessions[id]?.takesPrompt == true ? id : nil
+        }
+        .sorted()
+    }
+
+    /// Sends each session's next queued message as soon as it can take one.
+    private func watchQueue() {
+        withObservationTracking {
+            _ = readyQueues
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.flushQueues()
+                self.watchQueue()
+            }
+        }
+    }
+
+    private func flushQueues() async {
+        for id in readyQueues {
+            guard let index = pending[id]?.firstIndex(where: \.queued), let message = pending[id]?[index] else {
+                continue
+            }
+            pending[id]?.remove(at: index)
+            let saved = sending
+            sending = false
+            await prompt(message.text, to: id)
+            sending = saved
+            if problem != nil, selection == id, reply.isEmpty { reply = message.text }
+        }
+    }
+
     /// The messages still waiting: those the thread doesn't show yet.
     func waiting(_ id: String) -> [PendingMessage] {
         guard let queued = pending[id], !queued.isEmpty else { return [] }
@@ -138,7 +191,7 @@ final class SessionsModel {
             if case .user(let text) = item.content { text } else { nil }
         }
         return queued.filter { message in
-            guard let index = sent.firstIndex(of: message.text) else { return true }
+            guard !message.queued, let index = sent.firstIndex(of: message.text) else { return true }
             sent.remove(at: index)
             return false
         }
@@ -225,15 +278,35 @@ final class SessionsModel {
         }
     }
 
-    /// Sends the open session's last message again, after it failed.
+    /// Tries the open session's last message again. A failed session can't take another, so it starts a new one
+    /// with the same project, machine, agent and mode, and opens it.
     func retry() async {
-        guard let id = selection else { return }
+        guard let id = selection, let session = stores.sessions[id] else { return }
         let last = (stores.histories[id]?.items ?? []).reversed().lazy.compactMap { item -> String? in
             if case .user(let text) = item.content { text } else { nil }
         }.first
-        guard let last else { return }
-        reply = last
-        await sendReply()
+        guard let text = last ?? session.prompt, !text.isEmpty else {
+            problem = "There's no message to try again. Write it below."
+            return
+        }
+        guard session.state == .failed else {
+            reply = text
+            await sendReply()
+            return
+        }
+        await send { core throws(CoreError) in
+            let again = try await core.call {
+                try await $0.createSession(
+                    body: .json(
+                        .init(
+                            projectId: session.projectId, agent: session.agent, prompt: text,
+                            runnerId: session.runnerId, branch: nil, mode: nil))
+                ).created.body.json
+            }
+            self.stores.sessions.upsert(again)
+            self.noteSent(text, to: again.id)
+            self.selection = again.id
+        }
     }
 
     /// Answers a session's open question from outside its window (the bell): allow once, or reject once. Returns why
@@ -324,9 +397,14 @@ final class SessionsModel {
     /// The project's name, or nil when this Mac doesn't know it.
     func projectName(_ id: String) -> String? { stores.projects[id]?.name }
 
-    /// The agent's name as its machine gives it ("Claude Code"), or its id.
+    /// What the session's machine says about its agent: its name, modes and models.
+    func agentInfo(_ session: Session) -> Components.Schemas.AgentInfo? {
+        stores.runners[session.runnerId]?.agents.first { $0.id == session.agent }
+    }
+
+    /// The agent's name as its machine gives it ("Claude Code"), or its id. The one name used everywhere.
     func agentName(_ session: Session) -> String {
-        stores.runners[session.runnerId]?.agents.first { $0.id == session.agent }?.name ?? session.agent.capitalized
+        agentInfo(session)?.name ?? session.agent.capitalized
     }
 
     /// The machine's name, or nil when this Mac doesn't know it.
@@ -379,8 +457,15 @@ enum Changes: Equatable {
     }
 }
 
-/// A message sent to a session that its agent hasn't picked up yet.
+/// A message for a session that its agent hasn't picked up yet: sent and on its way, or queued here until the
+/// session can take it.
 struct PendingMessage: Equatable {
     let text: String
+    var queued = false
     var sentAt = Date.now
+}
+
+extension Session {
+    /// Core takes a new message now: it waits for one, or was interrupted.
+    var takesPrompt: Bool { state == .waiting || state == .interrupted }
 }

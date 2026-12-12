@@ -311,6 +311,21 @@ pub struct AgentInfo {
     /// Why it is not ready, in one sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The modes it offers (ACP `availableModes`), the one a new session starts in first. Empty when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<Choice>,
+    /// The models it offers (its `model` config option), the one a new session starts with first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<Choice>,
+}
+
+/// One of an agent's choices, like a mode or a model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// What the agent calls it, like `acceptEdits`.
+    pub id: String,
+    /// Shown to people, like `Accept edits`.
+    pub name: String,
 }
 
 /// Where a session is in its life.
@@ -362,6 +377,9 @@ pub struct Session {
     /// Why it failed, for [`SessionState::Failed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The first prompt, as written: a session that failed before its agent saw it can be started again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.

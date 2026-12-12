@@ -1,30 +1,16 @@
 import AinkradKit
 import Foundation
 
-/// How much an AI Session may do before it asks: the agent's own modes (ACP), named the way people say them.
-enum SessionMode: String, CaseIterable, Identifiable {
-    case ask = "default"
-    case edits = "acceptEdits"
-    case plan
-
-    var id: String { rawValue }
-
-    init(_ raw: String?) { self = raw.flatMap(SessionMode.init(rawValue:)) ?? .ask }
-
-    var title: String {
-        switch self {
-        case .ask: "Ask before edits"
-        case .edits: "Allow edits"
-        case .plan: "Plan first"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .ask: "hand.raised"
-        case .edits: "pencil"
-        case .plan: "list.bullet.rectangle"
-        }
+/// The icon for one of an agent's modes. The modes and their names come from the agent; only the picture is ours.
+enum ModeSymbol {
+    static func of(_ id: String?) -> String {
+        let id = (id ?? "").lowercased()
+        if id.contains("plan") { return "list.bullet.rectangle" }
+        if id.contains("bypass") || id.contains("full") || id.contains("yolo") { return "bolt" }
+        if id.contains("auto") { return "wand.and.stars" }
+        if id.contains("edit") || id.contains("write") { return "pencil" }
+        if id.contains("read") { return "eye" }
+        return "hand.raised"
     }
 }
 
@@ -36,7 +22,8 @@ struct SessionDraft {
     var project: String?
     var runner: String?
     var agent: String?
-    var mode = SessionMode.ask
+    /// The mode picked, by the agent's own id; nil starts it in the agent's own first mode.
+    var mode: String?
 
     /// The project it starts in: the one picked, else the one worked in last, else the first.
     func project(in stores: CoreStores) -> Project? {
@@ -45,11 +32,34 @@ struct SessionDraft {
         return last ?? stores.projects.records.first
     }
 
-    /// The machine it runs on: the one picked, else the project's own, else the first one online.
+    /// The machine it runs on: the one picked, else the project's own while it is online, else the first online one
+    /// with an agent ready, else the project's own (it waits for it).
     func runner(in stores: CoreStores) -> Runner? {
         if let runner, let picked = stores.runners[runner] { return picked }
-        if let own = project(in: stores)?.runnerId.flatMap({ stores.runners[$0] }) { return own }
-        return stores.runners.records.first(where: \.online) ?? stores.runners.records.first
+        let own = project(in: stores)?.runnerId.flatMap { stores.runners[$0] }
+        if let own, own.online { return own }
+        let ready = stores.runners.records.first { $0.online && $0.agents.contains(where: \.ready) }
+        return ready ?? own ?? stores.runners.records.first(where: \.online) ?? stores.runners.records.first
+    }
+
+    /// Why it runs somewhere other than the project's own machine, or nil when it doesn't.
+    func runnerReason(in stores: CoreStores) -> String? {
+        guard runner == nil, let own = project(in: stores)?.runnerId.flatMap({ stores.runners[$0] }), !own.online,
+            let chosen = runner(in: stores), chosen.id != own.id
+        else { return nil }
+        return "\(own.name) is offline, so it runs on \(chosen.name)."
+    }
+
+    /// The modes the chosen agent offers, its own first mode first; empty when its machine hasn't said.
+    func modes(in stores: CoreStores) -> [Components.Schemas.Choice] {
+        let id = agent(in: stores)
+        return agents(in: stores).first { $0.id == id }?.modes ?? []
+    }
+
+    /// The mode it starts in: the one picked if the agent offers it, else nil (the agent's own first).
+    func startMode(in stores: CoreStores) -> String? {
+        guard let mode, modes(in: stores).contains(where: { $0.id == mode }) else { return nil }
+        return mode
     }
 
     /// The agents that machine can run now.

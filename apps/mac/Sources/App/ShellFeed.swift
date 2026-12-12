@@ -38,7 +38,11 @@ final class ShellFeed {
 
     /// "Orbit · claude · studio-mac" under the title.
     private func item(_ session: Session, title: String) -> ShellItem {
-        let detail = [stores.projects[session.projectId]?.name, session.agent, stores.runners[session.runnerId]?.name]
+        let detail = [
+            stores.projects[session.projectId]?.name,
+            stores.runners[session.runnerId]?.agents.first { $0.id == session.agent }?.name ?? session.agent,
+            stores.runners[session.runnerId]?.name,
+        ]
         return ShellItem(id: session.id, title: title, detail: detail.compactMap { $0 }.joined(separator: " · "))
     }
 }

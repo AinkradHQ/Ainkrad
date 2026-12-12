@@ -75,6 +75,7 @@ impl Session {
                 .and_then(|usage| serde_json::from_value(usage).ok())
                 .unwrap_or_default(),
             error: self.error.clone(),
+            prompt: Some(self.prompt.clone()),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

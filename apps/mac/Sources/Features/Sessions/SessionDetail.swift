@@ -89,7 +89,7 @@ private struct SessionHeader: View {
     private var line: String {
         let machine = model.machineName(session.runnerId).map { " on \($0)" } ?? ""
         let modelName = model.stores.histories[session.id]?.setting("model")?.current?.name
-        let agent = [session.agent, modelName].compactMap { $0 }.joined(separator: " · ")
+        let agent = [model.agentName(session), modelName].compactMap { $0 }.joined(separator: " · ")
         return [model.projectName(session.projectId), "\(agent)\(machine)"].compactMap { $0 }.joined(separator: " · ")
     }
 }

@@ -18,6 +18,8 @@ enum ThreadBlock: Identifiable, Equatable {
         enum Kind: Equatable { case quiet, caution, critical }
         let kind: Kind
         let text: String
+        /// The machine's own words, when the sentence above rephrases them.
+        var detail: String? = nil
     }
 
     var id: Int {
@@ -73,10 +75,35 @@ enum ThreadBlock: Identifiable, Equatable {
 
     private static func note(for state: Components.Schemas.SessionState, error: String?) -> Note? {
         switch state {
-        case .failed: Note(kind: .critical, text: error ?? "It stopped with an error.")
+        case .failed:
+            Note(
+                kind: .critical, text: PlainError.sentence(error),
+                detail: error == PlainError.sentence(error) ? nil : error)
         case .interrupted: Note(kind: .caution, text: error ?? "It was interrupted. Send a message to go on.")
         case .ended: Note(kind: .quiet, text: "This AI Session ended.")
         default: nil
         }
+    }
+}
+
+/// A machine's error, said as one sentence a person can act on. The raw text stays available as the detail.
+enum PlainError {
+    static func sentence(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "It stopped with an error." }
+        let text = raw.lowercased()
+        let known: [(String, String)] = [
+            ("not logged in", "The agent isn't signed in on that machine. Sign in there, then try again."),
+            ("isn't installed", "The agent isn't installed on that machine."),
+            ("didn't answer within", "The agent took too long to start. Try again."),
+            ("worktree", "The machine couldn't make a working copy of the project."),
+            ("authentication", "The machine couldn't sign in to the repository."),
+            ("could not read from remote", "The machine couldn't reach the repository."),
+            ("no space left", "That machine is out of disk space."),
+            ("stopped while starting", "The agent quit while starting. Try again."),
+        ]
+        if let match = known.first(where: { text.contains($0.0) }) { return match.1 }
+        // Short, plain errors read fine as they are.
+        if raw.count <= 80, !raw.contains(":"), !raw.contains("\n") { return raw }
+        return "It stopped with an error."
     }
 }

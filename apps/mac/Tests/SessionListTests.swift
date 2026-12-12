@@ -99,6 +99,63 @@ struct SessionListTests {
         #expect(draft.project(in: stores)?.id == "p1")
     }
 
+    @MainActor @Test func anOfflineProjectMachineHandsTheStartToAnOnlineOneAndSaysWhy() {
+        let stores = CoreStores()
+        let at = Date(timeIntervalSince1970: 0)
+        stores.projects.load([
+            Project(
+                id: "p", name: "Orbit", repoUrl: nil, defaultBranch: nil, runnerId: "off", createdAt: at, updatedAt: at)
+        ])
+        let claude = Components.Schemas.AgentInfo(
+            id: "claude", name: "Claude Code", ready: true,
+            modes: [.init(id: "default", name: "Manual"), .init(id: "plan", name: "Plan")])
+        stores.runners.load([
+            Runner(
+                id: "off", name: "studio", platform: "macos", online: false, agents: [], version: nil, lastSeenAt: nil),
+            Runner(
+                id: "on", name: "laptop", platform: "macos", online: true, agents: [claude], version: nil,
+                lastSeenAt: nil),
+        ])
+        var draft = SessionDraft()
+        #expect(draft.runner(in: stores)?.id == "on")
+        #expect(draft.runnerReason(in: stores) == "studio is offline, so it runs on laptop.")
+        // The agent's own modes; a mode it lacks falls back to its own first.
+        #expect(draft.modes(in: stores).map(\.name) == ["Manual", "Plan"])
+        draft.mode = "acceptEdits"
+        #expect(draft.startMode(in: stores) == nil)
+        draft.mode = "plan"
+        #expect(draft.startMode(in: stores) == "plan")
+        // Picking the offline machine on purpose keeps it, with no reason line.
+        draft.runner = "off"
+        #expect(draft.runner(in: stores)?.id == "off")
+        #expect(draft.runnerReason(in: stores) == nil)
+    }
+
+    @MainActor @Test func aMessageWrittenWhileItWorksIsQueuedAndCanBeTakenBack() async {
+        let stores = CoreStores()
+        stores.sessions.load([session("a", "p1", .working)])
+        let model = SessionsModel(stores: stores) { nil }
+        model.selection = "a"
+        model.reply = "Also add tests"
+        await model.sendReply()
+        #expect(model.reply.isEmpty)
+        #expect(model.waiting("a").map(\.text) == ["Also add tests"])
+        #expect(model.waiting("a").first?.queued == true)
+        model.unqueue(model.waiting("a")[0], from: "a")
+        #expect(model.waiting("a").isEmpty)
+        #expect(model.reply == "Also add tests")
+    }
+
+    @Test func machineErrorsReadAsPlainSentences() {
+        #expect(PlainError.sentence("Not logged in.").hasPrefix("The agent isn't signed in"))
+        #expect(
+            PlainError.sentence("git worktree add failed: fatal: x")
+                == "The machine couldn't make a working copy of the project.")
+        #expect(PlainError.sentence("Out of credits") == "Out of credits")
+        #expect(PlainError.sentence("thread 'main' panicked at src/x.rs:1: boom") == "It stopped with an error.")
+        #expect(PlainError.sentence(nil) == "It stopped with an error.")
+    }
+
     @MainActor @Test func newAISessionOpensTheStartScreenOncePerRequest() {
         let model = SessionsModel(stores: CoreStores()) { nil }
         model.selection = "a"

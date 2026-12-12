@@ -731,6 +731,20 @@ components:
         name: { type: string }
         ready: { type: boolean }
         error: { type: string }
+        modes:
+          type: array
+          description: The modes it offers; a new session starts in the first. Missing when unknown.
+          items: { $ref: "#/components/schemas/Choice" }
+        models:
+          type: array
+          description: The models it offers; a new session starts with the first. Missing when unknown.
+          items: { $ref: "#/components/schemas/Choice" }
+    Choice:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
     Runner:
       type: object
       required: [id, name, platform, online, agents, version, last_seen_at]
@@ -798,6 +812,9 @@ components:
             output: { type: integer }
             cost_usd: { type: [number, "null"] }
         error: { type: string }
+        prompt:
+          type: string
+          description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Ask:

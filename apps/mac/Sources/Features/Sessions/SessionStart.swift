@@ -32,6 +32,9 @@ struct SessionStart: View {
                     }
                     VStack(spacing: Space.s3) {
                         WhereLine()
+                        if let reason = model.draft.runnerReason(in: model.stores) {
+                            Text(reason).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                        }
                         if let runner = model.draft.runner(in: model.stores), !runner.online {
                             CoreNotice(
                                 symbol: "bolt.horizontal", title: "\(runner.name) is offline",
@@ -45,7 +48,7 @@ struct SessionStart: View {
                             busy: model.sending, focus: $typing, send: { Task { await model.start() } }
                         ) {
                             AgentPicker()
-                            ModePicker(mode: $model.draft.mode)
+                            ModePicker()
                         }
                     }
                     if !first { PickUp() }
@@ -120,15 +123,21 @@ private struct AgentPicker: View {
     }
 }
 
-/// How much it may do before it asks.
-struct ModePicker: View {
-    @Binding var mode: SessionMode
+/// How much it may do before it asks: the chosen agent's own modes. Hidden when its machine hasn't said.
+private struct ModePicker: View {
+    @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        QuietPicker(symbol: mode.symbol, title: mode.title, help: "Pick how much it may do before it asks") {
-            SessionMode.allCases.map { option in
-                CoreDropdownItem(option.title, id: option.id, symbol: option.symbol, checked: option == mode) {
-                    mode = option
+        let modes = model.draft.modes(in: model.stores)
+        if let first = modes.first {
+            let current = modes.first { $0.id == model.draft.startMode(in: model.stores) } ?? first
+            QuietPicker(
+                symbol: ModeSymbol.of(current.id), title: current.name, help: "Pick how much it may do before it asks"
+            ) {
+                modes.map { mode in
+                    CoreDropdownItem(
+                        mode.name, id: mode.id, symbol: ModeSymbol.of(mode.id), checked: mode.id == current.id
+                    ) { model.draft.mode = mode.id }
                 }
             }
         }

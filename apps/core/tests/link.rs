@@ -56,6 +56,8 @@ fn hello() -> Up {
             name: "Claude Code".into(),
             ready: true,
             error: None,
+            modes: vec![],
+            models: vec![],
         }],
         sessions: vec![],
     }
