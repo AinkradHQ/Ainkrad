@@ -31,7 +31,7 @@ struct LockScreen: View {
         .accessibilityLabel("Ainkrad is locked")
         // Touch ID listens while the lock shows and Ainkrad is in front; it starts again when Ainkrad comes back. Keyed
         // on `locked` (opening too), so an accepted read isn't cancelled while the lock lifts.
-        .task(id: lock.locked && lock.inFront) {
+        .task(id: ListenKey(locked: lock.locked, inFront: lock.inFront, wakes: lock.wakes)) {
             guard lock.state == .locked, lock.inFront else { return }
             await lock.listen()
         }
@@ -54,10 +54,10 @@ struct LockScreen: View {
         @Bindable var lock = lock
         return VStack(spacing: Space.s4) {
             CoreSensorTile(sensor, refusals: lock.refusedFingers, size: 112) {
-                if lock.hasSensor, let reader = lock.reader {
-                    TouchIDReader(context: reader).id(ObjectIdentifier(reader))
+                if lock.hasSensor {
+                    SensorView(reader: lock.reader)
                 } else {
-                    Image(systemName: lock.hasSensor ? "touchid" : "lock")
+                    Image(systemName: "lock")
                         .coreFont(size: 44, weight: .light).foregroundStyle(GlassInk.primary)
                 }
             }
@@ -97,6 +97,38 @@ struct LockScreen: View {
         case nil:
             return lock.hasSensor
                 ? "Touch the sensor, or type your Mac password." : "Type your Mac password to continue."
+        }
+    }
+}
+
+/// What restarts listening: the lock showing, Ainkrad coming to the front, the Mac waking.
+private struct ListenKey: Hashable {
+    let locked: Bool
+    let inFront: Bool
+    let wakes: Int
+}
+
+/// The fingerprint: ours until the system's view has had time to draw its own (it is blank for a moment after a read
+/// starts, longer after the Mac wakes), then the system's, which reads the finger.
+private struct SensorView: View {
+    let reader: LAContext?
+    @State private var systemShows = false
+
+    var body: some View {
+        ZStack {
+            if let reader {
+                TouchIDReader(context: reader).id(ObjectIdentifier(reader))
+                    .opacity(systemShows ? 1 : 0.01)  // in the window from the start, so the read runs
+            }
+            Image(systemName: "touchid")
+                .coreFont(size: 44, weight: .light).foregroundStyle(GlassInk.primary)
+                .opacity(systemShows ? 0 : 1)
+        }
+        .task(id: reader.map(ObjectIdentifier.init)) {
+            systemShows = false
+            guard reader != nil else { return }
+            try? await Task.sleep(for: .milliseconds(700))
+            withAnimation(Motion.out(Motion.ui)) { systemShows = true }
         }
     }
 }

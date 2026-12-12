@@ -48,6 +48,9 @@ final class LockModel {
     private(set) var checking = false
     /// Ainkrad is the app in front: Touch ID listens only then.
     private(set) var inFront = NSApplication.shared.isActive
+    /// Counts the Mac waking or its screen unlocking: Touch ID starts listening again each time, as macOS ends a read
+    /// when the Mac sleeps without Ainkrad leaving the front.
+    private(set) var wakes = 0
 
     @ObservationIgnored private let auth: any Authenticator
     @ObservationIgnored private let defaults: UserDefaults
@@ -55,6 +58,8 @@ final class LockModel {
     @ObservationIgnored private let clock = ContinuousClock()
     /// How long the check shows before the lock lifts.
     @ObservationIgnored var openingPause: Duration = .milliseconds(550)
+    /// The first wait before reading again after macOS ended a read; it doubles, up to five seconds.
+    @ObservationIgnored var retryPause: Duration = .milliseconds(500)
     /// A debug screenshot launch: no sensor read, no password check.
     @ObservationIgnored private var previewing = false
 
@@ -87,6 +92,8 @@ final class LockModel {
     func listen() async {
         guard !previewing else { return }
         hasSensor = auth.hasSensor()
+        var pause = retryPause
+        defer { if state == .locked { reader = nil } }
         while state == .locked, hasSensor, problem != .touchIDOff, !Task.isCancelled {
             let context = LAContext()
             reader = context
@@ -111,6 +118,12 @@ final class LockModel {
                 problem = .notRecognised
             case .lockedOut:
                 problem = .touchIDOff
+            case .interrupted:
+                // The finished read's view would stay blank: show the fingerprint until the next read starts.
+                reader = nil
+                try? await Task.sleep(for: pause)
+                pause = min(pause * 2, .seconds(5))
+                hasSensor = auth.hasSensor()
             case .stopped:
                 return
             }
@@ -146,6 +159,11 @@ final class LockModel {
         reader = nil
     }
 
+    /// The Mac woke or its screen unlocked: while locked, Touch ID listens again.
+    func macWoke() {
+        if state == .locked { wakes += 1 }
+    }
+
     /// Ainkrad went to the background.
     func appLeft() {
         inFront = false
@@ -171,7 +189,9 @@ final class LockModel {
         async let screenLocks: Void = follow(screen, .init("com.apple.screenIsLocked")) { $0.lock() }
         async let leaves: Void = follow(app, NSApplication.didResignActiveNotification) { $0.appLeft() }
         async let returns: Void = follow(app, NSApplication.didBecomeActiveNotification) { $0.appReturned() }
-        _ = await (sleeps, screenLocks, leaves, returns)
+        async let wakes: Void = follow(workspace, NSWorkspace.didWakeNotification) { $0.macWoke() }
+        async let screenUnlocks: Void = follow(screen, .init("com.apple.screenIsUnlocked")) { $0.macWoke() }
+        _ = await (sleeps, screenLocks, leaves, returns, wakes, screenUnlocks)
     }
 
     private func follow(

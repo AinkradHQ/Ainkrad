@@ -20,6 +20,9 @@ enum FingerResult: Equatable, Sendable {
     case refused
     /// Too many misses: macOS wants the password before Touch ID works again.
     case lockedOut
+    /// macOS ended the read itself (the Mac slept, its screen locked, another Touch ID prompt took the sensor): read
+    /// again.
+    case interrupted
     /// Stopped without an answer: the app went to the background, or the lock moved on.
     case stopped
 }
@@ -43,6 +46,7 @@ struct MacAuthenticator: Authenticator {
         switch (error as? LAError)?.code {
         case .authenticationFailed: .refused
         case .biometryLockout: .lockedOut
+        case .systemCancel, .notInteractive, .biometryNotAvailable: .interrupted
         default: .stopped
         }
     }
