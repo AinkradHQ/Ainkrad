@@ -398,7 +398,8 @@ final class SessionsModel {
     var pushing: String?
 
     /// Commits and pushes the session's branch, opens a pull request, and shows it in the browser.
-    func openPullRequest(_ id: String) async {
+    /// With `update`, the pull request is open already: its new changes are pushed to it, and a toast says so.
+    func openPullRequest(_ id: String, update: Bool = false) async {
         pushing = id
         defer { pushing = nil }
         await send { core throws(CoreError) in
@@ -406,7 +407,11 @@ final class SessionsModel {
                 try await $0.openSessionPullRequest(path: .init(id: id)).ok.body.json
             }
             self.stores.sessions.upsert(session)
-            if let url = session.prUrl.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+            if update {
+                self.showToast(ToastItem("Pull request is up to date"))
+            } else if let url = session.prUrl.flatMap(URL.init(string:)) {
+                NSWorkspace.shared.open(url)
+            }
         }
     }
 

@@ -100,6 +100,30 @@ impl Machine {
         }
     }
 
+    /// The rows of `id`'s next turn, up to its `turn_end`; fails on another session's failure.
+    async fn turn_of(&mut self, id: &SessionId) -> Vec<SessionUpdateRow> {
+        let mut rows = Vec::new();
+        loop {
+            let frame = self.next().await;
+            if let Some((failed, error)) = failure(frame.clone()) {
+                panic!("{failed} failed: {error}");
+            }
+            if let Up::SessionEvents { session_id, events } = frame
+                && &session_id == id
+            {
+                let ended = events
+                    .iter()
+                    .any(|row| matches!(row.update, Update::TurnEnd { .. }));
+                rows.extend(events.into_iter().filter(|row| {
+                    !matches!(row.update, Update::State { .. } | Update::Gap { .. })
+                }));
+                if ended {
+                    return rows;
+                }
+            }
+        }
+    }
+
     async fn quiet(&mut self) -> bool {
         timeout(Duration::from_millis(500), self.from_machine.recv())
             .await
@@ -310,15 +334,38 @@ async fn sessions_that_cant_run_fail_with_a_reason() {
     bad.session_id = "../../escape".to_owned().into();
     machine.sessions.handle(Down::SessionStart(bad));
     assert!(machine.quiet().await, "a start with a bad id is skipped");
+}
 
-    let (_, frame) = start("codex", "One");
+#[tokio::test]
+async fn an_idle_session_gives_its_slot_to_one_that_needs_it() {
+    // One slot: a Ready session stops its agent for a new one, and reloads it on its next prompt.
+    let mut machine = machine(1);
+    let (one, frame) = start("codex", "One");
     machine.sessions.handle(frame);
-    let (_, frame) = start("codex", "Two");
+    assert_eq!(machine.turn_of(&one).await[0].session(), "One");
+
+    let (two, frame) = start("codex", "Two");
     machine.sessions.handle(frame);
-    let busy = loop {
-        if let Some((_, error)) = failure(machine.next().await) {
-            break error;
+    assert_eq!(machine.turn_of(&two).await[0].session(), "Two");
+
+    machine.sessions.handle(Down::SessionPrompt {
+        session_id: one.clone(),
+        text: "One again".into(),
+        attachments: None,
+    });
+    assert_eq!(machine.turn_of(&one).await[0].session(), "One again");
+}
+
+trait Said {
+    /// The text of a `user` row.
+    fn session(&self) -> &str;
+}
+
+impl Said for SessionUpdateRow {
+    fn session(&self) -> &str {
+        match &self.update {
+            Update::User { text, .. } => text,
+            other => panic!("expected the prompt first, got {other:?}"),
         }
-    };
-    assert!(busy.contains("busy"), "{busy}");
+    }
 }

@@ -17,13 +17,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ainkrad_protocol::api::{Ask, AskOption, SessionState, Update};
 use ainkrad_protocol::ids::SessionId;
 use ainkrad_protocol::link::{Down, Resume, SessionStart, Up};
 use ainkrad_redact::Redactor;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::acp::Agent;
 use crate::outbox::{Meta, Outbox};
@@ -47,6 +48,38 @@ pub(crate) struct Shared {
     pub(crate) outbox: Arc<Outbox>,
     /// For replies, which skip the outbox: Core waits on them, and a late one is no use.
     pub(crate) up: mpsc::Sender<Up>,
+    /// One per agent process that may run at once (`max_sessions`). A session holds one only while
+    /// its agent runs: a Ready session waiting for its next prompt gives it up when another needs it.
+    slots: Arc<Semaphore>,
+    /// Sessions waiting for a slot, each asking one idle session to stop its agent.
+    wanted: AtomicUsize,
+    /// Wakes idle sessions, the one idle longest first, to check `wanted`.
+    park: Notify,
+}
+
+impl Shared {
+    /// A slot for an agent: a free one, or the one an idle session gives up. With every slot busy
+    /// working, it waits until a turn ends.
+    async fn slot(&self) -> OwnedSemaphorePermit {
+        if let Ok(slot) = Arc::clone(&self.slots).try_acquire_owned() {
+            return slot;
+        }
+        // ponytail: a request a finished session answered first stays counted, so one idle session
+        // later stops its agent for nobody; it reloads on its next prompt.
+        self.wanted.fetch_add(1, Ordering::SeqCst);
+        self.park.notify_one();
+        Arc::clone(&self.slots)
+            .acquire_owned()
+            .await
+            .unwrap_or_else(|_| unreachable!("the slots are never closed"))
+    }
+
+    /// An idle session takes one request for its slot, if there is one.
+    fn take_request(&self) -> bool {
+        self.wanted
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+    }
 }
 
 /// What Core asks of a running session.
@@ -91,6 +124,7 @@ impl Sessions {
         let mut redactor = Redactor::new();
         redactor.known("machine_token", token);
         let (outbox, restored) = Outbox::open(dir, up.clone());
+        let config_slots = config.max_sessions.max(1);
         let shared = Arc::new(Shared {
             dir: dir.to_owned(),
             workspace: Workspace::at(dir),
@@ -99,6 +133,9 @@ impl Sessions {
             redactor,
             outbox,
             up,
+            slots: Arc::new(Semaphore::new(config_slots)),
+            wanted: AtomicUsize::new(0),
+            park: Notify::new(),
         });
         let mut live = HashMap::new();
         for (id, meta) in restored {
@@ -226,13 +263,7 @@ impl Sessions {
             return;
         }
         let id = start.session_id.clone();
-        if self.live.len() >= self.shared.config.max_sessions {
-            let error = format!(
-                "This machine is busy: it already runs {} sessions, its limit (max_sessions in config.toml).",
-                self.live.len()
-            );
-            return fail(&self.shared, &id, error);
-        }
+        // No limit here: an open session costs nothing until its agent runs, and that waits for a slot.
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);
         tokio::spawn(run(Arc::clone(&self.shared), start, receiver, Vec::new()));
@@ -249,40 +280,46 @@ fn fail(shared: &Shared, session_id: &SessionId, error: String) {
     shared.outbox.push(session_id, failed);
 }
 
-/// A session a previous run left: waits for a prompt, then reloads the agent's session.
+/// A session without a running agent (one a previous run left, or one that gave up its slot):
+/// waits for a prompt, then reloads the agent's session; again each time it gives the slot up.
 async fn resume(
     shared: Arc<Shared>,
     id: SessionId,
-    meta: Meta,
+    mut meta: Meta,
     mut commands: mpsc::UnboundedReceiver<Command>,
 ) {
-    let mut mode = meta.mode;
-    let prompt = loop {
-        match commands.recv().await {
+    loop {
+        let mut mode = meta.mode.clone();
+        let prompt = loop {
+            match commands.recv().await {
+                None => return,
+                Some(Command::Prompt(turn)) => break turn,
+                Some(Command::Mode(chosen)) => mode = Some(chosen),
+                Some(_) => {}
+            }
+        };
+        let start = SessionStart {
+            session_id: id.clone(),
+            agent: meta.agent.clone(),
+            repo_url: meta.repo_url.clone(),
+            branch: meta.branch.clone(),
+            base: meta.base.clone(),
+            prompt: prompt.text,
+            mode,
+            // The resumed agent session keeps the model it was started with.
+            model: None,
+            env: BTreeMap::new(),
+            login: None,
+            github: None,
+            resume: Some(Resume {
+                acp_session_id: meta.acp_id.clone(),
+            }),
+        };
+        match serve(Arc::clone(&shared), start, commands, prompt.images).await {
+            Some((parked, still)) => (meta, commands) = (parked, still),
             None => return,
-            Some(Command::Prompt(turn)) => break turn,
-            Some(Command::Mode(chosen)) => mode = Some(chosen),
-            Some(_) => {}
         }
-    };
-    let start = SessionStart {
-        session_id: id,
-        agent: meta.agent,
-        repo_url: meta.repo_url,
-        branch: meta.branch,
-        base: meta.base,
-        prompt: prompt.text,
-        mode,
-        // The resumed agent session keeps the model it was started with.
-        model: None,
-        env: BTreeMap::new(),
-        login: None,
-        github: None,
-        resume: Some(Resume {
-            acp_session_id: meta.acp_id,
-        }),
-    };
-    run(shared, start, commands, prompt.images).await;
+    }
 }
 
 async fn run(
@@ -292,12 +329,29 @@ async fn run(
     images: Vec<Value>,
 ) {
     let id = start.session_id.clone();
+    if let Some((meta, commands)) = serve(Arc::clone(&shared), start, commands, images).await {
+        resume(shared, id, meta, commands).await;
+    }
+}
+
+/// Runs the agent while the session holds a slot. Returns what resuming needs when it gave the
+/// slot up while idle; nothing once it ended or failed.
+async fn serve(
+    shared: Arc<Shared>,
+    start: SessionStart,
+    commands: mpsc::UnboundedReceiver<Command>,
+    images: Vec<Value>,
+) -> Option<(Meta, mpsc::UnboundedReceiver<Command>)> {
+    let id = start.session_id.clone();
+    let _slot = shared.slot().await;
     let mut session = match Session::open(Arc::clone(&shared), &start, commands).await {
         Ok(session) => session,
-        Err(Stop::Failed(error)) => return fail(&shared, &id, error),
-        Err(Stop::Ended) => return,
+        Err(Stop::Failed(error)) => {
+            fail(&shared, &id, error);
+            return None;
+        }
+        Err(Stop::Ended | Stop::Parked) => return None,
     };
-    // Dropping the session stops its agent.
     let result = session
         .serve(Turn {
             text: start.prompt,
@@ -308,8 +362,17 @@ async fn run(
         let state = crate::state::State::at(&shared.dir);
         tokio::task::spawn_blocking(move || crate::logins::upload(&state, &written));
     }
-    if let Err(Stop::Failed(error)) = result {
-        fail(&shared, &id, error);
+    match result {
+        Err(Stop::Failed(error)) => {
+            fail(&shared, &id, error);
+            None
+        }
+        // Dropping the session stops its agent; the slot goes with `_slot`.
+        Err(Stop::Parked) => {
+            tracing::info!(session = %id, "gave its agent's slot to another session");
+            Some(session.park())
+        }
+        Ok(()) | Err(Stop::Ended) => None,
     }
 }
 
@@ -319,6 +382,8 @@ enum Stop {
     Ended,
     /// Something went wrong, said for the person.
     Failed(String),
+    /// Idle, it gave its slot to a session that needed one.
+    Parked,
 }
 
 struct Session {
@@ -552,10 +617,21 @@ impl Session {
         }
     }
 
-    /// Between turns: waits for the next prompt, still taking what the agent sends.
+    /// Between turns: waits for the next prompt, still taking what the agent sends. Gives its slot
+    /// up when another session waits for one.
     async fn idle(&mut self) -> Result<Turn, Stop> {
         loop {
-            match self.hear().await {
+            let shared = Arc::clone(&self.shared);
+            let heard = tokio::select! {
+                heard = self.hear() => heard,
+                () = shared.park.notified() => {
+                    if shared.take_request() {
+                        return Err(Stop::Parked);
+                    }
+                    continue;
+                }
+            };
+            match heard {
                 Heard::Core(None) => return Err(Stop::Ended),
                 Heard::Core(Some(Command::Prompt(turn))) => return Ok(turn),
                 Heard::Core(Some(command)) => self.command(command).await,
@@ -710,6 +786,11 @@ impl Session {
 
     fn emit(&self, update: Update) {
         self.shared.outbox.push(&self.id, update);
+    }
+
+    /// Stops the agent (on drop) and keeps what resuming needs: its settings and Core's commands.
+    fn park(self) -> (Meta, mpsc::UnboundedReceiver<Command>) {
+        (self.meta, self.commands)
     }
 
     fn set_state(&mut self, state: SessionState) {
