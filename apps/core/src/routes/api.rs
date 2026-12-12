@@ -45,10 +45,12 @@ pub fn routes(route: &mut Router) {
             route.patch("/projects/{project}", projects::update);
             route.delete("/projects/{project}", projects::destroy);
             route.post("/projects/{project}/repos", project_repos::store);
-            route.delete(
-                "/projects/{project}/repos/{project_repo}",
-                project_repos::destroy,
-            );
+            route
+                .delete(
+                    "/projects/{project}/repos/{project_repo}",
+                    project_repos::destroy,
+                )
+                .scope_bindings();
             route.get("/sessions", sessions::index);
             route.post("/sessions", sessions::store);
             route.get("/sessions/{session}", sessions::show);

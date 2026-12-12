@@ -27,7 +27,8 @@ pub async fn files(session: Session) -> laravel::Result<Json<Value>> {
     Ok(Json(session_machine::files(&session).await?))
 }
 
-/// `GET /api/sessions/{session}/diff`: `{files: [{path, status, patch}]}`, from the machine.
+/// `GET /api/sessions/{session}/diff`: `{files: [{repo?, path, status, patch}]}`, from the
+/// machine; `repo` names each file's repo across repos.
 pub async fn diff(session: Session) -> laravel::Result<Json<Value>> {
     Ok(Json(session_machine::diff(&session).await?))
 }

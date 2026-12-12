@@ -173,4 +173,51 @@ done_with "$run_pid"; run_pid=""
 grep -q "Your turn" "$T/say.out" || fail "say didn't finish the turn: $(cat "$T/say.out")"
 pass "$id2 interrupted, then resumed"
 
+step "9. a project on two repos: one session changes both, two branches, both pushed"
+# Two bare repos, api and web, each with its README.
+for name in api web; do
+  git init -q --bare -b main "$T/srv/$name.git"
+  rm -rf "$T/seed" && mkdir -p "$T/seed" && git -C "$T/seed" init -q -b main
+  printf '# demo\n' > "$T/seed/README.md"
+  git -C "$T/seed" add README.md
+  git -C "$T/seed" -c user.name=e2e -c user.email=e2e@example.com commit -q -m "Start"
+  git -C "$T/seed" push -q "$T/srv/$name.git" main
+  git --git-dir="$T/srv/$name.git" update-server-info
+done
+"$A" project add duo --repo "http://127.0.0.1:$repo_port/api.git" --repo "http://127.0.0.1:$repo_port/web.git" >/dev/null \
+  || fail "the two-repo project add failed"
+# The same recording as `duo`, with notes.txt written in api and README.md edited in web.
+sed -e 's|/work/demo/notes.txt|/work/demo/api/notes.txt|g' -e 's|/work/demo/README.md|/work/demo/web/README.md|g' \
+  "$fixture" > "$T/duo.jsonl"
+printf '\n[agents.duo]\nname = "Duo"\ncommand = ["%s", "%s", "5"]\n' "$fake" "$T/duo.jsonl" >> "$config"
+kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
+start_machine
+"$A" run -p duo -a duo "change both repos" < /dev/null > "$T/run3.out" 2>&1 & run_pid=$!
+until_ 60 grep -q "Answer with" "$T/run3.out" || fail "no ask: $(cat "$T/run3.out")"
+id3="$(grep -oE 'ses_[0-9A-Z]+' "$T/run3.out" | head -1)"
+done_with "$run_pid"; run_pid=""
+"$A" answer "$id3" allow >/dev/null || fail "answer failed"
+until_ 60 asking "$id3" "Edit README.md" || fail "no second ask: $(session "$id3")"
+"$A" answer "$id3" allow >/dev/null || fail "the second answer failed"
+until_ 60 state_is "$id3" waiting || fail "the turn didn't end: $(session "$id3")"
+files="$("$A" api GET "/sessions/$id3/diff" | py 'sorted("%s/%s" % (f.get("repo"), f["path"]) for f in d["files"])')"
+[ "$files" = "['api/notes.txt', 'web/README.md']" ] || fail "the diff isn't per repo: $files"
+"$A" api POST "/sessions/$id3/pr" '{}' > "$T/norepo.out" 2>&1 && fail "a push without a repo went through"
+grep -q "Pick which of the session's repos this is for." "$T/norepo.out" || fail "no repo sentence: $(cat "$T/norepo.out")"
+for pair in api:feat/api-notes web:feat/web-readme; do
+  repo="${pair%%:*}" branch="${pair#*:}"
+  "$A" api POST "/sessions/$id3/branch" "{\"repo\":\"$repo\",\"name\":\"$branch\"}" >/dev/null || fail "couldn't name $branch in $repo"
+  # The served repos are read-only over HTTP: pushes go to the bare repo on disk.
+  git -C "$AINKRAD_MACHINE_DIR/work/$id3/$repo" config remote.origin.pushurl "$T/srv/$repo.git"
+  # The push lands; the pull request can't open on a repo that isn't on GitHub.
+  "$A" api POST "/sessions/$id3/pr" "{\"repo\":\"$repo\"}" > "$T/pr.out" 2>&1 && fail "a pull request opened off GitHub"
+  grep -q "Pull requests work for GitHub repos only." "$T/pr.out" || fail "the push in $repo said: $(cat "$T/pr.out")"
+  git --git-dir="$T/srv/$repo.git" rev-parse -q --verify "refs/heads/$branch" >/dev/null || fail "$branch wasn't pushed to $repo"
+done
+git --git-dir="$T/srv/api.git" show "feat/api-notes:notes.txt" | grep -q "These are my notes." || fail "api's push lacks notes.txt"
+git --git-dir="$T/srv/web.git" show "feat/web-readme:README.md" | grep -q "Hello!" || fail "web's push lacks the README edit"
+"$A" follow "$id3" < /dev/null > "$T/follow3.out" 2>&1 || fail "follow failed: $(cat "$T/follow3.out")"
+grep -q "branches api: feat/api-notes · web: feat/web-readme" "$T/follow3.out" || fail "follow shows no branch per repo: $(head -3 "$T/follow3.out")"
+pass "$id3 changed api and web; feat/api-notes and feat/web-readme pushed"
+
 ok "e2e passed"

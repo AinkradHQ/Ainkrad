@@ -7,6 +7,21 @@ use std::collections::HashMap;
 use ainkrad_protocol::api::{Ask, AskOption, SessionState, SessionUpdateRow, Update};
 use serde_json::Value;
 
+/// Branches grouped by repo, repos in the order they first appear: `api: feat/x · web: feat/y`.
+pub fn per_repo<'a>(branches: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let mut repos: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (repo, name) in branches {
+        match repos.iter_mut().find(|(seen, _)| *seen == repo) {
+            Some((_, names)) => names.push(name),
+            None => repos.push((repo, vec![name])),
+        }
+    }
+    let shown: Vec<String> = (repos.iter())
+        .map(|(repo, names)| format!("{repo}: {}", names.join(", ")))
+        .collect();
+    shown.join(" · ")
+}
+
 /// One tool call, merged from its `tool_call` and `tool_call_update` rows.
 #[derive(Default)]
 struct Step {
@@ -85,6 +100,18 @@ impl Renderer {
                 SessionState::Ended => self.line("Session ended."),
                 _ => String::new(),
             },
+            Update::Branches { repos, .. } if !repos.is_empty() => {
+                let made = repos.iter().flat_map(|repo| {
+                    let names = repo.names.iter();
+                    names.map(|name| (repo.repo.as_str(), name.as_str()))
+                });
+                let line = per_repo(made);
+                if line.is_empty() {
+                    line
+                } else {
+                    self.line(&format!("  Branches: {line}"))
+                }
+            }
             Update::Branches { current, names, .. } => match (current, names.as_slice()) {
                 (_, []) => String::new(),
                 (Some(current), [only]) if only == current => {

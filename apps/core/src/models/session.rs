@@ -32,8 +32,20 @@ impl From<State> for api::SessionState {
     }
 }
 
-/// An AI session: one agent on one machine, in its own worktree of a project's repo, where it
-/// makes its own branches.
+/// One repo of a session, as it started: its folder in the session, where it came from, and the
+/// branch it started from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRepo {
+    pub name: String,
+    pub url: String,
+    pub base: String,
+    /// The branch checked out in it, across repos (a single repo's is [`Session::branch`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+}
+
+/// An AI session: one agent on one machine, in its own worktree of each repo of its project,
+/// where it makes its own branches.
 #[model]
 pub struct Session {
     pub id: String,
@@ -43,10 +55,15 @@ pub struct Session {
     pub title: String,
     pub state: State,
     pub mode: Option<String>,
-    /// The branch checked out; `None` until the agent makes one.
+    /// The branch checked out (across repos, in the focused repo, else the first that has one);
+    /// `None` until the agent makes one.
     pub branch: Option<String>,
-    /// Every branch it made, oldest first, each with its pull request once opened.
+    /// Every branch it made, oldest first, each with its repo and its pull request once opened.
     pub branches: Json<Vec<api::SessionBranch>>,
+    /// The project's repos when it started, first to last; empty for a project with none.
+    pub repos: Json<Vec<SessionRepo>>,
+    /// The repo the work is about, by name; only said to the agent.
+    pub focus: Option<String>,
     pub base: String,
     #[serde(skip)]
     pub prompt: String,
@@ -62,12 +79,28 @@ pub struct Session {
 }
 
 impl Session {
-    /// The branch it is on has a pull request.
-    pub fn pull_request_open(&self) -> bool {
+    /// It has a worktree per repo, so a change must name its repo.
+    pub fn across_repos(&self) -> bool {
+        self.repos.0.len() > 1
+    }
+
+    /// The branch checked out in `repo` (one of [`Session::repos`]; `None` for a session with
+    /// none).
+    pub fn current_in<'a>(&'a self, repo: Option<&'a SessionRepo>) -> Option<&'a String> {
+        match repo {
+            Some(repo) if self.across_repos() => repo.current.as_ref(),
+            _ => self.branch.as_ref(),
+        }
+    }
+
+    /// The branch checked out in `repo` has a pull request.
+    pub fn pull_request_open(&self, repo: Option<&SessionRepo>) -> bool {
+        let current = self.current_in(repo);
+        let name = repo.map(|repo| &repo.name);
         self.branches
             .0
             .iter()
-            .any(|b| Some(&b.name) == self.branch.as_ref() && b.pr_url.is_some())
+            .any(|b| b.repo.as_ref() == name && Some(&b.name) == current && b.pr_url.is_some())
     }
 
     /// The session as the API shows it.

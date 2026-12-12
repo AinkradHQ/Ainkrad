@@ -3,7 +3,6 @@
 use ainkrad_protocol::api;
 use laravel::prelude::*;
 
-use crate::http::errors::problem;
 use crate::http::handlers::projects::live;
 use crate::models::{Project, ProjectRepo};
 use crate::project_repos;
@@ -31,12 +30,10 @@ pub async fn store(
     Ok((StatusCode::CREATED, Json(repo)))
 }
 
-/// `DELETE /api/projects/{project}/repos/{project_repo}`.
+/// `DELETE /api/projects/{project}/repos/{project_repo}`: the route's scoped bindings find only
+/// the project's own repos.
 pub async fn destroy(project: Project, repo: ProjectRepo) -> laravel::Result<StatusCode> {
     let mut project = live(project)?;
-    if repo.project_id != project.id {
-        return Err(problem(404, "Repo not found."));
-    }
     project_repos::remove(&mut project, &repo.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

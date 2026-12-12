@@ -266,7 +266,10 @@ async fn a_recorded_claude_turn_goes_through_core_once(app: Application) {
     assert_eq!(now["title"], "README and notes task list");
     assert_eq!(
         (&now["branch"], &now["branches"]),
-        (&json!("docs/notes"), &json!([{ "name": "docs/notes" }]))
+        (
+            &json!("docs/notes"),
+            &json!([{ "repo": "demo", "name": "docs/notes" }])
+        )
     );
     // Tokens from the turn's end, cost from the agent's usage updates.
     assert_eq!(

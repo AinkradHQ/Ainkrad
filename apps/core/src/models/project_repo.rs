@@ -2,8 +2,7 @@ use ainkrad_protocol::api;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-/// One repo of a project, in its place among the others. The first is also kept on the
-/// project's own row.
+/// One repo of a project, in its place among the others.
 #[model]
 pub struct ProjectRepo {
     pub id: String,

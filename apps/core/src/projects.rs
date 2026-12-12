@@ -37,27 +37,29 @@ pub async fn create(mut input: NewProject) -> laravel::Result<api::Project> {
             ..input
         })
         .await?;
-        let repos = project_repos::store(&mut project, Vec::new(), checked).await?;
-        let shown = project.to_api(&repos);
+        project_repos::store(&mut project, 0, checked).await?;
+        let shown = project.to_api();
         event_log::append("project.created", &project.id, &shown).await?;
         Ok(shown)
     })
     .await
 }
 
-/// Changes the fields the request sent.
-/// A new repo, or a new branch, is checked on GitHub like at creation: a new repo sent without a
-/// branch gets its default one. `repo_url` and `default_branch` are the first repo's.
+/// Changes the fields the request sent. `repo_url` and `default_branch` edit the first repo, for
+/// clients from before repos. A new repo, or a new branch, is checked on GitHub like at creation:
+/// a new repo sent without a branch gets its default one.
 pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Result<api::Project> {
+    project.load(Project::repos_in_order()).await?;
+    let first = project.repos.first();
     let url = match &input.repo_url {
         Sometimes::Present(url) => url.clone(),
-        Sometimes::Missing => project.repo_url.clone(),
+        Sometimes::Missing => first.map(|repo| repo.repo_url.clone()),
     };
     // The same URL sent again (a whole form saved) isn't a new repo: its branch stays.
     let new_repo = input
         .repo_url
         .present()
-        .is_some_and(|url| *url != project.repo_url);
+        .is_some_and(|url| url.as_ref() != first.map(|repo| &repo.repo_url));
     let branch = match &input.default_branch {
         Sometimes::Present(branch) => Some(branch.clone()),
         Sometimes::Missing if new_repo => Some(None),
@@ -68,16 +70,16 @@ pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Res
     {
         input.default_branch = Sometimes::Present(Some(found));
     }
-    let first_changed =
-        input.repo_url.present().is_some() || input.default_branch.present().is_some();
+    let url = std::mem::replace(&mut input.repo_url, Sometimes::Missing);
+    let branch = std::mem::replace(&mut input.default_branch, Sometimes::Missing);
+    let first_changed = url.present().is_some() || branch.present().is_some();
     db::transaction(async |_| {
         update!(project { ..input }).await?;
-        let repos = if first_changed {
-            project_repos::follow_row(project).await?
-        } else {
-            project_repos::of(project).await?
-        };
-        let shown = project.to_api(&repos);
+        if first_changed {
+            project_repos::edit_first(project, url, branch).await?;
+        }
+        project.load(Project::repos_in_order()).await?;
+        let shown = project.to_api();
         event_log::append("project.updated", &project.id, &shown).await?;
         Ok(shown)
     })

@@ -185,8 +185,8 @@ paths:
                   maxItems: 10
                   description: "First to last; URLs and names unique in the project (422 otherwise). Send this or repo_url, not both"
                   items: { $ref: "#/components/schemas/NewProjectRepo" }
-                repo_url: { type: string, description: "One repo, as clients from before repos send it; use repos" }
-                default_branch: { type: string, description: "repo_url's branch, checked like a repo's default_branch; use repos" }
+                repo_url: { type: string, description: "Deprecated: One repo, as clients from before repos send it; use repos" }
+                default_branch: { type: string, description: "Deprecated: repo_url's branch, checked like a repo's default_branch; use repos" }
                 runner_id: { type: string }
       responses:
         "201":
@@ -227,8 +227,8 @@ paths:
               type: object
               properties:
                 name: { type: string }
-                repo_url: { type: [string, "null"], description: "The first repo's URL: changes it, adds it to a project with none, or null removes it" }
-                default_branch: { type: [string, "null"], description: "The first repo's branch. Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
+                repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL: changes it, adds it to a project with none, or null removes it" }
+                default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch. Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
                 runner_id: { type: [string, "null"] }
       responses:
         "200":
@@ -465,9 +465,17 @@ paths:
                 agent: { type: string, example: claude }
                 prompt: { type: string }
                 runner_id: { type: string, description: "Defaults to the project's machine" }
-                branch: { type: string, description: "A branch to start on. Left out, the agent makes its own branches as it works, named the way the repo names them" }
+                branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
                 model: { type: string, description: "One of the models the agent offers; its default when left out" }
+                focus:
+                  type: object
+                  description: "What the work is about (\"Start from here\"). The agent is told the repo; the branch and pull request are kept for later clients"
+                  required: [repo]
+                  properties:
+                    repo: { type: string, description: "One of the project's repos, by name (422 otherwise)" }
+                    branch: { type: string }
+                    pr: { type: integer, minimum: 1, description: "A pull request number on that repo" }
       responses:
         "201":
           description: Started
@@ -527,10 +535,11 @@ paths:
     post:
       operationId: openSessionPullRequest
       tags: [Sessions]
-      summary: Push one of the session's branches, then open its pull request on GitHub (or return the open one)
+      summary: Push one of the session's branches, then open its pull request on that repo's GitHub (or return the open one)
       description: |
         On the branch checked out, what is left uncommitted is committed first. The pull request's
-        title is the branch's last commit.
+        title is the branch's last commit. A session across repos needs `repo` (422 without it, or
+        with one it doesn't have).
       requestBody:
         required: false
         content:
@@ -538,7 +547,8 @@ paths:
             schema:
               type: object
               properties:
-                branch: { type: string, description: "One of its branches; the one checked out when left out. In a session with no branch yet, the name for a new one" }
+                repo: { type: string, description: "Which of its repos, by name; required across repos" }
+                branch: { type: string, description: "One of its branches in that repo; the one checked out when left out. In a worktree with no branch yet, the name for a new one" }
       responses:
         "200":
           description: The pull request
@@ -556,7 +566,7 @@ paths:
     post:
       operationId: nameSessionBranch
       tags: [Sessions]
-      summary: Rename the branch the session is on, or name one for changes made without; not once its pull request is open
+      summary: Rename the branch the session is on (in one repo), or name one for changes made without; not once its pull request is open
       requestBody:
         required: true
         content:
@@ -565,6 +575,7 @@ paths:
               type: object
               required: [name]
               properties:
+                repo: { type: string, description: "Which of its repos, by name; required across repos (422)" }
                 name: { type: string, example: "fix/login-redirect" }
       responses:
         "200":
@@ -591,6 +602,7 @@ paths:
               type: object
               required: [patch]
               properties:
+                repo: { type: string, description: "The file's repo, as the diff gave it; required across repos (422)" }
                 patch: { type: string, description: "A file header and one hunk, as the diff gave them" }
       responses:
         "204": { description: Taken back }
@@ -825,7 +837,8 @@ paths:
                       type: object
                       required: [path, status, patch]
                       properties:
-                        path: { type: string }
+                        repo: { type: string, description: "The repo it is in, by name; only across repos" }
+                        path: { type: string, description: "Its path in its repo" }
                         status: { type: string, enum: [added, modified, deleted, renamed] }
                         patch: { type: string }
               example: { files: [{ path: "README.md", status: modified, patch: "@@ -1 +1,2 @@\n # demo\n+hello\n" }] }
@@ -937,12 +950,12 @@ components:
           properties: { name: { type: string }, version: { type: string }, api: { type: integer } }
     Project:
       type: object
-      required: [id, name, repo_url, default_branch, runner_id, created_at, updated_at]
+      required: [id, name, runner_id, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
-        repo_url: { type: [string, "null"], description: "The first repo's URL; use repos" }
-        default_branch: { type: [string, "null"], description: "The first repo's branch; use repos" }
+        repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL; use repos" }
+        default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch; use repos" }
         runner_id: { type: [string, "null"] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1077,6 +1090,7 @@ components:
       type: object
       required: [name]
       properties:
+        repo: { type: string, description: "The repo it is in, by name in the project. Core always sends it for a session on a repo; events stored before sessions spanned repos lack it" }
         name: { type: string, example: "fix/login-redirect" }
         pr_url: { type: string, description: "The pull request opened from it, once there is one." }
     Ask:
@@ -1107,7 +1121,7 @@ components:
             user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
             turn_end: {stop_reason, usage?} (usage = the ACP turn usage, unchanged). state: {state, error?}.
-            branches: {current?, names}: the branches it made, after a turn. gap: {from, to}.
+            branches: {current?, names, repos?}: the branches it made, after a turn; across repos, repos: [{repo, current?, names}] instead. gap: {from, to}.
     Event:
       type: object
       required: [seq, at, kind, subject, data]

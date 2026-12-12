@@ -123,6 +123,10 @@ pub struct SessionUpdateRow {
 /// A branch an AI session made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionBranch {
+    /// The repo it is in, by name in the project; left out in events stored before sessions
+    /// spanned repos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// Its name, like `fix/login-redirect`.
     pub name: String,
     /// The pull request opened from it, once there is one.
