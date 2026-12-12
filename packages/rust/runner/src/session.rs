@@ -14,7 +14,7 @@
 //! ponytail: one frame per row, no batching; rows aren't buffered for a dropped link or a restart
 //! (E3-7).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -55,6 +55,7 @@ enum Command {
     Answer { ask_id: String, option_id: String },
     Cancel,
     Mode(String),
+    Config { id: String, value: String },
 }
 
 impl Sessions {
@@ -104,6 +105,17 @@ impl Sessions {
             } => self.send(&session_id, Command::Answer { ask_id, option_id }),
             Down::SessionCancel { session_id } => self.send(&session_id, Command::Cancel),
             Down::SessionMode { session_id, mode } => self.send(&session_id, Command::Mode(mode)),
+            Down::SessionConfig {
+                session_id,
+                config_id,
+                value,
+            } => self.send(
+                &session_id,
+                Command::Config {
+                    id: config_id,
+                    value,
+                },
+            ),
             // Dropping its sender ends the session.
             Down::SessionEnd { session_id } => {
                 self.live.remove(&session_id);
@@ -233,6 +245,8 @@ struct Session {
     queued: VecDeque<String>,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
+    /// `session/set_config_option` requests whose answer (the new settings) becomes a config update.
+    config_requests: HashSet<u64>,
     /// The machine's redactor plus this session's login values.
     redactor: Redactor,
     /// The login as written at start, sent back to Core if the agent refreshed it.
@@ -315,6 +329,7 @@ impl Session {
             loading: false,
             queued: VecDeque::new(),
             asks: HashMap::new(),
+            config_requests: HashSet::new(),
             redactor,
             written: applied.written,
         };
@@ -322,17 +337,21 @@ impl Session {
         let init = session.call("initialize", init).await?;
         let resumable = init["agentCapabilities"]["loadSession"] == true;
         let cwd = json!({ "cwd": work, "mcpServers": [] });
+        // The modes the agent offers; each agent names its own, so another agent's mode is skipped, not sent.
+        let offered: Vec<String>;
         match &start.resume {
             Some(Resume { acp_session_id }) if resumable => {
                 let mut params = cwd;
                 params["sessionId"] = json!(acp_session_id);
                 session.loading = true;
-                session.call("session/load", params).await?;
+                let loaded = session.call("session/load", params).await?;
                 session.loading = false;
+                offered = mode_ids(&loaded);
                 session.meta.acp_id.clone_from(acp_session_id);
             }
             resume => {
                 let new = session.call("session/new", cwd).await?;
+                offered = mode_ids(&new);
                 session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
                 if resume.is_some() {
                     let note = "This agent can't reload a session, so it starts a new one: it doesn't remember the earlier turns.";
@@ -340,9 +359,22 @@ impl Session {
                 }
             }
         }
-        if let Some(mode) = start.mode.clone().or(config.ask_mode) {
+        // A mode is a preference: one the agent doesn't offer or refuses leaves its own, and the session goes on.
+        let offers = |mode: &String| offered.is_empty() || offered.contains(mode);
+        if let Some(mode) = start
+            .mode
+            .clone()
+            .filter(offers)
+            .or(config.ask_mode.filter(offers))
+        {
             let params = json!({ "sessionId": session.meta.acp_id, "modeId": mode });
-            session.call("session/set_mode", params).await?;
+            match session.call("session/set_mode", params).await {
+                Err(Stop::Failed(why)) => {
+                    tracing::warn!(session = %session.id, %why, "mode not set")
+                }
+                Err(stop) => return Err(stop),
+                Ok(_) => {}
+            }
         }
         session.set_state(SessionState::Working);
         Ok(session)
@@ -447,6 +479,18 @@ impl Session {
                 let params = json!({ "sessionId": self.meta.acp_id, "modeId": mode });
                 let _ = self.agent.request("session/set_mode", params).await;
             }
+            // The agent answers with every setting; `take_from_agent` turns that into a config update.
+            Command::Config { id, value } => {
+                let params =
+                    json!({ "sessionId": self.meta.acp_id, "configId": id, "value": value });
+                if let Ok(request) = self
+                    .agent
+                    .request("session/set_config_option", params)
+                    .await
+                {
+                    self.config_requests.insert(request);
+                }
+            }
         }
     }
 
@@ -504,6 +548,17 @@ impl Session {
                     .write(&json!({ "jsonrpc": "2.0", "id": id, "error": error }))
                     .await;
             }
+            (None, Some(id))
+                if id
+                    .as_u64()
+                    .is_some_and(|id| self.config_requests.remove(&id)) =>
+            {
+                let options = &msg["result"]["configOptions"];
+                if options.is_array() {
+                    let update = json!({ "sessionUpdate": "config_option_update", "configOptions": options });
+                    self.emit(Update::Acp(update));
+                }
+            }
             // Other notifications, and answers nobody waits for (like a late set_mode).
             _ => {}
         }
@@ -517,4 +572,14 @@ impl Session {
         self.meta.state = state;
         self.shared.outbox.save(&self.id, &self.meta);
     }
+}
+
+/// The mode ids in a `session/new` or `session/load` answer (`modes.availableModes`); empty when it lists none.
+fn mode_ids(answer: &Value) -> Vec<String> {
+    answer["modes"]["availableModes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mode| mode["id"].as_str().map(str::to_owned))
+        .collect()
 }

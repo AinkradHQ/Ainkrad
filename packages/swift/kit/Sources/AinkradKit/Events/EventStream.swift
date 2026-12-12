@@ -29,6 +29,8 @@ public struct EventStream: AsyncSequence, Sendable {
         private var connectedAt: ContinuousClock.Instant?
         /// Waits since the link was last healthy; `nil` before the first try, which doesn't wait.
         private var failures: Int?
+        /// The link state last reported, so each change is yielded once.
+        private var reported: Bool?
 
         init(connection: CoreConnection, cursor: Int?, backoff: Backoff) {
             self.connection = connection
@@ -46,6 +48,7 @@ public struct EventStream: AsyncSequence, Sendable {
                         }
                         messages = try await connection.openEvents(after: cursor).makeAsyncIterator()
                         connectedAt = .now
+                        if let change = report(true) { return change }
                     } catch CoreError.cursorExpired {
                         // Start again from the newest event; the stores reload what was missed.
                         cursor = nil
@@ -55,12 +58,14 @@ public struct EventStream: AsyncSequence, Sendable {
                     } catch {
                         // Cancelled while waiting, or Core unreachable: the loop decides.
                         failures = failures ?? 0
+                        if !Task.isCancelled, let change = report(false) { return change }
                     }
                     continue
                 }
                 do {
                     guard let message = try await open.next() else {
                         dropped()
+                        if let change = report(false) { return change }
                         continue
                     }
                     messages = open
@@ -71,9 +76,17 @@ public struct EventStream: AsyncSequence, Sendable {
                     return event
                 } catch {
                     dropped()
+                    if !Task.isCancelled, let change = report(false) { return change }
                 }
             }
             return nil
+        }
+
+        /// `.link(up)` when that differs from what was last reported.
+        private mutating func report(_ up: Bool) -> CoreEvent? {
+            guard reported != up else { return nil }
+            reported = up
+            return .link(up)
         }
 
         /// The connection ended: reconnect, fast again if it had been healthy for a while.

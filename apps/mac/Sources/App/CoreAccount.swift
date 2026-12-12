@@ -18,6 +18,10 @@ final class CoreAccount {
     @ObservationIgnored private let transport: any ClientTransport
     /// The connection, once this Mac is paired; nil until then.
     private(set) var connection: CoreConnection?
+    /// Core's sessions, projects and machines, kept live while there is a connection (`follow()`).
+    let stores = CoreStores()
+    /// Changes whenever the connection does: a view's `.task(id:)` follows the new one.
+    var connectionID: ObjectIdentifier? { connection.map(ObjectIdentifier.init) }
     /// A debug screenshot launch: no Keychain, no Core.
     @ObservationIgnored private var previewing = false
     /// The launch's reconnect has run: until then nobody knows whether Setup is needed.
@@ -78,6 +82,19 @@ final class CoreAccount {
         connection = CoreConnection(endpoint: endpoint, token: paired.token, transport: transport)
         shell.coreAddress = endpoint.display
         show(paired.core)
+    }
+
+    /// Keeps `stores` following Core until the task is cancelled; run it again when `connection` changes. A revoked
+    /// token forgets the pairing, so Setup shows again.
+    func follow() async {
+        guard let connection, !previewing, let endpoint = savedEndpoint else { return }
+        do {
+            try await stores.follow(connection)
+        } catch .unauthenticated {
+            await forget(endpoint)
+        } catch {
+            // `follow` throws nothing else: every other failure is retried inside it.
+        }
     }
 
     private func show(_ core: Components.Schemas.Health) {

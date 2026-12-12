@@ -190,6 +190,20 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
     .await
 }
 
+/// Changes one of the agent's settings, like its model.
+pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
+    check(&session, Action::Mode, "This session is over.")?;
+    send(
+        &session,
+        Down::SessionConfig {
+            session_id: session.id.clone().into(),
+            config_id: id,
+            value,
+        },
+    )
+    .await
+}
+
 /// Ends the session at once; the machine hears now, or on its next hello.
 pub async fn end(session: Session) -> laravel::Result<()> {
     check(&session, Action::End, "This session already ended.")?;

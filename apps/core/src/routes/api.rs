@@ -53,6 +53,7 @@ pub fn routes(route: &mut Router) {
             route.post("/sessions/{session}/answer", session_actions::answer);
             route.post("/sessions/{session}/cancel", session_actions::cancel);
             route.post("/sessions/{session}/mode", session_actions::mode);
+            route.post("/sessions/{session}/config", session_actions::config);
             route.post("/sessions/{session}/end", session_actions::end);
         });
 

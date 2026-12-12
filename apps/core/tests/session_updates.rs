@@ -308,6 +308,15 @@ async fn a_turn_is_stored_once_and_moves_the_session(app: Application) {
         .await
         .assert_status(202);
     assert!(matches!(next(&mut machine).await, Down::SessionMode { mode, .. } if mode == "plan"));
+    app.post(format!("/api/sessions/{id}/config"))
+        .token(&token)
+        .json(json!({ "id": "model", "value": "haiku" }))
+        .await
+        .assert_status(202);
+    assert!(matches!(
+        next(&mut machine).await,
+        Down::SessionConfig { config_id, value, .. } if config_id == "model" && value == "haiku"
+    ));
 
     let events = app.get("/api/events").token(&token).await.json();
     let updates = events

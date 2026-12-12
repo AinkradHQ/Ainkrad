@@ -18,7 +18,13 @@ struct BellGlance: View {
 
     private func row(_ ask: ShellItem) -> some View {
         HStack(spacing: Space.s3) {
-            ItemLabel(item: ask).help(ask.title)
+            Button {
+                shell.perform(.openSession(id: ask.id))
+            } label: {
+                ItemLabel(item: ask).contentShape(Rectangle())
+            }
+            .buttonStyle(CoreQuietPressStyle())
+            .help("Open it: \(ask.title)")
             Spacer(minLength: Space.s2)
             Button("Reject") { shell.perform(.answer(id: ask.id, allow: false)) }
                 .buttonStyle(CoreButtonStyle(.secondary))

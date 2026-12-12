@@ -547,6 +547,28 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
+  /sessions/{id}/config:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: setSessionConfig
+      tags: [Sessions]
+      summary: Change one of the agent's settings, like its model or effort (an ACP session config option)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, value]
+              properties:
+                id: { type: string, description: "The setting's id, as the agent reported it" }
+                value: { type: string, description: "One of its values" }
+      responses:
+        "202": { description: "Sent to the machine; the new settings arrive as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
   /sessions/{id}/end:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:

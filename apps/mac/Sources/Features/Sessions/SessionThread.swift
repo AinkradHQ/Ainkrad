@@ -1,0 +1,227 @@
+import AinkradKit
+import AinkradUI
+import SwiftUI
+
+/// The conversation: what you asked, what it said, the work it did, and what it asks, newest at the bottom. It stays
+/// pinned to the bottom while it streams, unless you scroll up to read.
+struct SessionThread: View {
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        let histories = model.stores.histories
+        let items = histories[session.id]?.items ?? []
+        if items.isEmpty && !histories.loaded.contains(session.id) && model.waiting(session.id).isEmpty {
+            VStack(alignment: .leading, spacing: Space.s4) {
+                ForEach(0..<3, id: \.self) { _ in CoreSkeleton().frame(height: Space.s8) }
+            }
+            .frame(maxWidth: SessionStart.width)
+            .padding(Space.s6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .accessibilityLabel("Loading the conversation")
+        } else {
+            ThreadScroll(blocks: ThreadBlock.blocks(items), session: session)
+        }
+    }
+}
+
+/// The scrolling column. It follows new content while you are at the bottom; scrolled up, it stays put and offers a
+/// way back down.
+private struct ThreadScroll: View {
+    let blocks: [ThreadBlock]
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+    @State private var atBottom = true
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Space.s4) {
+                    ForEach(blocks) { block in
+                        ThreadBlockView(block: block, sessionID: session.id)
+                    }
+                    let waiting = model.waiting(session.id)
+                    ForEach(Array(waiting.enumerated()), id: \.offset) { index, message in
+                        VStack(alignment: .trailing, spacing: Space.s1) {
+                            YouBubble(text: message.text)
+                            PendingCaption(
+                                message: message, session: session, agent: model.agentName(session),
+                                behindWork: index == 0 && session.state == .working)
+                        }
+                    }
+                    if session.state.isRunning && waiting.isEmpty { WorkingLine(since: session.updatedAt) }
+                    Color.clear.frame(height: 1).id(Self.end)
+                        .onAppear { atBottom = true }
+                        .onDisappear { atBottom = false }
+                }
+                .frame(maxWidth: SessionStart.width, alignment: .leading)
+                .padding(.horizontal, Space.s6)
+                .padding(.vertical, Space.s4)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.automatic)
+            .threadAnchors()
+            .onChange(of: blocks) { _, _ in
+                if atBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
+            }
+            .overlay(alignment: .bottom) {
+                if !atBottom {
+                    Button {
+                        withAnimation(Motion.out(Motion.move)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+                    } label: {
+                        Label("Jump to latest", systemImage: "arrow.down")
+                    }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .padding(.bottom, Space.s3)
+                    .transition(.opacity)
+                    .help("Scroll to the newest message")
+                }
+            }
+            .animation(Motion.out(Motion.ui), value: atBottom)
+        }
+    }
+
+    private static let end = "thread-end"
+}
+
+extension View {
+    /// A short thread starts at the top, like a page; a long one opens at its newest message.
+    @ViewBuilder fileprivate func threadAnchors() -> some View {
+        if #available(macOS 15, *) {
+            defaultScrollAnchor(.top, for: .alignment).defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+private struct ThreadBlockView: View {
+    let block: ThreadBlock
+    let sessionID: String
+    @Environment(SessionsModel.self) private var model
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        switch block {
+        case .you(_, let text):
+            YouBubble(text: text)
+        case .answer(_, let text):
+            CoreMarkdown(text)
+                .coreFont(size: MacTextSize.body)
+                .foregroundStyle(GlassInk.primary)
+        case .thought(_, let text, let seconds):
+            ThoughtView(text: text, seconds: seconds)
+        case .steps(_, let steps, let span):
+            StepsCard(steps: steps, span: span, live: steps.contains { $0.status == .inProgress })
+        case .ask(_, let ask):
+            Text("\(ask.title.isEmpty ? "Asked" : ask.title) · \(ask.chosen?.name ?? "Answered")")
+                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+        case .note(_, let note):
+            switch note.kind {
+            case .quiet:
+                Text(note.text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            case .caution:
+                CoreNotice(symbol: "exclamationmark.triangle", title: note.text, tone: .caution)
+            case .critical:
+                CoreNotice(symbol: "xmark.octagon", title: note.text, tone: .critical) {
+                    Button("Try Again") { Task { await model.retry() } }
+                        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                        .help("Send your last message again")
+                }
+            }
+        }
+    }
+}
+
+/// The agent's thinking, folded to one line until asked for.
+private struct ThoughtView: View {
+    let text: String
+    let seconds: Int
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Button {
+                withAnimation(Motion.out(Motion.ui)) { open.toggle() }
+            } label: {
+                HStack(spacing: Space.s2) {
+                    Image(systemName: "chevron.right").coreFont(size: MacTextSize.meta, weight: .semibold)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text(seconds >= 1 ? "Thought for \(CoreFormat.span(seconds))" : "Thought")
+                }
+                .coreFont(size: MacTextSize.detail)
+                .foregroundStyle(GlassInk.tertiary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CoreQuietPressStyle())
+            .help(open ? "Hide its thinking" : "Show its thinking")
+            if open {
+                Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                    .textSelection(.enabled)
+                    .padding(.leading, Space.s4)
+            }
+        }
+    }
+}
+
+/// "Working · 12 s" under the last block while it works.
+private struct WorkingLine: View {
+    let since: Date
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            ProgressView().controlSize(.mini)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text("Working · \(CoreFormat.span(Int(context.date.timeIntervalSince(since))))")
+            }
+        }
+        .coreFont(size: MacTextSize.detail)
+        .foregroundStyle(GlassInk.tertiary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// What you wrote, on the right.
+private struct YouBubble: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .coreFont(size: MacTextSize.body)
+            .foregroundStyle(GlassInk.primary)
+            .textSelection(.enabled)
+            .padding(.horizontal, Space.s3)
+            .padding(.vertical, Space.s2)
+            .coreWell(radius: Radius.cardMac)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, Space.s8 * 2)
+    }
+}
+
+/// Under a message the agent hasn't picked up yet: why it waits, and for how long.
+private struct PendingCaption: View {
+    let message: PendingMessage
+    let session: Session
+    let agent: String
+    /// It waits for the current step to end.
+    let behindWork: Bool
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            ProgressView().controlSize(.mini)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let seconds = Int(context.date.timeIntervalSince(message.sentAt))
+                Text(seconds >= 1 ? "\(reason) · \(CoreFormat.span(seconds))" : reason)
+            }
+        }
+        .coreFont(size: MacTextSize.meta)
+        .foregroundStyle(GlassInk.tertiary)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var reason: String {
+        if behindWork { return "Queued: it reads this after the current step" }
+        if session.state == .starting { return "Starting \(agent)" }
+        return "Sent · waiting for \(agent)"
+    }
+}

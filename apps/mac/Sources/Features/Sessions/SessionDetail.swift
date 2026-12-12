@@ -1,0 +1,156 @@
+import AinkradKit
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// The right side of the window: the open session (its header, its conversation, the box to write to it, and the side
+/// panel when open), or the start screen when none is open.
+struct SessionDetail: View {
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        if let session = model.selected {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    SessionHeader(session: session)
+                    SessionThread(session: session)
+                        .frame(maxHeight: .infinity)
+                    SessionComposer(session: session)
+                }
+                if let panel = model.panel {
+                    SessionPanel(session: session, tab: panel)
+                        .frame(width: 360)
+                        .padding([.trailing, .vertical], Space.s3)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .task(id: session.id) { await model.openHistory(session.id) }
+        } else {
+            SessionStart()
+        }
+    }
+}
+
+/// The session's title over one quiet line (its state and how long it has worked, project, agent, model, machine), and
+/// on the right: its changes, the side panel, and a menu of what can be done to it.
+private struct SessionHeader: View {
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Space.s3) {
+            SidebarToggle()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.title).coreFont(size: MacTextSize.title, weight: .semibold)
+                    .foregroundStyle(GlassInk.primary)
+                    .lineLimit(1)
+                    .help(session.title)
+                HStack(spacing: Space.s2) {
+                    coreShape(2).fill(palette.tone(session.state.tone)).frame(width: 7, height: 7)
+                    if session.state == .working {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text("Working · \(CoreFormat.span(Int(context.date.timeIntervalSince(session.updatedAt))))")
+                        }
+                        .foregroundStyle(GlassInk.secondary)
+                    } else {
+                        let review =
+                            session.state == .waiting && !(model.stores.histories[session.id]?.edits ?? []).isEmpty
+                        Text(review ? "Ready to review" : session.state.label).foregroundStyle(GlassInk.secondary)
+                    }
+                    Text(line).foregroundStyle(GlassInk.tertiary)
+                }
+                .coreFont(size: MacTextSize.detail)
+                .lineLimit(1)
+            }
+            Spacer(minLength: Space.s2)
+            ChangesButton(session: session)
+            CoreIconButton(
+                symbol: "sidebar.right",
+                label: model.panel == nil ? "Show the side panel (⌥⌘P)" : "Hide the side panel (⌥⌘P)",
+                selected: model.panel != nil
+            ) {
+                model.togglePanel()
+            }
+            CoreDropdown(items: SessionActions.items(session, model)) {
+                Image(systemName: "ellipsis").coreFont(size: MacTextSize.body, weight: .medium)
+                    .foregroundStyle(GlassInk.secondary)
+                    .frame(width: MacSize.controlMd, height: MacSize.controlMd)
+                    .contentShape(coreShape(Radius.control))
+            }
+            .help("More for this AI Session")
+        }
+        .padding(.horizontal, Space.s4)
+        .padding(.top, Space.s4)
+        .padding(.bottom, Space.s2)
+    }
+
+    /// "Orbit · claude · Opus 5.5 on studio-mac": what the state doesn't say.
+    private var line: String {
+        let machine = model.machineName(session.runnerId).map { " on \($0)" } ?? ""
+        let modelName = model.stores.histories[session.id]?.setting("model")?.current?.name
+        let agent = [session.agent, modelName].compactMap { $0 }.joined(separator: " · ")
+        return [model.projectName(session.projectId), "\(agent)\(machine)"].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// "Changes +148 −40": the edits it made in this conversation; opens the Changes tab.
+private struct ChangesButton: View {
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        let diffs = model.stores.histories[session.id]?.edits ?? []
+        if !diffs.isEmpty {
+            let counts = diffs.map { DiffLine.counts(DiffLine.lines(old: $0.oldText, new: $0.newText)) }
+            Button {
+                model.open(.changes)
+            } label: {
+                HStack(spacing: Space.s2) {
+                    Text("Changes")
+                    CoreDiffCounts(
+                        added: counts.map(\.added).reduce(0, +), removed: counts.map(\.removed).reduce(0, +))
+                }
+            }
+            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            .help("Review what it changed")
+        }
+    }
+}
+
+/// What can be done to a session: the header's ••• menu and its row's right-click menu.
+enum SessionActions {
+    @MainActor static func items(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
+        [
+            CoreDropdownItem("Stop", symbol: "stop", enabled: session.state.isRunning) {
+                Task { await model.stop(session.id) }
+            },
+            CoreDropdownItem("Review Changes", symbol: "plusminus") {
+                model.selection = session.id
+                model.open(.changes)
+            },
+            CoreDropdownItem("Copy Branch Name", symbol: "arrow.triangle.branch") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(session.branch, forType: .string)
+            },
+            CoreDropdownItem(
+                "End AI Session", symbol: "xmark.square", destructive: true, enabled: !session.state.isOver
+            ) {
+                Task { await model.end(session.id) }
+            },
+        ]
+    }
+}
+
+/// Hides or shows the list (⌃⌘S), so the conversation can take the whole window.
+struct SidebarToggle: View {
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        CoreIconButton(
+            symbol: "sidebar.left", label: model.sidebarHidden ? "Show the list (⌃⌘S)" : "Hide the list (⌃⌘S)"
+        ) {
+            withAnimation(Motion.out(Motion.move)) { model.sidebarHidden.toggle() }
+        }
+    }
+}

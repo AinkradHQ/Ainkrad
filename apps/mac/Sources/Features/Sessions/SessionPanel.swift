@@ -1,0 +1,243 @@
+import AinkradKit
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// The side panel beside the conversation: the changes on the branch, the plan, the files it touched, and what it used.
+struct SessionPanel: View {
+    let session: Session
+    let tab: SidePanel
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        let timeline = model.stores.histories[session.id]
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack {
+                CoreTabs(
+                    "Side panel", tabs: SidePanel.allCases.map { CoreTab($0, $0.title) },
+                    selection: Binding(get: { tab }, set: { model.open($0) }))
+                Spacer(minLength: 0)
+                CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
+            }
+            ScrollView {
+                Group {
+                    switch tab {
+                    case .changes: ChangesTab(session: session, edits: timeline?.edits ?? [])
+                    case .plan: PlanTab(plan: timeline?.plan ?? [])
+                    case .files: FilesTab(steps: timeline?.steps ?? [])
+                    case .usage: UsageTab(session: session, timeline: timeline)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.automatic)
+        }
+        .padding(Space.s3)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .coreWell(radius: Radius.cardMac)
+    }
+}
+
+/// The branch's changes against its base, from the machine (`git diff`); while it can't be reached, the edits seen in
+/// this conversation.
+private struct ChangesTab: View {
+    let session: Session
+    let edits: [SessionTimeline.FileDiff]
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack {
+                Text("On \(session.branch)").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer()
+                CoreIconButton(symbol: "arrow.clockwise", label: "Check the changes again") {
+                    Task { await model.loadChanges(session.id) }
+                }
+            }
+            switch model.changesFor(session.id) {
+            case nil:
+                ForEach(0..<3, id: \.self) { _ in CoreSkeleton().frame(height: Space.s6) }
+            case .loaded(let files) where files.isEmpty:
+                Text("No changes on this branch yet.").coreFont(size: MacTextSize.body)
+                    .foregroundStyle(GlassInk.secondary)
+            case .loaded(let files):
+                ForEach(files, id: \.path) { file in
+                    FileChange(path: file.path, status: file.status, lines: DiffLine.lines(patch: file.patch))
+                }
+            case .failed(let why):
+                CoreNotice(
+                    symbol: "bolt.horizontal", title: "Can't read the branch right now", text: why, tone: .caution)
+                if !edits.isEmpty {
+                    Text("Edits in this conversation").coreFont(size: MacTextSize.detail, weight: .medium)
+                        .foregroundStyle(GlassInk.secondary)
+                    ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in
+                        FileChange(
+                            path: edit.path, status: edit.oldText == nil ? "added" : "modified",
+                            lines: DiffLine.lines(old: edit.oldText, new: edit.newText))
+                    }
+                }
+            }
+        }
+        .task(id: session.id) { await model.loadChanges(session.id) }
+    }
+}
+
+/// One changed file: its name, how it changed and its size; opens to its diff.
+private struct FileChange: View {
+    let path: String
+    let status: String
+    let lines: [DiffLine]
+    @State private var open = false
+
+    var body: some View {
+        let counts = DiffLine.counts(lines)
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Button {
+                withAnimation(Motion.out(Motion.ui)) { open.toggle() }
+            } label: {
+                HStack(spacing: Space.s2) {
+                    Image(systemName: "chevron.right").coreFont(size: MacTextSize.meta, weight: .semibold)
+                        .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(GlassInk.tertiary)
+                    Text((path as NSString).lastPathComponent).foregroundStyle(GlassInk.primary).lineLimit(1)
+                    Text(status.capitalized).foregroundStyle(GlassInk.tertiary)
+                    Spacer(minLength: Space.s2)
+                    CoreDiffCounts(added: counts.added, removed: counts.removed)
+                }
+                .coreFont(size: MacTextSize.detail)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CoreQuietPressStyle())
+            .help(path)
+            if open { CoreDiffView(lines, maxHeight: 360) }
+        }
+    }
+}
+
+/// The agent's plan, each step with a square check.
+private struct PlanTab: View {
+    let plan: [SessionTimeline.PlanEntry]
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        if plan.isEmpty {
+            Text("No plan yet. Start in Plan first mode, or ask it to plan, and its steps show here.")
+                .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: Space.s2) {
+                Text("\(plan.count { $0.status == .completed }) of \(plan.count) done")
+                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                ForEach(Array(plan.enumerated()), id: \.offset) { _, entry in
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
+                        Image(systemName: symbol(entry.status))
+                            .foregroundStyle(entry.status == .completed ? palette.tone(.positive) : GlassInk.tertiary)
+                        Text(entry.content)
+                            .foregroundStyle(entry.status == .completed ? GlassInk.tertiary : GlassInk.primary)
+                            .strikethrough(entry.status == .completed)
+                            .fontWeight(entry.status == .inProgress ? .semibold : .regular)
+                    }
+                    .coreFont(size: MacTextSize.body)
+                }
+            }
+        }
+    }
+
+    private func symbol(_ status: SessionTimeline.PlanStatus) -> String {
+        switch status {
+        case .completed: "checkmark.square.fill"
+        case .inProgress: "square.dotted"
+        case .pending: "square"
+        }
+    }
+}
+
+/// The files it read, edited or searched, newest last; a click copies the path.
+struct FilesTab: View {
+    let steps: [SessionTimeline.Step]
+
+    var body: some View {
+        let files = Self.files(steps)
+        if files.isEmpty {
+            Text("It hasn't touched any files yet.").coreFont(size: MacTextSize.body).foregroundStyle(
+                GlassInk.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: Space.s2) {
+                ForEach(files, id: \.path) { file in
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(file.path, forType: .string)
+                    } label: {
+                        HStack(spacing: Space.s2) {
+                            Image(systemName: StepText.symbol(file.kind)).foregroundStyle(GlassInk.tertiary)
+                                .frame(width: 16)
+                            Text((file.path as NSString).lastPathComponent).foregroundStyle(GlassInk.primary)
+                            Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(GlassInk.tertiary)
+                                .truncationMode(.head)
+                        }
+                        .coreFont(size: MacTextSize.detail)
+                        .lineLimit(1)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(CoreQuietPressStyle())
+                    .help("Copy \(file.path)")
+                }
+            }
+        }
+    }
+
+    /// Each path once, with the last thing done to it.
+    static func files(_ steps: [SessionTimeline.Step]) -> [(path: String, kind: SessionTimeline.StepKind)] {
+        var order: [String] = []
+        var kinds: [String: SessionTimeline.StepKind] = [:]
+        for step in steps {
+            for path in step.paths + step.diffs.map(\.path) {
+                if kinds[path] == nil { order.append(path) }
+                kinds[path] = step.diffs.isEmpty ? step.kind : .edit
+            }
+        }
+        return order.map { ($0, kinds[$0] ?? .other) }
+    }
+}
+
+/// What the session has used: its context, tokens and cost.
+private struct UsageTab: View {
+    let session: Session
+    let timeline: SessionTimeline?
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s4) {
+            if let usage = timeline?.usage {
+                VStack(alignment: .leading, spacing: Space.s2) {
+                    Row(title: "Context", value: "\(Int((usage.fraction * 100).rounded()))%")
+                    MeterBar(
+                        fraction: usage.fraction,
+                        tint: usage.fraction >= 0.8 ? palette.tone(.caution) : palette.tone(.accent))
+                    Text("\(usage.used.formatted()) of \(usage.size.formatted()) tokens")
+                        .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                }
+            }
+            if let name = timeline?.setting("model")?.current?.name { Row(title: "Model", value: name) }
+            if let effort = timeline?.setting("thought_level")?.current?.name { Row(title: "Effort", value: effort) }
+            Row(title: "Tokens in", value: session.usage.input.formatted())
+            Row(title: "Tokens out", value: session.usage.output.formatted())
+            if let cost = timeline?.usage?.cost ?? session.usage.costUsd {
+                Row(title: "Cost", value: cost.formatted(.currency(code: "USD")))
+            }
+        }
+    }
+
+    private struct Row: View {
+        let title: String
+        let value: String
+
+        var body: some View {
+            HStack {
+                Text(title).foregroundStyle(GlassInk.secondary)
+                Spacer()
+                Text(value).foregroundStyle(GlassInk.primary).monospacedDigit()
+            }
+            .coreFont(size: MacTextSize.body)
+        }
+    }
+}

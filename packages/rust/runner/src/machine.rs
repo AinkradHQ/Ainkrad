@@ -90,6 +90,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionCancel { .. } => "session.cancel",
         Down::SessionEnd { .. } => "session.end",
         Down::SessionMode { .. } => "session.mode",
+        Down::SessionConfig { .. } => "session.config",
         Down::SessionDiff { .. } => "session.diff",
         Down::Ping => "ping",
         Down::Unknown => "unknown",

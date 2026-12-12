@@ -73,14 +73,30 @@ struct ShellModelTests {
         #expect(shell.route == .projects)
     }
 
-    @Test func answeringRemovesTheQuestionAndClosesTheLauncher() {
+    @Test func answeringRemovesTheQuestionAndClosesTheLauncher() async {
         let shell = ShellModel()
         shell.asks = items(2)
         shell.launcherOpen = true
+        let sent = AsyncStream<(String, Bool)>.makeStream()
+        shell.answerAsk = { id, allow in
+            sent.continuation.yield((id, allow))
+            return nil
+        }
         shell.perform(.answer(id: "0", allow: true))
         #expect(shell.asks?.map(\.id) == ["1"])
         #expect(!shell.launcherOpen)
-        #expect(shell.toast?.message == "Allowed once")
+        var iterator = sent.stream.makeAsyncIterator()
+        let answer = await iterator.next()
+        #expect(answer?.0 == "0" && answer?.1 == true)
+    }
+
+    @Test func openingASessionGoesToAISessions() {
+        let shell = ShellModel()
+        var opened: String?
+        shell.openSession = { opened = $0 }
+        shell.perform(.openSession(id: "ses_1"))
+        #expect(opened == "ses_1")
+        #expect(shell.route == .sessions)
     }
 
     @Test func goingSomewhereClosesOverlays() {

@@ -148,6 +148,21 @@ async fn a_session_runs_turns_with_rows_numbered_from_one() {
 }
 
 #[tokio::test]
+async fn a_mode_the_agent_lacks_is_skipped_not_fatal() {
+    let mut machine = machine(4);
+    let (_, mut frame) = start("codex", "Add a line saying hello to README.md");
+    if let Down::SessionStart(start) = &mut frame {
+        start.mode = Some("acceptEdits".into());
+    }
+    machine.sessions.handle(frame);
+    let rows = machine.turn().await;
+    assert!(
+        matches!(&rows.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn"),
+        "Codex has no acceptEdits mode: the session runs in its own"
+    );
+}
+
+#[tokio::test]
 async fn a_start_sent_twice_runs_once() {
     let mut machine = machine(4);
     let (_, frame) = start("codex", "Go");

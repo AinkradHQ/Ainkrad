@@ -25,12 +25,20 @@ struct RunningGlance: View {
         GlancePanel(title: "Running", width: 320) {
             if let running = shell.running, !running.isEmpty {
                 ForEach(running) { item in
-                    HStack(spacing: Space.s3) {
-                        StatusDot(color: GlassInk.live)
-                        ItemLabel(item: item)
+                    Button {
+                        shell.perform(.openSession(id: item.id))
+                    } label: {
+                        HStack(spacing: Space.s3) {
+                            StatusDot(color: GlassInk.live)
+                            ItemLabel(item: item)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, Space.s2)
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, Space.s2)
-                    .frame(minHeight: 40)
+                    .buttonStyle(CoreQuietPressStyle(hoverFill: true))
+                    .help("Open \(item.title)")
                 }
             } else {
                 EmptyLine("No AI Sessions running.").padding(.horizontal, Space.s2)

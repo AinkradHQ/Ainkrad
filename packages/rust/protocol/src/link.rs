@@ -141,6 +141,16 @@ pub enum Down {
         /// An ACP mode id.
         mode: String,
     },
+    /// Change one of the agent's settings, like its model or effort (ACP `session/set_config_option`).
+    #[serde(rename = "session.config")]
+    SessionConfig {
+        /// The session.
+        session_id: SessionId,
+        /// The setting's id, as the agent reported it (`model`, `effort`).
+        config_id: String,
+        /// One of its values.
+        value: String,
+    },
     /// Compute the session's diff. Answered by [`Up::Reply`] with `{files: [...]}`.
     #[serde(rename = "session.diff")]
     SessionDiff {
