@@ -34,6 +34,8 @@ struct NewProjectDraft: Equatable {
     /// Filled from the picks' names; the person can change it on the second step.
     var name = ""
     var runnerID: String?
+    /// Add Repo… on a project's page: the picked repos join this project instead of making a new one.
+    var addingTo: String?
 
     /// The most repos a project holds (contracts: `POST /projects`).
     static let mostRepos = 10

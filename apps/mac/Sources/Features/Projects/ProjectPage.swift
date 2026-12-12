@@ -1,0 +1,372 @@
+import AinkradKit
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// A project as a place (Ahmed, 2026-12-12, the approved mockup `Designs/rebuild/projects`, `project.js`): a thin rail of
+/// its pages, a header with its mark, its repos and machine and the field that starts an AI Session here, and islands
+/// that open on what is happening. Three columns from 1200 pt, two from 760, one below; ⌘1–⌘3 switch pages, ⌘[ goes
+/// back to the gallery.
+struct ProjectPage: View {
+    let project: Project
+    @Environment(ProjectsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
+    @State private var width: CGFloat = 0
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var removing: String?
+    @State private var deleting = false
+
+    var body: some View {
+        @Bindable var model = model
+        HStack(alignment: .top, spacing: Space.s3) {
+            ProjectRail(project: project)
+            VStack(spacing: Space.s3) {
+                ProjectHeader(project: project, narrow: layout == .one, menu: menu)
+                content.frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .padding(Space.s4)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
+        .background { keys }
+        .task(id: project.id) { await model.refreshFacts(project.id, refresh: false) }
+        .task(id: "\(project.id) \(model.page.timeline.days)") {
+            await model.loadTimeline(project.id, days: model.page.timeline.days)
+        }
+        .sheet(isPresented: $renaming) { renameSheet }
+        .background {
+            Color.clear.coreConfirm(
+                "Remove \(removing ?? "")?", isPresented: removingShown,
+                message:
+                    "New AI Sessions in \(project.name) no longer get this repo. Its branches and pull requests stay on GitHub, and you can add it back later.",
+                confirmTitle: "Remove Repo", destructive: true
+            ) {
+                if let repo = removing { Task { await model.removeRepo(repo, from: project.id) } }
+            }
+        }
+        .background {
+            Color.clear.coreConfirm(
+                "Delete \(project.name)?", isPresented: $deleting,
+                message: "Its AI Sessions are kept, and its repos stay on GitHub. The project itself can't come back.",
+                confirmTitle: "Delete Project", destructive: true
+            ) { Task { await model.deleteProject(project) } }
+        }
+        .background { DeleteBranchesConfirm(project: project) }
+    }
+
+    enum Layout { case one, two, three }
+
+    private var layout: Layout {
+        width >= ProjectLayout.threeColumns ? .three : width >= ProjectLayout.twoColumns ? .two : .one
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.page.section {
+        case .overview: ProjectOverview(project: project, layout: layout)
+        case .sessions: ProjectSessionsPage(project: project, narrow: layout == .one)
+        case .branches: ProjectBranchesPage(project: project, narrow: layout == .one)
+        }
+    }
+
+    // MARK: The ••• menu
+
+    private var menu: [CoreDropdownItem] {
+        var items = [
+            CoreDropdownItem("Rename…", symbol: "pencil") {
+                newName = project.name
+                renaming = true
+            },
+            CoreDropdownItem("Add Repo…", symbol: "plus") { model.startAddRepo(project) },
+        ]
+        let repos = project.repoList
+        if repos.count > 1 {
+            items += repos.map { repo in
+                CoreDropdownItem("Remove \(repo.name)…", id: "remove \(repo.id)", symbol: "minus.circle") {
+                    removing = repo.name
+                }
+            }
+        }
+        items.append(CoreDropdownItem("Delete Project…", symbol: "trash", destructive: true) { deleting = true })
+        return items
+    }
+
+    private var removingShown: Binding<Bool> {
+        Binding {
+            removing != nil
+        } set: {
+            if !$0 { removing = nil }
+        }
+    }
+
+    private var renameSheet: some View {
+        CoreSheet("Rename Project", symbol: "pencil") {
+            CoreTextField("Name", placeholder: project.name, text: $newName).onSubmit(rename)
+        } footer: {
+            CoreDialogFooter(
+                cancel: CoreAction("Cancel", key: .cancel) { renaming = false },
+                primary: CoreAction("Rename", key: .primary, run: rename))
+        }
+    }
+
+    private func rename() {
+        renaming = false
+        Task { await model.rename(project.id, to: newName) }
+    }
+
+    // MARK: Keys
+
+    private var focused: Bool { shell.route == .projects && shell.stripInFront }
+
+    /// ⌘1–⌘3 and ⌘[ as hidden buttons: they act only while this window is the focused one.
+    private var keys: some View {
+        ZStack {
+            ForEach(ProjectSection.allCases, id: \.self) { section in
+                Button(section.title) { model.page.section = section }
+                    .keyboardShortcut(KeyEquivalent(section.key), modifiers: .command)
+            }
+            Button("Back to Projects") { model.open = nil }.keyboardShortcut("[", modifiers: .command)
+        }
+        .disabled(!focused)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The rail (the mockup's `.rail`): back, the project's mark, then one icon per page, a count only when something waits.
+private struct ProjectRail: View {
+    let project: Project
+    @Environment(ProjectsModel.self) private var model
+
+    var body: some View {
+        let stale = StaleBranch.all(model.repoFacts[project.id], project: project, now: .now).count
+        VStack(spacing: Space.s2) {
+            CoreIconButton(symbol: "chevron.left", label: "Back to Projects (⌘[)") { model.open = nil }
+            ProjectArt(id: project.id, drifts: false).frame(width: Rail.mark, height: Rail.mark)
+                .clipShape(coreShape(Radius.control))
+                .help(project.name)
+                .padding(.vertical, Space.s1)
+            ForEach(ProjectSection.allCases, id: \.self) { section in
+                let selected = model.page.section == section
+                CoreIconButton(symbol: section.symbol, label: "\(section.title) (⌘\(section.key))", selected: selected)
+                {
+                    model.page.section = section
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let n = ProjectSection.badge(
+                        section, sessions: model.sessions(of: project.id), stale: stale)
+                    {
+                        CountBadge(n, tone: section == .sessions ? .caution : .neutral)
+                            .scaleEffect(Rail.badgeScale)
+                            .offset(x: Space.s2, y: -Space.s1)  // grid: ok on the icon's corner
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Space.s2)
+        .frame(width: Rail.width)
+        .frame(maxHeight: .infinity)
+        .coreWell(radius: Radius.pane)
+    }
+}
+
+/// The header (the mockup's `.phead`): the mark, the name, its repos (and how many can't be fetched), its machine, the
+/// field that starts an AI Session here, and the ••• menu.
+private struct ProjectHeader: View {
+    let project: Project
+    let narrow: Bool
+    let menu: [CoreDropdownItem]
+    @Environment(ProjectsModel.self) private var model
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        let fresh = model.sessions(of: project.id).isEmpty
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack(spacing: Space.s3) {
+                ProjectArt(id: project.id, drifts: false).frame(width: Rail.mark, height: Rail.mark)
+                    .clipShape(coreShape(Radius.control))
+                VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                    Text(project.name).coreFont(size: MacTextSize.large, weight: .semibold)
+                        .foregroundStyle(GlassInk.primary).lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    facts
+                }
+                .layoutPriority(1)
+                Spacer(minLength: Space.s3)
+                if !narrow && !fresh { HereField(project: project, header: true).frame(maxWidth: Rail.field) }
+                CoreDropdown(items: menu) {
+                    Image(systemName: "ellipsis").coreFont(size: MacTextSize.body, weight: .medium)
+                        .foregroundStyle(GlassInk.secondary)
+                        .frame(width: MacSize.controlMd, height: MacSize.controlMd)
+                        .contentShape(coreShape(Radius.control))
+                }
+                .help("More for this project: Rename, Add Repo, Remove Repo, Delete")
+            }
+            if narrow && !fresh { HereField(project: project, header: true) }
+        }
+        .padding(Space.s3)
+        .coreWell(radius: Radius.pane)
+    }
+
+    private var facts: some View {
+        let repos = project.repoList
+        let bad = model.repoFacts[project.id]?.repos.count { $0.fetchState == .cantFetch } ?? 0
+        let runner = model.runner(of: project)
+        return HStack(spacing: Space.s3) {
+            HStack(spacing: Space.s1) {
+                Image(systemName: "shippingbox").accessibilityHidden(true)
+                Text(repos.count == 1 ? "1 repo" : "\(repos.count) repos")
+                if bad > 0 { Text("· \(bad) can't fetch").foregroundStyle(GlassInk.amberInk) }
+            }
+            .help(repos.map { Project.fullName($0.repoUrl) }.joined(separator: ", "))
+            if let runner {
+                HStack(spacing: Space.s1) {
+                    Image(systemName: "server.rack").accessibilityHidden(true)
+                    Text(runner.name)
+                    if !runner.online { Text("· offline").foregroundStyle(GlassInk.amberInk) }
+                }
+                .help("The machine its AI Sessions run on")
+            }
+        }
+        .coreFont(size: MacTextSize.detail)
+        .foregroundStyle(GlassInk.secondary)
+        .lineLimit(1)
+    }
+}
+
+/// "Start an AI Session here…" (the mockup's `Here()`): the focus as a chip, the task, Return starts. In the header the
+/// chip is a menu of the project and each repo; under a row it names that branch or pull request, and Escape closes it.
+/// When the machine is offline or has no agent, the field is off and says why.
+struct HereField: View {
+    let project: Project
+    /// The header's field: its focus comes from the page and its chip is a menu.
+    var header = false
+    /// A row's own focus; nil in the header.
+    var focus: StartFocus?
+    var placeholder: String?
+    var big = false
+    var close: (() -> Void)?
+    @Environment(ProjectsModel.self) private var model
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        let focus = self.focus ?? model.page.focus
+        let blocker = model.startBlocker(project)
+        HStack(spacing: Space.s2) {
+            if header && project.repoList.count > 1 {
+                CoreDropdown(items: focusItems(focus)) { FocusChip(focus: focus, project: project, menu: true) }
+                    .help("Pick what the AI Session is about. It still gets every repo.")
+            } else {
+                FocusChip(focus: focus, project: project, menu: false)
+            }
+            TextField(blocker ?? placeholder ?? focus.placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .coreFont(size: MacTextSize.body)
+                .focused($typing)
+                .disabled(blocker != nil)
+                .onSubmit(start)
+                .onExitCommand {
+                    text = ""
+                    typing = false
+                    close?()
+                }
+            if !text.isEmpty {
+                Button(model.starting ? "Starting…" : "Start") { start() }
+                    .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.starting))
+                    .environment(\.coreKeycap, "⏎")
+                    .fixedSize()
+                    .help("Start the AI Session (Return)")
+            }
+        }
+        .padding(.horizontal, Space.s2)
+        .frame(height: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg + Space.s1)
+        .background(GlassInk.well, in: coreShape(Radius.control))
+        .help(blocker ?? "")
+        .onAppear { if close != nil || big { typing = true } }
+        .onChange(of: model.page.focusRequest) { if header { typing = true } }
+        .accessibilityLabel("Start an AI Session in \(focus.label(project))")
+    }
+
+    private func start() {
+        let prompt = text
+        let focus = self.focus ?? model.page.focus
+        Task {
+            if await model.start(prompt, focus: focus, in: project) {
+                text = ""
+                close?()
+            }
+        }
+    }
+
+    private func focusItems(_ current: StartFocus) -> [CoreDropdownItem] {
+        ([StartFocus.project] + project.repoList.map { StartFocus(repo: $0.name) })
+            .map { option in
+                CoreDropdownItem(
+                    option.label(project), id: option.repo ?? "", symbol: option.symbol, checked: option == current
+                ) { model.page.focus = option }
+            }
+    }
+}
+
+/// The focus as a small chip: its symbol and its words.
+private struct FocusChip: View {
+    let focus: StartFocus
+    let project: Project
+    let menu: Bool
+
+    var body: some View {
+        HStack(spacing: Space.s1) {
+            Image(systemName: focus.symbol).accessibilityHidden(true)
+            Text(focus.label(project)).lineLimit(1)
+            if menu { Image(systemName: "chevron.down").coreFont(size: MacTextSize.meta - 2, weight: .semibold) }
+        }
+        .coreFont(size: MacTextSize.meta, weight: .semibold)
+        .foregroundStyle(GlassInk.primary)
+        .padding(.horizontal, Space.s2)
+        .frame(height: MacSize.controlSm)
+        .background(GlassInk.dimHover, in: coreShape(Radius.chip))
+        .fixedSize()
+    }
+}
+
+/// Delete Branches…: names the count and the branches, from the Branches page or Pulse.
+private struct DeleteBranchesConfirm: View {
+    let project: Project
+    @Environment(ProjectsModel.self) private var model
+
+    var body: some View {
+        let picked = StaleBranch.all(model.repoFacts[project.id], project: project, now: .now)
+            .filter { model.page.picked.contains($0.id) }
+        let names = Dictionary(grouping: picked, by: \.repo).sorted { $0.key < $1.key }
+            .map { "\($0.key): \($0.value.map(\.name).joined(separator: ", "))" }.joined(separator: "; ")
+        Color.clear.coreConfirm(
+            picked.count == 1 ? "Delete 1 Branch?" : "Delete \(picked.count) Branches?",
+            isPresented: Bindable(model).page.confirmingDelete,
+            message: "They go from GitHub: \(names). No AI Session uses them, and this can't be undone.",
+            confirmTitle: picked.count == 1 ? "Delete Branch" : "Delete Branches", destructive: true
+        ) { Task { await model.deleteBranches(picked, in: project.id) } }
+    }
+}
+
+/// The rail's and header's sizes (the mockup's `.rail`, `.ptile`, `.here`).
+private enum Rail {
+    static let width: CGFloat = 56
+    static let mark: CGFloat = 40
+    static let field: CGFloat = 520
+    static let badgeScale: CGFloat = 0.8
+}
+
+enum ProjectLayout {
+    static let threeColumns: CGFloat = 1200
+    static let twoColumns: CGFloat = 760
+    /// The side column (Pulse, Repos) in three columns.
+    static let side: CGFloat = 300
+    /// The timeline row's height in three columns: two rows of tiles.
+    static let timeline: CGFloat = 248
+}

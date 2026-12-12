@@ -15,7 +15,7 @@ struct ProjectsScreen: View {
     var body: some View {
         Group {
             if let id = model.open, let project = model.stores.projects[id] {
-                ProjectPlaceholderPage(project: project)
+                ProjectPage(project: project)
             } else if model.stores.projects.loaded && model.stores.projects.records.isEmpty {
                 empty
             } else {
