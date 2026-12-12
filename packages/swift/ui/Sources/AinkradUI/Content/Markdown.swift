@@ -138,14 +138,20 @@ public enum MarkdownBlock: Equatable, Sendable {
     }
 }
 
+/// The space between a paragraph's or a list item's lines.
+private let lineGap: CGFloat = 3
+/// The gap between list items.
+private let itemGap: CGFloat = Space.s1 + 2
+/// The bar at a quote's left edge.
+private let quoteBar: CGFloat = 3
+
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
-    @Environment(\.corePalette) private var palette
 
     var body: some View {
         switch block {
         case .paragraph(let text):
-            inline(text).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            inline(text).lineSpacing(lineGap).fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
             inline(text)
                 .coreFont(
@@ -154,19 +160,19 @@ private struct MarkdownBlockView: View {
                 )
                 .padding(.top, level <= 2 ? Space.s1 : 0)
         case .list(let items):
-            VStack(alignment: .leading, spacing: Space.s1 + 2) {
+            VStack(alignment: .leading, spacing: itemGap) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
                         Text(item.marker).foregroundStyle(GlassInk.tertiary)
                             .frame(minWidth: Space.s3, alignment: .trailing)
-                        inline(item.text).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                        inline(item.text).lineSpacing(lineGap).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(item.depth) * Space.s4)
                 }
             }
         case .quote(let text):
             HStack(spacing: Space.s3) {
-                coreShape(1).fill(GlassInk.tertiary).frame(width: 3)
+                coreShape(1).fill(GlassInk.tertiary).frame(width: quoteBar)
                 inline(text).foregroundStyle(GlassInk.secondary).fixedSize(horizontal: false, vertical: true)
             }
         case .code(_, let code):
@@ -218,8 +224,7 @@ private struct CodeBlock: View {
         .overlay(alignment: .topTrailing) {
             #if os(macOS)
             CoreIconButton(symbol: copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : "Copy the code") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(code, forType: .string)
+                CoreClipboard.copy(code)
                 copied = true
             }
             .padding(Space.s1)

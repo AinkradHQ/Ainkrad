@@ -34,7 +34,8 @@ public struct CoreDropdownItem: Identifiable {
 
 /// A glass dropdown (Ahmed, 2026-11-06: menus are glass, not the system's): a button that toggles a small panel under it,
 /// the one frame, with a row per item. Hover tints a row; ↑ ↓ move the highlight, Return runs it, Esc or a click outside
-/// closes. While open the button holds keyboard focus, so the keys reach the menu and nothing else. The panel fades in and rises a few points. Right-click menus stay native.
+/// closes. While open the button holds keyboard focus, so the keys reach the menu and nothing else. The panel fades in
+/// and rises a few points. A right-click menu draws the same panel: `coreContextMenu`.
 public struct CoreDropdown<Label: View>: View {
     @Environment(\.corePalette) private var palette
     let items: [CoreDropdownItem]
