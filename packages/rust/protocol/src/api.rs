@@ -455,6 +455,9 @@ pub enum Update {
         /// Files and images sent with it.
         #[serde(default)]
         attachments: Vec<Value>,
+        /// The snapshot of its files taken just before it, to rewind to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<String>,
     },
     /// One ACP `SessionUpdate`, unchanged. Core never reads inside it.
     Acp(Value),

@@ -266,3 +266,36 @@ fn files_lists_tracked_and_new_but_not_ignored() {
     assert!(files.contains(&"README.md".to_owned()) && files.contains(&"new.rs".to_owned()));
     assert!(!files.contains(&"secret.env".to_owned()));
 }
+
+#[test]
+fn a_checkpoint_puts_the_files_back_and_keeps_the_commits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/c", "main")
+        .unwrap();
+    fs::write(work.join("draft.txt"), "draft\n").unwrap();
+    let before = ws.checkpoint("ses_1").unwrap();
+    // The snapshot changes nothing: the file is still new, the branch where it was.
+    assert_eq!(git(&work, &["status", "--porcelain"]), "?? draft.txt");
+    fs::write(work.join("README.md"), "changed\n").unwrap();
+    fs::remove_file(work.join("draft.txt")).unwrap();
+    fs::write(work.join("later.txt"), "later\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "agent work"]);
+    ws.rewind("ses_1", &before).unwrap();
+    assert_eq!(
+        fs::read_to_string(work.join("README.md")).unwrap(),
+        "hello\n"
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("draft.txt")).unwrap(),
+        "draft\n"
+    );
+    assert!(!work.join("later.txt").exists());
+    assert_eq!(git(&work, &["log", "-1", "--format=%s"]), "agent work");
+    // Only its own checkpoints: any other commit is refused.
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    assert!(ws.rewind("ses_1", &head).is_err());
+}

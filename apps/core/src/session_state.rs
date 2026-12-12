@@ -62,6 +62,8 @@ pub enum Action {
     Mode,
     End,
     Diff,
+    /// Change its files from outside the agent: only while the agent isn't working on them.
+    Rewind,
 }
 
 /// Whether `action` makes sense in `state`; otherwise the API answers 409.
@@ -74,6 +76,7 @@ pub fn allows(state: State, action: Action) -> bool {
         Action::Mode => !matches!(state, Ended | Failed),
         Action::End => state != Ended,
         Action::Diff => state != Starting,
+        Action::Rewind => !matches!(state, Starting | Working | Asking),
     }
 }
 
@@ -331,5 +334,6 @@ mod tests {
         assert!(allows(Working, Action::Cancel) && !allows(Waiting, Action::Cancel));
         assert!(allows(Failed, Action::End) && !allows(Ended, Action::End));
         assert!(!allows(Ended, Action::Mode) && !allows(Starting, Action::Diff));
+        assert!(allows(Ended, Action::Rewind) && !allows(Working, Action::Rewind));
     }
 }

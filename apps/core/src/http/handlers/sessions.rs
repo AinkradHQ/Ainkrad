@@ -42,6 +42,14 @@ pub struct Revert {
     pub patch: String,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Rewind {
+    /// A checkpoint from one of its `user` rows.
+    #[validate(required, max_length(64))]
+    pub checkpoint: String,
+}
+
 #[laravel::query]
 pub struct Filter {
     project: Option<String>,
@@ -118,6 +126,12 @@ pub async fn pr(session: Session) -> laravel::Result<Json<api::Session>> {
 /// `POST /api/sessions/{session}/revert`: takes one hunk of its changes back.
 pub async fn revert(session: Session, Valid(input): Valid<Revert>) -> laravel::Result<StatusCode> {
     sessions::revert(&live(session)?, input.patch).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/sessions/{session}/rewind`: puts its files back as a checkpoint holds them.
+pub async fn rewind(session: Session, Valid(input): Valid<Rewind>) -> laravel::Result<StatusCode> {
+    sessions::rewind(&live(session)?, input.checkpoint).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1,6 +1,7 @@
 //! Changes to a session's branch that Core asks for: `session.push` commits what the session
 //! changed and pushes its branch, so Core can open a pull request from it (`reply {branch}`);
-//! `session.revert` takes one hunk back (`reply {}`); `session.files` lists its files for `@`
+//! `session.revert` takes one hunk back and `session.rewind` puts the files back as a checkpoint
+//! holds them (`reply {}`); `session.files` lists its files for `@`
 //! mentions (`reply {files}`).
 
 use std::sync::Arc;
@@ -99,6 +100,36 @@ pub(crate) async fn files(shared: Arc<Shared>, req: u64, session_id: SessionId) 
                 error: None,
             }
         }
+        Err(error) => Up::Reply {
+            req,
+            ok: false,
+            data: None,
+            error: Some(shared.redactor.text(&error).into_owned()),
+        },
+    };
+    let _ = shared.up.send(reply).await;
+}
+
+pub(crate) async fn rewind(
+    shared: Arc<Shared>,
+    req: u64,
+    session_id: SessionId,
+    checkpoint: String,
+) {
+    let work = Arc::clone(&shared);
+    let id = session_id.to_string();
+    let rewinding = tokio::task::spawn_blocking(move || work.workspace.rewind(&id, &checkpoint));
+    let result = match rewinding.await {
+        Err(e) => Err(e.to_string()),
+        Ok(done) => done.map_err(|e| e.to_string()),
+    };
+    let reply = match result {
+        Ok(()) => Up::Reply {
+            req,
+            ok: true,
+            data: Some(json!({})),
+            error: None,
+        },
         Err(error) => Up::Reply {
             req,
             ok: false,

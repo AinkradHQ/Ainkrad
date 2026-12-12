@@ -373,6 +373,17 @@ final class SessionsModel {
         if listed == nil { files[id] = nil }
     }
 
+    /// Puts a session's files back as a checkpoint holds them, then reads the changes again.
+    func rewind(_ id: String, to checkpoint: String) async {
+        await send { core throws(CoreError) in
+            _ = try await core.call {
+                try await $0.rewindSession(path: .init(id: id), body: .json(.init(checkpoint: checkpoint))).noContent
+            }
+            self.showToast(ToastItem("Files put back as they were before that message"))
+        }
+        await loadChanges(id)
+    }
+
     /// Takes one hunk of a session's changes back, then reads the changes again.
     func revert(_ id: String, patch: String) async {
         await send { core throws(CoreError) in
@@ -606,4 +617,6 @@ struct PendingMessage: Equatable {
 extension Session {
     /// Core takes a new message now: it waits for one, or was interrupted.
     var takesPrompt: Bool { state == .waiting || state == .interrupted }
+    /// Its files can be put back: the agent isn't working on them.
+    var canRewind: Bool { ![.starting, .working, .asking].contains(state) }
 }

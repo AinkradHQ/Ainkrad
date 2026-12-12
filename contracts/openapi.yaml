@@ -516,6 +516,27 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
+  /sessions/{id}/rewind:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: rewindSession
+      tags: [Sessions]
+      summary: Put the session's files back as they were before one of your messages (its checkpoint)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [checkpoint]
+              properties:
+                checkpoint: { type: string, description: "From the message's user row" }
+      responses:
+        "204": { description: Put back }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
   /sessions/{id}/restore:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
@@ -959,7 +980,7 @@ components:
         data:
           type: object
           description: |
-            user: {text, attachments}. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
+            user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
             turn_end: {stop_reason, usage?} (usage = the ACP turn usage, unchanged). state: {state, error?}. gap: {from, to}.
     Event:

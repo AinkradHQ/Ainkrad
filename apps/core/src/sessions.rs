@@ -298,6 +298,34 @@ pub async fn files(session: &Session) -> laravel::Result<serde_json::Value> {
     }
 }
 
+/// Puts the session's files back as a checkpoint holds them, on its machine.
+pub async fn rewind(session: &Session, checkpoint: String) -> laravel::Result<()> {
+    check(
+        session,
+        Action::Rewind,
+        "Stop it first: it's working on these files.",
+    )?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionRewind {
+            req,
+            session_id: session_id.into(),
+            checkpoint,
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    if reply.ok {
+        Ok(())
+    } else {
+        tracing::warn!(session = %session.id, error = ?reply.error, "the machine couldn't rewind");
+        Err(problem(409, "The machine couldn't put the files back."))
+    }
+}
+
 /// Takes one hunk back in the session's worktree, on its machine.
 pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
     check(session, Action::Diff, "The session hasn't started yet.")?;

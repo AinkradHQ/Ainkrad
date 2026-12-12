@@ -173,6 +173,16 @@ pub enum Down {
         /// The commit message, for changes not yet committed.
         message: String,
     },
+    /// Put the session's files back as a checkpoint holds them. Answered by [`Up::Reply`].
+    #[serde(rename = "session.rewind")]
+    SessionRewind {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+        /// A checkpoint from one of its `user` rows.
+        checkpoint: String,
+    },
     /// List the files in the session's worktree, tracked and new (ignored ones left out).
     /// Answered by [`Up::Reply`] with `{files: [...]}`.
     #[serde(rename = "session.files")]

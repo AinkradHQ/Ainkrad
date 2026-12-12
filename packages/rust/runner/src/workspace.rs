@@ -179,6 +179,78 @@ impl Workspace {
         Ok(branch)
     }
 
+    /// Snapshots the session's files, committed or not, as a commit that changes nothing: its
+    /// branch, index and files stay as they are. A private ref keeps it; it is never pushed.
+    pub fn checkpoint(&self, session: &str) -> Result<String> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Err(Error::Git("This machine has no such session.".into()));
+        }
+        let index = self.dir.join(format!("checkpoint-{session}.index"));
+        let mut env = BTreeMap::from([
+            ("GIT_INDEX_FILE".to_owned(), path_arg(&index)),
+            ("GIT_AUTHOR_NAME".to_owned(), "Ainkrad".to_owned()),
+            (
+                "GIT_AUTHOR_EMAIL".to_owned(),
+                "checkpoint@ainkrad.invalid".to_owned(),
+            ),
+        ]);
+        env.insert("GIT_COMMITTER_NAME".into(), "Ainkrad".into());
+        env.insert(
+            "GIT_COMMITTER_EMAIL".into(),
+            "checkpoint@ainkrad.invalid".into(),
+        );
+        let snapshot = (|| {
+            run(&work, ["read-tree", "HEAD"], &[0], &env)?;
+            run(&work, ["add", "-A"], &[0], &env)?;
+            let tree = text(&run(&work, ["write-tree"], &[0], &env)?)
+                .trim()
+                .to_owned();
+            let commit = run(
+                &work,
+                [
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    "HEAD",
+                    "-m",
+                    "Ainkrad checkpoint",
+                ],
+                &[0],
+                &env,
+            )?;
+            let commit = text(&commit).trim().to_owned();
+            git(
+                &work,
+                [
+                    "update-ref",
+                    &format!("refs/ainkrad/checkpoints/{commit}"),
+                    &commit,
+                ],
+            )?;
+            Ok(commit)
+        })();
+        let _ = fs::remove_file(&index);
+        snapshot
+    }
+
+    /// Puts the session's files back as `checkpoint` holds them. Its commits stay; what differs
+    /// shows as uncommitted changes, and files made since are removed (ignored ones stay).
+    pub fn rewind(&self, session: &str, checkpoint: &str) -> Result<()> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Err(Error::Git("This machine has no such session.".into()));
+        }
+        if checkpoint.len() < 40 || !checkpoint.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(Error::Git("That isn't a checkpoint.".into()));
+        }
+        let ours = format!("refs/ainkrad/checkpoints/{checkpoint}");
+        git(&work, ["show-ref", "--verify", "--quiet", &ours])?;
+        git(&work, ["read-tree", "--reset", "-u", checkpoint])?;
+        git(&work, ["clean", "-fdq"])?;
+        Ok(())
+    }
+
     /// The session's files from the repo root, tracked and new, ignored ones left out; at most
     /// [`FILES_CAP`].
     pub fn files(&self, session: &str) -> Result<Vec<String>> {

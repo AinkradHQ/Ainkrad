@@ -44,7 +44,7 @@ private struct ThreadScroll: View {
                     let waiting = model.waiting(session.id)
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
-                            YouBubble(text: message.text)
+                            YouBubble(text: message.text, images: message.images.map(\.name), session: session)
                             PendingCaption(message: message, session: session, agent: model.agentName(session)) {
                                 model.unqueue(message, from: session.id)
                             }
@@ -110,7 +110,10 @@ private struct ThreadBlockView: View {
     var body: some View {
         switch block {
         case .you(let id, let text):
-            YouBubble(text: text, images: model.stores.histories[session.id]?.images[id] ?? [])
+            let history = model.stores.histories[session.id]
+            YouBubble(
+                text: text, images: history?.images[id] ?? [], checkpoint: history?.checkpoints[id],
+                session: session)
         case .answer(_, let text):
             CoreMarkdown(text)
                 .coreFont(size: MacTextSize.body)
@@ -193,8 +196,40 @@ private struct YouBubble: View {
     let text: String
     /// The names of the images sent with it.
     var images: [String] = []
+    /// The snapshot of the files taken just before it: on hover, it can put them back.
+    var checkpoint: String?
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+    @State private var hover = false
+    @State private var asking = false
 
     var body: some View {
+        HStack(alignment: .top, spacing: Space.s1) {
+            Spacer(minLength: 0)
+            if let checkpoint, session.canRewind {
+                CoreIconButton(symbol: "arrow.uturn.backward", label: "Put files back") { asking = true }
+                    .help("Put the files back as they were before this message")
+                    .opacity(hover ? 1 : 0)
+                    .confirmationDialog(
+                        "Put the files back as they were before this message?", isPresented: $asking
+                    ) {
+                        Button("Put Files Back", role: .destructive) {
+                            Task { await model.rewind(session.id, to: checkpoint) }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text(
+                            "Changes made since then are undone in its working copy. Its commits and this conversation stay."
+                        )
+                    }
+            }
+            bubble
+        }
+        .padding(.leading, Space.s8 * 2)
+        .onHover { hover = $0 }
+    }
+
+    private var bubble: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
             Text(text)
                 .coreFont(size: MacTextSize.body)
@@ -210,8 +245,6 @@ private struct YouBubble: View {
         .padding(.horizontal, Space.s3)
         .padding(.vertical, Space.s2)
         .coreWell(radius: Radius.cardMac)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, Space.s8 * 2)
     }
 }
 

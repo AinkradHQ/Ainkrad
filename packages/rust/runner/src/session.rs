@@ -162,6 +162,18 @@ impl Sessions {
                     session_id,
                 ));
             }
+            Down::SessionRewind {
+                req,
+                session_id,
+                checkpoint,
+            } => {
+                tokio::spawn(crate::push::rewind(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    checkpoint,
+                ));
+            }
             Down::SessionFiles { req, session_id } => {
                 tokio::spawn(crate::push::files(
                     Arc::clone(&self.shared),
@@ -499,9 +511,11 @@ impl Session {
             };
             self.set_state(SessionState::Working);
             let (blocks, attachments) = turn.blocks(self.images);
+            let checkpoint = self.checkpoint().await;
             self.emit(Update::User {
                 text: turn.text.clone(),
                 attachments,
+                checkpoint,
             });
             if !turn.images.is_empty() && !self.images {
                 let note = "This agent can't see images, so it gets the text only.";
@@ -521,6 +535,20 @@ impl Session {
             self.asks.clear();
             self.emit(Update::TurnEnd { stop_reason, usage });
             self.set_state(SessionState::Waiting);
+        }
+    }
+
+    /// A snapshot of the files before a turn, to rewind to; none when git can't take one.
+    async fn checkpoint(&self) -> Option<String> {
+        let shared = Arc::clone(&self.shared);
+        let id = self.id.to_string();
+        match tokio::task::spawn_blocking(move || shared.workspace.checkpoint(&id)).await {
+            Ok(Ok(commit)) => Some(commit),
+            Ok(Err(error)) => {
+                tracing::warn!(session = %self.id, %error, "no checkpoint");
+                None
+            }
+            Err(_) => None,
         }
     }
 

@@ -52,6 +52,7 @@ pub fn routes(route: &mut Router) {
             route.post("/sessions/{session}/restore", sessions::restore);
             route.post("/sessions/{session}/pr", sessions::pr);
             route.post("/sessions/{session}/revert", sessions::revert);
+            route.post("/sessions/{session}/rewind", sessions::rewind);
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
             route.get("/sessions/{session}/files", session_history::files);
