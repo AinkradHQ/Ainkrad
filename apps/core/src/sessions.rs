@@ -113,18 +113,49 @@ async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Re
 
 /// Sends the user's next turn. The session counts as working at once, so a second prompt
 /// can't slip in before the machine reports back.
-pub async fn prompt(session: Session, text: String) -> laravel::Result<()> {
+pub async fn prompt(
+    session: Session,
+    text: String,
+    attachments: Vec<serde_json::Value>,
+) -> laravel::Result<()> {
     check(
         &session,
         Action::Prompt,
         "This session isn't waiting for a prompt.",
     )?;
+    check_images(&attachments)?;
     let frame = Down::SessionPrompt {
         session_id: session.id.clone().into(),
         text,
-        attachments: None,
+        attachments: (!attachments.is_empty()).then_some(attachments),
     };
     send_moved(session, Input::Machine(&SessionState::Working, None), frame).await
+}
+
+/// Images in a prompt: at most four PNG, JPEG, GIF or WebP files of up to 5 MB each.
+fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
+    const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    if attachments.len() > 4 {
+        return Err(problem(422, "Send at most four images at a time."));
+    }
+    for image in attachments {
+        let typed = image["type"] == "image"
+            && image["mime_type"]
+                .as_str()
+                .is_some_and(|mime| TYPES.contains(&mime));
+        let data = image["data"].as_str().unwrap_or_default();
+        if !typed || data.is_empty() {
+            return Err(problem(
+                422,
+                "Only PNG, JPEG, GIF and WebP images can be sent.",
+            ));
+        }
+        // Base64 grows by a third: 5 MB of image is about 6.7 MB of text.
+        if data.len() > 7_000_000 {
+            return Err(problem(422, "Each image can be at most 5 MB."));
+        }
+    }
+    Ok(())
 }
 
 /// Answers the open permission request.

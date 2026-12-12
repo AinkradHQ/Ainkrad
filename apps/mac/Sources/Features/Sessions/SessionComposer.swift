@@ -27,6 +27,9 @@ struct SessionComposer: View {
                 PlanStrip(plan: plan)
             }
             if let ask = openAsk(timeline) { AskDock(ask: ask) }
+            if let images = model.attachments[session.id], !images.isEmpty {
+                AttachmentStrip(images: images) { model.detach($0) }
+            }
             CommandSuggestions(
                 text: $model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
             CorePromptBox(
@@ -34,6 +37,8 @@ struct SessionComposer: View {
                 busy: model.sending, focus: $focused, send: { Task { await model.sendReply() } }
             ) {
                 ToolLabel(symbol: "sparkle", title: model.agentName(session))
+                CoreIconButton(symbol: "paperclip", label: "Attach images") { model.attach(pickImages()) }
+                    .help("Attach images to send with your message, or drop or paste them")
                 SessionModeMenu(session: session, option: timeline?.setting("mode"))
                 if let option = timeline?.setting("model") {
                     SettingMenu(session: session, option: option, symbol: "cpu", help: "Pick the model it answers with")
@@ -62,6 +67,13 @@ struct SessionComposer: View {
         .frame(maxWidth: .infinity)
         .animation(Motion.out(Motion.ui), value: openAsk(timeline)?.id)
         .onChange(of: model.focusRequest) { _, _ in focused = true }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+            ImageAttachment.load(providers) { [model] in model.attach([$0]) }
+            return true
+        }
+        .onPasteCommand(of: [.png, .tiff, .fileURL]) { providers in
+            ImageAttachment.load(providers) { [model] in model.attach([$0]) }
+        }
         // The file list loads the first time an "@" is typed.
         .onChange(of: CommandSuggestions.mention(in: model.reply) != nil) { _, mentioning in
             if mentioning { Task { await model.loadFiles(session.id) } }

@@ -572,7 +572,18 @@ paths:
               required: [text]
               properties:
                 text: { type: string }
-                attachments: { type: array, items: { type: object } }
+                attachments:
+                  type: array
+                  maxItems: 4
+                  description: Images sent with it, up to 5 MB each
+                  items:
+                    type: object
+                    required: [type, mime_type, data]
+                    properties:
+                      type: { type: string, enum: [image] }
+                      mime_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp] }
+                      data: { type: string, description: Base64 }
+                      name: { type: string }
       responses:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }

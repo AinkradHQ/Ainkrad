@@ -109,8 +109,8 @@ private struct ThreadBlockView: View {
 
     var body: some View {
         switch block {
-        case .you(_, let text):
-            YouBubble(text: text)
+        case .you(let id, let text):
+            YouBubble(text: text, images: model.stores.histories[session.id]?.images[id] ?? [])
         case .answer(_, let text):
             CoreMarkdown(text)
                 .coreFont(size: MacTextSize.body)
@@ -191,17 +191,27 @@ private struct WorkingLine: View {
 /// What you wrote, on the right.
 private struct YouBubble: View {
     let text: String
+    /// The names of the images sent with it.
+    var images: [String] = []
 
     var body: some View {
-        Text(text)
-            .coreFont(size: MacTextSize.body)
-            .foregroundStyle(GlassInk.primary)
-            .textSelection(.enabled)
-            .padding(.horizontal, Space.s3)
-            .padding(.vertical, Space.s2)
-            .coreWell(radius: Radius.cardMac)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, Space.s8 * 2)
+        VStack(alignment: .leading, spacing: Space.s1) {
+            Text(text)
+                .coreFont(size: MacTextSize.body)
+                .foregroundStyle(GlassInk.primary)
+                .textSelection(.enabled)
+            ForEach(Array(images.enumerated()), id: \.offset) { _, name in
+                Label(name, systemImage: "photo")
+                    .coreFont(size: MacTextSize.detail)
+                    .foregroundStyle(GlassInk.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .padding(.horizontal, Space.s3)
+        .padding(.vertical, Space.s2)
+        .coreWell(radius: Radius.cardMac)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, Space.s8 * 2)
     }
 }
 

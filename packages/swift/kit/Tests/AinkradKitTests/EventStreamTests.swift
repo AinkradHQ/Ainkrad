@@ -24,7 +24,7 @@ struct EventStreamTests {
         #expect(event.seq == 7 && event.kind == "session.update" && event.subject == "ses_1")
         #expect(event.at == Date(timeIntervalSince1970: 1_796_378_400.25))
         let row = try event.data(as: SessionUpdateRow.self)
-        #expect(row.seq == 3 && row.update == .user(text: "Hi"))
+        #expect(row.seq == 3 && row.update == .user(text: "Hi", images: []))
     }
 
     @Test func reconnectsAndResumesAfterTheLastID() async throws {

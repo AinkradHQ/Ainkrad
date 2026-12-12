@@ -33,7 +33,9 @@ public struct SessionUpdateRow: Decodable, Equatable, Sendable {
 
     private static func update(kind: String, in row: KeyedDecodingContainer<CodingKeys>) throws -> Update {
         switch kind {
-        case "user": return .user(text: try row.decode(User.self, forKey: .data).text)
+        case "user":
+            let user = try row.decode(User.self, forKey: .data)
+            return .user(text: user.text, images: (user.attachments ?? []).map { $0.name ?? "Image" })
         case "acp": return .acp(try row.decode(ACPUpdate.self, forKey: .data))
         case "ask": return .ask(try row.decode(AskRequest.self, forKey: .data))
         case "answer":
@@ -57,8 +59,8 @@ public struct SessionUpdateRow: Decodable, Equatable, Sendable {
 
 /// What a row records: `kind` picks the case, `data` holds its fields.
 enum Update: Equatable, Sendable {
-    /// The prompt the user sent.
-    case user(text: String)
+    /// The prompt the user sent, and the names of the images sent with it.
+    case user(text: String, images: [String] = [])
     /// One ACP `SessionUpdate`.
     case acp(ACPUpdate)
     /// The agent asked for permission.
@@ -76,7 +78,12 @@ enum Update: Equatable, Sendable {
 
 }
 
-private struct User: Decodable { let text: String }
+private struct User: Decodable {
+    let text: String
+    let attachments: [Attachment]?
+
+    struct Attachment: Decodable { let name: String? }
+}
 private struct Answer: Decodable {
     let askID: String
     let optionID: String

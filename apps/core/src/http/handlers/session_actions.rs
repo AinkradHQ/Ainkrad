@@ -11,6 +11,8 @@ use crate::sessions;
 pub struct Prompt {
     #[validate(required, max_length(100000))]
     text: String,
+    /// Images sent with it: `{type: "image", mime_type, data, name}`, checked by `sessions::prompt`.
+    attachments: Option<Vec<serde_json::Value>>,
 }
 
 #[laravel::input]
@@ -39,7 +41,7 @@ pub struct Mode {
 }
 
 pub async fn prompt(session: Session, Valid(input): Valid<Prompt>) -> laravel::Result<StatusCode> {
-    sessions::prompt(session, input.text).await?;
+    sessions::prompt(session, input.text, input.attachments.unwrap_or_default()).await?;
     Ok(StatusCode::ACCEPTED)
 }
 

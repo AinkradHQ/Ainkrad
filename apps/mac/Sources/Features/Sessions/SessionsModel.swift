@@ -120,22 +120,44 @@ final class SessionsModel {
         guard let id = selection else { return }
         let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let images = attachments[id] ?? []
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
             replies[id] = ""
-            pending[id, default: []].append(PendingMessage(text: text, queued: true))
+            attachments[id] = nil
+            pending[id, default: []].append(PendingMessage(text: text, images: images, queued: true))
             return
         }
-        await prompt(text, to: id)
+        await prompt(text, images: images, to: id)
+    }
+
+    /// Images waiting to go with each session's next message.
+    var attachments: [String: [ImageAttachment]] = [:]
+
+    /// Adds images to the open session's next message, up to four of up to 5 MB each.
+    func attach(_ images: [ImageAttachment]) {
+        guard let id = selection, !images.isEmpty else { return }
+        let fitting = images.filter { $0.data.count <= ImageAttachment.largest }
+        if fitting.count < images.count { problem = "Each image can be at most 5 MB." }
+        let room = ImageAttachment.most - (attachments[id]?.count ?? 0)
+        if fitting.count > room { problem = "A message carries at most four images." }
+        attachments[id, default: []].append(contentsOf: fitting.prefix(max(0, room)))
+    }
+
+    func detach(_ image: ImageAttachment) {
+        guard let id = selection else { return }
+        attachments[id]?.removeAll { $0 == image }
     }
 
     /// Sends one message to a session that is ready for it.
-    private func prompt(_ text: String, to id: String) async {
+    private func prompt(_ text: String, images: [ImageAttachment] = [], to id: String) async {
+        let payload = images.isEmpty ? nil : images.map(\.payload)
         await send { core throws(CoreError) in
             _ = try await core.call {
-                try await $0.promptSession(path: .init(id: id), body: .json(.init(text: text, attachments: nil)))
+                try await $0.promptSession(path: .init(id: id), body: .json(.init(text: text, attachments: payload)))
                     .accepted
             }
             self.replies[id] = ""
+            if self.attachments[id] == images { self.attachments[id] = nil }
             self.noteSent(text, to: id)
         }
     }
@@ -180,7 +202,7 @@ final class SessionsModel {
             pending[id]?.remove(at: index)
             let saved = sending
             sending = false
-            await prompt(message.text, to: id)
+            await prompt(message.text, images: message.images, to: id)
             sending = saved
             if problem != nil, selection == id, reply.isEmpty { reply = message.text }
         }
@@ -576,6 +598,7 @@ enum Changes: Equatable {
 /// session can take it.
 struct PendingMessage: Equatable {
     let text: String
+    var images: [ImageAttachment] = []
     var queued = false
     var sentAt = Date.now
 }

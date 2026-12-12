@@ -19,6 +19,8 @@ public struct SessionTimeline: Equatable, Sendable {
     public private(set) var usage: ContextUsage?
     /// The `/` commands the agent offers.
     public private(set) var commands: [AgentCommand] = []
+    /// The names of the images sent with a message, by the message item's id.
+    public private(set) var images: [Int: [String]] = [:]
     /// The setting in one category (`model`, `mode`), if the agent reported it.
     public func setting(_ category: String) -> ConfigOption? { config.first { $0.category == category } }
 
@@ -60,7 +62,9 @@ public struct SessionTimeline: Equatable, Sendable {
 
     private mutating func fold(_ row: SessionUpdateRow) {
         switch row.update {
-        case .user(let text): append(.user(text), seq: row.seq, at: row.at)
+        case .user(let text, let sent):
+            if !sent.isEmpty { images[row.seq] = sent }
+            append(.user(text), seq: row.seq, at: row.at)
         case .acp(.message(let chunk)): appendText(chunk, seq: row.seq, at: row.at, thought: false)
         case .acp(.thought(let chunk)): appendText(chunk, seq: row.seq, at: row.at, thought: true)
         case .acp(.plan(let entries)): plan = entries

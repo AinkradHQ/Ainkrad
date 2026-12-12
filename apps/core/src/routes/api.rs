@@ -1,5 +1,5 @@
 use laravel::auth::Authenticate;
-use laravel::http::middleware::{Throttle, Timeout};
+use laravel::http::middleware::{LimitBody, Throttle, Timeout};
 use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
@@ -55,7 +55,10 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
             route.get("/sessions/{session}/files", session_history::files);
-            route.post("/sessions/{session}/prompt", session_actions::prompt);
+            // Up to four images of 5 MB each, base64 in the JSON.
+            route
+                .post("/sessions/{session}/prompt", session_actions::prompt)
+                .middleware(LimitBody::megabytes(30));
             route.post("/sessions/{session}/answer", session_actions::answer);
             route.post("/sessions/{session}/cancel", session_actions::cancel);
             route.post("/sessions/{session}/mode", session_actions::mode);
