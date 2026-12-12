@@ -74,6 +74,9 @@ jobs:
       PART: ${{ matrix.dir }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The macOS job compares with the base to skip iOS builds of packages nothing changed in.
+          fetch-depth: ${{ runner.os == 'macOS' && 0 || 1 }}
 
       - name: Cache Rust builds
         if: contains(fromJson('["rust", "rust-lib", "laravel"]'), matrix.kind)
@@ -82,13 +85,16 @@ jobs:
           workspaces: ${{ matrix.kind == 'laravel' && matrix.dir || 'config/rust' }}
 
       # A Swift package builds its dependencies from source (AinkradKit's OpenAPI generator alone takes minutes), so the
-      # packages' .build folders are kept between runs. SwiftPM rebuilds what changed, and all of it when the compiler
-      # changes. All Swift parts share the one macOS job (`ak ci-matrix`).
+      # packages' .build folders and the app's Xcode build folder (DERIVED_DATA, below) are kept between runs. SwiftPM
+      # and Xcode rebuild what changed, and all of it when the compiler changes. All Swift parts share the one macOS
+      # job (`ak ci-matrix`).
       - name: Cache Swift builds
         if: runner.os == 'macOS'
         uses: actions/cache@v6
         with:
-          path: packages/swift/*/.build
+          path: |
+            packages/swift/*/.build
+            .derived
           key: swiftpm-${{ runner.os }}-${{ hashFiles('packages/swift/*/Package.resolved', 'packages/swift/*/Package.swift') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
@@ -116,8 +122,20 @@ jobs:
       - name: Lint
         run: for p in $PART; do scripts/run.sh lint "$p"; done
 
+      # A Swift package's iOS build (`make ios`) runs only when the package changed, or for AinkradKit the contract it
+      # generates its client from. Without a base (a manual run), everything builds.
       - name: Test
-        run: for p in $PART; do scripts/run.sh test "$p"; done
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DERIVED_DATA: ${{ github.workspace }}/.derived
+        run: |
+          for p in $PART; do
+            watch="$p"; [ "$p" = packages/swift/kit ] && watch="$p contracts"
+            skip=''
+            # shellcheck disable=SC2086 # watch is a list of paths
+            if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null && git diff --quiet "$BASE" HEAD -- $watch; then skip=1; fi
+            SKIP_IOS="$skip" scripts/run.sh test "$p"
+          done
 
   # The M1 acceptance list against a throwaway Core and machine, when the loop's code changed.
   e2e:

@@ -2,7 +2,7 @@
 .PHONY: build test lint fmt dev clean ios
 
 build: ; swift build
-test:  ; swift test $(if $(FILTER),--filter $(FILTER)) && $(MAKE) ios
+test:  ; swift test $(if $(FILTER),--filter $(FILTER))$(if $(SKIP_IOS),, && $(MAKE) ios)
 # iOS reuses the package (M6): keep it compiling. The OpenAPI generator is a build plugin, which
 # xcodebuild runs only when told to trust it.
 ios:   ; xcodebuild -quiet -scheme AinkradKit -destination 'generic/platform=iOS' -derivedDataPath .build/ios -skipPackagePluginValidation build

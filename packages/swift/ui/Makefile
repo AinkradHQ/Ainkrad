@@ -2,7 +2,7 @@
 .PHONY: build test lint fmt dev clean tokens ios
 
 build: ; swift build
-test:  ; swift test $(if $(FILTER),--filter $(FILTER)) && $(MAKE) ios
+test:  ; swift test $(if $(FILTER),--filter $(FILTER))$(if $(SKIP_IOS),, && $(MAKE) ios)
 # iOS reuses the package (M6): keep it compiling.
 ios:   ; xcodebuild -quiet -scheme AinkradUI -destination 'generic/platform=iOS' -derivedDataPath .build/ios build
 lint:  ; swift format lint --strict -r Sources Tests

@@ -2,6 +2,8 @@
 APP := AinkradMac
 # AinkradKit generates its API client with a SwiftPM build plugin; xcodebuild needs it trusted.
 XCB := xcodebuild -project $(APP).xcodeproj -scheme $(APP) -destination 'platform=macOS,arch=$(shell uname -m)' -quiet -skipPackagePluginValidation
+# CI keeps Xcode's build folder between runs; locally it stays in Xcode's own DerivedData.
+XCB += $(if $(DERIVED_DATA),-derivedDataPath $(DERIVED_DATA))
 .PHONY: generate build test lint fmt dev clean
 
 generate: ; xcodegen generate --quiet
