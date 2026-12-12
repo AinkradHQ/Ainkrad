@@ -5,7 +5,7 @@ info:
   description: |
     The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
     for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
-    prefixed ULIDs (`prj_`, `ses_`, `dev_`); events use their integer `seq`. Times are RFC 3339
+    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`); events use their integer `seq`. Times are RFC 3339
     UTC. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
     `packages/rust/protocol/src/link.rs`, not here.
 servers:
@@ -166,11 +166,11 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Project" } }
-              example: [{ id: "prj_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, runner_id: "dev_01JF90…", created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
+              example: [{ id: "prj_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, runner_id: "dev_01JF90…", created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z", repos: [{ id: "rep_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, position: 0 }] }]
     post:
       operationId: createProject
       tags: [Projects]
-      summary: Create a project (one repo per project in v1)
+      summary: Create a project with up to 10 repos, or none
       requestBody:
         required: true
         content:
@@ -180,8 +180,13 @@ paths:
               required: [name]
               properties:
                 name: { type: string }
-                repo_url: { type: string }
-                default_branch: { type: string, description: "On a https://github.com repo with a GitHub login on Core: filled from GitHub when left out, and checked there (422 if the repo lacks it)" }
+                repos:
+                  type: array
+                  maxItems: 10
+                  description: "First to last; URLs and names unique in the project (422 otherwise). Send this or repo_url, not both"
+                  items: { $ref: "#/components/schemas/NewProjectRepo" }
+                repo_url: { type: string, description: "One repo, as clients from before repos send it; use repos" }
+                default_branch: { type: string, description: "repo_url's branch, checked like a repo's default_branch; use repos" }
                 runner_id: { type: string }
       responses:
         "201":
@@ -222,8 +227,8 @@ paths:
               type: object
               properties:
                 name: { type: string }
-                repo_url: { type: [string, "null"] }
-                default_branch: { type: [string, "null"], description: "Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
+                repo_url: { type: [string, "null"], description: "The first repo's URL: changes it, adds it to a project with none, or null removes it" }
+                default_branch: { type: [string, "null"], description: "The first repo's branch. Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
                 runner_id: { type: [string, "null"] }
       responses:
         "200":
@@ -241,6 +246,45 @@ paths:
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /projects/{id}/repos:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: addProjectRepo
+      tags: [Projects]
+      summary: Add a repo after the project's others; appends project.updated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewProjectRepo" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRepo" }
+              example: { id: "rep_01JF8Z…", name: web, repo_url: "https://github.com/example/demo-web.git", default_branch: main, position: 1 }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /projects/{id}/repos/{repo}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removeProjectRepo
+      tags: [Projects]
+      summary: Remove a repo; those after it move up, and the next becomes the first. Appends project.updated
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: A session of the project is starting, working or asking
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "A session of this project is working; try again when it stops." } }
 
   /runners:
     get:
@@ -897,11 +941,31 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        repo_url: { type: [string, "null"] }
-        default_branch: { type: [string, "null"] }
+        repo_url: { type: [string, "null"], description: "The first repo's URL; use repos" }
+        default_branch: { type: [string, "null"], description: "The first repo's branch; use repos" }
         runner_id: { type: [string, "null"] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        repos:
+          type: array
+          description: "Its repos, first to last. Core always sends it; events stored before projects held several lack it"
+          items: { $ref: "#/components/schemas/ProjectRepo" }
+    ProjectRepo:
+      type: object
+      required: [id, name, repo_url, default_branch, position]
+      properties:
+        id: { type: string }
+        name: { type: string, description: "Short and unique in the project, like api" }
+        repo_url: { type: string }
+        default_branch: { type: [string, "null"], description: "The branch sessions start from; the repo's default when null" }
+        position: { type: integer, description: "Its place in the project, from 0" }
+    NewProjectRepo:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, description: "https://, ssh:// or git@" }
+        name: { type: string, description: "Letters, digits, ., _ and -; the last part of the URL without .git when left out" }
+        default_branch: { type: string, description: "On a https://github.com repo with a GitHub login on Core: filled from GitHub when left out, and checked there (422 if the repo lacks it)" }
     AgentInfo:
       type: object
       required: [id, name, ready]
@@ -1069,6 +1133,8 @@ components:
         runner_id: "dev_01JF90…"
         created_at: "2026-12-04T10:00:00Z"
         updated_at: "2026-12-04T10:00:00Z"
+        repos:
+          - { id: "rep_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, position: 0 }
     Session:
       value:
         id: "ses_01JF91…"

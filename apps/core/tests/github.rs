@@ -225,6 +225,20 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
         .await
         .assert_status(422)
         .assert_see("The repo has no branch with that name");
+    // Each repo of a project gets its branch the same way, at creation and when added.
+    let several =
+        create(json!({ "name": "f", "repos": [{ "url": "https://github.com/example/demo.git" }] }))
+            .await;
+    several.assert_created().assert_json(
+        json!({ "default_branch": "development", "repos": [{ "default_branch": "development" }] }),
+    );
+    let several = several.json()["id"].as_str().unwrap().to_owned();
+    app.post(format!("/api/projects/{several}/repos"))
+        .token(&token)
+        .json(json!({ "url": "https://github.com/example/demo", "name": "again", "default_branch": "master" }))
+        .await
+        .assert_status(422)
+        .assert_see("The repo has no branch with that name");
     // Other hosts aren't asked.
     create(json!({ "name": "e", "repo_url": "https://gitlab.com/example/demo.git", "default_branch": "master" }))
         .await

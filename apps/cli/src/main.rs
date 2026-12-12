@@ -61,10 +61,10 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::End { session } => sessions::act(&session, "end"),
         Command::Projects => projects::list(json),
         Command::Project(ProjectCommand::Add {
-            name,
+            items,
             repo,
             machine,
-        }) => projects::add(&name, repo.as_deref(), machine.as_deref(), json),
+        }) => projects::add(items, repo, machine.as_deref(), json),
         Command::Login { name, api_key } => logins::login(&name, api_key),
         Command::Logout { name } => logins::logout(&name),
         Command::Logins => logins::list(json),

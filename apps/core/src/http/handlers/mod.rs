@@ -7,6 +7,7 @@ pub mod link;
 pub mod logins;
 pub mod me;
 pub mod pair;
+pub mod project_repos;
 pub mod projects;
 pub mod runners;
 pub mod session_actions;

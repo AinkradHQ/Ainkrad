@@ -4,8 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    devices, events, github, health, link, logins, me, pair, projects, runners, session_actions,
-    session_history, sessions,
+    devices, events, github, health, link, logins, me, pair, project_repos, projects, runners,
+    session_actions, session_history, sessions,
 };
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
@@ -44,6 +44,11 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}", projects::show);
             route.patch("/projects/{project}", projects::update);
             route.delete("/projects/{project}", projects::destroy);
+            route.post("/projects/{project}/repos", project_repos::store);
+            route.delete(
+                "/projects/{project}/repos/{project_repo}",
+                project_repos::destroy,
+            );
             route.get("/sessions", sessions::index);
             route.post("/sessions", sessions::store);
             route.get("/sessions/{session}", sessions::show);

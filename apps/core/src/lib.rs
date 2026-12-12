@@ -14,6 +14,7 @@ pub mod listeners;
 pub mod logins;
 pub mod models;
 pub mod pairing;
+pub mod project_repos;
 pub mod projects;
 pub mod routes;
 pub mod session_machine;
