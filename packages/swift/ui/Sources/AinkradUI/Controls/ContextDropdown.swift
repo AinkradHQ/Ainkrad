@@ -29,6 +29,8 @@ private struct ContextDropdown: ViewModifier {
                     .allowsHitTesting(open)
                     .accessibilityHidden(true)
             }
+            // VoiceOver and other assistive tools open the same menu without a mouse.
+            .accessibilityAction(named: "Show Menu") { open = true }
             // Watch right clicks only while the pointer is over the view, so a long list keeps no monitors.
             .onHover { inside in inside ? watch() : stop() }
             .onDisappear { stop() }

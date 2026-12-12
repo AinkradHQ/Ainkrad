@@ -109,6 +109,7 @@ final class SessionsModel {
             self.noteSent(prompt, to: session.id)
             self.selection = session.id
             self.draft.text = ""
+            SessionAlerts.askOnce()
         }
     }
 

@@ -154,6 +154,8 @@ private struct PlanTab: View {
 /// The files it read, edited or searched, newest last; a click copies the path.
 struct FilesTab: View {
     let steps: [SessionTimeline.Step]
+    @Environment(SessionsModel.self) private var model
+    @State private var copied: String?
 
     var body: some View {
         let files = Self.files(steps)
@@ -163,9 +165,15 @@ struct FilesTab: View {
         } else {
             VStack(alignment: .leading, spacing: Space.s2) {
                 ForEach(files, id: \.path) { file in
+                    let edited = file.kind == .edit
                     Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(file.path, forType: .string)
+                        if edited {
+                            model.open(.changes)
+                        } else {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(file.path, forType: .string)
+                            copied = file.path
+                        }
                     } label: {
                         HStack(spacing: Space.s2) {
                             Image(systemName: StepText.symbol(file.kind)).foregroundStyle(GlassInk.tertiary)
@@ -173,13 +181,17 @@ struct FilesTab: View {
                             Text((file.path as NSString).lastPathComponent).foregroundStyle(GlassInk.primary)
                             Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(GlassInk.tertiary)
                                 .truncationMode(.head)
+                            Spacer(minLength: Space.s2)
+                            if copied == file.path {
+                                Text("Copied").foregroundStyle(GlassInk.tertiary).transition(.opacity)
+                            }
                         }
                         .coreFont(size: MacTextSize.detail)
                         .lineLimit(1)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(CoreQuietPressStyle())
-                    .help("Copy \(file.path)")
+                    .help(edited ? "Show its changes" : "Copy \(file.path)")
                 }
             }
         }

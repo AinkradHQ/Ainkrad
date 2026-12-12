@@ -8,6 +8,16 @@ import Testing
 struct ShellModelTests {
     private func items(_ n: Int) -> [ShellItem] { (0..<n).map { ShellItem(id: "\($0)", title: "t\($0)", detail: "") } }
 
+    @Test func aScreenAskedForWhileLockedOpensOnUnlock() {
+        let other = Scratch()
+        let shell = ShellModel(defaults: other.defaults)
+        shell.locked = true
+        shell.go(.sessions)
+        #expect(shell.route != .sessions)
+        shell.locked = false
+        #expect(shell.route == .sessions)
+    }
+
     @Test func unknownCountsStayQuiet() {
         let shell = ShellModel()
         #expect(shell.link == .notConnected)

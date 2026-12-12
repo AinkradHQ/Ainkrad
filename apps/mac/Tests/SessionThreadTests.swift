@@ -81,6 +81,27 @@ struct SessionThreadTests {
         #expect(Int(span.upperBound.timeIntervalSince(span.lowerBound) - waited) == 4)
     }
 
+    @Test func twoThousandUpdatesFoldIntoBlocksQuickly() throws {
+        var rows: [(Int, String, String)] = [(0, "user", #"{"text":"Go"}"#)]
+        for i in 1...2_000 {
+            rows.append(
+                i % 4 == 0
+                    ? (
+                        i, "acp",
+                        #"{"sessionUpdate":"tool_call","toolCallId":"t\#(i)","title":"Read a\#(i).ts","kind":"read","status":"completed"}"#
+                    )
+                    : (
+                        i, "acp",
+                        #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"word \#(i) "}}"#
+                    ))
+        }
+        let items = try timeline(rows).items
+        let clock = ContinuousClock()
+        let took = clock.measure { _ = ThreadBlock.blocks(items) }
+        print("blocks for \(items.count) items: \(took)")
+        #expect(took < .milliseconds(16))
+    }
+
     @Test func theRowReadsTheFirstSentenceOfProse() {
         #expect(SessionsModel.firstSentence("```swift\nlet a = 1\n```\n**Done.** Tests pass now. More.") == "Done.")
         #expect(SessionsModel.firstSentence("| a | b |\n## Fixed the login\nDetails") == "Fixed the login")

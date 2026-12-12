@@ -100,6 +100,8 @@ public struct CoreDiffView: View {
         self.maxHeight = maxHeight
     }
 
+    @State private var width: CGFloat = 0
+
     public var body: some View {
         ScrollView([.vertical, .horizontal]) {
             VStack(alignment: .leading, spacing: 0) {
@@ -116,7 +118,10 @@ public struct CoreDiffView: View {
             .coreFont(size: MacTextSize.meta, design: .monospaced)
             .textSelection(.enabled)
             .padding(.vertical, Space.s1)
+            // At least as wide as the well, so the line fills span it; longer lines scroll sideways.
+            .frame(minWidth: width, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .scrollIndicators(.automatic)
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)

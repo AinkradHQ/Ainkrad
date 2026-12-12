@@ -4,7 +4,8 @@ import Foundation
 import UserNotifications
 
 /// macOS notifications for AI Sessions while Ainkrad is in the background: one when a session starts asking, one when
-/// it finishes a turn. Clicking one opens that session. Asks for permission the first time it has something to say.
+/// it finishes a turn. Clicking one opens that session. Permission is asked once, in front, right after you start your
+/// first AI Session: the moment it's clear why Ainkrad would want to tell you something.
 @MainActor
 final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     private let shell: ShellModel
@@ -40,7 +41,7 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
             case .waiting where seen[session.id] == .working:
                 post(session, title: "\(session.title) is ready", body: "It finished. Reply or review its changes.")
             case .failed:
-                post(session, title: "\(session.title) stopped", body: session.error ?? "It stopped with an error.")
+                post(session, title: "\(session.title) stopped", body: PlainError.sentence(session.error))
             default: continue
             }
         }
@@ -55,8 +56,18 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
             identifier: "\(session.id)-\(session.state.rawValue)", content: content, trigger: nil)
         Task {
             let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+            // Never ask from the background: a prompt out of nowhere gets denied.
+            guard await center.notificationSettings().authorizationStatus == .authorized else { return }
             try? await center.add(request)
+        }
+    }
+
+    /// Asks macOS for permission to notify, if it was never asked. Call it right after the person starts a session.
+    static func askOnce() {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
         }
     }
 

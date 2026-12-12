@@ -48,12 +48,21 @@ final class ShellModel {
         self.defaults = defaults
         settings = SettingsNavigator(defaults: defaults)
     }
+    /// The screen asked for while the shell was locked, opened when it unlocks.
+    @ObservationIgnored private var heldRoute: Route?
     /// The window is in full screen: the top bar holds the system's lights (`FullScreenLights`). Set by the top bar.
     var fullScreen = false
     /// No Core yet: Setup covers the screen and every command, key and swipe waits (`SetupModel.visible`).
     var locked = false {
         didSet {
-            guard locked else { return }
+            guard locked else {
+                // A screen asked for while it was held (Go → AI Sessions at launch, under the lock) opens now.
+                if let route = heldRoute {
+                    heldRoute = nil
+                    go(route)
+                }
+                return
+            }
             settingsOpen = false
             launcherOpen = false
             openMenu = nil
@@ -94,7 +103,10 @@ final class ShellModel {
     /// Shows a screen: the desktop, an open window, or a new window for an app that is not open.
     /// Settings open as the overlay unless the person chose a window for them.
     func go(_ route: Route) {
-        guard !locked else { return }
+        guard !locked else {
+            heldRoute = route
+            return
+        }
         launcherOpen = false
         openMenu = nil
         if route == .settings, SettingsPlace(defaults) == .overlay {

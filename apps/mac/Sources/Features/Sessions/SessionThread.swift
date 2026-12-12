@@ -57,7 +57,9 @@ private struct ThreadScroll: View {
                 }
                 .frame(maxWidth: SessionStart.width, alignment: .leading)
                 .padding(.horizontal, Space.s6)
-                .padding(.vertical, Space.s4)
+                // Room above the first message and below the last, so neither touches the header or the box.
+                .padding(.top, Space.s6)
+                .padding(.bottom, Space.s8)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.automatic)
@@ -86,10 +88,11 @@ private struct ThreadScroll: View {
 }
 
 extension View {
-    /// A short thread starts at the top, like a page; a long one opens at its newest message.
+    /// A short thread sits on the box, like a chat, with no empty band above the ask; a long one opens at its newest
+    /// message.
     @ViewBuilder fileprivate func threadAnchors() -> some View {
         if #available(macOS 15, *) {
-            defaultScrollAnchor(.top, for: .alignment).defaultScrollAnchor(.bottom, for: .initialOffset)
+            defaultScrollAnchor(.bottom, for: .alignment).defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
             defaultScrollAnchor(.bottom)
         }
