@@ -423,6 +423,7 @@ paths:
                 runner_id: { type: string, description: "Defaults to the project's machine" }
                 branch: { type: string }
                 mode: { type: string }
+                model: { type: string, description: "One of the models the agent offers; its default when left out" }
       responses:
         "201":
           description: Started

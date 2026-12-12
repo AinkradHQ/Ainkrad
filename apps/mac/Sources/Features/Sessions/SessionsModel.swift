@@ -95,6 +95,7 @@ final class SessionsModel {
             return
         }
         let mode = draft.startMode(in: stores)
+        let model = draft.startModel(in: stores)
         let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         await send { core throws(CoreError) in
             let session = try await core.call {
@@ -102,7 +103,7 @@ final class SessionsModel {
                     body: .json(
                         .init(
                             projectId: project.id, agent: agent, prompt: prompt, runnerId: runner, branch: nil,
-                            mode: mode))
+                            mode: mode, model: model))
                 ).created.body.json
             }
             self.stores.sessions.upsert(session)
@@ -301,7 +302,7 @@ final class SessionsModel {
                     body: .json(
                         .init(
                             projectId: session.projectId, agent: session.agent, prompt: text,
-                            runnerId: session.runnerId, branch: nil, mode: nil))
+                            runnerId: session.runnerId, branch: nil, mode: nil, model: nil))
                 ).created.body.json
             }
             self.stores.sessions.upsert(again)

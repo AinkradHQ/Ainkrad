@@ -108,7 +108,8 @@ struct SessionListTests {
         ])
         let claude = Components.Schemas.AgentInfo(
             id: "claude", name: "Claude Code", ready: true,
-            modes: [.init(id: "default", name: "Manual"), .init(id: "plan", name: "Plan")])
+            modes: [.init(id: "default", name: "Manual"), .init(id: "plan", name: "Plan")],
+            models: [.init(id: "sonnet", name: "Sonnet"), .init(id: "opus", name: "Opus")])
         stores.runners.load([
             Runner(
                 id: "off", name: "studio", platform: "macos", online: false, agents: [], version: nil, lastSeenAt: nil),
@@ -125,6 +126,11 @@ struct SessionListTests {
         #expect(draft.startMode(in: stores) == nil)
         draft.mode = "plan"
         #expect(draft.startMode(in: stores) == "plan")
+        // Models work the same way.
+        draft.model = "gpt-5"
+        #expect(draft.startModel(in: stores) == nil)
+        draft.model = "opus"
+        #expect(draft.startModel(in: stores) == "opus")
         // Picking the offline machine on purpose keeps it, with no reason line.
         draft.runner = "off"
         #expect(draft.runner(in: stores)?.id == "off")

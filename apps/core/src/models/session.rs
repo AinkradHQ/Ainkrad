@@ -52,6 +52,7 @@ pub struct Session {
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub pr_url: Option<String>,
+    pub model: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

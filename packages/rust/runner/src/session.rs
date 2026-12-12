@@ -229,6 +229,8 @@ async fn resume(
         base: meta.base,
         prompt,
         mode,
+        // The resumed agent session keeps the model it was started with.
+        model: None,
         env: BTreeMap::new(),
         login: None,
         github: None,
@@ -373,6 +375,7 @@ impl Session {
         let cwd = json!({ "cwd": work, "mcpServers": [] });
         // The modes the agent offers; each agent names its own, so another agent's mode is skipped, not sent.
         let offered: Vec<String>;
+        let answer: Value;
         match &start.resume {
             Some(Resume { acp_session_id }) if resumable => {
                 let mut params = cwd;
@@ -381,12 +384,14 @@ impl Session {
                 let loaded = session.call("session/load", params).await?;
                 session.loading = false;
                 offered = mode_ids(&loaded);
+                answer = loaded;
                 session.meta.acp_id.clone_from(acp_session_id);
             }
             resume => {
                 let new = session.call("session/new", cwd).await?;
                 offered = mode_ids(&new);
                 session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
+                answer = new.clone();
                 if resume.is_some() {
                     let note = "This agent can't reload a session, so it starts a new one: it doesn't remember the earlier turns.";
                     session.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
@@ -405,6 +410,30 @@ impl Session {
             match session.call("session/set_mode", params).await {
                 Err(Stop::Failed(why)) => {
                     tracing::warn!(session = %session.id, %why, "mode not set")
+                }
+                Err(stop) => return Err(stop),
+                Ok(_) => {}
+            }
+        }
+        // The model, like the mode, is a preference: one the agent doesn't offer is skipped.
+        let model_option = answer["configOptions"]
+            .as_array()
+            .and_then(|options| options.iter().find(|o| o["category"] == "model"))
+            .and_then(|o| o["id"].as_str());
+        let offers_model = |model: &String| {
+            crate::agents::Offers::from_session(&answer)
+                .models
+                .iter()
+                .any(|m| &m.id == model)
+        };
+        if let (Some(config_id), Some(model)) =
+            (model_option, start.model.clone().filter(offers_model))
+        {
+            let params =
+                json!({ "sessionId": session.meta.acp_id, "configId": config_id, "value": model });
+            match session.call("session/set_config_option", params).await {
+                Err(Stop::Failed(why)) => {
+                    tracing::warn!(session = %session.id, %why, "model not set")
                 }
                 Err(stop) => return Err(stop),
                 Ok(_) => {}

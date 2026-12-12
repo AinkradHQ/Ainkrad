@@ -21,6 +21,9 @@ pub struct NewSession {
     branch: Option<String>,
     #[validate(max_length(100))]
     mode: Option<String>,
+    /// One of the models the agent offers (its machine reports them).
+    #[validate(max_length(200))]
+    model: Option<String>,
 }
 
 #[laravel::input]
@@ -76,6 +79,7 @@ pub async fn store(
         runner_id: input.runner_id,
         branch: input.branch,
         mode: input.mode,
+        model: input.model,
     })
     .await?;
     Ok((StatusCode::CREATED, Json(session.to_api())))

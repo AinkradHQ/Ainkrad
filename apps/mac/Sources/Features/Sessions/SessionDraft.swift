@@ -24,6 +24,8 @@ struct SessionDraft {
     var agent: String?
     /// The mode picked, by the agent's own id; nil starts it in the agent's own first mode.
     var mode: String?
+    /// The model picked, by the agent's own id; nil starts it on the agent's default.
+    var model: String?
 
     /// The project it starts in: the one picked, else the one worked in last, else the first.
     func project(in stores: CoreStores) -> Project? {
@@ -60,6 +62,18 @@ struct SessionDraft {
     func startMode(in stores: CoreStores) -> String? {
         guard let mode, modes(in: stores).contains(where: { $0.id == mode }) else { return nil }
         return mode
+    }
+
+    /// The models the chosen agent offers, its default first; empty when its machine hasn't said.
+    func models(in stores: CoreStores) -> [Components.Schemas.Choice] {
+        let id = agent(in: stores)
+        return agents(in: stores).first { $0.id == id }?.models ?? []
+    }
+
+    /// The model it starts on: the one picked if the agent offers it, else nil (the agent's default).
+    func startModel(in stores: CoreStores) -> String? {
+        guard let model, models(in: stores).contains(where: { $0.id == model }) else { return nil }
+        return model
     }
 
     /// The agents that machine can run now.

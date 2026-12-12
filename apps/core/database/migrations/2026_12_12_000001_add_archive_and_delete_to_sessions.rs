@@ -9,6 +9,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.timestamp("deleted_at").nullable();
             // The pull request opened from its branch.
             table.text("pr_url").nullable();
+            // The model it started with, kept so a start sent again asks for the same one.
+            table.string("model").nullable();
         })
         .await
 }

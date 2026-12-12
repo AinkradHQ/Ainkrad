@@ -23,6 +23,7 @@ pub struct NewSession {
     pub runner_id: Option<String>,
     pub branch: Option<String>,
     pub mode: Option<String>,
+    pub model: Option<String>,
 }
 
 /// Creates a session and sends its start to the machine.
@@ -49,6 +50,7 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
             title: title_for(&new.prompt),
             state: State::Starting,
             mode: new.mode.clone(),
+            model: new.model.clone(),
             branch: branch.clone(),
             // `HEAD` is the repo's default branch, for a project that names none.
             base: new
@@ -101,6 +103,7 @@ async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Re
         base: session.base.clone(),
         prompt: session.prompt.clone(),
         mode: session.mode.clone(),
+        model: session.model.clone(),
         env: Default::default(),
         login,
         github: crate::github::for_start().await?,

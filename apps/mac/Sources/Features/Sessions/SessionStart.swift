@@ -49,6 +49,7 @@ struct SessionStart: View {
                         ) {
                             AgentPicker()
                             ModePicker()
+                            ModelPicker()
                         }
                     }
                     if !first { PickUp() }
@@ -138,6 +139,25 @@ private struct ModePicker: View {
                     CoreDropdownItem(
                         mode.name, id: mode.id, symbol: ModeSymbol.of(mode.id), checked: mode.id == current.id
                     ) { model.draft.mode = mode.id }
+                }
+            }
+        }
+    }
+}
+
+/// The model it starts on, from the ones the agent offers; hidden until its machine reports them.
+private struct ModelPicker: View {
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        let models = model.draft.models(in: model.stores)
+        if let first = models.first, models.count > 1 {
+            let current = models.first { $0.id == model.draft.startModel(in: model.stores) } ?? first
+            QuietPicker(symbol: "cpu", title: current.name, help: "Pick the model it answers with") {
+                models.map { choice in
+                    CoreDropdownItem(choice.name, id: choice.id, checked: choice.id == current.id) {
+                        model.draft.model = choice.id
+                    }
                 }
             }
         }
