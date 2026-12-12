@@ -60,7 +60,7 @@ fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
         session_id: id.clone(),
         agent: agent.into(),
         repo_url: None,
-        branch: "ainkrad/test".into(),
+        branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: prompt.into(),
         mode: None,

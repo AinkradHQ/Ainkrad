@@ -162,14 +162,18 @@ pub enum Down {
         /// The session.
         session_id: SessionId,
     },
-    /// Commit what the session changed (with `message`) and push its branch to the repo.
-    /// Answered by [`Up::Reply`] with `{branch}`.
+    /// Push one of the session's branches to the repo; on the branch checked out, commit what is
+    /// left uncommitted (with `message`) first. Answered by [`Up::Reply`] with
+    /// `{branch, subject, current, names}`: `subject` is its last commit's.
     #[serde(rename = "session.push")]
     SessionPush {
         /// Echoed in the reply.
         req: u64,
         /// The session.
         session_id: SessionId,
+        /// The branch; the one checked out when absent. In a detached worktree, it is made.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
         /// The commit message, for changes not yet committed.
         message: String,
     },
@@ -230,8 +234,10 @@ pub struct SessionStart {
     /// The repo to clone, if the project has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_url: Option<String>,
-    /// The branch to create for the session.
-    pub branch: String,
+    /// A branch to start on; without one the worktree starts detached at `base` and the agent
+    /// makes its own branches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// The branch it starts from.
     pub base: String,
     /// The first prompt.

@@ -58,14 +58,14 @@ impl Workspace {
     }
 
     /// Makes the session's worktree: clones the repo (or fetches it, if cloned before) and adds
-    /// a worktree on a new `branch` from `base` (`HEAD` = the repo's default branch). Without a
-    /// repo, an empty folder. If the worktree is already there (a start sent twice, a restart),
-    /// it is kept as it is.
+    /// a worktree at `base` (`HEAD` = the repo's default branch): on a new `branch` when one is
+    /// given, else detached, for the agent to make its own branches. Without a repo, an empty
+    /// folder. If the worktree is already there (a start sent twice, a restart), it is kept as it is.
     pub fn prepare(
         &self,
         session: &str,
         repo_url: Option<&str>,
-        branch: &str,
+        branch: Option<&str>,
         base: &str,
     ) -> Result<PathBuf> {
         let work = self.worktree(session);
@@ -76,7 +76,9 @@ impl Workspace {
             fs::create_dir_all(&work).map_err(|source| io(&work, source))?;
             return Ok(work);
         };
-        check_branch(branch)?;
+        if let Some(branch) = branch {
+            check_branch(branch)?;
+        }
         check_branch(base)?;
         let _one_at_a_time = GIT
             .lock()
@@ -132,51 +134,141 @@ impl Workspace {
             return Err(Error::Git(said));
         }
         fs::create_dir_all(self.dir.join("work")).map_err(|source| io(&self.dir, source))?;
-        git(
-            &repo,
-            [
-                "worktree",
-                "add",
-                "--quiet",
-                "--no-track",
-                "-b",
-                branch,
-                &path_arg(&work),
-                &start,
-            ],
-        )?;
-        // Kept with the branch, so the diff knows its base for as long as the worktree lives.
-        git(
-            &repo,
-            ["config", &format!("branch.{branch}.ainkradbase"), base],
-        )?;
+        // Logged, so [`Workspace::branches`] can tell which branches this worktree switched to.
+        git(&repo, ["config", "core.logAllRefUpdates", "true"])?;
+        let path = path_arg(&work);
+        match branch {
+            Some(branch) => git(
+                &repo,
+                [
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--no-track",
+                    "-b",
+                    branch,
+                    &path,
+                    &start,
+                ],
+            )?,
+            None => git(
+                &repo,
+                ["worktree", "add", "--quiet", "--detach", &path, &start],
+            )?,
+        };
+        // Kept with the repo, so the diff knows the base for as long as the worktree lives.
+        git(&repo, ["config", &base_key(session), base])?;
         Ok(work)
     }
 
-    /// Commits what the session changed, if anything is left uncommitted, and pushes its branch to
-    /// `origin`. `env` holds the GitHub credential helper. Returns the branch.
+    /// Pushes `branch` (the one checked out, when `None`) to `origin`. On the branch checked out,
+    /// what is left uncommitted is committed first with `message`; in a detached worktree,
+    /// `branch` is made first. `env` holds the GitHub credential helper.
     pub fn push(
         &self,
         session: &str,
+        branch: Option<&str>,
         message: &str,
         env: &BTreeMap<String, String>,
-    ) -> Result<String> {
+    ) -> Result<Pushed> {
         let work = self.worktree(session);
         if !work.join(".git").exists() {
             return Err(Error::Git("This AI Session has no repo to push to.".into()));
         }
-        let branch = text(&git(&work, ["branch", "--show-current"])?)
+        let current = current_branch(&work)?;
+        let Some(branch) = branch.map(str::to_owned).or_else(|| current.clone()) else {
+            return Err(Error::Git("Name a branch for these changes first.".into()));
+        };
+        check_branch(&branch)?;
+        if current.is_none() {
+            git(&work, ["switch", "--quiet", "-c", &branch])?;
+        } else if !has_branch(&work, &branch)? {
+            return Err(Error::Git(format!(
+                "This AI Session has no branch `{branch}`."
+            )));
+        }
+        if current.is_none() || current.as_deref() == Some(branch.as_str()) {
+            git(&work, ["add", "-A"])?;
+            // Exit 1: something is staged.
+            let staged = run(&work, ["diff", "--cached", "--quiet"], &[0, 1], env)?;
+            if staged.status.code() == Some(1) {
+                run(&work, ["commit", "-q", "-m", message], &[0], env)?;
+            }
+        }
+        let tip = format!("refs/heads/{branch}");
+        let refspec = format!("{tip}:{tip}");
+        run(&work, ["push", "-q", "origin", &refspec], &[0], env)?;
+        let subject = text(&git(&work, ["log", "-1", "--format=%s", &tip])?)
             .trim()
             .to_owned();
-        git(&work, ["add", "-A"])?;
-        // Exit 1: something is staged.
-        let staged = run(&work, ["diff", "--cached", "--quiet"], &[0, 1], env)?;
-        if staged.status.code() == Some(1) {
-            run(&work, ["commit", "-q", "-m", message], &[0], env)?;
+        Ok(Pushed { branch, subject })
+    }
+
+    /// The branch checked out (`None` while detached) and every branch this worktree switched to
+    /// that still exists, oldest first; the base branch is never one of them.
+    pub fn branches(&self, session: &str) -> Result<(Option<String>, Vec<String>)> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Ok((None, Vec::new()));
         }
-        let refspec = format!("HEAD:refs/heads/{branch}");
-        run(&work, ["push", "-q", "-u", "origin", &refspec], &[0], env)?;
-        Ok(branch)
+        let current = current_branch(&work)?;
+        // Exit 128: no reflog yet.
+        let log = text(&run(
+            &work,
+            ["reflog", "show", "--format=%gs", "HEAD"],
+            &[0, 128],
+            &BTreeMap::new(),
+        )?);
+        // Exit 128: origin names no default branch.
+        let base = text(&run(
+            &work,
+            ["rev-parse", "--abbrev-ref", "origin/HEAD"],
+            &[0, 128],
+            &BTreeMap::new(),
+        )?);
+        let mut skip = vec![
+            base.trim().trim_start_matches("origin/").to_owned(),
+            self.base(session)?,
+        ];
+        let mut names = Vec::new();
+        let visited = log
+            .lines()
+            .rev()
+            .filter_map(|line| line.strip_prefix("checkout: moving from "))
+            .filter_map(|line| line.rsplit_once(" to ").map(|(_, to)| to.to_owned()));
+        for name in visited.chain(current.clone()) {
+            if !skip.contains(&name) && has_branch(&work, &name)? {
+                skip.push(name.clone());
+                names.push(name);
+            }
+        }
+        Ok((current, names))
+    }
+
+    /// The branch the session started from, as Core named it (`HEAD` = the default branch).
+    fn base(&self, session: &str) -> Result<String> {
+        let work = self.worktree(session);
+        // A worktree from before the base was kept per session has it under its branch.
+        let keys = [
+            base_key(session),
+            format!(
+                "branch.{}.ainkradbase",
+                current_branch(&work)?.unwrap_or_default()
+            ),
+        ];
+        for key in keys {
+            // Exit 1: not set.
+            let found = text(&run(
+                &work,
+                ["config", "--get", &key],
+                &[0, 1],
+                &BTreeMap::new(),
+            )?);
+            if !found.trim().is_empty() {
+                return Ok(found.trim().to_owned());
+            }
+        }
+        Ok("HEAD".to_owned())
     }
 
     /// Snapshots the session's files, committed or not, as a commit that changes nothing: its
@@ -295,24 +387,7 @@ impl Workspace {
         if !work.join(".git").exists() {
             return Ok(Vec::new());
         }
-        let branch = text(&git(&work, ["branch", "--show-current"])?)
-            .trim()
-            .to_owned();
-        let key = format!("branch.{branch}.ainkradbase");
-        // Exit 1: no base recorded (a worktree from before it was), so the default branch.
-        let base = text(&run(
-            &work,
-            ["config", "--get", &key],
-            &[0, 1],
-            &BTreeMap::new(),
-        )?)
-        .trim()
-        .to_owned();
-        let base = if base.is_empty() {
-            "HEAD".to_owned()
-        } else {
-            base
-        };
+        let base = self.base(session)?;
         check_branch(&base)?;
         let from = text(&git(
             &work,
@@ -407,6 +482,39 @@ impl Workspace {
 }
 
 /// A branch name git accepts that can't be read as an option.
+/// What [`Workspace::push`] pushed: the branch and its last commit's subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pushed {
+    /// The branch.
+    pub branch: String,
+    /// The subject of its last commit.
+    pub subject: String,
+}
+
+/// The repo config key that keeps a session's base.
+fn base_key(session: &str) -> String {
+    format!("ainkrad.{session}.base")
+}
+
+fn current_branch(work: &Path) -> Result<Option<String>> {
+    let name = text(&git(work, ["branch", "--show-current"])?)
+        .trim()
+        .to_owned();
+    Ok((!name.is_empty()).then_some(name))
+}
+
+fn has_branch(work: &Path, name: &str) -> Result<bool> {
+    let tip = format!("refs/heads/{name}");
+    // Exit 1: no such branch.
+    let found = run(
+        work,
+        ["show-ref", "--verify", "--quiet", &tip],
+        &[0, 1],
+        &BTreeMap::new(),
+    )?;
+    Ok(found.status.success())
+}
+
 fn check_branch(name: &str) -> Result<()> {
     let ok = name == "HEAD"
         || (!name.starts_with('-')

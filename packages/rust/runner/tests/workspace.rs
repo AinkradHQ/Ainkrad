@@ -51,7 +51,7 @@ fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
     let workspace = Workspace::at(tmp.path().join("machine"));
 
     let work = workspace
-        .prepare("ses_1", Some(&url), "ainkrad/fix-it", "HEAD")
+        .prepare("ses_1", Some(&url), Some("ainkrad/fix-it"), "HEAD")
         .unwrap();
     assert_eq!(
         fs::read_to_string(work.join("README.md")).unwrap(),
@@ -68,7 +68,7 @@ fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
     fs::write(work.join("notes.txt"), "mine\n").unwrap();
     assert_eq!(
         workspace
-            .prepare("ses_1", Some(&url), "ainkrad/fix-it", "HEAD")
+            .prepare("ses_1", Some(&url), Some("ainkrad/fix-it"), "HEAD")
             .unwrap(),
         work
     );
@@ -78,19 +78,19 @@ fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
     fs::write(tmp.path().join("origin/README.md"), "hello again\n").unwrap();
     git(&tmp.path().join("origin"), &["commit", "-qam", "second"]);
     let second = workspace
-        .prepare("ses_2", Some(&url), "ainkrad/second", "HEAD")
+        .prepare("ses_2", Some(&url), Some("ainkrad/second"), "HEAD")
         .unwrap();
     assert_eq!(
         fs::read_to_string(second.join("README.md")).unwrap(),
         "hello again\n"
     );
     let third = workspace
-        .prepare("ses_3", Some(&url), "ainkrad/third", "dev")
+        .prepare("ses_3", Some(&url), Some("ainkrad/third"), "dev")
         .unwrap();
     assert!(third.join("dev.txt").exists());
     // A base the repo doesn't have says so, not "invalid reference: origin/master".
     let error = workspace
-        .prepare("ses_4", Some(&url), "ainkrad/fourth", "master")
+        .prepare("ses_4", Some(&url), Some("ainkrad/fourth"), "master")
         .unwrap_err()
         .to_string();
     assert!(
@@ -104,7 +104,7 @@ fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
 fn without_a_repo_a_session_gets_an_empty_folder() {
     let tmp = tempfile::tempdir().unwrap();
     let work = Workspace::at(tmp.path())
-        .prepare("ses_1", None, "ainkrad/x", "HEAD")
+        .prepare("ses_1", None, Some("ainkrad/x"), "HEAD")
         .unwrap();
     assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
     assert_eq!(Workspace::at(tmp.path()).diff("ses_1").unwrap(), vec![]);
@@ -117,13 +117,13 @@ fn bad_names_and_unreachable_repos_say_so() {
     let workspace = Workspace::at(tmp.path().join("machine"));
     for branch in ["-x", "a..b", "a b"] {
         let error = workspace
-            .prepare("ses_1", Some(&url), branch, "HEAD")
+            .prepare("ses_1", Some(&url), Some(branch), "HEAD")
             .unwrap_err()
             .to_string();
         assert!(error.contains("isn't a branch name"), "{error}");
     }
     let error = workspace
-        .prepare("ses_2", Some("/nowhere/at/all"), "ainkrad/x", "HEAD")
+        .prepare("ses_2", Some("/nowhere/at/all"), Some("ainkrad/x"), "HEAD")
         .unwrap_err()
         .to_string();
     assert!(error.starts_with("git clone failed:"), "{error}");
@@ -136,7 +136,7 @@ fn the_diff_has_commits_edits_and_new_files() {
     let url = origin(&tmp.path().join("origin"));
     let workspace = Workspace::at(tmp.path().join("machine"));
     let work = workspace
-        .prepare("ses_1", Some(&url), "ainkrad/fix-it", "HEAD")
+        .prepare("ses_1", Some(&url), Some("ainkrad/fix-it"), "HEAD")
         .unwrap();
     assert_eq!(workspace.diff("ses_1").unwrap(), vec![]);
 
@@ -150,7 +150,7 @@ fn the_diff_has_commits_edits_and_new_files() {
     git(&tmp.path().join("origin"), &["add", "."]);
     git(&tmp.path().join("origin"), &["commit", "-qm", "elsewhere"]);
     workspace
-        .prepare("ses_2", Some(&url), "ainkrad/second", "HEAD")
+        .prepare("ses_2", Some(&url), Some("ainkrad/second"), "HEAD")
         .unwrap();
 
     let files = workspace.diff("ses_1").unwrap();
@@ -176,7 +176,7 @@ fn a_huge_diff_keeps_the_list_and_drops_only_patches_that_dont_fit() {
     let url = origin(&tmp.path().join("origin"));
     let workspace = Workspace::at(tmp.path().join("machine"));
     let work = workspace
-        .prepare("ses_1", Some(&url), "ainkrad/big", "HEAD")
+        .prepare("ses_1", Some(&url), Some("ainkrad/big"), "HEAD")
         .unwrap();
     let line = "x".repeat(99) + "\n";
     fs::write(work.join("a-big.txt"), line.repeat(15_000)).unwrap();
@@ -197,7 +197,7 @@ fn a_push_commits_what_is_left_and_sends_the_branch() {
     let url = origin(&tmp.path().join("origin"));
     let ws = Workspace::at(tmp.path().join("state"));
     let work = ws
-        .prepare("ses_1", Some(&url), "ainkrad/fix", "main")
+        .prepare("ses_1", Some(&url), Some("ainkrad/fix"), "main")
         .unwrap();
     fs::write(work.join("fix.txt"), "fixed\n").unwrap();
     let who = [
@@ -210,7 +210,11 @@ fn a_push_commits_what_is_left_and_sends_the_branch() {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-    assert_eq!(ws.push("ses_1", "Fix it", &env).unwrap(), "ainkrad/fix");
+    let pushed = ws.push("ses_1", None, "Fix it", &env).unwrap();
+    assert_eq!(
+        (pushed.branch.as_str(), pushed.subject.as_str()),
+        ("ainkrad/fix", "Fix it")
+    );
     let origin = tmp.path().join("origin");
     assert_eq!(
         git(&origin, &["log", "-1", "--format=%s", "ainkrad/fix"]),
@@ -218,10 +222,77 @@ fn a_push_commits_what_is_left_and_sends_the_branch() {
     );
     assert_eq!(git(&origin, &["show", "ainkrad/fix:fix.txt"]), "fixed");
     // Nothing new: it pushes again without an empty commit.
-    ws.push("ses_1", "Again", &env).unwrap();
+    ws.push("ses_1", None, "Again", &env).unwrap();
     assert_eq!(
         git(&origin, &["log", "-1", "--format=%s", "ainkrad/fix"]),
         "Fix it"
+    );
+}
+
+#[test]
+fn the_agent_makes_its_branches_and_each_one_pushes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let origin = tmp.path().join("origin");
+    let ws = Workspace::at(tmp.path().join("state"));
+    let env = [
+        ("GIT_AUTHOR_NAME", "Test"),
+        ("GIT_AUTHOR_EMAIL", "test@example.com"),
+        ("GIT_COMMITTER_NAME", "Test"),
+        ("GIT_COMMITTER_EMAIL", "test@example.com"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect();
+
+    // It starts detached at the base, with no branch of its own.
+    let work = ws.prepare("ses_1", Some(&url), None, "HEAD").unwrap();
+    assert_eq!(ws.branches("ses_1").unwrap(), (None, vec![]));
+    assert!(ws.push("ses_1", None, "x", &env).is_err());
+
+    // Like a developer: one branch per change, each from the base.
+    git(&work, &["switch", "-qc", "feat/greeting"]);
+    fs::write(work.join("hello.txt"), "hi\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "feat: add a greeting"]);
+    git(&work, &["switch", "-qc", "fix/readme", "origin/main"]);
+    fs::write(work.join("README.md"), "hello, fixed\n").unwrap();
+    assert_eq!(
+        ws.branches("ses_1").unwrap(),
+        (
+            Some("fix/readme".into()),
+            vec!["feat/greeting".into(), "fix/readme".into()]
+        )
+    );
+
+    // The branch checked out gets what is left committed; another one pushes as it is.
+    let pushed = ws.push("ses_1", None, "Fix the readme", &env).unwrap();
+    assert_eq!(
+        (pushed.branch.as_str(), pushed.subject.as_str()),
+        ("fix/readme", "Fix the readme")
+    );
+    let pushed = ws
+        .push("ses_1", Some("feat/greeting"), "unused", &env)
+        .unwrap();
+    assert_eq!(pushed.subject, "feat: add a greeting");
+    assert_eq!(git(&origin, &["show", "feat/greeting:hello.txt"]), "hi");
+    assert_eq!(
+        git(&origin, &["show", "fix/readme:README.md"]),
+        "hello, fixed"
+    );
+    assert!(ws.push("ses_1", Some("feat/nope"), "x", &env).is_err());
+
+    // Changes made without a branch get the one named at push time.
+    let other = ws.prepare("ses_2", Some(&url), None, "HEAD").unwrap();
+    fs::write(other.join("notes.txt"), "notes\n").unwrap();
+    let pushed = ws
+        .push("ses_2", Some("docs/notes"), "Add notes", &env)
+        .unwrap();
+    assert_eq!(pushed.branch, "docs/notes");
+    assert_eq!(git(&origin, &["show", "docs/notes:notes.txt"]), "notes");
+    assert_eq!(
+        ws.branches("ses_2").unwrap(),
+        (Some("docs/notes".into()), vec!["docs/notes".into()])
     );
 }
 
@@ -231,7 +302,7 @@ fn one_hunk_is_taken_back_and_the_rest_stays() {
     let url = origin(&tmp.path().join("origin"));
     let ws = Workspace::at(tmp.path().join("state"));
     let work = ws
-        .prepare("ses_1", Some(&url), "ainkrad/fix", "main")
+        .prepare("ses_1", Some(&url), Some("ainkrad/fix"), "main")
         .unwrap();
     let lines: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
     fs::write(work.join("n.txt"), lines.join("\n") + "\n").unwrap();
@@ -268,7 +339,7 @@ fn files_lists_tracked_and_new_but_not_ignored() {
     let url = origin(&tmp.path().join("origin"));
     let ws = Workspace::at(tmp.path().join("state"));
     let work = ws
-        .prepare("ses_1", Some(&url), "ainkrad/f", "main")
+        .prepare("ses_1", Some(&url), Some("ainkrad/f"), "main")
         .unwrap();
     fs::write(work.join(".gitignore"), "secret.env\n").unwrap();
     fs::write(work.join("secret.env"), "x").unwrap();
@@ -284,7 +355,7 @@ fn a_checkpoint_puts_the_files_back_and_keeps_the_commits() {
     let url = origin(&tmp.path().join("origin"));
     let ws = Workspace::at(tmp.path().join("state"));
     let work = ws
-        .prepare("ses_1", Some(&url), "ainkrad/c", "main")
+        .prepare("ses_1", Some(&url), Some("ainkrad/c"), "main")
         .unwrap();
     fs::write(work.join("draft.txt"), "draft\n").unwrap();
     let before = ws.checkpoint("ses_1").unwrap();
