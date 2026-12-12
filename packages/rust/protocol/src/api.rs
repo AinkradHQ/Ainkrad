@@ -297,6 +297,9 @@ pub struct Runner {
     pub version: Option<String>,
     /// When Core last heard from it.
     pub last_seen_at: Option<Timestamp>,
+    /// How many sessions it runs at once, from its last hello.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<u32>,
 }
 
 /// An agent a machine has configured, from its hello.

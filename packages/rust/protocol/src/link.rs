@@ -29,6 +29,9 @@ pub enum Up {
         agents: Vec<AgentInfo>,
         /// Where its copy of each live session stands.
         sessions: Vec<SessionMark>,
+        /// How many sessions it runs at once (`max_sessions`); older machines leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slots: Option<u32>,
     },
     /// New history rows: batches of up to 64, or every 100 ms.
     #[serde(rename = "session.events")]

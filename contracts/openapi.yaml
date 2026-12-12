@@ -858,6 +858,7 @@ components:
         agents: { type: array, items: { $ref: "#/components/schemas/AgentInfo" } }
         version: { type: [string, "null"] }
         last_seen_at: { type: [string, "null"], format: date-time }
+        slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
     LoginInfo:
       type: object
       required: [agent, kind, version, updated_at, updated_by]

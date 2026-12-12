@@ -7,6 +7,8 @@ import SwiftUI
 /// panel when open), or the start screen when none is open.
 struct SessionDetail: View {
     @Environment(SessionsModel.self) private var model
+    /// The side panel's width, kept across launches; its left edge drags it.
+    @AppStorage("sessions.panelWidth") private var panelWidth = 360.0
 
     var body: some View {
         if let session = model.selected {
@@ -19,7 +21,8 @@ struct SessionDetail: View {
                 }
                 if let panel = model.panel {
                     SessionPanel(session: session, tab: panel)
-                        .frame(width: 360)
+                        .frame(width: panelWidth)
+                        .overlay(alignment: .leading) { PanelEdge(width: $panelWidth) }
                         .padding([.trailing, .vertical], Space.s3)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
@@ -28,6 +31,30 @@ struct SessionDetail: View {
         } else {
             SessionStart()
         }
+    }
+}
+
+/// The side panel's left edge: drag it to make the panel wider or narrower (300 to 640 points).
+private struct PanelEdge: View {
+    @Binding var width: Double
+    @State private var start: Double?
+
+    var body: some View {
+        Color.clear
+            .frame(width: Space.s2)
+            .contentShape(Rectangle())
+            .offset(x: -Space.s1)
+            .onHover { inside in inside ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let from = start ?? width
+                        start = from
+                        width = min(640, max(300, from - drag.translation.width))
+                    }
+                    .onEnded { _ in start = nil }
+            )
+            .accessibilityHidden(true)
     }
 }
 

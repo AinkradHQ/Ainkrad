@@ -91,12 +91,12 @@ private struct WhereLine: View {
                 stores.runners.records.map { item in
                     CoreDropdownItem(
                         item.name, id: item.id, symbol: "server.rack", enabled: item.online,
-                        checked: item.id == runner?.id, note: item.online ? nil : "Offline"
+                        checked: item.id == runner?.id, note: item.online ? stores.slots(of: item) : "Offline"
                     ) { model.draft.runner = item.id }
                 }
             }
             if let runner {
-                Text(runner.online ? "· online" : "· offline")
+                Text(runner.online ? "· " + (stores.slots(of: runner) ?? "online") : "· offline")
                     .coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.tertiary)
             }

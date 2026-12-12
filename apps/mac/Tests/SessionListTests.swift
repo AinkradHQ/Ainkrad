@@ -131,6 +131,11 @@ struct SessionListTests {
         #expect(draft.startModel(in: stores) == nil)
         draft.model = "opus"
         #expect(draft.startModel(in: stores) == "opus")
+        // No count until the machine says how many it runs.
+        #expect(stores.slots(of: stores.runners["on"]!) == nil)
+        let roomy = Runner(
+            id: "x", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 3)
+        #expect(stores.slots(of: roomy) == "3 of 3 free")
         // Picking the offline machine on purpose keeps it, with no reason line.
         draft.runner = "off"
         #expect(draft.runner(in: stores)?.id == "off")

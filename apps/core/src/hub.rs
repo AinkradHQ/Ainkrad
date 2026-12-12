@@ -355,6 +355,7 @@ async fn online(device: &mut Device, hello: Up) -> laravel::Result<()> {
         version,
         platform,
         agents,
+        slots,
         ..
     } = hello
     else {
@@ -374,6 +375,7 @@ async fn online(device: &mut Device, hello: Up) -> laravel::Result<()> {
             version: Some(version),
             platform,
             agents,
+            slots: slots.and_then(|n| i32::try_from(n).ok()),
             last_seen_at: Some(laravel::now().timestamp())
         })
         .await?;

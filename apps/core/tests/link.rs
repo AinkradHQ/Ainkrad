@@ -60,6 +60,7 @@ fn hello() -> Up {
             models: vec![],
         }],
         sessions: vec![],
+        slots: Some(3),
     }
 }
 
@@ -118,6 +119,7 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
             "online": true,
             "version": "9.9.9",
             "platform": "linux-arm64",
+            "slots": 3,
             "agents": [{ "id": "claude", "name": "Claude Code", "ready": true }],
         }]));
     wait_for_event(&app, &app_token, "runner.online", &runner_id).await;

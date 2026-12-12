@@ -54,6 +54,7 @@ async fn linked(core: &str, token: &str) -> Socket {
         platform: "linux-x64".into(),
         agents: vec![],
         sessions: vec![],
+        slots: None,
     };
     socket
         .send(Message::text(serde_json::to_string(&hello).unwrap()))

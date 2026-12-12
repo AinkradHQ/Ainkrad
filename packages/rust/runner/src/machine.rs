@@ -50,6 +50,7 @@ pub fn run(state: &State) -> Result<()> {
                 *latest.lock().unwrap_or_else(PoisonError::into_inner) = found;
             }
         });
+        let slots = u32::try_from(config.max_sessions).ok();
         let mut sessions = Sessions::new(state.dir(), config, &credentials.token, to_core);
         let outbox = sessions.outbox();
         tokio::spawn(async move {
@@ -64,6 +65,7 @@ pub fn run(state: &State) -> Result<()> {
             platform: platform(),
             agents: ready.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             sessions: outbox.marks(),
+            slots,
         };
         let stopped = tokio::select! {
             linked = link::run(&credentials, hello, down, up, Backoff::default()) => linked?,
