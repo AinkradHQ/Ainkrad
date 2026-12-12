@@ -249,6 +249,17 @@ fn one_hunk_is_taken_back_and_the_rest_stays() {
     let now = fs::read_to_string(work.join("n.txt")).unwrap();
     assert!(now.contains("\n2\n") && now.contains("twenty-eight"));
     assert!(ws.revert("ses_1", "not a patch").is_err());
+
+    // A new file, with the patch's last newline trimmed on the way: the file goes.
+    fs::write(work.join("new.md"), "rerun ok\n").unwrap();
+    let out = std::process::Command::new("git")
+        .args(["diff", "--no-index", "--", "/dev/null", "new.md"])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    let added = String::from_utf8(out.stdout).unwrap();
+    ws.revert("ses_1", added.trim_end()).unwrap();
+    assert!(!work.join("new.md").exists());
 }
 
 #[test]

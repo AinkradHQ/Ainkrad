@@ -274,6 +274,8 @@ impl Workspace {
             return Err(Error::Git("This machine has no such session.".into()));
         }
         let file = self.dir.join(format!("revert-{session}.patch"));
+        // A patch's last line needs its newline; a trimmed one is "corrupt" to git.
+        let patch = format!("{}\n", patch.trim_end_matches('\n'));
         fs::write(&file, patch).map_err(|source| io(&file, source))?;
         let applied = git(
             &work,
