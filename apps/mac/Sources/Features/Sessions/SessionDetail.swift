@@ -288,6 +288,11 @@ enum SessionActions {
                     CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") {
                         NSWorkspace.shared.open(url)
                     })
+                // A turn after the pull request opened leaves its changes here until they are pushed.
+                items.append(
+                    CoreDropdownItem("Push New Changes", symbol: "arrow.up.circle", enabled: model.pushing == nil) {
+                        Task { await model.openPullRequest(session.id, update: true) }
+                    })
             } else {
                 items.append(
                     CoreDropdownItem("Open Pull Request", symbol: "arrow.triangle.pull", enabled: model.pushing == nil)

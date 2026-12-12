@@ -83,10 +83,16 @@ private struct WhereLine: View {
                     }
                 }
             }
-            (Text("on a new branch from ") + Text(project?.defaultBranch ?? "main").fontWeight(.semibold)
-                + Text(", on"))
-                .coreFont(size: MacTextSize.detail)
-                .foregroundStyle(GlassInk.secondary)
+            // Without a stored branch, Core starts from the repo's default one, whatever it is called.
+            Group {
+                if let base = project?.defaultBranch {
+                    Text("on a new branch from ") + Text(base).fontWeight(.semibold) + Text(", on")
+                } else {
+                    Text("on a new branch from its default branch, on")
+                }
+            }
+            .coreFont(size: MacTextSize.detail)
+            .foregroundStyle(GlassInk.secondary)
             QuietPicker(symbol: "server.rack", title: runner?.name ?? "No machine", help: "Pick the machine") {
                 stores.runners.records.map { item in
                     CoreDropdownItem(
