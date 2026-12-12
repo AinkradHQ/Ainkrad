@@ -41,6 +41,13 @@ public struct CoreCheckbox: View {
     }
 }
 
+/// The tick box alone, for a row that is itself the control (a repo picked in a list): the checkbox's rounded square.
+public struct CoreCheckMark: View {
+    let on: Bool
+    public init(on: Bool) { self.on = on }
+    public var body: some View { CheckGlyph(on: on, style: .checkbox).animation(Motion.out(Motion.hover), value: on) }
+}
+
 /// The tick box of a checkbox and a scope tile: a rounded square (never a circle), the accent with a white check when on.
 struct CheckGlyph: View {
     enum Style {

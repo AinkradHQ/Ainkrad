@@ -1,0 +1,385 @@
+import AinkradKit
+import AinkradUI
+import SwiftUI
+
+/// New Project (the mockup's `wizard.js`): pick one or more repos from GitHub, or paste a link, then confirm the name, the
+/// machine and each repo's default branch. Return continues and creates, Escape cancels.
+struct NewProjectSheet: View {
+    @Environment(ProjectsModel.self) private var model
+
+    var body: some View {
+        if let draft = model.draft {
+            CoreSheet(
+                draft.step == .repos ? "New Project" : "Confirm Project", symbol: Route.projects.symbol,
+                width: CoreSheetWidth.wide
+            ) {
+                VStack(alignment: .leading, spacing: Space.s3) {
+                    CoreStepper(["Repos", "Details"], at: draft.step == .repos ? 0 : 1)
+                    if draft.step == .repos { RepoPicker(draft: draft) } else { ProjectDetails(draft: draft) }
+                }
+            } footer: {
+                footer(draft)
+            }
+        }
+    }
+
+    /// Cancel or Back on the left, the step's action on the right with Return; Escape cancels on either step.
+    @ViewBuilder private func footer(_ draft: NewProjectDraft) -> some View {
+        if draft.step == .repos {
+            Button("Cancel") { model.draft = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
+            Spacer(minLength: Space.s3)
+            Button("Continue") { model.draft?.step = .confirm }
+                .buttonStyle(CoreButtonStyle(.prominent)).coreShortcut(.primary)
+                .disabled(!draft.canContinue)
+        } else {
+            Button("Back") { model.draft?.step = .repos }.buttonStyle(CoreButtonStyle(.secondary))
+            Button("Cancel") { model.draft = nil }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            Spacer(minLength: Space.s3)
+            Button(model.creating ? "Creating…" : "Create Project") { Task { await model.create() } }
+                .buttonStyle(CoreButtonStyle(.prominent, busy: model.creating)).coreShortcut(.primary)
+                .disabled(!draft.canCreate || model.creating)
+        }
+    }
+}
+
+/// Step 1: the search (or a pasted link), the list with its states, and the tray of picked repos.
+private struct RepoPicker: View {
+    let draft: NewProjectDraft
+    @Environment(ProjectsModel.self) private var model
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            Text("Pick the GitHub repos Core works on together.").foregroundStyle(GlassInk.secondary)
+            CoreSearchField("Search your repositories or paste a GitHub link", text: query, focus: $focused)
+                .onAppear { focused = true }
+            // A fixed height, so the sheet never jumps as the list's state changes.
+            list.frame(height: Picker.listHeight, alignment: .top).clipped()
+            tray
+        }
+    }
+
+    private var query: Binding<String> {
+        Binding {
+            model.draft?.query ?? ""
+        } set: {
+            model.draft?.query = $0
+        }
+    }
+
+    @ViewBuilder private var list: some View {
+        switch (draft.reading, model.repos) {
+        case (.bad(let why), _):
+            VStack(alignment: .leading, spacing: 0) {
+                CoreFieldError(why)
+                quiet("Fix the link above, or search your repositories by name.")
+            }
+        case (.link(let full), let repos):
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                    heading("From the link", count: nil)
+                    if case .loaded(let all) = repos,
+                        let known = all.first(where: { $0.fullName.lowercased() == full.lowercased() })
+                    {
+                        RepoRow(repo: .init(known), on: draft.isPicked(known.fullName)) { model.draft?.toggle(known) }
+                    } else {
+                        RepoRow(repo: .link(full), on: draft.isPicked(full)) { model.draft?.pickLink(full) }
+                    }
+                }
+            }
+        case (_, .signedOut):
+            CoreStateCard(
+                symbol: "person.crop.circle.badge.questionmark", title: "Sign in to see your repositories",
+                line:
+                    "Core lists your GitHub repos once it has a GitHub login: run “ainkrad login github” on a computer paired with it. A public repo link works without signing in.",
+                secondary: CoreAction("Copy Command") { CoreClipboard.copy("ainkrad login github") },
+                primary: CoreAction("Try Again") { Task { await model.loadRepos() } }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case (_, .failed(let why)):
+            CoreStateCard(
+                symbol: "exclamationmark.triangle", title: "Unable to load your repositories", line: why,
+                primary: CoreAction("Try Again") { Task { await model.loadRepos() } }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case (_, .loading):
+            VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                heading("Loading your repositories…", count: nil)
+                ForEach(0..<Picker.skeletonRows, id: \.self) { i in
+                    HStack(spacing: Space.s3) {
+                        CoreSkeleton(coreShape(Picker.skeletonRadius)).frame(width: Space.s4, height: Space.s4)
+                        VStack(alignment: .leading, spacing: Space.s2 - 2) {
+                            CoreSkeleton(coreShape(Picker.skeletonRadius)).frame(
+                                width: Picker.skeletonWidth(i), height: Space.s3 - 2)
+                            CoreSkeleton(coreShape(Picker.skeletonRadius)).frame(
+                                width: Picker.skeletonShort, height: Space.s2 + 1)
+                        }
+                    }
+                    .padding(.horizontal, Space.s3 - 2).frame(height: Picker.rowHeight)
+                }
+            }
+        case (.search(let text), .loaded(let all)):
+            let hits = draft.matches(all)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                    heading("Your repositories", count: hits.count)
+                    ForEach(hits, id: \.fullName) { repo in
+                        RepoRow(repo: .init(repo), on: draft.isPicked(repo.fullName)) { model.draft?.toggle(repo) }
+                    }
+                    if hits.isEmpty {
+                        quiet(
+                            all.isEmpty
+                                ? "This GitHub login reaches no repositories. Paste a public repo's link instead."
+                                : "No repo matches “\(text)”. Paste its link instead.")
+                    }
+                }
+            }
+            .scrollIndicators(.automatic)
+        }
+    }
+
+    private func heading(_ title: String, count: Int?) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if let count { Text("\(count)").monospacedDigit() }
+        }
+        .coreFont(size: MacTextSize.detail, weight: .semibold)
+        .foregroundStyle(GlassInk.tertiary)
+        .padding(.horizontal, Space.s2)
+        .padding(.vertical, Space.s1)
+    }
+
+    private func quiet(_ text: String) -> some View {
+        Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, Space.s5)
+    }
+
+    /// The picked repos, each with a way to take it out; or what picking does.
+    @ViewBuilder private var tray: some View {
+        if draft.picks.isEmpty {
+            Text("Pick one or more repos. An AI Session gets all of them, side by side.")
+                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                .frame(minHeight: MacSize.controlLg, alignment: .leading)
+        } else {
+            CoreFlow(spacing: Space.s2 - 2, lineSpacing: Space.s2 - 2) {
+                Text(draft.picks.count == 1 ? "1 repo" : "\(draft.picks.count) repos")
+                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                ForEach(draft.picks) { pick in
+                    HStack(spacing: Space.s1) {
+                        Text(pick.fullName).coreFont(size: MacTextSize.detail, weight: .medium).lineLimit(1)
+                        Button {
+                            model.draft?.toggle(pick)
+                        } label: {
+                            Image(systemName: "xmark").coreFont(size: MacTextSize.meta, weight: .semibold)
+                                .frame(width: MacSize.controlSm, height: MacSize.controlSm)
+                                .contentShape(coreShape(Radius.chip))
+                        }
+                        .buttonStyle(CoreQuietPressStyle(hoverFill: true))
+                        .help("Remove \(pick.fullName)")
+                        .accessibilityLabel("Remove \(pick.fullName)")
+                    }
+                    .padding(.leading, Space.s3 - 2)
+                    .padding(.trailing, Space.s1 / 2)
+                    .frame(height: Picker.chipHeight)
+                    .background(GlassInk.selection, in: coreShape(Radius.chip))
+                }
+            }
+            .frame(minHeight: MacSize.controlLg, alignment: .leading)
+        }
+    }
+}
+
+/// One repo in the list: the tick box, its name over its detail, Private, all one button.
+private struct RepoRow: View {
+    struct Item {
+        let fullName: String
+        let detail: String
+        let isPrivate: Bool
+
+        init(_ repo: GitHubRepo) {
+            fullName = repo.fullName
+            detail = "Default branch \(repo.defaultBranch)"
+            isPrivate = repo._private
+        }
+
+        private init(fullName: String, detail: String) {
+            self.fullName = fullName
+            self.detail = detail
+            isPrivate = false
+        }
+
+        static func link(_ fullName: String) -> Item { Item(fullName: fullName, detail: "From the link") }
+    }
+
+    let repo: Item
+    let on: Bool
+    let toggle: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: Space.s3 - 2) {
+                CoreCheckMark(on: on)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(repo.fullName).coreFont(size: MacTextSize.body, weight: .medium).foregroundStyle(
+                        GlassInk.primary
+                    )
+                    .lineLimit(1).truncationMode(.middle)
+                    Text(repo.detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary).lineLimit(1)
+                }
+                Spacer(minLength: Space.s2)
+                if repo.isPrivate { CoreChip("Private", symbol: "lock") }
+            }
+            .padding(.horizontal, Space.s3 - 2)
+            .frame(maxWidth: .infinity, minHeight: Picker.rowHeight, alignment: .leading)
+            .background(
+                on ? GlassInk.selection : hover ? GlassInk.well : .clear, in: coreShape(Radius.control)
+            )
+            .contentShape(coreShape(Radius.control))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(Motion.out(Motion.hover), value: hover)
+        .help(on ? "Remove \(repo.fullName)" : "Add \(repo.fullName)")
+        .accessibilityLabel(repo.fullName)
+        .accessibilityValue(on ? "Picked" : "Not picked")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Step 2: the project's picture, its name, its machine, and each repo's default branch.
+private struct ProjectDetails: View {
+    let draft: NewProjectDraft
+    @Environment(ProjectsModel.self) private var model
+    @FocusState private var nameFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            Text(
+                "Core filled these in from \(draft.picks.count == 1 ? "1 repo" : "\(draft.picks.count) repos"). Change anything you like."
+            )
+            .foregroundStyle(GlassInk.secondary)
+            // The id it will get is unknown until Core makes it: the name stands in for the preview.
+            ProjectArt(id: draft.trimmedName.lowercased(), drifts: false).frame(height: Picker.previewHeight)
+                .clipShape(coreShape(Radius.cardMac))
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.s3, verticalSpacing: Space.s3) {
+                GridRow {
+                    label("Name")
+                    VStack(alignment: .leading, spacing: Space.s1) {
+                        TextField("", text: name, prompt: Text("Project name"))
+                            .textFieldStyle(.plain).autocorrectionDisabled().focused($nameFocused)
+                            .coreFont(size: MacTextSize.body)
+                            .padding(.horizontal, Space.s3)
+                            .frame(height: MacSize.controlLg)
+                            .coreFieldSurface(focused: nameFocused, error: draft.trimmedName.isEmpty)
+                            .accessibilityLabel("Name")
+                        if draft.trimmedName.isEmpty { CoreFieldError("Give the project a name.") }
+                    }
+                }
+                GridRow {
+                    label("Machine")
+                    VStack(alignment: .leading, spacing: Space.s1) {
+                        CoreSelect(nil, selection: runner, options: machines)
+                        Text("Where its AI Sessions run, with a worktree of each repo.")
+                            .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                    }
+                }
+                GridRow(alignment: .top) {
+                    label("Default branches").padding(.top, Space.s2)
+                    VStack(spacing: Space.s2 - 2) {
+                        ForEach(draft.picks) { pick in BranchRow(pick: pick) }
+                    }
+                }
+            }
+            if let problem = model.problem { CoreFieldError(problem) }
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).foregroundStyle(GlassInk.secondary).frame(width: Picker.labelWidth, alignment: .leading)
+    }
+
+    private var name: Binding<String> {
+        Binding {
+            model.draft?.name ?? ""
+        } set: {
+            model.draft?.name = $0
+        }
+    }
+
+    private var runner: Binding<String> {
+        Binding {
+            model.draft?.runnerID ?? ""
+        } set: {
+            model.draft?.runnerID = $0
+        }
+    }
+
+    private var machines: [CoreSelectOption<String>] {
+        model.stores.runners.records.map {
+            CoreSelectOption(
+                $0.id, $0.name, symbol: "desktopcomputer",
+                note: $0.online ? "online" : "offline, its AI Sessions wait until it is back")
+        }
+    }
+}
+
+/// A picked repo with the branch new AI Sessions start from: GitHub's default, editable.
+private struct BranchRow: View {
+    let pick: NewProjectDraft.Pick
+    @Environment(ProjectsModel.self) private var model
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: Space.s3 - 2) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(pick.fullName.split(separator: "/").last.map(String.init) ?? pick.fullName)
+                    .coreFont(size: MacTextSize.body, weight: .medium)
+                Text(pick.fullName).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: Space.s2)
+            HStack(spacing: Space.s2 - 2) {
+                Image(systemName: "arrow.triangle.branch").foregroundStyle(GlassInk.tertiary).accessibilityHidden(true)
+                TextField("", text: branch, prompt: Text("GitHub's default"))
+                    .textFieldStyle(.plain).focused($focused).autocorrectionDisabled()
+                    .accessibilityLabel("Default branch of \(pick.fullName)")
+            }
+            .coreFont(size: MacTextSize.body, design: .monospaced)
+            .padding(.horizontal, Space.s2)
+            .frame(width: Picker.branchWidth, height: MacSize.controlMd)
+            .coreFieldSurface(focused: focused)
+            .help("The branch new AI Sessions start from in this repo")
+        }
+        .padding(.leading, Space.s3 - 2)
+        .padding(.trailing, Space.s2 - 2)
+        .padding(.vertical, Space.s2 - 2)
+        .background(GlassInk.well, in: coreShape(Radius.control))
+    }
+
+    private var branch: Binding<String> {
+        let name = pick.fullName
+        return Binding {
+            pick.branch
+        } set: {
+            model.draft?.setBranch($0, of: name)
+        }
+    }
+}
+
+/// The sheet's sizes (the mockup's `.sheet`, `.repos`, `.frm2`, `.rrow`).
+private enum Picker {
+    static let listHeight: CGFloat = 280
+    static let rowHeight: CGFloat = 48
+    static let chipHeight: CGFloat = 26
+    static let skeletonRows = 5
+    static let skeletonRadius: CGFloat = 3
+    static let skeletonShort: CGFloat = 96
+    static func skeletonWidth(_ i: Int) -> CGFloat { CGFloat(160 + (i * 52) % 140) }
+    static let previewHeight: CGFloat = 112
+    static let labelWidth: CGFloat = 120
+    static let branchWidth: CGFloat = 176
+}

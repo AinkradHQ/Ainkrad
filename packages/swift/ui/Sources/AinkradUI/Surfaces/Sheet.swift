@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// How wide a `CoreSheet` is: a short form, or a sheet that lists things (New Project).
+public enum CoreSheetWidth {
+    public static let narrow: CGFloat = Space.s8 * 11
+    public static let wide: CGFloat = Space.s8 * 17 + Space.s4
+}
+
 /// Sheet content: title, body, footer. Esc closes (the system sheet returns focus to the control that opened it).
 public struct CoreSheet<Content: View, Footer: View>: View {
     let title: String
@@ -7,12 +13,14 @@ public struct CoreSheet<Content: View, Footer: View>: View {
     let hue: Hue
     let content: Content
     let footer: Footer
+    let width: CGFloat
     @Environment(\.corePalette) private var palette
 
     public init(
-        _ title: String, symbol: String, hue: Hue = .accent, @ViewBuilder content: () -> Content,
-        @ViewBuilder footer: () -> Footer
+        _ title: String, symbol: String, hue: Hue = .accent, width: CGFloat = CoreSheetWidth.narrow,
+        @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer
     ) {
+        self.width = width
         self.title = title
         self.symbol = symbol
         self.hue = hue
@@ -28,7 +36,7 @@ public struct CoreSheet<Content: View, Footer: View>: View {
             HStack(spacing: Space.s2) { footer }.frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(Space.s5)
-        .frame(width: Space.s8 * 11)
+        .frame(width: width)
         .coreFrame(radius: Radius.pane)
         .coreModalEntrance()
         .presentationBackground(.clear)
