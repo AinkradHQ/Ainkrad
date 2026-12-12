@@ -51,6 +51,7 @@ async fn reply(from: &mut mpsc::Receiver<Up>, req: u64) -> (bool, Option<Value>,
             ok,
             data,
             error,
+            ..
         } = next(from).await
             && r == req
         {
@@ -156,5 +157,5 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
     });
     let (ok, _, error) = reply(&mut from, 8).await;
     assert!(!ok);
-    assert!(error.unwrap().contains("no such session"));
+    assert!(error.unwrap().contains("no repo"));
 }

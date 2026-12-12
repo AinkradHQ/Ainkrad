@@ -1,188 +1,182 @@
-//! Changes to a session's branches that Core asks for: `session.push` pushes one (committing what
-//! is left on the branch checked out), so Core can open a pull request from it
-//! (`reply {branch, subject, current, names}`);
-//! `session.revert` takes one hunk back and `session.rewind` puts the files back as a checkpoint
-//! holds them (`reply {}`); `session.files` lists its files for `@`
-//! mentions (`reply {files}`).
+//! What Core asks of a session's worktree, each answered with one `reply`:
+//!
+//! - `session.push` pushes one of its branches, committing what is left on the one checked out,
+//!   so Core can open a pull request from it (`reply` [`PushReply`]);
+//! - `session.branch` names the branch checked out (`reply` [`BranchesReply`]);
+//! - `session.revert` takes one hunk back, and `session.rewind` puts the files back as a
+//!   checkpoint holds them (`reply {}`);
+//! - `session.files` lists its files for `@` mentions (`reply {files}`);
+//! - `session.diff` computes its changes (`reply {files}`, see [`crate::diff`]).
+//!
+//! Every answer is redacted, logged when it fails, and sent before Core stops waiting.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::Up;
-use serde_json::json;
+use ainkrad_protocol::link::{BranchesReply, PUSH_WITHIN, PushReply, REPLY_WITHIN, ReplyError, Up};
+use serde_json::{Value, json};
 
 use crate::session::Shared;
 
-/// Core waits a minute for a push; answer before it gives up.
-const WITHIN: Duration = Duration::from_secs(55);
+/// Answer this long before Core gives up, so the reply is never late.
+const MARGIN: Duration = Duration::from_secs(1);
 
-pub(crate) async fn reply(
+/// Runs `work` on a blocking thread and replies with its data, or with why it failed: redacted,
+/// logged, and with a code Core can tell apart. `what` finishes "couldn't …" in the log.
+pub(crate) async fn answer<F>(
+    shared: Arc<Shared>,
+    req: u64,
+    session_id: SessionId,
+    what: &'static str,
+    within: Duration,
+    work: F,
+) where
+    F: FnOnce(&Shared, &str) -> crate::Result<Value> + Send + 'static,
+{
+    let worker = Arc::clone(&shared);
+    let id = session_id.to_string();
+    let task = tokio::task::spawn_blocking(move || work(&worker, &id));
+    let result = match tokio::time::timeout(within.saturating_sub(MARGIN), task).await {
+        Err(_) => Err((format!("It took too long to {what}."), ReplyError::Other)),
+        Ok(Err(e)) => Err((e.to_string(), ReplyError::Other)),
+        Ok(Ok(Err(e))) => Err((e.to_string(), e.reply_code())),
+        Ok(Ok(Ok(data))) => Ok(data),
+    };
+    let reply = match result {
+        Ok(data) => Up::Reply {
+            req,
+            ok: true,
+            data: Some(data),
+            error: None,
+            code: None,
+        },
+        Err((error, code)) => {
+            let error = shared.redactor.text(&error).into_owned();
+            tracing::warn!(session = %session_id, %error, "couldn't {what}");
+            Up::Reply {
+                req,
+                ok: false,
+                data: None,
+                error: Some(error),
+                code: Some(code),
+            }
+        }
+    };
+    let _ = shared.up.send(reply).await;
+}
+
+/// `session.push`. A push that worked is answered as such even when the branches can't be read
+/// after it: Core then keeps the list it has.
+pub(crate) async fn push(
     shared: Arc<Shared>,
     req: u64,
     session_id: SessionId,
     branch: Option<String>,
     message: String,
 ) {
-    let work = Arc::clone(&shared);
-    let id = session_id.to_string();
-    let pushing = tokio::task::spawn_blocking(move || {
-        let exe = std::env::current_exe().unwrap_or_default();
-        let env = crate::github::env(&work.dir, &exe);
-        let pushed = work
-            .workspace
-            .push(&id, branch.as_deref(), &message, &env)?;
-        let (current, names) = work.workspace.branches(&id)?;
-        Ok((pushed, current, names))
-    });
-    let result = match tokio::time::timeout(WITHIN, pushing).await {
-        Err(_) => Err("The push took too long.".to_owned()),
-        Ok(Err(e)) => Err(e.to_string()),
-        Ok(Ok(pushed)) => pushed.map_err(|e: crate::Error| e.to_string()),
-    };
-    let reply = match result {
-        Ok((pushed, current, names)) => Up::Reply {
-            req,
-            ok: true,
-            data: Some(json!({
-                "branch": pushed.branch,
-                "subject": pushed.subject,
-                "current": current,
-                "names": names,
-            })),
-            error: None,
+    answer(
+        shared,
+        req,
+        session_id,
+        "push",
+        PUSH_WITHIN,
+        move |shared, id| {
+            let exe = std::env::current_exe().unwrap_or_default();
+            let env = crate::github::env(&shared.dir, &exe);
+            let pushed = shared
+                .workspace
+                .push(id, branch.as_deref(), &message, &env)?;
+            let branches = shared.workspace.branches(id).ok().map(|(current, names)| {
+                shared.said_branches(id, current.clone(), names.clone());
+                BranchesReply { current, names }
+            });
+            let reply = PushReply {
+                branch: pushed.branch,
+                subject: pushed.subject,
+                branches,
+            };
+            Ok(serde_json::to_value(reply).unwrap_or_default())
         },
-        Err(error) => {
-            let error = shared.redactor.text(&error).into_owned();
-            tracing::warn!(session = %session_id, %error, "couldn't push");
-            Up::Reply {
-                req,
-                ok: false,
-                data: None,
-                error: Some(error),
-            }
-        }
-    };
-    let _ = shared.up.send(reply).await;
+    )
+    .await;
 }
 
-pub(crate) async fn name(shared: Arc<Shared>, req: u64, session_id: SessionId, name: String) {
-    let work = Arc::clone(&shared);
-    let id = session_id.to_string();
-    let naming = tokio::task::spawn_blocking(move || {
-        work.workspace.name_branch(&id, &name)?;
-        work.workspace.branches(&id)
-    });
-    let reply = match naming
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r.map_err(|e| e.to_string()))
-    {
-        Ok((current, names)) => Up::Reply {
-            req,
-            ok: true,
-            data: Some(json!({ "current": current, "names": names })),
-            error: None,
+/// `session.branch`.
+pub(crate) async fn name(
+    shared: Arc<Shared>,
+    req: u64,
+    session_id: SessionId,
+    name: String,
+    from: Option<String>,
+) {
+    let what = "name the branch";
+    answer(
+        shared,
+        req,
+        session_id,
+        what,
+        REPLY_WITHIN,
+        move |shared, id| {
+            shared.workspace.name_branch(id, &name, from.as_deref())?;
+            let (current, names) = shared.workspace.branches(id)?;
+            shared.said_branches(id, current.clone(), names.clone());
+            Ok(serde_json::to_value(BranchesReply { current, names }).unwrap_or_default())
         },
-        Err(error) => {
-            tracing::warn!(session = %session_id, %error, "couldn't name the branch");
-            Up::Reply {
-                req,
-                ok: false,
-                data: None,
-                error: Some(error),
-            }
-        }
-    };
-    let _ = shared.up.send(reply).await;
+    )
+    .await;
 }
 
+/// `session.revert`.
 pub(crate) async fn revert(shared: Arc<Shared>, req: u64, session_id: SessionId, patch: String) {
-    let work = Arc::clone(&shared);
-    let id = session_id.to_string();
-    let reverting = tokio::task::spawn_blocking(move || work.workspace.revert(&id, &patch));
-    let result = match reverting.await {
-        Err(e) => Err(e.to_string()),
-        Ok(done) => done.map_err(|e| e.to_string()),
-    };
-    let reply = match result {
-        Ok(()) => Up::Reply {
-            req,
-            ok: true,
-            data: Some(json!({})),
-            error: None,
+    let what = "revert a hunk";
+    answer(
+        shared,
+        req,
+        session_id,
+        what,
+        REPLY_WITHIN,
+        move |shared, id| {
+            shared.workspace.revert(id, &patch)?;
+            Ok(json!({}))
         },
-        Err(error) => {
-            let error = shared.redactor.text(&error).into_owned();
-            tracing::warn!(session = %session_id, %error, "couldn't revert a hunk");
-            Up::Reply {
-                req,
-                ok: false,
-                data: None,
-                error: Some(error),
-            }
-        }
-    };
-    let _ = shared.up.send(reply).await;
+    )
+    .await;
 }
 
-pub(crate) async fn files(shared: Arc<Shared>, req: u64, session_id: SessionId) {
-    let work = Arc::clone(&shared);
-    let id = session_id.to_string();
-    let listing = tokio::task::spawn_blocking(move || work.workspace.files(&id));
-    let reply = match listing
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r.map_err(|e| e.to_string()))
-    {
-        Ok(files) => {
-            let files: Vec<String> = files
-                .into_iter()
-                .map(|f| shared.redactor.text(&f).into_owned())
-                .collect();
-            Up::Reply {
-                req,
-                ok: true,
-                data: Some(json!({ "files": files })),
-                error: None,
-            }
-        }
-        Err(error) => Up::Reply {
-            req,
-            ok: false,
-            data: None,
-            error: Some(shared.redactor.text(&error).into_owned()),
-        },
-    };
-    let _ = shared.up.send(reply).await;
-}
-
+/// `session.rewind`.
 pub(crate) async fn rewind(
     shared: Arc<Shared>,
     req: u64,
     session_id: SessionId,
     checkpoint: String,
 ) {
-    let work = Arc::clone(&shared);
-    let id = session_id.to_string();
-    let rewinding = tokio::task::spawn_blocking(move || work.workspace.rewind(&id, &checkpoint));
-    let result = match rewinding.await {
-        Err(e) => Err(e.to_string()),
-        Ok(done) => done.map_err(|e| e.to_string()),
-    };
-    let reply = match result {
-        Ok(()) => Up::Reply {
-            req,
-            ok: true,
-            data: Some(json!({})),
-            error: None,
+    let what = "rewind";
+    answer(
+        shared,
+        req,
+        session_id,
+        what,
+        REPLY_WITHIN,
+        move |shared, id| {
+            shared.workspace.rewind(id, &checkpoint)?;
+            Ok(json!({}))
         },
-        Err(error) => Up::Reply {
-            req,
-            ok: false,
-            data: None,
-            error: Some(shared.redactor.text(&error).into_owned()),
-        },
-    };
-    let _ = shared.up.send(reply).await;
+    )
+    .await;
+}
+
+/// `session.files`: paths are redacted like every row.
+pub(crate) async fn files(shared: Arc<Shared>, req: u64, session_id: SessionId) {
+    let what = "list the files";
+    answer(shared, req, session_id, what, REPLY_WITHIN, |shared, id| {
+        let files: Vec<String> = shared
+            .workspace
+            .files(id)?
+            .iter()
+            .map(|f| shared.redactor.text(f).into_owned())
+            .collect();
+        Ok(json!({ "files": files }))
+    })
+    .await;
 }

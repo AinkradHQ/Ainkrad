@@ -19,6 +19,9 @@ use serde::Serialize;
 
 use crate::{Error, Result};
 
+mod branches;
+pub use branches::Pushed;
+
 /// The diff shown for one session stops growing past this.
 pub const DIFF_CAP: usize = 2 * 1024 * 1024;
 /// Shown in place of a patch that didn't fit under [`DIFF_CAP`].
@@ -44,7 +47,7 @@ pub struct FileDiff {
 }
 
 /// The most files [`Workspace::files`] lists: enough for `@` mentions in a large repo.
-pub const FILES_CAP: usize = 20_000;
+pub(crate) const FILES_CAP: usize = 20_000;
 
 impl Workspace {
     /// The workspace in the machine's state folder.
@@ -55,6 +58,16 @@ impl Workspace {
     /// The session's worktree.
     pub fn worktree(&self, session: &str) -> PathBuf {
         self.dir.join("work").join(session)
+    }
+
+    /// The session's worktree, when it has a repo: what every git call on it needs.
+    fn repo_worktree(&self, session: &str) -> Result<PathBuf> {
+        let work = self.worktree(session);
+        if work.join(".git").exists() {
+            Ok(work)
+        } else {
+            Err(Error::NoRepo)
+        }
     }
 
     /// Makes the session's worktree: clones the repo (or fetches it, if cloned before) and adds
@@ -161,144 +174,10 @@ impl Workspace {
         Ok(work)
     }
 
-    /// Pushes `branch` (the one checked out, when `None`) to `origin`. On the branch checked out,
-    /// what is left uncommitted is committed first with `message`; in a detached worktree,
-    /// `branch` is made first. `env` holds the GitHub credential helper.
-    pub fn push(
-        &self,
-        session: &str,
-        branch: Option<&str>,
-        message: &str,
-        env: &BTreeMap<String, String>,
-    ) -> Result<Pushed> {
-        let work = self.worktree(session);
-        if !work.join(".git").exists() {
-            return Err(Error::Git("This AI Session has no repo to push to.".into()));
-        }
-        let current = current_branch(&work)?;
-        let Some(branch) = branch.map(str::to_owned).or_else(|| current.clone()) else {
-            return Err(Error::Git("Name a branch for these changes first.".into()));
-        };
-        check_branch(&branch)?;
-        if current.is_none() {
-            git(&work, ["switch", "--quiet", "-c", &branch])?;
-        } else if !has_branch(&work, &branch)? {
-            return Err(Error::Git(format!(
-                "This AI Session has no branch `{branch}`."
-            )));
-        }
-        if current.is_none() || current.as_deref() == Some(branch.as_str()) {
-            git(&work, ["add", "-A"])?;
-            // Exit 1: something is staged.
-            let staged = run(&work, ["diff", "--cached", "--quiet"], &[0, 1], env)?;
-            if staged.status.code() == Some(1) {
-                run(&work, ["commit", "-q", "-m", message], &[0], env)?;
-            }
-        }
-        let tip = format!("refs/heads/{branch}");
-        let refspec = format!("{tip}:{tip}");
-        run(&work, ["push", "-q", "origin", &refspec], &[0], env)?;
-        let subject = text(&git(&work, ["log", "-1", "--format=%s", &tip])?)
-            .trim()
-            .to_owned();
-        Ok(Pushed { branch, subject })
-    }
-
-    /// Renames the branch checked out to `name`, or makes `name` there when the worktree is detached.
-    pub fn name_branch(&self, session: &str, name: &str) -> Result<()> {
-        let work = self.worktree(session);
-        if !work.join(".git").exists() {
-            return Err(Error::Git("This AI Session has no repo.".into()));
-        }
-        check_branch(name)?;
-        let current = current_branch(&work)?;
-        if current.as_deref() == Some(name) {
-            return Ok(());
-        }
-        if has_branch(&work, name)? {
-            return Err(Error::Git(format!("A branch `{name}` already exists.")));
-        }
-        match current {
-            None => git(&work, ["switch", "--quiet", "-c", name])?,
-            Some(_) => git(&work, ["branch", "-m", name])?,
-        };
-        Ok(())
-    }
-
-    /// The branch checked out (`None` while detached) and every branch this worktree switched to
-    /// that still exists, oldest first; the base branch is never one of them.
-    pub fn branches(&self, session: &str) -> Result<(Option<String>, Vec<String>)> {
-        let work = self.worktree(session);
-        if !work.join(".git").exists() {
-            return Ok((None, Vec::new()));
-        }
-        let current = current_branch(&work)?;
-        // Exit 128: no reflog yet.
-        let log = text(&run(
-            &work,
-            ["reflog", "show", "--format=%gs", "HEAD"],
-            &[0, 128],
-            &BTreeMap::new(),
-        )?);
-        // Exit 128: origin names no default branch.
-        let base = text(&run(
-            &work,
-            ["rev-parse", "--abbrev-ref", "origin/HEAD"],
-            &[0, 128],
-            &BTreeMap::new(),
-        )?);
-        let mut skip = vec![
-            base.trim().trim_start_matches("origin/").to_owned(),
-            self.base(session)?,
-        ];
-        let mut names = Vec::new();
-        let visited = log
-            .lines()
-            .rev()
-            .filter_map(|line| line.strip_prefix("checkout: moving from "))
-            .filter_map(|line| line.rsplit_once(" to ").map(|(_, to)| to.to_owned()));
-        for name in visited.chain(current.clone()) {
-            if !skip.contains(&name) && has_branch(&work, &name)? {
-                skip.push(name.clone());
-                names.push(name);
-            }
-        }
-        Ok((current, names))
-    }
-
-    /// The branch the session started from, as Core named it (`HEAD` = the default branch).
-    fn base(&self, session: &str) -> Result<String> {
-        let work = self.worktree(session);
-        // A worktree from before the base was kept per session has it under its branch.
-        let keys = [
-            base_key(session),
-            format!(
-                "branch.{}.ainkradbase",
-                current_branch(&work)?.unwrap_or_default()
-            ),
-        ];
-        for key in keys {
-            // Exit 1: not set.
-            let found = text(&run(
-                &work,
-                ["config", "--get", &key],
-                &[0, 1],
-                &BTreeMap::new(),
-            )?);
-            if !found.trim().is_empty() {
-                return Ok(found.trim().to_owned());
-            }
-        }
-        Ok("HEAD".to_owned())
-    }
-
     /// Snapshots the session's files, committed or not, as a commit that changes nothing: its
     /// branch, index and files stay as they are. A private ref keeps it; it is never pushed.
     pub fn checkpoint(&self, session: &str) -> Result<String> {
-        let work = self.worktree(session);
-        if !work.join(".git").exists() {
-            return Err(Error::Git("This machine has no such session.".into()));
-        }
+        let work = self.repo_worktree(session)?;
         let index = self.dir.join(format!("checkpoint-{session}.index"));
         let mut env = BTreeMap::from([
             ("GIT_INDEX_FILE".to_owned(), path_arg(&index)),
@@ -350,10 +229,7 @@ impl Workspace {
     /// Puts the session's files back as `checkpoint` holds them. Its commits stay; what differs
     /// shows as uncommitted changes, and files made since are removed (ignored ones stay).
     pub fn rewind(&self, session: &str, checkpoint: &str) -> Result<()> {
-        let work = self.worktree(session);
-        if !work.join(".git").exists() {
-            return Err(Error::Git("This machine has no such session.".into()));
-        }
+        let work = self.repo_worktree(session)?;
         if checkpoint.len() < 40 || !checkpoint.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(Error::Git("That isn't a checkpoint.".into()));
         }
@@ -367,10 +243,7 @@ impl Workspace {
     /// The session's files from the repo root, tracked and new, ignored ones left out; at most
     /// [`FILES_CAP`].
     pub fn files(&self, session: &str) -> Result<Vec<String>> {
-        let work = self.worktree(session);
-        if !work.join(".git").exists() {
-            return Err(Error::Git("This machine has no such session.".into()));
-        }
+        let work = self.repo_worktree(session)?;
         let listed = git(&work, ["ls-files", "-co", "--exclude-standard"])?;
         Ok(text(&listed)
             .lines()
@@ -382,10 +255,7 @@ impl Workspace {
     /// Takes `patch` back in the session's worktree (`git apply -R`). git refuses paths outside
     /// the worktree, and a patch that no longer matches leaves every file as it was.
     pub fn revert(&self, session: &str, patch: &str) -> Result<()> {
-        let work = self.worktree(session);
-        if !work.join(".git").exists() {
-            return Err(Error::Git("This machine has no such session.".into()));
-        }
+        let work = self.repo_worktree(session)?;
         let file = self.dir.join(format!("revert-{session}.patch"));
         // A patch's last line needs its newline; a trimmed one is "corrupt" to git.
         let patch = format!("{}\n", patch.trim_end_matches('\n'));
@@ -395,7 +265,10 @@ impl Workspace {
             ["apply", "-R", "--whitespace=nowarn", &path_arg(&file)],
         );
         let _ = fs::remove_file(&file);
-        applied.map(|_| ())
+        match applied {
+            Err(Error::Git(said)) => Err(Error::PatchMismatch(said)),
+            done => done.map(|_| ()),
+        }
     }
 
     /// What the session changed since it branched from `base`: commits, uncommitted edits and
@@ -403,7 +276,7 @@ impl Workspace {
     pub fn diff(&self, session: &str) -> Result<Vec<FileDiff>> {
         let work = self.worktree(session);
         if !work.exists() {
-            return Err(Error::Git("This machine has no such session.".into()));
+            return Err(Error::NoRepo);
         }
         if !work.join(".git").exists() {
             return Ok(Vec::new());
@@ -502,40 +375,12 @@ impl Workspace {
     }
 }
 
-/// A branch name git accepts that can't be read as an option.
-/// What [`Workspace::push`] pushed: the branch and its last commit's subject.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pushed {
-    /// The branch.
-    pub branch: String,
-    /// The subject of its last commit.
-    pub subject: String,
-}
-
 /// The repo config key that keeps a session's base.
 fn base_key(session: &str) -> String {
     format!("ainkrad.{session}.base")
 }
 
-fn current_branch(work: &Path) -> Result<Option<String>> {
-    let name = text(&git(work, ["branch", "--show-current"])?)
-        .trim()
-        .to_owned();
-    Ok((!name.is_empty()).then_some(name))
-}
-
-fn has_branch(work: &Path, name: &str) -> Result<bool> {
-    let tip = format!("refs/heads/{name}");
-    // Exit 1: no such branch.
-    let found = run(
-        work,
-        ["show-ref", "--verify", "--quiet", &tip],
-        &[0, 1],
-        &BTreeMap::new(),
-    )?;
-    Ok(found.status.success())
-}
-
+/// A branch name git accepts that can't be read as an option.
 fn check_branch(name: &str) -> Result<()> {
     let ok = name == "HEAD"
         || (!name.starts_with('-')
@@ -546,9 +391,7 @@ fn check_branch(name: &str) -> Result<()> {
     if ok {
         Ok(())
     } else {
-        Err(Error::Git(format!(
-            "`{name}` isn't a branch name git accepts"
-        )))
+        Err(Error::BadBranchName(name.to_owned()))
     }
 }
 

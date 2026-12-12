@@ -14,7 +14,7 @@ pub mod link;
 pub mod logins;
 pub mod machine;
 pub mod outbox;
-mod push;
+mod requests;
 pub mod service;
 pub mod session;
 pub mod state;
@@ -96,6 +96,30 @@ pub enum Error {
     /// A git command failed, with git's own last line.
     #[error("{0}")]
     Git(String),
+    /// The session has no repo, or no worktree, on this machine.
+    #[error("This machine has no repo for this AI Session.")]
+    NoRepo,
+    /// A push from a worktree with no branch, and none was named.
+    #[error("Name a branch for these changes first.")]
+    NoBranchName,
+    /// The name is taken by another branch.
+    #[error("A branch `{0}` already exists.")]
+    BranchExists(String),
+    /// git refuses the name.
+    #[error("`{0}` isn't a branch name git accepts")]
+    BadBranchName(String),
+    /// None of the session's branches has the name.
+    #[error("This AI Session has no branch `{0}`.")]
+    NoSuchBranch(String),
+    /// The branch the session started from, which is never its own.
+    #[error("`{0}` is the branch this AI Session started from.")]
+    BaseBranch(String),
+    /// The branch checked out isn't the one Core expected, so a rename would hit the wrong one.
+    #[error("The branch checked out changed on the machine.")]
+    BranchMoved,
+    /// A patch to take back no longer matches the files, with git's last line.
+    #[error("That change no longer matches the file: {0}")]
+    PatchMismatch(String),
     /// A state file is there but can't be read as what it should be.
     #[error("{} is damaged: {message}", path.display())]
     BadFile {
@@ -104,6 +128,24 @@ pub enum Error {
         /// What is wrong with it.
         message: String,
     },
+}
+
+impl Error {
+    /// What Core is told went wrong, so it can say it without reading the text.
+    pub fn reply_code(&self) -> ainkrad_protocol::link::ReplyError {
+        use ainkrad_protocol::link::ReplyError;
+        match self {
+            Self::NoRepo => ReplyError::NoRepo,
+            Self::NoBranchName => ReplyError::NoBranchName,
+            Self::BranchExists(_) => ReplyError::BranchExists,
+            Self::BadBranchName(_) => ReplyError::BadBranchName,
+            Self::NoSuchBranch(_) => ReplyError::NoSuchBranch,
+            Self::BaseBranch(_) => ReplyError::BaseBranch,
+            Self::BranchMoved => ReplyError::BranchMoved,
+            Self::PatchMismatch(_) => ReplyError::PatchMismatch,
+            _ => ReplyError::Other,
+        }
+    }
 }
 
 /// The result of everything here.

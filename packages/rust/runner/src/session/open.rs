@@ -1,0 +1,179 @@
+//! Opening a session: its worktree, logins and agent, then ACP's `initialize`, a new or
+//! reloaded session, and the mode and model asked for.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+
+use ainkrad_protocol::api::{SessionState, Update};
+use ainkrad_protocol::link::{Resume, SessionStart};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::turn::{branching, mode_ids};
+use super::{Command, Session, Shared, Stop};
+use crate::acp::Agent;
+use crate::outbox::Meta;
+
+impl Session {
+    /// Prepares everything the session needs and opens its agent's session.
+    pub(super) async fn open(
+        shared: Arc<Shared>,
+        start: &SessionStart,
+        commands: mpsc::UnboundedReceiver<Command>,
+    ) -> Result<Self, Stop> {
+        let Some(config) = shared.config.agents.get(&start.agent).cloned() else {
+            return Err(Stop::Failed(format!(
+                "This machine has no agent `{}`: add it under [agents] in config.toml.",
+                start.agent
+            )));
+        };
+        crate::github::apply(&shared.dir, start.github.as_ref(), start.resume.is_some())
+            .map_err(|e| Stop::Failed(format!("Couldn't write the GitHub login: {e}")))?;
+        let work = {
+            let shared = Arc::clone(&shared);
+            let (id, url, branch, base) = (
+                start.session_id.to_string(),
+                start.repo_url.clone(),
+                start.branch.clone(),
+                start.base.clone(),
+            );
+            tokio::task::spawn_blocking(move || {
+                shared
+                    .workspace
+                    .prepare(&id, url.as_deref(), branch.as_deref(), &base)
+            })
+            .await
+            .map_err(|e| Stop::Failed(e.to_string()))?
+            .map_err(|e| Stop::Failed(e.to_string()))?
+        };
+        let applied = crate::logins::apply(
+            &shared.dir,
+            &start.agent,
+            &config,
+            start.login.as_ref(),
+            start.resume.is_some(),
+            &shared.redactor,
+        )
+        .map_err(|e| Stop::Failed(format!("Couldn't write the {} login: {e}", config.name)))?;
+        let mut redactor = applied.redactor;
+        let mut env = start.env.clone();
+        env.extend(applied.env);
+        let exe = std::env::current_exe().unwrap_or_default();
+        let github = crate::github::env(&shared.dir, &exe);
+        if let Some(token) = github.get("GH_TOKEN") {
+            redactor.known("github_token", token);
+        }
+        env.extend(github);
+        let log = shared.logs.join(format!("{}.log", start.session_id));
+        let agent = Agent::spawn(&config.command, &work, &env, &log)
+            .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;
+        let meta = Meta {
+            agent: start.agent.clone(),
+            repo_url: start.repo_url.clone(),
+            branch: start.branch.clone(),
+            base: start.base.clone(),
+            mode: start.mode.clone(),
+            acp_id: String::new(),
+            state: SessionState::Working,
+        };
+        let mut session = Self {
+            id: start.session_id.clone(),
+            shared,
+            commands,
+            agent,
+            meta,
+            loading: false,
+            queued: VecDeque::new(),
+            images: false,
+            asks: HashMap::new(),
+            config_requests: HashSet::new(),
+            redactor,
+            root: format!("{}/", work.display()),
+            written: applied.written,
+        };
+        let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
+        let init = session.call("initialize", init).await?;
+        let resumable = init["agentCapabilities"]["loadSession"] == true;
+        session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
+        let mut cwd = json!({ "cwd": work, "mcpServers": [] });
+        // ACP's `systemPrompt` (unstable): agents that offer it learn to branch like a developer.
+        let system_prompt = &init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"];
+        let takes_prompt = system_prompt.is_object() || *system_prompt == true;
+        if takes_prompt && start.repo_url.is_some() && start.branch.is_none() {
+            let text = branching(&start.base);
+            cwd["systemPrompt"] =
+                json!({ "mode": "append", "content": [{ "type": "text", "text": text }] });
+        }
+        // The modes the agent offers; each agent names its own, so another agent's mode is skipped, not sent.
+        let offered: Vec<String>;
+        let answer: Value;
+        match &start.resume {
+            Some(Resume { acp_session_id }) if resumable => {
+                let mut params = cwd;
+                params["sessionId"] = json!(acp_session_id);
+                session.loading = true;
+                let loaded = session.call("session/load", params).await?;
+                session.loading = false;
+                offered = mode_ids(&loaded);
+                answer = loaded;
+                session.meta.acp_id.clone_from(acp_session_id);
+            }
+            resume => {
+                let new = session.call("session/new", cwd).await?;
+                offered = mode_ids(&new);
+                session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
+                answer = new;
+                if resume.is_some() {
+                    let note = "This agent can't reload a session, so it starts a new one: it doesn't remember the earlier turns.";
+                    session.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
+                }
+            }
+        }
+        // A mode is a preference: one the agent doesn't offer or refuses leaves its own, and the session goes on.
+        let offers = |mode: &String| offered.is_empty() || offered.contains(mode);
+        if let Some(mode) = start
+            .mode
+            .clone()
+            .filter(offers)
+            .or(config.ask_mode.filter(offers))
+        {
+            let params = json!({ "sessionId": session.meta.acp_id, "modeId": mode });
+            match session.call("session/set_mode", params).await {
+                Err(Stop::Failed(why)) => {
+                    tracing::warn!(session = %session.id, %why, "mode not set")
+                }
+                Err(stop) => return Err(stop),
+                Ok(_) => {}
+            }
+        }
+        // The model, like the mode, is a preference: one the agent doesn't offer is skipped. Agents
+        // that list models without a `model` config option take ACP `session/set_model`.
+        let offers = crate::agents::Offers::from_session(&answer);
+        if let Some(model) = start
+            .model
+            .clone()
+            .filter(|model| offers.models.iter().any(|m| &m.id == model))
+        {
+            let acp_id = &session.meta.acp_id;
+            let (method, params) = match offers.model_option {
+                Some(config_id) => (
+                    "session/set_config_option",
+                    json!({ "sessionId": acp_id, "configId": config_id, "value": model }),
+                ),
+                None => (
+                    "session/set_model",
+                    json!({ "sessionId": acp_id, "modelId": model }),
+                ),
+            };
+            match session.call(method, params).await {
+                Err(Stop::Failed(why)) => {
+                    tracing::warn!(session = %session.id, %why, "model not set")
+                }
+                Err(stop) => return Err(stop),
+                Ok(_) => {}
+            }
+        }
+        session.set_state(SessionState::Working);
+        Ok(session)
+    }
+}

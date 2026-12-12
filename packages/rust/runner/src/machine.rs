@@ -50,7 +50,8 @@ pub fn run(state: &State) -> Result<()> {
                 *latest.lock().unwrap_or_else(PoisonError::into_inner) = found;
             }
         });
-        let slots = u32::try_from(config.max_sessions).ok();
+        // The same count the sessions use, so Core never plans on a slot this machine lacks.
+        let slots = u32::try_from(config.max_sessions.max(1)).ok();
         let mut sessions = Sessions::new(state.dir(), config, &credentials.token, to_core);
         let outbox = sessions.outbox();
         tokio::spawn(async move {

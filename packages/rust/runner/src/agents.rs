@@ -60,6 +60,9 @@ pub struct Offers {
     pub modes: Vec<Choice>,
     /// The models, the one a session starts with first.
     pub models: Vec<Choice>,
+    /// The id of the `model` config option a pick is set through; `None` when the agent lists
+    /// its models under `models` instead (picked with `session/set_model`).
+    pub model_option: Option<String>,
 }
 
 impl Offers {
@@ -84,6 +87,7 @@ impl Offers {
                     answer["models"]["currentModelId"].as_str(),
                 ),
             },
+            model_option: model.and_then(|o| o["id"].as_str()).map(str::to_owned),
         }
     }
 }
@@ -248,7 +252,9 @@ mod tests {
         // The older `models` shape, and an agent with neither.
         let older = json!({ "models": { "currentModelId": "b", "availableModels": [
             { "modelId": "a", "name": "A" }, { "modelId": "b", "name": "B" } ] } });
+        assert_eq!(offers.model_option.as_deref(), Some("model"));
         assert_eq!(Offers::from_session(&older).models[0].id, "b");
+        assert_eq!(Offers::from_session(&older).model_option, None);
         assert_eq!(Offers::from_session(&json!({})), Offers::default());
         // The machine's ask mode leads, as a session without a pick opens in it.
         let listed = first(offers.modes.clone(), Some("acceptEdits"));
