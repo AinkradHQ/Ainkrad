@@ -14,7 +14,10 @@ final class SessionsModel {
 
     /// The open session's id, or nil for none. Kept across launches.
     var selection: String? {
-        didSet { UserDefaults.standard.set(selection, forKey: Self.selectionKey) }
+        didSet {
+            UserDefaults.standard.set(selection, forKey: Self.selectionKey)
+            listOver = false
+        }
     }
     var query = ""
     /// Only this project's sessions; nil for all.
@@ -27,6 +30,9 @@ final class SessionsModel {
     var showsEarlier: Set<String> = []
     /// The list is hidden, so the conversation takes the whole window (⌃⌘S).
     var sidebarHidden = false
+    /// Too narrow for the list beside the conversation (a tiled third): the list slides over it, only when asked.
+    var narrow = false
+    var listOver = false
 
     /// The next AI Session, while it is being written on the start screen.
     var draft = SessionDraft()
