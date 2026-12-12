@@ -33,7 +33,15 @@ struct TimelineIsland: View {
                 "Timeline range", tabs: [CoreTab(7, "7 Days"), CoreTab(30, "30 Days")],
                 selection: Bindable(model).page.timeline.days)
         } content: {
-            Group {
+            // How many columns fit is read from a zero-height clear row, which takes exactly the offered width; measuring
+            // the tiles themselves kept one column too many and widened the island past its window.
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(height: 0).frame(maxWidth: .infinity)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.width
+                    } action: {
+                        width = $0
+                    }
                 if let failed = state.failed {
                     IslandNote(failed)
                 } else if !state.loaded {
@@ -60,12 +68,7 @@ struct TimelineIsland: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.width
-            } action: {
-                width = $0
-            }
+            .clipped()
         }
         .onChange(of: state.days) { model.page.timeline.offset = 0 }
     }
