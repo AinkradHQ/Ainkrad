@@ -36,11 +36,11 @@ final class ShellFeed {
         shell.machinesOnline = stores.runners.records.count(where: \.online)
     }
 
-    /// "Orbit · claude · studio-mac" under the title.
+    /// "Orbit · Claude Code · studio-mac" under the title.
     private func item(_ session: Session, title: String) -> ShellItem {
         let detail = [
             stores.projects[session.projectId]?.name,
-            stores.runners[session.runnerId]?.agents.first { $0.id == session.agent }?.name ?? session.agent,
+            stores.agentName(session),
             stores.runners[session.runnerId]?.name,
         ]
         return ShellItem(id: session.id, title: title, detail: detail.compactMap { $0 }.joined(separator: " · "))

@@ -31,10 +31,13 @@ extension Components.Schemas.SessionState {
 
     /// It ended: nothing more can be sent to it.
     var isOver: Bool { self == .ended }
+
+    /// The agent holds its slot on the machine: it starts, works, or waits on your answer mid-step.
+    var isBusy: Bool { self == .starting || self == .working || self == .asking }
 }
 
 extension Session {
-    /// It waits on a person: an open question, or a run the machine cut short.
+    /// It waits on a person: it asks something.
     var needsYou: Bool { state == .asking }
 
     /// What the open question is about, in a few words: "Wants to edit src/auth.ts". Nil when nothing is asked.

@@ -63,6 +63,9 @@ struct AttachmentStrip: View {
     let images: [ImageAttachment]
     let remove: (ImageAttachment) -> Void
 
+    /// Each image's square thumbnail.
+    private static let thumbnail = Space.s8 + Space.s4
+
     var body: some View {
         HStack(spacing: Space.s2) {
             ForEach(images) { image in
@@ -74,8 +77,8 @@ struct AttachmentStrip: View {
                             Image(systemName: "photo").foregroundStyle(GlassInk.tertiary)
                         }
                     }
-                    .frame(width: Space.s8 + Space.s4, height: Space.s8 + Space.s4)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                    .frame(width: Self.thumbnail, height: Self.thumbnail)
+                    .clipShape(coreShape(Radius.control))
                     .help(image.name)
                     CoreIconButton(symbol: "xmark", label: "Remove \(image.name)") { remove(image) }
                         .controlSize(.mini)

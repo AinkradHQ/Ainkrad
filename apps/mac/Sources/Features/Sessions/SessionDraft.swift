@@ -1,19 +1,6 @@
 import AinkradKit
 import Foundation
 
-/// The icon for one of an agent's modes. The modes and their names come from the agent; only the picture is ours.
-enum ModeSymbol {
-    static func of(_ id: String?) -> String {
-        let id = (id ?? "").lowercased()
-        if id.contains("plan") { return "list.bullet.rectangle" }
-        if id.contains("bypass") || id.contains("full") || id.contains("yolo") { return "bolt" }
-        if id.contains("auto") { return "wand.and.stars" }
-        if id.contains("edit") || id.contains("write") { return "pencil" }
-        if id.contains("read") { return "eye" }
-        return "hand.raised"
-    }
-}
-
 /// What a new AI Session will be, before it starts: the words, and where and how it runs. Each choice left open falls
 /// back to a sensible one, so a person can just type and press Return.
 @MainActor
@@ -86,32 +73,5 @@ struct SessionDraft {
         let ready = agents(in: stores).map(\.id)
         if let agent, ready.contains(agent) { return agent }
         return ready.first
-    }
-}
-
-extension CoreError {
-    /// What went wrong when starting or sending, in words a person can act on.
-    var line: String {
-        switch self {
-        case .unreachable: "Can't reach the Core. Check it's running, then try again."
-        case .runnerOffline: "That machine is offline. Pick another, or start it."
-        case .invalid(let message, _), .conflict(let message), .notFound(let message): message
-        case .rateLimited: "Too many tries. Wait a minute, then try again."
-        case .unauthenticated: "This Mac isn't paired with the Core any more. Pair it again."
-        case .incompatible: "The app and the Core don't match. Update the older one."
-        case .cursorExpired, .unexpected: "That didn't work. Try again."
-        }
-    }
-}
-
-extension CoreStores {
-    /// How many more sessions a machine can run now, like "2 of 4 free"; nil when it hasn't said how many it runs.
-    func slots(of runner: Runner) -> String? {
-        guard let total = runner.slots, total > 0 else { return nil }
-        // A Ready session gives its slot up when another needs it: only running ones count.
-        let busy = sessions.records.filter {
-            $0.runnerId == runner.id && [.starting, .working, .asking].contains($0.state)
-        }.count
-        return busy >= total ? "all \(total) busy, it waits" : "\(total - busy) of \(total) free"
     }
 }

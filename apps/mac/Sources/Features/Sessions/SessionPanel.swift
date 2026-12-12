@@ -3,6 +3,12 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
+/// The tallest one hunk's diff gets before it scrolls, and a whole file's.
+private let hunkHeight: CGFloat = 240
+private let fileDiffHeight: CGFloat = 360
+/// The column a file's symbol sits in, so the names line up.
+private let symbolColumn: CGFloat = 16
+
 /// The side panel beside the conversation: the changes on the branch, the plan, the files it touched, and what it used.
 struct SessionPanel: View {
     let session: Session
@@ -56,7 +62,7 @@ private struct ChangesTab: View {
                     Task { await model.loadChanges(session.id) }
                 }
             }
-            switch model.changesFor(session.id) {
+            switch model.changes[session.id] {
             case nil:
                 ForEach(0..<3, id: \.self) { _ in CoreSkeleton().frame(height: Space.s6) }
             case .loaded(let files) where files.isEmpty:
@@ -104,8 +110,7 @@ private struct FileChange: View {
                 withAnimation(Motion.out(Motion.ui)) { open.toggle() }
             } label: {
                 HStack(spacing: Space.s2) {
-                    Image(systemName: "chevron.right").coreFont(size: MacTextSize.meta, weight: .semibold)
-                        .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(GlassInk.tertiary)
+                    CoreDisclosureChevron(open: open).foregroundStyle(GlassInk.tertiary)
                     Text((path as NSString).lastPathComponent).foregroundStyle(GlassInk.primary).lineLimit(1)
                     Text(status.capitalized).foregroundStyle(GlassInk.tertiary)
                     Spacer(minLength: Space.s2)
@@ -120,7 +125,7 @@ private struct FileChange: View {
                 if let patch, let sessionID, case let split = PatchHunks(patch), !split.hunks.isEmpty {
                     ForEach(Array(split.hunks.enumerated()), id: \.offset) { _, hunk in
                         VStack(alignment: .trailing, spacing: Space.s1) {
-                            CoreDiffView(DiffLine.lines(patch: hunk), maxHeight: 240)
+                            CoreDiffView(DiffLine.lines(patch: hunk), maxHeight: hunkHeight)
                             Button("Revert") { Task { await model.revert(sessionID, patch: split.patch(hunk)) } }
                                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                                 .disabled(model.sending)
@@ -128,7 +133,7 @@ private struct FileChange: View {
                         }
                     }
                 } else {
-                    CoreDiffView(lines, maxHeight: 360)
+                    CoreDiffView(lines, maxHeight: fileDiffHeight)
                 }
             }
         }
@@ -193,14 +198,13 @@ struct FilesTab: View {
                         if edited {
                             model.open(.changes)
                         } else {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(file.path, forType: .string)
+                            CoreClipboard.copy(file.path)
                             copied = file.path
                         }
                     } label: {
                         HStack(spacing: Space.s2) {
                             Image(systemName: StepText.symbol(file.kind)).foregroundStyle(GlassInk.tertiary)
-                                .frame(width: 16)
+                                .frame(width: symbolColumn)
                             Text((file.path as NSString).lastPathComponent).foregroundStyle(GlassInk.primary)
                             Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(GlassInk.tertiary)
                                 .truncationMode(.head)
@@ -250,10 +254,10 @@ private struct UsageTab: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             if let usage = timeline?.usage {
                 VStack(alignment: .leading, spacing: Space.s2) {
-                    Row(title: "Context", value: "\(Int((usage.fraction * 100).rounded()))%")
-                    MeterBar(
-                        fraction: usage.fraction,
-                        tint: usage.fraction >= 0.8 ? palette.tone(.caution) : palette.tone(.accent))
+                    Row(title: "Context", value: usage.percent)
+                    CoreMeter(
+                        usage.fraction, label: "Context used",
+                        tint: usage.nearlyFull ? palette.tone(.caution) : palette.tone(.accent), track: GlassInk.well)
                     Text("\(usage.used.formatted()) of \(usage.size.formatted()) tokens")
                         .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                 }

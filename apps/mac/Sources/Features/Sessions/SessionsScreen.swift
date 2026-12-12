@@ -42,10 +42,8 @@ struct SessionsScreen: View {
                 searchFocused = true
             }
             .keyboardShortcut("f", modifiers: [.command, .option])
-            Button("Hide or Show the List") {
-                withAnimation(Motion.out(Motion.move)) { model.sidebarHidden.toggle() }
-            }
-            .keyboardShortcut("s", modifiers: [.command, .control])
+            Button("Show or Hide the List") { model.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
             Button("Show or Hide the Side Panel") { model.togglePanel() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
             Button("Write to the Open AI Session") { model.focusBox() }

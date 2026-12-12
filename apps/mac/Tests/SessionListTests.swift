@@ -1,5 +1,6 @@
 import AinkradKit
 import Foundation
+import HTTPTypes
 import OpenAPIRuntime
 import Testing
 
@@ -164,6 +165,31 @@ struct SessionListTests {
         #expect(model.reply == "Also add tests")
     }
 
+    @MainActor @Test func aQueuedMessageGoingOutNeverLeavesTheBoxBusy() async throws {
+        let core = GatedCore()
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let stores = CoreStores()
+        stores.sessions.load([session("a", "p1", .working, minutesAgo: 2)])
+        let model = SessionsModel(stores: stores) { connection }
+        model.selection = "a"
+        model.reply = "Also add tests"
+        await model.sendReply()
+        // A mode change is on its way when the session becomes ready and its queued message goes out.
+        let mode = Task { await model.setMode("plan") }
+        try await until { await core.holds("/mode") }
+        #expect(model.sending)
+        stores.sessions.upsert(session("a", "p1", .waiting, minutesAgo: 1))
+        try await until { await core.holds("/prompt") }
+        // The mode change finishes first, then the queued message.
+        await core.release("/mode")
+        await mode.value
+        await core.release("/prompt")
+        try await until { model.pending["a"]?.map(\.queued) == [false] }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!model.sending)
+    }
+
     @Test func machineErrorsReadAsPlainSentences() {
         #expect(PlainError.sentence("Not logged in.").hasPrefix("The agent isn't signed in"))
         #expect(
@@ -217,6 +243,11 @@ struct SessionListTests {
         #expect(session.suggestedBranch == "fix/fix-the-login-redirect")
     }
 
+    private func until(_ done: @MainActor () async -> Bool) async throws {
+        for _ in 0..<300 where !(await done()) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await done())
+    }
+
     private func asking(_ kind: String, _ title: String) throws -> Session {
         var session = session("a", "p1", .asking)
         let call = try OpenAPIObjectContainer(unvalidatedValue: ["kind": kind, "title": title])
@@ -251,5 +282,25 @@ struct SessionLayoutTests {
         // A half-screen window: over the conversation, inside the window.
         let narrow = SessionDetail.panelFit(available: 560, wanted: 600)
         #expect(narrow.over && narrow.width <= 560)
+    }
+}
+
+/// A Core that holds each request until the test lets it through, then accepts it (202).
+actor GatedCore: ClientTransport {
+    private var held: [String: CheckedContinuation<Void, Never>] = [:]
+
+    func holds(_ suffix: String) -> Bool { held.keys.contains { $0.hasSuffix(suffix) } }
+
+    func release(_ suffix: String) {
+        guard let path = held.keys.first(where: { $0.hasSuffix(suffix) }) else { return }
+        held.removeValue(forKey: path)?.resume()
+    }
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (
+        HTTPResponse, HTTPBody?
+    ) {
+        let path = request.path ?? ""
+        await withCheckedContinuation { held[path] = $0 }
+        return (HTTPResponse(status: .accepted), nil)
     }
 }

@@ -72,38 +72,6 @@ struct ShellItemList: View {
     }
 }
 
-/// A state's small square in its colour. A live state breathes (`breathe`: seconds per breath); a change of `state`
-/// pops it once.
-struct StatusDot: View {
-    let color: Color
-    var size: CGFloat = Space.s2
-    var breathe: Double?
-    var state = ""
-    @State private var low = false
-
-    var body: some View {
-        coreShape(2).fill(color).frame(width: size, height: size)
-            .opacity(low ? 0.3 : 1)
-            .keyframeAnimator(initialValue: 1.0, trigger: state) { dot, scale in
-                dot.scaleEffect(scale)
-            } keyframes: { _ in
-                KeyframeTrack {
-                    CubicKeyframe(1.6, duration: 0.16)
-                    CubicKeyframe(1, duration: 0.24)
-                }
-            }
-            .task(id: breathe) {
-                low = false
-                guard let breathe else { return }
-                while !Task.isCancelled {
-                    withAnimation(.easeInOut(duration: breathe / 2)) { low.toggle() }
-                    try? await Task.sleep(for: .seconds(breathe / 2))
-                }
-            }
-            .accessibilityHidden(true)
-    }
-}
-
 /// The dark layer behind an overlay: a click on it closes the overlay. Deeper for Settings, light for the launcher.
 struct Scrim: View {
     let opacity: Double

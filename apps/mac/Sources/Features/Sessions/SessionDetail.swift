@@ -8,7 +8,7 @@ import SwiftUI
 struct SessionDetail: View {
     @Environment(SessionsModel.self) private var model
     /// The side panel's width, kept across launches; its left edge drags it.
-    @AppStorage("sessions.panelWidth") private var panelWidth = 360.0
+    @AppStorage("sessions.panelWidth") private var panelWidth = SessionDetail.panelDefault
     /// How wide this side of the window is: a narrow window (tiled, half screen) gets a narrower panel, or the panel
     /// over the conversation, never a layout wider than the window.
     @State private var width: CGFloat = 0
@@ -16,6 +16,12 @@ struct SessionDetail: View {
     /// The narrowest the conversation gets beside the panel, and the narrowest panel worth putting beside it.
     static let threadMinimum: CGFloat = 320
     static let panelMinimum: CGFloat = 260
+    /// The panel's width until its edge is dragged, and how far the drag takes it. A narrow window can still make it
+    /// narrower, down to `panelMinimum`.
+    static let panelDefault = 360.0
+    static let panelRange = 300.0...640.0
+    /// The shadow of a panel over the conversation.
+    private static let overShadow = (opacity: 0.25, radius: CGFloat(24), x: CGFloat(-4))
 
     var body: some View {
         if let session = model.selected {
@@ -35,7 +41,9 @@ struct SessionDetail: View {
             .overlay(alignment: .trailing) {
                 if let panel = model.panel, fit.over {
                     panelView(session, panel, width: fit.width)
-                        .shadow(color: .black.opacity(0.25), radius: 24, x: -4)
+                        .shadow(
+                            color: .black.opacity(Self.overShadow.opacity), radius: Self.overShadow.radius,
+                            x: Self.overShadow.x)
                 }
             }
             .onGeometryChange(for: CGFloat.self) {
@@ -73,7 +81,7 @@ extension SessionDetail {
     }
 }
 
-/// The side panel's left edge: drag it to make the panel wider or narrower (300 to 640 points).
+/// The side panel's left edge: drag it to make the panel wider or narrower, within `SessionDetail.panelRange`.
 private struct PanelEdge: View {
     @Binding var width: Double
     @State private var start: Double?
@@ -89,7 +97,8 @@ private struct PanelEdge: View {
                     .onChanged { drag in
                         let from = start ?? width
                         start = from
-                        width = min(640, max(300, from - drag.translation.width))
+                        let range = SessionDetail.panelRange
+                        width = min(range.upperBound, max(range.lowerBound, from - drag.translation.width))
                     }
                     .onEnded { _ in start = nil }
             )
@@ -106,11 +115,13 @@ private struct SessionHeader: View {
     /// Its width: below `roomy` the pull request button leaves the header (it stays in the ••• menu).
     @State private var width: CGFloat = 0
     private static let roomy: CGFloat = 620
+    /// The space between the title and the line under it.
+    private static let titleGap: CGFloat = 2
 
     var body: some View {
         HStack(alignment: .center, spacing: Space.s3) {
             SidebarToggle()
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Self.titleGap) {
                 if model.renaming == session.id {
                     TitleField(session: session)
                 } else {
@@ -121,12 +132,9 @@ private struct SessionHeader: View {
                         .onTapGesture(count: 2) { model.renaming = session.id }
                 }
                 HStack(spacing: Space.s2) {
-                    coreShape(2).fill(palette.tone(session.state.tone)).frame(width: 7, height: 7)
+                    StatusDot(color: palette.tone(session.state.tone), size: StatusDot.small)
                     if session.state == .working {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text("Working · \(CoreFormat.span(Int(context.date.timeIntervalSince(session.updatedAt))))")
-                        }
-                        .foregroundStyle(GlassInk.secondary)
+                        WorkingTime(since: session.updatedAt).foregroundStyle(GlassInk.secondary)
                     } else {
                         let review = session.state == .waiting && model.changeCounts(session.id) != nil
                         Text(review ? "Ready to review" : session.state.label).foregroundStyle(GlassInk.secondary)
@@ -213,7 +221,7 @@ private struct ChangesButton: View {
 }
 
 /// Opens a pull request from the branch checked out, once it's ready; then opens that pull request. Changes made
-/// without a branch ask for its name first.
+/// without a branch go up at once on a branch named from the title (`suggestedBranch`); ••• Rename Branch… renames it.
 private struct PullRequestButton: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
@@ -296,105 +304,6 @@ private struct TitleField: View {
     }
 }
 
-/// What can be done to a session: the header's ••• menu and its row's right-click menu.
-enum SessionActions {
-    /// Only what applies now: a menu hides the rest rather than greying it out.
-    @MainActor static func items(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
-        var items: [CoreDropdownItem] = []
-        if session.state.isRunning {
-            items.append(CoreDropdownItem("Stop", symbol: "stop") { Task { await model.stop(session.id) } })
-        }
-        if session.state != .starting {
-            items.append(
-                CoreDropdownItem("Review Changes", symbol: "plusminus") {
-                    model.selection = session.id
-                    model.open(.changes)
-                })
-        }
-        items.append(
-            CoreDropdownItem("Rename…", symbol: "pencil") {
-                model.selection = session.id
-                model.renaming = session.id
-            })
-        if let branch = session.branch {
-            items.append(
-                CoreDropdownItem("Copy Branch Name", symbol: "arrow.triangle.branch") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(branch, forType: .string)
-                })
-        }
-        if session.canOpenPullRequest, model.changeCounts(session.id) != nil {
-            if let url = session.pullRequest(session.branch) {
-                items.append(
-                    CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") {
-                        NSWorkspace.shared.open(url)
-                    })
-                // A turn after the pull request opened leaves its changes here until they are pushed.
-                items.append(
-                    CoreDropdownItem("Push New Changes", symbol: "arrow.up.circle", enabled: model.pushing == nil) {
-                        Task { await model.openPullRequest(session.id, update: true) }
-                    })
-            } else {
-                items.append(
-                    CoreDropdownItem("Open Pull Request", symbol: "arrow.triangle.pull", enabled: model.pushing == nil)
-                    {
-                        Task { await model.openPullRequest(session.id) }
-                    })
-            }
-        }
-        // Its name can change until its pull request opens.
-        if session.canOpenPullRequest, session.pullRequest(session.branch) == nil,
-            session.branch != nil || model.changeCounts(session.id) != nil
-        {
-            items.append(
-                CoreDropdownItem("Rename Branch…", symbol: "character.cursor.ibeam") {
-                    model.selection = session.id
-                    model.naming = session.id
-                })
-        }
-        // The other branches it made: each is its own change, with its own pull request.
-        if session.canOpenPullRequest {
-            for other in (session.branches ?? []) where other.name != session.branch {
-                if let url = other.prUrl.flatMap(URL.init(string:)) {
-                    items.append(
-                        CoreDropdownItem("View Pull Request for \(other.name)", symbol: "arrow.up.right.square") {
-                            NSWorkspace.shared.open(url)
-                        })
-                } else {
-                    items.append(
-                        CoreDropdownItem(
-                            "Open Pull Request for \(other.name)", symbol: "arrow.triangle.pull",
-                            enabled: model.pushing == nil
-                        ) {
-                            Task { await model.openPullRequest(session.id, branch: other.name) }
-                        })
-                }
-            }
-        }
-        if session.archived == true {
-            items.append(
-                CoreDropdownItem("Unarchive", symbol: "tray.and.arrow.up") {
-                    Task { await model.archive(session.id, false) }
-                })
-        } else {
-            items.append(
-                CoreDropdownItem("Archive", symbol: "archivebox") { Task { await model.archive(session.id) } })
-        }
-        if session.state.isOver {
-            items.append(
-                CoreDropdownItem("Delete", symbol: "trash", destructive: true) {
-                    Task { await model.delete(session.id) }
-                })
-        } else {
-            items.append(
-                CoreDropdownItem("End AI Session", symbol: "xmark.square", destructive: true) {
-                    Task { await model.end(session.id) }
-                })
-        }
-        return items
-    }
-}
-
 /// Hides or shows the list (⌃⌘S), so the conversation can take the whole window.
 struct SidebarToggle: View {
     @Environment(SessionsModel.self) private var model
@@ -403,7 +312,7 @@ struct SidebarToggle: View {
         CoreIconButton(
             symbol: "sidebar.left", label: model.sidebarHidden ? "Show the list (⌃⌘S)" : "Hide the list (⌃⌘S)"
         ) {
-            withAnimation(Motion.out(Motion.move)) { model.sidebarHidden.toggle() }
+            model.toggleSidebar()
         }
     }
 }
