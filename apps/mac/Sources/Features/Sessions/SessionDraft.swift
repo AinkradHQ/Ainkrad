@@ -108,7 +108,10 @@ extension CoreStores {
     /// How many more sessions a machine can run now, like "2 of 4 free"; nil when it hasn't said how many it runs.
     func slots(of runner: Runner) -> String? {
         guard let total = runner.slots, total > 0 else { return nil }
-        let busy = sessions.records.filter { $0.runnerId == runner.id && !$0.state.isOver }.count
+        // A Ready session gives its slot up when another needs it: only running ones count.
+        let busy = sessions.records.filter {
+            $0.runnerId == runner.id && [.starting, .working, .asking].contains($0.state)
+        }.count
         return busy >= total ? "all \(total) busy, it waits" : "\(total - busy) of \(total) free"
     }
 }

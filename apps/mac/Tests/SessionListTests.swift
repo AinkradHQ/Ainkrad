@@ -136,6 +136,13 @@ struct SessionListTests {
         let roomy = Runner(
             id: "x", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 3)
         #expect(stores.slots(of: roomy) == "3 of 3 free")
+        // Ready sessions give their slot up, so only running ones count.
+        let busy = Runner(
+            id: "r", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 2)
+        stores.sessions.load([session("w", "p1", .working), session("q", "p1", .waiting), session("a", "p1", .asking)])
+        #expect(stores.slots(of: busy) == "all 2 busy, it waits")
+        stores.sessions.load([session("w", "p1", .working), session("q", "p1", .waiting)])
+        #expect(stores.slots(of: busy) == "1 of 2 free")
         // Picking the offline machine on purpose keeps it, with no reason line.
         draft.runner = "off"
         #expect(draft.runner(in: stores)?.id == "off")
