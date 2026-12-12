@@ -121,7 +121,11 @@ public struct CoreDiffView: View {
             // At least as wide as the well, so the line fills span it; longer lines scroll sideways.
             .frame(minWidth: width, alignment: .leading)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
         .scrollIndicators(.automatic)
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
