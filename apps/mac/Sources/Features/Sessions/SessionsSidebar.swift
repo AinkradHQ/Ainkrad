@@ -143,7 +143,7 @@ private struct SessionGroupView: View {
                                 session: session, inNeedsYou: group.kind == .needsYou,
                                 projectName: model.projectName(session.projectId),
                                 selected: model.selection == session.id, lastAction: model.lastAction(session.id),
-                                edits: model.editCounts(session.id), glide: glide
+                                edits: model.changeCounts(session.id), glide: glide
                             ) { model.selection = session.id }
                             .id(session.id)
                             .coreContextMenu { SessionActions.items(session, model) }

@@ -529,8 +529,17 @@ final class SessionsModel {
         return nil
     }
 
+    /// The size of what's on the session's branch: the machine's diff once read, else the edits in its conversation.
+    /// A file made by a command is only in the first.
+    func changeCounts(_ id: String) -> (added: Int, removed: Int)? {
+        guard case .loaded(let files) = changes[id] else { return editCounts(id) }
+        guard !files.isEmpty else { return nil }
+        let counts = files.map { DiffLine.counts(DiffLine.lines(patch: $0.patch)) }
+        return (counts.map(\.added).reduce(0, +), counts.map(\.removed).reduce(0, +))
+    }
+
     /// The size of a session's edits, once its conversation is loaded.
-    func editCounts(_ id: String) -> (added: Int, removed: Int)? {
+    private func editCounts(_ id: String) -> (added: Int, removed: Int)? {
         guard let edits = stores.histories[id]?.edits, !edits.isEmpty else { return nil }
         let counts = edits.map { DiffLine.counts(DiffLine.lines(old: $0.oldText, new: $0.newText)) }
         return (counts.map(\.added).reduce(0, +), counts.map(\.removed).reduce(0, +))

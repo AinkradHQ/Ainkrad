@@ -20,10 +20,18 @@ struct StepsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             heading
+            // An answer about a step shows on that step's row, not as a second row with the same command.
+            let answers = Dictionary(
+                rows.compactMap { row -> (String, SessionTimeline.Ask)? in
+                    guard case .ask(let ask) = row, let step = ask.stepID else { return nil }
+                    return (step, ask)
+                }, uniquingKeysWith: { _, last in last })
+            let stepIDs = Set(steps.map(\.id))
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 switch row {
+                case .ask(let ask) where ask.stepID.map(stepIDs.contains) == true: EmptyView()
                 case .step(let step):
-                    StepRow(step: step, open: open.contains(step.id)) {
+                    StepRow(step: step, answer: answers[step.id], open: open.contains(step.id)) {
                         withAnimation(Motion.out(Motion.ui)) {
                             if open.contains(step.id) { open.remove(step.id) } else { open.insert(step.id) }
                         }
@@ -74,7 +82,7 @@ private struct AnsweredAskRow: View {
     let ask: SessionTimeline.Ask
 
     var body: some View {
-        let allowed = ask.chosen?.kind.map { $0.rawValue.hasPrefix("allow") } ?? true
+        let allowed = ask.allowed
         HStack(spacing: Space.s3) {
             Image(systemName: allowed ? "checkmark.circle" : "xmark.circle").coreFont(size: MacTextSize.detail)
                 .foregroundStyle(GlassInk.tertiary).frame(width: 16)
@@ -88,8 +96,15 @@ private struct AnsweredAskRow: View {
     }
 }
 
+extension SessionTimeline.Ask {
+    /// The user allowed it; an answer without a kind counts as yes.
+    fileprivate var allowed: Bool { chosen?.kind.map { $0.rawValue.hasPrefix("allow") } ?? true }
+}
+
 private struct StepRow: View {
     let step: SessionTimeline.Step
+    /// Your answer, when it asked before this step.
+    var answer: SessionTimeline.Ask?
     let open: Bool
     let toggle: () -> Void
 
@@ -104,6 +119,10 @@ private struct StepRow: View {
                     Spacer(minLength: Space.s2)
                     if let detail = StepText.detail(step) {
                         Text(detail).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
+                    }
+                    if let answer {
+                        Text(answer.allowed ? "You allowed it" : "You declined").coreFont(size: MacTextSize.meta)
+                            .foregroundStyle(GlassInk.tertiary).lineLimit(1).fixedSize()
                     }
                     StepStatusView(status: step.status)
                     if expandable {

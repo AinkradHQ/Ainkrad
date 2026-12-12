@@ -3,11 +3,12 @@ import AppKit
 
 /// Debug builds only: writes the main window to a PNG when asked, so a test copy left in the background (or on another
 /// Space, where `screencapture -l` can't reach it) can still be looked at: post the distributed notification
-/// `io.ainkrad.snapshot` with the PNG's path as its object.
+/// `io.ainkrad.snapshot.<pid>` with the PNG's path as its object: one copy answers when several run.
 enum DebugSnapshot {
     @MainActor static func listen() {
         DistributedNotificationCenter.default().addObserver(
-            forName: .init("io.ainkrad.snapshot"), object: nil, queue: .main
+            forName: .init("io.ainkrad.snapshot.\(ProcessInfo.processInfo.processIdentifier)"), object: nil,
+            queue: .main
         ) { note in
             guard let path = note.object as? String else { return }
             MainActor.assumeIsolated { write(to: path) }

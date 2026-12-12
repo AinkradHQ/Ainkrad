@@ -128,8 +128,7 @@ private struct SessionHeader: View {
                         }
                         .foregroundStyle(GlassInk.secondary)
                     } else {
-                        let review =
-                            session.state == .waiting && !(model.stores.histories[session.id]?.edits ?? []).isEmpty
+                        let review = session.state == .waiting && model.changeCounts(session.id) != nil
                         Text(review ? "Ready to review" : session.state.label).foregroundStyle(GlassInk.secondary)
                     }
                     Text(line).foregroundStyle(GlassInk.tertiary)
@@ -180,24 +179,28 @@ private struct ChangesButton: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let diffs = model.stores.histories[session.id]?.edits ?? []
-        if !diffs.isEmpty {
-            let counts = diffs.map { DiffLine.counts(DiffLine.lines(old: $0.oldText, new: $0.newText)) }
-            Button {
-                model.open(.changes)
-            } label: {
-                HStack(spacing: Space.s2) {
-                    Text("Changes")
-                    CoreDiffCounts(
-                        added: counts.map(\.added).reduce(0, +), removed: counts.map(\.removed).reduce(0, +))
+        Group {
+            if let counts = model.changeCounts(session.id) {
+                Button {
+                    model.open(.changes)
+                } label: {
+                    HStack(spacing: Space.s2) {
+                        Text("Changes")
+                        CoreDiffCounts(added: counts.added, removed: counts.removed)
+                    }
+                }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .fixedSize()
+                .help("Review what it changed")
+                if withPullRequest, session.canOpenPullRequest {
+                    PullRequestButton(session: session).fixedSize()
                 }
             }
-            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-            .fixedSize()
-            .help("Review what it changed")
-            if withPullRequest, session.canOpenPullRequest {
-                PullRequestButton(session: session).fixedSize()
-            }
+        }
+        // Reads the branch again whenever the session changes state, so a finished turn's files show.
+        .task(id: "\(session.id) \(session.state)") {
+            guard session.state != .working else { return }
+            await model.loadChanges(session.id)
         }
     }
 }
@@ -281,7 +284,7 @@ enum SessionActions {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(session.branch, forType: .string)
             })
-        if session.canOpenPullRequest, !(model.stores.histories[session.id]?.edits ?? []).isEmpty {
+        if session.canOpenPullRequest, model.changeCounts(session.id) != nil {
             if let url = session.prUrl.flatMap(URL.init(string:)) {
                 items.append(
                     CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") {
