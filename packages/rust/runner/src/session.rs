@@ -249,6 +249,8 @@ struct Session {
     config_requests: HashSet<u64>,
     /// The machine's redactor plus this session's login values.
     redactor: Redactor,
+    /// The worktree, ending in `/`: stripped from the paths the agent sends, so people read them from the repo root.
+    root: String,
     /// The login as written at start, sent back to Core if the agent refreshed it.
     written: Option<crate::logins::Written>,
 }
@@ -331,6 +333,7 @@ impl Session {
             asks: HashMap::new(),
             config_requests: HashSet::new(),
             redactor,
+            root: format!("{}/", work.display()),
             written: applied.written,
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
@@ -516,12 +519,14 @@ impl Session {
             (Some("session/update"), _) => {
                 let mut update = msg["params"]["update"].clone();
                 self.redactor.json(&mut update);
+                relative(&mut update, &self.root);
                 self.emit(Update::Acp(update));
             }
             (Some("session/request_permission"), Some(id)) => {
                 let ask_id = format!("ask-{}", self.shared.outbox.next_seq(&self.id));
                 let mut tool_call = msg["params"]["toolCall"].clone();
                 self.redactor.json(&mut tool_call);
+                relative(&mut tool_call, &self.root);
                 let options = msg["params"]["options"]
                     .as_array()
                     .into_iter()
@@ -582,4 +587,29 @@ fn mode_ids(answer: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|mode| mode["id"].as_str().map(str::to_owned))
         .collect()
+}
+
+/// Every string in `value` with the worktree `root` taken out, so `/…/work/ses_1/src/a.rs` reads `src/a.rs`.
+fn relative(value: &mut Value, root: &str) {
+    match value {
+        Value::String(s) if s.contains(root) => *s = s.replace(root, ""),
+        Value::Array(items) => items.iter_mut().for_each(|item| relative(item, root)),
+        Value::Object(map) => map.values_mut().for_each(|field| relative(field, root)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_read_from_the_repo_root() {
+        let mut update = json!({ "title": "Read /s/work/ses_1/src/a.rs", "locations": [{ "path": "/s/work/ses_1/b.rs" }],
+            "content": [{ "type": "diff", "path": "/elsewhere/c.rs" }] });
+        relative(&mut update, "/s/work/ses_1/");
+        assert_eq!(update["title"], "Read src/a.rs");
+        assert_eq!(update["locations"][0]["path"], "b.rs");
+        assert_eq!(update["content"][0]["path"], "/elsewhere/c.rs");
+    }
 }

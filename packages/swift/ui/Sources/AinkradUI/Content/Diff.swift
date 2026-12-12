@@ -14,8 +14,8 @@ public struct DiffLine: Equatable, Sendable {
     /// The lines that changed between two texts, with up to `context` kept lines around each change. `old` is nil for
     /// a new file.
     public static func lines(old: String?, new: String, context: Int = 3) -> [DiffLine] {
-        let before = old.map { $0.components(separatedBy: "\n") } ?? []
-        let after = new.components(separatedBy: "\n")
+        let before = old.map(Self.split) ?? []
+        let after = Self.split(new)
         var removed = Set<Int>()
         var added = Set<Int>()
         for change in after.difference(from: before) {
@@ -44,6 +44,13 @@ public struct DiffLine: Equatable, Sendable {
     }
 
     /// The lines of a unified patch, as `git diff` writes it; file headers are left out.
+    /// A text's lines. The newline that ends the last line doesn't start another, and an empty text has none.
+    static func split(_ text: String) -> [String] {
+        var lines = text.components(separatedBy: "\n")
+        if lines.last == "" { lines.removeLast() }
+        return lines
+    }
+
     public static func lines(patch: String) -> [DiffLine] {
         patch.components(separatedBy: "\n").compactMap { line in
             if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ") {

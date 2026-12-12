@@ -37,8 +37,9 @@ private struct ThreadScroll: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Space.s4) {
+                    let lastSteps = blocks.last { if case .steps = $0 { true } else { false } }?.id
                     ForEach(blocks) { block in
-                        ThreadBlockView(block: block, sessionID: session.id)
+                        ThreadBlockView(block: block, session: session, lastSteps: lastSteps)
                     }
                     let waiting = model.waiting(session.id)
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
@@ -97,7 +98,9 @@ extension View {
 
 private struct ThreadBlockView: View {
     let block: ThreadBlock
-    let sessionID: String
+    let session: Session
+    /// The newest steps card: it shows the session's live state.
+    let lastSteps: Int?
     @Environment(SessionsModel.self) private var model
     @Environment(\.corePalette) private var palette
 
@@ -111,11 +114,12 @@ private struct ThreadBlockView: View {
                 .foregroundStyle(GlassInk.primary)
         case .thought(_, let text, let seconds):
             ThoughtView(text: text, seconds: seconds)
-        case .steps(_, let steps, let span):
-            StepsCard(steps: steps, span: span, live: steps.contains { $0.status == .inProgress })
-        case .ask(_, let ask):
-            Text("\(ask.title.isEmpty ? "Asked" : ask.title) · \(ask.chosen?.name ?? "Answered")")
-                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+        case .steps(let id, let rows, let span, let waited):
+            let last = id == lastSteps
+            StepsCard(
+                rows: rows, span: span, waited: waited,
+                live: rows.contains { $0.step?.status == .inProgress } || (last && session.state == .working),
+                waitingForYou: last && session.state == .asking)
         case .note(_, let note):
             switch note.kind {
             case .quiet:

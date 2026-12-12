@@ -5,20 +5,30 @@ import SwiftUI
 /// A run of steps in one card: "Worked for 1 min 3 s" over a row per step (icon, title, a quiet detail, how it went).
 /// A row with something to show (its edits, its command and output) opens in place.
 struct StepsCard: View {
-    let steps: [SessionTimeline.Step]
+    let rows: [ThreadBlock.Work]
     let span: ClosedRange<Date>
-    /// A step is still running: the heading counts up.
+    /// How long of the span it waited for your answers; not counted as work.
+    let waited: TimeInterval
+    /// It is still working: the heading counts up.
     let live: Bool
+    /// It waits for your answer, in the box below.
+    let waitingForYou: Bool
     @State private var open: Set<String> = []
+
+    private var steps: [SessionTimeline.Step] { rows.compactMap(\.step) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             heading
-            ForEach(steps, id: \.id) { step in
-                StepRow(step: step, open: open.contains(step.id)) {
-                    withAnimation(Motion.out(Motion.ui)) {
-                        if open.contains(step.id) { open.remove(step.id) } else { open.insert(step.id) }
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .step(let step):
+                    StepRow(step: step, open: open.contains(step.id)) {
+                        withAnimation(Motion.out(Motion.ui)) {
+                            if open.contains(step.id) { open.remove(step.id) } else { open.insert(step.id) }
+                        }
                     }
+                case .ask(let ask): AnsweredAskRow(ask: ask)
                 }
             }
         }
@@ -30,14 +40,16 @@ struct StepsCard: View {
     @ViewBuilder private var heading: some View {
         let counts = steps.flatMap(\.diffs).map { DiffLine.counts(DiffLine.lines(old: $0.oldText, new: $0.newText)) }
         HStack(spacing: Space.s2) {
-            if live {
+            if waitingForYou {
+                Text("Waiting for you")
+            } else if live {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("Working for \(CoreFormat.span(Int(context.date.timeIntervalSince(span.lowerBound))))")
+                    Text("Working for \(CoreFormat.span(worked(until: context.date)))")
                 }
             } else {
                 Text(
-                    span.upperBound.timeIntervalSince(span.lowerBound) >= 1
-                        ? "Worked for \(CoreFormat.span(Int(span.upperBound.timeIntervalSince(span.lowerBound))))"
+                    worked(until: span.upperBound) >= 1
+                        ? "Worked for \(CoreFormat.span(worked(until: span.upperBound)))"
                         : steps.count == 1 ? "1 step" : "\(steps.count) steps")
             }
             Spacer(minLength: Space.s2)
@@ -47,6 +59,32 @@ struct StepsCard: View {
         }
         .coreFont(size: MacTextSize.detail, weight: .medium)
         .foregroundStyle(GlassInk.tertiary)
+    }
+}
+
+extension StepsCard {
+    /// Seconds of work from the start until `end`, without the time it waited for you.
+    fileprivate func worked(until end: Date) -> Int {
+        max(0, Int(end.timeIntervalSince(span.lowerBound) - waited))
+    }
+}
+
+/// An ask you answered, as a quiet row among the steps: what it wanted and what you said.
+private struct AnsweredAskRow: View {
+    let ask: SessionTimeline.Ask
+
+    var body: some View {
+        let allowed = ask.chosen?.kind.map { $0.rawValue.hasPrefix("allow") } ?? true
+        HStack(spacing: Space.s3) {
+            Image(systemName: allowed ? "checkmark.circle" : "xmark.circle").coreFont(size: MacTextSize.detail)
+                .foregroundStyle(GlassInk.tertiary).frame(width: 16)
+            Text(ask.title.isEmpty ? "It asked" : ask.title).coreFont(size: MacTextSize.body)
+                .foregroundStyle(GlassInk.secondary).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: Space.s2)
+            Text(allowed ? "You allowed it" : "You declined").coreFont(size: MacTextSize.meta)
+                .foregroundStyle(GlassInk.tertiary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -89,7 +127,7 @@ private struct StepRow: View {
                             .foregroundStyle(GlassInk.secondary)
                         CoreDiffView(DiffLine.lines(old: diff.oldText, new: diff.newText), maxHeight: 240)
                     }
-                    if let output = step.output, !output.isEmpty {
+                    if let output = StepText.output(step) {
                         CoreDiffView(output.components(separatedBy: "\n").map { DiffLine(.kept, $0) }, maxHeight: 200)
                     }
                 }
@@ -98,11 +136,23 @@ private struct StepRow: View {
         }
     }
 
-    private var expandable: Bool { step.command != nil || !step.diffs.isEmpty || !(step.output ?? "").isEmpty }
+    private var expandable: Bool { step.command != nil || !step.diffs.isEmpty || StepText.output(step) != nil }
 }
 
 /// The words and symbol for a step, shared by the thread, the ask and the side panel.
 enum StepText {
+    /// What a command printed, without the Markdown fence some agents wrap it in; nil when it printed nothing.
+    static func output(_ step: SessionTimeline.Step) -> String? {
+        guard var lines = step.output?.components(separatedBy: "\n") else { return nil }
+        while lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeFirst() }
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+        if lines.first?.hasPrefix("```") == true, lines.count >= 2, lines.last?.hasPrefix("```") == true {
+            lines = Array(lines.dropFirst().dropLast())
+        }
+        let text = lines.joined(separator: "\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
     /// The agent's title, or the kind's verb and the first path when it sent none.
     static func title(_ step: SessionTimeline.Step) -> String {
         step.title.isEmpty ? [verb(step.kind), step.paths.first].compactMap { $0 }.joined(separator: " ") : step.title

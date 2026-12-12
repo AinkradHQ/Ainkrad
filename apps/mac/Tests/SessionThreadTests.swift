@@ -33,10 +33,11 @@ struct SessionThreadTests {
                 (70, "acp", edit),
             ])
             .items)
-        guard case .thought(_, _, let seconds) = blocks[1], case .steps(_, let steps, let span) = blocks[2] else {
+        guard case .thought(_, _, let seconds) = blocks[1], case .steps(_, let rows, let span, _) = blocks[2] else {
             Issue.record("Unexpected blocks: \(blocks)")
             return
         }
+        let steps = rows.compactMap(\.step)
         #expect(seconds == 4)
         #expect(steps.map(\.id) == ["t1", "t2"])
         #expect(Int(span.upperBound.timeIntervalSince(span.lowerBound)) == 64)
@@ -54,6 +55,50 @@ struct SessionThreadTests {
         }
         #expect(open.command == "npm test")
         #expect(open.kind == .execute)
+    }
+
+    @Test func anAnsweredAskIsARowOfItsStepsCardAndItsWaitIsNotWork() throws {
+        let read =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a.ts","kind":"read","status":"completed"}"#
+        let ask =
+            #"{"ask_id":"q1","tool_call":{"toolCallId":"t2","title":"Edit a.ts","kind":"edit"},"options":[{"option_id":"y","name":"Allow","kind":"allow_once"}]}"#
+        let edit =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t2","title":"Edit a.ts","kind":"edit","status":"completed"}"#
+        let blocks = ThreadBlock.blocks(
+            try timeline([
+                (0, "user", #"{"text":"Go"}"#), (1, "acp", read), (2, "ask", ask),
+                (62, "answer", #"{"ask_id":"q1","option_id":"y"}"#), (65, "acp", edit),
+            ])
+            .items)
+        #expect(blocks.count == 2)
+        guard case .steps(_, let rows, let span, let waited) = blocks[1] else {
+            Issue.record("Unexpected blocks: \(blocks)")
+            return
+        }
+        #expect(rows.count == 3)
+        #expect(rows[1].step == nil)
+        #expect(Int(waited) == 60)
+        #expect(Int(span.upperBound.timeIntervalSince(span.lowerBound) - waited) == 4)
+    }
+
+    @Test func theRowReadsTheFirstSentenceOfProse() {
+        #expect(SessionsModel.firstSentence("```swift\nlet a = 1\n```\n**Done.** Tests pass now. More.") == "Done.")
+        #expect(SessionsModel.firstSentence("| a | b |\n## Fixed the login\nDetails") == "Fixed the login")
+        #expect(SessionsModel.firstSentence("Here is the plan: three steps") == "Here is the plan")
+        #expect(SessionsModel.firstSentence("```\nonly code\n```") == nil)
+    }
+
+    @Test func commandOutputDropsItsFence() throws {
+        let run =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"ls","kind":"execute","status":"completed","content":[{"type":"content","content":{"type":"text","text":"```\na.txt\nb.txt\n```"}}]}"#
+        let steps = try timeline([(0, "acp", run)]).steps
+        #expect(StepText.output(steps[0]) == "a.txt\nb.txt")
+    }
+
+    @Test func asksSayWhatTheyWantInOneSentence() {
+        #expect(Session.askLine(kind: "edit", title: "Edit README.md") == "Wants to edit README.md")
+        #expect(Session.askLine(kind: "execute", title: "`npm test`") == "Wants to run a command")
+        #expect(Session.askLine(kind: nil, title: "") == "Asks you something")
     }
 
     @Test func settingsUsageAndCommandsComeFromTheAgent() throws {

@@ -51,6 +51,12 @@ struct DiffTests {
         #expect(DiffLine.counts(lines) == (1, 1))
     }
 
+    @Test func aFinalNewlineIsNotALine() {
+        #expect(DiffLine.counts(DiffLine.lines(old: nil, new: "one\ntwo\n")) == (2, 0))
+        #expect(DiffLine.counts(DiffLine.lines(old: "", new: "one\n")) == (1, 0))
+        #expect(DiffLine.counts(DiffLine.lines(old: "a\nb\n", new: "a\nc\n")) == (1, 1))
+    }
+
     @Test func patchesDropFileHeaders() {
         let lines = DiffLine.lines(patch: "--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n # demo\n+hello")
         #expect(lines == [.init(.hunk, "@@ -1 +1,2 @@"), .init(.kept, "# demo"), .init(.added, "hello")])

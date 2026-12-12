@@ -91,6 +91,8 @@ public struct SessionTimeline: Equatable, Sendable {
             guard let index = askIndex[askID], case .ask(var ask) = items[index].content else { return }
             ask.chosenOptionID = optionID
             items[index].content = .ask(ask)
+            // When it was answered: the time between asking and answering was spent waiting for the user.
+            items[index].updatedAt = row.at
         case .turnEnd(let end): append(.turnEnd(end), seq: row.seq, at: row.at)
         case .state(let state, let error): append(.state(state, error: error), seq: row.seq, at: row.at)
         case .gap(let range): append(.gap(range), seq: row.seq, at: row.at)

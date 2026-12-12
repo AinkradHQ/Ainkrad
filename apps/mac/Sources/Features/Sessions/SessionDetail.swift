@@ -120,25 +120,31 @@ private struct ChangesButton: View {
 
 /// What can be done to a session: the header's ••• menu and its row's right-click menu.
 enum SessionActions {
+    /// Only what applies now: a menu hides the rest rather than greying it out.
     @MainActor static func items(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
-        [
-            CoreDropdownItem("Stop", symbol: "stop", enabled: session.state.isRunning) {
-                Task { await model.stop(session.id) }
-            },
-            CoreDropdownItem("Review Changes", symbol: "plusminus") {
-                model.selection = session.id
-                model.open(.changes)
-            },
+        var items: [CoreDropdownItem] = []
+        if session.state.isRunning {
+            items.append(CoreDropdownItem("Stop", symbol: "stop") { Task { await model.stop(session.id) } })
+        }
+        if session.state != .starting {
+            items.append(
+                CoreDropdownItem("Review Changes", symbol: "plusminus") {
+                    model.selection = session.id
+                    model.open(.changes)
+                })
+        }
+        items.append(
             CoreDropdownItem("Copy Branch Name", symbol: "arrow.triangle.branch") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(session.branch, forType: .string)
-            },
-            CoreDropdownItem(
-                "End AI Session", symbol: "xmark.square", destructive: true, enabled: !session.state.isOver
-            ) {
-                Task { await model.end(session.id) }
-            },
-        ]
+            })
+        if !session.state.isOver {
+            items.append(
+                CoreDropdownItem("End AI Session", symbol: "xmark.square", destructive: true) {
+                    Task { await model.end(session.id) }
+                })
+        }
+        return items
     }
 }
 

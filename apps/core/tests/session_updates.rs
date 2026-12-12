@@ -253,7 +253,7 @@ async fn a_turn_is_stored_once_and_moves_the_session(app: Application) {
     assert_eq!(now["state"], "waiting");
     assert_eq!(
         now["usage"],
-        json!({ "input": 8, "output": 643, "cost_usd": null })
+        json!({ "input": 8, "output": 643, "cached": 0, "cost_usd": null })
     );
 
     let history = app

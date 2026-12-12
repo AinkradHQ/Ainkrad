@@ -111,7 +111,7 @@ async fn a_start_waits_for_an_offline_machine_and_goes_out_on_its_hello(app: App
         "state": "starting",
         "branch": "ainkrad/fix-the-login-redirect-it-loops",
         "pending_ask": null,
-        "usage": { "input": 0, "output": 0, "cost_usd": null },
+        "usage": { "input": 0, "output": 0, "cached": 0, "cost_usd": null },
     }));
     let id = created.json()["id"].as_str().unwrap().to_owned();
     let events = app.get("/api/events").token(&token).await.json();

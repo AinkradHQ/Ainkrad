@@ -8,11 +8,19 @@ enum ThreadBlock: Identifiable, Equatable {
     case answer(id: Int, text: String)
     /// Thinking, and how long it took.
     case thought(id: Int, text: String, seconds: Int)
-    /// A run of steps, and when the run started and last moved.
-    case steps(id: Int, [SessionTimeline.Step], span: ClosedRange<Date>)
-    case ask(id: Int, SessionTimeline.Ask)
+    /// A run of work: steps, and the asks answered between them. When the run started and last moved, and how long
+    /// of that it waited for you.
+    case steps(id: Int, [Work], span: ClosedRange<Date>, waited: TimeInterval)
     /// A line about how a turn ended or the session changed: "You stopped it", an error.
     case note(id: Int, Note)
+
+    /// One row of a steps card.
+    enum Work: Equatable {
+        case step(SessionTimeline.Step)
+        case ask(SessionTimeline.Ask)
+
+        var step: SessionTimeline.Step? { if case .step(let step) = self { step } else { nil } }
+    }
 
     struct Note: Equatable {
         enum Kind: Equatable { case quiet, caution, critical }
@@ -24,8 +32,7 @@ enum ThreadBlock: Identifiable, Equatable {
 
     var id: Int {
         switch self {
-        case .you(let id, _), .answer(let id, _), .thought(let id, _, _), .steps(let id, _, _), .ask(let id, _),
-            .note(let id, _):
+        case .you(let id, _), .answer(let id, _), .thought(let id, _, _), .steps(let id, _, _, _), .note(let id, _):
             id
         }
     }
@@ -41,15 +48,11 @@ enum ThreadBlock: Identifiable, Equatable {
             case .thought(let message):
                 let seconds = Int(item.updatedAt.timeIntervalSince(item.at).rounded())
                 blocks.append(.thought(id: item.id, text: message.text, seconds: seconds))
-            case .step(let step):
-                if case .steps(let id, let steps, let span)? = blocks.last {
-                    let end = max(span.upperBound, item.updatedAt)
-                    blocks[blocks.count - 1] = .steps(id: id, steps + [step], span: span.lowerBound...end)
-                } else {
-                    blocks.append(.steps(id: item.id, [step], span: item.at...max(item.at, item.updatedAt)))
-                }
-            // An open ask waits in the composer, where the answer is typed; the thread keeps the answered ones.
-            case .ask(let ask) where !ask.isOpen: blocks.append(.ask(id: item.id, ask))
+            case .step(let step): add(.step(step), item, waited: 0, to: &blocks)
+            // An open ask waits in the composer, where the answer is typed; the card keeps the answered ones as rows,
+            // and the time it waited for you doesn't count as work.
+            case .ask(let ask) where !ask.isOpen:
+                add(.ask(ask), item, waited: item.updatedAt.timeIntervalSince(item.at), to: &blocks)
             case .ask: continue
             case .turnEnd(let end):
                 if let note = note(for: end) { blocks.append(.note(id: item.id, note)) }
@@ -61,6 +64,19 @@ enum ThreadBlock: Identifiable, Equatable {
             }
         }
         return blocks
+    }
+
+    /// Adds a row to the steps card at the end, or starts one.
+    private static func add(
+        _ work: Work, _ item: SessionTimeline.Item, waited: TimeInterval, to blocks: inout [ThreadBlock]
+    ) {
+        if case .steps(let id, let rows, let span, let before)? = blocks.last {
+            let end = max(span.upperBound, item.updatedAt)
+            blocks[blocks.count - 1] = .steps(
+                id: id, rows + [work], span: span.lowerBound...end, waited: before + waited)
+        } else {
+            blocks.append(.steps(id: item.id, [work], span: item.at...max(item.at, item.updatedAt), waited: waited))
+        }
     }
 
     private static func note(for end: SessionTimeline.TurnEnd) -> Note? {

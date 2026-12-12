@@ -221,6 +221,9 @@ private struct UsageTab: View {
             if let effort = timeline?.setting("thought_level")?.current?.name { Row(title: "Effort", value: effort) }
             Row(title: "Tokens in", value: session.usage.input.formatted())
             Row(title: "Tokens out", value: session.usage.output.formatted())
+            if let cached = session.usage.cached, cached > 0 {
+                Row(title: "Tokens from cache", value: cached.formatted())
+            }
             if let cost = timeline?.usage?.cost ?? session.usage.costUsd {
                 Row(title: "Cost", value: cost.formatted(.currency(code: "USD")))
             }

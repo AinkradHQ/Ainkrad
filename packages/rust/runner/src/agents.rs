@@ -56,7 +56,9 @@ async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
 /// What an agent offers a new session: its modes and models, each with the one it starts in first.
 #[derive(Debug, Default, PartialEq)]
 pub struct Offers {
+    /// The modes, the one a session starts in first.
     pub modes: Vec<Choice>,
+    /// The models, the one a session starts with first.
     pub models: Vec<Choice>,
 }
 

@@ -810,6 +810,7 @@ components:
           properties:
             input: { type: integer }
             output: { type: integer }
+            cached: { type: integer, description: "Input tokens read from or written to the prompt cache, apart from input." }
             cost_usd: { type: [number, "null"] }
         error: { type: string }
         prompt:

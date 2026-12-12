@@ -40,8 +40,13 @@ extension Session {
     /// What the open question is about, in a few words: "Wants to edit src/auth.ts". Nil when nothing is asked.
     var askSummary: String? {
         guard state == .asking, let call = pendingAsk?.toolCall.value else { return nil }
-        let title = call["title"] as? String
-        switch call["kind"] as? String {
+        return Self.askLine(kind: call["kind"] as? String, title: call["title"] as? String)
+    }
+
+    /// One sentence for what an ask wants, used by the row, the bell and the ask card alike.
+    nonisolated static func askLine(kind: String?, title: String?) -> String {
+        let title = title.flatMap { $0.isEmpty ? nil : $0 }
+        switch kind {
         case "edit", "delete", "move": return title.map { "Wants to \($0.lowercasedFirst)" } ?? "Wants to change files"
         case "execute": return "Wants to run a command"
         case "fetch": return "Wants to read a web page"

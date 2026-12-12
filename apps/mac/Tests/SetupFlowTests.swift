@@ -49,7 +49,7 @@ struct SetupFlowTests {
     @Test func theMachineWatchSurvivesABlipAndIgnoresMachinesAlreadyThere() async throws {
         let core = FakeCore([
             "/health": [.health], "/pair/claim": [.claimed],
-            "/runners": [.runners(["old"]), .failure, .runners(["old"]), .runners(["old", "studio"])],
+            "/runners": [.runners([]), .runners(["old"]), .failure, .runners(["old"]), .runners(["old", "studio"])],
             "/pair/codes": [
                 .json(
                     200,
@@ -64,6 +64,14 @@ struct SetupFlowTests {
         #expect(setup.joinLine == "curl -fsSL https://core.example/j/J0IN-CODE | sh")
         #expect(setup.joined?.name == "studio")
         #expect(!setup.joinFailed)
+    }
+
+    @Test func aCoreWithAMachineOnlineSkipsTheMachineStep() async throws {
+        let core = FakeCore(["/health": [.health], "/pair/claim": [.claimed], "/runners": [.runners(["studio"])]])
+        let (setup, _, _) = make(core)
+        setup.linkText = Self.link
+        await setup.connect()
+        #expect(setup.finished)
     }
 
     @Test func restoreForgetsARevokedTokenAndFlagsAnOldCore() async throws {

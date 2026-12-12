@@ -158,12 +158,9 @@ private struct AskDock: View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack(spacing: Space.s2) {
                 Image(systemName: "hand.raised").foregroundStyle(palette.tone(.caution))
-                Text(ask.title.isEmpty ? "It needs your OK to go on" : ask.title).foregroundStyle(GlassInk.primary)
+                Text(Session.askLine(kind: ask.kind?.rawValue, title: ask.title)).foregroundStyle(GlassInk.primary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                if let kind = ask.kind {
-                    Text(StepText.verb(kind)).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
-                }
             }
             .coreFont(size: MacTextSize.body, weight: .semibold)
             if let command = ask.command {
@@ -203,7 +200,7 @@ private struct AskDock: View {
         .coreWell(active: true)
         .transition(.opacity.combined(with: .offset(y: Space.s2)))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("It asks: \(ask.title)")
+        .accessibilityLabel(Session.askLine(kind: ask.kind?.rawValue, title: ask.title))
     }
 }
 

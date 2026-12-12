@@ -166,9 +166,11 @@ fn acp_update(session: &mut Snapshot, acp: &Value) {
 fn add_tokens(session: &mut Snapshot, usage: &Value) {
     let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
     let (input, output) = (tokens("inputTokens"), tokens("outputTokens"));
+    let cached = tokens("cachedReadTokens") + tokens("cachedWriteTokens");
     with_usage(session, |usage| {
         usage.input += input;
         usage.output += output;
+        usage.cached += cached;
     });
 }
 
@@ -234,7 +236,7 @@ mod tests {
         );
         assert_eq!((s.state, s.pending_ask.is_none()), (State::Working, true));
         let end = row(
-            json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn", "usage": { "inputTokens": 8, "outputTokens": 643 } } }),
+            json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn", "usage": { "inputTokens": 8, "outputTokens": 643, "cachedReadTokens": 900, "cachedWriteTokens": 100 } } }),
         );
         apply(&mut s, Input::Row(&end));
         apply(&mut s, Input::Row(&end));
@@ -244,6 +246,7 @@ mod tests {
             Usage {
                 input: 16,
                 output: 1286,
+                cached: 2000,
                 cost_usd: None
             }
         );

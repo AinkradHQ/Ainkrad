@@ -393,6 +393,9 @@ pub struct Usage {
     pub input: u64,
     /// Output tokens.
     pub output: u64,
+    /// Input tokens read from or written to the agent's prompt cache, counted apart from `input`.
+    #[serde(default)]
+    pub cached: u64,
     /// Cost in US dollars, when the agent reports it.
     pub cost_usd: Option<f64>,
 }

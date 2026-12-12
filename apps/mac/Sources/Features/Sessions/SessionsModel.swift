@@ -370,13 +370,29 @@ final class SessionsModel {
             switch item.content {
             case .step(let step): return StepText.title(step)
             case .message(let message):
-                // The first line, as read: Markdown marks (`code`, **bold**, "- ") left out.
-                let first = message.text.split(separator: "\n").first.map(String.init) ?? ""
-                let read = (try? AttributedString(markdown: first)).map { String($0.characters) } ?? first
-                let line: String? = read.trimmingCharacters(in: .whitespaces.union(.init(charactersIn: "#*-")))
-                if let line, !line.isEmpty { return line }
+                if let sentence = Self.firstSentence(message.text) { return sentence }
             default: continue
             }
+        }
+        return nil
+    }
+
+    /// The first sentence of prose in an answer, as read: code blocks and tables skipped, Markdown marks left out.
+    nonisolated static func firstSentence(_ text: String) -> String? {
+        var fenced = false
+        for raw in text.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                fenced.toggle()
+                continue
+            }
+            if fenced || line.hasPrefix("|") || line.hasPrefix(">") { continue }
+            let read = (try? AttributedString(markdown: line)).map { String($0.characters) } ?? line
+            let plain = read.trimmingCharacters(in: .whitespaces.union(.init(charactersIn: "#*-")))
+            guard !plain.isEmpty else { continue }
+            if let end = plain.range(of: ". ") { return String(plain[...end.lowerBound]) }
+            if let end = plain.range(of: ": ") { return String(plain[..<end.lowerBound]) }
+            return plain
         }
         return nil
     }
