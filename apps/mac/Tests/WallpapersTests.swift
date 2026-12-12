@@ -74,12 +74,15 @@ struct WallpapersTests {
     }
 
     @Test func aPickWaitsForTheDownloadUnderway() async {
+        // The download says when it has started, so the second pick lands while it runs, on any machine speed.
+        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
         let wallpapers = wallpapers { _ in
+            didStart.yield()
             try await Task.sleep(for: .milliseconds(100))
             return Self.png
         }
         async let first: Void = wallpapers.pick(.aurora)
-        await Task.yield()
+        for await _ in started { break }
         await wallpapers.pick(.glacier)
         await first
         #expect(wallpapers.choice == .builtIn(.aurora) && !wallpapers.ready.contains(.glacier))
