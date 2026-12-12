@@ -1,17 +1,19 @@
 //! A project's repos (M2 E3-5): up to [`MAX_REPOS`], each with a short name unique in the
 //! project. The first is also kept on the project's own row, for sessions, which use one repo
-//! until they span every repo of their project (P3).
+//! until they span every repo of their project (P3). Every write locks the project's row first,
+//! so concurrent adds and removes keep positions 0, 1, 2… and the limit.
 
 use std::collections::HashMap;
+use std::slice;
 
 use ainkrad_protocol::api;
 use ainkrad_protocol::ids::ProjectRepoId;
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::model::{create, update};
 use laravel::validation::InvalidInput;
 
 use crate::http::errors::problem;
-use crate::http::handlers::projects::NewRepo;
+use crate::http::handlers::project_repos::NewRepo;
 use crate::models::{Project, ProjectRepo, Session, State};
 use crate::{event_log, github};
 
@@ -21,59 +23,41 @@ pub const MAX_REPOS: usize = 10;
 const BUSY: [State; 3] = [State::Starting, State::Working, State::Asking];
 /// The longest repo name: it becomes a folder name in a session.
 const MAX_NAME: usize = 100;
-const TOO_MANY: &str = "A project holds at most 10 repos.";
 const BAD_NAME: &str =
     "Give the repo a short name: letters, digits, ., _ and -, starting with a letter or digit.";
 const NAME_TAKEN: &str = "Another repo of this project has that name. Give this one another name.";
 const URL_TAKEN: &str = "This repo is in the project already.";
 
-/// A repo ready to store: named, and its branch checked on GitHub.
+/// A repo ready to store: named, and (after [`check`]) its branch checked on GitHub.
 pub struct Checked {
     url: String,
     name: String,
     default_branch: Option<String>,
 }
 
-/// Names each repo after its URL unless a name was sent, refuses names and URLs the project (or
-/// the list) already has, and asks GitHub for each branch, as a one-repo project always did.
-/// `field(index, name)` is where an error shows, like `repos.2.url`.
+impl From<NewRepo> for Checked {
+    /// Named as sent, else after its URL.
+    fn from(repo: NewRepo) -> Self {
+        Self {
+            name: repo
+                .name
+                .unwrap_or_else(|| api::ProjectRepo::name_from_url(&repo.url).to_owned()),
+            url: repo.url,
+            default_branch: repo.default_branch,
+        }
+    }
+}
+
+/// Names each repo, refuses what the project can't take (see [`refuse`]), and asks GitHub for
+/// each branch, as a one-repo project always did. `field(index, name)` is where an error shows,
+/// like `repos.2.url`.
 pub async fn check(
     repos: Vec<NewRepo>,
     taken: &[ProjectRepo],
     field: impl Fn(usize, &str) -> String,
 ) -> laravel::Result<Vec<Checked>> {
-    let mut errors = InvalidInput::new();
-    if taken.len() + repos.len() > MAX_REPOS {
-        errors.add(field(0, "url"), TOO_MANY);
-    }
-    let mut checked: Vec<Checked> = Vec::with_capacity(repos.len());
-    for (index, repo) in repos.into_iter().enumerate() {
-        let name = repo
-            .name
-            .unwrap_or_else(|| api::ProjectRepo::name_from_url(&repo.url).to_owned());
-        let names = taken
-            .iter()
-            .map(|t| &t.name)
-            .chain(checked.iter().map(|c| &c.name));
-        if let Some(message) = name_problem(&name, names) {
-            errors.add(field(index, "name"), message);
-        }
-        let mut urls = taken
-            .iter()
-            .map(|t| &t.repo_url)
-            .chain(checked.iter().map(|c| &c.url));
-        if urls.any(|url| *url == repo.url) {
-            errors.add(field(index, "url"), URL_TAKEN);
-        }
-        checked.push(Checked {
-            url: repo.url,
-            name,
-            default_branch: repo.default_branch,
-        });
-    }
-    if !errors.is_empty() {
-        return Err(errors.into());
-    }
+    let mut checked: Vec<Checked> = repos.into_iter().map(Checked::from).collect();
+    refuse(&checked, taken, field)?;
     for repo in &mut checked {
         if let Some(branch) = github::branch_for(&repo.url, repo.default_branch.as_deref()).await? {
             repo.default_branch = Some(branch);
@@ -82,9 +66,52 @@ pub async fn check(
     Ok(checked)
 }
 
+/// Where an error shows for the one repo a client from before repos sends in `repo_url`.
+pub fn on_repo_url(_index: usize, _field: &str) -> String {
+    "repo_url".to_owned()
+}
+
+/// 422 when the project would hold more than [`MAX_REPOS`], or a repo's name is bad or taken,
+/// or its URL is in the project (or earlier in `repos`) already.
+fn refuse(
+    repos: &[Checked],
+    taken: &[ProjectRepo],
+    field: impl Fn(usize, &str) -> String,
+) -> laravel::Result<()> {
+    let mut errors = InvalidInput::new();
+    if taken.len() + repos.len() > MAX_REPOS {
+        errors.add(
+            field(0, "url"),
+            format!("A project holds at most {MAX_REPOS} repos."),
+        );
+    }
+    for (index, repo) in repos.iter().enumerate() {
+        let earlier = &repos[..index];
+        let mut urls = taken
+            .iter()
+            .map(|t| &t.repo_url)
+            .chain(earlier.iter().map(|c| &c.url));
+        if urls.any(|url| *url == repo.url) {
+            errors.add(field(index, "url"), URL_TAKEN);
+        }
+        let names = taken
+            .iter()
+            .map(|t| &t.name)
+            .chain(earlier.iter().map(|c| &c.name));
+        if let Some(message) = name_problem(&repo.name, names) {
+            errors.add(field(index, "name"), message);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.into())
+    }
+}
+
 /// Why `name` can't name a repo beside `others`, if it can't. Names are compared ignoring case,
 /// since they become folders side by side on a Mac.
-pub fn name_problem<'a>(
+fn name_problem<'a>(
     name: &str,
     mut others: impl Iterator<Item = &'a String>,
 ) -> Option<&'static str> {
@@ -126,45 +153,50 @@ pub async fn of_all(projects: &[Project]) -> laravel::Result<HashMap<String, Vec
     Ok(found)
 }
 
-/// Stores checked repos after those the project has, keeps its row on the first, and returns
-/// them all. Runs inside the caller's transaction.
+/// Stores checked repos after `repos` (the project's own), keeps its row on the first, and
+/// returns them all. Runs inside the caller's transaction.
 pub async fn store(
     project: &mut Project,
-    repos: Vec<Checked>,
+    mut repos: Vec<ProjectRepo>,
+    new: Vec<Checked>,
 ) -> laravel::Result<Vec<ProjectRepo>> {
-    let start = of(project).await?.len();
-    for (index, repo) in repos.into_iter().enumerate() {
-        create!(ProjectRepo {
+    for repo in new {
+        let stored = create!(ProjectRepo {
             id: String::from(ProjectRepoId::generate()),
             project_id: project.id.clone(),
             repo_url: repo.url,
             name: repo.name,
             default_branch: repo.default_branch,
-            position: position(start + index),
+            position: position(repos.len()),
         })
         .await?;
+        repos.push(stored);
     }
-    follow_first(project).await
+    follow_first(project, &repos).await?;
+    Ok(repos)
 }
 
 /// Adds one repo at the end (`POST /projects/{project}/repos`).
 pub async fn add(project: &mut Project, input: NewRepo) -> laravel::Result<api::ProjectRepo> {
-    let taken = of(project).await?;
-    let checked = check(vec![input], &taken, |_, field| field.to_owned()).await?;
+    let field = |_: usize, name: &str| name.to_owned();
+    // Refused before GitHub is asked; checked again under the lock, as another add may have
+    // landed while GitHub answered.
+    let checked = check(vec![input], &of(project).await?, field).await?;
     db::transaction(async |_| {
-        let repos = store(project, checked).await?;
+        lock(project).await?;
+        let taken = of(project).await?;
+        refuse(&checked, &taken, field)?;
+        let added = taken.len();
+        let repos = store(project, taken, checked).await?;
         event_log::append("project.updated", &project.id, project.to_api(&repos)).await?;
-        repos
-            .last()
-            .map(ProjectRepo::to_api)
-            .ok_or_else(|| problem(500, "The repo wasn't stored."))
+        Ok(repos[added].to_api())
     })
     .await
 }
 
 /// Removes a repo (`DELETE /projects/{project}/repos/{repo}`); those after it move up. Refused
 /// while a session of the project may be using it.
-pub async fn remove(project: &mut Project, repo: ProjectRepo) -> laravel::Result<()> {
+pub async fn remove(project: &mut Project, repo_id: &str) -> laravel::Result<()> {
     let busy = Session::query()
         .filter(Session::project_id.eq(&project.id) & Session::state.is_in(BUSY))
         .exists()
@@ -176,6 +208,12 @@ pub async fn remove(project: &mut Project, repo: ProjectRepo) -> laravel::Result
         ));
     }
     db::transaction(async |_| {
+        lock(project).await?;
+        // Read under the lock: a second remove of the same repo finds it gone, rather than
+        // moving the others up twice.
+        let repo = ProjectRepo::find(repo_id)
+            .await?
+            .ok_or_else(|| problem(404, "Repo not found."))?;
         let repos = drop_repo(project, repo).await?;
         event_log::append("project.updated", &project.id, project.to_api(&repos)).await?;
         Ok(())
@@ -183,35 +221,46 @@ pub async fn remove(project: &mut Project, repo: ProjectRepo) -> laravel::Result
     .await
 }
 
-/// Makes the first repo say what a `PATCH` sent in `repo_url` and `default_branch`, so clients
-/// from before repos keep working: a URL edits it (or adds it to a project with none), `null`
-/// removes it. Runs inside the caller's transaction, after the project's row changed.
-pub async fn follow_row(
-    project: &mut Project,
-    name: Option<String>,
-) -> laravel::Result<Vec<ProjectRepo>> {
-    let repos = of(project).await?;
-    match (project.repo_url.clone(), repos.into_iter().next()) {
-        (Some(url), Some(mut first)) => {
-            update!(first {
-                name: name.unwrap_or_else(|| first.name.clone()),
-                repo_url: url,
-                default_branch: project.default_branch.clone(),
-            })
-            .await?;
-            of(project).await
-        }
-        (Some(url), None) => {
-            let checked = Checked {
-                name: name.unwrap_or_else(|| api::ProjectRepo::name_from_url(&url).to_owned()),
-                url,
-                default_branch: project.default_branch.clone(),
-            };
-            store(project, vec![checked]).await
-        }
-        (None, Some(first)) => drop_repo(project, first).await,
-        (None, None) => Ok(Vec::new()),
+/// Makes the first repo say what a `PATCH` left in the project's `repo_url` and
+/// `default_branch`, so clients from before repos keep working: a URL edits it (or adds it to a
+/// project with none), `null` removes it. Runs inside the caller's transaction, after the
+/// project's row changed.
+pub async fn follow_row(project: &mut Project) -> laravel::Result<Vec<ProjectRepo>> {
+    lock(project).await?;
+    let mut repos = of(project).await?;
+    let first = (!repos.is_empty()).then(|| repos.remove(0));
+    let Some(url) = project.repo_url.clone() else {
+        return match first {
+            Some(first) => drop_repo(project, first).await,
+            None => Ok(repos),
+        };
+    };
+    let new = Checked::from(NewRepo {
+        url,
+        name: None,
+        default_branch: project.default_branch.clone(),
+    });
+    // A new URL renames the repo after itself: a name the others mustn't have.
+    let renamed = first.as_ref().is_none_or(|first| first.repo_url != new.url);
+    if renamed {
+        refuse(slice::from_ref(&new), &repos, on_repo_url)?;
     }
+    let Some(mut first) = first else {
+        return store(project, repos, vec![new]).await;
+    };
+    let name = if renamed {
+        new.name
+    } else {
+        first.name.clone()
+    };
+    update!(first {
+        name,
+        repo_url: new.url,
+        default_branch: new.default_branch,
+    })
+    .await?;
+    repos.insert(0, first);
+    Ok(repos)
 }
 
 /// Puts a project's first repo on a project with none, and does nothing to one that has them:
@@ -250,19 +299,30 @@ async fn drop_repo(project: &mut Project, repo: ProjectRepo) -> laravel::Result<
         position -= 1,
     })
     .await?;
-    follow_first(project).await
+    let repos = of(project).await?;
+    follow_first(project, &repos).await?;
+    Ok(repos)
 }
 
 /// Copies the first repo to the project's row, or clears it when none is left.
-async fn follow_first(project: &mut Project) -> laravel::Result<Vec<ProjectRepo>> {
-    let repos = of(project).await?;
+async fn follow_first(project: &mut Project, repos: &[ProjectRepo]) -> laravel::Result<()> {
     let first = repos.first();
     update!(project {
         repo_url: first.map(|repo| repo.repo_url.clone()),
         default_branch: first.and_then(|repo| repo.default_branch.clone()),
     })
-    .await?;
-    Ok(repos)
+    .await
+}
+
+/// Locks the project's row until the transaction ends, so two writes to its repos never
+/// interleave. Call inside a transaction.
+async fn lock(project: &Project) -> laravel::Result<()> {
+    let _: Option<String> = db::table("projects")
+        .filter(col("id").eq(project.id.as_str()))
+        .lock_for_update()
+        .value("id")
+        .await?;
+    Ok(())
 }
 
 /// A place in the list as the column stores it; never past [`MAX_REPOS`].

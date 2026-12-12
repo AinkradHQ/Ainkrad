@@ -4,38 +4,32 @@ use ainkrad_protocol::api;
 use ainkrad_protocol::ids::ProjectId;
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::validation::{Sometimes, invalid};
+use laravel::validation::Sometimes;
 
-use crate::http::handlers::projects::{EditProject, NewProject, NewRepo};
+use crate::http::handlers::project_repos::NewRepo;
+use crate::http::handlers::projects::{EditProject, NewProject};
 use crate::models::Project;
-use crate::project_repos::{self, name_problem};
+use crate::project_repos;
 use crate::{event_log, github};
 
 /// Creates a project with its repos: `repos`, or the one `repo_url` that clients from before
-/// repos send. A branch on a github.com repo comes from GitHub, or is checked there (E2-11).
+/// repos send (never both: validation refuses that). A branch on a github.com repo comes from
+/// GitHub, or is checked there (E2-11).
 pub async fn create(mut input: NewProject) -> laravel::Result<api::Project> {
-    let repos = std::mem::take(&mut input.repos);
-    let checked = match (repos.is_empty(), input.repo_url.take()) {
-        (false, Some(_)) => {
-            invalid!(repo_url => "Send the repos in repos, or one in repo_url, not both.")
-        }
-        (false, None) => {
-            project_repos::check(repos, &[], |index, field| format!("repos.{index}.{field}"))
-                .await?
-        }
-        (true, Some(url)) => {
+    let checked = match input.repo_url.take() {
+        Some(url) => {
             let repo = NewRepo {
                 url,
                 name: None,
                 default_branch: input.default_branch.take(),
             };
-            project_repos::check(vec![repo], &[], |_, field| match field {
-                "default_branch" => field.to_owned(),
-                _ => "repo_url".to_owned(),
-            })
-            .await?
+            project_repos::check(vec![repo], &[], project_repos::on_repo_url).await?
         }
-        (true, None) => Vec::new(),
+        None => {
+            let repos = std::mem::take(&mut input.repos);
+            project_repos::check(repos, &[], |index, field| format!("repos.{index}.{field}"))
+                .await?
+        }
     };
     db::transaction(async |_| {
         let mut project = create!(Project {
@@ -43,7 +37,7 @@ pub async fn create(mut input: NewProject) -> laravel::Result<api::Project> {
             ..input
         })
         .await?;
-        let repos = project_repos::store(&mut project, checked).await?;
+        let repos = project_repos::store(&mut project, Vec::new(), checked).await?;
         let shown = project.to_api(&repos);
         event_log::append("project.created", &project.id, &shown).await?;
         Ok(shown)
@@ -64,10 +58,6 @@ pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Res
         .repo_url
         .present()
         .is_some_and(|url| *url != project.repo_url);
-    let name = match (new_repo, &url) {
-        (true, Some(url)) => Some(first_repo_name(project, url).await?),
-        _ => None,
-    };
     let branch = match &input.default_branch {
         Sometimes::Present(branch) => Some(branch.clone()),
         Sometimes::Missing if new_repo => Some(None),
@@ -83,7 +73,7 @@ pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Res
     db::transaction(async |_| {
         update!(project { ..input }).await?;
         let repos = if first_changed {
-            project_repos::follow_row(project, name).await?
+            project_repos::follow_row(project).await?
         } else {
             project_repos::of(project).await?
         };
@@ -92,24 +82,6 @@ pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Res
         Ok(shown)
     })
     .await
-}
-
-/// The name the first repo gets when a `PATCH` moves it to `url`: refused (422) when another
-/// repo of the project has that URL or name.
-async fn first_repo_name(project: &Project, url: &str) -> laravel::Result<String> {
-    let others: Vec<_> = project_repos::of(project)
-        .await?
-        .into_iter()
-        .skip(1)
-        .collect();
-    if others.iter().any(|repo| repo.repo_url == url) {
-        invalid!(repo_url => "This repo is in the project already.");
-    }
-    let name = api::ProjectRepo::name_from_url(url);
-    if let Some(message) = name_problem(name, others.iter().map(|repo| &repo.name)) {
-        invalid!(repo_url => message);
-    }
-    Ok(name.to_owned())
 }
 
 /// Marks a project deleted; its sessions keep pointing at it.
