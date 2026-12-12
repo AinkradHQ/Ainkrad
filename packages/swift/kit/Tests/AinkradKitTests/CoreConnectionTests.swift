@@ -48,6 +48,28 @@ struct CoreConnectionTests {
         #expect(sessions.map(\.pendingAsk?.askId) == ["ask_1", nil])
     }
 
+    /// The New Project branch picker: the default branch and the list; a repo GitHub can't open is `notFound`.
+    @Test func githubBranchesDecodeAndAskForTheRepo() async throws {
+        let transport = ScriptedTransport([
+            .json(
+                200,
+                #"{"default_branch":"main","branches":[{"name":"main","protected":true},{"name":"feat/x","protected":false}]}"#
+            ),
+            .json(404, #"{"error":{"code":"not_found","message":"Can't find that repo."}}"#),
+        ])
+        let core = try connection(transport)
+        let answer = try await core.call {
+            try await $0.listGithubBranches(path: .init(owner: "example", repo: "demo")).ok.body.json
+        }
+        #expect(answer.defaultBranch == "main")
+        #expect(answer.branches.map(\.name) == ["main", "feat/x"])
+        #expect(answer.branches.map(\.protected) == [true, false])
+        #expect(await transport.requests.first?.path == "/github/repos/example/demo/branches")
+        await #expect(throws: CoreError.notFound(message: "Can't find that repo.")) {
+            try await core.call { try await $0.listGithubBranches(path: .init(owner: "x", repo: "gone")).ok }
+        }
+    }
+
     @Test(arguments: [
         (409, #"{"error":{"code":"conflict","message":"Ended."}}"#, CoreError.conflict(message: "Ended.")),
         (410, #"{"error":{"code":"cursor_expired","message":"Gone."}}"#, .cursorExpired),

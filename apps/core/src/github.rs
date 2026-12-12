@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use ainkrad_protocol::api::{GitHubCode, GitHubRepo, GitHubStatus};
+use ainkrad_protocol::api::{GitHubBranch, GitHubBranches, GitHubCode, GitHubRepo, GitHubStatus};
 use ainkrad_protocol::link::GitHub as StartGitHub;
 use laravel::container::singleton;
 use laravel::db;
@@ -257,17 +257,7 @@ pub async fn repos(q: Option<&str>) -> laravel::Result<Vec<GitHubRepo>> {
     };
     let response = request.token(&token).accept_json().await?;
     if response.status() == 401 {
-        logout().await?;
-        event_log::append(
-            "github.login_failed",
-            NAME,
-            json!({ "reason": "GitHub no longer accepts the login. Log in again." }),
-        )
-        .await?;
-        return Err(problem(
-            409,
-            "GitHub no longer accepts the login. Log in again.",
-        ));
+        return Err(refused().await?);
     }
     if !response.successful() {
         tracing::warn!(status = %response.status(), "GitHub didn't list repos");
@@ -282,6 +272,88 @@ pub async fn repos(q: Option<&str>) -> laravel::Result<Vec<GitHubRepo>> {
     serde_json::from_value::<Vec<GitHubRepo>>(items).map_err(|error| {
         tracing::warn!(%error, "GitHub listed repos in a shape Core doesn't know");
         problem(502, "GitHub's answer couldn't be read. Try again.")
+    })
+}
+
+/// Drops a token GitHub refuses, so sessions stop carrying it and the app asks to log in again.
+async fn refused() -> laravel::Result<laravel::Error> {
+    logout().await?;
+    event_log::append(
+        "github.login_failed",
+        NAME,
+        json!({ "reason": "GitHub no longer accepts the login. Log in again." }),
+    )
+    .await?;
+    Ok(problem(
+        409,
+        "GitHub no longer accepts the login. Log in again.",
+    ))
+}
+
+/// The most branches `branches` lists: GitHub pages them by 100.
+const MOST_BRANCHES: usize = 1000;
+
+/// `GET /github/repos/{owner}/{repo}/branches`: the repo's default branch and its branches, the
+/// default first, then by name, for the New Project branch picker.
+pub async fn branches(owner: &str, repo: &str) -> laravel::Result<GitHubBranches> {
+    let token = token()
+        .await
+        .ok_or_else(|| problem(409, "Log in to GitHub first."))?;
+    let missing = || {
+        problem(
+            404,
+            "Can't find that repo, or your GitHub account can't open it.",
+        )
+    };
+    if !plain(owner, false) || !plain(repo, false) {
+        return Err(missing());
+    }
+    let get = async |url: String, query: Vec<(&str, String)>| {
+        let response = client::get(url)
+            .query(query)
+            .token(&token)
+            .accept_json()
+            .await?;
+        match response.status().as_u16() {
+            200..=299 => Ok(response.json::<serde_json::Value>()?),
+            401 => Err(refused().await?),
+            404 => Err(missing()),
+            status => {
+                tracing::warn!(status, "GitHub didn't list branches");
+                Err(problem(502, "GitHub didn't answer. Try again."))
+            }
+        }
+    };
+    let about = get(format!("{API}/repos/{owner}/{repo}"), Vec::new()).await?;
+    let default_branch = about["default_branch"]
+        .as_str()
+        .ok_or_else(|| problem(502, "GitHub didn't say the repo's default branch."))?
+        .to_owned();
+    let mut branches: Vec<GitHubBranch> = Vec::new();
+    for page in 1..=MOST_BRANCHES / 100 {
+        let body = get(
+            format!("{API}/repos/{owner}/{repo}/branches"),
+            vec![("per_page", "100".into()), ("page", page.to_string())],
+        )
+        .await?;
+        let batch: Vec<GitHubBranch> = serde_json::from_value(body).map_err(|error| {
+            tracing::warn!(%error, "GitHub listed branches in a shape Core doesn't know");
+            problem(502, "GitHub's answer couldn't be read. Try again.")
+        })?;
+        let last = batch.len() < 100;
+        branches.extend(batch);
+        if last {
+            break;
+        }
+    }
+    branches.sort_by(|a, b| {
+        (a.name != default_branch)
+            .cmp(&(b.name != default_branch))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(GitHubBranches {
+        default_branch,
+        branches,
     })
 }
 

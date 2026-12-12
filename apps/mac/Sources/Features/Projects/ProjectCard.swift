@@ -9,7 +9,6 @@ struct ProjectCard: View {
     let project: Project
     let index: Int
     @Environment(ProjectsModel.self) private var model
-    @Environment(\.corePalette) private var palette
     @State private var shown = false
 
     var body: some View {
@@ -41,7 +40,7 @@ struct ProjectCard: View {
             }
             .padding(Space.s2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .coreWell(radius: Radius.pane)
+            .projectGlass()
             .contentShape(coreShape(Radius.pane))
         }
         .buttonStyle(CardPressStyle())
@@ -53,7 +52,7 @@ struct ProjectCard: View {
     }
 
     private func art(_ pulse: ProjectPulse, runner: Runner?) -> some View {
-        ProjectArt(id: project.id)
+        ProjectArt(id: project.id, slot: model.slot(of: project.id))
             .frame(height: GalleryLayout.art)
             .clipShape(coreShape(Radius.cardMac))
             .overlay(alignment: .topLeading) {
@@ -64,7 +63,7 @@ struct ProjectCard: View {
                     }
                     .padding(.horizontal, Space.s2)
                     .frame(height: Space.s6)
-                    .background(palette.panelStrong, in: coreShape(Radius.chip))
+                    .coreGlass(radius: Radius.chip)
                     .padding(Space.s2)
                 }
             }
@@ -132,7 +131,7 @@ private struct LiveLines: View {
         .padding(.horizontal, Space.s3 - 2)
         .padding(.vertical, Space.s2 - 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.panelStrong, in: coreShape(Radius.control))
+        .coreGlass(radius: Radius.control)
     }
 
     private func line<C: View>(@ViewBuilder _ content: () -> C) -> some View {
@@ -240,7 +239,7 @@ struct NewProjectCard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .frame(minHeight: GalleryLayout.newCardHeight)
-            .background(GlassInk.well.opacity(0.6), in: coreShape(Radius.pane))
+            .projectGlass()
             .contentShape(coreShape(Radius.pane))
         }
         .buttonStyle(CardPressStyle())

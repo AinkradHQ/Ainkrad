@@ -19,12 +19,19 @@ public struct ProjectIdentity: Equatable, Sendable {
     /// Seeds the composition's details (how many ridges, where the blocks sit).
     let seed: UInt32
 
-    /// The identity of the project with this id: the same id always gives the same picture.
-    public init(id: String) {
+    /// The identity of the project with this id. `slot`, its place among the projects (the mockup's rule), picks the hue
+    /// and the composition, so neighbours never share a colour; without one they come from the id. The id seeds the
+    /// details either way, so the same project always gives the same picture.
+    public init(id: String, slot: Int? = nil) {
         let hash = Self.fnv(id)
-        hue = Self.hues[Int(hash % UInt32(Self.hues.count))]
-        family = Family.allCases[Int(hash / UInt32(Self.hues.count) % UInt32(Family.allCases.count))]
         seed = hash
+        if let slot, slot >= 0 {
+            hue = Self.hues[slot % Self.hues.count]
+            family = Family.allCases[(slot + slot / Family.allCases.count) % Family.allCases.count]
+        } else {
+            hue = Self.hues[Int(hash % UInt32(Self.hues.count))]
+            family = Family.allCases[Int(hash / UInt32(Self.hues.count) % UInt32(Family.allCases.count))]
+        }
     }
 
     /// FNV-1a over the id's bytes: stable across launches, unlike `hashValue`.
@@ -59,8 +66,8 @@ public struct ProjectArt: View {
     let identity: ProjectIdentity
     let drifts: Bool
 
-    public init(id: String, drifts: Bool = true) {
-        identity = ProjectIdentity(id: id)
+    public init(id: String, slot: Int? = nil, drifts: Bool = true) {
+        identity = ProjectIdentity(id: id, slot: slot)
         self.drifts = drifts
     }
 

@@ -173,6 +173,25 @@ pub struct GitHubRepo {
     pub private: bool,
 }
 
+/// A repo's branches for the branch picker (`GET /api/github/repos/{owner}/{repo}/branches`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubBranches {
+    /// The branch new sessions start from unless told otherwise.
+    pub default_branch: String,
+    /// The default branch first, then the rest by name.
+    pub branches: Vec<GitHubBranch>,
+}
+
+/// One branch of a GitHub repo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubBranch {
+    /// The branch name, such as `main` or `feat/x`.
+    pub name: String,
+    /// GitHub's branch protection is on.
+    #[serde(default)]
+    pub protected: bool,
+}
+
 /// The version a stored login got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginVersion {

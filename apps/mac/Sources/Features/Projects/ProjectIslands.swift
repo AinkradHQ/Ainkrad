@@ -51,7 +51,7 @@ struct Island<Accessory: View, Content: View>: View {
         }
         .padding(Space.s4)
         .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
-        .coreWell(radius: Radius.pane)
+        .projectGlass()
     }
 }
 
@@ -381,5 +381,18 @@ private struct DayBars: View {
         .help("AI Sessions started each day, last 7 days")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("AI Sessions per day this week: \(days.map(String.init).joined(separator: ", "))")
+    }
+}
+
+extension View {
+    /// A Projects card or island (the mockup's `.glass`): the window's glass over the wallpaper, with the thin light rim
+    /// that sets it off from the wallpaper and its neighbours.
+    func projectGlass() -> some View {
+        coreFrame(radius: Radius.pane)
+            .overlay {
+                coreShape(Radius.pane)
+                    .strokeBorder(GlassInk.adaptive(.white.opacity(0.12), day: .white.opacity(0.75)), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
     }
 }

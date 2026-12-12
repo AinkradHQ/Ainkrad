@@ -58,6 +58,9 @@ final class ProjectsModel {
     /// Projects whose name or repos match the search, by name.
     var shown: [Project] { stores.projects.records.filter { query.isEmpty || $0.matches(query) } }
 
+    /// A project's place among all projects, which picks its picture's colour (the mockup: neighbours never share one).
+    func slot(of project: String) -> Int? { stores.projects.records.firstIndex { $0.id == project } }
+
     func sessions(of project: String) -> [Session] { stores.sessions.records.filter { $0.projectId == project } }
 
     func runner(of project: Project) -> Runner? { project.runnerId.flatMap { stores.runners[$0] } }
@@ -114,6 +117,37 @@ final class ProjectsModel {
         } catch {
             repos = .failed("Unable to reach your Core. Check that it is running.")
         }
+    }
+
+    /// Loads each picked repo's branches once, when the second step opens; a repo keeps its default branch meanwhile.
+    func loadBranches() async {
+        guard let names = draft?.branchesToLoad, !names.isEmpty else { return }
+        for name in names { draft?.keep(.loading, of: name) }
+        await withTaskGroup(of: Void.self) { group in
+            for name in names { group.addTask { await self.loadBranches(of: name) } }
+        }
+    }
+
+    private func loadBranches(of fullName: String) async {
+        let parts = fullName.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let core = connection() else {
+            draft?.keep(.failed("Connect to your Core to pick a branch."), of: fullName)
+            return
+        }
+        let list: NewProjectDraft.BranchList
+        do {
+            let answer = try await core.call {
+                try await $0.listGithubBranches(path: .init(owner: parts[0], repo: parts[1])).ok.body.json
+            }
+            list = .loaded(default: answer.defaultBranch, names: answer.branches.map(\.name))
+        } catch .notFound(let message) {
+            list = .failed(message)
+        } catch .conflict(_), .unexpected(status: 409) {
+            list = .failed("Log in to GitHub on your Core to pick another branch.")
+        } catch {
+            list = .failed("Unable to load the branches. Check that your Core is running.")
+        }
+        draft?.keep(list, of: fullName)
     }
 
     /// Creates the project, then opens it.

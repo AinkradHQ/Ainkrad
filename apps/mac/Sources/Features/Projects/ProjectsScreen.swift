@@ -167,7 +167,7 @@ struct ProjectsScreen: View {
             }
             .padding(Space.s3)
             .frame(maxWidth: GalleryLayout.emptyWidth)
-            .coreWell(radius: Radius.pane)
+            .projectGlass()
             .frame(maxWidth: .infinity)
             .padding(.top, Space.s8)
         }

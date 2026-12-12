@@ -154,10 +154,12 @@ private struct ProjectRail: View {
         let stale = StaleBranch.all(model.repoFacts[project.id], project: project, now: .now).count
         VStack(spacing: Space.s2) {
             CoreIconButton(symbol: "chevron.left", label: "Back to Projects (⌘[)") { model.open = nil }
-            ProjectArt(id: project.id, drifts: false).frame(width: Rail.mark, height: Rail.mark)
-                .clipShape(coreShape(Radius.control))
-                .help(project.name)
-                .padding(.vertical, Space.s1)
+            ProjectArt(id: project.id, slot: model.slot(of: project.id), drifts: false).frame(
+                width: Rail.mark, height: Rail.mark
+            )
+            .clipShape(coreShape(Radius.control))
+            .help(project.name)
+            .padding(.vertical, Space.s1)
             ForEach(ProjectSection.allCases, id: \.self) { section in
                 let selected = model.page.section == section
                 CoreIconButton(symbol: section.symbol, label: "\(section.title) (⌘\(section.key))", selected: selected)
@@ -179,7 +181,7 @@ private struct ProjectRail: View {
         .padding(Space.s2)
         .frame(width: Rail.width)
         .frame(maxHeight: .infinity)
-        .coreWell(radius: Radius.pane)
+        .projectGlass()
     }
 }
 
@@ -196,8 +198,10 @@ private struct ProjectHeader: View {
         let fresh = model.sessions(of: project.id).isEmpty
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack(spacing: Space.s3) {
-                ProjectArt(id: project.id, drifts: false).frame(width: Rail.mark, height: Rail.mark)
-                    .clipShape(coreShape(Radius.control))
+                ProjectArt(id: project.id, slot: model.slot(of: project.id), drifts: false).frame(
+                    width: Rail.mark, height: Rail.mark
+                )
+                .clipShape(coreShape(Radius.control))
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {
                     Text(project.name).coreFont(size: MacTextSize.large, weight: .semibold)
                         .foregroundStyle(GlassInk.primary).lineLimit(1)
@@ -218,7 +222,7 @@ private struct ProjectHeader: View {
             if narrow && !fresh { HereField(project: project, header: true) }
         }
         .padding(Space.s3)
-        .coreWell(radius: Radius.pane)
+        .projectGlass()
     }
 
     private var facts: some View {

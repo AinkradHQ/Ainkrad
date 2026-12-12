@@ -36,6 +36,7 @@ pub fn routes(route: &mut Router) {
             route.delete("/github", github::destroy);
             route.post("/github/login", github::store);
             route.get("/github/repos", github::repos);
+            route.get("/github/repos/{owner}/{repo}/branches", github::branches);
             route.get("/logins", logins::index);
             route.put("/logins/{agent}", logins::update);
             route.delete("/logins/{agent}", logins::destroy);

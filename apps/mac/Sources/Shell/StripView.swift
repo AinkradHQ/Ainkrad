@@ -102,19 +102,29 @@ struct WindowSurface: View {
     let app: Route
     var focused = false
 
+    /// Projects has no pane (the Projects mockup): its cards and islands are each a glass surface over the wallpaper.
+    private var paneless: Bool { app == .projects }
+
     var body: some View {
-        screen
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .coreFrame(radius: Radius.pane)
+        surface
             .overlay {
                 coreShape(Radius.pane)
                     .strokeBorder(GlassInk.adaptive(.white.opacity(0.26), day: .white.opacity(0.95)), lineWidth: 1)
-                    .opacity(focused ? 1 : 0)
+                    .opacity(focused && !paneless ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(app.title)
             .accessibilityAddTraits(focused ? .isSelected : [])
+    }
+
+    @ViewBuilder private var surface: some View {
+        let content = screen.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        if paneless {
+            content.foregroundStyle(GlassInk.primary).clipShape(coreShape(Radius.pane))
+        } else {
+            content.coreFrame(radius: Radius.pane)
+        }
     }
 
     @ViewBuilder private var screen: some View {
