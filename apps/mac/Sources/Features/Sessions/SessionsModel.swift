@@ -336,6 +336,22 @@ final class SessionsModel {
     /// The session whose name is being edited in the header.
     var renaming: String?
 
+    /// The session whose branch is being pushed for a pull request.
+    var pushing: String?
+
+    /// Commits and pushes the session's branch, opens a pull request, and shows it in the browser.
+    func openPullRequest(_ id: String) async {
+        pushing = id
+        defer { pushing = nil }
+        await send { core throws(CoreError) in
+            let session = try await core.call {
+                try await $0.openSessionPullRequest(path: .init(id: id)).ok.body.json
+            }
+            self.stores.sessions.upsert(session)
+            if let url = session.prUrl.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+        }
+    }
+
     /// Renames a session; a blank name keeps the old one.
     func rename(_ id: String, to title: String) async {
         renaming = nil

@@ -88,11 +88,21 @@ impl Hub {
         runner: &str,
         make: impl FnOnce(u64) -> Down,
     ) -> Result<Reply, NoReply> {
+        self.request_within(runner, REPLY_WITHIN, make).await
+    }
+
+    /// As [`Hub::request`], waiting up to `within` for slow work such as a push.
+    pub async fn request_within(
+        &self,
+        runner: &str,
+        within: Duration,
+        make: impl FnOnce(u64) -> Down,
+    ) -> Result<Reply, NoReply> {
         let req = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, reply) = oneshot::channel();
         self.waiting().insert(req, answer);
         let result = if self.send(runner, make(req)).await {
-            match timeout(REPLY_WITHIN, reply).await {
+            match timeout(within, reply).await {
                 Ok(Ok(reply)) => Ok(reply),
                 _ => Err(NoReply::Timeout),
             }

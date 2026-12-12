@@ -383,6 +383,9 @@ pub struct Session {
     /// Put away: lists leave it out, search still finds it.
     #[serde(default)]
     pub archived: bool,
+    /// The pull request opened from its branch, once there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.

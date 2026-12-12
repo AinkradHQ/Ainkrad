@@ -97,6 +97,12 @@ pub async fn destroy(session: Session) -> laravel::Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `POST /api/sessions/{session}/pr`: pushes its branch and opens a pull request.
+pub async fn pr(session: Session) -> laravel::Result<Json<api::Session>> {
+    let session = sessions::open_pr(live(session)?).await?;
+    Ok(Json(session.to_api()))
+}
+
 /// `POST /api/sessions/{session}/restore`: brings a deleted session back (Undo).
 pub async fn restore(mut session: Session) -> laravel::Result<Json<api::Session>> {
     sessions::delete(&mut session, false).await?;

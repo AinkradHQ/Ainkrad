@@ -365,3 +365,36 @@ async fn a_session_is_renamed_archived_deleted_and_restored(app: Application) {
         .assert_ok()
         .assert_json(json!({ "id": id, "title": "Login fix" }));
 }
+
+#[laravel::test]
+async fn a_pull_request_needs_a_started_session_and_its_machine(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let body =
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner });
+    let id = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body)
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Still starting: nothing to push yet.
+    app.post(format!("/api/sessions/{id}/pr"))
+        .token(&token)
+        .await
+        .assert_status(409);
+    laravel::db::table("sessions")
+        .filter(laravel::db::col("id").eq(id.as_str()))
+        .update(laravel::db::values! { "state": "waiting" })
+        .await
+        .unwrap();
+    // Its machine isn't linked.
+    app.post(format!("/api/sessions/{id}/pr"))
+        .token(&token)
+        .await
+        .assert_status(503);
+}

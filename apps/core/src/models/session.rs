@@ -51,6 +51,7 @@ pub struct Session {
     pub error: Option<String>,
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
+    pub pr_url: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -79,6 +80,7 @@ impl Session {
             error: self.error.clone(),
             prompt: Some(self.prompt.clone()),
             archived: self.archived_at.is_some(),
+            pr_url: self.pr_url.clone(),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

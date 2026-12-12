@@ -150,6 +150,32 @@ impl Workspace {
         Ok(work)
     }
 
+    /// Commits what the session changed, if anything is left uncommitted, and pushes its branch to
+    /// `origin`. `env` holds the GitHub credential helper. Returns the branch.
+    pub fn push(
+        &self,
+        session: &str,
+        message: &str,
+        env: &BTreeMap<String, String>,
+    ) -> Result<String> {
+        let work = self.worktree(session);
+        if !work.join(".git").exists() {
+            return Err(Error::Git("This AI Session has no repo to push to.".into()));
+        }
+        let branch = text(&git(&work, ["branch", "--show-current"])?)
+            .trim()
+            .to_owned();
+        git(&work, ["add", "-A"])?;
+        // Exit 1: something is staged.
+        let staged = run(&work, ["diff", "--cached", "--quiet"], &[0, 1], env)?;
+        if staged.status.code() == Some(1) {
+            run(&work, ["commit", "-q", "-m", message], &[0], env)?;
+        }
+        let refspec = format!("HEAD:refs/heads/{branch}");
+        run(&work, ["push", "-q", "-u", "origin", &refspec], &[0], env)?;
+        Ok(branch)
+    }
+
     /// What the session changed since it branched from `base`: commits, uncommitted edits and
     /// new files. Patches add up to at most [`DIFF_CAP`]; the list stays whole.
     pub fn diff(&self, session: &str) -> Result<Vec<FileDiff>> {

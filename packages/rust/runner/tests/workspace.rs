@@ -190,3 +190,37 @@ fn a_huge_diff_keeps_the_list_and_drops_only_patches_that_dont_fit() {
         .collect();
     assert_eq!(shown, [true, false, true]);
 }
+
+#[test]
+fn a_push_commits_what_is_left_and_sends_the_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), "ainkrad/fix", "main")
+        .unwrap();
+    fs::write(work.join("fix.txt"), "fixed\n").unwrap();
+    let who = [
+        ("GIT_AUTHOR_NAME", "Test"),
+        ("GIT_AUTHOR_EMAIL", "test@example.com"),
+        ("GIT_COMMITTER_NAME", "Test"),
+        ("GIT_COMMITTER_EMAIL", "test@example.com"),
+    ];
+    let env = who
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    assert_eq!(ws.push("ses_1", "Fix it", &env).unwrap(), "ainkrad/fix");
+    let origin = tmp.path().join("origin");
+    assert_eq!(
+        git(&origin, &["log", "-1", "--format=%s", "ainkrad/fix"]),
+        "Fix it"
+    );
+    assert_eq!(git(&origin, &["show", "ainkrad/fix:fix.txt"]), "fixed");
+    // Nothing new: it pushes again without an empty commit.
+    ws.push("ses_1", "Again", &env).unwrap();
+    assert_eq!(
+        git(&origin, &["log", "-1", "--format=%s", "ainkrad/fix"]),
+        "Fix it"
+    );
+}

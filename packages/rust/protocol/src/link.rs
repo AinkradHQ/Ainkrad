@@ -159,6 +159,17 @@ pub enum Down {
         /// The session.
         session_id: SessionId,
     },
+    /// Commit what the session changed (with `message`) and push its branch to the repo.
+    /// Answered by [`Up::Reply`] with `{branch}`.
+    #[serde(rename = "session.push")]
+    SessionPush {
+        /// Echoed in the reply.
+        req: u64,
+        /// The session.
+        session_id: SessionId,
+        /// The commit message, for changes not yet committed.
+        message: String,
+    },
     /// Are you there? Answered by [`Up::Pong`].
     #[serde(rename = "ping")]
     Ping,

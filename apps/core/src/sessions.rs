@@ -243,6 +243,63 @@ pub async fn delete(session: &mut Session, gone: bool) -> laravel::Result<()> {
     .await
 }
 
+/// Pushes the session's branch from its machine, then opens a pull request for it on GitHub.
+pub async fn open_pr(mut session: Session) -> laravel::Result<Session> {
+    check(&session, Action::Diff, "The session hasn't started yet.")?;
+    let project = Project::find(&session.project_id)
+        .await?
+        .ok_or_else(|| problem(409, "This session's project was deleted."))?;
+    let url = project
+        .repo_url
+        .clone()
+        .ok_or_else(|| problem(409, "This project has no repo to open a pull request on."))?;
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let message = session.title.clone();
+    let reply = hub
+        .request_within(
+            &session.runner_id,
+            std::time::Duration::from_secs(60),
+            |req| Down::SessionPush {
+                req,
+                session_id: session_id.into(),
+                message,
+            },
+        )
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(
+                503,
+                "The machine didn't finish the push in time. Try again.",
+            ),
+        })?;
+    let branch = match (reply.ok, reply.data) {
+        (true, Some(data)) => data["branch"]
+            .as_str()
+            .unwrap_or(&session.branch)
+            .to_owned(),
+        _ => {
+            let why = reply.error.unwrap_or_default();
+            tracing::warn!(session = %session.id, error = %why, "the machine couldn't push");
+            return Err(problem(409, "The machine couldn't push the branch."));
+        }
+    };
+    let base = (session.base != "HEAD").then(|| session.base.clone());
+    let body = format!(
+        "From an AI Session. Its task:\n\n> {}",
+        session.prompt.replace('\n', "\n> ")
+    );
+    let pr = crate::github::open_pr(&url, &branch, base.as_deref(), &session.title, &body).await?;
+    db::transaction(async |_| {
+        update!(session { pr_url: Some(pr) }).await?;
+        event_log::append("session.updated", &session.id, session.to_api()).await?;
+        Ok(())
+    })
+    .await?;
+    Ok(session)
+}
+
 /// Ends the session at once; the machine hears now, or on its next hello.
 pub async fn end(session: Session) -> laravel::Result<()> {
     check(&session, Action::End, "This session already ended.")?;

@@ -119,6 +119,39 @@ private struct ChangesButton: View {
             }
             .buttonStyle(CoreButtonStyle(.secondary, size: .small))
             .help("Review what it changed")
+            if session.takesPrompt || session.state.isOver {
+                PullRequestButton(session: session)
+            }
+        }
+    }
+}
+
+/// Opens a pull request from the session's branch, once it's ready; then opens that pull request.
+private struct PullRequestButton: View {
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        if let url = session.prUrl.flatMap(URL.init(string:)) {
+            Button("View Pull Request") { NSWorkspace.shared.open(url) }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .help("Open its pull request on GitHub")
+        } else {
+            Button {
+                Task { await model.openPullRequest(session.id) }
+            } label: {
+                if model.pushing == session.id {
+                    HStack(spacing: Space.s2) {
+                        ProgressView().controlSize(.mini)
+                        Text("Pushing…")
+                    }
+                } else {
+                    Text("Open Pull Request")
+                }
+            }
+            .buttonStyle(CoreButtonStyle(.prominent, size: .small))
+            .disabled(model.pushing != nil)
+            .help("Commit and push its branch, then open a pull request on GitHub")
         }
     }
 }

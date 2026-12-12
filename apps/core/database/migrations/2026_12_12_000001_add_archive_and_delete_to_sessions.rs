@@ -7,6 +7,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.timestamp("archived_at").nullable();
             // Gone from every list; kept a while so Undo can bring it back.
             table.timestamp("deleted_at").nullable();
+            // The pull request opened from its branch.
+            table.text("pr_url").nullable();
         })
         .await
 }

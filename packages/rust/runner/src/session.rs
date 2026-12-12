@@ -39,7 +39,7 @@ pub struct Sessions {
 /// What every session uses.
 pub(crate) struct Shared {
     /// The state folder.
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub(crate) workspace: Workspace,
     logs: PathBuf,
     config: Config,
@@ -128,6 +128,18 @@ impl Sessions {
                     Arc::clone(&self.shared),
                     req,
                     session_id,
+                ));
+            }
+            Down::SessionPush {
+                req,
+                session_id,
+                message,
+            } => {
+                tokio::spawn(crate::push::reply(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    message,
                 ));
             }
             _ => {}

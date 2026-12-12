@@ -477,6 +477,23 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /sessions/{id}/pr:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: openSessionPullRequest
+      tags: [Sessions]
+      summary: Commit and push the session's branch, then open a pull request on GitHub (or return the open one)
+      responses:
+        "200":
+          description: The pull request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { description: "GitHub refused or didn't answer" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
   /sessions/{id}/restore:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
@@ -860,6 +877,7 @@ components:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
         archived: { type: boolean, description: "Put away: lists leave it out, search still finds it." }
+        pr_url: { type: string, description: "The pull request opened from its branch, once there is one." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Ask:

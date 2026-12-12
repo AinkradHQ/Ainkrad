@@ -92,6 +92,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionMode { .. } => "session.mode",
         Down::SessionConfig { .. } => "session.config",
         Down::SessionDiff { .. } => "session.diff",
+        Down::SessionPush { .. } => "session.push",
         Down::Ping => "ping",
         Down::Unknown => "unknown",
     }
