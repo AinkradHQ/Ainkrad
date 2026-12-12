@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{DeviceId, ProjectId};
+use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 
 mod session;
 pub use session::*;
@@ -264,16 +264,16 @@ pub struct CoreInfo {
     pub api: u32,
 }
 
-/// A project: one repo and the sessions run on it.
+/// A project: its repos and the sessions run on them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     /// Its id.
     pub id: ProjectId,
     /// Shown everywhere.
     pub name: String,
-    /// The repo machines clone, if any.
+    /// The first repo's URL, if any; use `repos`.
     pub repo_url: Option<String>,
-    /// The branch sessions start from; the repo's default when absent.
+    /// The first repo's branch; use `repos`.
     pub default_branch: Option<String>,
     /// The machine sessions run on by default.
     pub runner_id: Option<DeviceId>,
@@ -281,6 +281,36 @@ pub struct Project {
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+    /// Its repos, in order. Empty in events stored before projects held several.
+    #[serde(default)]
+    pub repos: Vec<ProjectRepo>,
+}
+
+/// One repo of a [`Project`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRepo {
+    /// Its id.
+    pub id: ProjectRepoId,
+    /// Short and unique in the project, like `api`; a session's folder for it gets this name.
+    pub name: String,
+    /// The repo machines clone.
+    pub repo_url: String,
+    /// The branch sessions start from; the repo's default when absent.
+    pub default_branch: Option<String>,
+    /// Its place in the project, from 0; the first is the project's `repo_url`.
+    pub position: u32,
+}
+
+impl ProjectRepo {
+    /// The name a repo gets when none is given: the last part of its URL without `.git`, so
+    /// `https://github.com/example/lanterna-api.git` and `git@host:example/lanterna-api` are
+    /// both `lanterna-api`.
+    #[must_use]
+    pub fn name_from_url(url: &str) -> &str {
+        let url = url.trim_end_matches('/');
+        let last = url.rsplit(['/', ':']).next().unwrap_or(url);
+        last.strip_suffix(".git").unwrap_or(last)
+    }
 }
 
 /// A machine as apps see it (`GET /runners`).
@@ -381,6 +411,30 @@ mod tests {
         let back = serde_json::to_value(&session).unwrap();
         assert!(back.get("error").is_none());
         assert!(back.get("unknown_later_field").is_none());
+    }
+
+    #[test]
+    fn a_repo_is_named_after_its_url() {
+        for url in [
+            "https://github.com/example/lanterna-api.git",
+            "https://github.com/example/lanterna-api/",
+            "git@github.com:example/lanterna-api.git",
+            "git@host:lanterna-api",
+            "ssh://git@host/example/lanterna-api",
+        ] {
+            assert_eq!(ProjectRepo::name_from_url(url), "lanterna-api", "{url}");
+        }
+    }
+
+    #[test]
+    fn a_project_stored_before_repos_still_reads() {
+        let body = json!({
+            "id": "prj_01JF8Z5Q7K3M9N2P4R6T8V0W1X", "name": "demo", "repo_url": null,
+            "default_branch": null, "runner_id": null,
+            "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-04T10:00:00Z"
+        });
+        let project: Project = serde_json::from_value(body).unwrap();
+        assert!(project.repos.is_empty());
     }
 
     #[test]

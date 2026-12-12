@@ -4,7 +4,7 @@ use laravel::validation::Sometimes;
 
 use crate::http::errors::problem;
 use crate::models::{Device, Kind, Project, Session};
-use crate::projects;
+use crate::{project_repos, projects};
 
 #[laravel::input(fills = Project)]
 #[validate(authenticated)]
@@ -19,6 +19,24 @@ pub struct NewProject {
     pub default_branch: Option<String>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     pub runner_id: Option<String>,
+    /// Its repos, first to last; clients from before repos send one in `repo_url` instead.
+    #[fill(skip)]
+    #[serde(default)]
+    #[validate(max_items(10).message("A project holds at most 10 repos."))]
+    pub repos: Vec<NewRepo>,
+}
+
+/// A repo to add to a project, at creation or later. The name, short and unique in the project,
+/// is the repo's own (from its URL) when left out.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewRepo {
+    #[validate(required, max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z").message("Use a repo address that starts with https://, ssh:// or git@."))]
+    pub url: String,
+    #[validate(max_length(100))]
+    pub name: Option<String>,
+    #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
+    pub default_branch: Option<String>,
 }
 
 #[laravel::input(fills = Project)]
@@ -41,15 +59,20 @@ pub async fn index() -> laravel::Result<Json<Vec<api::Project>>> {
         .oldest(Project::created_at)
         .get()
         .await?;
-    Ok(Json(projects.iter().map(Project::to_api).collect()))
+    let mut repos = project_repos::of_all(&projects).await?;
+    Ok(Json(
+        projects
+            .iter()
+            .map(|p| p.to_api(&repos.remove(&p.id).unwrap_or_default()))
+            .collect(),
+    ))
 }
 
 /// `POST /api/projects`.
 pub async fn store(
     Valid(input): Valid<NewProject>,
 ) -> laravel::Result<(StatusCode, Json<api::Project>)> {
-    let project = projects::create(input).await?;
-    Ok((StatusCode::CREATED, Json(project.to_api())))
+    Ok((StatusCode::CREATED, Json(projects::create(input).await?)))
 }
 
 #[derive(serde::Serialize)]
@@ -68,8 +91,9 @@ pub async fn show(project: Project) -> laravel::Result<Json<WithSessions>> {
         .limit(20)
         .get()
         .await?;
+    let repos = project_repos::of(&project).await?;
     Ok(Json(WithSessions {
-        project: project.to_api(),
+        project: project.to_api(&repos),
         sessions: sessions.iter().map(Session::to_api).collect(),
     }))
 }
@@ -80,8 +104,7 @@ pub async fn update(
     Valid(input): Valid<EditProject>,
 ) -> laravel::Result<Json<api::Project>> {
     let mut project = live(project)?;
-    projects::edit(&mut project, input).await?;
-    Ok(Json(project.to_api()))
+    Ok(Json(projects::edit(&mut project, input).await?))
 }
 
 /// `DELETE /api/projects/{project}`.
@@ -91,7 +114,8 @@ pub async fn destroy(project: Project) -> laravel::Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn live(project: Project) -> laravel::Result<Project> {
+/// The project unless it was deleted (404).
+pub fn live(project: Project) -> laravel::Result<Project> {
     match project.deleted_at {
         None => Ok(project),
         Some(_) => Err(problem(404, "Project not found.")),

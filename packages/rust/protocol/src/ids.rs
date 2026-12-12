@@ -70,6 +70,10 @@ id!(
     ProjectId, "prj"
 );
 id!(
+    /// A repo of a project: `rep_…`.
+    ProjectRepoId, "rep"
+);
+id!(
     /// An AI session: `ses_…`.
     SessionId, "ses"
 );

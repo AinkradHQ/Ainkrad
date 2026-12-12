@@ -189,15 +189,18 @@ pub enum Command {
 
 #[derive(Subcommand)]
 pub enum ProjectCommand {
-    /// Add a project on a repo.
+    /// Add a project on one or more repos, or none.
     ///
-    /// Example: ainkrad project add demo --repo example/demo -m MacBookPro
+    /// Example: ainkrad project add example/lanterna-api example/lanterna-web -m MacBookPro
+    /// Example: ainkrad project add demo --repo example/demo
     Add {
-        /// Its name.
-        name: String,
-        /// `owner/name` on GitHub, or a clone URL.
+        /// Its repos, each `owner/name` on GitHub or a clone URL, and maybe its name first: a
+        /// word without `/` or `:`. Named after the first repo if left out.
+        #[arg(value_name = "NAME|REPO")]
+        items: Vec<String>,
+        /// Another repo, as the positional ones; may be given again.
         #[arg(long)]
-        repo: Option<String>,
+        repo: Vec<String>,
         /// The machine its sessions run on; any machine if left out.
         #[arg(short, long)]
         machine: Option<String>,
