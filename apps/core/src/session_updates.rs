@@ -156,13 +156,17 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         pending_ask,
         usage,
         error,
+        branch,
+        branches,
     } = snapshot;
     update!(session {
         state,
         title,
         pending_ask,
         usage,
-        error
+        error,
+        branch,
+        branches: laravel::db::Json(branches)
     })
     .await?;
     event_log::append("session.updated", &session.id, session.to_api()).await?;

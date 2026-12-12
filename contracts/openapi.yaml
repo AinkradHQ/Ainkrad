@@ -404,7 +404,7 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Session" } }
-              example: [{ id: "ses_01JF91…", project_id: "prj_01JF8Z…", runner_id: "dev_01JF90…", agent: claude, title: "Fix the login redirect", state: asking, branch: "ainkrad/fix-login-redirect", mode: default, pending_ask: { ask_id: "ask_1", tool_call: { toolCallId: "toolu_1", title: "Edit src/auth/redirect.rs", kind: edit }, options: [{ option_id: allow, name: "Allow once", kind: allow_once }, { option_id: reject, name: "Reject", kind: reject_once }] }, usage: { input: 0, output: 0, cost_usd: null }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
+              example: [{ id: "ses_01JF91…", project_id: "prj_01JF8Z…", runner_id: "dev_01JF90…", agent: claude, title: "Fix the login redirect", state: asking, branch: "fix/login-redirect", branches: [{ name: "fix/login-redirect" }], mode: default, pending_ask: { ask_id: "ask_1", tool_call: { toolCallId: "toolu_1", title: "Edit src/auth/redirect.rs", kind: edit }, options: [{ option_id: allow, name: "Allow once", kind: allow_once }, { option_id: reject, name: "Reject", kind: reject_once }] }, usage: { input: 0, output: 0, cost_usd: null }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
     post:
       operationId: createSession
       tags: [Sessions]
@@ -421,7 +421,7 @@ paths:
                 agent: { type: string, example: claude }
                 prompt: { type: string }
                 runner_id: { type: string, description: "Defaults to the project's machine" }
-                branch: { type: string }
+                branch: { type: string, description: "A branch to start on. Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
                 model: { type: string, description: "One of the models the agent offers; its default when left out" }
       responses:
@@ -483,7 +483,18 @@ paths:
     post:
       operationId: openSessionPullRequest
       tags: [Sessions]
-      summary: Commit and push the session's branch, then open a pull request on GitHub (or return the open one)
+      summary: Push one of the session's branches, then open its pull request on GitHub (or return the open one)
+      description: |
+        On the branch checked out, what is left uncommitted is committed first. The pull request's
+        title is the branch's last commit.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                branch: { type: string, description: "One of its branches; the one checked out when left out. In a session with no branch yet, the name for a new one" }
       responses:
         "200":
           description: The pull request
@@ -932,7 +943,11 @@ components:
         agent: { type: string }
         title: { type: string }
         state: { $ref: "#/components/schemas/SessionState" }
-        branch: { type: string }
+        branch: { type: [string, "null"], description: "The branch checked out now; null before the agent makes one" }
+        branches:
+          type: array
+          description: Every branch the session made, oldest first, each with its pull request once opened.
+          items: { $ref: "#/components/schemas/SessionBranch" }
         mode: { type: [string, "null"] }
         pending_ask:
           # Core always sends it, as null when nothing is asked. A plain optional $ref rather than
@@ -952,9 +967,14 @@ components:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
         archived: { type: boolean, description: "Put away: lists leave it out, search still finds it." }
-        pr_url: { type: string, description: "The pull request opened from its branch, once there is one." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    SessionBranch:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, example: "fix/login-redirect" }
+        pr_url: { type: string, description: "The pull request opened from it, once there is one." }
     Ask:
       type: object
       required: [ask_id, tool_call, options]
@@ -976,13 +996,14 @@ components:
       properties:
         seq: { type: integer }
         at: { type: string, format: date-time }
-        kind: { type: string, enum: [user, acp, ask, answer, turn_end, state, gap] }
+        kind: { type: string, enum: [user, acp, ask, answer, turn_end, state, branches, gap] }
         data:
           type: object
           description: |
             user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
-            turn_end: {stop_reason, usage?} (usage = the ACP turn usage, unchanged). state: {state, error?}. gap: {from, to}.
+            turn_end: {stop_reason, usage?} (usage = the ACP turn usage, unchanged). state: {state, error?}.
+            branches: {current?, names}: the branches it made, after a turn. gap: {from, to}.
     Event:
       type: object
       required: [seq, at, kind, subject, data]
@@ -1016,7 +1037,8 @@ components:
         agent: claude
         title: "Fix the login redirect"
         state: working
-        branch: "ainkrad/fix-login-redirect"
+        branch: "fix/login-redirect"
+        branches: [{ name: "fix/login-redirect" }]
         mode: default
         pending_ask: null
         usage: { input: 0, output: 0, cost_usd: null }
