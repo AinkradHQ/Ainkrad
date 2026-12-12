@@ -134,8 +134,12 @@ impl Sessions {
             }
             Down::Welcome { ack, .. } => self.shared.outbox.welcome(&ack),
             Down::Ack(ack) => self.shared.outbox.ack(&ack),
-            Down::SessionDiff { req, session_id } => {
-                tokio::spawn(crate::diff::reply(self.shared(), req, session_id));
+            Down::SessionDiff {
+                req,
+                session_id,
+                repo,
+            } => {
+                tokio::spawn(crate::diff::reply(self.shared(), req, session_id, repo));
             }
             Down::SessionRewind {
                 req,
@@ -150,26 +154,33 @@ impl Sessions {
             Down::SessionRevert {
                 req,
                 session_id,
+                repo,
                 patch,
             } => {
-                tokio::spawn(requests::revert(self.shared(), req, session_id, patch));
+                let shared = self.shared();
+                tokio::spawn(requests::revert(shared, req, session_id, repo, patch));
             }
             Down::SessionBranch {
                 req,
                 session_id,
+                repo,
                 name,
                 from,
             } => {
-                tokio::spawn(requests::name(self.shared(), req, session_id, name, from));
+                let shared = self.shared();
+                tokio::spawn(requests::name(shared, req, session_id, repo, name, from));
             }
             Down::SessionPush {
                 req,
                 session_id,
+                repo,
                 branch,
                 message,
             } => {
                 let shared = self.shared();
-                tokio::spawn(requests::push(shared, req, session_id, branch, message));
+                tokio::spawn(requests::push(
+                    shared, req, session_id, repo, branch, message,
+                ));
             }
             _ => {}
         }
@@ -278,39 +289,6 @@ impl Session {
             self.emit(Update::TurnEnd { stop_reason, usage });
             self.branches().await;
             self.set_state(SessionState::Waiting);
-        }
-    }
-
-    /// Tells Core the branches the agent made and the one checked out, when they changed.
-    async fn branches(&mut self) {
-        let shared = Arc::clone(&self.shared);
-        let id = self.id.to_string();
-        match tokio::task::spawn_blocking(move || shared.workspace.branches(&id)).await {
-            Ok(Ok((current, names))) => {
-                let id = self.id.as_str();
-                if self
-                    .shared
-                    .said_branches(id, current.clone(), names.clone())
-                {
-                    self.emit(Update::Branches { current, names });
-                }
-            }
-            Ok(Err(error)) => tracing::warn!(session = %self.id, %error, "no branches"),
-            Err(_) => {}
-        }
-    }
-
-    /// A snapshot of the files before a turn, to rewind to; none when git can't take one.
-    async fn checkpoint(&self) -> Option<String> {
-        let shared = Arc::clone(&self.shared);
-        let id = self.id.to_string();
-        match tokio::task::spawn_blocking(move || shared.workspace.checkpoint(&id)).await {
-            Ok(Ok(commit)) => Some(commit),
-            Ok(Err(error)) => {
-                tracing::warn!(session = %self.id, %error, "no checkpoint");
-                None
-            }
-            Err(_) => None,
         }
     }
 

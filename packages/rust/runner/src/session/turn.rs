@@ -1,6 +1,12 @@
 //! One turn's prompt, and the small helpers that shape what goes to the agent and back.
 
+use std::sync::Arc;
+
+use ainkrad_protocol::api::Update;
+use ainkrad_protocol::link::{BranchesReply, SessionStart, StartRepo};
 use serde_json::{Value, json};
+
+use super::Session;
 
 /// One prompt: its text and the images sent with it (`{type: "image", mime_type, data, name}`).
 pub(super) struct Turn {
@@ -26,22 +32,104 @@ impl Turn {
     }
 }
 
-/// How a session without a branch is told to make its own, the way a developer on the repo would.
-pub(super) fn branching(base: &str) -> String {
-    let from = if base == "HEAD" {
+impl Session {
+    /// Tells Core the branches the agent made and the one checked out, when they changed.
+    pub(super) async fn branches(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        let id = self.id.to_string();
+        match tokio::task::spawn_blocking(move || shared.workspace.branches(&id)).await {
+            Ok(Ok(heard)) => {
+                if self.shared.said_branches(self.id.as_str(), heard.clone()) {
+                    let BranchesReply {
+                        current,
+                        names,
+                        repos,
+                    } = heard;
+                    self.emit(Update::Branches {
+                        current,
+                        names,
+                        repos,
+                    });
+                }
+            }
+            Ok(Err(error)) => tracing::warn!(session = %self.id, %error, "no branches"),
+            Err(_) => {}
+        }
+    }
+
+    /// A snapshot of the files before a turn, to rewind to; none when git can't take one.
+    pub(super) async fn checkpoint(&self) -> Option<String> {
+        let shared = Arc::clone(&self.shared);
+        let id = self.id.to_string();
+        match tokio::task::spawn_blocking(move || shared.workspace.checkpoint(&id)).await {
+            Ok(Ok(commit)) => Some(commit),
+            Ok(Err(error)) => {
+                tracing::warn!(session = %self.id, %error, "no checkpoint");
+                None
+            }
+            Err(_) => None,
+        }
+    }
+}
+
+/// The fallback branch naming, for a repo that has no rule of its own.
+const NAMING: &str = "use <type>/<short-kebab-summary>, where type is feat, fix, docs, refactor, \
+                      test, perf or chore, like fix/login-redirect";
+/// What the agent never does: the person pushes from Ainkrad.
+const NO_PUSH: &str = "Never push and never open pull requests: the person does that from Ainkrad.";
+
+/// How a session without a branch is told to make its own, the way a developer on each repo
+/// would; nothing for a session without a repo, or one started on a branch.
+pub(super) fn instructions(start: &SessionStart) -> Option<String> {
+    // A branch to start on is for a single repo; across repos each worktree starts detached.
+    let on_a_branch = start.repos.len() < 2 && start.branch.is_some();
+    match start.repos.as_slice() {
+        _ if on_a_branch => None,
+        [] => start.repo_url.as_ref().map(|_| branching(&start.base)),
+        [one] => Some(branching(one.base.as_deref().unwrap_or(&start.base))),
+        many => Some(branching_across(many, &start.base, start.focus.as_deref())),
+    }
+}
+
+fn origin(base: &str) -> String {
+    if base == "HEAD" {
         "origin/HEAD".to_owned()
     } else {
         format!("origin/{base}")
-    };
+    }
+}
+
+fn branching(base: &str) -> String {
+    let from = origin(base);
     format!(
         "You work in a git worktree that starts detached at {from}. Before you change files, \
          create a branch for the change with `git switch -c <name>`, named the way this repo \
          names branches (see AGENTS.md, CONTRIBUTING.md or recent branches). If it has no rule, \
-         use <type>/<short-kebab-summary>, where type is feat, fix, docs, refactor, test, perf \
-         or chore, like fix/login-redirect. A separate change gets its own branch, started from \
-         {from} with `git switch -c <name> {from}`. Commit on the branch when a piece of work \
-         is done, with a Conventional Commits message. Never push and never open pull \
-         requests: the person does that from Ainkrad."
+         {NAMING}. A separate change gets its own branch, started from {from} with \
+         `git switch -c <name> {from}`. Commit on the branch when a piece of work is done, with \
+         a Conventional Commits message. {NO_PUSH}"
+    )
+}
+
+fn branching_across(repos: &[StartRepo], base: &str, focus: Option<&str>) -> String {
+    let folders: Vec<String> = repos
+        .iter()
+        .map(|repo| {
+            let from = origin(repo.base.as_deref().unwrap_or(base));
+            format!("`{}/` (detached at {from})", repo.name)
+        })
+        .collect();
+    let focus = focus
+        .map(|repo| format!(" The task is mainly about `{repo}/`."))
+        .unwrap_or_default();
+    format!(
+        "You work in a folder that holds one git worktree per repo of the project: {}. Each is \
+         its own repo: run git inside its folder. Before you change files in a repo, create a \
+         branch there with `git switch -c <name>`, named the way that repo names branches (see \
+         its AGENTS.md, CONTRIBUTING.md or recent branches). If it has no rule, {NAMING}. \
+         Branch only in the repos you change. Commit on each branch when a piece of work is \
+         done, with a Conventional Commits message. {NO_PUSH}{focus}",
+        folders.join(", ")
     )
 }
 
@@ -97,5 +185,24 @@ mod tests {
             vec![json!({ "type": "image", "name": "shot.png", "mime_type": "image/png" })]
         );
         assert_eq!(turn.blocks(false).0.len(), 1);
+    }
+
+    #[test]
+    fn the_instructions_name_each_repos_folder() {
+        let start = |repos: serde_json::Value, branch: Option<&str>| -> SessionStart {
+            serde_json::from_value(json!({ "session_id": "ses_1", "agent": "codex", "base": "main",
+                "prompt": "Go", "repo_url": "u", "branch": branch, "repos": repos, "focus": "web" }))
+            .unwrap()
+        };
+        let across =
+            json!([{ "name": "api", "url": "a" }, { "name": "web", "url": "w", "base": "dev" }]);
+        let text = instructions(&start(across.clone(), Some("ignored"))).unwrap();
+        assert!(text.contains("`api/` (detached at origin/main), `web/` (detached at origin/dev)"));
+        assert!(text.ends_with("mainly about `web/`."), "{text}");
+        let single = instructions(&start(json!([]), None)).unwrap();
+        assert!(
+            single.starts_with("You work in a git worktree that starts detached at origin/main.")
+        );
+        assert!(instructions(&start(json!([]), Some("fix/a"))).is_none());
     }
 }

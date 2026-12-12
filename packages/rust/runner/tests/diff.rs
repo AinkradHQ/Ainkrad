@@ -90,6 +90,8 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
         session_id: id.clone(),
         agent: "codex".into(),
         repo_url: Some(origin.to_string_lossy().into_owned()),
+        repos: Vec::new(),
+        focus: None,
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Go".into(),
@@ -123,6 +125,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
     sessions.handle(Down::SessionDiff {
         req: 7,
         session_id: id.clone(),
+        repo: None,
     });
     let (ok, data, _) = reply(&mut from, 7).await;
     assert!(ok);
@@ -146,6 +149,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
     sessions.handle(Down::SessionDiff {
         req: 9,
         session_id: id.clone(),
+        repo: None,
     });
     let (ok, data, error) = reply(&mut from, 9).await;
     assert!(ok, "{error:?}");
@@ -154,6 +158,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
     sessions.handle(Down::SessionDiff {
         req: 8,
         session_id: SessionId::generate(),
+        repo: None,
     });
     let (ok, _, error) = reply(&mut from, 8).await;
     assert!(!ok);

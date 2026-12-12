@@ -73,13 +73,7 @@ impl Shared {
     }
 
     /// Records the branches Core now knows of for `session`; whether they differ from before.
-    pub(crate) fn said_branches(
-        &self,
-        session: &str,
-        current: Option<String>,
-        names: Vec<String>,
-    ) -> bool {
-        let heard = BranchesReply { current, names };
+    pub(crate) fn said_branches(&self, session: &str, heard: BranchesReply) -> bool {
         let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         // None heard yet: Core starts out knowing of no branches.
         said.insert(session.to_owned(), heard.clone())
@@ -120,6 +114,8 @@ pub(super) async fn resume(
             session_id: id.clone(),
             agent: meta.agent.clone(),
             repo_url: meta.repo_url.clone(),
+            repos: meta.repos.clone(),
+            focus: meta.focus.clone(),
             branch: meta.branch.clone(),
             base: meta.base.clone(),
             prompt: prompt.text,

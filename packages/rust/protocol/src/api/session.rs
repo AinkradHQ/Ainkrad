@@ -130,6 +130,19 @@ pub struct SessionBranch {
     pub pr_url: Option<String>,
 }
 
+/// One repo's branches in a session across repos.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoBranches {
+    /// The repo's name in the project: its folder in the session.
+    pub repo: String,
+    /// The branch checked out; `None` while its worktree is detached.
+    #[serde(default)]
+    pub current: Option<String>,
+    /// Every branch the session made in it that still exists, oldest first.
+    #[serde(default)]
+    pub names: Vec<String>,
+}
+
 /// What a [`SessionUpdateRow`] records: `kind` names the variant and `data` holds its fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
@@ -180,6 +193,10 @@ pub enum Update {
         current: Option<String>,
         /// Every branch it made that still exists, oldest first.
         names: Vec<String>,
+        /// Per repo, for a session across repos (then `current` and `names` stay empty); left
+        /// out for a single repo.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repos: Vec<RepoBranches>,
     },
     /// The machine dropped the rows from `from` to `to` (its buffer overflowed).
     Gap {

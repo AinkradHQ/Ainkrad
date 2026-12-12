@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{BranchesReply, PUSH_WITHIN, PushReply, REPLY_WITHIN, ReplyError, Up};
+use ainkrad_protocol::link::{PUSH_WITHIN, PushReply, REPLY_WITHIN, ReplyError, Up};
 use serde_json::{Value, json};
 
 use crate::session::Shared;
@@ -72,6 +72,7 @@ pub(crate) async fn push(
     shared: Arc<Shared>,
     req: u64,
     session_id: SessionId,
+    repo: Option<String>,
     branch: Option<String>,
     message: String,
 ) {
@@ -84,12 +85,12 @@ pub(crate) async fn push(
         move |shared, id| {
             let exe = std::env::current_exe().unwrap_or_default();
             let env = crate::github::env(&shared.dir, &exe);
-            let pushed = shared
-                .workspace
-                .push(id, branch.as_deref(), &message, &env)?;
-            let branches = shared.workspace.branches(id).ok().map(|(current, names)| {
-                shared.said_branches(id, current.clone(), names.clone());
-                BranchesReply { current, names }
+            let pushed =
+                shared
+                    .workspace
+                    .push(id, repo.as_deref(), branch.as_deref(), &message, &env)?;
+            let branches = shared.workspace.branches(id).ok().inspect(|branches| {
+                shared.said_branches(id, branches.clone());
             });
             let reply = PushReply {
                 branch: pushed.branch,
@@ -107,6 +108,7 @@ pub(crate) async fn name(
     shared: Arc<Shared>,
     req: u64,
     session_id: SessionId,
+    repo: Option<String>,
     name: String,
     from: Option<String>,
 ) {
@@ -118,17 +120,24 @@ pub(crate) async fn name(
         what,
         REPLY_WITHIN,
         move |shared, id| {
-            shared.workspace.name_branch(id, &name, from.as_deref())?;
-            let (current, names) = shared.workspace.branches(id)?;
-            shared.said_branches(id, current.clone(), names.clone());
-            Ok(serde_json::to_value(BranchesReply { current, names }).unwrap_or_default())
+            let workspace = &shared.workspace;
+            workspace.name_branch(id, repo.as_deref(), &name, from.as_deref())?;
+            let branches = workspace.branches(id)?;
+            shared.said_branches(id, branches.clone());
+            Ok(serde_json::to_value(branches).unwrap_or_default())
         },
     )
     .await;
 }
 
 /// `session.revert`.
-pub(crate) async fn revert(shared: Arc<Shared>, req: u64, session_id: SessionId, patch: String) {
+pub(crate) async fn revert(
+    shared: Arc<Shared>,
+    req: u64,
+    session_id: SessionId,
+    repo: Option<String>,
+    patch: String,
+) {
     let what = "revert a hunk";
     answer(
         shared,
@@ -137,7 +146,7 @@ pub(crate) async fn revert(shared: Arc<Shared>, req: u64, session_id: SessionId,
         what,
         REPLY_WITHIN,
         move |shared, id| {
-            shared.workspace.revert(id, &patch)?;
+            shared.workspace.revert(id, repo.as_deref(), &patch)?;
             Ok(json!({}))
         },
     )

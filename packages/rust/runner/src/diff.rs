@@ -12,15 +12,27 @@ use serde_json::json;
 use crate::session::Shared;
 
 /// Answers one `session.diff`.
-pub(crate) async fn reply(shared: Arc<Shared>, req: u64, session_id: SessionId) {
+pub(crate) async fn reply(
+    shared: Arc<Shared>,
+    req: u64,
+    session_id: SessionId,
+    repo: Option<String>,
+) {
     let what = "compute a diff";
-    crate::requests::answer(shared, req, session_id, what, REPLY_WITHIN, |shared, id| {
-        let mut files = shared.workspace.diff(id)?;
-        for file in &mut files {
-            file.path = shared.redactor.text(&file.path).into_owned();
-            file.patch = shared.redactor.text(&file.patch).into_owned();
-        }
-        Ok(json!({ "files": files }))
-    })
+    crate::requests::answer(
+        shared,
+        req,
+        session_id,
+        what,
+        REPLY_WITHIN,
+        move |shared, id| {
+            let mut files = shared.workspace.diff(id, repo.as_deref())?;
+            for file in &mut files {
+                file.path = shared.redactor.text(&file.path).into_owned();
+                file.patch = shared.redactor.text(&file.patch).into_owned();
+            }
+            Ok(json!({ "files": files }))
+        },
+    )
     .await;
 }

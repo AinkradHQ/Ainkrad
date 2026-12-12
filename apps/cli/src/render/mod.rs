@@ -85,7 +85,7 @@ impl Renderer {
                 SessionState::Ended => self.line("Session ended."),
                 _ => String::new(),
             },
-            Update::Branches { current, names } => match (current, names.as_slice()) {
+            Update::Branches { current, names, .. } => match (current, names.as_slice()) {
                 (_, []) => String::new(),
                 (Some(current), [only]) if only == current => {
                     self.line(&format!("  On branch {current}"))

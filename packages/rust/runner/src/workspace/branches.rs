@@ -1,11 +1,15 @@
-//! A session's own branches: which ones it made, pushing one, and naming the one checked out.
-//! A session only ever touches its own: never the base, nor another session's branch in the
-//! shared clone.
+//! A session's own branches, per repo: which ones it made, pushing one, and naming the one
+//! checked out. A session only ever touches its own: never a base, nor another session's branch
+//! in the shared clone.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{Workspace, base_key, check_branch, git, run, text};
+use ainkrad_protocol::api::RepoBranches;
+use ainkrad_protocol::link::BranchesReply;
+
+use super::trees::config;
+use super::{Tree, Workspace, base_key, check_branch, git, run, text};
 use crate::{Error, Result};
 
 /// What [`Workspace::push`] pushed: the branch and its last commit's subject.
@@ -18,61 +22,70 @@ pub struct Pushed {
 }
 
 impl Workspace {
-    /// Pushes `branch` (the one checked out, when `None`) to `origin`. On the branch checked out,
-    /// what is left uncommitted is committed first with `message`; in a detached worktree, a new
-    /// `branch` is made first. Only the session's own branches push. `env` holds the GitHub
-    /// credential helper.
+    /// Pushes `branch` of `repo` (the one checked out, when `None`) to `origin`. On the branch
+    /// checked out, what is left uncommitted is committed first with `message`; in a detached
+    /// worktree, a new `branch` is made first. Only the session's own branches push. `env` holds
+    /// the GitHub credential helper.
     pub fn push(
         &self,
         session: &str,
+        repo: Option<&str>,
         branch: Option<&str>,
         message: &str,
         env: &BTreeMap<String, String>,
     ) -> Result<Pushed> {
-        let work = self.repo_worktree(session)?;
-        let (current, names) = self.branches(session)?;
+        let tree = self.tree(session, repo)?;
+        let work = &tree.path;
+        let (current, names) = self.tree_branches(session, &tree)?;
         let Some(branch) = branch.map(str::to_owned).or_else(|| current.clone()) else {
             return Err(Error::NoBranchName);
         };
         check_branch(&branch)?;
         let commit = if names.contains(&branch) {
             current.as_deref() == Some(branch.as_str())
-        } else if has_branch(&work, &branch)? {
-            return Err(if self.bases(&work, session)?.contains(&branch) {
+        } else if has_branch(work, &branch)? {
+            return Err(if self.bases(session, &tree)?.contains(&branch) {
                 Error::BaseBranch(branch)
             } else {
                 Error::NoSuchBranch(branch)
             });
         } else if current.is_none() {
-            git(&work, ["switch", "--quiet", "-c", &branch])?;
+            git(work, ["switch", "--quiet", "-c", &branch])?;
             true
         } else {
             return Err(Error::NoSuchBranch(branch));
         };
         if commit {
-            git(&work, ["add", "-A"])?;
+            git(work, ["add", "-A"])?;
             // Exit 1: something is staged.
-            let staged = run(&work, ["diff", "--cached", "--quiet"], &[0, 1], env)?;
+            let staged = run(work, ["diff", "--cached", "--quiet"], &[0, 1], env)?;
             if staged.status.code() == Some(1) {
-                run(&work, ["commit", "-q", "-m", message], &[0], env)?;
+                run(work, ["commit", "-q", "-m", message], &[0], env)?;
             }
         }
         let tip = format!("refs/heads/{branch}");
         let refspec = format!("{tip}:{tip}");
-        run(&work, ["push", "-q", "origin", &refspec], &[0], env)?;
-        let subject = text(&git(&work, ["log", "-1", "--format=%s", &tip])?)
+        run(work, ["push", "-q", "origin", &refspec], &[0], env)?;
+        let subject = text(&git(work, ["log", "-1", "--format=%s", &tip])?)
             .trim()
             .to_owned();
         Ok(Pushed { branch, subject })
     }
 
-    /// Renames the branch checked out to `name`, or makes `name` there when the worktree is
-    /// detached. `from` is the branch Core expects checked out: another one is refused, so a
-    /// branch the agent just switched to is never renamed by mistake.
-    pub fn name_branch(&self, session: &str, name: &str, from: Option<&str>) -> Result<()> {
-        let work = self.repo_worktree(session)?;
+    /// Renames the branch checked out in `repo` to `name`, or makes `name` there when its
+    /// worktree is detached. `from` is the branch Core expects checked out: another one is
+    /// refused, so a branch the agent just switched to is never renamed by mistake.
+    pub fn name_branch(
+        &self,
+        session: &str,
+        repo: Option<&str>,
+        name: &str,
+        from: Option<&str>,
+    ) -> Result<()> {
+        let tree = self.tree(session, repo)?;
+        let work = &tree.path;
         check_branch(name)?;
-        let current = current_branch(&work)?;
+        let current = current_branch(work)?;
         if current.as_deref() != from {
             return Err(Error::BranchMoved);
         }
@@ -80,30 +93,49 @@ impl Workspace {
             return Ok(());
         }
         if let Some(current) = &current
-            && self.bases(&work, session)?.contains(current)
+            && self.bases(session, &tree)?.contains(current)
         {
             return Err(Error::BaseBranch(current.clone()));
         }
-        if has_branch(&work, name)? {
+        if has_branch(work, name)? {
             return Err(Error::BranchExists(name.to_owned()));
         }
         match current {
-            None => git(&work, ["switch", "--quiet", "-c", name])?,
-            Some(_) => git(&work, ["branch", "-m", name])?,
+            None => git(work, ["switch", "--quiet", "-c", name])?,
+            Some(_) => git(work, ["branch", "-m", name])?,
         };
         Ok(())
     }
 
-    /// The branch checked out (`None` while detached) and every branch this worktree was on that
-    /// still exists, oldest first; the base branch is never one of them.
-    pub fn branches(&self, session: &str) -> Result<(Option<String>, Vec<String>)> {
-        let Ok(work) = self.repo_worktree(session) else {
-            return Ok((None, Vec::new()));
+    /// The session's branches: for a single repo, `current` and `names`; across repos, the
+    /// same per repo. None before it has a repo.
+    pub fn branches(&self, session: &str) -> Result<BranchesReply> {
+        let Ok(trees) = self.trees(session) else {
+            return Ok(BranchesReply::default());
         };
-        let current = current_branch(&work)?;
+        let mut reply = BranchesReply::default();
+        for tree in &trees {
+            let (current, names) = self.tree_branches(session, tree)?;
+            match &tree.name {
+                None => (reply.current, reply.names) = (current, names),
+                Some(repo) => reply.repos.push(RepoBranches {
+                    repo: repo.clone(),
+                    current,
+                    names,
+                }),
+            }
+        }
+        Ok(reply)
+    }
+
+    /// The branch checked out in `tree` (`None` while detached) and every branch it was on that
+    /// still exists, oldest first; its base branch is never one of them.
+    fn tree_branches(&self, session: &str, tree: &Tree) -> Result<(Option<String>, Vec<String>)> {
+        let work = &tree.path;
+        let current = current_branch(work)?;
         // Exit 128: no reflog yet.
         let log = text(&run(
-            &work,
+            work,
             ["reflog", "show", "--format=%gs", "HEAD"],
             &[0, 128],
             &BTreeMap::new(),
@@ -122,10 +154,10 @@ impl Workspace {
                 visited.push(new.to_owned());
             }
         }
-        let mut skip = self.bases(&work, session)?;
+        let mut skip = self.bases(session, tree)?;
         let mut names = Vec::new();
         for name in visited.into_iter().chain(current.clone()) {
-            if !skip.contains(&name) && has_branch(&work, &name)? {
+            if !skip.contains(&name) && has_branch(work, &name)? {
                 skip.push(name.clone());
                 names.push(name);
             }
@@ -133,42 +165,36 @@ impl Workspace {
         Ok((current, names))
     }
 
-    /// The branches that are never the session's own: origin's default and the one it started from.
-    fn bases(&self, work: &Path, session: &str) -> Result<Vec<String>> {
+    /// The branches that are never the session's own in `tree`: origin's default and the one it
+    /// started from.
+    fn bases(&self, session: &str, tree: &Tree) -> Result<Vec<String>> {
         // Exit 128: origin names no default branch.
         let default = text(&run(
-            work,
+            &tree.path,
             ["rev-parse", "--abbrev-ref", "origin/HEAD"],
             &[0, 128],
             &BTreeMap::new(),
         )?);
         Ok(vec![
             default.trim().trim_start_matches("origin/").to_owned(),
-            self.base(session)?,
+            self.base(session, tree)?,
         ])
     }
 
-    /// The branch the session started from, as Core named it (`HEAD` = the default branch).
-    pub(super) fn base(&self, session: &str) -> Result<String> {
-        let work = self.worktree(session);
+    /// The branch `tree` started from, as Core named it (`HEAD` = the default branch).
+    pub(super) fn base(&self, session: &str, tree: &Tree) -> Result<String> {
+        let work = &tree.path;
         // A worktree from before the base was kept per session has it under its branch.
         let keys = [
-            base_key(session),
+            base_key(session, tree.name.as_deref()),
             format!(
                 "branch.{}.ainkradbase",
-                current_branch(&work)?.unwrap_or_default()
+                current_branch(work)?.unwrap_or_default()
             ),
         ];
         for key in keys {
-            // Exit 1: not set.
-            let found = text(&run(
-                &work,
-                ["config", "--get", &key],
-                &[0, 1],
-                &BTreeMap::new(),
-            )?);
-            if !found.trim().is_empty() {
-                return Ok(found.trim().to_owned());
+            if let Some(base) = config(work, &key)? {
+                return Ok(base);
             }
         }
         Ok("HEAD".to_owned())

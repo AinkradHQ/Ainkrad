@@ -44,6 +44,8 @@ fn start(agent: &str) -> (SessionId, Down) {
         session_id: id.clone(),
         agent: agent.into(),
         repo_url: None,
+        repos: Vec::new(),
+        focus: None,
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Fix it".into(),
@@ -378,6 +380,8 @@ async fn saves_at_once_each_land_whole() {
     let meta = |mode: String| Meta {
         agent: "claude".into(),
         repo_url: None,
+        repos: Vec::new(),
+        focus: None,
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         mode: Some(mode),

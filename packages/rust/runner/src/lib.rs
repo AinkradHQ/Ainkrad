@@ -117,6 +117,17 @@ pub enum Error {
     /// The branch checked out isn't the one Core expected, so a rename would hit the wrong one.
     #[error("The branch checked out changed on the machine.")]
     BranchMoved,
+    /// A session across repos was asked to change one without naming which.
+    #[error("Name which of this AI Session's repos this is for.")]
+    RepoRequired,
+    /// The session has no repo with the name.
+    #[error("This AI Session has no repo `{0}`.")]
+    NoSuchRepo(String),
+    /// A repo name that can't be a folder name, or one that is there twice.
+    #[error(
+        "`{0}` can't name a repo's folder: use letters, digits, `-`, `_` and `.`, each name once."
+    )]
+    BadRepoName(String),
     /// A patch to take back no longer matches the files, with git's last line.
     #[error("That change no longer matches the file: {0}")]
     PatchMismatch(String),
@@ -143,6 +154,8 @@ impl Error {
             Self::BaseBranch(_) => ReplyError::BaseBranch,
             Self::BranchMoved => ReplyError::BranchMoved,
             Self::PatchMismatch(_) => ReplyError::PatchMismatch,
+            Self::RepoRequired => ReplyError::RepoRequired,
+            Self::NoSuchRepo(_) => ReplyError::NoSuchRepo,
             _ => ReplyError::Other,
         }
     }

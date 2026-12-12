@@ -129,7 +129,7 @@ pub fn apply(session: &mut Snapshot, input: Input) -> bool {
                 move_to(session, State::Waiting);
             }
             Update::State { state, error } => machine_state(session, state, error.as_deref()),
-            Update::Branches { current, names } => session.branches(current.clone(), names),
+            Update::Branches { current, names, .. } => session.branches(current.clone(), names),
             Update::Gap { .. } | Update::Unknown { .. } => {}
         },
     }

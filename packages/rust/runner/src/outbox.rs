@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use ainkrad_protocol::api::{SessionState, SessionUpdateRow, Update};
 use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{Ack, SessionMark, Up};
+use ainkrad_protocol::link::{Ack, SessionMark, StartRepo, Up};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc};
 
@@ -57,6 +57,12 @@ pub struct Meta {
     pub agent: String,
     /// The repo, if the project has one.
     pub repo_url: Option<String>,
+    /// Every repo, for a session across repos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<StartRepo>,
+    /// The repo the work is about, said in the agent's instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
     /// The branch it started on; `None` when it started detached.
     #[serde(default)]
     pub branch: Option<String>,

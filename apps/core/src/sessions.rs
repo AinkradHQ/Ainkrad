@@ -107,6 +107,9 @@ async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Re
         session_id: session.id.clone().into(),
         agent: session.agent.clone(),
         repo_url,
+        // P3 sends the project's repos; until then a session has the one `repo_url`.
+        repos: Vec::new(),
+        focus: None,
         branch: session.branch.clone(),
         base: session.base.clone(),
         prompt: session.prompt.clone(),

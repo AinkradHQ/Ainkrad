@@ -138,6 +138,8 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         session_id: id.clone(),
         agent: "codex".into(),
         repo_url: None,
+        repos: Vec::new(),
+        focus: None,
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Go".into(),

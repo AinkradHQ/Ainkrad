@@ -9,7 +9,7 @@ use ainkrad_protocol::link::{Resume, SessionStart};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::turn::{branching, mode_ids};
+use super::turn::{instructions, mode_ids};
 use super::{Command, Session, Shared, Stop};
 use crate::acp::Agent;
 use crate::outbox::Meta;
@@ -30,21 +30,11 @@ impl Session {
         crate::github::apply(&shared.dir, start.github.as_ref(), start.resume.is_some())
             .map_err(|e| Stop::Failed(format!("Couldn't write the GitHub login: {e}")))?;
         let work = {
-            let shared = Arc::clone(&shared);
-            let (id, url, branch, base) = (
-                start.session_id.to_string(),
-                start.repo_url.clone(),
-                start.branch.clone(),
-                start.base.clone(),
-            );
-            tokio::task::spawn_blocking(move || {
-                shared
-                    .workspace
-                    .prepare(&id, url.as_deref(), branch.as_deref(), &base)
-            })
-            .await
-            .map_err(|e| Stop::Failed(e.to_string()))?
-            .map_err(|e| Stop::Failed(e.to_string()))?
+            let (shared, start) = (Arc::clone(&shared), start.clone());
+            tokio::task::spawn_blocking(move || shared.workspace.prepare_start(&start))
+                .await
+                .map_err(|e| Stop::Failed(e.to_string()))?
+                .map_err(|e| Stop::Failed(e.to_string()))?
         };
         let applied = crate::logins::apply(
             &shared.dir,
@@ -70,6 +60,8 @@ impl Session {
         let meta = Meta {
             agent: start.agent.clone(),
             repo_url: start.repo_url.clone(),
+            repos: start.repos.clone(),
+            focus: start.focus.clone(),
             branch: start.branch.clone(),
             base: start.base.clone(),
             mode: start.mode.clone(),
@@ -99,8 +91,7 @@ impl Session {
         // ACP's `systemPrompt` (unstable): agents that offer it learn to branch like a developer.
         let system_prompt = &init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"];
         let takes_prompt = system_prompt.is_object() || *system_prompt == true;
-        if takes_prompt && start.repo_url.is_some() && start.branch.is_none() {
-            let text = branching(&start.base);
+        if takes_prompt && let Some(text) = instructions(start) {
             cwd["systemPrompt"] =
                 json!({ "mode": "append", "content": [{ "type": "text", "text": text }] });
         }
