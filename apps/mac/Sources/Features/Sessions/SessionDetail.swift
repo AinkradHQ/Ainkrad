@@ -42,10 +42,15 @@ private struct SessionHeader: View {
         HStack(alignment: .center, spacing: Space.s3) {
             SidebarToggle()
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.title).coreFont(size: MacTextSize.title, weight: .semibold)
-                    .foregroundStyle(GlassInk.primary)
-                    .lineLimit(1)
-                    .help(session.title)
+                if model.renaming == session.id {
+                    TitleField(session: session)
+                } else {
+                    Text(session.title).coreFont(size: MacTextSize.title, weight: .semibold)
+                        .foregroundStyle(GlassInk.primary)
+                        .lineLimit(1)
+                        .help("\(session.title). Double-click to rename")
+                        .onTapGesture(count: 2) { model.renaming = session.id }
+                }
                 HStack(spacing: Space.s2) {
                     coreShape(2).fill(palette.tone(session.state.tone)).frame(width: 7, height: 7)
                     if session.state == .working {
@@ -118,6 +123,30 @@ private struct ChangesButton: View {
     }
 }
 
+/// The session's name, being edited: Return keeps it, Escape or clicking away leaves it as it was.
+private struct TitleField: View {
+    let session: Session
+    @Environment(SessionsModel.self) private var model
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Name", text: $text)
+            .textFieldStyle(.plain)
+            .coreFont(size: MacTextSize.title, weight: .semibold)
+            .foregroundStyle(GlassInk.primary)
+            .focused($focused)
+            .onAppear {
+                text = session.title
+                focused = true
+            }
+            .onSubmit { Task { await model.rename(session.id, to: text) } }
+            .onExitCommand { model.renaming = nil }
+            .onChange(of: focused) { _, now in if !now { model.renaming = nil } }
+            .accessibilityLabel("AI Session name")
+    }
+}
+
 /// What can be done to a session: the header's ••• menu and its row's right-click menu.
 enum SessionActions {
     /// Only what applies now: a menu hides the rest rather than greying it out.
@@ -134,11 +163,30 @@ enum SessionActions {
                 })
         }
         items.append(
+            CoreDropdownItem("Rename…", symbol: "pencil") {
+                model.selection = session.id
+                model.renaming = session.id
+            })
+        items.append(
             CoreDropdownItem("Copy Branch Name", symbol: "arrow.triangle.branch") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(session.branch, forType: .string)
             })
-        if !session.state.isOver {
+        if session.archived == true {
+            items.append(
+                CoreDropdownItem("Unarchive", symbol: "tray.and.arrow.up") {
+                    Task { await model.archive(session.id, false) }
+                })
+        } else {
+            items.append(
+                CoreDropdownItem("Archive", symbol: "archivebox") { Task { await model.archive(session.id) } })
+        }
+        if session.state.isOver {
+            items.append(
+                CoreDropdownItem("Delete", symbol: "trash", destructive: true) {
+                    Task { await model.delete(session.id) }
+                })
+        } else {
             items.append(
                 CoreDropdownItem("End AI Session", symbol: "xmark.square", destructive: true) {
                     Task { await model.end(session.id) }

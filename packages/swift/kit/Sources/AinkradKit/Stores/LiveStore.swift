@@ -69,6 +69,12 @@ public final class LiveStore<Record: Identifiable & Decodable & Sendable> where 
         records = rules.sorted(records)
     }
 
+    /// Takes a record out at once, for something the app just deleted, before its event arrives.
+    public func remove(_ id: String, at: Date = .now) {
+        removed[id] = at
+        records.removeAll { $0.id == id }
+    }
+
     private func isRemoved(_ record: Record) -> Bool {
         removed[record.id].map { rules.version(record) <= $0 } ?? false
     }

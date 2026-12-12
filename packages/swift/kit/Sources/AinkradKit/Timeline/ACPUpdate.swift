@@ -90,6 +90,8 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     let output: String?
     /// The command an `execute` step runs, from `rawInput`.
     let command: String?
+    /// The plan a "leave plan mode" request carries, from `rawInput` (Claude Code's `ExitPlanMode`).
+    let plan: String?
 
     init(from decoder: any Decoder) throws {
         let call = try decoder.container(keyedBy: CodingKeys.self)
@@ -103,7 +105,9 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
         self.diffs = diffs.isEmpty ? nil : diffs
         let text = content.compactMap(\.text)
         output = text.isEmpty ? nil : text.joined(separator: "\n")
-        command = try? call.decodeIfPresent(RawInput.self, forKey: .rawInput)?.command
+        let input = try? call.decodeIfPresent(RawInput.self, forKey: .rawInput)
+        command = input?.command
+        plan = input?.plan
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -111,7 +115,10 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     }
 
     private struct Location: Decodable { let path: String }
-    private struct RawInput: Decodable { let command: String? }
+    private struct RawInput: Decodable {
+        let command: String?
+        let plan: String?
+    }
 
     /// One item of a tool call's `content`: a `diff`, or `content` holding text.
     private struct Content: Decodable {

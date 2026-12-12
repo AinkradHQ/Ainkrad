@@ -23,6 +23,14 @@ pub struct NewSession {
     mode: Option<String>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct EditSession {
+    #[validate(max_length(200))]
+    pub title: Option<String>,
+    pub archived: Option<bool>,
+}
+
 #[laravel::query]
 pub struct Filter {
     project: Option<String>,
@@ -38,6 +46,7 @@ pub async fn index(Query(filter): Query<Filter>) -> laravel::Result<Json<Vec<api
         .when_some(filter.state, |query, state| {
             query.filter(Session::state.eq(state))
         })
+        .filter(Session::deleted_at.is_null())
         .latest(Session::created_at)
         .limit(200)
         .get()
@@ -65,6 +74,38 @@ pub async fn store(
 }
 
 /// `GET /api/sessions/{session}`.
-pub async fn show(session: Session) -> Json<api::Session> {
-    Json(session.to_api())
+pub async fn show(session: Session) -> laravel::Result<Json<api::Session>> {
+    Ok(Json(live(session)?.to_api()))
+}
+
+/// `PATCH /api/sessions/{session}`: renames it, or archives it (`archived: false` brings it back).
+pub async fn update(
+    session: Session,
+    Valid(input): Valid<EditSession>,
+) -> laravel::Result<Json<api::Session>> {
+    let mut session = live(session)?;
+    // A blank name arrives as null (empty strings become null), so it leaves the name as it was.
+    let title = input.title.map(|t| t.trim().to_owned());
+    sessions::edit(&mut session, title, input.archived).await?;
+    Ok(Json(session.to_api()))
+}
+
+/// `DELETE /api/sessions/{session}`: removes an ended session from every list. Undo restores it.
+pub async fn destroy(session: Session) -> laravel::Result<StatusCode> {
+    let mut session = live(session)?;
+    sessions::delete(&mut session, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/sessions/{session}/restore`: brings a deleted session back (Undo).
+pub async fn restore(mut session: Session) -> laravel::Result<Json<api::Session>> {
+    sessions::delete(&mut session, false).await?;
+    Ok(Json(session.to_api()))
+}
+
+fn live(session: Session) -> laravel::Result<Session> {
+    match session.deleted_at {
+        None => Ok(session),
+        Some(_) => Err(problem(404, "Session not found.")),
+    }
 }

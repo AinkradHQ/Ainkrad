@@ -47,6 +47,9 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions", sessions::index);
             route.post("/sessions", sessions::store);
             route.get("/sessions/{session}", sessions::show);
+            route.patch("/sessions/{session}", sessions::update);
+            route.delete("/sessions/{session}", sessions::destroy);
+            route.post("/sessions/{session}/restore", sessions::restore);
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
             route.post("/sessions/{session}/prompt", session_actions::prompt);

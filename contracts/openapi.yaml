@@ -447,6 +447,49 @@ paths:
               schema: { $ref: "#/components/schemas/Session" }
               examples: { session: { $ref: "#/components/examples/Session" } }
         "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateSession
+      tags: [Sessions]
+      summary: Rename or archive a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+                archived: { type: boolean, description: "true puts it away, false brings it back" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteSession
+      tags: [Sessions]
+      summary: Delete an ended session from every list; restore brings it back
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /sessions/{id}/restore:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: restoreSession
+      tags: [Sessions]
+      summary: Bring a deleted session back (Undo)
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /sessions/{id}/updates:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -816,6 +859,7 @@ components:
         prompt:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
+        archived: { type: boolean, description: "Put away: lists leave it out, search still finds it." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Ask:
@@ -855,7 +899,7 @@ components:
         kind:
           type: string
           description: |
-            project.created, project.updated, project.deleted, session.created, session.updated,
+            project.created, project.updated, project.deleted, session.created, session.updated, session.deleted,
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in, github.login_failed. Clients skip kinds they don't know.
         subject: { type: string }

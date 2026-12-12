@@ -102,6 +102,18 @@ struct SessionThreadTests {
         #expect(took < .milliseconds(16))
     }
 
+    @Test func aPlanToApproveComesWithItsAsk() throws {
+        let ask =
+            #"{"ask_id":"q1","tool_call":{"toolCallId":"t1","title":"Ready to code?","kind":"switch_mode","rawInput":{"plan":"1. Add tests\n2. Fix it"}},"options":[{"option_id":"y","name":"Yes","kind":"allow_once"},{"option_id":"n","name":"No, keep planning","kind":"reject_once"}]}"#
+        let items = try timeline([(0, "user", #"{"text":"Plan it"}"#), (1, "ask", ask)]).items
+        guard case .ask(let open) = items[1].content else {
+            Issue.record("No ask")
+            return
+        }
+        #expect(open.plan == "1. Add tests\n2. Fix it")
+        #expect(Session.askLine(kind: open.kind?.rawValue, title: open.title) == "Has a plan, and wants to start on it")
+    }
+
     @Test func theRowReadsTheFirstSentenceOfProse() {
         #expect(SessionsModel.firstSentence("```swift\nlet a = 1\n```\n**Done.** Tests pass now. More.") == "Done.")
         #expect(SessionsModel.firstSentence("| a | b |\n## Fixed the login\nDetails") == "Fixed the login")

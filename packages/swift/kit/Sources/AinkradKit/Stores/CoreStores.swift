@@ -16,6 +16,7 @@ extension LiveStore.Rules where Record == Session {
                 try await connection.call { try await $0.listSessions().ok.body.json }
             },
             upserts: ["session.created", "session.updated"],
+            removes: ["session.deleted"],
             version: \.updatedAt,
             order: { $0.updatedAt > $1.updatedAt }
         )

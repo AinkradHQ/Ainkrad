@@ -156,6 +156,22 @@ struct SessionListTests {
         #expect(PlainError.sentence(nil) == "It stopped with an error.")
     }
 
+    @MainActor @Test func archivedSessionsLeaveTheListButFindStillFindsThem() {
+        let stores = CoreStores()
+        stores.projects.load(projects)
+        var archived = session("b", "p1", .ended, title: "Old login work")
+        archived.archived = true
+        stores.sessions.load([session("a", "p1", .ended, title: "New work"), archived])
+        let model = SessionsModel(stores: stores) { nil }
+        #expect(model.list(at: now).order.map(\.id) == ["a"])
+        model.query = "login"
+        #expect(model.list(at: now).order.map(\.id) == ["b"])
+        // Deleted here, it stays gone until an event newer than the delete brings it back.
+        stores.sessions.remove("a", at: now)
+        stores.sessions.upsert(session("a", "p1", .ended, title: "New work", minutesAgo: 5))
+        #expect(stores.sessions["a"] == nil)
+    }
+
     @MainActor @Test func newAISessionOpensTheStartScreenOncePerRequest() {
         let model = SessionsModel(stores: CoreStores()) { nil }
         model.selection = "a"

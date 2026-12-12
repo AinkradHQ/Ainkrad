@@ -1,0 +1,12 @@
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .alter("sessions", |table| {
+            // Put away from the list, still found by search.
+            table.timestamp("archived_at").nullable();
+            // Gone from every list; kept a while so Undo can bring it back.
+            table.timestamp("deleted_at").nullable();
+        })
+        .await
+}

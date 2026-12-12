@@ -187,6 +187,8 @@ extension SessionTimeline {
         public let command: String?
         /// The edits it wants to make.
         public let diffs: [FileDiff]
+        /// The plan it asks you to approve before it leaves plan mode, as Markdown.
+        public let plan: String?
         /// The option the user picked; `nil` while open.
         public internal(set) var chosenOptionID: String?
 

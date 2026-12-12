@@ -380,6 +380,9 @@ pub struct Session {
     /// The first prompt, as written: a session that failed before its agent saw it can be started again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// Put away: lists leave it out, search still finds it.
+    #[serde(default)]
+    pub archived: bool,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.

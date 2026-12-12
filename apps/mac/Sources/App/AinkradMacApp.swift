@@ -61,6 +61,7 @@ struct AinkradMacApp: App {
         let sessions = SessionsModel(stores: account.stores) { [account] in account.connection }
         shell.answerAsk = { [sessions] id, allow in await sessions.answerFromBell(id, allow: allow) }
         shell.openSession = { [sessions] id in sessions.selection = id }
+        sessions.showToast = { [shell] toast in shell.toast = toast }
         feed = ShellFeed(shell: shell, stores: account.stores)
         feed.start()
         alerts = SessionAlerts(shell: shell, stores: account.stores)

@@ -163,6 +163,19 @@ private struct AskDock: View {
                 Spacer(minLength: 0)
             }
             .coreFont(size: MacTextSize.body, weight: .semibold)
+            if let plan = ask.plan, !plan.isEmpty {
+                // The plan to approve: read it here, approve below, or say what to change in the box.
+                ScrollView {
+                    CoreMarkdown(plan).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Space.s3)
+                }
+                .frame(maxHeight: 320)
+                .fixedSize(horizontal: false, vertical: true)
+                .coreWell(radius: Radius.control)
+                Text("To change it, say what to change in the box, then send.")
+                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            }
             if let command = ask.command {
                 Text("$ \(command)").coreFont(size: MacTextSize.detail, design: .monospaced)
                     .foregroundStyle(GlassInk.primary).textSelection(.enabled)

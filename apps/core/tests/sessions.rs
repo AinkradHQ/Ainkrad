@@ -304,3 +304,64 @@ async fn a_start_carries_the_agents_login(app: Application) {
         .await
         .assert_status(204);
 }
+
+#[laravel::test]
+async fn a_session_is_renamed_archived_deleted_and_restored(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let body =
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner });
+    let id = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body)
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.patch(format!("/api/sessions/{id}"))
+        .token(&token)
+        .json(json!({ "title": "  Login fix  ", "archived": true }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "title": "Login fix", "archived": true }));
+    app.patch(format!("/api/sessions/{id}"))
+        .token(&token)
+        .json(json!({ "title": " " }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "title": "Login fix" }));
+    // Still running: it must be ended first.
+    app.delete(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .assert_status(409);
+    laravel::db::table("sessions")
+        .filter(laravel::db::col("id").eq(id.as_str()))
+        .update(laravel::db::values! { "state": "ended" })
+        .await
+        .unwrap();
+    app.delete(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.get(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .assert_not_found();
+    let listed = app.get("/api/sessions").token(&token).await.json();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["id"] != id.as_str())
+    );
+    app.post(format!("/api/sessions/{id}/restore"))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "id": id, "title": "Login fix" }));
+}

@@ -204,6 +204,45 @@ pub async fn set_config(session: Session, id: String, value: String) -> laravel:
     .await
 }
 
+/// Renames or archives a session; only what was sent changes.
+pub async fn edit(
+    session: &mut Session,
+    title: Option<String>,
+    archived: Option<bool>,
+) -> laravel::Result<()> {
+    let title = title.unwrap_or_else(|| session.title.clone());
+    let archived_at = match archived {
+        Some(true) => session.archived_at.or(Some(laravel::now().timestamp())),
+        Some(false) => None,
+        None => session.archived_at,
+    };
+    db::transaction(async |_| {
+        update!(session { title, archived_at }).await?;
+        event_log::append("session.updated", &session.id, session.to_api()).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Deletes an ended session (`gone`), or brings it back. A running one must be ended first.
+pub async fn delete(session: &mut Session, gone: bool) -> laravel::Result<()> {
+    if gone && !matches!(session.state, State::Ended | State::Failed) {
+        return Err(problem(409, "End this AI Session before you delete it."));
+    }
+    let deleted_at = gone.then(|| laravel::now().timestamp());
+    db::transaction(async |_| {
+        update!(session { deleted_at }).await?;
+        if gone {
+            let id = serde_json::json!({ "id": session.id });
+            event_log::append("session.deleted", &session.id, id).await?;
+        } else {
+            event_log::append("session.created", &session.id, session.to_api()).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// Ends the session at once; the machine hears now, or on its next hello.
 pub async fn end(session: Session) -> laravel::Result<()> {
     check(&session, Action::End, "This session already ended.")?;

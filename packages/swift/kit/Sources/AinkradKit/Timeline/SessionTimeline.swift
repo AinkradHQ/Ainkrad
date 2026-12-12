@@ -84,7 +84,8 @@ public struct SessionTimeline: Equatable, Sendable {
                 kind: request.toolCall?.kind,
                 paths: request.toolCall?.paths ?? [],
                 command: request.toolCall?.command,
-                diffs: request.toolCall?.diffs ?? []
+                diffs: request.toolCall?.diffs ?? [],
+                plan: request.toolCall?.plan
             )
             append(.ask(ask), seq: row.seq, at: row.at)
         case .answer(let askID, let optionID):

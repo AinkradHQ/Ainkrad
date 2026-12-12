@@ -50,6 +50,7 @@ extension Session {
         case "edit", "delete", "move": return title.map { "Wants to \($0.lowercasedFirst)" } ?? "Wants to change files"
         case "execute": return "Wants to run a command"
         case "fetch": return "Wants to read a web page"
+        case "switch_mode": return "Has a plan, and wants to start on it"
         default: return title.map { "Asks: \($0)" } ?? "Asks you something"
         }
     }
