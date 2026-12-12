@@ -262,8 +262,8 @@ struct SessionListTests {
         let at = now.addingTimeInterval(-minutesAgo * 60)
         return Session(
             id: id, projectId: project, runnerId: "r", agent: "claude", title: title, state: state, branch: "b",
-            mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil), error: nil, createdAt: at,
-            updatedAt: at)
+            branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil), error: nil,
+            archived: false, createdAt: at, updatedAt: at)
     }
 }
 
