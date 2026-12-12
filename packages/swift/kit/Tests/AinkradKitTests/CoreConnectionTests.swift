@@ -38,7 +38,7 @@ struct CoreConnectionTests {
     @Test func sessionsCarryTheirOpenQuestion() async throws {
         let session = { (ask: String) in
             #"{"id":"ses_1","project_id":"prj_1","runner_id":"dev_1","agent":"claude","title":"Fix it","state":"asking","#
-                + #""branch":"ainkrad/fix","mode":null,"pending_ask":\#(ask),"#
+                + #""branch":"ainkrad/fix","branches":[],"mode":null,"archived":false,"pending_ask":\#(ask),"#
                 + #""usage":{"input":0,"output":0,"cost_usd":null},"created_at":"2026-12-04T10:00:00Z","updated_at":"2026-12-04T10:00:00Z"}"#
         }
         let ask =
