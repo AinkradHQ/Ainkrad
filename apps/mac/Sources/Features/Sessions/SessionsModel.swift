@@ -618,5 +618,7 @@ extension Session {
     /// Core takes a new message now: it waits for one, or was interrupted.
     var takesPrompt: Bool { state == .waiting || state == .interrupted }
     /// Its files can be put back: the agent isn't working on them.
+    /// Its branch can go up as a pull request: the agent isn't in the middle of a step.
+    var canOpenPullRequest: Bool { takesPrompt || state.isOver }
     var canRewind: Bool { ![.starting, .working, .asking].contains(state) }
 }

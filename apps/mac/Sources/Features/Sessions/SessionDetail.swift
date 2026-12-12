@@ -9,9 +9,17 @@ struct SessionDetail: View {
     @Environment(SessionsModel.self) private var model
     /// The side panel's width, kept across launches; its left edge drags it.
     @AppStorage("sessions.panelWidth") private var panelWidth = 360.0
+    /// How wide this side of the window is: a narrow window (tiled, half screen) gets a narrower panel, or the panel
+    /// over the conversation, never a layout wider than the window.
+    @State private var width: CGFloat = 0
+
+    /// The narrowest the conversation gets beside the panel, and the narrowest panel worth putting beside it.
+    static let threadMinimum: CGFloat = 320
+    static let panelMinimum: CGFloat = 260
 
     var body: some View {
         if let session = model.selected {
+            let fit = panelFit
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     SessionHeader(session: session)
@@ -19,18 +27,49 @@ struct SessionDetail: View {
                         .frame(maxHeight: .infinity)
                     SessionComposer(session: session)
                 }
-                if let panel = model.panel {
-                    SessionPanel(session: session, tab: panel)
-                        .frame(width: panelWidth)
-                        .overlay(alignment: .leading) { PanelEdge(width: $panelWidth) }
-                        .padding([.trailing, .vertical], Space.s3)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                .frame(minWidth: 0, maxWidth: .infinity)
+                if let panel = model.panel, !fit.over {
+                    panelView(session, panel, width: fit.width)
                 }
+            }
+            .overlay(alignment: .trailing) {
+                if let panel = model.panel, fit.over {
+                    panelView(session, panel, width: fit.width)
+                        .shadow(color: .black.opacity(0.25), radius: 24, x: -4)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                width = $0
             }
             .task(id: session.id) { await model.openHistory(session.id) }
         } else {
             SessionStart()
         }
+    }
+}
+
+extension SessionDetail {
+    /// The panel's width, and whether it sits over the conversation because there's no room beside it.
+    fileprivate var panelFit: (width: CGFloat, over: Bool) {
+        Self.panelFit(available: width, wanted: panelWidth)
+    }
+
+    static func panelFit(available: CGFloat, wanted: Double) -> (width: CGFloat, over: Bool) {
+        guard available > 0 else { return (wanted, false) }
+        let room = available - threadMinimum - Space.s3
+        if room >= wanted { return (wanted, false) }
+        if room >= panelMinimum { return (room, false) }
+        return (min(wanted, max(0, available - Space.s3 * 2)), true)
+    }
+
+    fileprivate func panelView(_ session: Session, _ tab: SidePanel, width: CGFloat) -> some View {
+        SessionPanel(session: session, tab: tab)
+            .frame(width: width)
+            .overlay(alignment: .leading) { PanelEdge(width: $panelWidth) }
+            .padding([.trailing, .vertical], Space.s3)
+            .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 }
 
@@ -64,6 +103,9 @@ private struct SessionHeader: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
     @Environment(\.corePalette) private var palette
+    /// Its width: below `roomy` the pull request button leaves the header (it stays in the ••• menu).
+    @State private var width: CGFloat = 0
+    private static let roomy: CGFloat = 620
 
     var body: some View {
         HStack(alignment: .center, spacing: Space.s3) {
@@ -96,7 +138,7 @@ private struct SessionHeader: View {
                 .lineLimit(1)
             }
             Spacer(minLength: Space.s2)
-            ChangesButton(session: session)
+            ChangesButton(session: session, withPullRequest: width >= Self.roomy)
             CoreIconButton(
                 symbol: "sidebar.right",
                 label: model.panel == nil ? "Show the side panel (⌥⌘P)" : "Hide the side panel (⌥⌘P)",
@@ -111,6 +153,11 @@ private struct SessionHeader: View {
                     .contentShape(coreShape(Radius.control))
             }
             .help("More for this AI Session")
+        }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
         }
         .padding(.horizontal, Space.s4)
         .padding(.top, Space.s4)
@@ -129,6 +176,7 @@ private struct SessionHeader: View {
 /// "Changes +148 −40": the edits it made in this conversation; opens the Changes tab.
 private struct ChangesButton: View {
     let session: Session
+    var withPullRequest = true
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
@@ -145,9 +193,10 @@ private struct ChangesButton: View {
                 }
             }
             .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            .fixedSize()
             .help("Review what it changed")
-            if session.takesPrompt || session.state.isOver {
-                PullRequestButton(session: session)
+            if withPullRequest, session.canOpenPullRequest {
+                PullRequestButton(session: session).fixedSize()
             }
         }
     }
@@ -232,6 +281,20 @@ enum SessionActions {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(session.branch, forType: .string)
             })
+        if session.canOpenPullRequest, !(model.stores.histories[session.id]?.edits ?? []).isEmpty {
+            if let url = session.prUrl.flatMap(URL.init(string:)) {
+                items.append(
+                    CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") {
+                        NSWorkspace.shared.open(url)
+                    })
+            } else {
+                items.append(
+                    CoreDropdownItem("Open Pull Request", symbol: "arrow.triangle.pull", enabled: model.pushing == nil)
+                    {
+                        Task { await model.openPullRequest(session.id) }
+                    })
+            }
+        }
         if session.archived == true {
             items.append(
                 CoreDropdownItem("Unarchive", symbol: "tray.and.arrow.up") {

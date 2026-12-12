@@ -218,3 +218,16 @@ private func project(_ id: String, _ name: String) -> Project {
     let at = Date(timeIntervalSince1970: 0)
     return Project(id: id, name: name, repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: at, updatedAt: at)
 }
+
+struct SessionLayoutTests {
+    @MainActor @Test func theSidePanelNeverMakesTheWindowWiderThanItIs() {
+        // Wide: the panel as wanted, beside the conversation.
+        #expect(SessionDetail.panelFit(available: 1400, wanted: 360) == (360, false))
+        // Tighter: narrower, still beside it.
+        let tight = SessionDetail.panelFit(available: 640, wanted: 360)
+        #expect(!tight.over && tight.width >= SessionDetail.panelMinimum && tight.width < 360)
+        // A half-screen window: over the conversation, inside the window.
+        let narrow = SessionDetail.panelFit(available: 560, wanted: 600)
+        #expect(narrow.over && narrow.width <= 560)
+    }
+}
