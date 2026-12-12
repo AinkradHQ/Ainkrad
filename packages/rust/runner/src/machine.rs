@@ -95,6 +95,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionConfig { .. } => "session.config",
         Down::SessionDiff { .. } => "session.diff",
         Down::SessionPush { .. } => "session.push",
+        Down::SessionBranch { .. } => "session.branch",
         Down::SessionRevert { .. } => "session.revert",
         Down::SessionFiles { .. } => "session.files",
         Down::SessionRewind { .. } => "session.rewind",

@@ -398,20 +398,38 @@ final class SessionsModel {
     var pushing: String?
 
     /// Commits and pushes the session's branch, opens a pull request, and shows it in the browser.
-    /// With `update`, the pull request is open already: its new changes are pushed to it, and a toast says so.
-    func openPullRequest(_ id: String, update: Bool = false) async {
+    /// The session whose branch is being renamed (Rename Branch…).
+    var naming: String?
+
+    /// Pushes one of the session's branches (`branch`, or the one the agent is on) and opens its pull request, then
+    /// shows it. Changes the agent made without a branch go up on one named from the session's title. With `update`,
+    /// the pull request is open already: its new changes go up to it, and a toast says so.
+    func openPullRequest(_ id: String, branch: String? = nil, update: Bool = false) async {
+        guard let session = stores.sessions[id] else { return }
+        let name = branch ?? session.branch ?? session.suggestedBranch
         pushing = id
         defer { pushing = nil }
         await send { core throws(CoreError) in
             let session = try await core.call {
-                try await $0.openSessionPullRequest(path: .init(id: id)).ok.body.json
+                try await $0.openSessionPullRequest(path: .init(id: id), body: .json(.init(branch: name))).ok.body.json
             }
             self.stores.sessions.upsert(session)
             if update {
                 self.showToast(ToastItem("Pull request is up to date"))
-            } else if let url = session.prUrl.flatMap(URL.init(string:)) {
+            } else if let url = session.pullRequest(name) {
                 NSWorkspace.shared.open(url)
             }
+        }
+    }
+
+    /// Renames the branch the session is on, or names one for changes made without.
+    func nameBranch(_ id: String, to name: String) async {
+        naming = nil
+        await send { core throws(CoreError) in
+            let session = try await core.call {
+                try await $0.nameSessionBranch(path: .init(id: id), body: .json(.init(name: name))).ok.body.json
+            }
+            self.stores.sessions.upsert(session)
         }
     }
 
@@ -641,4 +659,25 @@ extension Session {
     /// Its branch can go up as a pull request: the agent isn't in the middle of a step.
     var canOpenPullRequest: Bool { takesPrompt || state.isOver }
     var canRewind: Bool { ![.starting, .working, .asking].contains(state) }
+    /// The pull request opened from one of its branches, if there is one.
+    func pullRequest(_ branch: String?) -> URL? {
+        (branches ?? []).first { $0.name == branch }?.prUrl.flatMap(URL.init(string:))
+    }
+    /// A name for changes the agent made without a branch, the way a developer would write it: a type from the
+    /// title's words (`fix/`, `docs/`, `test/`, else `feat/`) and the title as a slug.
+    var suggestedBranch: String {
+        let words = title.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)
+        let type =
+            if words.contains(where: { ["fix", "bug", "broken", "crash", "error"].contains($0) }) {
+                "fix"
+            } else if words.contains(where: { ["readme", "docs", "doc", "documentation", "md"].contains($0) }) {
+                "docs"
+            } else if words.contains(where: { ["test", "tests"].contains($0) }) {
+                "test"
+            } else {
+                "feat"
+            }
+        let slug = words.prefix(6).joined(separator: "-")
+        return "\(type)/\(slug.isEmpty ? "change" : String(slug.prefix(48)))"
+    }
 }

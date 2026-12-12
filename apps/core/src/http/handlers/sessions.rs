@@ -36,6 +36,21 @@ pub struct EditSession {
 
 #[laravel::input]
 #[validate(authenticated)]
+pub struct OpenPr {
+    /// Which of its branches; the one checked out when left out. Named, when it has none yet.
+    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    pub branch: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NameBranch {
+    #[validate(required, max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    pub name: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub struct Revert {
     /// A file header and one hunk, as the diff gave them.
     #[validate(required, max_length(2000000))]
@@ -117,9 +132,21 @@ pub async fn destroy(session: Session) -> laravel::Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /api/sessions/{session}/pr`: pushes its branch and opens a pull request.
-pub async fn pr(session: Session) -> laravel::Result<Json<api::Session>> {
-    let session = sessions::open_pr(live(session)?).await?;
+/// `POST /api/sessions/{session}/pr`: pushes one of its branches and opens its pull request.
+pub async fn pr(
+    session: Session,
+    Valid(input): Valid<OpenPr>,
+) -> laravel::Result<Json<api::Session>> {
+    let session = sessions::open_pr(live(session)?, input.branch).await?;
+    Ok(Json(session.to_api()))
+}
+
+/// `POST /api/sessions/{session}/branch`: renames the branch it is on, or names one for changes made without.
+pub async fn branch(
+    session: Session,
+    Valid(input): Valid<NameBranch>,
+) -> laravel::Result<Json<api::Session>> {
+    let session = sessions::name_branch(live(session)?, input.name.trim().to_owned()).await?;
     Ok(Json(session.to_api()))
 }
 

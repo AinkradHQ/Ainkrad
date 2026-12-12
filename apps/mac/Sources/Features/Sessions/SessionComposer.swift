@@ -268,7 +268,7 @@ private struct ComposerFooter: View {
             let base = model.stores.projects[session.projectId]?.defaultBranch
             ToolLabel(
                 symbol: "arrow.triangle.branch",
-                title: [session.branch, base].compactMap { $0 }.joined(separator: " → ")
+                title: session.branch.map { [$0, base].compactMap { $0 }.joined(separator: " → ") } ?? "No branch yet"
             )
             .help("The work lands on this branch, made from its base")
             Spacer(minLength: Space.s2)

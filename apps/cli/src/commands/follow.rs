@@ -86,11 +86,15 @@ pub fn session(
     } else {
         &session.title
     };
+    let branch = session
+        .branch
+        .as_deref()
+        .map(|branch| format!(", branch {branch}"))
+        .unwrap_or_default();
     println!(
-        "● {title}  ({} on {}, branch {})",
+        "● {title}  ({} on {}{branch})",
         session.agent,
         machine_name(&machines, Some(session.runner_id.to_string())),
-        session.branch
     );
     let mut last = 0;
     let mut more = mode != Follow::NewTurn;

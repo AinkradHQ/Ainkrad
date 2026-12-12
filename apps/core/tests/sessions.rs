@@ -110,7 +110,9 @@ async fn a_start_waits_for_an_offline_machine_and_goes_out_on_its_hello(app: App
         "agent": "claude",
         "title": "Fix the login redirect",
         "state": "starting",
-        "branch": "ainkrad/fix-the-login-redirect-it-loops",
+        // No branch yet: the agent makes its own as it works.
+        "branch": null,
+        "branches": [],
         "pending_ask": null,
         "usage": { "input": 0, "output": 0, "cached": 0, "cost_usd": null },
     }));
@@ -131,10 +133,7 @@ async fn a_start_waits_for_an_offline_machine_and_goes_out_on_its_hello(app: App
         start.repo_url.as_deref(),
         Some("https://github.com/example/demo.git")
     );
-    assert_eq!(
-        (start.branch.as_str(), start.base.as_str()),
-        ("ainkrad/fix-the-login-redirect-it-loops", "main")
-    );
+    assert_eq!((start.branch, start.base.as_str()), (None, "main"));
 }
 
 #[laravel::test]
@@ -144,12 +143,12 @@ async fn a_linked_machine_gets_its_start_at_once(app: Application) {
     let project = project(&app, &token).await;
     let mut machine = linked(&serve(&app).await, &runner_token).await;
 
-    // No machine named: the only online one runs it. The same prompt again gets its own branch.
-    for branch in ["ainkrad/add-tests", "ainkrad/add-tests-2"] {
+    // No machine named: the only online one runs it. A branch named at the start is where it begins.
+    for branch in [None, Some("fix/add-tests")] {
         let created = app
             .post("/api/sessions")
             .token(&token)
-            .json(json!({ "project_id": project, "agent": "codex", "prompt": "Add tests" }))
+            .json(json!({ "project_id": project, "agent": "codex", "prompt": "Add tests", "branch": branch }))
             .await;
         created
             .assert_created()
@@ -157,23 +156,8 @@ async fn a_linked_machine_gets_its_start_at_once(app: Application) {
         let Down::SessionStart(start) = next(&mut machine).await else {
             panic!("not a start")
         };
-        assert_eq!(start.branch, branch);
+        assert_eq!(start.branch.as_deref(), branch);
     }
-
-    // Another project on the same repo shares its clone on the machine, so its names don't clash.
-    let same_repo = self::project(&app, &token).await;
-    app.post("/api/sessions")
-        .token(&token)
-        .json(json!({ "project_id": same_repo, "agent": "codex", "prompt": "Add tests" }))
-        .await
-        .assert_created()
-        .assert_json(json!({ "branch": "ainkrad/add-tests-3" }));
-    next(&mut machine).await;
-    app.post("/api/sessions")
-        .token(&token)
-        .json(json!({ "project_id": same_repo, "agent": "codex", "prompt": "Hi", "branch": "ainkrad/add-tests" }))
-        .await
-        .assert_status(422);
 
     app.get(format!("/api/sessions?project={project}&state=starting"))
         .token(&token)
@@ -398,6 +382,17 @@ async fn a_pull_request_needs_a_started_session_and_its_machine(app: Application
         .token(&token)
         .await
         .assert_status(503);
+    // Renaming the branch goes to the machine too; a name git can't take never leaves Core.
+    app.post(format!("/api/sessions/{id}/branch"))
+        .token(&token)
+        .json(json!({ "name": "fix/login" }))
+        .await
+        .assert_status(503);
+    app.post(format!("/api/sessions/{id}/branch"))
+        .token(&token)
+        .json(json!({ "name": "has space" }))
+        .await
+        .assert_status(422);
 }
 
 #[laravel::test]

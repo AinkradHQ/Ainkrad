@@ -85,6 +85,17 @@ impl Renderer {
                 SessionState::Ended => self.line("Session ended."),
                 _ => String::new(),
             },
+            Update::Branches { current, names } => match (current, names.as_slice()) {
+                (_, []) => String::new(),
+                (Some(current), [_]) => self.line(&format!("  On branch {current}")),
+                (current, all) => {
+                    let now = current
+                        .as_deref()
+                        .map(|c| format!(", on {c}"))
+                        .unwrap_or_default();
+                    self.line(&format!("  Branches: {}{now}", all.join(", ")))
+                }
+            },
             Update::Gap { from, to } => self.line(&format!(
                 "  … {} updates missing",
                 to.saturating_sub(*from) + 1

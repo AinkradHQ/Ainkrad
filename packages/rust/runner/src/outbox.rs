@@ -57,8 +57,9 @@ pub struct Meta {
     pub agent: String,
     /// The repo, if the project has one.
     pub repo_url: Option<String>,
-    /// The session's branch.
-    pub branch: String,
+    /// The branch it started on; `None` when it started detached.
+    #[serde(default)]
+    pub branch: Option<String>,
     /// The branch it started from.
     pub base: String,
     /// The mode chosen for it, if any.

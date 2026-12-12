@@ -230,15 +230,29 @@ impl Sessions {
                     patch,
                 ));
             }
+            Down::SessionBranch {
+                req,
+                session_id,
+                name,
+            } => {
+                tokio::spawn(crate::push::name(
+                    Arc::clone(&self.shared),
+                    req,
+                    session_id,
+                    name,
+                ));
+            }
             Down::SessionPush {
                 req,
                 session_id,
+                branch,
                 message,
             } => {
                 tokio::spawn(crate::push::reply(
                     Arc::clone(&self.shared),
                     req,
                     session_id,
+                    branch,
                     message,
                 ));
             }
@@ -407,6 +421,8 @@ struct Session {
     root: String,
     /// The login as written at start, sent back to Core if the agent refreshed it.
     written: Option<crate::logins::Written>,
+    /// The last [`Update::Branches`] Core heard, so an unchanged list isn't sent again.
+    said_branches: Option<Update>,
 }
 
 /// What a session waits on.
@@ -440,7 +456,7 @@ impl Session {
             tokio::task::spawn_blocking(move || {
                 shared
                     .workspace
-                    .prepare(&id, url.as_deref(), &branch, &base)
+                    .prepare(&id, url.as_deref(), branch.as_deref(), &base)
             })
             .await
             .map_err(|e| Stop::Failed(e.to_string()))?
@@ -490,12 +506,25 @@ impl Session {
             redactor,
             root: format!("{}/", work.display()),
             written: applied.written,
+            // Core starts out knowing of no branches.
+            said_branches: Some(Update::Branches {
+                current: None,
+                names: Vec::new(),
+            }),
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;
         let resumable = init["agentCapabilities"]["loadSession"] == true;
         session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
-        let cwd = json!({ "cwd": work, "mcpServers": [] });
+        let mut cwd = json!({ "cwd": work, "mcpServers": [] });
+        // ACP's `systemPrompt` (unstable): agents that offer it learn to branch like a developer.
+        let takes_prompt =
+            !init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_null();
+        if takes_prompt && start.repo_url.is_some() && start.branch.is_none() {
+            let text = branching(&start.base);
+            cwd["systemPrompt"] =
+                json!({ "mode": "append", "content": [{ "type": "text", "text": text }] });
+        }
         // The modes the agent offers; each agent names its own, so another agent's mode is skipped, not sent.
         let offered: Vec<String>;
         let answer: Value;
@@ -599,7 +628,25 @@ impl Session {
             // A request the agent left open is dead once its turn is over.
             self.asks.clear();
             self.emit(Update::TurnEnd { stop_reason, usage });
+            self.branches().await;
             self.set_state(SessionState::Waiting);
+        }
+    }
+
+    /// Tells Core the branches the agent made and the one checked out, when they changed.
+    async fn branches(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        let id = self.id.to_string();
+        match tokio::task::spawn_blocking(move || shared.workspace.branches(&id)).await {
+            Ok(Ok((current, names))) => {
+                let update = Update::Branches { current, names };
+                if self.said_branches.as_ref() != Some(&update) {
+                    self.said_branches = Some(update.clone());
+                    self.emit(update);
+                }
+            }
+            Ok(Err(error)) => tracing::warn!(session = %self.id, %error, "no branches"),
+            Err(_) => {}
         }
     }
 
@@ -797,6 +844,25 @@ impl Session {
         self.meta.state = state;
         self.shared.outbox.save(&self.id, &self.meta);
     }
+}
+
+/// How a session without a branch is told to make its own, the way a developer on the repo would.
+fn branching(base: &str) -> String {
+    let from = if base == "HEAD" {
+        "origin/HEAD".to_owned()
+    } else {
+        format!("origin/{base}")
+    };
+    format!(
+        "You work in a git worktree that starts detached at {from}. Before you change files, \
+         create a branch for the change with `git switch -c <name>`, named the way this repo \
+         names branches (see AGENTS.md, CONTRIBUTING.md or recent branches). If it has no rule, \
+         use <type>/<short-kebab-summary>, where type is feat, fix, docs, refactor, test, perf \
+         or chore, like fix/login-redirect. A separate change gets its own branch, started from \
+         {from} with `git switch -c <name> {from}`. Commit on the branch when a piece of work \
+         is done, with a Conventional Commits message. Never push and never open pull \
+         requests: the person does that from Ainkrad."
+    )
 }
 
 /// The mode ids in a `session/new` or `session/load` answer (`modes.availableModes`); empty when it lists none.

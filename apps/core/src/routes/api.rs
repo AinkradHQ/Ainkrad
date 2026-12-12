@@ -51,6 +51,7 @@ pub fn routes(route: &mut Router) {
             route.delete("/sessions/{session}", sessions::destroy);
             route.post("/sessions/{session}/restore", sessions::restore);
             route.post("/sessions/{session}/pr", sessions::pr);
+            route.post("/sessions/{session}/branch", sessions::branch);
             route.post("/sessions/{session}/revert", sessions::revert);
             route.post("/sessions/{session}/rewind", sessions::rewind);
             route.get("/sessions/{session}/updates", session_history::index);

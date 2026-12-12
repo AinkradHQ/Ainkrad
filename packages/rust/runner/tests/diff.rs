@@ -89,7 +89,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
         session_id: id.clone(),
         agent: "codex".into(),
         repo_url: Some(origin.to_string_lossy().into_owned()),
-        branch: "ainkrad/test".into(),
+        branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Go".into(),
         mode: None,

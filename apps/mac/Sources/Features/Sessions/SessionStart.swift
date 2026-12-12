@@ -83,12 +83,12 @@ private struct WhereLine: View {
                     }
                 }
             }
-            // Without a stored branch, Core starts from the repo's default one, whatever it is called.
+            // The agent makes its own branches from here. Without a stored branch, it starts from the repo's default one.
             Group {
                 if let base = project?.defaultBranch {
-                    Text("on a new branch from ") + Text(base).fontWeight(.semibold) + Text(", on")
+                    Text("starting from ") + Text(base).fontWeight(.semibold) + Text(", on")
                 } else {
-                    Text("on a new branch from its default branch, on")
+                    Text("starting from its default branch, on")
                 }
             }
             .coreFont(size: MacTextSize.detail)

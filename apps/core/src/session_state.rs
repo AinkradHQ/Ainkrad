@@ -23,6 +23,10 @@ pub struct Snapshot {
     pub pending_ask: Option<Value>,
     pub usage: Option<Value>,
     pub error: Option<String>,
+    /// The branch checked out.
+    pub branch: Option<String>,
+    /// The branches it made, with their pull requests.
+    pub branches: Vec<api::SessionBranch>,
 }
 
 impl Snapshot {
@@ -33,7 +37,25 @@ impl Snapshot {
             pending_ask: session.pending_ask.clone(),
             usage: session.usage.clone(),
             error: session.error.clone(),
+            branch: session.branch.clone(),
+            branches: session.branches.0.clone(),
         }
+    }
+
+    /// Takes the branches the machine reports: new ones join the end of the list, gone ones
+    /// leave it unless they have a pull request, which outlives its local branch.
+    pub fn branches(&mut self, current: Option<String>, names: &[String]) {
+        self.branches
+            .retain(|branch| branch.pr_url.is_some() || names.contains(&branch.name));
+        for name in names {
+            if !self.branches.iter().any(|branch| &branch.name == name) {
+                self.branches.push(api::SessionBranch {
+                    name: name.clone(),
+                    pr_url: None,
+                });
+            }
+        }
+        self.branch = current;
     }
 
     /// Tokens and cost as the API shows them.
@@ -106,6 +128,7 @@ pub fn apply(session: &mut Snapshot, input: Input) -> bool {
                 move_to(session, State::Waiting);
             }
             Update::State { state, error } => machine_state(session, state, error.as_deref()),
+            Update::Branches { current, names } => session.branches(current.clone(), names),
             Update::Gap { .. } | Update::Unknown { .. } => {}
         },
     }
@@ -216,7 +239,30 @@ mod tests {
             pending_ask: None,
             usage: None,
             error: None,
+            branch: None,
+            branches: Vec::new(),
         }
+    }
+
+    #[test]
+    fn branches_follow_the_machine_and_pull_requests_stay() {
+        let mut s = session(State::Working);
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        apply(
+            &mut s,
+            Input::Row(&row(
+                json!({ "kind": "branches", "data": { "current": "feat/a", "names": ["feat/a"] } }),
+            )),
+        );
+        s.branches[0].pr_url = Some("https://github.com/o/r/pull/1".into());
+        s.branches(Some("fix/b".into()), &names(&["fix/b", "docs/c"]));
+        let listed: Vec<_> = s.branches.iter().map(|b| b.name.as_str()).collect();
+        // feat/a was deleted locally, but its pull request keeps it listed.
+        assert_eq!(listed, ["feat/a", "fix/b", "docs/c"]);
+        assert_eq!(s.branch.as_deref(), Some("fix/b"));
+        s.branches(None, &[]);
+        assert_eq!(s.branches.len(), 1);
+        assert_eq!(s.branch, None);
     }
 
     fn row(update: Value) -> Update {

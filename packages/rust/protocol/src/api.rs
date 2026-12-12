@@ -369,8 +369,12 @@ pub struct Session {
     pub title: String,
     /// Where it is now.
     pub state: SessionState,
-    /// The git branch it works on.
-    pub branch: String,
+    /// The git branch checked out now; `None` before the agent makes one.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Every branch the session made, oldest first, each with its pull request once opened.
+    #[serde(default)]
+    pub branches: Vec<SessionBranch>,
     /// The agent's ACP mode id, if one was set.
     pub mode: Option<String>,
     /// The open permission request, while [`SessionState::Asking`].
@@ -386,9 +390,6 @@ pub struct Session {
     /// Put away: lists leave it out, search still finds it.
     #[serde(default)]
     pub archived: bool,
-    /// The pull request opened from its branch, once there is one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pr_url: Option<String>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.
@@ -444,6 +445,16 @@ pub struct SessionUpdateRow {
     pub update: Update,
 }
 
+/// A branch an AI session made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionBranch {
+    /// Its name, like `fix/login-redirect`.
+    pub name: String,
+    /// The pull request opened from it, once there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
+}
+
 /// What a [`SessionUpdateRow`] records: `kind` names the variant and `data` holds its fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
@@ -486,6 +497,14 @@ pub enum Update {
         /// Why, for [`SessionState::Failed`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// The session's branches after a turn or a push.
+    Branches {
+        /// The branch checked out; `None` while the worktree is detached.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current: Option<String>,
+        /// Every branch it made that still exists, oldest first.
+        names: Vec<String>,
     },
     /// The machine dropped the rows from `from` to `to` (its buffer overflowed).
     Gap {
@@ -540,7 +559,7 @@ mod tests {
             "id": "ses_01JF8Z5Q7K3M9N2P4R6T8V0W1X", "project_id": "prj_01JF8Z5Q7K3M9N2P4R6T8V0W1X",
             "runner_id": "dev_01JF8Z5Q7K3M9N2P4R6T8V0W1X",
             "agent": "claude", "title": "Fix the login redirect", "state": "asking",
-            "branch": "ainkrad/fix-login-redirect", "mode": "default",
+            "branch": "fix/login-redirect", "branches": [{ "name": "fix/login-redirect" }], "mode": "default",
             "pending_ask": { "ask_id": "a1", "tool_call": { "title": "Edit README.md" },
                              "options": [{ "option_id": "allow", "name": "Allow", "kind": "allow_once" }] },
             "usage": { "input": 0, "output": 0, "cost_usd": null },

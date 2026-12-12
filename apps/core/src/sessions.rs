@@ -1,7 +1,7 @@
-//! AI sessions: creating one picks its machine and branch, records `session.created`, and sends
+//! AI sessions: creating one picks its machine, records `session.created`, and sends
 //! `session.start` to the machine, now if it is linked, else when it next says hello.
 
-use ainkrad_protocol::api::{SessionState, Update};
+use ainkrad_protocol::api::{self, SessionState, Update};
 use ainkrad_protocol::ids::SessionId;
 use ainkrad_protocol::link::{Down, SessionStart};
 use laravel::db;
@@ -30,17 +30,8 @@ pub struct NewSession {
 pub async fn create(new: NewSession) -> laravel::Result<Session> {
     let hub = laravel::resolve::<Hub>().await?;
     let runner_id = pick_runner(&hub, new.runner_id.or(new.project.runner_id.clone())).await?;
-    let taken = branches_on_repo(&new.project).await?;
-    let branch = match new.branch {
-        Some(branch) if taken.contains(&branch) => {
-            return Err(problem(
-                422,
-                "Another session on this repo already uses that branch.",
-            ));
-        }
-        Some(branch) => branch,
-        None => free_branch(&taken, &branch_for(&new.prompt)),
-    };
+    // Without one, the agent makes its own branches as it works, named the way the repo names them.
+    let branch = new.branch;
     let session = db::transaction(async |_| {
         let session = create!(Session {
             id: String::from(SessionId::generate()),
@@ -51,7 +42,16 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
             state: State::Starting,
             mode: new.mode.clone(),
             model: new.model.clone(),
-            branch: branch.clone(),
+            branches: laravel::db::Json(
+                branch
+                    .iter()
+                    .map(|name| api::SessionBranch {
+                        name: name.clone(),
+                        pr_url: None
+                    })
+                    .collect()
+            ),
+            branch,
             // `HEAD` is the repo's default branch, for a project that names none.
             base: new
                 .project
@@ -353,8 +353,10 @@ pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
     }
 }
 
-/// Pushes the session's branch from its machine, then opens a pull request for it on GitHub.
-pub async fn open_pr(mut session: Session) -> laravel::Result<Session> {
+/// Pushes one of the session's branches (the one checked out when `branch` is `None`; in a
+/// worktree with no branch yet, `branch` is made) and opens its pull request, or finds the one
+/// already open. Its title is the branch's last commit, so each branch reads as its own change.
+pub async fn open_pr(mut session: Session, branch: Option<String>) -> laravel::Result<Session> {
     check(&session, Action::Diff, "The session hasn't started yet.")?;
     let project = Project::find(&session.project_id)
         .await?
@@ -373,6 +375,7 @@ pub async fn open_pr(mut session: Session) -> laravel::Result<Session> {
             |req| Down::SessionPush {
                 req,
                 session_id: session_id.into(),
+                branch,
                 message,
             },
         )
@@ -384,27 +387,101 @@ pub async fn open_pr(mut session: Session) -> laravel::Result<Session> {
                 "The machine didn't finish the push in time. Try again.",
             ),
         })?;
-    let branch = match (reply.ok, reply.data) {
-        (true, Some(data)) => data["branch"]
-            .as_str()
-            .unwrap_or(&session.branch)
-            .to_owned(),
+    let data = match (reply.ok, reply.data) {
+        (true, Some(data)) => data,
         _ => {
             let why = reply.error.unwrap_or_default();
             tracing::warn!(session = %session.id, error = %why, "the machine couldn't push");
-            return Err(problem(409, "The machine couldn't push the branch."));
+            // Said so the person can fix it: a missing name, a taken one, one git refuses.
+            let said = if why.contains("Name a branch") {
+                "Name a branch for these changes first."
+            } else if why.contains("already exists") {
+                "A branch with that name already exists. Pick another."
+            } else if why.contains("isn't a branch name") {
+                "Git doesn't accept that branch name."
+            } else if why.contains("has no branch") {
+                "This AI Session has no such branch."
+            } else {
+                "The machine couldn't push the branch."
+            };
+            return Err(problem(409, said));
         }
     };
+    let text = |key: &str| data[key].as_str().unwrap_or_default().to_owned();
+    let pushed = text("branch");
+    let names: Vec<String> = serde_json::from_value(data["names"].clone()).unwrap_or_default();
+    let current = data["current"].as_str().map(str::to_owned);
+    let title = Some(text("subject"))
+        .filter(|subject| !subject.is_empty())
+        .unwrap_or_else(|| session.title.clone());
     let base = (session.base != "HEAD").then(|| session.base.clone());
     let body = format!(
         "From an AI Session. Its task:\n\n> {}",
         session.prompt.replace('\n', "\n> ")
     );
-    let pr = crate::github::open_pr(&url, &branch, base.as_deref(), &session.title, &body).await?;
+    let pr = crate::github::open_pr(&url, &pushed, base.as_deref(), &title, &body).await?;
     db::transaction(async |_| {
-        update!(session { pr_url: Some(pr) }).await?;
-        event_log::append("session.updated", &session.id, session.to_api()).await?;
-        Ok(())
+        let mut snapshot = Snapshot::of(&session);
+        snapshot.branches(current, &names);
+        if let Some(entry) = snapshot.branches.iter_mut().find(|b| b.name == pushed) {
+            entry.pr_url = Some(pr);
+        } else {
+            snapshot.branches.push(api::SessionBranch {
+                name: pushed,
+                pr_url: Some(pr),
+            });
+        }
+        session_updates::save(&mut session, snapshot).await
+    })
+    .await?;
+    Ok(session)
+}
+
+/// Renames the branch the session is on (or makes one for changes made without), before its pull request opens.
+pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<Session> {
+    check(&session, Action::Diff, "The session hasn't started yet.")?;
+    if session.pull_request_open() {
+        return Err(problem(
+            409,
+            "Its pull request is open from this branch, so its name stays.",
+        ));
+    }
+    let hub = laravel::resolve::<Hub>().await?;
+    let session_id = session.id.clone();
+    let reply = hub
+        .request(&session.runner_id, |req| Down::SessionBranch {
+            req,
+            session_id: session_id.into(),
+            name,
+        })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(503, "The machine didn't answer in time. Try again."),
+        })?;
+    let data = match (reply.ok, reply.data) {
+        (true, Some(data)) => data,
+        _ => {
+            let why = reply.error.unwrap_or_default();
+            tracing::warn!(session = %session.id, error = %why, "the machine couldn't name the branch");
+            return Err(problem(
+                409,
+                if why.contains("already exists") {
+                    "A branch with that name already exists. Pick another."
+                } else if why.contains("isn't a branch name") {
+                    "Git doesn't accept that branch name."
+                } else {
+                    "The machine couldn't rename the branch."
+                },
+            ));
+        }
+    };
+    let names: Vec<String> = serde_json::from_value(data["names"].clone()).unwrap_or_default();
+    let current = data["current"].as_str().map(str::to_owned);
+    db::transaction(async |_| {
+        let mut snapshot = Snapshot::of(&session);
+        snapshot.branches(current, &names);
+        session_updates::save(&mut session, snapshot).await
     })
     .await?;
     Ok(session)
@@ -519,54 +596,6 @@ async fn pick_runner(hub: &Hub, asked: Option<String>) -> laravel::Result<String
     }
 }
 
-/// `ainkrad/` and the first six words of the prompt, as a slug.
-fn branch_for(prompt: &str) -> String {
-    let words: Vec<String> = prompt
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .take(6)
-        .map(str::to_ascii_lowercase)
-        .collect();
-    let slug = words.join("-");
-    let slug = slug.get(..48).unwrap_or(&slug).trim_end_matches('-');
-    format!("ainkrad/{}", if slug.is_empty() { "session" } else { slug })
-}
-
-/// `branch`, or `branch-2`, `-3`… if a session of the project already has it.
-// ponytail: reads every branch of the project; a `LIKE 'branch%'` query if projects get thousands.
-/// Every session branch on the project's repo, deleted projects included: projects on one repo
-/// share its clone on the machine, where a branch name can only be used once.
-async fn branches_on_repo(project: &Project) -> laravel::Result<Vec<String>> {
-    let projects: Vec<String> = match &project.repo_url {
-        Some(url) => Project::query()
-            .filter(Project::repo_url.eq(url.clone()))
-            .get()
-            .await?
-            .into_iter()
-            .map(|project| project.id)
-            .collect(),
-        None => vec![project.id.clone()],
-    };
-    Ok(Session::query()
-        .filter(Session::project_id.is_in(&projects))
-        .get()
-        .await?
-        .into_iter()
-        .map(|session| session.branch)
-        .collect())
-}
-
-/// `branch`, or the first of `branch-2`, `branch-3`… not taken.
-fn free_branch(taken: &[String], branch: &str) -> String {
-    let mut candidate = branch.to_owned();
-    let mut n = 2;
-    while taken.contains(&candidate) {
-        candidate = format!("{branch}-{n}");
-        n += 1;
-    }
-    candidate
-}
-
 /// The prompt's first line, at most 60 characters.
 pub fn title_for(prompt: &str) -> String {
     let line = prompt.trim().lines().next().unwrap_or_default().trim();
@@ -581,14 +610,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn branches_and_titles_come_from_the_prompt() {
-        assert_eq!(
-            branch_for("Fix the login redirect, please now and later"),
-            "ainkrad/fix-the-login-redirect-please-now"
-        );
-        assert_eq!(branch_for("  ¿¡ !!"), "ainkrad/session");
-        assert_eq!(branch_for("Ünïcode café fix"), "ainkrad/n-code-caf-fix");
-        assert!(branch_for(&"a".repeat(200)).len() <= "ainkrad/".len() + 48);
+    fn titles_come_from_the_prompt() {
         assert_eq!(title_for("  Fix the login\nmore detail"), "Fix the login");
         assert_eq!(title_for(&"é".repeat(70)), format!("{}…", "é".repeat(60)));
     }

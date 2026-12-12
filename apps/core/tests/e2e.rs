@@ -248,9 +248,26 @@ async fn a_recorded_claude_turn_goes_through_core_once(app: Application) {
     // A resend after a dropped link: acked again, stored once.
     send(&mut machine, &id, 1, &first_batch, sent.len() as u64).await;
 
+    // The agent made a branch for the change: the machine says so after the turn.
+    let branches =
+        json!({ "kind": "branches", "data": { "current": "docs/notes", "names": ["docs/notes"] } });
+    sent.push(branches.clone());
+    send(
+        &mut machine,
+        &id,
+        sent.len() as u64,
+        &[branches],
+        sent.len() as u64,
+    )
+    .await;
+
     let now = session().await;
     assert_eq!(now["state"], "waiting");
     assert_eq!(now["title"], "README and notes task list");
+    assert_eq!(
+        (&now["branch"], &now["branches"]),
+        (&json!("docs/notes"), &json!([{ "name": "docs/notes" }]))
+    );
     // Tokens from the turn's end, cost from the agent's usage updates.
     assert_eq!(
         (
