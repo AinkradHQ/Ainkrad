@@ -149,7 +149,10 @@ async fn run(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, Str
             return Err(NOT_LOGGED_IN.into());
         }
     }
-    Ok(Offers::from_session(&session))
+    let mut offers = Offers::from_session(&session);
+    // A session started without a pick opens in the machine's ask mode: list that one first, as the one it uses.
+    offers.modes = first(offers.modes, config.ask_mode.as_deref());
+    Ok(offers)
 }
 
 const NOT_LOGGED_IN: &str = "Not logged in.";
@@ -247,5 +250,9 @@ mod tests {
             { "modelId": "a", "name": "A" }, { "modelId": "b", "name": "B" } ] } });
         assert_eq!(Offers::from_session(&older).models[0].id, "b");
         assert_eq!(Offers::from_session(&json!({})), Offers::default());
+        // The machine's ask mode leads, as a session without a pick opens in it.
+        let listed = first(offers.modes.clone(), Some("acceptEdits"));
+        assert_eq!(listed[0].id, "acceptEdits");
+        assert_eq!(first(offers.modes.clone(), Some("none"))[0].id, "default");
     }
 }
