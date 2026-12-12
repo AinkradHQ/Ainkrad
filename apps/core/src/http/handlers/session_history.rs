@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::models::Session;
-use crate::{session_updates, sessions};
+use crate::{session_machine, session_updates};
 
 #[laravel::query]
 pub struct Page {
@@ -24,10 +24,10 @@ pub async fn index(session: Session, Query(page): Query<Page>) -> laravel::Resul
 
 /// `GET /api/sessions/{session}/files`: `{files: [path]}`, from the machine.
 pub async fn files(session: Session) -> laravel::Result<Json<Value>> {
-    Ok(Json(sessions::files(&session).await?))
+    Ok(Json(session_machine::files(&session).await?))
 }
 
 /// `GET /api/sessions/{session}/diff`: `{files: [{path, status, patch}]}`, from the machine.
 pub async fn diff(session: Session) -> laravel::Result<Json<Value>> {
-    Ok(Json(sessions::diff(&session).await?))
+    Ok(Json(session_machine::diff(&session).await?))
 }

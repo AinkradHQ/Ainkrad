@@ -3,7 +3,7 @@ use laravel::prelude::*;
 
 use crate::http::errors::problem;
 use crate::models::{Device, Kind, Project, Session, State};
-use crate::sessions;
+use crate::{session_machine, sessions};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -137,7 +137,7 @@ pub async fn pr(
     session: Session,
     Valid(input): Valid<OpenPr>,
 ) -> laravel::Result<Json<api::Session>> {
-    let session = sessions::open_pr(live(session)?, input.branch).await?;
+    let session = session_machine::open_pr(live(session)?, input.branch).await?;
     Ok(Json(session.to_api()))
 }
 
@@ -146,19 +146,20 @@ pub async fn branch(
     session: Session,
     Valid(input): Valid<NameBranch>,
 ) -> laravel::Result<Json<api::Session>> {
-    let session = sessions::name_branch(live(session)?, input.name.trim().to_owned()).await?;
+    let session =
+        session_machine::name_branch(live(session)?, input.name.trim().to_owned()).await?;
     Ok(Json(session.to_api()))
 }
 
 /// `POST /api/sessions/{session}/revert`: takes one hunk of its changes back.
 pub async fn revert(session: Session, Valid(input): Valid<Revert>) -> laravel::Result<StatusCode> {
-    sessions::revert(&live(session)?, input.patch).await?;
+    session_machine::revert(&live(session)?, input.patch).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /api/sessions/{session}/rewind`: puts its files back as a checkpoint holds them.
 pub async fn rewind(session: Session, Valid(input): Valid<Rewind>) -> laravel::Result<StatusCode> {
-    sessions::rewind(&live(session)?, input.checkpoint).await?;
+    session_machine::rewind(&live(session)?, input.checkpoint).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

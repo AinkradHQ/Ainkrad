@@ -318,6 +318,11 @@ async fn a_session_is_renamed_archived_deleted_and_restored(app: Application) {
         .await
         .assert_ok()
         .assert_json(json!({ "title": "Login fix" }));
+    // Not deleted: nothing to restore, and no second `session.created`.
+    app.post(format!("/api/sessions/{id}/restore"))
+        .token(&token)
+        .await
+        .assert_status(409);
     // Still running: it must be ended first.
     app.delete(format!("/api/sessions/{id}"))
         .token(&token)
@@ -431,4 +436,19 @@ async fn images_in_a_prompt_are_checked(app: Application) {
         .json(json!({ "text": "Look", "attachments": [png] }))
         .await
         .assert_status(503);
+}
+
+#[laravel::test]
+async fn a_branch_is_used_by_one_session_per_repo(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    // Two projects on one repo share its clone on the machine.
+    let (first, second) = (project(&app, &token).await, project(&app, &token).await);
+    for (project, status) in [(first, 201), (second, 422)] {
+        app.post("/api/sessions")
+            .token(&token)
+            .json(json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner, "branch": "fix/login" }))
+            .await
+            .assert_status(status);
+    }
 }

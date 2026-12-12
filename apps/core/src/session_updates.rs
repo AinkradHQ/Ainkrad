@@ -32,10 +32,11 @@ pub async fn ingest(
     session_id: &str,
     rows: Vec<SessionUpdateRow>,
 ) -> laravel::Result<Option<Ack>> {
-    let Some(mut session) = owned(runner, session_id).await? else {
+    if owned(runner, session_id).await?.is_none() {
         return Ok(None);
-    };
+    }
     let last = db::transaction(async |_| {
+        let mut session = locked(session_id).await?;
         let mut last = last_seq(session_id).await?;
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
@@ -84,14 +85,18 @@ pub async fn machine_state(
     state: &SessionState,
     error: Option<&str>,
 ) -> laravel::Result<()> {
-    let Some(mut session) = owned(runner, session_id).await? else {
+    if owned(runner, session_id).await?.is_none() {
         return Ok(());
-    };
-    let mut snapshot = Snapshot::of(&session);
-    if session_state::apply(&mut snapshot, Input::Machine(state, error)) {
-        db::transaction(async |_| save(&mut session, snapshot).await).await?;
     }
-    Ok(())
+    db::transaction(async |_| {
+        let mut session = locked(session_id).await?;
+        let mut snapshot = Snapshot::of(&session);
+        if session_state::apply(&mut snapshot, Input::Machine(state, error)) {
+            save(&mut session, snapshot).await?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// What `welcome` says and what follows it: the last stored seq of each of the machine's live
@@ -171,6 +176,19 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
     .await?;
     event_log::append("session.updated", &session.id, session.to_api()).await?;
     Ok(())
+}
+
+/// The session as stored now, its row locked until the transaction ends: two writers (rows from
+/// the machine, a push or rename) never save over each other. Call inside a transaction.
+pub async fn locked(session_id: &str) -> laravel::Result<Session> {
+    let _: Option<String> = db::table("sessions")
+        .filter(col("id").eq(session_id))
+        .lock_for_update()
+        .value("id")
+        .await?;
+    Session::find(session_id)
+        .await?
+        .ok_or_else(|| crate::http::errors::problem(404, "Session not found."))
 }
 
 async fn owned(runner: &str, session_id: &str) -> laravel::Result<Option<Session>> {
