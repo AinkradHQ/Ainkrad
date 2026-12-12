@@ -1,5 +1,6 @@
 //! Every error leaves Core as the contract's envelope: `{"error": {"code", "message", "fields"?}}`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -9,16 +10,17 @@ use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 
 /// An expected failure with a sentence for the person: `Err(problem(404, "Device not found."))`.
-pub fn problem(status: u16, message: &'static str) -> laravel::Error {
-    laravel::Error::new(status, Message(message))
+/// A sentence built at run time (naming what was refused, say) works too.
+pub fn problem(status: u16, message: impl Into<Cow<'static, str>>) -> laravel::Error {
+    laravel::Error::new(status, Message(message.into()))
 }
 
 #[derive(Debug)]
-struct Message(&'static str);
+struct Message(Cow<'static, str>);
 
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
+        f.write_str(&self.0)
     }
 }
 
@@ -54,7 +56,7 @@ pub fn envelope(response: Response, error: &laravel::Error, _request: &Request) 
         _ => (ErrorCode::BadRequest, "The request couldn't be handled."),
     };
     let message = match (error.downcast_ref::<Message>(), invalid) {
-        (Some(message), _) => message.0.to_owned(),
+        (Some(message), _) => message.0.clone().into_owned(),
         (None, Some(invalid)) => invalid
             .errors()
             .values()

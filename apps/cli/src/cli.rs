@@ -138,7 +138,7 @@ pub enum Command {
     /// List projects.
     #[command(display_order = 18)]
     Projects,
-    /// Add a project.
+    /// Add a project, or see its repos' facts.
     #[command(subcommand, display_order = 19)]
     Project(ProjectCommand),
     /// List machines, online or not, with the agents ready on each.
@@ -203,6 +203,13 @@ pub enum ProjectCommand {
         /// The machine its sessions run on; any machine if left out.
         #[arg(short, long)]
         machine: Option<String>,
+    },
+    /// What GitHub says about each repo: languages, commits this month, open pull requests.
+    ///
+    /// Example: ainkrad project facts lanterna
+    Facts {
+        /// The project's name or id; the only project if left out.
+        name: Option<String>,
     },
 }
 
