@@ -165,6 +165,10 @@ extension AinkradGallery {
 
     // MARK: Data
 
+    static let cardWidth: CGFloat = 240
+    static let artWidth: CGFloat = 200
+    static let artHeight: CGFloat = 76
+
     @ViewBuilder var data: some View {
         GSpec("CoreMeter", "Progress toward a real limit. Never decoration.") {
             VStack(alignment: .leading, spacing: Space.s3) {
@@ -182,6 +186,39 @@ extension AinkradGallery {
                 }
                 GVariant("critical") {
                     CoreSpark([8, 6, 9, 3, 2, 1, 0], tone: .critical).frame(width: 120, height: 28)
+                }
+            }
+        }
+        GSpec("LanguageBar, Sparkline", "What a project is written in, and its commits per week, each with words.") {
+            HStack(alignment: .bottom, spacing: Space.s5) {
+                GVariant("three languages") {
+                    LanguageBar([
+                        .init("Go", 0.41), .init("TypeScript", 0.39), .init("CSS", 0.11), .init("Shell", 0.09),
+                    ])
+                    .frame(width: Self.cardWidth)
+                }
+                GVariant("no code yet") { LanguageBar([]).frame(width: Self.cardWidth) }
+                GVariant("commits") {
+                    Sparkline(weekly: [3, 5, 2, 7, 4, 6, 8, 5, 9, 12, 10, 14], caption: "45 commits this month")
+                }
+                GVariant("quiet") { Sparkline(weekly: Array(repeating: 0, count: 12), caption: "0 commits this month") }
+            }
+        }
+        GSpec(
+            "ProjectArt", "A project's identity: hue and shape from its id. Drifts slowly; still under Reduce Motion."
+        ) {
+            HStack(spacing: Space.s3) {
+                ForEach(["northwind", "lanterna", "tidepool", "quill", "harbor", "ledger"], id: \.self) { id in
+                    GVariant(ProjectIdentity(id: id).family.rawValue) {
+                        ProjectArt(id: id).frame(width: Self.artWidth, height: Self.artHeight)
+                            .clipShape(coreShape(Radius.cardMac))
+                    }
+                }
+                GVariant("mark") {
+                    ProjectArt(id: "ledger", drifts: false).frame(
+                        width: Space.s8 + Space.s2, height: Space.s8 + Space.s2
+                    )
+                    .clipShape(coreShape(Radius.control))
                 }
             }
         }

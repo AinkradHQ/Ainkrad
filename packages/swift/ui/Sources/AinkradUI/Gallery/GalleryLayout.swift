@@ -46,6 +46,19 @@ extension AinkradGallery {
             }
             .frame(maxWidth: Space.s8 * 14)
         }
+        GSpec("CoreFlow, CoreCheckMark", "Chips that wrap to the next line; the tick box of a row that is the control.")
+        {
+            HStack(alignment: .top, spacing: Space.s5) {
+                CoreFlow {
+                    ForEach(["orbit-studio/ledger-api", "orbit-studio/ledger-web", "kestrel-dev/fernweh"], id: \.self) {
+                        CoreChip($0)
+                    }
+                }
+                .frame(width: Space.s8 * 8)
+                GVariant("off") { CoreCheckMark(on: false) }
+                GVariant("on") { CoreCheckMark(on: true) }
+            }
+        }
         GSpec("coreConfirm", "Are you sure: one question, its answer, the way back.") {
             HStack(alignment: .top, spacing: Space.s4) {
                 ConfirmCard(

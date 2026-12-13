@@ -90,6 +90,8 @@ final class ShellModel {
     var machinesTotal: Int?
     /// Bumped by New AI Session; the AI Sessions window answers with its start screen.
     private(set) var newSessionRequest = 0
+    /// Bumped by New Project…: Projects answers it by opening its sheet.
+    private(set) var newProjectRequest = 0
     /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
     @ObservationIgnored var answerAsk: (@MainActor (String, Bool) async -> String?)?
     /// Opens one AI Session; set by the app.
@@ -302,7 +304,9 @@ final class ShellModel {
             go(.sessions)
         case .newSessionAdvanced: say("New AI Session (advanced) isn't built yet")
         case .addMachine: say("Add machine isn't built yet")
-        case .newProject: say("New project isn't built yet")
+        case .newProject:
+            newProjectRequest += 1
+            go(.projects)
         case .answer(let id, let allow):
             // The bell drops it at once; the list then follows Core's updates.
             asks?.removeAll { $0.id == id }

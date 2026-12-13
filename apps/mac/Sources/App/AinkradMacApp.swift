@@ -9,6 +9,7 @@ struct AinkradMacApp: App {
     @State private var setup: SetupModel
     @State private var lock: LockModel
     @State private var sessions: SessionsModel
+    @State private var projects: ProjectsModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
@@ -62,14 +63,17 @@ struct AinkradMacApp: App {
         shell.answerAsk = { [sessions] id, allow in await sessions.answerFromBell(id, allow: allow) }
         shell.openSession = { [sessions] id in sessions.selection = id }
         sessions.showToast = { [shell] toast in shell.toast = toast }
+        let projects = ProjectsModel(stores: account.stores) { [account] in account.connection }
+        projects.showToast = { [shell] toast in shell.toast = toast }
         feed = ShellFeed(shell: shell, stores: account.stores)
         feed.start()
         alerts = SessionAlerts(shell: shell, stores: account.stores)
         alerts.start()
         #if DEBUG
-        DebugSnapshot.listen()
+        DebugSnapshot.listen(shell)
         #endif
         _sessions = State(initialValue: sessions)
+        _projects = State(initialValue: projects)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -85,6 +89,7 @@ struct AinkradMacApp: App {
                     .environment(setup)
                     .environment(lock)
                     .environment(sessions)
+                    .environment(projects)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     .onAppear { theme.apply() }
