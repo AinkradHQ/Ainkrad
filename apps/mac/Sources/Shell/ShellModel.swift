@@ -150,6 +150,9 @@ final class ShellModel {
     /// Nothing covers the strip: no Settings overlay, no launcher. Only then do the screen keys and swipes move it.
     var stripInFront: Bool { !locked && !settingsOpen && !launcherOpen }
 
+    /// A screen's own shortcuts act only while its window is the focused one and nothing covers the strip.
+    func takesKeys(_ screen: Route) -> Bool { route == screen && stripInFront }
+
     /// The desktop is on screen (or a tile of the overview) and nothing covers it: its greeting shows.
     var desktopInFront: Bool { (route == .home || strip.overview) && !settingsOpen }
 

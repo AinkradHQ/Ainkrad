@@ -71,8 +71,8 @@ public struct ToastItem: Identifiable, Sendable {
         self.action = action
         self.secondary = secondary
     }
-    /// A toast with an action stays longer than a plain message (prototype: 7 s against 3.5 s).
-    public var lifetime: TimeInterval { action == nil ? 3.5 : 7 }
+    /// A toast with a button stays longer than a plain message (prototype: 7 s against 3.5 s).
+    public var lifetime: TimeInterval { action == nil && secondary == nil ? 3.5 : 7 }
 }
 
 /// The toast surface: a floating glass card with the message and an optional action. `dismiss` runs after the action.

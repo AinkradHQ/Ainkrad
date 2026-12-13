@@ -55,7 +55,7 @@ struct ProjectSessionsPage: View {
                     if session.repoNames.isEmpty {
                         Text("No changes").foregroundStyle(GlassInk.tertiary)
                     }
-                    ForEach(session.repoNames, id: \.self) { RepoChip(name: $0, help: $0) }
+                    ForEach(session.repoNames, id: \.self) { SmallChip(name: $0, help: $0) }
                 }
                 .frame(width: Columns.repos, alignment: .leading)
                 PullRequestChips(prs: session.pullRequests, multi: project.repoList.count > 1)
@@ -183,7 +183,7 @@ struct ProjectBranchesPage: View {
                 IconTile("arrow.triangle.branch", hue: .faint, size: MacSize.controlMd)
             } sub: {
                 HStack(spacing: Space.s1) {
-                    if multi { RepoChip(name: item.repo, help: item.repo) }
+                    if multi { SmallChip(name: item.repo, help: item.repo) }
                     Text(sub(item, session: session))
                 }
             } trailing: {
@@ -195,10 +195,7 @@ struct ProjectBranchesPage: View {
                             .coreFont(size: MacTextSize.detail, weight: .medium)
                             .help("Pull request #\(merged) was merged")
                     } else if item.stale != nil {
-                        Text("Stale").coreFont(size: MacTextSize.meta, weight: .medium).padding(
-                            .horizontal, Space.s2 - 2
-                        )
-                        .frame(height: Space.s4 + 2).background(GlassInk.well, in: coreShape(Radius.chip - 1))
+                        SmallChip(name: "Stale", help: "No commits in over \(StaleBranch.after) days")
                     } else if !narrow {
                         Text("No pull request").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                     }

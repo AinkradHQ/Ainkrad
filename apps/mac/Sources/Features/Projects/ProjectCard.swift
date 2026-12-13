@@ -90,12 +90,10 @@ struct ProjectCard: View {
                 HStack(spacing: Space.s1) {
                     Text(repos.count == 1 ? "1 repo" : "\(repos.count) repos")
                     ForEach(repos.prefix(shown), id: \.id) { repo in
-                        RepoChip(name: repo.name, help: Project.fullName(repo.repoUrl))
+                        SmallChip(name: repo.name, help: Project.fullName(repo.repoUrl))
                     }
                     if shown < repos.count {
-                        RepoChip(
-                            name: "+\(repos.count - shown)",
-                            help: repos.dropFirst(shown).map { Project.fullName($0.repoUrl) }.joined(separator: ", "))
+                        SmallChip(more: repos.dropFirst(shown).map { Project.fullName($0.repoUrl) })
                     }
                     if let runner { Text("· \(runner.name)").lineLimit(1) }
                 }
@@ -219,8 +217,9 @@ private struct RemainderStrip: View {
     }
 }
 
-/// A repo's short name as a small chip (the mockup's `.rc`); its full name on hover.
-struct RepoChip: View {
+/// A small chip (the mockup's `.rc`): a repo's short name with its full name on hover, "+N" for repos a row leaves out,
+/// or a branch's "Stale".
+struct SmallChip: View {
     let name: String
     let help: String
 
@@ -232,6 +231,11 @@ struct RepoChip: View {
             .fixedSize()
             .help(help)
     }
+}
+
+extension SmallChip {
+    /// "+N" for the repos a narrow row leaves out, named on hover.
+    init(more hidden: [String]) { self.init(name: "+\(hidden.count)", help: hidden.joined(separator: ", ")) }
 }
 
 /// The gallery's last card: New Project….

@@ -292,7 +292,7 @@ struct PulseIsland: View {
             }
             ForEach(health.repos, id: \.repo) { line in
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {
-                    RepoChip(name: line.repo, help: line.repo)
+                    SmallChip(name: line.repo, help: line.repo)
                     Text(line.text).foregroundStyle(line.ok ? GlassInk.secondary : GlassInk.amberInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -304,22 +304,16 @@ struct PulseIsland: View {
     }
 
     private func item(_ health: ProjectHealth, _ item: ProjectHealth.Item) -> some View {
-        HStack(alignment: .top, spacing: Space.s3) {
-            IconTile(symbol(item), hue: hue(item), size: MacSize.controlMd)
-            VStack(alignment: .leading, spacing: Space.s2) {
-                text(item).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                action(item)
-                if case .waiting(let id, _, _) = item, model.page.answering == "\(id) pulse",
-                    let session = model.stores.sessions[id]
-                {
-                    AnswerChoices(session: session, numbered: false)
-                }
+        PulseCard(symbol: symbol(item), hue: hue(item), fill: GlassInk.card) {
+            text(item).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            action(item)
+            if case .waiting(let id, _, _) = item, model.page.answering == "\(id) pulse",
+                let session = model.stores.sessions[id]
+            {
+                AnswerChoices(session: session, numbered: false)
             }
-            Spacer(minLength: 0)
         }
-        .padding(Space.s3)
-        .background(GlassInk.card, in: coreShape(Radius.cardMac))
     }
 
     private func symbol(_ item: ProjectHealth.Item) -> String {
@@ -394,6 +388,25 @@ struct PulseIsland: View {
                     .help("See what went wrong")
             }
         }
+    }
+}
+
+/// One of Pulse's cards (the mockup's `.pi`): an icon tile, then its words and actions under each other. Items and the
+/// done rows that replace them share it, so a done row sits exactly where its item was.
+struct PulseCard<Content: View>: View {
+    let symbol: String
+    let hue: Hue
+    let fill: Color
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.s3) {
+            IconTile(symbol, hue: hue, size: MacSize.controlMd)
+            VStack(alignment: .leading, spacing: Space.s2) { content }
+            Spacer(minLength: 0)
+        }
+        .padding(Space.s3)
+        .background(fill, in: coreShape(Radius.cardMac))
     }
 }
 

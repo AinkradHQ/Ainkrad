@@ -172,10 +172,8 @@ private struct TimelineTile<Popover: View>: View {
                 HStack(spacing: Space.s1) {
                     // A tile is narrow: its first repo, then "+N" for the rest, never past its edge.
                     if multi, let first = repos.first {
-                        RepoChip(name: first, help: repos.joined(separator: ", "))
-                        if repos.count > 1 {
-                            RepoChip(name: "+\(repos.count - 1)", help: repos.joined(separator: ", "))
-                        }
+                        SmallChip(name: first, help: repos.joined(separator: ", "))
+                        if repos.count > 1 { SmallChip(more: Array(repos.dropFirst())) }
                     }
                     Text(line).lineLimit(1).truncationMode(.tail)
                 }

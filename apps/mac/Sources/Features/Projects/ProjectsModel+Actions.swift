@@ -14,15 +14,19 @@ extension ProjectsModel {
         page.done.removeAll { $0.id == id }
         page.done.append(PulseDone(id: id, text: text, undo: undo))
         let open = openSession
+        let project = self.open
         showToast(
             ToastItem(
-                text, action: undo.map { _ in .undo { [weak self] in self?.undoDone(id) } },
+                text, action: undo.map { _ in .undo { [weak self] in self?.undoDone(id, in: project) } },
                 secondary: session.map { id in .custom("Open") { open(id) } }))
     }
 
-    /// Undo on a done row (or its toast): the row goes, its item comes back, and what was done is taken back.
-    func undoDone(_ id: String) {
-        guard let index = page.done.firstIndex(where: { $0.id == id }) else { return }
+    /// Undo on a done row (or its toast): the row goes, its item comes back, and what was done is taken back. The toast
+    /// names its project: once another project is open (its own done rows may share the id) its Undo does nothing.
+    func undoDone(_ id: String, in project: String? = nil) {
+        guard project == nil || project == open, let index = page.done.firstIndex(where: { $0.id == id }) else {
+            return
+        }
         let done = page.done.remove(at: index)
         guard let undo = done.undo, let project = open else { return }
         Task { await run(undo, in: project) }
@@ -108,15 +112,13 @@ extension ProjectsModel {
                 pulseDone("stale", text, undo: undo)
             } else if problem == nil {
                 showToast(
-                    ToastItem(text, action: undo.map { u in .undo { [weak self] in self?.undoDelete(u, project.id) } })
-                )
+                    ToastItem(
+                        text,
+                        action: undo.map { u in .undo { [weak self] in Task { await self?.run(u, in: project.id) } } }
+                    ))
             }
         }
         await refreshFacts(project.id)
-    }
-
-    private func undoDelete(_ undo: PageUndo, _ project: String) {
-        Task { await run(undo, in: project) }
     }
 
     /// "Deleted feat/old in api", "Deleted 3 stale branches".
@@ -151,45 +153,37 @@ extension ProjectsModel {
     /// Removes a repo by its id (Core's path); a refusal (409: a session is working) says why. Undo adds it back with
     /// the same address, name and default branch.
     func removeRepo(_ repo: Components.Schemas.ProjectRepo, from project: String) async {
-        guard let core else { return }
-        do {
+        let removed = await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.removeProjectRepo(path: .init(id: project, repo: repo.id)).noContent
             }
-            showToast(
-                ToastItem(
-                    "Removed \(repo.name). Its branches and pull requests stay on GitHub.",
-                    action: .undo { [weak self] in Task { await self?.addBack(repo, to: project) } }))
-            await refreshFacts(project, refresh: false)
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
+        guard removed else { return }
+        showToast(
+            ToastItem(
+                "Removed \(repo.name). Its branches and pull requests stay on GitHub.",
+                action: .undo { [weak self] in Task { await self?.addBack(repo, to: project) } }))
+        await refreshFacts(project, refresh: false)
     }
 
     func addBack(_ repo: Components.Schemas.ProjectRepo, to project: String) async {
-        guard let core else { return }
         let body = Components.Schemas.NewProjectRepo(
             url: repo.repoUrl, name: repo.name, defaultBranch: repo.defaultBranch)
-        do {
+        let added = await send { core throws(CoreError) in
             _ = try await core.call { try await $0.addProjectRepo(path: .init(id: project), body: .json(body)).created }
-            await refreshFacts(project, refresh: false)
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
+        if added { await refreshFacts(project, refresh: false) }
     }
 
     // MARK: Settings
 
     /// The machine the project's AI Sessions run on.
     func setMachine(_ project: String, runner: String) async {
-        guard let core else { return }
-        do {
+        await send { core throws(CoreError) in
             let updated = try await core.call {
                 try await $0.updateProject(path: .init(id: project), body: .json(.init(runnerId: runner))).ok.body.json
             }
             stores.projects.upsert(updated)
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
     }
 

@@ -208,15 +208,12 @@ extension ProjectsModel {
 
     /// Undo on the start toast: stops the session just started and archives it (Find still finds it).
     func takeBack(_ session: String) async {
-        guard let core else { return }
-        do {
+        await send { core throws(CoreError) in
             _ = try await core.call { try await $0.cancelSession(path: .init(id: session)).accepted }
             let archived = try await core.call {
                 try await $0.updateSession(path: .init(id: session), body: .json(.init(archived: true))).ok.body.json
             }
             stores.sessions.upsert(archived)
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
     }
 
@@ -224,14 +221,12 @@ extension ProjectsModel {
 
     func rename(_ project: String, to name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let core else { return }
-        do {
+        guard !name.isEmpty else { return }
+        await send { core throws(CoreError) in
             let updated = try await core.call {
                 try await $0.updateProject(path: .init(id: project), body: .json(.init(name: name))).ok.body.json
             }
             stores.projects.upsert(updated)
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
     }
 
@@ -280,15 +275,13 @@ extension ProjectsModel {
     }
 
     func deleteProject(_ project: Project) async {
-        guard let core else { return }
-        do {
+        let deleted = await send { core throws(CoreError) in
             _ = try await core.call { try await $0.deleteProject(path: .init(id: project.id)).noContent }
-            open = nil
-            stores.projects.remove(project.id)
-            showToast(ToastItem("Deleted \(project.name). Its AI Sessions are kept."))
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
+        guard deleted else { return }
+        open = nil
+        stores.projects.remove(project.id)
+        showToast(ToastItem("Deleted \(project.name). Its AI Sessions are kept."))
     }
 }
 

@@ -309,10 +309,7 @@ private struct RepoRow: View {
                 Spacer(minLength: Space.s2)
                 if repo.isPrivate { CoreChip("Private", symbol: "lock") }
                 if let language = repo.language {
-                    coreShape(Radius.chip / 2).fill(LanguageBar.colour(language))
-                        .frame(width: Space.s2, height: Space.s2)
-                        .help(language)
-                        .accessibilityHidden(true)
+                    StatusDot(color: LanguageBar.colour(language)).help(language)
                 }
             }
             .padding(.horizontal, Space.s3 - 2)

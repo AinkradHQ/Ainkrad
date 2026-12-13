@@ -38,6 +38,20 @@ struct ProjectActionsTests {
         #expect(model.page.done.isEmpty)
     }
 
+    @Test func aToastsUndoLeavesAnotherProjectsDoneRowAlone() {
+        let (model, box) = model()
+        model.open = "p1"
+        model.pulseDone("stale", "Deleted 3 stale branches", undo: .restore([]))
+        model.open = "p2"
+        model.pulseDone("stale", "Deleted 2 stale branches", undo: .restore([]))
+        guard case .undo(let undo) = box.toasts.first?.action else {
+            Issue.record("the first toast offers no Undo")
+            return
+        }
+        undo()
+        #expect(model.page.done.map(\.text) == ["Deleted 2 stale branches"])
+    }
+
     @Test func numberKeysPickNowsChoicesOnly() {
         #expect(AnswerKeys.label(0, numbered: true) == "1")
         #expect(AnswerKeys.label(0, numbered: false) == nil)
@@ -63,6 +77,14 @@ struct ProjectActionsTests {
         #expect(TimelinePopover.focus(made) == StartFocus(repo: "web", branch: "perf/search"))
         #expect(TimelinePopover.pullRequestLinks(made).map(\.absoluteString) == ["https://github.com/o/web/pull/88"])
         #expect(TimelinePopover.focus(session(branches: [])) == .project)
+    }
+
+    @Test func aSessionSaysWhereItWorkedInAFewWords() {
+        let both = session(branches: [.init(repo: "tiles", name: "a"), .init(repo: "web", name: "b")])
+        #expect(both.reposWords(of: 2) == "all repos")
+        #expect(both.reposWords(of: 3) == "tiles + web")
+        #expect(session(branches: [.init(repo: "web", name: "b")]).reposWords(of: 1) == "web")
+        #expect(session(branches: []).reposWords(of: 2) == nil)
     }
 
     @Test func settingsSitsAtTheRailsFootOnCommandFour() {

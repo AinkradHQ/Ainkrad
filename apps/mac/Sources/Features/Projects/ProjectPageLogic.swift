@@ -138,6 +138,14 @@ extension Session {
         }
     }
 
+    /// Where it worked, in a few words: "all repos" when it changed every repo of a project of several, else "tiles + web";
+    /// nil when it changed none. Now's rows and the timeline's popover say it the same way.
+    func reposWords(of repoCount: Int) -> String? {
+        let repos = repoNames
+        if repos.isEmpty { return nil }
+        return repos.count == repoCount && repoCount > 1 ? "all repos" : repos.joined(separator: " + ")
+    }
+
     /// It made `branch` in `repo` (a session from before repos names no repo: it matches any).
     func made(_ branch: String, in repo: String) -> Bool {
         (branches ?? []).contains { $0.name == branch && ($0.repo == nil || $0.repo == repo) }

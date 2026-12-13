@@ -147,9 +147,7 @@ private struct NowIsland: View {
 
     /// "Claude · all repos · feat/cache · waiting 22 min".
     private func line(_ s: Session) -> String {
-        let repos = s.repoNames
-        let all = project.repoList.count
-        let where_ = repos.isEmpty ? nil : repos.count == all && all > 1 ? "all repos" : repos.joined(separator: " + ")
+        let where_ = s.reposWords(of: project.repoList.count)
         let when = SessionRow.ago(s.updatedAt, now: .now)
         let ago = s.needsYou ? "waiting \(BranchWords.span(s.updatedAt))" : when
         // A working row leads with the step it is on, once its thread is loaded (the mockup's live step).
@@ -173,7 +171,7 @@ struct PullRequestChips: View {
                 HStack(spacing: Space.s1) {
                     Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
                     Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary)
-                    if multi, let repo = prs[i].repo { RepoChip(name: repo, help: repo) }
+                    if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
                 }
             }
         }
@@ -211,7 +209,7 @@ private struct PullRequestsIsland: View {
                         IconTile("arrow.triangle.pull", hue: .faint, size: MacSize.controlMd)
                     } sub: {
                         HStack(spacing: Space.s1) {
-                            if multi { RepoChip(name: item.repo, help: item.repo) }
+                            if multi { SmallChip(name: item.repo, help: item.repo) }
                             Text("\(item.pr.branch) · \(SessionRow.ago(item.pr.createdAt, now: .now))")
                             if item.pr.draft { Text("· draft") }
                         }
@@ -228,7 +226,7 @@ private struct PullRequestsIsland: View {
                         IconTile("arrow.triangle.branch", hue: .faint, size: MacSize.controlMd)
                     } sub: {
                         HStack(spacing: Space.s1) {
-                            if multi { RepoChip(name: item.repo, help: item.repo) }
+                            if multi { SmallChip(name: item.repo, help: item.repo) }
                             Text(BranchWords.line(session: session, lastCommit: item.at))
                         }
                     } link: {

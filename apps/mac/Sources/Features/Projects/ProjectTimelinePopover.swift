@@ -75,10 +75,7 @@ struct TimelinePopover: View {
 
     /// "all repos", "tiles + web", or the project's name when it changed none.
     private func reposLine(_ session: Session) -> String {
-        let repos = session.repoNames
-        let all = project.repoList.count
-        if repos.isEmpty { return project.name }
-        return repos.count == all && all > 1 ? "all repos" : repos.joined(separator: " + ")
+        session.reposWords(of: project.repoList.count) ?? project.name
     }
 
     /// Continue from here: the session's branch in the first repo it changed; the whole project when it made none.

@@ -49,11 +49,11 @@ struct AnswerChoices: View {
         let id = session.id
         model.page.answering = nil
         Task {
-            await sessions.answer(ask.askId, option: option.optionId, of: id)
-            if let problem = sessions.problem {
-                model.showToast(ToastItem(problem, kind: .error))
-            } else {
+            // The result, not `sessions.problem`: a call already on its way skips this one and leaves no problem.
+            if await sessions.answer(ask.askId, option: option.optionId, of: id) {
                 model.showToast(ToastItem("Answered “\(title)”. It carries on."))
+            } else {
+                model.showToast(ToastItem(sessions.problem ?? "Unable to answer just now. Try again.", kind: .error))
             }
         }
     }
@@ -92,20 +92,14 @@ struct PulseDoneRow: View {
     @Environment(ProjectsModel.self) private var model
 
     var body: some View {
-        HStack(alignment: .top, spacing: Space.s3) {
-            IconTile("checkmark", hue: .faint, size: MacSize.controlMd)
-            VStack(alignment: .leading, spacing: Space.s2) {
-                Text(done.text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if done.undo != nil {
-                    Button("Undo") { model.undoDone(done.id) }
-                        .buttonStyle(CoreButtonStyle(.plain, size: .small))
-                        .help("Take it back")
-                }
+        PulseCard(symbol: "checkmark", hue: .faint, fill: GlassInk.dim) {
+            Text(done.text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if done.undo != nil {
+                Button("Undo") { model.undoDone(done.id) }
+                    .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                    .help("Take it back")
             }
-            Spacer(minLength: 0)
         }
-        .padding(Space.s3)
-        .background(GlassInk.dim, in: coreShape(Radius.cardMac))
     }
 }

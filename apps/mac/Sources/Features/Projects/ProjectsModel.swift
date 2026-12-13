@@ -59,6 +59,20 @@ final class ProjectsModel {
     /// The paired Core, for the page's calls (`ProjectsModel+Page`).
     var core: CoreConnection? { connection() }
 
+    /// One call to Core whose failure only needs saying: an error toast with Core's words. False when it failed or no
+    /// Core is paired, so a caller can skip what follows.
+    @discardableResult
+    func send(_ request: (CoreConnection) async throws(CoreError) -> Void) async -> Bool {
+        guard let core else { return false }
+        do {
+            try await request(core)
+            return true
+        } catch {
+            showToast(ToastItem(error.line, kind: .error))
+            return false
+        }
+    }
+
     // MARK: The gallery
 
     /// Projects whose name or repos match the search, by name.

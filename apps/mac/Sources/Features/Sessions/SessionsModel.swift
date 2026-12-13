@@ -281,9 +281,11 @@ final class SessionsModel {
 
     /// Answers what a session asks (the open one when `session` is nil, e.g. a project's Now row names its own); the
     /// thread and the list follow from Core's updates.
-    func answer(_ askID: String, option: String, of session: String? = nil) async {
-        guard let id = session ?? selection else { return }
-        await send { core throws(CoreError) in
+    /// True once Core took the answer; false when it refused, or another call was still on its way.
+    @discardableResult
+    func answer(_ askID: String, option: String, of session: String? = nil) async -> Bool {
+        guard let id = session ?? selection else { return false }
+        return await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.answerSession(path: .init(id: id), body: .json(.init(askId: askID, optionId: option)))
                     .accepted
@@ -447,19 +449,22 @@ final class SessionsModel {
 
     /// Runs one request to Core with the box busy, and keeps its failure in words. A `queued` message goes out whether
     /// or not the box is busy, and leaves it as it is: only the person's own requests make it busy.
-    func send(queued: Bool = false, _ request: (CoreConnection) async throws(CoreError) -> Void) async {
-        guard queued || !sending else { return }
+    @discardableResult
+    func send(queued: Bool = false, _ request: (CoreConnection) async throws(CoreError) -> Void) async -> Bool {
+        guard queued || !sending else { return false }
         guard let connection = connection() else {
             problem = "This Mac isn't connected to a Core yet."
-            return
+            return false
         }
         if !queued { sending = true }
         problem = nil
         defer { if !queued { sending = false } }
         do {
             try await request(connection)
+            return true
         } catch {
             problem = error.line
+            return false
         }
     }
 }

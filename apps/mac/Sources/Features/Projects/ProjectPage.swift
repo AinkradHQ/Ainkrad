@@ -142,7 +142,7 @@ struct ProjectPage: View {
 
     // MARK: Keys
 
-    private var focused: Bool { shell.route == .projects && shell.stripInFront }
+    private var focused: Bool { shell.takesKeys(.projects) }
 
     /// ⌘1–⌘4 and ⌘[ as hidden buttons: they act only while this window is the focused one.
     private var keys: some View {
@@ -153,10 +153,7 @@ struct ProjectPage: View {
             }
             Button("Back to Projects") { model.open = nil }.keyboardShortcut("[", modifiers: .command)
         }
-        .disabled(!focused)
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .coreHiddenShortcuts(active: focused)
     }
 }
 
