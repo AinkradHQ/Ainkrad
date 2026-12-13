@@ -181,7 +181,7 @@ private struct ProjectRail: View {
         .padding(Space.s2)
         .frame(width: Rail.width)
         .frame(maxHeight: .infinity)
-        .projectGlass()
+        .coreIsland()
     }
 }
 
@@ -222,7 +222,7 @@ private struct ProjectHeader: View {
             if narrow && !fresh { HereField(project: project, header: true) }
         }
         .padding(Space.s3)
-        .projectGlass()
+        .coreIsland()
     }
 
     private var facts: some View {

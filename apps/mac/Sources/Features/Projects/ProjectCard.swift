@@ -40,7 +40,7 @@ struct ProjectCard: View {
             }
             .padding(Space.s2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .projectGlass()
+            .coreIsland()
             .contentShape(coreShape(Radius.pane))
         }
         .buttonStyle(CardPressStyle())
@@ -239,7 +239,7 @@ struct NewProjectCard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .frame(minHeight: GalleryLayout.newCardHeight)
-            .projectGlass()
+            .coreIsland()
             .contentShape(coreShape(Radius.pane))
         }
         .buttonStyle(CardPressStyle())

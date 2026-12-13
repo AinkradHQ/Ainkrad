@@ -390,9 +390,9 @@ private struct BranchRow: View {
         guard case .loaded(let main, let names) = list else {
             return [option(pick.branch, title: pick.branch.isEmpty ? "GitHub's default" : pick.branch, main: "")]
         }
-        // ponytail: CoreDropdown doesn't scroll, so the menu keeps the first branches (the default first) plus the
-        // picked one; a scrolling or searchable dropdown in AinkradUI lifts this.
-        var shown = Array(names.prefix(Picker.mostBranches))
+        // Every branch: a long list scrolls and gets the menu's search field. The picked one stays even if GitHub no
+        // longer lists it.
+        var shown = names
         if !pick.branch.isEmpty, !shown.contains(pick.branch) { shown.append(pick.branch) }
         return shown.map { option($0, title: $0, main: main) }
     }
@@ -423,5 +423,4 @@ private enum Picker {
     static let previewHeight: CGFloat = 112
     static let labelWidth: CGFloat = 120
     static let branchWidth: CGFloat = 176
-    static let mostBranches = 30
 }

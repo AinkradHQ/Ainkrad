@@ -426,7 +426,7 @@ private struct FirstSession: View {
         .frame(maxWidth: FirstLayout.width)
         .padding(Space.s6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .projectGlass()
+        .coreIsland()
     }
 }
 
