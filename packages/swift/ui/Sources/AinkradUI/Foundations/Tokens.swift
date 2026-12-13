@@ -10,6 +10,11 @@ public enum Space {
     public static let s5: CGFloat = 20
     public static let s6: CGFloat = 24
     public static let s8: CGFloat = 32
+    /// Half-steps for tight insides (a chip's padding, a row's gap), where a whole step is too loose.
+    public static let half: CGFloat = 2
+    public static let s1h: CGFloat = 6
+    public static let s2h: CGFloat = 10
+    public static let s3h: CGFloat = 14
 }
 
 public enum Radius {
@@ -69,6 +74,9 @@ public enum Motion {
     public static let move: Double = 0.42
     public static let reveal: Double = 0.6
     public static let tick: Double = 1.4
+    /// The frame interval for endless, clock-drawn motion (breathing, pulses): gentle enough that a loop never redraws
+    /// the window at the display's full rate.
+    public static let loopFrame: Double = 1.0 / 15
     public static let stagger: Double = 0.045
     public static func out(_ d: Double) -> Animation { .timingCurve(0.22, 1, 0.36, 1, duration: d) }
     public static func expo(_ d: Double) -> Animation { .timingCurve(0.16, 1, 0.3, 1, duration: d) }

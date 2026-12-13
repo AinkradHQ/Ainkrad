@@ -104,25 +104,18 @@ private struct LoopingSymbol: ViewModifier {
 private struct Breathing: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {
-        // Breathing is the Reduce Motion form itself, so it runs then too (opacity only).
-        LoopBreath(on: on) { dim in content.opacity(dim ? 0.6 : 1) }
-    }
-}
-
-/// `LoopPhase`'s loop without its Reduce Motion gate: breathing is what Reduce Motion falls back to.
-private struct LoopBreath<Content: View>: View {
-    let on: Bool
-    @ViewBuilder let content: (Bool) -> Content
-    var body: some View {
-        if on {
-            PhaseAnimator([false, true]) { dim in
-                content(dim)
-            } animation: { _ in
-                .easeInOut(duration: Motion.tick * 2)
-            }
-        } else {
-            content(false)
+        // Breathing is the Reduce Motion form itself, so it runs then too (opacity only). Drawn from the clock at a gentle
+        // rate: an endless animation redrew the whole window at 120 Hz while anything worked (2026-12-13).
+        TimelineView(.animation(minimumInterval: Motion.loopFrame, paused: !on)) { time in
+            content.opacity(on ? Self.opacity(at: time.date) : 1)
         }
+    }
+
+    /// 1 down to 0.6 and back, `Motion.tick * 2` each way.
+    static func opacity(at date: Date) -> Double {
+        let period = Motion.tick * 4
+        let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+        return 0.8 + 0.2 * cos(phase * 2 * .pi)
     }
 }
 

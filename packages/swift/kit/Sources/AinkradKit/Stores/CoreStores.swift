@@ -46,6 +46,8 @@ extension LiveStore.Rules where Record == Runner {
                 try await connection.call { try await $0.listRunners().ok.body.json }
             },
             upserts: ["runner.online", "runner.offline"],
+            // A machine is a device: removing it revokes that device, same id.
+            removes: ["device.revoked"],
             // A machine never seen yet has no time; any event about it is newer.
             version: { $0.lastSeenAt ?? .distantPast },
             order: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
