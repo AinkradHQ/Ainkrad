@@ -65,7 +65,9 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             repo,
             machine,
         }) => projects::add(items, repo, machine.as_deref(), json),
-        Command::Project(ProjectCommand::Facts { name }) => projects::facts(name.as_deref(), json),
+        Command::Project(ProjectCommand::Facts { name, refresh }) => {
+            projects::facts(name.as_deref(), refresh, json)
+        }
         Command::Login { name, api_key } => logins::login(&name, api_key),
         Command::Logout { name } => logins::logout(&name),
         Command::Logins => logins::list(json),

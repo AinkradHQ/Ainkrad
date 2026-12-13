@@ -69,10 +69,19 @@ private struct ChangesTab: View {
                 Text("No changes on this branch yet.").coreFont(size: MacTextSize.body)
                     .foregroundStyle(GlassInk.secondary)
             case .loaded(let files):
-                ForEach(files, id: \.path) { file in
-                    FileChange(
-                        path: file.path, status: file.status, lines: DiffLine.lines(patch: file.patch),
-                        patch: file.patch, sessionID: session.id)
+                ForEach(Changes.byRepo(files), id: \.repo) { group in
+                    if let repo = group.repo {
+                        let branch = session.repoHeads.first { $0.repo == repo }?.name
+                        Text([repo, branch.map { "on \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                            .coreFont(size: MacTextSize.detail, weight: .semibold).foregroundStyle(GlassInk.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(group.files) { file in
+                        FileChange(
+                            path: file.path, status: file.status, lines: DiffLine.lines(patch: file.patch),
+                            patch: file.patch, sessionID: session.id, repo: file.repo)
+                    }
                 }
             case .failed(let why):
                 CoreNotice(
@@ -100,6 +109,8 @@ private struct FileChange: View {
     /// The file's git patch, when it came from the branch: each hunk can then be taken back.
     var patch: String? = nil
     var sessionID: String? = nil
+    /// Its repo across repos: a revert says which.
+    var repo: String? = nil
     @Environment(SessionsModel.self) private var model
     @State private var open = false
 
@@ -126,10 +137,12 @@ private struct FileChange: View {
                     ForEach(Array(split.hunks.enumerated()), id: \.offset) { _, hunk in
                         VStack(alignment: .trailing, spacing: Space.s1) {
                             CoreDiffView(DiffLine.lines(patch: hunk), maxHeight: hunkHeight)
-                            Button("Revert") { Task { await model.revert(sessionID, patch: split.patch(hunk)) } }
-                                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                                .disabled(model.sending)
-                                .help("Take this change back in its working copy")
+                            Button("Revert") {
+                                Task { await model.revert(sessionID, patch: split.patch(hunk), repo: repo) }
+                            }
+                            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                            .disabled(model.sending)
+                            .help("Take this change back in its working copy")
                         }
                     }
                 } else {

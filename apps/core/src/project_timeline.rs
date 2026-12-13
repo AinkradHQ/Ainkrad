@@ -144,6 +144,35 @@ pub async fn page(
             },
         );
     }
+    // Merges come from the repos' facts (cached, like the page's): a merged pull request whose
+    // branch a session of this project made in that repo. Facts GitHub can't give leave them out.
+    if let Ok(facts) = crate::project_facts::facts(project, false).await {
+        for repo in &facts.repos {
+            for pr in repo
+                .merged_pull_requests
+                .iter()
+                .filter(|pr| pr.merged_at >= since)
+            {
+                let made = |s: &&Session| {
+                    (s.branches.0.iter()).any(|b| {
+                        b.name == pr.branch && b.repo.as_deref().is_none_or(|r| r == repo.repo)
+                    })
+                };
+                let Some(session) = sessions.iter().find(made) else {
+                    continue;
+                };
+                push(
+                    (1 << 41) + pr.number as i64,
+                    TimelineEvent {
+                        repo: Some(repo.repo.clone()),
+                        detail: Some(pr.url.clone()),
+                        number: Some(pr.number),
+                        ..event(pr.merged_at, TimelineKind::PrMerged, &session.id)
+                    },
+                );
+            }
+        }
+    }
     // The first `session.updated` that says ended is the end; later ones are renames.
     let ended: Vec<Ended> = db::table("events")
         .select(("subject", col("at").min().alias("at")))

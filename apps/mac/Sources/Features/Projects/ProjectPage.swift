@@ -14,7 +14,7 @@ struct ProjectPage: View {
     @State private var width: CGFloat = 0
     @State private var renaming = false
     @State private var newName = ""
-    @State private var removing: String?
+    @State private var removing: Components.Schemas.ProjectRepo?
     @State private var deleting = false
 
     var body: some View {
@@ -36,7 +36,7 @@ struct ProjectPage: View {
         .sheet(isPresented: $renaming) { renameSheet }
         .background {
             Color.clear.coreConfirm(
-                "Remove \(removing ?? "")?", isPresented: removingShown,
+                "Remove \(removing?.name ?? "")?", isPresented: removingShown,
                 message:
                     "New AI Sessions in \(project.name) no longer get this repo. Its branches and pull requests stay on GitHub, and you can add it back later.",
                 confirmTitle: "Remove Repo", destructive: true
@@ -94,7 +94,7 @@ struct ProjectPage: View {
         if repos.count > 1 {
             items += repos.map { repo in
                 CoreDropdownItem("Remove \(repo.name)…", id: "remove \(repo.id)", symbol: "minus.circle") {
-                    removing = repo.name
+                    removing = repo
                 }
             }
         }
@@ -120,7 +120,9 @@ struct ProjectPage: View {
         }
     }
 
+    /// The field's Return and the Rename button's both land here: only the first renames.
     private func rename() {
+        guard renaming else { return }
         renaming = false
         Task { await model.rename(project.id, to: newName) }
     }
@@ -311,6 +313,8 @@ struct HereField: View {
         Task {
             if await model.start(prompt, focus: focus, in: project) {
                 text = ""
+                // The header's repo focus was for this one AI Session; the next starts from the whole project again.
+                if self.focus == nil { model.page.focus = .project }
                 close?()
             }
         }
@@ -362,7 +366,7 @@ private struct DeleteBranchesConfirm: View {
             isPresented: Bindable(model).page.confirmingDelete,
             message: "They go from GitHub: \(names). No AI Session uses them, and this can't be undone.",
             confirmTitle: picked.count == 1 ? "Delete Branch" : "Delete Branches", destructive: true
-        ) { Task { await model.deleteBranches(picked, in: project.id) } }
+        ) { Task { await model.deleteBranches(picked, in: project) } }
     }
 }
 

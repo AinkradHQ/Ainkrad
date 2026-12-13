@@ -5,7 +5,8 @@
 //! the repo's `fetch_state`, never an error of the whole answer.
 
 use ainkrad_protocol::api::{
-    FetchState, Language, LastCommit, OpenPullRequest, ProjectFacts, RepoBranch, RepoFacts,
+    FetchState, Language, LastCommit, MergedPullRequest, OpenPullRequest, ProjectFacts, RepoBranch,
+    RepoFacts,
 };
 use laravel::cache;
 use laravel::http::client;
@@ -42,6 +43,7 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $since: GitTimesta
     pullRequests(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
       nodes { number title url headRefName isDraft createdAt author { login } }
     }
+    merged: pullRequests(states: MERGED, last: 30) { nodes { number url headRefName mergedAt } }
     refs(refPrefix: "refs/heads/", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
       nodes { name target { ... on Commit { committedDate } } }
     }
@@ -147,6 +149,15 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
             draft: pr.is_draft,
         })
         .collect();
+    let mut merged_pull_requests: Vec<MergedPullRequest> = (repository.merged.nodes.into_iter())
+        .map(|pr| MergedPullRequest {
+            number: pr.number,
+            url: pr.url,
+            branch: pr.head_ref_name,
+            merged_at: pr.merged_at,
+        })
+        .collect();
+    merged_pull_requests.sort_by_key(|pr| std::cmp::Reverse(pr.merged_at));
     let branches = (repository.refs.nodes.into_iter())
         .map(|head| RepoBranch {
             name: head.name,
@@ -165,6 +176,7 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
         last_commit,
         open_pull_requests,
         branches,
+        merged_pull_requests,
     }
 }
 
@@ -254,6 +266,7 @@ fn cant_fetch(repo: &str, reason: &'static str) -> RepoFacts {
         last_commit: None,
         open_pull_requests: Vec::new(),
         branches: Vec::new(),
+        merged_pull_requests: Vec::new(),
     }
 }
 
@@ -281,7 +294,22 @@ struct Repository {
     languages: Edges,
     default_branch_ref: Option<Head<History>>,
     pull_requests: Nodes<Pull>,
+    #[serde(default = "no_merges")]
+    merged: Nodes<Merged>,
     refs: Nodes<Branch>,
+}
+
+fn no_merges() -> Nodes<Merged> {
+    Nodes { nodes: Vec::new() }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Merged {
+    number: u64,
+    url: String,
+    head_ref_name: String,
+    merged_at: Timestamp,
 }
 
 #[derive(Deserialize)]

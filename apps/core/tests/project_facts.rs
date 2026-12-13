@@ -299,3 +299,34 @@ async fn stale_branches_are_deleted_but_used_default_and_protected_ones_stay(app
         .await
         .assert_status(409);
 }
+
+#[laravel::test]
+async fn a_merged_pull_request_from_a_session_branch_shows_on_the_timeline(app: Application) {
+    let (token, device) = owner(&app).await;
+    log_in_to_github(&device).await;
+    let (id, _) = project(&app, &token).await;
+    session(&id, State::Waiting, "feat/facts").await;
+    let merged_at = (laravel::now().timestamp() - 60.minutes()).to_string();
+    let mut repo = repository();
+    repo["data"]["repository"]["merged"] = json!({ "nodes": [
+        { "number": 9, "url": "https://github.com/example/lanterna-api/pull/9", "headRefName": "feat/facts", "mergedAt": merged_at },
+        { "number": 3, "url": "https://github.com/example/lanterna-api/pull/3", "headRefName": "someone-else", "mergedAt": merged_at }
+    ] });
+    let _http = client::fake()
+        .with(GRAPHQL, repo)
+        .with(STATS, weeks())
+        .prevent_stray_requests();
+
+    let page = app
+        .get(format!("/api/projects/{id}/timeline?days=7"))
+        .token(&token)
+        .await;
+    page.assert_ok();
+    let events = page.json()["events"].as_array().unwrap().clone();
+    let merged: Vec<_> = events.iter().filter(|e| e["kind"] == "pr_merged").collect();
+    // Only the session's own branch; a stranger's merge stays off the project's timeline.
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0]["number"], 9);
+    assert_eq!(merged[0]["repo"], "api");
+    assert_eq!(merged[0]["session_title"], "Fix the login");
+}

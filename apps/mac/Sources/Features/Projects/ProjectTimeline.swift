@@ -98,7 +98,7 @@ struct TimelineIsland: View {
     /// What happened, in a few words: the prompt, the question, the error, or the pull request's branch.
     private func line(_ event: TimelineEvent) -> String {
         let session = model.stores.sessions[event.sessionId]
-        guard event.kind == .prOpened else {
+        guard event.kind == .prOpened || event.kind == .prMerged else {
             if let detail = event.detail, !detail.isEmpty { return detail.replacingOccurrences(of: "\n", with: " ") }
             // Started, ready, done: who did it, and on which branch.
             return [session.map { model.stores.agentName($0) }, session?.branch].compactMap { $0 }

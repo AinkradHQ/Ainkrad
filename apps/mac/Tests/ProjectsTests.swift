@@ -81,6 +81,28 @@ struct ProjectGalleryTests {
         #expect(pulse.parts.map(\.text) == ["3 open pull requests", "docs can't fetch"])
     }
 
+    @MainActor @Test func artSlotsFollowCreationSoRenamesAndNewProjectsRepaintNothing() {
+        var a = project("p-a", "Zebra", repos: [])
+        var b = project("p-b", "Apple", repos: [])
+        a.createdAt = now
+        b.createdAt = now.addingTimeInterval(60)
+        #expect(ProjectsModel.slot(of: "p-a", in: [b, a]) == 0)
+        #expect(ProjectsModel.slot(of: "p-b", in: [b, a]) == 1)
+        a.name = "Aardvark"
+        var c = project("p-c", "Middle", repos: [])
+        c.createdAt = now.addingTimeInterval(120)
+        // A new project takes the next slot: the count before it, which New Project's preview uses.
+        #expect(ProjectsModel.slot(of: "p-c", in: [a, b, c]) == 2)
+        #expect(ProjectsModel.slot(of: "p-b", in: [c, a, b]) == 1)
+    }
+
+    @Test func aCardReadsItsStatusToVoiceOver() {
+        let pulse = ProjectPulse(
+            sessions: [session("a", .working, minutesAgo: 1, title: "Speed up search")], now: now)
+        #expect(pulse.spoken == "Working: Speed up search")
+        #expect(ProjectPulse(sessions: [], now: now).spoken == "No AI Sessions yet")
+    }
+
     // MARK: Fixtures
 
     private func session(
@@ -211,6 +233,60 @@ struct NewProjectDraftTests {
         // Loading again never overrides a branch already picked; a failed load keeps it too.
         draft.keep(.failed("Can't find that repo."), of: "orbit/ledger-api")
         #expect(draft.request.repos?.map(\.defaultBranch) == ["release", "trunk"])
+    }
+
+    @Test func sshLinksReadAsGitHubLinks() {
+        #expect(NewProjectDraft.read("git@github.com:orbit/ledger-api.git") == .link("orbit/ledger-api"))
+        #expect(NewProjectDraft.read("git@github.com:orbit/ledger") == .link("orbit/ledger"))
+        #expect(NewProjectDraft.read("ssh://git@github.com/orbit/ledger-api.git") == .link("orbit/ledger-api"))
+        #expect(NewProjectDraft.read("ssh://git@github.com/orbit/ledger") == .link("orbit/ledger"))
+    }
+
+    @Test func theEleventhPickIsRefusedAndSaysSo() {
+        var draft = NewProjectDraft()
+        for i in 0..<10 { draft.toggle(repo("o/r\(i)")) }
+        #expect(draft.picks.count == 10 && !draft.full)
+        draft.toggle(repo("o/r10"))
+        #expect(draft.picks.count == 10 && draft.full)
+        draft.toggle(repo("o/r0"))
+        #expect(draft.picks.count == 9 && !draft.full)
+    }
+
+    @Test func addRepoSkipsTheProjectsOwnReposAndCountsThemInTheCap() {
+        var draft = NewProjectDraft()
+        draft.addingTo = "p1"
+        draft.taken = Set((0..<8).map { "o/r\($0)" })
+        draft.used = ["o/x"]
+        draft.toggle(repo("O/R1"))
+        #expect(draft.picks.isEmpty && draft.isTaken("o/R1"))
+        draft.toggle(repo("o/a"))
+        draft.toggle(repo("o/b"))
+        draft.toggle(repo("o/c"))
+        #expect(draft.picks.map(\.fullName) == ["o/a", "o/b"] && draft.full)
+        // "Already in a project" is New Project's note only.
+        #expect(!draft.isUsed("o/x"))
+        draft.addingTo = nil
+        #expect(draft.isUsed("O/X"))
+    }
+
+    @Test func searchMergesGitHubsHitsAfterTheListedOnesOnce() {
+        let merged = NewProjectDraft.merge([repo("o/a"), repo("o/b")], [repo("O/B"), repo("o/c")])
+        #expect(merged.map(\.fullName) == ["o/a", "o/b", "o/c"])
+    }
+
+    @Test func aPartlyFailedAddDropsWhatWentInAndSaysWhichFailed() {
+        var draft = NewProjectDraft()
+        draft.toggle(repo("o/a"))
+        draft.toggle(repo("o/b"))
+        draft.toggle(repo("o/c"))
+        draft.drop(["o/a", "o/b"])
+        #expect(draft.picks.map(\.fullName) == ["o/c"])
+        #expect(
+            NewProjectDraft.partlyAdded(["o/a", "o/b"], failed: "o/c", why: "Can't find it.")
+                == "Added o/a and o/b. o/c wasn't added: Can't find it.")
+        #expect(NewProjectDraft.partlyAdded([], failed: "o/c", why: "No.") == "o/c wasn't added: No.")
+        #expect(NewProjectDraft.list(["a", "b", "c"]) == "a, b and c")
+        #expect(NewProjectDraft.list(["a"]) == "a")
     }
 
     private func repo(_ full: String, branch: String = "main") -> GitHubRepo {

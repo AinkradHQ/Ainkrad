@@ -216,6 +216,9 @@ struct ProjectHealth: Equatable {
         }
     }
 
+    /// Nothing wants a look and no AI Session ran this week: Pulse says "Nothing is waiting on you." and draws no bars.
+    var calm: Bool { items.isEmpty && weekSessions == 0 }
+
     /// "3 things want a look", or "All calm".
     var headline: String {
         switch items.count {
@@ -289,6 +292,7 @@ extension TimelineEvent {
         case .answered: "Answered"
         case .ready: "Ready to review"
         case .prOpened: number.map { "Opened #\($0)" } ?? "Opened a pull request"
+        case .prMerged: number.map { "Merged #\($0)" } ?? "Merged a pull request"
         case .done: "Done"
         case .failed: "Stopped with an error"
         }
@@ -302,6 +306,7 @@ extension TimelineEvent {
         case .answered: "text.bubble"
         case .ready: "checkmark"
         case .prOpened: "arrow.triangle.pull"
+        case .prMerged: "arrow.triangle.merge"
         case .done: "checkmark.square"
         case .failed: "exclamationmark.triangle"
         }
@@ -311,7 +316,7 @@ extension TimelineEvent {
         switch kind {
         case .asked: .caution
         case .failed: .critical
-        case .working: .positive
+        case .working, .prMerged: .positive
         default: .neutral
         }
     }

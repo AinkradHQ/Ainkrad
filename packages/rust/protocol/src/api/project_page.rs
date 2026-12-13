@@ -46,6 +46,22 @@ pub struct RepoFacts {
     /// Its branches, most recently committed to first.
     #[serde(default)]
     pub branches: Vec<RepoBranch>,
+    /// Its most recently merged pull requests (up to 30), for the timeline's "Merged #N".
+    #[serde(default)]
+    pub merged_pull_requests: Vec<MergedPullRequest>,
+}
+
+/// A merged pull request of a repo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedPullRequest {
+    /// Its number in the repo.
+    pub number: u64,
+    /// Its page on GitHub.
+    pub url: String,
+    /// The branch it merged.
+    pub branch: String,
+    /// When it was merged.
+    pub merged_at: Timestamp,
 }
 
 /// Whether a repo's facts could be fetched.
@@ -161,6 +177,8 @@ pub enum TimelineKind {
     Ready,
     /// A pull request was opened from it.
     PrOpened,
+    /// One of its pull requests was merged.
+    PrMerged,
     /// It was ended.
     Done,
     /// It failed.

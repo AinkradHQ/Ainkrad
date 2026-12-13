@@ -210,6 +210,9 @@ pub enum ProjectCommand {
     Facts {
         /// The project's name or id; the only project if left out.
         name: Option<String>,
+        /// Ask GitHub again instead of Core's copy (kept about 10 minutes).
+        #[arg(long)]
+        refresh: bool,
     },
 }
 

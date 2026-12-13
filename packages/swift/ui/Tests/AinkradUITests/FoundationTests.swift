@@ -4,6 +4,13 @@ import Testing
 @testable import AinkradUI
 
 struct FoundationTests {
+    /// A project's picture follows its slot, never its id: New Project's preview (made before the id exists) matches.
+    @Test func projectArtFollowsTheSlot() {
+        #expect(ProjectIdentity(id: "draft name", slot: 3) == ProjectIdentity(id: "prj_01", slot: 3))
+        #expect(ProjectIdentity(id: "prj_01", slot: 3) != ProjectIdentity(id: "prj_01", slot: 4))
+        #expect(ProjectIdentity(id: "ledger") == ProjectIdentity(id: "ledger"))
+    }
+
     /// A radius under half the height it rounds keeps a control a rounded rectangle, never a pill.
     @Test(arguments: [
         (Radius.chip, MacSize.chip), (Radius.chip, MacSize.controlSm), (Radius.control, MacSize.controlMd),

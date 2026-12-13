@@ -260,14 +260,20 @@ struct PulseIsland: View {
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {
                     Text(health.headline).coreFont(size: MacTextSize.title, weight: .semibold)
                         .foregroundStyle(GlassInk.primary)
-                    Text(
-                        "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions") · \(health.weekCost, format: .currency(code: "USD"))"
-                    )
+                    Group {
+                        if health.calm {
+                            Text("Nothing is waiting on you.")
+                        } else {
+                            Text(
+                                "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions") · \(health.weekCost, format: .currency(code: "USD"))"
+                            )
+                        }
+                    }
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Space.s2)
-                DayBars(days: health.perDay)
+                if health.weekSessions > 0 { DayBars(days: health.perDay) }
             }
             ForEach(health.repos, id: \.repo) { line in
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {
@@ -357,8 +363,13 @@ struct PulseIsland: View {
             }
             .buttonStyle(small)
         case .failed(let id, _, _):
-            Button("Open AI Session") { model.openSession(id) }.buttonStyle(small).help(
-                "See what went wrong, and try again")
+            HStack(spacing: Space.s2) {
+                Button("Try Again") { Task { await model.tryAgain(id) } }.buttonStyle(small)
+                    .disabled(model.startBlocker(project) != nil || model.starting)
+                    .help("Start it again with its last message")
+                Button("Open AI Session") { model.openSession(id) }.buttonStyle(CoreButtonStyle(.plain, size: .small))
+                    .help("See what went wrong")
+            }
         }
     }
 }

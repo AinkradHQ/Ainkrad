@@ -126,6 +126,7 @@ private struct NowIsland: View {
                     action(session)
                 }
                 .onTapGesture(count: 2) { model.openSession(session.id) }
+                .task(id: session.id) { if session.state.isRunning { await model.openThread(session.id) } }
             }
         }
     }
@@ -137,8 +138,9 @@ private struct NowIsland: View {
         let where_ = repos.isEmpty ? nil : repos.count == all && all > 1 ? "all repos" : repos.joined(separator: " + ")
         let when = SessionRow.ago(s.updatedAt, now: .now)
         let ago = s.needsYou ? "waiting \(BranchWords.span(s.updatedAt))" : when
-        let lead = s.state == .waiting ? "Ready to review" : nil
-        return [lead, model.stores.agentName(s), where_, s.branch, ago].compactMap { $0 }.joined(separator: " · ")
+        // A working row leads with the step it is on, once its thread is loaded (the mockup's live step).
+        let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map(StepText.title) : nil
+        return [step, model.stores.agentName(s), where_, s.branch, ago].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -363,7 +365,7 @@ private struct RepoRow: View {
         case nil: Text("\(repo.defaultBranch ?? "default branch") · asking GitHub…")
         case .cantFetch:
             HStack(spacing: Space.s1) {
-                Text("Can't fetch").foregroundStyle(GlassInk.redInk)
+                Text("Can't fetch").foregroundStyle(GlassInk.amberInk)
                 Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help(facts?.reason ?? "Sign in to GitHub again so Core can fetch it")
@@ -413,10 +415,14 @@ private struct FirstSession: View {
             )
             .foregroundStyle(GlassInk.secondary).multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            HereField(project: project, focus: .project, placeholder: "What should the first AI Session do?", big: true)
+            // The page's focus, as the header's field would: Repos' sparkle points it at a repo here too.
+            let focus = model.page.focus
+            HereField(
+                project: project, header: true,
+                placeholder: focus == .project ? "What should the first AI Session do?" : nil, big: true)
             CoreFlow(spacing: Space.s2, lineSpacing: Space.s2) {
                 ForEach(Self.ideas, id: \.self) { idea in
-                    Button(idea) { Task { await model.start(idea, focus: .project, in: project) } }
+                    Button(idea) { Task { await model.start(idea, focus: focus, in: project) } }
                         .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                         .disabled(model.startBlocker(project) != nil)
                         .help("Start an AI Session with this task")

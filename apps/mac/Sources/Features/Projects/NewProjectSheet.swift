@@ -63,21 +63,50 @@ struct NewProjectSheet: View {
     }
 }
 
-/// Step 1: the search (or a pasted link), the list with its states, and the tray of picked repos.
+/// Step 1: the search (or a pasted link), the list with its states, and the tray of picked repos. ↑ ↓ move through the
+/// rows from the search field, Space or Return picks the row under the cursor.
 private struct RepoPicker: View {
     let draft: NewProjectDraft
     @Environment(ProjectsModel.self) private var model
     @FocusState private var focused: Bool
+    /// The row the arrow keys are on; nil until one is pressed, and again after typing.
+    @State private var cursor: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             Text("Pick the GitHub repos Core works on together.").foregroundStyle(GlassInk.secondary)
             CoreSearchField("Search your repositories or paste a GitHub link", text: query, focus: $focused)
                 .onAppear { focused = true }
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.space) { pickCursor() }
+                .onKeyPress(.return) { pickCursor() }
             // A fixed height, so the sheet never jumps as the list's state changes.
             list.frame(height: Picker.listHeight, alignment: .top).clipped()
             tray
+            if draft.full { CoreFieldError("At most \(NewProjectDraft.mostRepos) repos in a project.") }
         }
+        .onChange(of: draft.query) { cursor = nil }
+        .task(id: draft.query) { await model.searchGitHub(draft.query) }
+    }
+
+    /// The rows the keys move through: the search's hits, in order.
+    private var rows: [GitHubRepo] {
+        guard case .search = draft.reading else { return [] }
+        return model.hits(draft)
+    }
+
+    private func move(_ by: Int) -> KeyPress.Result {
+        let count = rows.count
+        guard count > 0 else { return .ignored }
+        cursor = min(max((cursor ?? (by > 0 ? -1 : count)) + by, 0), count - 1)
+        return .handled
+    }
+
+    private func pickCursor() -> KeyPress.Result {
+        guard let cursor, rows.indices.contains(cursor) else { return .ignored }
+        model.draft?.toggle(rows[cursor])
+        return .handled
     }
 
     private var query: Binding<String> {
@@ -102,9 +131,13 @@ private struct RepoPicker: View {
                     if case .loaded(let all) = repos,
                         let known = all.first(where: { $0.fullName.lowercased() == full.lowercased() })
                     {
-                        RepoRow(repo: .init(known), on: draft.isPicked(known.fullName)) { model.draft?.toggle(known) }
+                        RepoRow(repo: .init(known, draft: draft), on: draft.isPicked(known.fullName)) {
+                            model.draft?.toggle(known)
+                        }
                     } else {
-                        RepoRow(repo: .link(full), on: draft.isPicked(full)) { model.draft?.pickLink(full) }
+                        RepoRow(repo: .link(full, draft: draft), on: draft.isPicked(full)) {
+                            model.draft?.pickLink(full)
+                        }
                     }
                 }
             }
@@ -140,22 +173,29 @@ private struct RepoPicker: View {
                 }
             }
         case (.search(let text), .loaded(let all)):
-            let hits = draft.matches(all)
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.s1 / 2) {
-                    heading("Your repositories", count: hits.count)
-                    ForEach(hits, id: \.fullName) { repo in
-                        RepoRow(repo: .init(repo), on: draft.isPicked(repo.fullName)) { model.draft?.toggle(repo) }
-                    }
-                    if hits.isEmpty {
-                        quiet(
-                            all.isEmpty
-                                ? "This GitHub login reaches no repositories. Paste a public repo's link instead."
-                                : "No repo matches “\(text)”. Paste its link instead.")
+            let hits = model.hits(draft)
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                        heading("Your repositories", count: hits.count)
+                        ForEach(Array(hits.enumerated()), id: \.element.fullName) { i, repo in
+                            RepoRow(
+                                repo: .init(repo, draft: draft), on: draft.isPicked(repo.fullName),
+                                current: cursor == i
+                            ) { model.draft?.toggle(repo) }
+                            .id(i)
+                        }
+                        if hits.isEmpty {
+                            quiet(
+                                all.isEmpty
+                                    ? "This GitHub login reaches no repositories. Paste a public repo's link instead."
+                                    : "No repo matches “\(text)”. Paste its link instead.")
+                        }
                     }
                 }
+                .scrollIndicators(.automatic)
+                .onChange(of: cursor) { if let cursor { scroller.scrollTo(cursor) } }
             }
-            .scrollIndicators(.automatic)
         }
     }
 
@@ -211,30 +251,47 @@ private struct RepoPicker: View {
     }
 }
 
-/// One repo in the list: the tick box, its name over its detail, Private, all one button.
+/// One repo in the list: the tick box, its name over its detail, Private, all one button. A repo already in the project
+/// (Add Repo…) can't be picked and says so; one in another project says that and can still be picked.
 private struct RepoRow: View {
     struct Item {
         let fullName: String
         let detail: String
         let isPrivate: Bool
+        var taken = false
+        /// Its main language, for the dot at the right (the mockup's `repoRow`).
+        var language: String?
 
-        init(_ repo: GitHubRepo) {
+        init(_ repo: GitHubRepo, draft: NewProjectDraft) {
             fullName = repo.fullName
-            detail = "Default branch \(repo.defaultBranch)"
             isPrivate = repo._private
+            language = repo.language
+            taken = draft.isTaken(repo.fullName)
+            // "Swift · updated 3 h ago", as the mockup words it; the default branch shows on the next step.
+            let about = [
+                repo.language ?? (repo._private ? "Private repo" : "Public repo"),
+                repo.pushedAt.map { "updated \(BranchWords.ago($0))" },
+            ].compactMap { $0 }.joined(separator: " · ")
+            detail = taken ? "Already in this project" : draft.isUsed(repo.fullName) ? "Already in a project" : about
         }
 
-        private init(fullName: String, detail: String) {
+        private init(fullName: String, detail: String, taken: Bool) {
             self.fullName = fullName
             self.detail = detail
+            self.taken = taken
             isPrivate = false
         }
 
-        static func link(_ fullName: String) -> Item { Item(fullName: fullName, detail: "From the link") }
+        static func link(_ fullName: String, draft: NewProjectDraft) -> Item {
+            let taken = draft.isTaken(fullName)
+            return Item(fullName: fullName, detail: taken ? "Already in this project" : "From the link", taken: taken)
+        }
     }
 
     let repo: Item
     let on: Bool
+    /// The arrow keys are on it.
+    var current = false
     let toggle: () -> Void
     @State private var hover = false
 
@@ -251,18 +308,26 @@ private struct RepoRow: View {
                 }
                 Spacer(minLength: Space.s2)
                 if repo.isPrivate { CoreChip("Private", symbol: "lock") }
+                if let language = repo.language {
+                    coreShape(Radius.chip / 2).fill(LanguageBar.colour(language))
+                        .frame(width: Space.s2, height: Space.s2)
+                        .help(language)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, Space.s3 - 2)
             .frame(maxWidth: .infinity, minHeight: Picker.rowHeight, alignment: .leading)
             .background(
-                on ? GlassInk.selection : hover ? GlassInk.well : .clear, in: coreShape(Radius.control)
+                on ? GlassInk.selection : hover || current ? GlassInk.well : .clear, in: coreShape(Radius.control)
             )
             .contentShape(coreShape(Radius.control))
+            .opacity(repo.taken ? Picker.takenOpacity : 1)
         }
         .buttonStyle(.plain)
+        .disabled(repo.taken)
         .onHover { hover = $0 }
         .animation(Motion.out(Motion.hover), value: hover)
-        .help(on ? "Remove \(repo.fullName)" : "Add \(repo.fullName)")
+        .help(repo.taken ? "Already in this project" : on ? "Remove \(repo.fullName)" : "Add \(repo.fullName)")
         .accessibilityLabel(repo.fullName)
         .accessibilityValue(on ? "Picked" : "Not picked")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
@@ -281,7 +346,7 @@ private struct ProjectDetails: View {
                 "Core filled these in from \(draft.picks.count == 1 ? "1 repo" : "\(draft.picks.count) repos"). Change anything you like."
             )
             .foregroundStyle(GlassInk.secondary)
-            // The id it will get is unknown until Core makes it: the name stands in for the preview.
+            // The picture follows the slot, not the id (unknown until Core makes it): the next slot is the one it gets.
             ProjectArt(id: draft.trimmedName.lowercased(), slot: model.stores.projects.records.count, drifts: false)
                 .frame(height: Picker.previewHeight)
                 .clipShape(coreShape(Radius.cardMac))
@@ -339,8 +404,10 @@ private struct ProjectDetails: View {
         }
     }
 
+    /// Online machines first, each group in the stores' order.
     private var machines: [CoreSelectOption<String>] {
-        model.stores.runners.records.map {
+        let all = model.stores.runners.records
+        return (all.filter(\.online) + all.filter { !$0.online }).map {
             CoreSelectOption(
                 $0.id, $0.name, symbol: "desktopcomputer",
                 note: $0.online ? "online" : "offline, its AI Sessions wait until it is back")
@@ -423,4 +490,5 @@ private enum Picker {
     static let previewHeight: CGFloat = 112
     static let labelWidth: CGFloat = 120
     static let branchWidth: CGFloat = 176
+    static let takenOpacity: Double = 0.5
 }

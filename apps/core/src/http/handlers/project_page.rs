@@ -42,7 +42,8 @@ pub async fn timeline(
     project: Project,
     Query(page): Query<Page>,
 ) -> laravel::Result<Json<Timeline>> {
-    let project = live(project)?;
+    let mut project = live(project)?;
+    project.load(Project::repos_in_order()).await?;
     let timeline =
         project_timeline::page(&project, page.days, page.before.as_deref(), page.limit).await?;
     Ok(Json(timeline))

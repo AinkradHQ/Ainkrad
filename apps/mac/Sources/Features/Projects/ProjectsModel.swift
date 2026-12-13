@@ -23,6 +23,8 @@ final class ProjectsModel {
     var draft: NewProjectDraft?
     /// The repos the GitHub login can reach, for the sheet.
     private(set) var repos = RepoList.loading
+    /// What GitHub's search found for a typed search, beyond the repos listed (Core lists only the 100 pushed last).
+    private(set) var searched: (query: String, repos: [GitHubRepo]) = ("", [])
     var creating = false
     /// Why Create Project failed, shown above its buttons.
     var problem: String?
@@ -31,6 +33,8 @@ final class ProjectsModel {
     /// The same facts per repo, for the project's page.
     var repoFacts: [String: ProjectFacts] = [:]
     @ObservationIgnored private var asked: Set<String> = []
+    /// A card's facts failed to load and a toast said so: one toast for the gallery, not one per card.
+    @ObservationIgnored private var toldFactsFailed = false
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Opens an AI Session in its own window.
     @ObservationIgnored var openSession: (String) -> Void = { _ in }
@@ -58,8 +62,15 @@ final class ProjectsModel {
     /// Projects whose name or repos match the search, by name.
     var shown: [Project] { stores.projects.records.filter { query.isEmpty || $0.matches(query) } }
 
-    /// A project's place among all projects, which picks its picture's colour (the mockup: neighbours never share one).
-    func slot(of project: String) -> Int? { stores.projects.records.firstIndex { $0.id == project } }
+    /// A project's place among all projects, oldest first, which picks its picture (the mockup: neighbours never share a
+    /// colour). By creation, so renaming or adding a project never repaints another, and a new one takes the next slot.
+    func slot(of project: String) -> Int? {
+        Self.slot(of: project, in: stores.projects.records)
+    }
+
+    static func slot(of project: String, in all: [Project]) -> Int? {
+        all.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }.firstIndex { $0.id == project }
+    }
 
     func sessions(of project: String) -> [Session] { stores.sessions.records.filter { $0.projectId == project } }
 
@@ -72,9 +83,13 @@ final class ProjectsModel {
         do {
             let answer = try await core.call { try await $0.getProjectFacts(path: .init(id: project)).ok.body.json }
             keep(answer, of: project)
+            toldFactsFailed = false
         } catch {
-            // ponytail: a failed load stays missing until the next launch; retry on reconnect if it shows.
+            // ponytail: a failed load stays missing until the card shows again; retry on reconnect if it matters.
             asked.remove(project)
+            guard !toldFactsFailed else { return }
+            toldFactsFailed = true
+            showToast(ToastItem("Unable to load the projects' facts from GitHub. \(error.line)", kind: .error))
         }
     }
 
@@ -97,6 +112,8 @@ final class ProjectsModel {
         problem = nil
         var draft = NewProjectDraft()
         draft.runnerID = (stores.runners.records.first(where: \.online) ?? stores.runners.records.first)?.id
+        draft.used = Set(
+            stores.projects.records.flatMap { $0.repoList.map { Project.fullName($0.repoUrl).lowercased() } })
         self.draft = draft
         Task { await loadRepos() }
     }
@@ -117,6 +134,26 @@ final class ProjectsModel {
         } catch {
             repos = .failed("Unable to reach your Core. Check that it is running.")
         }
+    }
+
+    /// Asks GitHub's search for a typed search of 2 characters or more, after the field has rested ~300 ms (the caller's
+    /// task is cancelled by the next keystroke). A failed search keeps the listed repos only; nothing to say.
+    func searchGitHub(_ text: String) async {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, case .search = NewProjectDraft.read(text) else { return }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled, let core = connection(),
+            let found = try? await core.call({ try await $0.listGithubRepos(query: .init(q: text)).ok.body.json }),
+            draft?.query.trimmingCharacters(in: .whitespacesAndNewlines) == text
+        else { return }
+        searched = (text, found)
+    }
+
+    /// The repos a search shows: the listed ones that match, then what GitHub's search found for the same words.
+    func hits(_ draft: NewProjectDraft) -> [GitHubRepo] {
+        guard case .loaded(let all) = repos else { return [] }
+        let remote = searched.query == draft.query.trimmingCharacters(in: .whitespacesAndNewlines) ? searched.repos : []
+        return NewProjectDraft.merge(draft.matches(all), remote)
     }
 
     /// Loads each picked repo's branches once, when the second step opens; a repo keeps its default branch meanwhile.

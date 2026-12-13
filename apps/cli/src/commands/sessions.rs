@@ -139,11 +139,35 @@ pub fn diff(id: &str, json: bool) -> Result<()> {
     } else if files.is_empty() {
         println!("No changes yet.");
     } else {
-        for file in files {
-            print!("{}", file["patch"].as_str().unwrap_or_default());
+        // Across repos, each path starts with its repo's folder, as in the session: one patch that applies there.
+        let repos: std::collections::HashSet<_> =
+            files.iter().filter_map(|f| f["repo"].as_str()).collect();
+        for file in &files {
+            let patch = file["patch"].as_str().unwrap_or_default();
+            match file["repo"].as_str() {
+                Some(repo) if repos.len() > 1 => print!("{}", in_repo(patch, repo)),
+                _ => print!("{patch}"),
+            }
         }
     }
     Ok(())
+}
+
+/// `patch` with its `a/` and `b/` paths moved under `repo/`.
+fn in_repo(patch: &str, repo: &str) -> String {
+    let moved = |line: &str| -> String {
+        if let Some(rest) = line.strip_prefix("diff --git a/") {
+            let rest = rest.replacen(" b/", &format!(" b/{repo}/"), 1);
+            format!("diff --git a/{repo}/{rest}")
+        } else if let Some(rest) = line.strip_prefix("--- a/") {
+            format!("--- a/{repo}/{rest}")
+        } else if let Some(rest) = line.strip_prefix("+++ b/") {
+            format!("+++ b/{repo}/{rest}")
+        } else {
+            line.to_owned()
+        }
+    };
+    patch.split_inclusive('\n').map(moved).collect()
 }
 
 /// The connection, once `id` is checked to be a session id: it goes into the request path.
@@ -158,6 +182,20 @@ fn for_session(id: &str) -> Result<Connection> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_patch_moves_under_its_repo() {
+        let patch = "diff --git a/README.md b/README.md\nindex 1..2 100644\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n a\n+b\n";
+        assert_eq!(
+            super::in_repo(patch, "web"),
+            "diff --git a/web/README.md b/web/README.md\nindex 1..2 100644\n--- a/web/README.md\n+++ b/web/README.md\n@@ -1 +1,2 @@\n a\n+b\n"
+        );
+        // A new file's `--- /dev/null` stays as it is.
+        assert_eq!(
+            super::in_repo("--- /dev/null\n+++ b/x\n", "web"),
+            "--- /dev/null\n+++ b/web/x\n"
+        );
+    }
+
     #[test]
     fn only_session_ids_reach_the_request_path() {
         for id in [

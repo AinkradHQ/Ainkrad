@@ -48,7 +48,7 @@ struct ProjectCard: View {
         .coreRise(shown, index)
         .onAppear { shown = true }
         .task(id: project.id) { await model.loadFacts(project.id) }
-        .accessibilityLabel(project.name)
+        .accessibilityLabel(pulse.spoken.isEmpty ? project.name : "\(project.name), \(pulse.spoken)")
     }
 
     private func art(_ pulse: ProjectPulse, runner: Runner?) -> some View {
@@ -82,12 +82,24 @@ struct ProjectCard: View {
         }
     }
 
+    /// The repos as chips, as many as the column's width takes, then "+N" for the rest (named on hover).
     private func repoRow(_ runner: Runner?) -> some View {
         let repos = project.repoList
-        return HStack(spacing: Space.s1) {
-            Text(repos.count == 1 ? "1 repo" : "\(repos.count) repos")
-            ForEach(repos, id: \.id) { repo in RepoChip(name: repo.name, help: Project.fullName(repo.repoUrl)) }
-            if let runner { Text("· \(runner.name)").lineLimit(1) }
+        return ViewThatFits(in: .horizontal) {
+            ForEach((0...repos.count).reversed(), id: \.self) { shown in
+                HStack(spacing: Space.s1) {
+                    Text(repos.count == 1 ? "1 repo" : "\(repos.count) repos")
+                    ForEach(repos.prefix(shown), id: \.id) { repo in
+                        RepoChip(name: repo.name, help: Project.fullName(repo.repoUrl))
+                    }
+                    if shown < repos.count {
+                        RepoChip(
+                            name: "+\(repos.count - shown)",
+                            help: repos.dropFirst(shown).map { Project.fullName($0.repoUrl) }.joined(separator: ", "))
+                    }
+                    if let runner { Text("· \(runner.name)").lineLimit(1) }
+                }
+            }
         }
         .coreFont(size: MacTextSize.detail)
         .foregroundStyle(GlassInk.tertiary)
@@ -120,7 +132,7 @@ private struct LiveLines: View {
                         Text(live.kind.word).fontWeight(.semibold).foregroundStyle(ink(live.kind)).fixedSize()
                         Text(live.title).foregroundStyle(GlassInk.secondary).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Space.s2)
-                        Text(live.kind == .working ? "now" : SessionRow.ago(live.at, now: .now))
+                        Text(SessionRow.ago(live.at, now: .now))
                             .coreFont(size: MacTextSize.meta).monospacedDigit().foregroundStyle(GlassInk.tertiary)
                             .fixedSize()
                     }

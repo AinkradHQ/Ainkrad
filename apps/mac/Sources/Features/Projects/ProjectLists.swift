@@ -118,10 +118,22 @@ struct ProjectBranchesPage: View {
                 .fixedSize()
                 .help("Delete the picked branches on GitHub")
             }
-            if project.repoList.count > 1 && !narrow {
-                CoreTabs(
-                    "Repo", tabs: [CoreTab("all", "All Repos")] + project.repoList.map { CoreTab($0.name, $0.name) },
-                    selection: $repo)
+            if project.repoList.count > 1 {
+                if narrow {
+                    // Too narrow for the tabs: the same choice as a dropdown.
+                    CoreSelect(
+                        nil, selection: $repo,
+                        options: [CoreSelectOption("all", "All Repos")]
+                            + project.repoList.map { CoreSelectOption($0.name, $0.name) }
+                    )
+                    .fixedSize()
+                    .help("Show one repo's branches")
+                } else {
+                    CoreTabs(
+                        "Repo",
+                        tabs: [CoreTab("all", "All Repos")] + project.repoList.map { CoreTab($0.name, $0.name) },
+                        selection: $repo)
+                }
             }
             CoreTabs(
                 "Show",

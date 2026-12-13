@@ -243,6 +243,31 @@ struct SessionListTests {
         #expect(session.suggestedBranch == "fix/fix-the-login-redirect")
     }
 
+    @MainActor @Test func aSessionAcrossReposHasABranchAndPullRequestPerRepo() {
+        var session = session("a", "p1", .waiting)
+        session.branches = [
+            .init(repo: "api", name: "feat/one", prUrl: nil),
+            .init(repo: "web", name: "feat/one", prUrl: "https://x/pull/1"),
+            .init(repo: "api", name: "feat/two", prUrl: nil),
+        ]
+        #expect(session.spansRepos)
+        #expect(session.repoHeads.map { "\($0.repo ?? "")/\($0.name)" } == ["api/feat/two", "web/feat/one"])
+        #expect(session.pullRequest("feat/one", in: "web")?.absoluteString == "https://x/pull/1")
+        #expect(session.pullRequest("feat/one", in: "api") == nil)
+        session.branches = [.init(repo: "api", name: "feat/one", prUrl: nil)]
+        #expect(!session.spansRepos && session.repoHeads.isEmpty)
+    }
+
+    @Test func changesGroupByRepoOnlyAcrossRepos() {
+        let api = Changes.File(path: "README.md", status: "modified", patch: "", repo: "api")
+        let web = Changes.File(path: "README.md", status: "modified", patch: "", repo: "web")
+        let groups = Changes.byRepo([api, web])
+        #expect(groups.map(\.repo) == ["api", "web"])
+        #expect(api.id != web.id)
+        let one = Changes.byRepo([api])
+        #expect(one.count == 1 && one[0].repo == nil)
+    }
+
     private func until(_ done: @MainActor () async -> Bool) async throws {
         for _ in 0..<300 where !(await done()) { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await done())

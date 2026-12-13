@@ -242,20 +242,50 @@ pub(crate) async fn token() -> Option<String> {
         .flatten()
 }
 
-/// `GET /github/repos?q=`: the repos the login reaches, most recently pushed first, or a search.
+/// The most repos a search looks through: GitHub pages `/user/repos` by 100.
+const MOST_REPOS: usize = 1000;
+
+/// `GET /github/repos?q=`: the repos the login reaches, most recently pushed first. With `q`, only
+/// those whose `owner/name` holds it: GitHub's own search would also find strangers' public repos.
 /// A token GitHub refuses is deleted, so sessions stop carrying it and the app asks to log in.
 pub async fn repos(q: Option<&str>) -> laravel::Result<Vec<GitHubRepo>> {
     let token = token()
         .await
         .ok_or_else(|| problem(409, "Log in to GitHub first."))?;
-    let request = match q.map(str::trim).filter(|q| !q.is_empty()) {
-        Some(q) => {
-            client::get(format!("{API}/search/repositories")).query([("q", q), ("per_page", "100")])
-        }
-        None => client::get(format!("{API}/user/repos"))
-            .query([("per_page", "100"), ("sort", "pushed")]),
+    let Some(q) = q
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_lowercase)
+    else {
+        return repo_page(&token, 1).await;
     };
-    let response = request.token(&token).accept_json().await?;
+    let mut found = Vec::new();
+    for page in 1..=(MOST_REPOS / 100) {
+        let repos = repo_page(&token, page).await?;
+        let last = repos.len() < 100;
+        found.extend(
+            repos
+                .into_iter()
+                .filter(|r| r.full_name.to_lowercase().contains(&q)),
+        );
+        if last {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+/// One page (100) of the repos the login reaches, most recently pushed first.
+async fn repo_page(token: &str, page: usize) -> laravel::Result<Vec<GitHubRepo>> {
+    let response = client::get(format!("{API}/user/repos"))
+        .query([
+            ("per_page", "100".to_owned()),
+            ("sort", "pushed".to_owned()),
+            ("page", page.to_string()),
+        ])
+        .token(token)
+        .accept_json()
+        .await?;
     if response.status() == 401 {
         return Err(refused().await?);
     }
@@ -263,13 +293,7 @@ pub async fn repos(q: Option<&str>) -> laravel::Result<Vec<GitHubRepo>> {
         tracing::warn!(status = %response.status(), "GitHub didn't list repos");
         return Err(problem(502, "GitHub didn't answer. Try again."));
     }
-    let body: serde_json::Value = response.json()?;
-    let items = if q.is_some_and(|q| !q.trim().is_empty()) {
-        body["items"].clone()
-    } else {
-        body
-    };
-    serde_json::from_value::<Vec<GitHubRepo>>(items).map_err(|error| {
+    response.json::<Vec<GitHubRepo>>().map_err(|error| {
         tracing::warn!(%error, "GitHub listed repos in a shape Core doesn't know");
         problem(502, "GitHub's answer couldn't be read. Try again.")
     })
@@ -390,6 +414,11 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
         (None, 200) => Ok(response.json::<serde_json::Value>()?["default_branch"]
             .as_str()
             .map(str::to_owned)),
+        // Signed in, and GitHub says no such repo: a project on it would never fetch, branch or open a pull request.
+        (None, 404) => Err(problem(
+            422,
+            format!("Can't find {owner}/{repo} on GitHub, or your GitHub account can't open it."),
+        )),
         _ => Ok(None),
     }
 }
@@ -419,7 +448,10 @@ pub async fn open_pr(
         .accept_json()
         .json(json!({ "title": title, "head": head, "base": base, "body": body }))
         .await?;
+    // The project page's facts list open pull requests: drop the cached ones so it shows this one at once.
+    let facts = crate::project_facts::cache_key(&owner, &repo);
     if response.successful() {
+        laravel::cache::forget(&facts).await?;
         let pr: serde_json::Value = response.json()?;
         return pr["html_url"]
             .as_str()
@@ -437,6 +469,7 @@ pub async fn open_pr(
         .await?;
     let found: serde_json::Value = open.json().unwrap_or_default();
     if let Some(url) = found[0]["html_url"].as_str() {
+        laravel::cache::forget(&facts).await?;
         return Ok(url.to_owned());
     }
     tracing::warn!(status = %response.status(), "GitHub didn't open a pull request");

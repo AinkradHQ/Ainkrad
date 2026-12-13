@@ -64,10 +64,11 @@ pub fn add(
 }
 
 /// `ainkrad project facts [<name>]`.
-pub fn facts(name: Option<&str>, json: bool) -> Result<()> {
+pub fn facts(name: Option<&str>, refresh: bool, json: bool) -> Result<()> {
     let connection = Connection::load()?;
     let id = project_id(&connection, name)?;
-    let facts: ProjectFacts = connection.get(&format!("/api/projects/{id}/facts"))?;
+    let query = if refresh { "?refresh=true" } else { "" };
+    let facts: ProjectFacts = connection.get(&format!("/api/projects/{id}/facts{query}"))?;
     show(json, &facts, |facts| facts_table(&facts.repos));
     Ok(())
 }
@@ -117,7 +118,7 @@ fn name_and_repos(items: Vec<String>, repos: Vec<String>) -> Result<(String, Vec
     let urls: Vec<String> = typed.iter().chain(&repos).map(|r| repo_url(r)).collect();
     match (names.as_slice(), urls.first()) {
         ([name], _) => Ok((name.clone(), urls)),
-        ([], Some(first)) => Ok((ProjectRepo::name_from_url(first).to_owned(), urls)),
+        ([], Some(_)) => Ok((shared_name(&urls), urls)),
         ([], None) => Err(Error::Cli(
             "Name the project, or give its repos: ainkrad project add owner/name".into(),
         )),
@@ -126,6 +127,29 @@ fn name_and_repos(items: Vec<String>, repos: Vec<String>) -> Result<(String, Vec
             names.join(", ")
         ))),
     }
+}
+
+/// A project's name from its repos, as the app picks it: their shared prefix (ledger-api + ledger-web =
+/// "Ledger"), else the first repo's name, in title case.
+fn shared_name(urls: &[String]) -> String {
+    let names: Vec<&str> = urls.iter().map(|u| ProjectRepo::name_from_url(u)).collect();
+    let mut prefix = names[0].to_owned();
+    for name in &names[1..] {
+        while !name.starts_with(&prefix) {
+            prefix.pop();
+        }
+    }
+    let prefix = prefix.trim_end_matches(['-', '_', '.']);
+    let base = if names.len() > 1 && prefix.chars().count() > 2 {
+        prefix
+    } else {
+        names[0]
+    };
+    base.split(['-', '_', '.'])
+        .filter(|w| !w.is_empty())
+        .map(|w| w[..1].to_uppercase() + &w[1..])
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The names of a project's repos, or `-` for none.
@@ -179,7 +203,16 @@ mod tests {
         let web = "https://github.com/example/lanterna-web.git".to_owned();
         assert_eq!(
             typed(&["example/lanterna-api", "example/lanterna-web"], &[]),
-            Some(("lanterna-api".into(), vec![api.clone(), web.clone()]))
+            Some(("Lanterna".into(), vec![api.clone(), web.clone()]))
+        );
+        // One repo, or repos with no shared start: the first one's name, in title case.
+        assert_eq!(
+            typed(&["example/ledger-api"], &[]).map(|(name, _)| name),
+            Some("Ledger Api".into())
+        );
+        assert_eq!(
+            typed(&["example/api", "example/web"], &[]).map(|(name, _)| name),
+            Some("Api".into())
         );
         assert_eq!(
             typed(

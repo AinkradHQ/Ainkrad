@@ -55,10 +55,13 @@ async fn logging_in_stores_the_token_for_sessions_and_lists_repos(app: Applicati
         .with(
             "api.github.com/user/repos*",
             client::sequence()
-                .push(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true, "id": 1 }]))
+                .push(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true, "id": 1, "language": "Swift", "pushed_at": "2026-12-12T09:30:00Z" }]))
+                .push(json!([
+                    { "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true },
+                    { "full_name": "example/Other", "clone_url": "https://github.com/example/other.git", "default_branch": "dev", "private": false }
+                ]))
                 .push(client::response().status(401)),
         )
-        .with("api.github.com/search/repositories*", json!({ "items": [{ "full_name": "example/other", "clone_url": "https://github.com/example/other.git", "default_branch": "dev", "private": false }] }))
         .with("api.github.com/user", json!({ "login": "octo-tester" }))
         .prevent_stray_requests();
 
@@ -119,13 +122,14 @@ async fn logging_in_stores_the_token_for_sessions_and_lists_repos(app: Applicati
         .token(&token)
         .await
         .assert_ok()
-        .assert_json(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true }]));
-    app.get("/api/github/repos?q=other")
+        .assert_json(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true, "language": "Swift", "pushed_at": "2026-12-12T09:30:00Z" }]));
+    // A search looks only through the repos the login reaches, any case; never GitHub's public search.
+    app.get("/api/github/repos?q=OTHER")
         .token(&token)
         .await
         .assert_ok()
-        .assert_json(json!([{ "full_name": "example/other", "clone_url": "https://github.com/example/other.git", "default_branch": "dev", "private": false }]));
-    http.assert_sent(|r| r.url().contains("search/repositories") && r.url().contains("q=other"));
+        .assert_json(json!([{ "full_name": "example/Other", "clone_url": "https://github.com/example/other.git", "default_branch": "dev", "private": false }]));
+    http.assert_not_sent(|r| r.url().contains("search/repositories"));
 
     // A token GitHub refuses is dropped: sessions stop carrying it and the app asks again.
     app.get("/api/github/repos")
@@ -194,6 +198,10 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
             "api.github.com/repos/example/demo",
             json!({ "default_branch": "development" }),
         )
+        .with(
+            "api.github.com/repos/example/gone",
+            client::response().status(404),
+        )
         .with("api.github.com/user", json!({ "login": "octo-tester" }))
         .prevent_stray_requests();
     let create =
@@ -225,6 +233,11 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
         .await
         .assert_status(422)
         .assert_see("The repo has no branch with that name");
+    // A repo GitHub can't find is refused: a project on it could never fetch, branch or open a pull request.
+    create(json!({ "name": "g", "repos": [{ "url": "https://github.com/example/gone" }] }))
+        .await
+        .assert_status(422)
+        .assert_see("Can't find example/gone on GitHub");
     // Each repo of a project gets its branch the same way, at creation and when added.
     let several =
         create(json!({ "name": "f", "repos": [{ "url": "https://github.com/example/demo.git" }] }))
