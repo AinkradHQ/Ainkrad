@@ -320,24 +320,25 @@ private struct RepoRow: View {
     @Environment(ProjectsModel.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.s1) {
-            row
-            if let facts, facts.fetchState == .ok {
-                HStack(alignment: .bottom, spacing: Space.s3) {
-                    LanguageBar(facts.languages.map { LanguageShare($0.name, $0.share) }).frame(maxWidth: .infinity)
-                    Sparkline(weekly: facts.weeklyCommits, caption: ProjectCard.commits(facts.commitsThisMonth))
-                }
-                .padding(.leading, Space.s8 - Space.s1)
-                .padding(.trailing, Space.s2)
-                .padding(.bottom, Space.s2)
-            }
-        }
-        .help(Project.fullName(repo.repoUrl))
+        // The mockup's row: the main language's colour, the name and the default branch's last commit. The languages
+        // and the commits live on the gallery card.
+        row.help(helpText)
+    }
+
+    private var dot: Color {
+        guard let facts, facts.fetchState != .cantFetch else { return facts == nil ? GlassInk.slate : GlassInk.amber }
+        return facts.languages.first.map { LanguageBar.colour($0.name) } ?? GlassInk.slate
+    }
+
+    private var helpText: String {
+        let languages = facts?.languages.map { "\($0.name) \(Int(($0.share * 100).rounded()))%" } ?? []
+        return ([Project.fullName(repo.repoUrl)] + (languages.isEmpty ? [] : [languages.joined(separator: ", ")]))
+            .joined(separator: " · ")
     }
 
     private var row: some View {
         WorkRow(title: repo.name) {
-            StatusDot(color: facts?.fetchState == .cantFetch ? GlassInk.amber : GlassInk.slate)
+            StatusDot(color: dot)
         } sub: {
             status
         } actions: {
@@ -425,7 +426,7 @@ private struct FirstSession: View {
         .frame(maxWidth: FirstLayout.width)
         .padding(Space.s6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .coreWell(radius: Radius.pane)
+        .coreIsland()
     }
 }
 

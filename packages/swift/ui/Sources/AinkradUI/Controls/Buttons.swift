@@ -62,13 +62,14 @@ private struct CoreButtonBody: View {
             kind == .quietDanger
             ? GlassInk.redInk : kind == .prominent ? palette.accent.buttonInk : solid ? .white : GlassInk.primary
         HStack(spacing: Space.s2) {
-            label
+            // The icon answers the pointer (the old Core app): it bounces when the pointer enters and when pressed.
+            label.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
             // The key that runs this button, shown on it (Ahmed, 2026-11-05 and again 2026-11-21: every action keyboard
             // driven, the key visible).
             if let keycap { KeycapChip(keycap, style: .button(solid: solid)) }
         }
         .help(keycap ?? "")
-        .coreFont(size: size.text, weight: .semibold)
+        .coreFont(size: size.text, weight: .medium)
         .foregroundStyle(ink)
         .frame(minHeight: size.height)
         .padding(.horizontal, size == .small ? Space.s2 : Space.s3)
@@ -174,7 +175,7 @@ public struct CoreIconButton: View {
         }
         .buttonStyle(
             CoreControlStyle { label, state in
-                label
+                label.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
                     .background(
                         selected ? GlassInk.selection : state.hover ? GlassInk.dimHover : .clear,
                         in: coreShape(Radius.control)

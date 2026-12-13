@@ -51,7 +51,7 @@ struct Island<Accessory: View, Content: View>: View {
         }
         .padding(Space.s4)
         .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
-        .coreWell(radius: Radius.pane)
+        .coreIsland()
     }
 }
 

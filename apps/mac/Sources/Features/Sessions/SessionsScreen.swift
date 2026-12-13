@@ -22,15 +22,14 @@ struct SessionsScreen: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 SessionDetail()
+                    .coreIsland()
+                    .padding(Space.s3)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .overlay(alignment: .leading) {
                 if model.narrow, model.listOver {
-                    // Over the conversation it is an outer surface: the Look's background behind its card, never see-through.
+                    // Over the conversation: its own island, on the Look's background, never see-through.
                     SessionsSidebar(searchFocused: $searchFocused)
-                        .background {
-                            Color.clear.coreFrame(radius: Radius.cardMac).padding([.leading, .vertical], Space.s3)
-                        }
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
             }

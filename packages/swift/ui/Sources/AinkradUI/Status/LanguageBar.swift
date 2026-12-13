@@ -56,7 +56,7 @@ public struct LanguageBar: View {
     }
 
     /// The mockup's calm language colours (desaturated: no neon, no gold); any other language gets a quiet slate.
-    static func colour(_ name: String) -> Color {
+    public static func colour(_ name: String) -> Color {
         Bar.colours[name].map { Color(hex: $0) } ?? GlassInk.slate
     }
 }

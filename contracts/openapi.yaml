@@ -541,6 +541,37 @@ paths:
         "409": { description: "Not logged in to GitHub, or GitHub no longer accepts the login (the token is then deleted)" }
         "502": { description: "GitHub didn't answer" }
 
+  /github/repos/{owner}/{repo}/branches:
+    parameters:
+      - { name: owner, in: path, required: true, schema: { type: string } }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listGithubBranches
+      tags: [GitHub]
+      summary: A repo's branches for the New Project branch picker, the default first, then by name (at most 1000)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [default_branch, branches]
+                properties:
+                  default_branch: { type: string }
+                  branches:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, protected]
+                      properties:
+                        name: { type: string }
+                        protected: { type: boolean }
+              example: { default_branch: main, branches: [{ name: main, protected: true }, { name: "feat/login", protected: false }] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Not logged in to GitHub, or GitHub no longer accepts the login (the token is then deleted)" }
+        "502": { description: "GitHub didn't answer" }
+
   /sessions:
     get:
       operationId: listSessions

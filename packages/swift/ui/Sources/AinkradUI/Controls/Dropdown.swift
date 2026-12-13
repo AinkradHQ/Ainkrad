@@ -35,7 +35,9 @@ public struct CoreDropdownItem: Identifiable {
 /// A glass dropdown (Ahmed, 2026-11-06: menus are glass, not the system's): a button that toggles a small panel under it,
 /// the one frame, with a row per item. Hover tints a row; ↑ ↓ move the highlight, Return runs it, Esc or a click outside
 /// closes. While open the button holds keyboard focus, so the keys reach the menu and nothing else. The panel fades in
-/// and rises a few points. A right-click menu draws the same panel: `coreContextMenu`.
+/// and rises a few points. A right-click menu draws the same panel: `coreContextMenu`. A long list scrolls (at most
+/// `mostRows` rows show) and gets a search field at its top that filters the rows as you type; ↑ ↓ and Return still work
+/// from the field.
 public struct CoreDropdown<Label: View>: View {
     @Environment(\.corePalette) private var palette
     let items: [CoreDropdownItem]
@@ -49,15 +51,37 @@ public struct CoreDropdown<Label: View>: View {
     @State private var triggerFrame = CGRect.zero
     @State private var panelFrame = CGRect.zero
     @State private var menuID = UUID()
+    @State private var query = ""
+    let searchable: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.coreMenuHost) private var host
 
     /// `isPresented` lets the owner see (and set) whether the panel is open, e.g. to keep its trigger visible.
-    public init(items: [CoreDropdownItem], isPresented: Binding<Bool>? = nil, @ViewBuilder label: () -> Label) {
+    /// `searchable` shows the search field; left out, a list longer than `searchFrom` rows gets one.
+    public init(
+        items: [CoreDropdownItem], isPresented: Binding<Bool>? = nil, searchable: Bool? = nil,
+        @ViewBuilder label: () -> Label
+    ) {
         self.items = items
         self.isPresented = isPresented
+        self.searchable = searchable
         self.label = label()
     }
+
+    /// The most rows a panel shows before it scrolls.
+    static var mostRows: Int { 10 }
+    /// A list longer than this gets a search field, unless the caller says otherwise.
+    static var searchFrom: Int { 8 }
+
+    private var searches: Bool { searchable ?? (items.count > Self.searchFrom) }
+
+    /// The rows the search leaves: every row while it is empty.
+    private var shown: [CoreDropdownItem] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? items : items.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    private var rowStep: CGFloat { MacSize.controlMd + Space.s1 + Space.s1 }
 
     private var open: Bool {
         get { isPresented?.wrappedValue ?? ownOpen }
@@ -74,15 +98,7 @@ public struct CoreDropdown<Label: View>: View {
         }
         .buttonStyle(.plain)
         .focusable().focused($focused).focusEffectDisabled()
-        .onKeyPress(keys: [.upArrow, .downArrow, .return, .keypadEnter]) { press in
-            guard open else { return .ignored }
-            switch press.key {
-            case .upArrow: move(-1)
-            case .downArrow: move(1)
-            default: if items.indices.contains(selected), items[selected].enabled { choose(items[selected]) }
-            }
-            return .handled
-        }
+        .onKeyPress(keys: [.upArrow, .downArrow, .return, .keypadEnter]) { press in key(press) }
         .background(
             GeometryReader { g in
                 Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in triggerFrame = f }
@@ -103,13 +119,16 @@ public struct CoreDropdown<Label: View>: View {
         .animation(Motion.out(Motion.ui), value: open)
         .onChange(of: open) { _, now in
             if now {
+                query = ""
                 selected = items.firstIndex { $0.checked && $0.enabled } ?? items.firstIndex { $0.enabled } ?? 0
-                focused = true
+                // With a search field, the field takes the keys (it focuses itself); otherwise the button holds them.
+                if !searches { focused = true }
                 watchClicks()
             } else {
                 stop()
             }
         }
+        .onChange(of: query) { _, _ in selected = shown.firstIndex { $0.enabled } ?? 0 }
         .onDisappear { stop() }
         .coreEscape(active: open) {
             open = false
@@ -119,7 +138,31 @@ public struct CoreDropdown<Label: View>: View {
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in choice(item, on: i == selected) }
+            if searches {
+                MenuSearch(text: $query) { press in key(press) }
+            }
+            if shown.isEmpty {
+                Text("No matches").coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.tertiary)
+                    .padding(.horizontal, Space.s3)
+                    .frame(height: MacSize.controlMd + Space.s1)
+            } else if items.count > Self.mostRows {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        rows
+                    }
+                    .scrollIndicators(.automatic)
+                    .modifier(
+                        MenuListHeight(
+                            rows: CGFloat(min(shown.count, Self.mostRows)) * rowStep - Space.s1,
+                            chrome: Space.s1 * 2 + 2 + (searches ? MacSize.controlMd + Space.s1 : 0))
+                    )
+                    .onChange(of: selected) { _, i in
+                        if shown.indices.contains(i) { proxy.scrollTo(shown[i].id) }
+                    }
+                }
+            } else {
+                rows
+            }
         }
         .padding(Space.s1)
         .frame(minWidth: max(Space.s8 * 6, triggerFrame.width), alignment: .leading)
@@ -132,6 +175,25 @@ public struct CoreDropdown<Label: View>: View {
             }
         )
         .accessibilityElement(children: .contain)
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: Space.s1) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { i, item in
+                choice(item, on: i == selected).id(item.id)
+            }
+        }
+    }
+
+    /// ↑ ↓ move the highlight and Return runs it, from the button or the search field.
+    private func key(_ press: KeyPress) -> KeyPress.Result {
+        guard open else { return .ignored }
+        switch press.key {
+        case .upArrow: move(-1)
+        case .downArrow: move(1)
+        default: if shown.indices.contains(selected), shown[selected].enabled { choose(shown[selected]) }
+        }
+        return .handled
     }
 
     private func choice(_ item: CoreDropdownItem, on: Bool) -> some View {
@@ -176,10 +238,12 @@ public struct CoreDropdown<Label: View>: View {
 
     private var checks: Bool { items.contains { $0.checked } }
 
-    /// The panel's height before it is drawn: rows, gaps, padding and rim. Decides whether it opens below or above.
+    /// The panel's height before it is drawn: search field, rows, gaps, padding and rim. Decides whether it opens below
+    /// or above.
     private var estimatedHeight: CGFloat {
-        let n = CGFloat(items.count)
-        return n * (MacSize.controlMd + Space.s1) + max(n - 1, 0) * Space.s1 + Space.s1 * 4
+        let n = CGFloat(min(max(items.count, 1), Self.mostRows))
+        let search = searches ? MacSize.controlMd + Space.s1 : 0
+        return search + n * (MacSize.controlMd + Space.s1) + max(n - 1, 0) * Space.s1 + Space.s1 * 4
     }
 
     private func choose(_ item: CoreDropdownItem) {
@@ -188,30 +252,36 @@ public struct CoreDropdown<Label: View>: View {
     }
 
     private func move(_ step: Int) {
-        guard !items.isEmpty else { return }
+        let list = shown
+        guard !list.isEmpty else { return }
         var i = selected
-        for _ in items.indices {
-            i = (i + step + items.count) % items.count
-            if items[i].enabled { break }
+        for _ in list.indices {
+            i = (i + step + list.count) % list.count
+            if list[i].enabled { break }
         }
         selected = i
     }
 
-    /// A click outside both the button and the panel closes it, and still reaches what was clicked; scrolling closes it,
-    /// as a Mac menu does (the button may be leaving the screen). SwiftUI has no click-outside, so this one stays a monitor.
+    /// A click outside both the button and the panel closes it, and still reaches what was clicked; scrolling outside the
+    /// panel closes it, as a Mac menu does (the button may be leaving the screen), while scrolling a long list inside it
+    /// scrolls the list. SwiftUI has no click-outside, so this one stays a monitor.
     private func watchClicks() {
         #if os(macOS)
         guard monitor == nil else { return }
         let home = NSApp.keyWindow?.windowNumber
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { e in
             // Anything in another window closes it too: the frames below are this window's coordinates.
-            if e.type == .scrollWheel || e.window?.windowNumber != home {
+            if e.window?.windowNumber != home {
                 open = false
                 return e
             }
             let height = e.window?.contentView?.bounds.height ?? 0
             let p = CGPoint(x: e.locationInWindow.x, y: height - e.locationInWindow.y)
-            if !triggerFrame.contains(p) && !panelFrame.contains(p) { open = false }
+            if e.type == .scrollWheel {
+                if !panelFrame.contains(p) { open = false }
+            } else if !triggerFrame.contains(p) && !panelFrame.contains(p) {
+                open = false
+            }
             return e
         }
         #endif
@@ -222,6 +292,20 @@ public struct CoreDropdown<Label: View>: View {
         if let monitor { NSEvent.removeMonitor(monitor) }
         #endif
         monitor = nil
+    }
+}
+
+/// The search field at the top of a long menu: it focuses itself when the menu opens, so typing filters at once, and
+/// hands ↑ ↓ and Return to the menu.
+private struct MenuSearch: View {
+    @Binding var text: String
+    let key: (KeyPress) -> KeyPress.Result
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        CoreSearchField("Find", text: $text, focus: $focused)
+            .onKeyPress(keys: [.upArrow, .downArrow, .return, .keypadEnter]) { press in key(press) }
+            .onAppear { focused = true }
     }
 }
 
@@ -241,6 +325,20 @@ struct MenuRequestKey: PreferenceKey {
 extension EnvironmentValues {
     /// Set by the window's menu layer (`coreTheme`): dropdowns below it hand it their panel.
     @Entry var coreMenuHost = false
+    /// The height a menu has where the layer placed it: a long list shows fewer rows rather than run off the window.
+    @Entry var coreMenuRoom: CGFloat = .infinity
+}
+
+/// A long menu's list: its rows' height, or less when the room the menu layer gave it is shorter (the list scrolls).
+private struct MenuListHeight: ViewModifier {
+    let rows: CGFloat
+    /// What else the panel needs: padding, rim and the search field.
+    let chrome: CGFloat
+    @Environment(\.coreMenuRoom) private var room
+
+    func body(content: Content) -> some View {
+        content.frame(height: max(min(rows, room - chrome), MacSize.controlMd + Space.s1))
+    }
 }
 
 extension View {
@@ -272,6 +370,7 @@ struct MenuPlacement: View {
         let below = roomBelow >= height + Space.s2 || roomBelow >= roomAbove
         let leading = bounds.width - rect.minX >= Space.s8 * 10
         panel
+            .environment(\.coreMenuRoom, (below ? roomBelow : roomAbove) - Space.s2)
             .frame(
                 width: max(leading ? bounds.width - rect.minX : rect.maxX, 1), alignment: leading ? .leading : .trailing
             )

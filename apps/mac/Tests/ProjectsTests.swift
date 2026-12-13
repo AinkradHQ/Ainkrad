@@ -196,6 +196,23 @@ struct NewProjectDraftTests {
         #expect(!draft.canCreate)
     }
 
+    @Test func loadedBranchesPickTheDefaultOnlyWhereNoneIsChosenAndTheRequestSendsIt() {
+        var draft = NewProjectDraft()
+        draft.toggle(repo("orbit/ledger-api", branch: "development"))
+        draft.pickLink("orbit/ledger-docs")
+        #expect(draft.branchesToLoad == ["orbit/ledger-api", "orbit/ledger-docs"])
+        draft.keep(.loading, of: "orbit/ledger-docs")
+        #expect(draft.picks.map(\.branch) == ["development", ""])
+        draft.keep(.loaded(default: "trunk", names: ["trunk", "alpha"]), of: "orbit/ledger-docs")
+        draft.keep(.loaded(default: "development", names: ["development", "release"]), of: "orbit/ledger-api")
+        #expect(draft.picks.map(\.branch) == ["development", "trunk"])
+        #expect(draft.branchesToLoad.isEmpty)
+        draft.setBranch("release", of: "orbit/ledger-api")
+        // Loading again never overrides a branch already picked; a failed load keeps it too.
+        draft.keep(.failed("Can't find that repo."), of: "orbit/ledger-api")
+        #expect(draft.request.repos?.map(\.defaultBranch) == ["release", "trunk"])
+    }
+
     private func repo(_ full: String, branch: String = "main") -> GitHubRepo {
         GitHubRepo(fullName: full, cloneUrl: "https://github.com/\(full).git", defaultBranch: branch, _private: true)
     }

@@ -277,3 +277,73 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
         .assert_ok()
         .assert_json(json!({ "default_branch": "development" }));
 }
+
+#[laravel::test]
+async fn branches_list_the_default_first_then_by_name_across_pages(app: Application) {
+    let token = owner(&app).await;
+    app.get("/api/github/repos/example/demo/branches")
+        .token(&token)
+        .await
+        .assert_status(409)
+        .assert_see("Log in to GitHub first.");
+    let first: Vec<serde_json::Value> = (0..100)
+        .map(|i| json!({ "name": format!("feat/{i:03}"), "protected": false }))
+        .collect();
+    let http = client::fake()
+        .with("github.com/login/device/code", device_code())
+        .with(
+            "github.com/login/oauth/access_token",
+            json!({ "access_token": TOKEN, "scope": "repo" }),
+        )
+        .with(
+            "api.github.com/repos/example/demo/branches*",
+            client::sequence().push(json!(first)).push(json!([
+                { "name": "development", "protected": true },
+                { "name": "alpha" },
+            ])),
+        )
+        .with(
+            "api.github.com/repos/example/demo",
+            json!({ "default_branch": "development" }),
+        )
+        .with(
+            "api.github.com/repos/example/gone*",
+            client::response().status(404),
+        )
+        .with("api.github.com/user", json!({ "login": "octo-tester" }))
+        .prevent_stray_requests();
+    app.post("/api/github/login")
+        .token(&token)
+        .await
+        .assert_ok();
+    event(&app, &token, "github.logged_in").await;
+
+    let json = app
+        .get("/api/github/repos/example/demo/branches")
+        .token(&token)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(json["default_branch"], "development");
+    let names: Vec<&str> = json["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 102);
+    assert_eq!(&names[..3], ["development", "alpha", "feat/000"]);
+    assert_eq!(json["branches"][0]["protected"], true);
+    assert_eq!(json["branches"][1]["protected"], false);
+    http.assert_sent(|r| r.url().contains("branches") && r.url().contains("page=2"));
+
+    app.get("/api/github/repos/example/gone/branches")
+        .token(&token)
+        .await
+        .assert_status(404)
+        .assert_see("Can't find that repo, or your GitHub account can't open it.");
+    // App endpoints only.
+    app.get("/api/github/repos/example/demo/branches")
+        .await
+        .assert_status(401);
+}

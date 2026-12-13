@@ -6,7 +6,7 @@ import AppKit
 /// `io.ainkrad.snapshot.<pid>` with the PNG's path as its object: one copy answers when several run. Posting
 /// `io.ainkrad.run.<pid>` with a `ShellShortcut` name (`goProjects`, `newProject`, `cycleWidth`) runs that command, so a
 /// walk can move the copy without bringing it to the front. `io.ainkrad.debug.<pid>` takes `project:<name>`,
-/// `section:<overview|sessions|branches>`, `theme:<night|day|system>`, `session:<title>` or `list:` (⌃⌘S).
+/// `section:<overview|sessions|branches>`, `theme:<night|day|system>`, `session:<title>`, `list:` (⌃⌘S), and in New Project `pick:<owner/repo>` and `confirm:`.
 enum DebugSnapshot {
     @MainActor static func listen(_ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel) {
         DistributedNotificationCenter.default().addObserver(
@@ -18,6 +18,8 @@ enum DebugSnapshot {
                 switch key {
                 case "session": sessions.selection = sessions.stores.sessions.records.first { $0.title == value }?.id
                 case "list": sessions.toggleSidebar()
+                case "pick": projects.draft?.pickLink(value)
+                case "confirm": projects.draft?.step = .confirm
                 case "project": projects.open = projects.stores.projects.records.first { $0.name == value }?.id
                 case "section":
                     let all: [String: ProjectSection] = [

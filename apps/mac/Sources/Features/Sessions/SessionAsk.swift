@@ -1,0 +1,205 @@
+import AinkradKit
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// The tallest a plan to approve or an edit grows inside the ask before it scrolls.
+private let askPlanHeight: CGFloat = 320
+private let askDiffHeight: CGFloat = 180
+
+/// A permission request, docked on the box (the AI Sessions mockup): an icon and a question ("Run a command?"), what it
+/// is for, the command, edits or plan itself, then one row of equal buttons, Deny on the left and Allow once on the
+/// right. ⌘⏎ allows once, ⇧⌘⌫ denies (plain ⌘⌫ stays a text edit in the box). The agent's own words for each choice
+/// stay in the button's tooltip.
+struct AskDock: View {
+    let ask: SessionTimeline.Ask
+    /// The project's name, for "Always in <project>".
+    let project: String?
+    @Environment(SessionsModel.self) private var model
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack(alignment: .top, spacing: Space.s3) {
+                Image(systemName: symbol).coreFont(size: MacTextSize.body, weight: .medium)
+                    .foregroundStyle(GlassInk.secondary)
+                    .frame(width: MacSize.controlMd, height: MacSize.controlMd)
+                    .background(GlassInk.well, in: coreShape(Radius.control))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(question).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
+                    if let detail {
+                        Text(detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            content
+            HStack(spacing: Space.s2) {
+                ForEach(ordered, id: \.id) { option in
+                    let role = Role(option.kind)
+                    Button {
+                        Task { await model.answer(ask.id, option: option.id) }
+                    } label: {
+                        // A narrow window shortens "Always in Sandbox Duo" to "Always" rather than cut it.
+                        ViewThatFits(in: .horizontal) {
+                            Text(title(option, role)).lineLimit(1)
+                            Text(short(option, role)).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(CoreButtonStyle(role == .allowOnce ? .prominent : .secondary, size: .large))
+                    .modifier(AskKey(role: role))
+                    .help(option.name)
+                }
+            }
+            .disabled(model.sending)
+        }
+        .padding(Space.s3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .coreWell(active: true)
+        .transition(.opacity.combined(with: .offset(y: Space.s2)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(question)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let plan = ask.plan, !plan.isEmpty {
+            // The plan to approve: read it here, approve below, or say what to change in the box.
+            ScrollView {
+                CoreMarkdown(plan).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.s3)
+            }
+            .frame(maxHeight: askPlanHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            .coreWell(radius: Radius.control)
+        }
+        if let command = ask.command {
+            HStack(alignment: .top, spacing: Space.s2) {
+                Text(command).coreFont(size: MacTextSize.detail, design: .monospaced)
+                    .foregroundStyle(GlassInk.primary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .help("Copy the command")
+            }
+            .padding(Space.s3)
+            .coreWell(radius: Radius.control)
+        }
+        ForEach(Array(ask.diffs.enumerated()), id: \.offset) { _, diff in
+            Text(diff.path).coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.secondary)
+            CoreDiffView(DiffLine.lines(old: diff.oldText, new: diff.newText), maxHeight: askDiffHeight)
+        }
+        if ask.diffs.isEmpty, ask.command == nil, !ask.paths.isEmpty {
+            Text(ask.paths.joined(separator: ", ")).coreFont(size: MacTextSize.detail)
+                .foregroundStyle(GlassInk.secondary).lineLimit(2).truncationMode(.middle)
+        }
+    }
+
+    /// The mockup's question for each kind of step.
+    private var question: String {
+        switch ask.kind {
+        case .execute: "Run a command?"
+        case .edit: ask.diffs.count > 1 ? "Edit \(ask.diffs.count) files?" : "Edit a file?"
+        case .delete: "Delete files?"
+        case .move: "Move files?"
+        case .fetch: "Open a web page?"
+        case .switchMode: "Approve the plan?"
+        default: ask.title.isEmpty ? "Allow this step?" : "\(ask.title)?"
+        }
+    }
+
+    /// What it is for: the step's title when it says more than the command or question already does.
+    private var detail: String? {
+        if ask.kind == .switchMode { return "To change it, say what to change in the box, then send." }
+        let title = ask.title.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty, title != ask.command, ask.kind != nil, ask.kind != .other else { return nil }
+        return title
+    }
+
+    private var symbol: String {
+        switch ask.kind {
+        case .execute: "terminal"
+        case .edit, .delete, .move: "pencil"
+        case .fetch: "globe"
+        case .switchMode: "list.bullet.clipboard"
+        default: "hand.raised"
+        }
+    }
+
+    /// Deny first, then always, then allow once: the main choice sits on the right, as in a Mac dialog.
+    private var ordered: [SessionTimeline.AskOption] {
+        ask.options.enumerated().sorted { a, b in
+            let (ra, rb) = (Role(a.element.kind).order, Role(b.element.kind).order)
+            return ra == rb ? a.offset < b.offset : ra < rb
+        }
+        .map(\.element)
+    }
+
+    private func short(_ option: SessionTimeline.AskOption, _ role: Role) -> String {
+        switch role {
+        case .allowAlways: "Always"
+        case .rejectAlways: "Never"
+        default: title(option, role)
+        }
+    }
+
+    private func title(_ option: SessionTimeline.AskOption, _ role: Role) -> String {
+        switch role {
+        case .allowOnce: "Allow once"
+        case .allowAlways: project.map { "Always in \($0)" } ?? "Always allow"
+        case .rejectOnce: "Deny"
+        case .rejectAlways: "Always deny"
+        case .other: option.name
+        }
+    }
+}
+
+/// What a choice does, from the agent's option kind.
+private enum Role {
+    case rejectOnce, rejectAlways, other, allowAlways, allowOnce
+
+    init(_ kind: SessionTimeline.AskOptionKind?) {
+        switch kind {
+        case .allowOnce: self = .allowOnce
+        case .allowAlways: self = .allowAlways
+        case .rejectOnce: self = .rejectOnce
+        case .rejectAlways: self = .rejectAlways
+        case nil: self = .other
+        }
+    }
+
+    var order: Int {
+        switch self {
+        case .rejectOnce: 0
+        case .rejectAlways: 1
+        case .other: 2
+        case .allowAlways: 3
+        case .allowOnce: 4
+        }
+    }
+}
+
+private struct AskKey: ViewModifier {
+    let role: Role
+
+    func body(content: Content) -> some View {
+        switch role {
+        case .allowOnce: content.coreShortcutKey(.return, modifiers: .command, label: "⌘⏎")
+        case .rejectOnce: content.coreShortcutKey(.delete, modifiers: [.command, .shift], label: "⇧⌘⌫")
+        default: content
+        }
+    }
+}
+
+extension View {
+    /// Runs this button with the key and shows the key on it.
+    fileprivate func coreShortcutKey(_ key: KeyEquivalent, modifiers: EventModifiers, label: String) -> some View {
+        keyboardShortcut(key, modifiers: modifiers).environment(\.coreKeycap, label)
+    }
+}

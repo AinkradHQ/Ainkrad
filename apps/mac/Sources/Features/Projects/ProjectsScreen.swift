@@ -78,8 +78,10 @@ struct ProjectsScreen: View {
     }
 
     private var search: some View {
-        CoreSearchField("Find a project", text: Bindable(model).query, keys: "⌥⌘F", focus: $searchFocused)
-            .help("Find a project by name or repo (⌥⌘F)")
+        CoreSearchField(
+            "Find a project", text: Bindable(model).query, keys: "⌥⌘F", focus: $searchFocused, height: MacSize.controlLg
+        )
+        .help("Find a project by name or repo (⌥⌘F)")
     }
 
     private var newButton: some View {
@@ -88,7 +90,7 @@ struct ProjectsScreen: View {
         } label: {
             Label("New Project…", systemImage: "plus")
         }
-        .buttonStyle(CoreButtonStyle(.prominent))
+        .buttonStyle(CoreButtonStyle(.prominent, size: .large))
         .environment(\.coreKeycap, ShellShortcut.newProject.keys)
         .fixedSize()
         .help("Make a project from one or more GitHub repos (\(ShellShortcut.newProject.keys))")
@@ -167,7 +169,7 @@ struct ProjectsScreen: View {
             }
             .padding(Space.s3)
             .frame(maxWidth: GalleryLayout.emptyWidth)
-            .coreWell(radius: Radius.pane)
+            .coreIsland()
             .frame(maxWidth: .infinity)
             .padding(.top, Space.s8)
         }

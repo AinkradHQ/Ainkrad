@@ -7,12 +7,18 @@ public struct CoreSearchField: View {
     @Binding var text: String
     let keys: String?
     let focus: FocusState<Bool>.Binding?
+    let height: CGFloat
     @FocusState private var ownFocus: Bool
 
     /// - Parameters:
     ///   - keys: the shortcut that focuses it, shown as a keycap while it is empty ("⌘F").
     ///   - focus: lets the owner focus it from a shortcut; it keeps its own focus otherwise.
-    public init(_ prompt: String, text: Binding<String>, keys: String? = nil, focus: FocusState<Bool>.Binding? = nil) {
+    ///   - height: `MacSize.controlMd`, or `controlLg` beside large buttons (a page header).
+    public init(
+        _ prompt: String, text: Binding<String>, keys: String? = nil, focus: FocusState<Bool>.Binding? = nil,
+        height: CGFloat = MacSize.controlMd
+    ) {
+        self.height = height
         self.prompt = prompt
         self._text = text
         self.keys = keys
@@ -42,7 +48,7 @@ public struct CoreSearchField: View {
         }
         .padding(.leading, Space.s3)
         .padding(.trailing, Space.s2)
-        .frame(height: MacSize.controlMd)
+        .frame(height: height)
         .coreFieldSurface(focused: focused)
     }
 

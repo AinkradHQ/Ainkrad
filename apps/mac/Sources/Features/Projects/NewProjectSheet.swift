@@ -282,7 +282,8 @@ private struct ProjectDetails: View {
             )
             .foregroundStyle(GlassInk.secondary)
             // The id it will get is unknown until Core makes it: the name stands in for the preview.
-            ProjectArt(id: draft.trimmedName.lowercased(), drifts: false).frame(height: Picker.previewHeight)
+            ProjectArt(id: draft.trimmedName.lowercased(), slot: model.stores.projects.records.count, drifts: false)
+                .frame(height: Picker.previewHeight)
                 .clipShape(coreShape(Radius.cardMac))
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.s3, verticalSpacing: Space.s3) {
                 GridRow {
@@ -309,12 +310,13 @@ private struct ProjectDetails: View {
                 GridRow(alignment: .top) {
                     label("Default branches").padding(.top, Space.s2)
                     VStack(spacing: Space.s2 - 2) {
-                        ForEach(draft.picks) { pick in BranchRow(pick: pick) }
+                        ForEach(draft.picks) { pick in BranchRow(pick: pick, list: draft.branchLists[pick.fullName]) }
                     }
                 }
             }
             if let problem = model.problem { CoreFieldError(problem) }
         }
+        .task { await model.loadBranches() }
     }
 
     private func label(_ text: String) -> some View {
@@ -346,37 +348,57 @@ private struct ProjectDetails: View {
     }
 }
 
-/// A picked repo with the branch new AI Sessions start from: GitHub's default, editable.
+/// A picked repo with the branch new AI Sessions start from: a dropdown of the repo's branches, its default picked and
+/// marked. While they load it shows the default, disabled; if they can't load, the default stays with the reason.
 private struct BranchRow: View {
     let pick: NewProjectDraft.Pick
+    let list: NewProjectDraft.BranchList?
     @Environment(ProjectsModel.self) private var model
-    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: Space.s3 - 2) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(pick.fullName.split(separator: "/").last.map(String.init) ?? pick.fullName)
-                    .coreFont(size: MacTextSize.body, weight: .medium)
-                Text(pick.fullName).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+        VStack(alignment: .leading, spacing: Space.s1) {
+            HStack(spacing: Space.s3 - 2) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(pick.fullName.split(separator: "/").last.map(String.init) ?? pick.fullName)
+                        .coreFont(size: MacTextSize.body, weight: .medium)
+                    Text(pick.fullName).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: Space.s2)
+                CoreSelect(nil, selection: branch, options: options)
+                    .frame(width: Picker.branchWidth)
+                    .disabled(!loaded)
+                    .help("The branch new AI Sessions start from in this repo")
             }
-            .lineLimit(1)
-            Spacer(minLength: Space.s2)
-            HStack(spacing: Space.s2 - 2) {
-                Image(systemName: "arrow.triangle.branch").foregroundStyle(GlassInk.tertiary).accessibilityHidden(true)
-                TextField("", text: branch, prompt: Text("GitHub's default"))
-                    .textFieldStyle(.plain).focused($focused).autocorrectionDisabled()
-                    .accessibilityLabel("Default branch of \(pick.fullName)")
+            if case .failed(let why) = list {
+                Text(why).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
+                    .help(why)
             }
-            .coreFont(size: MacTextSize.body, design: .monospaced)
-            .padding(.horizontal, Space.s2)
-            .frame(width: Picker.branchWidth, height: MacSize.controlMd)
-            .coreFieldSurface(focused: focused)
-            .help("The branch new AI Sessions start from in this repo")
         }
         .padding(.leading, Space.s3 - 2)
         .padding(.trailing, Space.s2 - 2)
         .padding(.vertical, Space.s2 - 2)
         .background(GlassInk.well, in: coreShape(Radius.control))
+    }
+
+    private var loaded: Bool {
+        if case .loaded = list { true } else { false }
+    }
+
+    /// The repo's branches with the default marked; until they load, only the branch it has (empty: GitHub's default).
+    private var options: [CoreSelectOption<String>] {
+        guard case .loaded(let main, let names) = list else {
+            return [option(pick.branch, title: pick.branch.isEmpty ? "GitHub's default" : pick.branch, main: "")]
+        }
+        // Every branch: a long list scrolls and gets the menu's search field. The picked one stays even if GitHub no
+        // longer lists it.
+        var shown = names
+        if !pick.branch.isEmpty, !shown.contains(pick.branch) { shown.append(pick.branch) }
+        return shown.map { option($0, title: $0, main: main) }
+    }
+
+    private func option(_ name: String, title: String, main: String) -> CoreSelectOption<String> {
+        CoreSelectOption(name, title, symbol: "arrow.triangle.branch", note: name == main ? "default" : nil)
     }
 
     private var branch: Binding<String> {

@@ -1,6 +1,6 @@
 //! `/api/github`: log in to GitHub once on Core, and list repos for the project picker.
 
-use ainkrad_protocol::api::{GitHubCode, GitHubRepo, GitHubStatus};
+use ainkrad_protocol::api::{GitHubBranches, GitHubCode, GitHubRepo, GitHubStatus};
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
@@ -34,4 +34,11 @@ pub struct Search {
 /// `GET /api/github/repos?q=`.
 pub async fn repos(Query(search): Query<Search>) -> laravel::Result<Json<Vec<GitHubRepo>>> {
     Ok(Json(github::repos(search.q.as_deref()).await?))
+}
+
+/// `GET /api/github/repos/{owner}/{repo}/branches`.
+pub async fn branches(
+    Params((owner, repo)): Params<(String, String)>,
+) -> laravel::Result<Json<GitHubBranches>> {
+    Ok(Json(github::branches(&owner, &repo).await?))
 }

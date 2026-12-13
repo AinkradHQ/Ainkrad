@@ -2,6 +2,7 @@ import AinkradKit
 import Foundation
 
 typealias GitHubRepo = Operations.ListGithubRepos.Output.Ok.Body.JsonPayloadPayload
+typealias GitHubBranches = Operations.ListGithubBranches.Output.Ok.Body.JsonPayload
 
 /// New Project while it is being filled in (Ahmed, 2026-12-12, the mockup's two-step sheet): 1) pick one or more repos,
 /// by search or by a pasted GitHub link; 2) confirm the name, the machine and each repo's default branch.
@@ -15,8 +16,17 @@ struct NewProjectDraft: Equatable {
         let fullName: String
         let url: String
         let isPrivate: Bool
-        /// The branch new AI Sessions start from: GitHub's default, or what the person typed; empty lets Core ask GitHub.
+        /// The branch new AI Sessions start from: GitHub's default, or the one picked; empty lets Core ask GitHub.
         var branch: String
+    }
+
+    /// A picked repo's branches, loaded once when the second step opens.
+    enum BranchList: Equatable {
+        case loading
+        /// The default first, then by name (Core sorts them).
+        case loaded(default: String, names: [String])
+        /// Why they couldn't load; the repo keeps its default branch.
+        case failed(String)
     }
 
     /// What the search field holds.
@@ -34,6 +44,8 @@ struct NewProjectDraft: Equatable {
     /// Filled from the picks' names; the person can change it on the second step.
     var name = ""
     var runnerID: String?
+    /// Each picked repo's branches by full name, kept while the sheet is open.
+    var branchLists: [String: BranchList] = [:]
     /// Add Repo… on a project's page: the picked repos join this project instead of making a new one.
     var addingTo: String?
 
@@ -71,6 +83,19 @@ struct NewProjectDraft: Equatable {
         guard let at = picks.firstIndex(where: { $0.fullName == fullName }) else { return }
         picks[at].branch = branch
     }
+
+    /// Keeps a repo's branches and picks its default branch when none is chosen yet (a pasted link's).
+    mutating func keep(_ list: BranchList, of fullName: String) {
+        branchLists[fullName] = list
+        if case .loaded(let main, _) = list, let at = picks.firstIndex(where: { $0.fullName == fullName }),
+            picks[at].branch.isEmpty
+        {
+            picks[at].branch = main
+        }
+    }
+
+    /// The picked repos whose branches haven't been asked for yet.
+    var branchesToLoad: [String] { picks.map(\.fullName).filter { branchLists[$0] == nil } }
 
     /// The repos a search shows: every word in the full name.
     func matches(_ repos: [GitHubRepo]) -> [GitHubRepo] {
