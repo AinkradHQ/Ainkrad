@@ -7,15 +7,20 @@ typealias RepoFacts = Components.Schemas.RepoFacts
 typealias TimelineEvent = Components.Schemas.TimelineEvent
 
 /// The project page's rail (Ahmed, 2026-12-12, the mockup's `rail()`): Overview, the project's AI Sessions, its branches
-/// and pull requests. Later sections (tasks, sprints, docs…) join here when they exist; none shows before.
+/// and pull requests, and the project's settings at the rail's foot. Later sections (tasks, sprints, docs…) join here
+/// when they exist; none shows before.
 enum ProjectSection: Int, CaseIterable, Sendable {
-    case overview, sessions, branches
+    case overview, sessions, branches, settings
+
+    /// The pages at the rail's top; Settings sits at its foot.
+    static let rail: [Self] = [.overview, .sessions, .branches]
 
     var title: String {
         switch self {
         case .overview: "Overview"
         case .sessions: "AI Sessions"
         case .branches: "Branches & Pull Requests"
+        case .settings: "Project Settings"
         }
     }
 
@@ -24,17 +29,18 @@ enum ProjectSection: Int, CaseIterable, Sendable {
         case .overview: "square.grid.2x2"
         case .sessions: Route.sessions.symbol
         case .branches: "arrow.triangle.branch"
+        case .settings: "gearshape"
         }
     }
 
-    /// ⌘1, ⌘2, ⌘3.
+    /// ⌘1, ⌘2, ⌘3, ⌘4.
     var key: Character { Character("\(rawValue + 1)") }
 
     /// The count on the rail, only when it asks for something: sessions waiting on you, stale branches to clean up.
     static func badge(_ section: Self, sessions: [Session], stale: Int) -> Int? {
         let count =
             switch section {
-            case .overview: 0
+            case .overview, .settings: 0
             case .sessions: sessions.count { $0.archived != true && $0.needsYou }
             case .branches: stale
             }
@@ -166,7 +172,7 @@ struct ProjectHealth: Equatable {
         let ok: Bool
     }
 
-    let items: [Item]
+    var items: [Item]
     let weekSessions: Int
     let weekCost: Double
     /// AI Sessions started on each of the last seven days, oldest first.

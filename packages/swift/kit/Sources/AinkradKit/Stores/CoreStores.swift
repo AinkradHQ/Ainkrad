@@ -65,6 +65,9 @@ public final class CoreStores {
     /// Whether the live link to Core is up: nil before it first tries, false while it retries.
     public private(set) var reachable: Bool?
 
+    /// Hears every event after the stores took it, for the few that no store keeps (`github.logged_in`).
+    public var onEvent: (@MainActor (Event) -> Void)?
+
     public init() {}
 
     /// Loads every store from REST, side by side; the first failure is thrown.
@@ -85,6 +88,7 @@ public final class CoreStores {
         projects.apply(event)
         runners.apply(event)
         histories.apply(event)
+        onEvent?(event)
     }
 
     /// Follows Core until cancelled: loads, then applies every event, reloading after a `.resync`. A failed load is

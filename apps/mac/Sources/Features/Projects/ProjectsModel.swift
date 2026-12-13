@@ -19,6 +19,8 @@ final class ProjectsModel {
     var page = ProjectPageState()
     /// An AI Session is being started from the page.
     var starting = false
+    /// Reconnect GitHub…'s sheet, while it is open.
+    var signIn: GitHubSignIn?
     /// New Project, while its sheet is open.
     var draft: NewProjectDraft?
     /// The repos the GitHub login can reach, for the sheet.

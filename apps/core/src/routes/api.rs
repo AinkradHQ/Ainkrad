@@ -60,6 +60,12 @@ pub fn routes(route: &mut Router) {
                     project_page::destroy_branches,
                 )
                 .scope_bindings();
+            route
+                .post(
+                    "/projects/{project}/repos/{project_repo}/branches",
+                    project_page::store_branch,
+                )
+                .scope_bindings();
             route.get("/sessions", sessions::index);
             route.post("/sessions", sessions::store);
             route.get("/sessions/{session}", sessions::show);

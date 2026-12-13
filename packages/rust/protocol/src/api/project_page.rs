@@ -1,6 +1,8 @@
 //! What a project's page and card show beside its sessions: facts from GitHub about each repo
 //! (`GET /api/projects/{id}/facts`) and what its sessions did (`GET /api/projects/{id}/timeline`).
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -193,4 +195,16 @@ pub enum TimelineKind {
 pub struct DeletedBranches {
     /// The branches that are gone now, deleted here or before; one GitHub refused isn't listed.
     pub deleted: Vec<String>,
+    /// Each branch deleted here and the commit it pointed at, for Undo; empty when GitHub didn't say.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shas: BTreeMap<String, String>,
+}
+
+/// `POST /api/projects/{id}/repos/{repo}/branches`: a branch made again at a commit (Undo of a delete).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchRef {
+    /// The branch's name.
+    pub name: String,
+    /// The commit the branch points at.
+    pub sha: String,
 }

@@ -1,7 +1,7 @@
 //! What a project's page shows beside its sessions: `/projects/{project}/facts`, `/timeline`,
 //! and deleting stale branches of a repo.
 
-use ainkrad_protocol::api::{DeletedBranches, ProjectFacts, Timeline};
+use ainkrad_protocol::api::{BranchRef, DeletedBranches, ProjectFacts, Timeline};
 use laravel::prelude::*;
 
 use crate::http::handlers::projects::live;
@@ -65,4 +65,31 @@ pub async fn destroy_branches(
 ) -> laravel::Result<Json<DeletedBranches>> {
     live(project)?;
     Ok(Json(project_branches::delete(&repo, input.names).await?))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewBranch {
+    #[validate(required, max_length(255))]
+    pub name: String,
+    #[validate(required, min_length(4), max_length(64))]
+    pub sha: String,
+}
+
+/// `POST /api/projects/{project}/repos/{project_repo}/branches`: a deleted branch made again at
+/// its last commit (Undo).
+pub async fn store_branch(
+    project: Project,
+    repo: ProjectRepo,
+    Valid(input): Valid<NewBranch>,
+) -> laravel::Result<(StatusCode, Json<BranchRef>)> {
+    live(project)?;
+    let branch = BranchRef {
+        name: input.name,
+        sha: input.sha,
+    };
+    Ok((
+        StatusCode::CREATED,
+        Json(project_branches::create(&repo, branch).await?),
+    ))
 }

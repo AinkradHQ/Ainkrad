@@ -279,9 +279,10 @@ final class SessionsModel {
         }
     }
 
-    /// Answers what the open session asks; the thread and the list follow from Core's updates.
-    func answer(_ askID: String, option: String) async {
-        guard let id = selection else { return }
+    /// Answers what a session asks (the open one when `session` is nil, e.g. a project's Now row names its own); the
+    /// thread and the list follow from Core's updates.
+    func answer(_ askID: String, option: String, of session: String? = nil) async {
+        guard let id = session ?? selection else { return }
         await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.answerSession(path: .init(id: id), body: .json(.init(askId: askID, optionId: option)))

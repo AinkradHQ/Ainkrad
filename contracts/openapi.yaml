@@ -377,7 +377,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DeletedBranches" }
-              example: { deleted: ["feat/old-idea"] }
+              example: { deleted: ["feat/old-idea"], shas: { "feat/old-idea": "4f2a9c1e0b7d" } }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: A branch must stay, the repo isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
@@ -385,6 +385,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: { code: conflict, message: "Nothing was deleted. These stay: main (it's the repo's default branch)." } }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502":
+          description: GitHub didn't answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
+    post:
+      operationId: createProjectRepoBranch
+      tags: [Projects]
+      summary: Make a branch of a GitHub repo of the project again, at a commit
+      description: |
+        Undo for a deleted branch: the delete's answer names each branch's last commit (`shas`).
+        Refuses a name that is already a branch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BranchRef" }
+      responses:
+        "201":
+          description: Made
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BranchRef" }
+              example: { name: "feat/old-idea", sha: "4f2a9c1e0b7d" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The branch is there already, the repo isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "feat/old-idea is a branch already." } }
         "422": { $ref: "#/components/responses/Invalid" }
         "502":
           description: GitHub didn't answer
@@ -1202,6 +1235,16 @@ components:
       required: [deleted]
       properties:
         deleted: { type: array, items: { type: string }, description: "Gone now, deleted here or before; a branch GitHub refused isn't listed" }
+        shas:
+          type: object
+          additionalProperties: { type: string }
+          description: "Each branch deleted here and its last commit, by name, for Undo (POST the same path); missing when GitHub didn't say"
+    BranchRef:
+      type: object
+      required: [name, sha]
+      properties:
+        name: { type: string }
+        sha: { type: string, description: "The commit the branch points at" }
     AgentInfo:
       type: object
       required: [id, name, ready]

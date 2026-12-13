@@ -1,10 +1,10 @@
 //! A project's branches on GitHub (M2 E3-5 P4): which ones its live sessions have, and deleting
 //! stale ones (`DELETE /projects/{id}/repos/{repo}/branches`) — never one a live session has,
-//! the repo's default branch or a protected one.
+//! the repo's default branch or a protected one — and making one again at its last commit (Undo).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
-use ainkrad_protocol::api::DeletedBranches;
+use ainkrad_protocol::api::{BranchRef, DeletedBranches};
 use laravel::cache;
 use laravel::http::client;
 
@@ -86,7 +86,10 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
         ));
     }
     let mut deleted = Vec::new();
+    let mut shas = BTreeMap::new();
     for branch in names {
+        // Its last commit first, so Undo can make it again; a branch GitHub doesn't show has none.
+        let sha = last_commit(&owner, &name, &branch, &token).await;
         let response = client::delete(format!(
             "{API}/repos/{owner}/{name}/git/refs/heads/{branch}"
         ))
@@ -95,13 +98,78 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
         .await?;
         // 422: the branch is gone already, which is what was asked.
         if response.successful() || response.status() == 422 {
+            if response.successful()
+                && let Some(sha) = sha
+            {
+                shas.insert(branch.clone(), sha);
+            }
             deleted.push(branch);
         } else {
             tracing::warn!(status = %response.status(), %branch, "GitHub didn't delete a branch");
         }
     }
     cache::forget(&project_facts::cache_key(&owner, &name)).await?;
-    Ok(DeletedBranches { deleted })
+    Ok(DeletedBranches { deleted, shas })
+}
+
+/// The commit `branch` points at, or `None` when GitHub doesn't say.
+async fn last_commit(owner: &str, name: &str, branch: &str, token: &str) -> Option<String> {
+    let response = client::get(format!("{API}/repos/{owner}/{name}/git/ref/heads/{branch}"))
+        .token(token)
+        .accept_json()
+        .await
+        .ok()?;
+    if !response.successful() {
+        return None;
+    }
+    let body = response.json::<serde_json::Value>().ok()?;
+    body["object"]["sha"].as_str().map(str::to_owned)
+}
+
+/// Makes `branch.name` again in the repo, pointing at `branch.sha`: Undo of a delete.
+pub async fn create(repo: &ProjectRepo, branch: BranchRef) -> laravel::Result<BranchRef> {
+    let (owner, name) = github::github_repo(&repo.repo_url)
+        .ok_or_else(|| problem(409, "Branches can be made on GitHub repos only."))?;
+    if !github::plain(&branch.name, true) || !branch.sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(problem(
+            422,
+            "Git doesn't accept that branch name or commit.",
+        ));
+    }
+    let token = github::token()
+        .await
+        .ok_or_else(|| problem(409, "Log in to GitHub first."))?;
+    let response = client::post(format!("{API}/repos/{owner}/{name}/git/refs"))
+        .token(&token)
+        .accept_json()
+        .json(
+            serde_json::json!({ "ref": format!("refs/heads/{}", branch.name), "sha": branch.sha }),
+        )
+        .await?;
+    match response.status().as_u16() {
+        200..300 => {}
+        422 => {
+            return Err(problem(
+                409,
+                format!(
+                    "{} is a branch already, or GitHub no longer has its commit.",
+                    branch.name
+                ),
+            ));
+        }
+        404 => {
+            return Err(problem(
+                409,
+                "GitHub has no such repo, or the login can't see it.",
+            ));
+        }
+        status => {
+            tracing::warn!(%status, "GitHub didn't make a branch");
+            return Err(problem(502, "GitHub didn't answer. Try again."));
+        }
+    }
+    cache::forget(&project_facts::cache_key(&owner, &name)).await?;
+    Ok(branch)
 }
 
 /// The repo's default branch and its protected branches, from GitHub.

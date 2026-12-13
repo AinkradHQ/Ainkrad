@@ -28,7 +28,7 @@ public struct Event: Sendable {
     private let json: Data
 
     /// Reads one SSE `data:` payload.
-    init(json: Data) throws {
+    public init(json: Data) throws {
         let header = try CoreJSON.decoder().decode(Header.self, from: json)
         seq = header.seq
         at = header.at

@@ -98,7 +98,13 @@ struct ProjectBranchesPage: View {
         let name: String
         let at: Date?
         let pr: RepoFacts.OpenPullRequestsPayloadPayload?
+        /// Its pull request was merged: the branch may go.
+        let merged: Int?
         let stale: StaleBranch?
+        let inSession: Bool
+
+        /// Stale or merged, and no live AI Session has it (the mockup's `delBranch`).
+        var deletable: Bool { !inSession && (stale != nil || merged != nil) }
     }
 
     var body: some View {
@@ -106,12 +112,13 @@ struct ProjectBranchesPage: View {
         let stale = StaleBranch.all(facts, project: project, now: .now)
         let items = items(facts, stale: stale).filter {
             (repo == "all" || $0.repo == repo)
-                && (kind == .all || (kind == .pullRequests ? $0.pr != nil : $0.stale != nil))
+                && (kind == .all || (kind == .pullRequests ? $0.pr != nil || $0.merged != nil : $0.stale != nil))
         }
         let picked = stale.filter { model.page.picked.contains($0.id) }
         Island("Branches & Pull Requests", fill: true) {
             if !picked.isEmpty {
                 Button(picked.count == 1 ? "Delete 1 Branch…" : "Delete \(picked.count) Branches…") {
+                    model.page.pulseDelete = false
                     model.page.confirmingDelete = true
                 }
                 .buttonStyle(CoreButtonStyle(.quietDanger, size: .small))
@@ -183,6 +190,10 @@ struct ProjectBranchesPage: View {
                 Group {
                     if let pr = item.pr {
                         PullRequestChips(prs: [(nil, pr.number)], multi: false)
+                    } else if let merged = item.merged {
+                        Label("#\(merged)", systemImage: "arrow.triangle.merge")
+                            .coreFont(size: MacTextSize.detail, weight: .medium)
+                            .help("Pull request #\(merged) was merged")
                     } else if item.stale != nil {
                         Text("Stale").coreFont(size: MacTextSize.meta, weight: .medium).padding(
                             .horizontal, Space.s2 - 2
@@ -202,8 +213,16 @@ struct ProjectBranchesPage: View {
             } link: {
                 item.pr.flatMap { URL(string: $0.url) }
                     ?? BranchWords.url(project: project, repo: item.repo, branch: item.name)
+            } delete: {
+                item.deletable ? { delete(item) } : nil
             }
         }
+    }
+
+    /// The trash on a stale or merged branch: gone at once; the toast's Undo (⌘Z) makes it again at its last commit.
+    private func delete(_ item: Item) {
+        model.page.picked.remove(item.id)
+        Task { await model.deleteBranches([BranchName(repo: item.repo, name: item.name)], in: project) }
     }
 
     private func sub(_ item: Item, session: Session?) -> String {
@@ -218,12 +237,17 @@ struct ProjectBranchesPage: View {
     private func items(_ facts: ProjectFacts?, stale: [StaleBranch]) -> [Item] {
         let defaults = Dictionary(project.repoList.map { ($0.name, $0.defaultBranch) }, uniquingKeysWith: { a, _ in a })
         let staleByID = Dictionary(stale.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let gone = model.page.gone
         return (facts?.repos ?? []).filter { $0.fetchState == .ok }.flatMap { repo in
-            repo.branches.filter { $0.name != (defaults[repo.repo] ?? nil) ?? "main" }.map { branch in
-                Item(
-                    repo: repo.repo, name: branch.name, at: branch.lastCommitAt,
-                    pr: repo.openPullRequests.first { $0.branch == branch.name },
-                    stale: staleByID["\(repo.repo)/\(branch.name)"])
+            repo.branches.filter {
+                $0.name != (defaults[repo.repo] ?? nil) ?? "main" && !gone.contains("\(repo.repo)/\($0.name)")
+            }
+            .map { branch in
+                let pr = repo.openPullRequests.first { $0.branch == branch.name }
+                return Item(
+                    repo: repo.repo, name: branch.name, at: branch.lastCommitAt, pr: pr,
+                    merged: pr == nil ? repo.mergedPullRequests?.first { $0.branch == branch.name }?.number : nil,
+                    stale: staleByID["\(repo.repo)/\(branch.name)"], inSession: branch.inSession)
             }
         }
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }

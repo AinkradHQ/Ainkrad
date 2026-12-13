@@ -243,6 +243,11 @@ async fn stale_branches_are_deleted_but_used_default_and_protected_ones_stay(app
     session(&id, State::Working, "feat/live").await;
     session(&id, State::Ended, "feat/old").await;
     let http = client::fake()
+        .with(
+            "lanterna-api/git/ref/heads/feat/old",
+            json!({ "ref": "refs/heads/feat/old", "object": { "sha": "4f2a9c1e", "type": "commit" } }),
+        )
+        .with("lanterna-api/git/ref/heads/*", 404)
         .with("lanterna-api/git/refs/heads/gone", 422)
         .with(
             "lanterna-api/git/refs/heads/*",
@@ -277,7 +282,9 @@ async fn stale_branches_are_deleted_but_used_default_and_protected_ones_stay(app
     delete(json!(["feat/old", "gone"]))
         .await
         .assert_ok()
-        .assert_json(json!({ "deleted": ["feat/old", "gone"] }));
+        .assert_json(
+            json!({ "deleted": ["feat/old", "gone"], "shas": { "feat/old": "4f2a9c1e" } }),
+        );
     http.assert_sent(|r: &Request| {
         r.method() == "DELETE"
             && r.url()
@@ -329,4 +336,48 @@ async fn a_merged_pull_request_from_a_session_branch_shows_on_the_timeline(app: 
     assert_eq!(merged[0]["number"], 9);
     assert_eq!(merged[0]["repo"], "api");
     assert_eq!(merged[0]["session_title"], "Fix the login");
+}
+
+#[laravel::test]
+async fn a_deleted_branch_is_made_again_at_its_last_commit(app: Application) {
+    let (token, device) = owner(&app).await;
+    let (id, repo) = project(&app, &token).await;
+    let http = client::fake()
+        .with("lanterna-api/git/refs", |r: &Request| {
+            if r.data()["ref"] == "refs/heads/taken" {
+                422
+            } else {
+                201
+            }
+        })
+        .prevent_stray_requests();
+    let make = async |name: &str, sha: &str| {
+        app.post(format!("/api/projects/{id}/repos/{repo}/branches"))
+            .token(&token)
+            .json(json!({ "name": name, "sha": sha }))
+            .await
+    };
+
+    make("feat/old", "4f2a9c1e")
+        .await
+        .assert_status(409)
+        .assert_see("Log in to GitHub first.");
+    log_in_to_github(&device).await;
+    make("a..b", "4f2a9c1e").await.assert_status(422);
+    make("feat/old", "not-a-sha").await.assert_status(422);
+    make("taken", "4f2a9c1e")
+        .await
+        .assert_status(409)
+        .assert_see("taken is a branch already");
+
+    make("feat/old", "4f2a9c1e")
+        .await
+        .assert_status(201)
+        .assert_json(json!({ "name": "feat/old", "sha": "4f2a9c1e" }));
+    http.assert_sent(|r: &Request| {
+        r.method() == "POST"
+            && r.url() == "https://api.github.com/repos/example/lanterna-api/git/refs"
+            && r.data()["ref"] == "refs/heads/feat/old"
+            && r.data()["sha"] == "4f2a9c1e"
+    });
 }
