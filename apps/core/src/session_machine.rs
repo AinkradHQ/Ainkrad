@@ -8,11 +8,12 @@ use ainkrad_protocol::link::{
     BranchesReply, Down, PUSH_WITHIN, PushReply, REPLY_WITHIN, ReplyError,
 };
 use laravel::db;
+use laravel::validation::InvalidInput;
 use serde_json::Value;
 
 use crate::http::errors::problem;
 use crate::hub::{Hub, NoReply, Reply};
-use crate::models::{Project, Session};
+use crate::models::{Session, SessionRepo};
 use crate::session_state::{Action, Snapshot};
 use crate::session_updates;
 use crate::sessions::check;
@@ -21,6 +22,9 @@ use crate::sessions::check;
 const BUSY: &str = "Stop it first: it's working on these files.";
 /// Said before the session has a worktree.
 const NOT_STARTED: &str = "The session hasn't started yet.";
+/// Said when a session across repos is asked to change one without naming it.
+const REPO_REQUIRED: &str = "Pick which of the session's repos this is for.";
+const NO_SUCH_REPO: &str = "This AI Session has no such repo.";
 
 /// The session's files from its machine, for `@` mentions: `{files: [...]}`.
 pub async fn files(session: &Session) -> laravel::Result<Value> {
@@ -76,15 +80,16 @@ pub async fn rewind(session: &Session, checkpoint: String) -> laravel::Result<()
     .map(drop)
 }
 
-/// Takes one hunk back in the session's worktree, on its machine.
-pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
+/// Takes one hunk back in the session's worktree of `repo`, on its machine.
+pub async fn revert(session: &Session, repo: Option<String>, patch: String) -> laravel::Result<()> {
     check(session, Action::Files, BUSY)?;
+    let repo = to_machine(session, pick(session, repo.as_deref())?);
     let session_id = session.id.clone().into();
     let reply = request(session, REPLY_WITHIN, |req| Down::SessionRevert {
         req,
         session_id,
         patch,
-        repo: None,
+        repo,
     })
     .await?;
     answered(
@@ -96,26 +101,28 @@ pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
     .map(drop)
 }
 
-/// Pushes one of the session's branches (the one checked out when `branch` is `None`; in a
-/// worktree with no branch yet, `branch` is made) and opens its pull request, or finds the one
-/// already open. Its title is the branch's last commit, so each branch reads as its own change.
-pub async fn open_pr(mut session: Session, branch: Option<String>) -> laravel::Result<Session> {
+/// Pushes one of the session's branches in `repo` (the one checked out when `branch` is `None`;
+/// in a worktree with no branch yet, `branch` is made) and opens its pull request on that repo,
+/// or finds the one already open. Its title is the branch's last commit, so each branch reads as
+/// its own change.
+pub async fn open_pr(
+    mut session: Session,
+    repo: Option<String>,
+    branch: Option<String>,
+) -> laravel::Result<Session> {
     check(&session, Action::Files, BUSY)?;
-    let project = Project::find(&session.project_id)
-        .await?
-        .ok_or_else(|| problem(409, "This session's project was deleted."))?;
-    let url = project
-        .repo_url
-        .clone()
-        .ok_or_else(|| problem(409, "This project has no repo to open a pull request on."))?;
+    let repo = pick(&session, repo.as_deref())?
+        .cloned()
+        .ok_or_else(|| problem(409, "This session has no repo to open a pull request on."))?;
     let session_id = session.id.clone().into();
     let message = session.title.clone();
+    let on = to_machine(&session, Some(&repo));
     let reply = request(&session, PUSH_WITHIN, |req| Down::SessionPush {
         req,
         session_id,
         branch,
         message,
-        repo: None,
+        repo: on,
     })
     .await?;
     let data = answered(
@@ -127,25 +134,31 @@ pub async fn open_pr(mut session: Session, branch: Option<String>) -> laravel::R
     let pushed: PushReply = serde_json::from_value(data)
         .map_err(|_| problem(502, "The machine's answer couldn't be read."))?;
     // Saved before GitHub is asked, so a failed pull request still shows the pushed branch.
-    save_branches(&mut session, pushed.branches, &pushed.branch, None).await?;
+    let tag = Some(repo.name.clone());
+    save_branches(&mut session, pushed.branches, (&tag, &pushed.branch), None).await?;
     let title = Some(pushed.subject)
         .filter(|subject| !subject.is_empty())
         .unwrap_or_else(|| session.title.clone());
-    let base = (session.base != "HEAD").then(|| session.base.clone());
+    let base = (repo.base != "HEAD").then_some(repo.base.as_str());
     let body = format!(
         "From an AI Session. Its task:\n\n> {}",
         session.prompt.replace('\n', "\n> ")
     );
-    let pr = crate::github::open_pr(&url, &pushed.branch, base.as_deref(), &title, &body).await?;
-    save_branches(&mut session, None, &pushed.branch, Some(pr)).await?;
+    let pr = crate::github::open_pr(&repo.url, &pushed.branch, base, &title, &body).await?;
+    save_branches(&mut session, None, (&tag, &pushed.branch), Some(pr)).await?;
     Ok(session)
 }
 
-/// Renames the branch the session is on (or makes one for changes made without), before its
-/// pull request opens.
-pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<Session> {
+/// Renames the branch the session is on in `repo` (or makes one for changes made without),
+/// before its pull request opens.
+pub async fn name_branch(
+    mut session: Session,
+    repo: Option<String>,
+    name: String,
+) -> laravel::Result<Session> {
     check(&session, Action::Files, BUSY)?;
-    if session.pull_request_open() {
+    let picked = pick(&session, repo.as_deref())?;
+    if session.pull_request_open(picked) {
         return Err(problem(
             409,
             "Its pull request is open from this branch, so its name stays.",
@@ -153,13 +166,14 @@ pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<
     }
     let session_id = session.id.clone().into();
     // The machine refuses when another branch is checked out than the one renamed here.
-    let from = session.branch.clone();
+    let from = session.current_in(picked).cloned();
+    let repo = to_machine(&session, picked);
     let reply = request(&session, REPLY_WITHIN, |req| Down::SessionBranch {
         req,
         session_id,
         name,
         from,
-        repo: None,
+        repo,
     })
     .await?;
     let data = answered(
@@ -173,7 +187,7 @@ pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<
     db::transaction(async |_| {
         let mut fresh = session_updates::locked(&session.id).await?;
         let mut snapshot = Snapshot::of(&fresh);
-        snapshot.branches(branches.current.clone(), &branches.names);
+        snapshot.branches(branches.current, &branches.names, &branches.repos);
         session_updates::save(&mut fresh, snapshot).await?;
         session = fresh;
         Ok(())
@@ -183,22 +197,30 @@ pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<
 }
 
 /// Applies a push to the session as stored now (rows may have changed it while the machine
-/// worked): the branches the machine reported, if any, and `pushed` with its pull request.
+/// worked): the branches the machine reported, if any, and `pushed` (its repo and name) with its
+/// pull request.
 async fn save_branches(
     session: &mut Session,
     reported: Option<BranchesReply>,
-    pushed: &str,
+    (repo, pushed): (&Option<String>, &str),
     pr: Option<String>,
 ) -> laravel::Result<()> {
     db::transaction(async |_| {
         let mut fresh = session_updates::locked(&session.id).await?;
         let mut snapshot = Snapshot::of(&fresh);
-        if let Some(BranchesReply { current, names, .. }) = &reported {
-            snapshot.branches(current.clone(), names);
+        if let Some(BranchesReply {
+            current,
+            names,
+            repos,
+        }) = &reported
+        {
+            snapshot.branches(current.clone(), names, repos);
         }
-        match snapshot.branches.iter_mut().find(|b| b.name == pushed) {
+        let found = (snapshot.branches.iter_mut()).find(|b| &b.repo == repo && b.name == pushed);
+        match found {
             Some(entry) => entry.pr_url = pr.clone().or(entry.pr_url.take()),
             None => snapshot.branches.push(api::SessionBranch {
+                repo: repo.clone(),
                 name: pushed.to_owned(),
                 pr_url: pr.clone(),
             }),
@@ -208,6 +230,32 @@ async fn save_branches(
         Ok(())
     })
     .await
+}
+
+/// The repo a request is for: `asked`, which must be one of the session's, else its only one.
+/// Across repos one must be asked for. `None` for a session with no repo.
+fn pick<'a>(session: &'a Session, asked: Option<&str>) -> laravel::Result<Option<&'a SessionRepo>> {
+    let repos = &session.repos.0;
+    match asked {
+        Some(name) => match repos.iter().find(|repo| repo.name == name) {
+            Some(repo) => Ok(Some(repo)),
+            None => Err(invalid_repo(NO_SUCH_REPO)),
+        },
+        None if session.across_repos() => Err(invalid_repo(REPO_REQUIRED)),
+        None => Ok(repos.first()),
+    }
+}
+
+fn invalid_repo(message: &str) -> laravel::Error {
+    let mut errors = InvalidInput::new();
+    errors.add("repo", message);
+    errors.into()
+}
+
+/// The repo as the machine names it: a single-repo session's one worktree has no name.
+fn to_machine(session: &Session, repo: Option<&SessionRepo>) -> Option<String> {
+    repo.filter(|_| session.across_repos())
+        .map(|repo| repo.name.clone())
 }
 
 /// Sends a request to the session's machine and waits up to `within` for its reply.
@@ -257,8 +305,8 @@ fn said(code: Option<ReplyError>) -> Option<&'static str> {
         ReplyError::PatchMismatch => {
             "That change no longer matches the file, so it was left as it is. Check the changes again."
         }
-        ReplyError::RepoRequired => "Pick which of the session's repos this is for.",
-        ReplyError::NoSuchRepo => "This AI Session has no such repo.",
+        ReplyError::RepoRequired => REPO_REQUIRED,
+        ReplyError::NoSuchRepo => NO_SUCH_REPO,
         ReplyError::Other => return None,
     })
 }

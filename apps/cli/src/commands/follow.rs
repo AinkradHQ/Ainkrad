@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::connection::Connection;
 use crate::events;
 use crate::lookup::machine_name;
-use crate::render::{Renderer, keys};
+use crate::render::{Renderer, keys, per_repo};
 use crate::terminal::RawKeys;
 
 /// What the follow loop waits on.
@@ -69,6 +69,22 @@ pub enum Follow {
     NewTurn,
 }
 
+/// The session's branch for its header: across repos, each repo's branches.
+fn branches(session: &Session) -> String {
+    let made = || session.branches.iter();
+    let mut repos = made().filter_map(|b| b.repo.as_deref());
+    let first = repos.next();
+    if repos.any(|repo| Some(repo) != first) {
+        let named = made().filter_map(|b| Some((b.repo.as_deref()?, b.name.as_str())));
+        return format!(", branches {}", per_repo(named));
+    }
+    session
+        .branch
+        .as_deref()
+        .map(|branch| format!(", branch {branch}"))
+        .unwrap_or_default()
+}
+
 /// Prints the session's history, then its live rows, until it waits for the next message, ends
 /// or fails.
 pub fn session(
@@ -86,11 +102,7 @@ pub fn session(
     } else {
         &session.title
     };
-    let branch = session
-        .branch
-        .as_deref()
-        .map(|branch| format!(", branch {branch}"))
-        .unwrap_or_default();
+    let branch = branches(&session);
     println!(
         "● {title}  ({} on {}{branch})",
         session.agent,
@@ -224,5 +236,29 @@ fn settled(session: &Session) -> Option<Result<()>> {
             session.error.as_deref().unwrap_or("no reason given")
         )))),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_header_shows_each_repos_branches_across_repos() {
+        let session = |branch: &str, branches: Value| -> Session {
+            serde_json::from_value(json!({ "id": "ses_1", "project_id": "prj_1", "runner_id": "dev_1",
+                "agent": "claude", "title": "t", "state": "waiting", "branch": branch, "branches": branches,
+                "mode": null, "pending_ask": null, "usage": { "input": 0, "output": 0, "cached": 0, "cost_usd": null },
+                "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-04T10:00:00Z" }))
+            .unwrap()
+        };
+        let one = session("fix/a", json!([{ "repo": "demo", "name": "fix/a" }]));
+        assert_eq!(branches(&one), ", branch fix/a");
+        let two = session(
+            "feat/y",
+            json!([{ "repo": "api", "name": "feat/x" }, { "repo": "web", "name": "feat/y" }]),
+        );
+        assert_eq!(branches(&two), ", branches api: feat/x · web: feat/y");
     }
 }

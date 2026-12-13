@@ -271,9 +271,11 @@ pub struct Project {
     pub id: ProjectId,
     /// Shown everywhere.
     pub name: String,
-    /// The first repo's URL, if any; use `repos`.
+    /// Deprecated: the first repo's URL, if any; use `repos`.
+    #[serde(default)]
     pub repo_url: Option<String>,
-    /// The first repo's branch; use `repos`.
+    /// Deprecated: the first repo's branch; use `repos`.
+    #[serde(default)]
     pub default_branch: Option<String>,
     /// The machine sessions run on by default.
     pub runner_id: Option<DeviceId>,

@@ -5,7 +5,7 @@ use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
 use crate::http::errors::problem;
 use crate::http::handlers::project_repos::NewRepo;
 use crate::models::{Device, Kind, Project, Session};
-use crate::project_repos::{self, MAX_REPOS};
+use crate::project_repos::MAX_REPOS;
 use crate::projects;
 
 #[laravel::input(fills = Project)]
@@ -15,8 +15,10 @@ pub struct NewProject {
     /// A repo machines can clone: `https://`, `ssh://` or `git@host:path`. Never a local path or
     /// an option, since it reaches `git clone` on a machine; a branch never starts with `-`.
     /// Clients from before repos send their one repo here instead of in `repos`.
+    #[fill(skip)]
     #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z").message("Use a repo address that starts with https://, ssh:// or git@."), prohibits(repos).message("Send the repos in repos, or one in repo_url, not both."))]
     pub repo_url: Option<String>,
+    #[fill(skip)]
     #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
     pub default_branch: Option<String>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
@@ -47,8 +49,11 @@ impl ValidatesRequest for NewProject {
 pub struct EditProject {
     #[validate(required, max_length(100))]
     pub name: Sometimes<String>,
+    /// The first repo's, for clients from before repos (see `projects::edit`).
+    #[fill(skip)]
     #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z").message("Use a repo address that starts with https://, ssh:// or git@."))]
     pub repo_url: Sometimes<Option<String>>,
+    #[fill(skip)]
     #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
     pub default_branch: Sometimes<Option<String>>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
@@ -58,17 +63,12 @@ pub struct EditProject {
 /// `GET /api/projects`: oldest first.
 pub async fn index() -> laravel::Result<Json<Vec<api::Project>>> {
     let projects = Project::query()
+        .with(Project::repos_in_order())
         .filter(Project::deleted_at.is_null())
         .oldest(Project::created_at)
         .get()
         .await?;
-    let mut repos = project_repos::of_all(&projects).await?;
-    Ok(Json(
-        projects
-            .iter()
-            .map(|p| p.to_api(&repos.remove(&p.id).unwrap_or_default()))
-            .collect(),
-    ))
+    Ok(Json(projects.iter().map(Project::to_api).collect()))
 }
 
 /// `POST /api/projects`.
@@ -87,16 +87,16 @@ pub struct WithSessions {
 
 /// `GET /api/projects/{project}`: the project and its last 20 sessions, newest first.
 pub async fn show(project: Project) -> laravel::Result<Json<WithSessions>> {
-    let project = live(project)?;
+    let mut project = live(project)?;
+    project.load(Project::repos_in_order()).await?;
     let sessions = Session::query()
         .filter(Session::project_id.eq(&project.id))
         .latest(Session::created_at)
         .limit(20)
         .get()
         .await?;
-    let repos = project_repos::of(&project).await?;
     Ok(Json(WithSessions {
-        project: project.to_api(&repos),
+        project: project.to_api(),
         sessions: sessions.iter().map(Session::to_api).collect(),
     }))
 }

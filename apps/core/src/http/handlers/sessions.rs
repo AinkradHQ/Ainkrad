@@ -1,5 +1,6 @@
 use ainkrad_protocol::api;
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::http::errors::problem;
 use crate::models::{Device, Kind, Project, Session, State};
@@ -24,6 +25,21 @@ pub struct NewSession {
     /// One of the models the agent offers (its machine reports them).
     #[validate(max_length(200))]
     model: Option<String>,
+    /// What the work is about: one of the project's repos (checked in `store`).
+    focus: Option<Focus>,
+}
+
+/// Where "Start from here" was: a repo, maybe one of its branches or pull requests. Only the
+/// repo reaches the agent so far; the branch and pull request are taken for the clients that
+/// send them (M2 E3-5 P5).
+#[laravel::input]
+pub struct Focus {
+    #[validate(required, max_length(100))]
+    pub repo: String,
+    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    pub branch: Option<String>,
+    #[validate(min_value(1))]
+    pub pr: Option<u64>,
 }
 
 #[laravel::input]
@@ -37,6 +53,9 @@ pub struct EditSession {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct OpenPr {
+    /// Which of its repos, by name; needed across repos.
+    #[validate(max_length(100))]
+    pub repo: Option<String>,
     /// Which of its branches; the one checked out when left out. Named, when it has none yet.
     #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
     pub branch: Option<String>,
@@ -45,6 +64,9 @@ pub struct OpenPr {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NameBranch {
+    /// Which of its repos, by name; needed across repos.
+    #[validate(max_length(100))]
+    pub repo: Option<String>,
     #[validate(required, max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
     pub name: String,
 }
@@ -52,6 +74,9 @@ pub struct NameBranch {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Revert {
+    /// Which of its repos, by name; needed across repos.
+    #[validate(max_length(100))]
+    pub repo: Option<String>,
     /// A file header and one hunk, as the diff gave them.
     #[validate(required, max_length(2000000))]
     pub patch: String,
@@ -92,9 +117,17 @@ pub async fn index(Query(filter): Query<Filter>) -> laravel::Result<Json<Vec<api
 pub async fn store(
     Valid(input): Valid<NewSession>,
 ) -> laravel::Result<(StatusCode, Json<api::Session>)> {
-    let project = Project::find(&input.project_id)
+    let project = Project::query()
+        .with(Project::repos_in_order())
+        .find(&input.project_id)
         .await?
         .ok_or_else(|| problem(404, "Project not found."))?;
+    let focus = input.focus.map(|focus| focus.repo);
+    if let Some(repo) = &focus
+        && !project.repos.iter().any(|r| &r.name == repo)
+    {
+        invalid!("focus.repo" => "Pick one of the project's repos.");
+    }
     let session = sessions::create(sessions::NewSession {
         project,
         agent: input.agent,
@@ -103,6 +136,7 @@ pub async fn store(
         branch: input.branch,
         mode: input.mode,
         model: input.model,
+        focus,
     })
     .await?;
     Ok((StatusCode::CREATED, Json(session.to_api())))
@@ -137,7 +171,7 @@ pub async fn pr(
     session: Session,
     Valid(input): Valid<OpenPr>,
 ) -> laravel::Result<Json<api::Session>> {
-    let session = session_machine::open_pr(live(session)?, input.branch).await?;
+    let session = session_machine::open_pr(live(session)?, input.repo, input.branch).await?;
     Ok(Json(session.to_api()))
 }
 
@@ -146,14 +180,14 @@ pub async fn branch(
     session: Session,
     Valid(input): Valid<NameBranch>,
 ) -> laravel::Result<Json<api::Session>> {
-    let session =
-        session_machine::name_branch(live(session)?, input.name.trim().to_owned()).await?;
+    let name = input.name.trim().to_owned();
+    let session = session_machine::name_branch(live(session)?, input.repo, name).await?;
     Ok(Json(session.to_api()))
 }
 
 /// `POST /api/sessions/{session}/revert`: takes one hunk of its changes back.
 pub async fn revert(session: Session, Valid(input): Valid<Revert>) -> laravel::Result<StatusCode> {
-    session_machine::revert(&live(session)?, input.patch).await?;
+    session_machine::revert(&live(session)?, input.repo, input.patch).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

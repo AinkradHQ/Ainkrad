@@ -13,4 +13,4 @@ pub use login::{Login, Secret};
 pub use pair_code::PairCode;
 pub use project::Project;
 pub use project_repo::ProjectRepo;
-pub use session::{Session, State};
+pub use session::{Session, SessionRepo, State};

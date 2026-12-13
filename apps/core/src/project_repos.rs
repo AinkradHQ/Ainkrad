@@ -1,16 +1,14 @@
 //! A project's repos (M2 E3-5): up to [`MAX_REPOS`], each with a short name unique in the
-//! project. The first is also kept on the project's own row, for sessions, which use one repo
-//! until they span every repo of their project (P3). Every write locks the project's row first,
-//! so concurrent adds and removes keep positions 0, 1, 2… and the limit.
+//! project. Every write locks the project's row first, so concurrent adds and removes keep
+//! positions 0, 1, 2… and the limit.
 
-use std::collections::HashMap;
 use std::slice;
 
 use ainkrad_protocol::api;
 use ainkrad_protocol::ids::ProjectRepoId;
 use laravel::db::{self, col};
 use laravel::model::{create, update};
-use laravel::validation::InvalidInput;
+use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::http::errors::problem;
 use crate::http::handlers::project_repos::NewRepo;
@@ -129,67 +127,38 @@ fn name_problem<'a>(
     }
 }
 
-/// The project's repos, first to last.
-pub async fn of(project: &Project) -> laravel::Result<Vec<ProjectRepo>> {
-    ProjectRepo::query()
-        .filter(ProjectRepo::project_id.eq(&project.id))
-        .order_by(ProjectRepo::position)
-        .get()
-        .await
-}
-
-/// The repos of every project listed, by project id, each first to last.
-pub async fn of_all(projects: &[Project]) -> laravel::Result<HashMap<String, Vec<ProjectRepo>>> {
-    let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
-    let mut found: HashMap<String, Vec<ProjectRepo>> = HashMap::new();
-    for repo in ProjectRepo::query()
-        .filter(ProjectRepo::project_id.is_in(ids))
-        .order_by(ProjectRepo::position)
-        .get()
-        .await?
-    {
-        found.entry(repo.project_id.clone()).or_default().push(repo);
-    }
-    Ok(found)
-}
-
-/// Stores checked repos after `repos` (the project's own), keeps its row on the first, and
-/// returns them all. Runs inside the caller's transaction.
-pub async fn store(
-    project: &mut Project,
-    mut repos: Vec<ProjectRepo>,
-    new: Vec<Checked>,
-) -> laravel::Result<Vec<ProjectRepo>> {
-    for repo in new {
-        let stored = create!(ProjectRepo {
+/// Stores checked repos after the project's first `start`, and loads them all into the
+/// project. Runs inside the caller's transaction.
+pub async fn store(project: &mut Project, start: usize, new: Vec<Checked>) -> laravel::Result<()> {
+    for (index, repo) in (start..).zip(new) {
+        create!(ProjectRepo {
             id: String::from(ProjectRepoId::generate()),
             project_id: project.id.clone(),
             repo_url: repo.url,
             name: repo.name,
             default_branch: repo.default_branch,
-            position: position(repos.len()),
+            position: position(index),
         })
         .await?;
-        repos.push(stored);
     }
-    follow_first(project, &repos).await?;
-    Ok(repos)
+    project.load(Project::repos_in_order()).await
 }
 
 /// Adds one repo at the end (`POST /projects/{project}/repos`).
 pub async fn add(project: &mut Project, input: NewRepo) -> laravel::Result<api::ProjectRepo> {
     let field = |_: usize, name: &str| name.to_owned();
+    project.load(Project::repos_in_order()).await?;
     // Refused before GitHub is asked; checked again under the lock, as another add may have
     // landed while GitHub answered.
-    let checked = check(vec![input], &of(project).await?, field).await?;
+    let checked = check(vec![input], &project.repos, field).await?;
     db::transaction(async |_| {
         lock(project).await?;
-        let taken = of(project).await?;
-        refuse(&checked, &taken, field)?;
-        let added = taken.len();
-        let repos = store(project, taken, checked).await?;
-        event_log::append("project.updated", &project.id, project.to_api(&repos)).await?;
-        Ok(repos[added].to_api())
+        project.load(Project::repos_in_order()).await?;
+        refuse(&checked, &project.repos, field)?;
+        let added = project.repos.len();
+        store(project, added, checked).await?;
+        event_log::append("project.updated", &project.id, project.to_api()).await?;
+        Ok(project.repos[added].to_api())
     })
     .await
 }
@@ -214,39 +183,56 @@ pub async fn remove(project: &mut Project, repo_id: &str) -> laravel::Result<()>
         let repo = ProjectRepo::find(repo_id)
             .await?
             .ok_or_else(|| problem(404, "Repo not found."))?;
-        let repos = drop_repo(project, repo).await?;
-        event_log::append("project.updated", &project.id, project.to_api(&repos)).await?;
+        drop_repo(project, repo).await?;
+        project.load(Project::repos_in_order()).await?;
+        event_log::append("project.updated", &project.id, project.to_api()).await?;
         Ok(())
     })
     .await
 }
 
-/// Makes the first repo say what a `PATCH` left in the project's `repo_url` and
-/// `default_branch`, so clients from before repos keep working: a URL edits it (or adds it to a
-/// project with none), `null` removes it. Runs inside the caller's transaction, after the
-/// project's row changed.
-pub async fn follow_row(project: &mut Project) -> laravel::Result<Vec<ProjectRepo>> {
+/// Edits the first repo as a client from before repos asks, through `repo_url` and
+/// `default_branch`: a URL edits it (or adds it to a project with none), `null` removes it, and
+/// a field left out keeps what the repo has. Runs inside the caller's transaction.
+pub async fn edit_first(
+    project: &mut Project,
+    url: Sometimes<Option<String>>,
+    branch: Sometimes<Option<String>>,
+) -> laravel::Result<()> {
     lock(project).await?;
-    let mut repos = of(project).await?;
-    let first = (!repos.is_empty()).then(|| repos.remove(0));
-    let Some(url) = project.repo_url.clone() else {
+    project.load(Project::repos_in_order()).await?;
+    let (first, others) = match project.repos.split_first() {
+        Some((first, others)) => (Some(first.clone()), others.to_vec()),
+        None => (None, Vec::new()),
+    };
+    let url = match url {
+        Sometimes::Present(url) => url,
+        Sometimes::Missing => first.as_ref().map(|first| first.repo_url.clone()),
+    };
+    let Some(url) = url else {
         return match first {
             Some(first) => drop_repo(project, first).await,
-            None => Ok(repos),
+            None => Ok(()),
         };
+    };
+    let default_branch = match branch {
+        Sometimes::Present(branch) => branch,
+        Sometimes::Missing => first
+            .as_ref()
+            .and_then(|first| first.default_branch.clone()),
     };
     let new = Checked::from(NewRepo {
         url,
         name: None,
-        default_branch: project.default_branch.clone(),
+        default_branch,
     });
     // A new URL renames the repo after itself: a name the others mustn't have.
     let renamed = first.as_ref().is_none_or(|first| first.repo_url != new.url);
     if renamed {
-        refuse(slice::from_ref(&new), &repos, on_repo_url)?;
+        refuse(slice::from_ref(&new), &others, on_repo_url)?;
     }
     let Some(mut first) = first else {
-        return store(project, repos, vec![new]).await;
+        return store(project, 0, vec![new]).await;
     };
     let name = if renamed {
         new.name
@@ -258,13 +244,12 @@ pub async fn follow_row(project: &mut Project) -> laravel::Result<Vec<ProjectRep
         repo_url: new.url,
         default_branch: new.default_branch,
     })
-    .await?;
-    repos.insert(0, first);
-    Ok(repos)
+    .await
 }
 
 /// Puts a project's first repo on a project with none, and does nothing to one that has them:
-/// projects from before repos (the migration), or rows written by hand.
+/// projects from before repos. Only the migration that made repos runs it, while projects still
+/// had their own `repo_url`.
 pub async fn backfill() -> laravel::Result<()> {
     let rows = db::query!(
         "SELECT id, repo_url, default_branch FROM projects WHERE repo_url IS NOT NULL \
@@ -289,8 +274,8 @@ pub async fn backfill() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Deletes one repo, moves those after it up, and keeps the project's row on the first.
-async fn drop_repo(project: &mut Project, repo: ProjectRepo) -> laravel::Result<Vec<ProjectRepo>> {
+/// Deletes one repo and moves those after it up.
+async fn drop_repo(project: &Project, repo: ProjectRepo) -> laravel::Result<()> {
     let after = repo.position;
     repo.delete().await?;
     update!(ProjectRepo::query()
@@ -299,19 +284,7 @@ async fn drop_repo(project: &mut Project, repo: ProjectRepo) -> laravel::Result<
         position -= 1,
     })
     .await?;
-    let repos = of(project).await?;
-    follow_first(project, &repos).await?;
-    Ok(repos)
-}
-
-/// Copies the first repo to the project's row, or clears it when none is left.
-async fn follow_first(project: &mut Project, repos: &[ProjectRepo]) -> laravel::Result<()> {
-    let first = repos.first();
-    update!(project {
-        repo_url: first.map(|repo| repo.repo_url.clone()),
-        default_branch: first.and_then(|repo| repo.default_branch.clone()),
-    })
-    .await
+    Ok(())
 }
 
 /// Locks the project's row until the transaction ends, so two writes to its repos never

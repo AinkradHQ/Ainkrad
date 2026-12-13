@@ -181,3 +181,15 @@ fn one_branch_reads_as_on_branch_only_when_it_is_checked_out() {
         "  Branches: fix/a, on main\n"
     );
 }
+
+#[test]
+fn branches_across_repos_read_per_repo() {
+    let row = json!({ "seq": 1, "at": "2026-12-04T14:24:00Z", "kind": "branches", "data": { "names": [], "repos": [
+        { "repo": "api", "current": "feat/x", "names": ["feat/x"] },
+        { "repo": "web", "names": ["feat/y", "fix/z"] },
+        { "repo": "docs", "names": [] } ] } });
+    assert_eq!(
+        render(&[serde_json::from_value(row).unwrap()], false),
+        "  Branches: api: feat/x · web: feat/y, fix/z\n"
+    );
+}

@@ -1,5 +1,5 @@
 //! A project's repos (M2 E3-5 P1): created with the project or added later, removed while no
-//! session works, and the first kept on the project's row for sessions.
+//! session works; `repo_url` and `default_branch` still read and edit the first.
 #![allow(clippy::unwrap_used)]
 
 use laravel::testing::prelude::*;
@@ -324,30 +324,6 @@ async fn a_repo_stays_while_a_session_of_its_project_works(app: Application) {
 }
 
 #[laravel::test]
-async fn a_project_from_before_repos_gets_its_repo_first(app: Application) {
-    let token = owner(&app).await;
-    // A row as projects were stored before repos: the repo on the project only.
-    laravel::db::query!(
-        "INSERT INTO projects (id, name, repo_url, default_branch, created_at, updated_at) \
-         VALUES ('prj_01JF8Z5Q7K3M9N2P4R6T8V0W1X', 'old', {API}, 'main', NOW(), NOW()), \
-         ('prj_01JF8Z5Q7K3M9N2P4R6T8V0W1Y', 'bare', NULL, NULL, NOW(), NOW())"
-    )
-    .insert()
-    .await
-    .unwrap();
-
-    app::project_repos::backfill().await.unwrap();
-    app::project_repos::backfill().await.unwrap();
-
-    let listed = app.get("/api/projects").token(&token).await.json();
-    let (old, bare) = (&listed[0], &listed[1]);
-    assert_eq!(old["name"], "old");
-    assert_eq!(repos(old), named(&[("lanterna-api", API)]));
-    assert_eq!(old["repos"][0]["default_branch"], "main");
-    assert_eq!(repos(bare), named(&[]));
-}
-
-#[laravel::test]
 async fn adding_stops_at_the_limit(app: Application) {
     let token = owner(&app).await;
     let url = |n: usize| format!("https://github.com/example/r{n}.git");
@@ -367,4 +343,36 @@ async fn adding_stops_at_the_limit(app: Application) {
         .assert_json(
             json!({ "error": { "fields": { "url": ["A project holds at most 10 repos."] } } }),
         );
+}
+
+#[laravel::test]
+async fn listing_projects_reads_every_projects_repos_in_one_query(app: Application) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let token = owner(&app).await;
+    for name in ["a", "b", "c"] {
+        let body = json!({ "name": name, "repos": [{ "url": API }, { "url": WEB }] });
+        app.post("/api/projects")
+            .token(&token)
+            .json(body)
+            .await
+            .assert_created();
+    }
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    laravel::db::listen(move |query| {
+        if query.sql.contains("project_repos") {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+
+    let listed = app.get("/api/projects").token(&token).await.json();
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    for project in listed.as_array().unwrap() {
+        assert_eq!(
+            repos(project),
+            named(&[("lanterna-api", API), ("lanterna-web", WEB)])
+        );
+    }
 }

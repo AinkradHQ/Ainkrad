@@ -1,5 +1,5 @@
 use ainkrad_protocol::api;
-use laravel::model::model;
+use laravel::model::{Eager, HasMany, Relation, model};
 use laravel::time::Timestamp;
 
 use super::ProjectRepo;
@@ -10,30 +10,36 @@ use super::ProjectRepo;
 pub struct Project {
     pub id: String,
     pub name: String,
-    /// The first repo (`ProjectRepo` at position 0), kept here for sessions until they span
-    /// every repo of their project (M2 E3-5 P3).
-    pub repo_url: Option<String>,
-    /// The first repo's branch, kept like `repo_url`.
-    pub default_branch: Option<String>,
     pub runner_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[serde(skip)]
     pub deleted_at: Option<Timestamp>,
+
+    /// Load with [`Project::repos_in_order`]: the relation itself has no order.
+    #[has_many]
+    pub repos: HasMany<ProjectRepo>,
 }
 
 impl Project {
-    /// The project as the API shows it, with its repos in order.
-    pub fn to_api(&self, repos: &[ProjectRepo]) -> api::Project {
+    /// Its repos, first to last: pass to `with` or `load`.
+    pub fn repos_in_order() -> Eager<Self, ProjectRepo> {
+        Self::repos.query(|repos| repos.order_by(ProjectRepo::position))
+    }
+
+    /// The project as the API shows it, with its repos (loaded) in order. `repo_url` and
+    /// `default_branch` are the first repo's, for clients from before repos.
+    pub fn to_api(&self) -> api::Project {
+        let first = self.repos.first();
         api::Project {
             id: self.id.clone().into(),
             name: self.name.clone(),
-            repo_url: self.repo_url.clone(),
-            default_branch: self.default_branch.clone(),
+            repo_url: first.map(|repo| repo.repo_url.clone()),
+            default_branch: first.and_then(|repo| repo.default_branch.clone()),
             runner_id: self.runner_id.clone().map(Into::into),
             created_at: self.created_at,
             updated_at: self.updated_at,
-            repos: repos.iter().map(ProjectRepo::to_api).collect(),
+            repos: self.repos.iter().map(ProjectRepo::to_api).collect(),
         }
     }
 }

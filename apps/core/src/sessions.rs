@@ -1,22 +1,24 @@
 //! AI sessions: creating one picks its machine, records `session.created`, and sends
-//! `session.start` to the machine, now if it is linked, else when it next says hello.
+//! `session.start` (every repo of the project) to the machine, now if it is linked, else when it
+//! next says hello.
 
 use ainkrad_protocol::api::{self, SessionState, Update};
 use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{Down, SessionStart};
-use laravel::db;
+use ainkrad_protocol::link::{Down, SessionStart, StartRepo};
+use laravel::db::{self, Json};
 use laravel::model::{create, update};
 
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
 use crate::logins;
-use crate::models::{Device, Kind, Project, Session, State};
+use crate::models::{Device, Kind, Project, ProjectRepo, Session, SessionRepo, State};
 use crate::session_state::{self, Action, Input, Snapshot};
 use crate::session_updates;
 
 /// A session to create, already validated.
 pub struct NewSession {
+    /// With its repos loaded.
     pub project: Project,
     pub agent: String,
     pub prompt: String,
@@ -24,22 +26,46 @@ pub struct NewSession {
     pub branch: Option<String>,
     pub mode: Option<String>,
     pub model: Option<String>,
+    /// One of the project's repos, by name.
+    pub focus: Option<String>,
 }
 
-/// Creates a session and sends its start to the machine.
+/// Creates a session on every repo of its project and sends its start to the machine.
 pub async fn create(new: NewSession) -> laravel::Result<Session> {
     let hub = laravel::resolve::<Hub>().await?;
     let runner_id = pick_runner(&hub, new.runner_id.or(new.project.runner_id.clone())).await?;
+    let repos: Vec<SessionRepo> = new
+        .project
+        .repos
+        .iter()
+        .map(|repo| SessionRepo {
+            name: repo.name.clone(),
+            url: repo.repo_url.clone(),
+            // `HEAD` is the repo's default branch, for a repo that names none.
+            base: repo.default_branch.clone().unwrap_or_else(|| "HEAD".into()),
+            current: None,
+        })
+        .collect();
     // Without one, the agent makes its own branches as it works, named the way the repo names them.
     let branch = new.branch;
-    if let Some(name) = &branch
-        && branches_on_repo(&new.project).await?.contains(name)
-    {
-        return Err(problem(
-            422,
-            "Another session on this repo already uses that branch.",
-        ));
+    if let Some(name) = &branch {
+        if repos.len() > 1 {
+            return Err(problem(
+                422,
+                "A session across repos makes its own branches. Leave out the branch.",
+            ));
+        }
+        if branches_on_repo(&new.project.id, repos.first())
+            .await?
+            .contains(name)
+        {
+            return Err(problem(
+                422,
+                "Another session on this repo already uses that branch.",
+            ));
+        }
     }
+    let only = repos.first().filter(|_| repos.len() == 1);
     let session = db::transaction(async |_| {
         let session = create!(Session {
             id: String::from(SessionId::generate()),
@@ -50,22 +76,22 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
             state: State::Starting,
             mode: new.mode.clone(),
             model: new.model.clone(),
-            branches: laravel::db::Json(
+            branches: Json(
                 branch
                     .iter()
                     .map(|name| api::SessionBranch {
+                        repo: only.map(|repo| repo.name.clone()),
                         name: name.clone(),
                         pr_url: None
                     })
                     .collect()
             ),
             branch,
-            // `HEAD` is the repo's default branch, for a project that names none.
-            base: new
-                .project
-                .default_branch
-                .clone()
-                .unwrap_or_else(|| "HEAD".into()),
+            base: repos
+                .first()
+                .map_or_else(|| "HEAD".into(), |repo| repo.base.clone()),
+            repos: Json(repos.clone()),
+            focus: new.focus.clone(),
             prompt: new.prompt.clone(),
         })
         .await?;
@@ -74,11 +100,8 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
     })
     .await?;
     // Offline: it stays `starting` and goes out on the machine's next hello.
-    hub.send(
-        &session.runner_id,
-        start_frame(&session, new.project.repo_url.clone()).await?,
-    )
-    .await;
+    hub.send(&session.runner_id, start_frame(&session).await?)
+        .await;
     Ok(session)
 }
 
@@ -92,24 +115,29 @@ pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
         .await?;
     let mut frames = Vec::with_capacity(sessions.len());
     for session in sessions {
-        let repo_url = Project::find(&session.project_id)
-            .await?
-            .and_then(|project| project.repo_url);
-        frames.push(start_frame(&session, repo_url).await?);
+        frames.push(start_frame(&session).await?);
     }
     Ok(frames)
 }
 
 /// Read fresh at every send, so a resend carries the newest login.
-async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Result<Down> {
+async fn start_frame(session: &Session) -> laravel::Result<Down> {
     let login = logins::for_start(&session.agent).await?;
+    let repos = &session.repos.0;
     Ok(Down::SessionStart(Box::new(SessionStart {
         session_id: session.id.clone().into(),
         agent: session.agent.clone(),
-        repo_url,
-        // P3 sends the project's repos; until then a session has the one `repo_url`.
-        repos: Vec::new(),
-        focus: None,
+        // For a machine from before repos, which reads only this.
+        repo_url: repos.first().map(|repo| repo.url.clone()),
+        repos: repos
+            .iter()
+            .map(|repo| StartRepo {
+                name: repo.name.clone(),
+                url: repo.url.clone(),
+                base: Some(repo.base.clone()),
+            })
+            .collect(),
+        focus: session.focus.clone(),
         branch: session.branch.clone(),
         base: session.base.clone(),
         prompt: session.prompt.clone(),
@@ -120,6 +148,22 @@ async fn start_frame(session: &Session, repo_url: Option<String>) -> laravel::Re
         github: crate::github::for_start().await?,
         resume: None,
     })))
+}
+
+/// Gives sessions from before repos their project's first repo, and tags their branches with
+/// it. Sessions that have repos are left alone, so it runs once per session.
+pub async fn backfill_repos() -> laravel::Result<()> {
+    db::query!(
+        "UPDATE sessions s SET \
+         repos = jsonb_build_array(jsonb_build_object('name', r.name, 'url', r.repo_url, 'base', s.base)), \
+         branches = COALESCE((SELECT jsonb_agg(b.item || jsonb_build_object('repo', r.name) ORDER BY b.n) \
+           FROM jsonb_array_elements(s.branches) WITH ORDINALITY AS b(item, n)), '[]'::jsonb) \
+         FROM project_repos r \
+         WHERE r.project_id = s.project_id AND r.position = 0 AND s.repos = '[]'::jsonb"
+    )
+    .statement()
+    .await?;
+    Ok(())
 }
 
 /// Sends the user's next turn. The session counts as working at once, so a second prompt
@@ -366,29 +410,46 @@ async fn moved(mut session: Session, input: Input<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Every branch of every session on the project's repo, deleted ones included: sessions of
-/// projects on one repo share its clone on the machine, so a name can't be used twice.
-async fn branches_on_repo(project: &Project) -> laravel::Result<Vec<String>> {
-    let projects: Vec<String> = match &project.repo_url {
-        Some(url) => Project::query()
-            .filter(Project::repo_url.eq(url.clone()))
+/// Every branch any session made in `repo` (the project's own sessions, for a project with
+/// none), deleted sessions included: sessions on one repo share its clone on the machine, so a
+/// name can't be used twice.
+async fn branches_on_repo(
+    project_id: &str,
+    repo: Option<&SessionRepo>,
+) -> laravel::Result<Vec<String>> {
+    let projects: Vec<String> = match repo {
+        Some(repo) => ProjectRepo::query()
+            .filter(ProjectRepo::repo_url.eq(repo.url.clone()))
             .get()
             .await?
             .into_iter()
-            .map(|project| project.id)
+            .map(|repo| repo.project_id)
             .collect(),
-        None => vec![project.id.clone()],
+        None => vec![project_id.to_owned()],
     };
-    Ok(Session::query()
+    let url = repo.map(|repo| &repo.url);
+    let mut names = Vec::new();
+    for session in Session::query()
         .filter(Session::project_id.is_in(&projects))
         .get()
         .await?
-        .into_iter()
-        .flat_map(|session| {
-            let made = session.branches.0.into_iter().map(|b| b.name);
-            session.branch.into_iter().chain(made)
-        })
-        .collect())
+    {
+        let url_of = |name: Option<&String>| {
+            let mut repos = session.repos.0.iter();
+            repos
+                .find(|repo| Some(&repo.name) == name)
+                .map(|repo| &repo.url)
+        };
+        let made = session.branches.0.iter();
+        names.extend(
+            made.filter(|b| url_of(b.repo.as_ref()) == url)
+                .map(|b| b.name.clone()),
+        );
+        if !session.across_repos() && session.repos.0.first().map(|repo| &repo.url) == url {
+            names.extend(session.branch.clone());
+        }
+    }
+    Ok(names)
 }
 
 /// The asked-for machine, else the only one linked now.

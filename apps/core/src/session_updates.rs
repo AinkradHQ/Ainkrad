@@ -163,6 +163,8 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         error,
         branch,
         branches,
+        repos,
+        focus: _,
     } = snapshot;
     update!(session {
         state,
@@ -171,7 +173,8 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         usage,
         error,
         branch,
-        branches: laravel::db::Json(branches)
+        branches: laravel::db::Json(branches),
+        repos: laravel::db::Json(repos)
     })
     .await?;
     event_log::append("session.updated", &session.id, session.to_api()).await?;
