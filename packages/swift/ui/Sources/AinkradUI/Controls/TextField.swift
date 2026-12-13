@@ -32,7 +32,8 @@ public struct CoreTextField: View {
     private var fieldDesign: Font.Design { mono ? .monospaced : .default }
 
     public var body: some View {
-        CoreFormField(label: label, error: error) {
+        // An empty label draws none (a card that already names the field), and VoiceOver reads the placeholder.
+        CoreFormField(label: label.isEmpty ? nil : label, error: error) {
             Group {
                 if secure { SecureField("", text: $text) } else { TextField("", text: $text) }
             }
@@ -54,7 +55,7 @@ public struct CoreTextField: View {
                 }
             }
             .coreFieldSurface(focused: focused, error: error != nil)
-            .accessibilityLabel(label)
+            .accessibilityLabel(label.isEmpty ? placeholder : label)
         }
     }
 }

@@ -3,8 +3,8 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
-/// Project Settings (the rail's gear, ⌘4; the mockup names it "name, machine, repos" and draws no page, so it is a plain
-/// settings form): the name, the machine its AI Sessions run on, its repos with their default branches, and Delete.
+/// Project Settings (the rail's gear, ⌘4). The mockup draws no page, so it is the app's own Settings look: one card per
+/// setting (icon, title, a line on what it does, its control), the repos as rows, and Delete on its own card.
 struct ProjectSettingsPage: View {
     let project: Project
     @Environment(ProjectsModel.self) private var model
@@ -15,36 +15,52 @@ struct ProjectSettingsPage: View {
         Island("Project Settings", fill: true) {
             EmptyView()
         } content: {
-            VStack(alignment: .leading, spacing: Space.s4) {
-                HStack(alignment: .bottom, spacing: Space.s2) {
-                    CoreTextField("Name", placeholder: project.name, text: $name).onSubmit(rename)
+            VStack(alignment: .leading, spacing: Space.s3) {
+                GlassSection(
+                    "Name", sub: "What the gallery, this page and AI Sessions call the project.", symbol: "pencil",
+                    hue: .accent, index: 0
+                ) {
                     Button("Rename", action: rename)
-                        .buttonStyle(CoreButtonStyle(.secondary))
+                        .buttonStyle(CoreButtonStyle(canRename ? .prominent : .secondary, size: .small))
                         .disabled(!canRename)
                         .help("Give the project this name")
+                } content: {
+                    CoreTextField("", placeholder: project.name, text: $name).onSubmit(rename)
                 }
-                CoreSelect("Machine", selection: machine, options: machines)
-                    .help("The machine new AI Sessions of this project run on")
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        GroupLabel("Repos", count: repos.count, caution: false)
-                        Spacer(minLength: Space.s2)
-                        Button {
-                            model.startAddRepo(project)
-                        } label: {
-                            Label("Add Repo…", systemImage: "plus")
-                        }
-                        .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                GlassSection(
+                    "Machine", sub: "Where its AI Sessions run, with a worktree of each repo.",
+                    symbol: "desktopcomputer", hue: .accent, index: 1
+                ) {
+                    CoreSelect(nil, selection: machine, options: machines)
+                        .frame(width: SettingsLayout.picker)
+                        .help("The machine new AI Sessions of this project run on")
+                } content: {
+                    EmptyView()
+                }
+                GlassSection(
+                    "Repos", sub: "An AI Session gets all of them, side by side, each on its own branch.",
+                    symbol: "shippingbox", hue: .accent, index: 2
+                ) {
+                    SectionAction("Add Repo…", symbol: "plus") { model.startAddRepo(project) }
                         .help("Add another GitHub repo to this project")
+                } content: {
+                    VStack(spacing: Space.s1) {
+                        ForEach(repos, id: \.id) { repo in row(repo, removable: repos.count > 1) }
                     }
-                    ForEach(repos, id: \.id) { repo in row(repo, removable: repos.count > 1) }
                 }
-                Button("Delete Project…") { model.page.deleting = true }
-                    .buttonStyle(CoreButtonStyle(.quietDanger))
-                    .help("Delete this project. Its AI Sessions are kept, and its repos stay on GitHub.")
+                GlassSection(
+                    "Delete Project", sub: "Its AI Sessions are kept, and its repos stay on GitHub.", symbol: "trash",
+                    hue: .red, index: 3
+                ) {
+                    Button("Delete Project…") { model.page.deleting = true }
+                        .buttonStyle(CoreButtonStyle(.quietDanger, size: .small))
+                        .help("Delete this project")
+                } content: {
+                    EmptyView()
+                }
             }
             .frame(maxWidth: SettingsLayout.width, alignment: .leading)
-            .padding(.horizontal, Space.s2)
+            .frame(maxWidth: .infinity)
         }
         .onChange(of: project.name, initial: true) { name = project.name }
     }
@@ -76,22 +92,24 @@ struct ProjectSettingsPage: View {
     }
 
     private func row(_ repo: Components.Schemas.ProjectRepo, removable: Bool) -> some View {
-        WorkRow(title: repo.name, showsActions: true) {
-            Image(systemName: "shippingbox").foregroundStyle(GlassInk.secondary).accessibilityHidden(true)
-        } sub: {
-            Text("\(Project.fullName(repo.repoUrl)) · default branch \(repo.defaultBranch ?? "from GitHub")")
-        } actions: {
+        CoreRow(
+            repo.name,
+            subtitle: "\(Project.fullName(repo.repoUrl)) · default branch \(repo.defaultBranch ?? "from GitHub")",
+            symbol: "shippingbox"
+        ) {
             if removable {
                 Button("Remove…") { model.page.removing = repo }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
-                    .help("Remove this repo from the project…")
+                    .help("Remove \(repo.name) from the project…")
             }
         }
     }
 }
 
 private enum SettingsLayout {
-    static let width: CGFloat = 560
+    /// The cards' width, as the app's Settings pages.
+    static let width: CGFloat = 640
+    static let picker: CGFloat = 240
 }
 
 /// Reconnect GitHub… (audit 4.3.6): Core asks GitHub for a device code; the sheet shows it with Copy and Open GitHub,
