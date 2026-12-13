@@ -60,7 +60,17 @@ impl Workspace {
             // Exit 1: something is staged.
             let staged = run(work, ["diff", "--cached", "--quiet"], &[0, 1], env)?;
             if staged.status.code() == Some(1) {
-                run(work, ["commit", "-q", "-m", message], &[0], env)?;
+                if has_identity(work, env)? {
+                    run(work, ["commit", "-q", "-m", message], &[0], env)?;
+                } else {
+                    // A fresh machine (or CI) has no git name or email, and git refuses to commit
+                    // without one: the commit is signed as Ainkrad instead.
+                    let (name, email) = FALLBACK_IDENTITY;
+                    let name = format!("user.name={name}");
+                    let email = format!("user.email={email}");
+                    let args = ["-c", &name, "-c", &email, "commit", "-q", "-m", message];
+                    run(work, args, &[0], env)?;
+                }
             }
         }
         let tip = format!("refs/heads/{branch}");
@@ -220,4 +230,17 @@ fn has_branch(work: &Path, name: &str) -> Result<bool> {
         &BTreeMap::new(),
     )?;
     Ok(found.status.success())
+}
+
+/// Who commits when the machine has no git identity of its own.
+const FALLBACK_IDENTITY: (&str, &str) = ("Ainkrad", "ainkrad@localhost");
+
+/// Whether git can name the commit's author: the session's env sets one, or git's config has an email.
+fn has_identity(work: &Path, env: &BTreeMap<String, String>) -> Result<bool> {
+    if env.contains_key("GIT_AUTHOR_EMAIL") || std::env::var_os("GIT_AUTHOR_EMAIL").is_some() {
+        return Ok(true);
+    }
+    // Exit 1: the key isn't set anywhere.
+    let found = run(work, ["config", "--get", "user.email"], &[0, 1], env)?;
+    Ok(found.status.success() && !found.stdout.trim_ascii().is_empty())
 }
