@@ -151,7 +151,11 @@ public struct CoreDropdown<Label: View>: View {
                         rows
                     }
                     .scrollIndicators(.automatic)
-                    .frame(height: CGFloat(min(shown.count, Self.mostRows)) * rowStep - Space.s1)
+                    .modifier(
+                        MenuListHeight(
+                            rows: CGFloat(min(shown.count, Self.mostRows)) * rowStep - Space.s1,
+                            chrome: Space.s1 * 2 + 2 + (searches ? MacSize.controlMd + Space.s1 : 0))
+                    )
                     .onChange(of: selected) { _, i in
                         if shown.indices.contains(i) { proxy.scrollTo(shown[i].id) }
                     }
@@ -321,6 +325,20 @@ struct MenuRequestKey: PreferenceKey {
 extension EnvironmentValues {
     /// Set by the window's menu layer (`coreTheme`): dropdowns below it hand it their panel.
     @Entry var coreMenuHost = false
+    /// The height a menu has where the layer placed it: a long list shows fewer rows rather than run off the window.
+    @Entry var coreMenuRoom: CGFloat = .infinity
+}
+
+/// A long menu's list: its rows' height, or less when the room the menu layer gave it is shorter (the list scrolls).
+private struct MenuListHeight: ViewModifier {
+    let rows: CGFloat
+    /// What else the panel needs: padding, rim and the search field.
+    let chrome: CGFloat
+    @Environment(\.coreMenuRoom) private var room
+
+    func body(content: Content) -> some View {
+        content.frame(height: max(min(rows, room - chrome), MacSize.controlMd + Space.s1))
+    }
 }
 
 extension View {
@@ -352,6 +370,7 @@ struct MenuPlacement: View {
         let below = roomBelow >= height + Space.s2 || roomBelow >= roomAbove
         let leading = bounds.width - rect.minX >= Space.s8 * 10
         panel
+            .environment(\.coreMenuRoom, (below ? roomBelow : roomAbove) - Space.s2)
             .frame(
                 width: max(leading ? bounds.width - rect.minX : rect.maxX, 1), alignment: leading ? .leading : .trailing
             )
