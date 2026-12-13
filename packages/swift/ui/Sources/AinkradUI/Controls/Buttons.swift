@@ -68,7 +68,7 @@ private struct CoreButtonBody: View {
             if let keycap { KeycapChip(keycap, style: .button(solid: solid)) }
         }
         .help(keycap ?? "")
-        .coreFont(size: size.text, weight: .semibold)
+        .coreFont(size: size.text, weight: .medium)
         .foregroundStyle(ink)
         .frame(minHeight: size.height)
         .padding(.horizontal, size == .small ? Space.s2 : Space.s3)
