@@ -92,6 +92,8 @@ final class ShellModel {
     private(set) var newSessionRequest = 0
     /// Bumped by New Project…: Projects answers it by opening its sheet.
     private(set) var newProjectRequest = 0
+    /// Bumped by Add Machine…: Machines answers it by opening its sheet.
+    private(set) var addMachineRequest = 0
     /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
     @ObservationIgnored var answerAsk: (@MainActor (String, Bool) async -> String?)?
     /// Opens one AI Session; set by the app.
@@ -306,7 +308,9 @@ final class ShellModel {
             newSessionRequest += 1
             go(.sessions)
         case .newSessionAdvanced: say("New AI Session (advanced) isn't built yet")
-        case .addMachine: say("Add machine isn't built yet")
+        case .addMachine:
+            addMachineRequest += 1
+            go(.machines)
         case .newProject:
             newProjectRequest += 1
             go(.projects)

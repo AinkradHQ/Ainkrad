@@ -95,6 +95,7 @@ extension ProjectsModel {
                     try await $0.getProjectFacts(path: .init(id: project), query: .init(refresh: ask)).ok.body.json
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 showToast(ToastItem("Unable to load the repos' facts from GitHub. \(error.line)", kind: .error))
                 return
             }
@@ -119,7 +120,7 @@ extension ProjectsModel {
             guard open == project else { return }
             self.page.timeline = TimelineState(days: days, events: page.events, next: page.next, loaded: true)
         } catch {
-            guard open == project else { return }
+            guard open == project, !Task.isCancelled else { return }
             self.page.timeline = TimelineState(days: days, loaded: true, failed: "Unable to load the timeline.")
         }
     }
@@ -137,6 +138,7 @@ extension ProjectsModel {
                 .ok.body.json
             }
         } catch {
+            guard !Task.isCancelled else { return }
             showToast(ToastItem("Unable to load earlier events. \(error.line)", kind: .error))
             return
         }

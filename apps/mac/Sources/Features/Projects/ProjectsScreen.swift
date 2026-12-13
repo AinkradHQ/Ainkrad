@@ -53,27 +53,10 @@ struct ProjectsScreen: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: Space.s2) {
-                title
-                Spacer(minLength: Space.s4)
-                search.frame(width: GalleryLayout.searchWidth)
-                newButton
-            }
-            VStack(alignment: .leading, spacing: Space.s3) {
-                title
-                HStack(spacing: Space.s2) {
-                    search
-                    newButton
-                }
-            }
-        }
-    }
-
-    private var title: some View {
-        VStack(alignment: .leading, spacing: Space.s1 / 2) {
-            Text("Projects").coreFont(size: MacTextSize.greeting, weight: .semibold).accessibilityAddTraits(.isHeader)
-            Text(subtitle).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+        CoreGalleryHeader("Projects", subtitle: subtitle) {
+            search
+        } action: {
+            newButton
         }
     }
 
@@ -204,7 +187,6 @@ enum GalleryLayout {
     /// The screen's width from which three, then two cards fit a row.
     static let threeColumns: CGFloat = 1200
     static let twoColumns: CGFloat = 760
-    static let searchWidth: CGFloat = 220
     static let art: CGFloat = 150
     static let emptyArt: CGFloat = 180
     static let emptyWidth: CGFloat = 520

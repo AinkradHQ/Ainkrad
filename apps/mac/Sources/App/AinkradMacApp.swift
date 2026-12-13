@@ -10,6 +10,7 @@ struct AinkradMacApp: App {
     @State private var lock: LockModel
     @State private var sessions: SessionsModel
     @State private var projects: ProjectsModel
+    @State private var machines: MachinesModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
@@ -66,16 +67,30 @@ struct AinkradMacApp: App {
         let projects = ProjectsModel(stores: account.stores) { [account] in account.connection }
         projects.showToast = { [shell] toast in shell.toast = toast }
         projects.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
-        account.stores.onEvent = { [projects] event in projects.heard(event) }
+        let machines = MachinesModel(stores: account.stores) { [account] in account.connection }
+        machines.showToast = { [shell] toast in shell.toast = toast }
+        machines.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
+        machines.openProject = { [shell, projects] id in
+            projects.open = id
+            shell.go(.projects)
+        }
+        #if DEBUG
+        if CommandLine.arguments.contains("-shellPreview") { machines.preview() }
+        #endif
+        account.stores.onEvent = { [projects, machines] event in
+            projects.heard(event)
+            machines.heard(event)
+        }
         feed = ShellFeed(shell: shell, stores: account.stores)
         feed.start()
         alerts = SessionAlerts(shell: shell, stores: account.stores)
         alerts.start()
         #if DEBUG
-        DebugSnapshot.listen(shell, projects: projects, sessions: sessions)
+        DebugSnapshot.listen(shell, projects: projects, sessions: sessions, machines: machines)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
+        _machines = State(initialValue: machines)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -92,6 +107,7 @@ struct AinkradMacApp: App {
                     .environment(lock)
                     .environment(sessions)
                     .environment(projects)
+                    .environment(machines)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     .onAppear { theme.apply() }
