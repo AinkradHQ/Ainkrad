@@ -19,18 +19,14 @@ struct ProjectPage: View {
 
     var body: some View {
         @Bindable var model = model
-        HStack(alignment: .top, spacing: Space.s3) {
-            ProjectRail(project: project)
-            VStack(spacing: Space.s3) {
-                ProjectHeader(project: project, narrow: layout == .one, menu: menu)
-                content.frame(maxHeight: .infinity, alignment: .top)
-            }
-        }
-        .padding(Space.s4)
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: {
-            width = $0
+        // The layout follows the width the window or tile offers (a GeometryReader takes exactly that), never the page's
+        // own: three columns are wider than a half-screen tile, so measuring the page kept it in three and it spilled
+        // under the next window.
+        GeometryReader { proxy in
+            page
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                .clipped()
+                .onChange(of: proxy.size.width, initial: true) { width = proxy.size.width }
         }
         .background { keys }
         .task(id: project.id) { await model.refreshFacts(project.id, refresh: false) }
@@ -56,6 +52,18 @@ struct ProjectPage: View {
             ) { Task { await model.deleteProject(project) } }
         }
         .background { DeleteBranchesConfirm(project: project) }
+    }
+
+    /// The rail, the header and the section, at the width `body` gives it.
+    private var page: some View {
+        HStack(alignment: .top, spacing: Space.s3) {
+            ProjectRail(project: project)
+            VStack(spacing: Space.s3) {
+                ProjectHeader(project: project, narrow: layout == .one, menu: menu)
+                content.frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .padding(Space.s4)
     }
 
     enum Layout { case one, two, three }

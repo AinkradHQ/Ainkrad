@@ -9,13 +9,35 @@ struct SessionsScreen: View {
     @Environment(ShellModel.self) private var shell
     @FocusState private var searchFocused: Bool
 
+    /// The narrowest conversation that keeps its cards and reply box whole beside the list (a half-screen tile has it).
+    static let conversationBeside: CGFloat = 540
+
     var body: some View {
-        HStack(spacing: 0) {
-            if !model.sidebarHidden {
-                SessionsSidebar(searchFocused: $searchFocused)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+        // The list sits beside the conversation only when both fit; the width comes from a GeometryReader (exactly what
+        // the window or tile offers), never from the content, which overflowed a tiled third.
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                if !model.sidebarHidden, !model.narrow {
+                    SessionsSidebar(searchFocused: $searchFocused)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                SessionDetail()
             }
-            SessionDetail()
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .overlay(alignment: .leading) {
+                if model.narrow, model.listOver {
+                    // Over the conversation it is an outer surface: the Look's background behind its card, never see-through.
+                    SessionsSidebar(searchFocused: $searchFocused)
+                        .background {
+                            Color.clear.coreFrame(radius: Radius.cardMac).padding([.leading, .vertical], Space.s3)
+                        }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+            }
+            .clipped()
+            .onChange(of: proxy.size.width, initial: true) {
+                model.narrow = proxy.size.width < SessionsSidebar.width + Self.conversationBeside
+            }
         }
         .focusable()
         .focusEffectDisabled()
@@ -38,7 +60,7 @@ struct SessionsScreen: View {
     private var keys: some View {
         Group {
             Button("Find AI Sessions") {
-                model.sidebarHidden = false
+                model.showList()
                 searchFocused = true
             }
             .keyboardShortcut("f", modifiers: [.command, .option])

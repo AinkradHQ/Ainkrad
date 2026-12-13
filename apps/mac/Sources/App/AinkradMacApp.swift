@@ -71,7 +71,7 @@ struct AinkradMacApp: App {
         alerts = SessionAlerts(shell: shell, stores: account.stores)
         alerts.start()
         #if DEBUG
-        DebugSnapshot.listen(shell, projects: projects)
+        DebugSnapshot.listen(shell, projects: projects, sessions: sessions)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)

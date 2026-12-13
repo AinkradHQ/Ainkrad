@@ -119,8 +119,16 @@ extension SessionsModel {
         if showsEarlier.contains(project) { showsEarlier.remove(project) } else { showsEarlier.insert(project) }
     }
 
-    /// Hides or shows the list (⌃⌘S), so the conversation can take the whole window.
+    /// Hides or shows the list (⌃⌘S), so the conversation can take the whole window. In a narrow window it slides the
+    /// list over the conversation instead.
     func toggleSidebar() {
-        withAnimation(Motion.out(Motion.move)) { sidebarHidden.toggle() }
+        withAnimation(Motion.out(Motion.move)) {
+            if narrow { listOver.toggle() } else { sidebarHidden.toggle() }
+        }
+    }
+
+    /// Shows the list, beside the conversation or, in a narrow window, over it.
+    func showList() {
+        if narrow { listOver = true } else { sidebarHidden = false }
     }
 }
