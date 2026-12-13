@@ -5,10 +5,6 @@ import SwiftUI
 /// The plan strip's bar, and the footer's context bar.
 private let planMeterWidth: CGFloat = 64
 private let contextMeterWidth: CGFloat = 40
-/// The tallest a plan to approve gets in the ask before it scrolls.
-private let askPlanHeight: CGFloat = 320
-/// The tallest each edit in the ask gets before it scrolls.
-private let askDiffHeight: CGFloat = 180
 /// A suggestion row's top and bottom padding.
 private let suggestionPadding: CGFloat = Space.s1 + 2
 
@@ -36,7 +32,9 @@ struct SessionComposer: View {
             if let plan = timeline?.plan, !plan.isEmpty, plan.contains(where: { $0.status != .completed }) {
                 PlanStrip(plan: plan)
             }
-            if let ask = openAsk(timeline) { AskDock(ask: ask) }
+            if let ask = openAsk(timeline) {
+                AskDock(ask: ask, project: model.stores.projects[session.projectId]?.name)
+            }
             if let images = model.attachments[session.id], !images.isEmpty {
                 AttachmentStrip(images: images) { model.detach($0) }
             }
@@ -181,91 +179,6 @@ private struct PlanStrip: View {
         }
         .buttonStyle(CoreQuietPressStyle())
         .help("Show the whole plan")
-    }
-}
-
-/// A permission request, docked on the box: what it wants to do, the command or edit itself, and a button per choice.
-/// ⌘⏎ takes the first, ⇧⌘⌫ the last (plain ⌘⌫ stays a text edit in the box).
-private struct AskDock: View {
-    let ask: SessionTimeline.Ask
-    @Environment(SessionsModel.self) private var model
-    @Environment(\.corePalette) private var palette
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.s3) {
-            HStack(spacing: Space.s2) {
-                Image(systemName: "hand.raised").foregroundStyle(palette.tone(.caution))
-                Text(Session.askLine(kind: ask.kind?.rawValue, title: ask.title)).foregroundStyle(GlassInk.primary)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            .coreFont(size: MacTextSize.body, weight: .semibold)
-            if let plan = ask.plan, !plan.isEmpty {
-                // The plan to approve: read it here, approve below, or say what to change in the box.
-                ScrollView {
-                    CoreMarkdown(plan).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Space.s3)
-                }
-                .frame(maxHeight: askPlanHeight)
-                .fixedSize(horizontal: false, vertical: true)
-                .coreWell(radius: Radius.control)
-                Text("To change it, say what to change in the box, then send.")
-                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-            }
-            if let command = ask.command {
-                Text("$ \(command)").coreFont(size: MacTextSize.detail, design: .monospaced)
-                    .foregroundStyle(GlassInk.primary).textSelection(.enabled)
-                    .padding(Space.s2).frame(maxWidth: .infinity, alignment: .leading)
-                    .coreWell(radius: Radius.control)
-            }
-            ForEach(Array(ask.diffs.enumerated()), id: \.offset) { _, diff in
-                Text(diff.path).coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.secondary)
-                CoreDiffView(DiffLine.lines(old: diff.oldText, new: diff.newText), maxHeight: askDiffHeight)
-            }
-            if ask.diffs.isEmpty, ask.command == nil, !ask.paths.isEmpty {
-                Text(ask.paths.joined(separator: ", ")).coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(GlassInk.secondary).lineLimit(2).truncationMode(.middle)
-            }
-            HStack(spacing: Space.s2) {
-                ForEach(Array(ask.options.enumerated()), id: \.element.id) { index, option in
-                    let first = index == 0
-                    let last = index == ask.options.count - 1 && ask.options.count > 1
-                    Button {
-                        Task { await model.answer(ask.id, option: option.id) }
-                    } label: {
-                        HStack(spacing: Space.s2) {
-                            Text(option.name)
-                            if first { CoreKeycap("⌘⏎") } else if last { CoreKeycap("⇧⌘⌫") }
-                        }
-                    }
-                    .buttonStyle(CoreButtonStyle(first ? .prominent : .secondary, size: .medium))
-                    .modifier(AskKey(first: first, last: last))
-                }
-            }
-            .disabled(model.sending)
-        }
-        .padding(Space.s3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .coreWell(active: true)
-        .transition(.opacity.combined(with: .offset(y: Space.s2)))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Session.askLine(kind: ask.kind?.rawValue, title: ask.title))
-    }
-}
-
-private struct AskKey: ViewModifier {
-    let first: Bool
-    let last: Bool
-
-    func body(content: Content) -> some View {
-        if first {
-            content.keyboardShortcut(.return, modifiers: .command)
-        } else if last {
-            content.keyboardShortcut(.delete, modifiers: [.command, .shift])
-        } else {
-            content
-        }
     }
 }
 

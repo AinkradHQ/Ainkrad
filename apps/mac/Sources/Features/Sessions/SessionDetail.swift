@@ -13,8 +13,9 @@ struct SessionDetail: View {
     /// over the conversation, never a layout wider than the window.
     @State private var width: CGFloat = 0
 
-    /// The narrowest the conversation gets beside the panel, and the narrowest panel worth putting beside it.
-    static let threadMinimum: CGFloat = 320
+    /// The narrowest the conversation gets beside the panel (the same room it needs beside the list: its ask buttons and
+    /// the box's menus stay whole), and the narrowest panel worth putting beside it.
+    static let threadMinimum: CGFloat = SessionsScreen.conversationBeside
     static let panelMinimum: CGFloat = 260
     /// The panel's width until its edge is dragged, and how far the drag takes it. A narrow window can still make it
     /// narrower, down to `panelMinimum`.

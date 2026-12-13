@@ -23,10 +23,8 @@ struct SessionsSidebar: View {
             } label: {
                 Label("New AI Session", systemImage: "plus").frame(maxWidth: .infinity)
             }
-            .buttonStyle(CoreButtonStyle(.secondary, size: .large))
-            .overlay(alignment: .trailing) {
-                CoreKeycap(ShellShortcut.newSession.keys).padding(.trailing, Space.s3).allowsHitTesting(false)
-            }
+            .buttonStyle(CoreButtonStyle(.prominent, size: .large))
+            .environment(\.coreKeycap, ShellShortcut.newSession.keys)
             .help("Start an AI Session (\(ShellShortcut.newSession.keys))")
 
             HStack(spacing: Space.s2) {
@@ -43,8 +41,8 @@ struct SessionsSidebar: View {
         .padding(.top, Space.s3)
         .frame(width: Self.width)
         .frame(maxHeight: .infinity, alignment: .top)
-        // Its own card beside the conversation, inset from the window's edges.
-        .coreWell()
+        // Its own island beside the conversation's, over the wallpaper (the AI Sessions mockup).
+        .coreIsland()
         .padding([.leading, .vertical], Space.s3)
     }
 

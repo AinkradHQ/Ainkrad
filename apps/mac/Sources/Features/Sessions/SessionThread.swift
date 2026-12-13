@@ -88,11 +88,10 @@ private struct ThreadScroll: View {
 }
 
 extension View {
-    /// A short thread sits on the box, like a chat, with no empty band above the ask; a long one opens at its newest
-    /// message.
+    /// A short thread starts at the top, under the title (the AI Sessions mockup); a long one opens at its newest message.
     @ViewBuilder fileprivate func threadAnchors() -> some View {
         if #available(macOS 15, *) {
-            defaultScrollAnchor(.bottom, for: .alignment).defaultScrollAnchor(.bottom, for: .initialOffset)
+            defaultScrollAnchor(.top, for: .alignment).defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
             defaultScrollAnchor(.bottom)
         }
@@ -133,8 +132,11 @@ private struct ThreadBlockView: View {
                 CoreNotice(symbol: "exclamationmark.triangle", title: note.text, tone: .caution)
             case .critical:
                 CoreNotice(symbol: "xmark.octagon", title: note.text, text: note.detail ?? "", tone: .critical) {
+                    // The mockup's main way on: a prominent Try again with its key (no ask is open when it stopped).
                     Button("Try Again") { Task { await model.retry() } }
-                        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                        .buttonStyle(CoreButtonStyle(.prominent, size: .small))
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .environment(\.coreKeycap, "⌘⏎")
                         .help("Send your last message again; a session that failed to start begins again")
                 }
             }

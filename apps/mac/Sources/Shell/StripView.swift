@@ -102,8 +102,9 @@ struct WindowSurface: View {
     let app: Route
     var focused = false
 
-    /// Projects has no pane (the Projects mockup): its cards and islands are each a glass surface over the wallpaper.
-    private var paneless: Bool { app == .projects }
+    /// Projects and AI Sessions have no pane (their mockups): their cards and islands are each a glass surface over the
+    /// wallpaper.
+    private var paneless: Bool { app == .projects || app == .sessions }
 
     var body: some View {
         surface
