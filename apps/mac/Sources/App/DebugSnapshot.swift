@@ -3,12 +3,20 @@ import AppKit
 
 /// Debug builds only: writes the main window to a PNG when asked, so a test copy left in the background (or on another
 /// Space, where `screencapture -l` can't reach it) can still be looked at: post the distributed notification
-/// `io.ainkrad.snapshot.<pid>` with the PNG's path as its object: one copy answers when several run. Posting
-/// `io.ainkrad.run.<pid>` with a `ShellShortcut` name (`goProjects`, `newProject`, `cycleWidth`) runs that command, so a
-/// walk can move the copy without bringing it to the front. `io.ainkrad.debug.<pid>` takes `project:<name>`,
-/// `section:<overview|sessions|branches|settings>`, `theme:<night|day|system>`, `session:<title>`, `list:` (⌃⌘S), and in New Project `pick:<owner/repo>` and `confirm:`.
+/// `io.ainkrad.snapshot.<pid>` with the PNG's path as its object: one copy answers when several run. An attached sheet
+/// goes beside it as `<path>-sheet.png`. Posting `io.ainkrad.run.<pid>` with a `ShellShortcut` name (`goProjects`,
+/// `newProject`, `cycleWidth`) runs that command, so a walk can move the copy without bringing it to the front.
+/// `io.ainkrad.debug.<pid>` takes:
+/// - Projects: `project:<name>`, `section:<overview|sessions|branches|settings>`, and in New Project
+///   `pick:<owner/repo>` and `confirm:`.
+/// - AI Sessions: `session:<title>`, `list:` (⌃⌘S).
+/// - Machines: `machine:<name>` (its page; `machine:` back to the map), `select:<name>` (the panel),
+///   `rename:<name>` (the inline rename), `open:addMachine`, `open:revoke:<app name>`.
+/// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
-    @MainActor static func listen(_ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel) {
+    @MainActor static func listen(
+        _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel
+    ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
         ) { note in
@@ -20,6 +28,17 @@ enum DebugSnapshot {
                 case "list": sessions.toggleSidebar()
                 case "pick": projects.draft?.pickLink(value)
                 case "confirm": projects.draft?.step = .confirm
+                case "open":
+                    // `open:addMachine`, `open:revoke:<app name>`: show a sheet, so a snapshot can include it.
+                    if value == "addMachine" {
+                        shell.run(.addMachine)
+                    } else if value.hasPrefix("revoke:") {
+                        let name = String(value.dropFirst("revoke:".count))
+                        machines.revoking = machines.devices.first { $0.name == name }
+                    }
+                case "machine": machines.open = machines.stores.runners.records.first { $0.name == value }?.id
+                case "select": machines.selected = machines.stores.runners.records.first { $0.name == value }?.id
+                case "rename": machines.renaming = machines.stores.runners.records.first { $0.name == value }
                 case "project": projects.open = projects.stores.projects.records.first { $0.name == value }?.id
                 case "section":
                     let all: [String: ProjectSection] = [
@@ -57,6 +76,14 @@ enum DebugSnapshot {
         else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        // A sheet or child window is a window of its own: it goes beside, as `<path>-sheet.png`.
+        guard let sheet = window.attachedSheet ?? window.sheets.first ?? window.childWindows?.first,
+            let sheetView = sheet.contentView?.superview ?? sheet.contentView,
+            let sheetRep = sheetView.bitmapImageRepForCachingDisplay(in: sheetView.bounds)
+        else { return }
+        sheetView.cacheDisplay(in: sheetView.bounds, to: sheetRep)
+        let base = path.hasSuffix(".png") ? String(path.dropLast(4)) : path
+        try? sheetRep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: base + "-sheet.png"))
     }
 }
 #endif
