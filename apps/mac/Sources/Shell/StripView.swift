@@ -22,7 +22,9 @@ struct StripView: View {
                 }
                 Greeting().frame(width: g.size.width, height: g.size.height).allowsHitTesting(!strip.overview)
                 ForEach(layout.windows, id: \.app) { item in
-                    window(item.app, frame: frame(of: item.app, item.frame, layout), scale: zoom(layout))
+                    window(
+                        item.app, frame: frame(of: item.app, item.frame, layout), scale: zoom(layout),
+                        tiled: tiled(item.app, layout, width: g.size.width))
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
@@ -39,13 +41,23 @@ struct StripView: View {
 
     private func zoom(_ layout: StripLayout) -> CGFloat { shell.strip.overview ? layout.overviewScale : 1 }
 
+    /// Whether `app` shares its screen with another window (and none is full screen): then a paneless window shows its
+    /// edges.
+    private func tiled(_ app: Route, _ layout: StripLayout, width: CGFloat) -> Bool {
+        guard shell.strip.zoomed == nil, width > 0, let own = layout.windows.first(where: { $0.app == app }) else {
+            return false
+        }
+        let page = Int(own.frame.midX / width)
+        return layout.windows.contains { $0.app != app && Int($0.frame.midX / width) == page }
+    }
+
     /// One window at `frame`. A dragged one follows the pointer: the strip is drawn at `scale`, so the pointer's travel
     /// is divided by it. In the overview a window is picked with a click, or dragged by anywhere on it.
-    private func window(_ app: Route, frame: CGRect, scale: CGFloat) -> some View {
+    private func window(_ app: Route, frame: CGRect, scale: CGFloat, tiled: Bool) -> some View {
         let strip = shell.strip
         let dragged = shell.drag?.app == app ? shell.drag : nil
         let shown = strip.zoomed == nil || app == strip.zoomed || app == leaving
-        return WindowSurface(app: app, focused: strip.focused == app && !strip.overview)
+        return WindowSurface(app: app, focused: strip.focused == app && !strip.overview, tiled: tiled || strip.overview)
             .frame(width: frame.width, height: frame.height)
             .overlay {
                 if strip.overview {
@@ -101,9 +113,12 @@ struct StripView: View {
 struct WindowSurface: View {
     let app: Route
     var focused = false
+    /// Beside another window on its screen (or in the overview).
+    var tiled = false
 
     /// Projects and AI Sessions have no pane (their mockups): their cards and islands are each a glass surface over the
-    /// wallpaper.
+    /// wallpaper. Beside another window that hides where one ends (Ahmed, 2026-12-13), so a tiled one gets a faint pane
+    /// and a rim; alone on its screen it stays as the mockup draws it.
     private var paneless: Bool { app == .projects || app == .sessions }
 
     var body: some View {
@@ -111,7 +126,7 @@ struct WindowSurface: View {
             .overlay {
                 coreShape(Radius.pane)
                     .strokeBorder(GlassInk.adaptive(.white.opacity(0.26), day: .white.opacity(0.95)), lineWidth: 1)
-                    .opacity(focused && !paneless ? 1 : 0)
+                    .opacity(focused && (!paneless || tiled) ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .accessibilityElement(children: .contain)
@@ -122,7 +137,17 @@ struct WindowSurface: View {
     @ViewBuilder private var surface: some View {
         let content = screen.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         if paneless {
-            content.foregroundStyle(GlassInk.primary).clipShape(coreShape(Radius.pane))
+            content.foregroundStyle(GlassInk.primary)
+                .background(GlassInk.well.opacity(tiled ? 0.6 : 0), in: coreShape(Radius.pane))
+                .overlay {
+                    coreShape(Radius.pane).strokeBorder(
+                        GlassInk.adaptive(.white.opacity(0.12), day: .white.opacity(0.75))
+                    )
+                    .opacity(tiled ? 1 : 0)
+                    .allowsHitTesting(false)
+                }
+                .clipShape(coreShape(Radius.pane))
+                .animation(Motion.out(Motion.ui), value: tiled)
         } else {
             content.coreFrame(radius: Radius.pane)
         }
