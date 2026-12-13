@@ -241,6 +241,33 @@ fn a_push_commits_what_is_left_and_sends_the_branch() {
 }
 
 #[test]
+fn a_machine_without_a_git_identity_commits_as_ainkrad() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let ws = Workspace::at(tmp.path().join("state"));
+    let work = ws
+        .prepare("ses_1", Some(&url), Some("ainkrad/fix"), "main")
+        .unwrap();
+    fs::write(work.join("fix.txt"), "fixed\n").unwrap();
+    // A machine as CI leaves it: no name or email anywhere, and git told not to guess one.
+    let global = tmp.path().join("gitconfig");
+    fs::write(&global, "[user]\n\tuseConfigOnly = true\n").unwrap();
+    let env = [
+        ("GIT_CONFIG_GLOBAL", global.to_str().unwrap()),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect();
+    ws.push("ses_1", None, None, "Fix it", &env).unwrap();
+    let origin = tmp.path().join("origin");
+    assert_eq!(
+        git(&origin, &["log", "-1", "--format=%an <%ae>", "ainkrad/fix"]),
+        "Ainkrad <ainkrad@localhost>"
+    );
+}
+
+#[test]
 fn the_agent_makes_its_branches_and_each_one_pushes() {
     let tmp = tempfile::tempdir().unwrap();
     let url = origin(&tmp.path().join("origin"));
