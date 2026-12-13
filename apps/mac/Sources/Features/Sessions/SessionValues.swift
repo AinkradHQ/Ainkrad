@@ -21,11 +21,27 @@ enum Changes: Equatable {
     case loaded([File])
     case failed(String)
 
-    struct File: Equatable {
+    struct File: Equatable, Identifiable {
         let path: String
         /// added, modified, deleted or renamed.
         let status: String
         let patch: String
+        /// The repo it is in, by name; only across repos.
+        var repo: String? = nil
+
+        /// Two repos can each change a README.md: the repo keeps their rows apart.
+        var id: String { "\(repo ?? "")/\(path)" }
+    }
+
+    /// The files under their repo, repos in the order the diff gave them, when they span more than one repo; else one
+    /// group with no repo, as before.
+    static func byRepo(_ files: [File]) -> [(repo: String?, files: [File])] {
+        var order: [String] = []
+        for repo in files.compactMap(\.repo) where !order.contains(repo) { order.append(repo) }
+        guard order.count > 1 else { return [(nil, files)] }
+        let groups: [(repo: String?, files: [File])] = order.map { repo in (repo, files.filter { $0.repo == repo }) }
+        let loose = files.filter { $0.repo == nil }
+        return loose.isEmpty ? groups : groups + [(nil, loose)]
     }
 }
 

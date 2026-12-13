@@ -263,7 +263,7 @@ final class SessionsModel {
                 try await core.getSessionDiff(path: .init(id: id)).ok.body.json.files
             }
             changes[id] = .loaded(
-                files.map { Changes.File(path: $0.path, status: $0.status.rawValue, patch: $0.patch) })
+                files.map { Changes.File(path: $0.path, status: $0.status.rawValue, patch: $0.patch, repo: $0.repo) })
         } catch {
             changes[id] = .failed(error.line)
         }
@@ -279,10 +279,13 @@ final class SessionsModel {
         }
     }
 
-    /// Answers what the open session asks; the thread and the list follow from Core's updates.
-    func answer(_ askID: String, option: String) async {
-        guard let id = selection else { return }
-        await send { core throws(CoreError) in
+    /// Answers what a session asks (the open one when `session` is nil, e.g. a project's Now row names its own); the
+    /// thread and the list follow from Core's updates.
+    /// True once Core took the answer; false when it refused, or another call was still on its way.
+    @discardableResult
+    func answer(_ askID: String, option: String, of session: String? = nil) async -> Bool {
+        guard let id = session ?? selection else { return false }
+        return await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.answerSession(path: .init(id: id), body: .json(.init(askId: askID, optionId: option)))
                     .accepted
@@ -294,10 +297,7 @@ final class SessionsModel {
     /// with the same project, machine, agent and mode, and opens it.
     func retry() async {
         guard let id = selection, let session = stores.sessions[id] else { return }
-        let last = (stores.histories[id]?.items ?? []).reversed().lazy.compactMap { item -> String? in
-            if case .user(let text) = item.content { text } else { nil }
-        }.first
-        guard let text = last ?? session.prompt, !text.isEmpty else {
+        guard let text = stores.lastPrompt(of: id) else {
             problem = "There's no message to try again. Write it below."
             return
         }
@@ -372,11 +372,12 @@ final class SessionsModel {
         await loadChanges(id)
     }
 
-    /// Takes one hunk of a session's changes back, then reads the changes again.
-    func revert(_ id: String, patch: String) async {
+    /// Takes one hunk of a session's changes back (in `repo`, across repos), then reads the changes again.
+    func revert(_ id: String, patch: String, repo: String? = nil) async {
         await send { core throws(CoreError) in
             _ = try await core.call {
-                try await $0.revertSessionHunk(path: .init(id: id), body: .json(.init(patch: patch))).noContent
+                try await $0.revertSessionHunk(path: .init(id: id), body: .json(.init(repo: repo, patch: patch)))
+                    .noContent
             }
         }
         await loadChanges(id)
@@ -384,40 +385,9 @@ final class SessionsModel {
 
     /// The session whose branch is being pushed for a pull request.
     var pushing: String?
-    /// The session whose branch is being renamed (Rename Branch…).
+    /// The session whose branch is being renamed (Rename Branch…), and in which repo across repos.
     var naming: String?
-
-    /// Pushes one of the session's branches (`branch`, or the one the agent is on) and opens its pull request, then
-    /// shows it. Changes the agent made without a branch go up on one named from the session's title. With `update`,
-    /// the pull request is open already: its new changes go up to it, and a toast says so.
-    func openPullRequest(_ id: String, branch: String? = nil, update: Bool = false) async {
-        guard let session = stores.sessions[id] else { return }
-        let name = branch ?? session.branch ?? session.suggestedBranch
-        pushing = id
-        defer { pushing = nil }
-        await send { core throws(CoreError) in
-            let session = try await core.call {
-                try await $0.openSessionPullRequest(path: .init(id: id), body: .json(.init(branch: name))).ok.body.json
-            }
-            self.stores.sessions.upsert(session)
-            if update {
-                self.showToast(ToastItem("Pull request is up to date"))
-            } else if let url = session.pullRequest(name) {
-                NSWorkspace.shared.open(url)
-            }
-        }
-    }
-
-    /// Renames the branch the session is on, or names one for changes made without.
-    func nameBranch(_ id: String, to name: String) async {
-        naming = nil
-        await send { core throws(CoreError) in
-            let session = try await core.call {
-                try await $0.nameSessionBranch(path: .init(id: id), body: .json(.init(name: name))).ok.body.json
-            }
-            self.stores.sessions.upsert(session)
-        }
-    }
+    var namingRepo: String?
 
     /// Renames a session; a blank name keeps the old one.
     func rename(_ id: String, to title: String) async {
@@ -479,19 +449,22 @@ final class SessionsModel {
 
     /// Runs one request to Core with the box busy, and keeps its failure in words. A `queued` message goes out whether
     /// or not the box is busy, and leaves it as it is: only the person's own requests make it busy.
-    private func send(queued: Bool = false, _ request: (CoreConnection) async throws(CoreError) -> Void) async {
-        guard queued || !sending else { return }
+    @discardableResult
+    func send(queued: Bool = false, _ request: (CoreConnection) async throws(CoreError) -> Void) async -> Bool {
+        guard queued || !sending else { return false }
         guard let connection = connection() else {
             problem = "This Mac isn't connected to a Core yet."
-            return
+            return false
         }
         if !queued { sending = true }
         problem = nil
         defer { if !queued { sending = false } }
         do {
             try await request(connection)
+            return true
         } catch {
             problem = error.line
+            return false
         }
     }
 }

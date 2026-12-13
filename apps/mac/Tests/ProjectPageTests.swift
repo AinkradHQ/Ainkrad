@@ -77,6 +77,13 @@ struct ProjectPageTests {
         #expect(health.perDay.last == 1)
     }
 
+    @Test func pulseIsCalmOnlyWithNothingToLookAtAndNoWeek() {
+        let empty = ProjectHealth(project: atlas(), sessions: [], facts: nil, now: now)
+        #expect(empty.calm)
+        let busy = ProjectHealth(project: atlas(), sessions: [session("s", .ended, hoursAgo: 1)], facts: nil, now: now)
+        #expect(!busy.calm && busy.weekSessions == 1)
+    }
+
     @Test func archivedSessionsDontAskForALook() {
         var asking = session("a", .asking, hoursAgo: 1)
         asking.archived = true

@@ -164,20 +164,21 @@ pub async fn add(project: &mut Project, input: NewRepo) -> laravel::Result<api::
 }
 
 /// Removes a repo (`DELETE /projects/{project}/repos/{repo}`); those after it move up. Refused
-/// while a session of the project may be using it.
+/// while a session of the project may be using it: checked under the lock that
+/// `sessions::create` takes too, so a session can't start on the repo while it goes.
 pub async fn remove(project: &mut Project, repo_id: &str) -> laravel::Result<()> {
-    let busy = Session::query()
-        .filter(Session::project_id.eq(&project.id) & Session::state.is_in(BUSY))
-        .exists()
-        .await?;
-    if busy {
-        return Err(problem(
-            409,
-            "A session of this project is working; try again when it stops.",
-        ));
-    }
     db::transaction(async |_| {
         lock(project).await?;
+        let busy = Session::query()
+            .filter(Session::project_id.eq(&project.id) & Session::state.is_in(BUSY))
+            .exists()
+            .await?;
+        if busy {
+            return Err(problem(
+                409,
+                "A session of this project is working; try again when it stops.",
+            ));
+        }
         // Read under the lock: a second remove of the same repo finds it gone, rather than
         // moving the others up twice.
         let repo = ProjectRepo::find(repo_id)
@@ -287,9 +288,9 @@ async fn drop_repo(project: &Project, repo: ProjectRepo) -> laravel::Result<()> 
     Ok(())
 }
 
-/// Locks the project's row until the transaction ends, so two writes to its repos never
-/// interleave. Call inside a transaction.
-async fn lock(project: &Project) -> laravel::Result<()> {
+/// Locks the project's row until the transaction ends, so two writes to its repos (or a write
+/// and a session start) never interleave. Call inside a transaction.
+pub(crate) async fn lock(project: &Project) -> laravel::Result<()> {
     let _: Option<String> = db::table("projects")
         .filter(col("id").eq(project.id.as_str()))
         .lock_for_update()

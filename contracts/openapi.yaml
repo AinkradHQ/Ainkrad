@@ -377,7 +377,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DeletedBranches" }
-              example: { deleted: ["feat/old-idea"] }
+              example: { deleted: ["feat/old-idea"], shas: { "feat/old-idea": "4f2a9c1e0b7d" } }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: A branch must stay, the repo isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
@@ -385,6 +385,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: { code: conflict, message: "Nothing was deleted. These stay: main (it's the repo's default branch)." } }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502":
+          description: GitHub didn't answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
+    post:
+      operationId: createProjectRepoBranch
+      tags: [Projects]
+      summary: Make a branch of a GitHub repo of the project again, at a commit
+      description: |
+        Undo for a deleted branch: the delete's answer names each branch's last commit (`shas`).
+        Refuses a name that is already a branch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BranchRef" }
+      responses:
+        "201":
+          description: Made
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BranchRef" }
+              example: { name: "feat/old-idea", sha: "4f2a9c1e0b7d" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The branch is there already, the repo isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "feat/old-idea is a branch already." } }
         "422": { $ref: "#/components/responses/Invalid" }
         "502":
           description: GitHub didn't answer
@@ -521,7 +554,7 @@ paths:
       tags: [GitHub]
       summary: Repos the login can reach, for the project picker
       parameters:
-        - { name: q, in: query, schema: { type: string } }
+        - { name: q, in: query, description: "Only the reachable repos whose owner/name holds this, any case (up to 1000 searched)", schema: { type: string } }
       responses:
         "200":
           description: OK
@@ -537,7 +570,9 @@ paths:
                     clone_url: { type: string }
                     default_branch: { type: string }
                     private: { type: boolean }
-              example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true }]
+                    language: { type: string, description: "Its main language, when GitHub knows one" }
+                    pushed_at: { type: string, format: date-time, description: "When it was last pushed to" }
+              example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true, language: Swift, pushed_at: "2026-12-12T09:30:00Z" }]
         "409": { description: "Not logged in to GitHub, or GitHub no longer accepts the login (the token is then deleted)" }
         "502": { description: "GitHub didn't answer" }
 
@@ -1164,6 +1199,17 @@ components:
               name: { type: string }
               last_commit_at: { type: [string, "null"], format: date-time }
               in_session: { type: boolean, description: "A live AI Session of the project has it, so it can't be deleted" }
+        merged_pull_requests:
+          type: array
+          description: The most recently merged (up to 30), newest first; for the timeline's pr_merged
+          items:
+            type: object
+            required: [number, url, branch, merged_at]
+            properties:
+              number: { type: integer }
+              url: { type: string }
+              branch: { type: string }
+              merged_at: { type: string, format: date-time }
     Timeline:
       type: object
       required: [events, next]
@@ -1177,18 +1223,28 @@ components:
         at: { type: string, format: date-time }
         kind:
           type: string
-          enum: [started, working, asked, answered, ready, pr_opened, done, failed]
+          enum: [started, working, asked, answered, ready, pr_opened, pr_merged, done, failed]
           description: Clients skip kinds they don't know
         session_id: { type: string }
         session_title: { type: string }
-        repo: { type: string, description: "For pr_opened: the repo, by name in the project" }
-        number: { type: integer, description: "For pr_opened: the pull request's number" }
-        detail: { type: string, description: "The prompt (working), the question (asked), the error (failed) or the pull request's address (pr_opened)" }
+        repo: { type: string, description: "For pr_opened and pr_merged: the repo, by name in the project" }
+        number: { type: integer, description: "For pr_opened and pr_merged: the pull request's number" }
+        detail: { type: string, description: "The prompt (working), the question (asked), the error (failed) or the pull request's address (pr_opened, pr_merged)" }
     DeletedBranches:
       type: object
       required: [deleted]
       properties:
         deleted: { type: array, items: { type: string }, description: "Gone now, deleted here or before; a branch GitHub refused isn't listed" }
+        shas:
+          type: object
+          additionalProperties: { type: string }
+          description: "Each branch deleted here and its last commit, by name, for Undo (POST the same path); missing when GitHub didn't say"
+    BranchRef:
+      type: object
+      required: [name, sha]
+      properties:
+        name: { type: string }
+        sha: { type: string, description: "The commit the branch points at" }
     AgentInfo:
       type: object
       required: [id, name, ready]

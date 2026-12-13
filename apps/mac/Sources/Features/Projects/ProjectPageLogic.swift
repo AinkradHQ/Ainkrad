@@ -7,15 +7,20 @@ typealias RepoFacts = Components.Schemas.RepoFacts
 typealias TimelineEvent = Components.Schemas.TimelineEvent
 
 /// The project page's rail (Ahmed, 2026-12-12, the mockup's `rail()`): Overview, the project's AI Sessions, its branches
-/// and pull requests. Later sections (tasks, sprints, docs…) join here when they exist; none shows before.
+/// and pull requests, and the project's settings at the rail's foot. Later sections (tasks, sprints, docs…) join here
+/// when they exist; none shows before.
 enum ProjectSection: Int, CaseIterable, Sendable {
-    case overview, sessions, branches
+    case overview, sessions, branches, settings
+
+    /// The pages at the rail's top; Settings sits at its foot.
+    static let rail: [Self] = [.overview, .sessions, .branches]
 
     var title: String {
         switch self {
         case .overview: "Overview"
         case .sessions: "AI Sessions"
         case .branches: "Branches & Pull Requests"
+        case .settings: "Project Settings"
         }
     }
 
@@ -24,17 +29,18 @@ enum ProjectSection: Int, CaseIterable, Sendable {
         case .overview: "square.grid.2x2"
         case .sessions: Route.sessions.symbol
         case .branches: "arrow.triangle.branch"
+        case .settings: "gearshape"
         }
     }
 
-    /// ⌘1, ⌘2, ⌘3.
+    /// ⌘1, ⌘2, ⌘3, ⌘4.
     var key: Character { Character("\(rawValue + 1)") }
 
     /// The count on the rail, only when it asks for something: sessions waiting on you, stale branches to clean up.
     static func badge(_ section: Self, sessions: [Session], stale: Int) -> Int? {
         let count =
             switch section {
-            case .overview: 0
+            case .overview, .settings: 0
             case .sessions: sessions.count { $0.archived != true && $0.needsYou }
             case .branches: stale
             }
@@ -132,6 +138,14 @@ extension Session {
         }
     }
 
+    /// Where it worked, in a few words: "all repos" when it changed every repo of a project of several, else "tiles + web";
+    /// nil when it changed none. Now's rows and the timeline's popover say it the same way.
+    func reposWords(of repoCount: Int) -> String? {
+        let repos = repoNames
+        if repos.isEmpty { return nil }
+        return repos.count == repoCount && repoCount > 1 ? "all repos" : repos.joined(separator: " + ")
+    }
+
     /// It made `branch` in `repo` (a session from before repos names no repo: it matches any).
     func made(_ branch: String, in repo: String) -> Bool {
         (branches ?? []).contains { $0.name == branch && ($0.repo == nil || $0.repo == repo) }
@@ -166,7 +180,7 @@ struct ProjectHealth: Equatable {
         let ok: Bool
     }
 
-    let items: [Item]
+    var items: [Item]
     let weekSessions: Int
     let weekCost: Double
     /// AI Sessions started on each of the last seven days, oldest first.
@@ -215,6 +229,9 @@ struct ProjectHealth: Equatable {
             return RepoLine(repo: repo.repo, text: "\(commits) this month · \(prs)", ok: true)
         }
     }
+
+    /// Nothing wants a look and no AI Session ran this week: Pulse says "Nothing is waiting on you." and draws no bars.
+    var calm: Bool { items.isEmpty && weekSessions == 0 }
 
     /// "3 things want a look", or "All calm".
     var headline: String {
@@ -289,6 +306,7 @@ extension TimelineEvent {
         case .answered: "Answered"
         case .ready: "Ready to review"
         case .prOpened: number.map { "Opened #\($0)" } ?? "Opened a pull request"
+        case .prMerged: number.map { "Merged #\($0)" } ?? "Merged a pull request"
         case .done: "Done"
         case .failed: "Stopped with an error"
         }
@@ -302,6 +320,7 @@ extension TimelineEvent {
         case .answered: "text.bubble"
         case .ready: "checkmark"
         case .prOpened: "arrow.triangle.pull"
+        case .prMerged: "arrow.triangle.merge"
         case .done: "checkmark.square"
         case .failed: "exclamationmark.triangle"
         }
@@ -311,7 +330,7 @@ extension TimelineEvent {
         switch kind {
         case .asked: .caution
         case .failed: .critical
-        case .working: .positive
+        case .working, .prMerged: .positive
         default: .neutral
         }
     }

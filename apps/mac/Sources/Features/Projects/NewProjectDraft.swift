@@ -48,6 +48,12 @@ struct NewProjectDraft: Equatable {
     var branchLists: [String: BranchList] = [:]
     /// Add Repo… on a project's page: the picked repos join this project instead of making a new one.
     var addingTo: String?
+    /// Add Repo…: the project's own repos ("owner/name", lowercased), which can't be picked again.
+    var taken: Set<String> = []
+    /// New Project: repos some project has already ("owner/name", lowercased), noted on their rows.
+    var used: Set<String> = []
+    /// The last pick was refused: the project would hold more than `mostRepos`.
+    private(set) var full = false
 
     /// The most repos a project holds (contracts: `POST /projects`).
     static let mostRepos = 10
@@ -58,6 +64,15 @@ struct NewProjectDraft: Equatable {
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func isPicked(_ fullName: String) -> Bool { picks.contains { $0.fullName.lowercased() == fullName.lowercased() } }
+
+    /// Add Repo…: the repo is in the project already.
+    func isTaken(_ fullName: String) -> Bool { taken.contains(fullName.lowercased()) }
+
+    /// New Project: another project has the repo (it can still be picked).
+    func isUsed(_ fullName: String) -> Bool { addingTo == nil && used.contains(fullName.lowercased()) }
+
+    /// How many more repos can be picked: the project holds at most `mostRepos`, its own included.
+    var room: Int { Self.mostRepos - taken.count }
 
     /// Adds a repo from the list, or takes it out when it is in already. A pasted link that was picked clears the field.
     mutating func toggle(_ repo: GitHubRepo) {
@@ -70,10 +85,15 @@ struct NewProjectDraft: Equatable {
     }
 
     mutating func toggle(_ pick: Pick) {
+        full = false
         if let at = picks.firstIndex(where: { $0.fullName.lowercased() == pick.fullName.lowercased() }) {
             picks.remove(at: at)
-        } else if picks.count < Self.mostRepos {
+        } else if isTaken(pick.fullName) {
+            return
+        } else if picks.count < room {
             picks.append(pick)
+        } else {
+            full = true
         }
         if case .link = reading { query = "" }
         name = Self.name(from: picks.map(\.fullName))
@@ -94,6 +114,12 @@ struct NewProjectDraft: Equatable {
         }
     }
 
+    /// Takes repos out of the picks (those Add Repo… already added before a refusal).
+    mutating func drop(_ fullNames: [String]) {
+        picks.removeAll { fullNames.contains($0.fullName) }
+        name = Self.name(from: picks.map(\.fullName))
+    }
+
     /// The picked repos whose branches haven't been asked for yet.
     var branchesToLoad: [String] { picks.map(\.fullName).filter { branchLists[$0] == nil } }
 
@@ -102,6 +128,24 @@ struct NewProjectDraft: Equatable {
         guard case .search(let text) = reading else { return [] }
         let words = text.lowercased().split(whereSeparator: \.isWhitespace)
         return repos.filter { repo in words.allSatisfy { repo.fullName.lowercased().contains($0) } }
+    }
+
+    /// The listed matches first, then the searched ones not listed already.
+    static func merge(_ listed: [GitHubRepo], _ searched: [GitHubRepo]) -> [GitHubRepo] {
+        var seen = Set(listed.map { $0.fullName.lowercased() })
+        return listed + searched.filter { seen.insert($0.fullName.lowercased()).inserted }
+    }
+
+    /// "a", "a and b", "a, b and c".
+    static func list(_ names: [String]) -> String {
+        guard names.count > 1, let last = names.last else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    /// Why Add Repo… stopped part-way: what went in, then the repo that didn't and why.
+    static func partlyAdded(_ added: [String], failed: String, why: String) -> String {
+        let head = added.isEmpty ? "" : "Added \(list(added)). "
+        return "\(head)\(failed) wasn't added: \(why)"
     }
 
     /// The create request: the name, the machine, and each repo with its branch (left out when empty).
@@ -117,8 +161,9 @@ struct NewProjectDraft: Equatable {
 
     // MARK: Reading the field
 
+    /// https://github.com/o/r, ssh://git@github.com/o/r and git@github.com:o/r, each with or without ".git".
     private static var gitHubLink: Regex<(Substring, Substring, Substring)> {
-        /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/
+        /^(?:https?:\/\/|ssh:\/\/git@|git@)?(?:www\.)?github\.com[\/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/
             .ignoresCase()
     }
     private static var otherLink: Regex<Substring> { /^(?:www\.)?[\w-]+\.[a-z]{2,}\//.ignoresCase() }

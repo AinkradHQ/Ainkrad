@@ -157,12 +157,15 @@ struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
     let sub: Sub
     let trailing: Trailing
     let link: URL?
+    /// Delete this branch (trash on hover, and in the right-click menu); nil when it can't be deleted.
+    var delete: (() -> Void)?
     @Environment(ProjectsModel.self) private var model
 
     init(
         project: Project, focus: StartFocus, title: String, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
-        @ViewBuilder trailing: () -> Trailing, link: () -> URL?
+        @ViewBuilder trailing: () -> Trailing, link: () -> URL?, delete: () -> (() -> Void)? = { nil }
     ) {
+        self.delete = delete()
         self.project = project
         self.focus = focus
         self.title = title
@@ -190,6 +193,11 @@ struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
                         NSWorkspace.shared.open(link)
                     }
                 }
+                if let delete {
+                    CoreIconButton(
+                        symbol: "trash", label: "Delete this branch in \(focus.repo ?? "its repo") (Undo with ⌘Z)",
+                        action: delete)
+                }
             }
             .coreContextMenu { menu }
             if open {
@@ -211,6 +219,9 @@ struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
         if let link {
             items.append(
                 CoreDropdownItem("Open on GitHub", symbol: "arrow.up.right.square") { NSWorkspace.shared.open(link) })
+        }
+        if let delete {
+            items.append(CoreDropdownItem("Delete Branch", symbol: "trash", destructive: true) { delete() })
         }
         return items
     }
@@ -242,14 +253,18 @@ struct PulseIsland: View {
     @Environment(\.corePalette) private var palette
 
     var body: some View {
-        let health = ProjectHealth(
+        var health = ProjectHealth(
             project: project, sessions: model.sessions(of: project.id), facts: model.repoFacts[project.id], now: .now)
-        Island("Pulse", fill: fill) {
+        // An item acted on shows as its done row instead, until Undo brings it back.
+        let done = model.page.done
+        health.items.removeAll { item in done.contains { $0.id == item.id } }
+        return Island("Pulse", fill: fill) {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: Space.s2) {
                 heart(health)
                 ForEach(health.items) { item(health, $0) }
+                ForEach(done) { PulseDoneRow(done: $0) }
             }
         }
     }
@@ -260,18 +275,24 @@ struct PulseIsland: View {
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {
                     Text(health.headline).coreFont(size: MacTextSize.title, weight: .semibold)
                         .foregroundStyle(GlassInk.primary)
-                    Text(
-                        "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions") · \(health.weekCost, format: .currency(code: "USD"))"
-                    )
+                    Group {
+                        if health.calm {
+                            Text("Nothing is waiting on you.")
+                        } else {
+                            Text(
+                                "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions") · \(health.weekCost, format: .currency(code: "USD"))"
+                            )
+                        }
+                    }
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Space.s2)
-                DayBars(days: health.perDay)
+                if health.weekSessions > 0 { DayBars(days: health.perDay) }
             }
             ForEach(health.repos, id: \.repo) { line in
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {
-                    RepoChip(name: line.repo, help: line.repo)
+                    SmallChip(name: line.repo, help: line.repo)
                     Text(line.text).foregroundStyle(line.ok ? GlassInk.secondary : GlassInk.amberInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -283,17 +304,16 @@ struct PulseIsland: View {
     }
 
     private func item(_ health: ProjectHealth, _ item: ProjectHealth.Item) -> some View {
-        HStack(alignment: .top, spacing: Space.s3) {
-            IconTile(symbol(item), hue: hue(item), size: MacSize.controlMd)
-            VStack(alignment: .leading, spacing: Space.s2) {
-                text(item).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                action(item)
+        PulseCard(symbol: symbol(item), hue: hue(item), fill: GlassInk.card) {
+            text(item).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            action(item)
+            if case .waiting(let id, _, _) = item, model.page.answering == "\(id) pulse",
+                let session = model.stores.sessions[id]
+            {
+                AnswerChoices(session: session, numbered: false)
             }
-            Spacer(minLength: 0)
         }
-        .padding(Space.s3)
-        .background(GlassInk.card, in: coreShape(Radius.cardMac))
     }
 
     private func symbol(_ item: ProjectHealth.Item) -> String {
@@ -339,13 +359,15 @@ struct PulseIsland: View {
         case .cantFetch:
             Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }.buttonStyle(small)
         case .waiting(let id, _, _):
-            Button("Answer…") { model.openSession(id) }.buttonStyle(small).help("Open it to answer its question")
+            if model.stores.sessions[id]?.pendingAsk != nil {
+                AnswerToggle(key: "\(id) pulse")
+            } else {
+                Button("Answer…") { model.openSession(id) }.buttonStyle(small).help("Open it to answer its question")
+            }
         case .review(let repo, let number, _, let branch, _):
             Button("Start a Review Session") {
                 Task {
-                    await model.start(
-                        "Review pull request #\(number) in \(repo): read the changes and list what should change.",
-                        focus: StartFocus(repo: repo, branch: branch, pr: number), in: project)
+                    await model.startReview(repo: repo, number: number, branch: branch, item: item.id, in: project)
                 }
             }
             .buttonStyle(small).disabled(model.startBlocker(project) != nil || model.starting)
@@ -353,13 +375,38 @@ struct PulseIsland: View {
         case .stale(let branches):
             Button(branches.count == 1 ? "Delete 1 Branch…" : "Delete \(branches.count) Branches…") {
                 model.page.picked = Set(branches.map(\.id))
+                model.page.pulseDelete = true
                 model.page.confirmingDelete = true
             }
             .buttonStyle(small)
         case .failed(let id, _, _):
-            Button("Open AI Session") { model.openSession(id) }.buttonStyle(small).help(
-                "See what went wrong, and try again")
+            HStack(spacing: Space.s2) {
+                Button("Try Again") { Task { await model.tryAgain(id, item: item.id) } }.buttonStyle(small)
+                    .disabled(model.startBlocker(project) != nil || model.starting)
+                    .help("Start it again with its last message")
+                Button("Open AI Session") { model.openSession(id) }.buttonStyle(CoreButtonStyle(.plain, size: .small))
+                    .help("See what went wrong")
+            }
         }
+    }
+}
+
+/// One of Pulse's cards (the mockup's `.pi`): an icon tile, then its words and actions under each other. Items and the
+/// done rows that replace them share it, so a done row sits exactly where its item was.
+struct PulseCard<Content: View>: View {
+    let symbol: String
+    let hue: Hue
+    let fill: Color
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.s3) {
+            IconTile(symbol, hue: hue, size: MacSize.controlMd)
+            VStack(alignment: .leading, spacing: Space.s2) { content }
+            Spacer(minLength: 0)
+        }
+        .padding(Space.s3)
+        .background(fill, in: coreShape(Radius.cardMac))
     }
 }
 

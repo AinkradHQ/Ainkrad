@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A project as a place (Ahmed, 2026-12-12, the approved mockup `Designs/rebuild/projects`, `project.js`): a thin rail of
 /// its pages, a header with its mark, its repos and machine and the field that starts an AI Session here, and islands
-/// that open on what is happening. Three columns from 1200 pt, two from 760, one below; ⌘1–⌘3 switch pages, ⌘[ goes
+/// that open on what is happening. Three columns from 1200 pt, two from 760, one below; ⌘1–⌘4 switch pages, ⌘[ goes
 /// back to the gallery.
 struct ProjectPage: View {
     let project: Project
@@ -14,8 +14,6 @@ struct ProjectPage: View {
     @State private var width: CGFloat = 0
     @State private var renaming = false
     @State private var newName = ""
-    @State private var removing: String?
-    @State private var deleting = false
 
     var body: some View {
         @Bindable var model = model
@@ -34,19 +32,20 @@ struct ProjectPage: View {
             await model.loadTimeline(project.id, days: model.page.timeline.days)
         }
         .sheet(isPresented: $renaming) { renameSheet }
+        .sheet(isPresented: signingIn) { GitHubSignInSheet() }
         .background {
             Color.clear.coreConfirm(
-                "Remove \(removing ?? "")?", isPresented: removingShown,
+                "Remove \(model.page.removing?.name ?? "")?", isPresented: removingShown,
                 message:
                     "New AI Sessions in \(project.name) no longer get this repo. Its branches and pull requests stay on GitHub, and you can add it back later.",
                 confirmTitle: "Remove Repo", destructive: true
             ) {
-                if let repo = removing { Task { await model.removeRepo(repo, from: project.id) } }
+                if let repo = model.page.removing { Task { await model.removeRepo(repo, from: project.id) } }
             }
         }
         .background {
             Color.clear.coreConfirm(
-                "Delete \(project.name)?", isPresented: $deleting,
+                "Delete \(project.name)?", isPresented: $model.page.deleting,
                 message: "Its AI Sessions are kept, and its repos stay on GitHub. The project itself can't come back.",
                 confirmTitle: "Delete Project", destructive: true
             ) { Task { await model.deleteProject(project) } }
@@ -77,6 +76,7 @@ struct ProjectPage: View {
         case .overview: ProjectOverview(project: project, layout: layout)
         case .sessions: ProjectSessionsPage(project: project, narrow: layout == .one)
         case .branches: ProjectBranchesPage(project: project, narrow: layout == .one)
+        case .settings: ProjectSettingsPage(project: project)
         }
     }
 
@@ -94,19 +94,32 @@ struct ProjectPage: View {
         if repos.count > 1 {
             items += repos.map { repo in
                 CoreDropdownItem("Remove \(repo.name)…", id: "remove \(repo.id)", symbol: "minus.circle") {
-                    removing = repo.name
+                    model.page.removing = repo
                 }
             }
         }
-        items.append(CoreDropdownItem("Delete Project…", symbol: "trash", destructive: true) { deleting = true })
+        items.append(
+            CoreDropdownItem("Project Settings", symbol: ProjectSection.settings.symbol) {
+                model.page.section = .settings
+            })
+        items.append(
+            CoreDropdownItem("Delete Project…", symbol: "trash", destructive: true) { model.page.deleting = true })
         return items
     }
 
     private var removingShown: Binding<Bool> {
         Binding {
-            removing != nil
+            model.page.removing != nil
         } set: {
-            if !$0 { removing = nil }
+            if !$0 { model.page.removing = nil }
+        }
+    }
+
+    private var signingIn: Binding<Bool> {
+        Binding {
+            model.signIn != nil
+        } set: {
+            if !$0 { model.signIn = nil }
         }
     }
 
@@ -120,16 +133,18 @@ struct ProjectPage: View {
         }
     }
 
+    /// The field's Return and the Rename button's both land here: only the first renames.
     private func rename() {
+        guard renaming else { return }
         renaming = false
         Task { await model.rename(project.id, to: newName) }
     }
 
     // MARK: Keys
 
-    private var focused: Bool { shell.route == .projects && shell.stripInFront }
+    private var focused: Bool { shell.takesKeys(.projects) }
 
-    /// ⌘1–⌘3 and ⌘[ as hidden buttons: they act only while this window is the focused one.
+    /// ⌘1–⌘4 and ⌘[ as hidden buttons: they act only while this window is the focused one.
     private var keys: some View {
         ZStack {
             ForEach(ProjectSection.allCases, id: \.self) { section in
@@ -138,10 +153,7 @@ struct ProjectPage: View {
             }
             Button("Back to Projects") { model.open = nil }.keyboardShortcut("[", modifiers: .command)
         }
-        .disabled(!focused)
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .coreHiddenShortcuts(active: focused)
     }
 }
 
@@ -160,7 +172,7 @@ private struct ProjectRail: View {
             .clipShape(coreShape(Radius.control))
             .help(project.name)
             .padding(.vertical, Space.s1)
-            ForEach(ProjectSection.allCases, id: \.self) { section in
+            ForEach(ProjectSection.rail, id: \.self) { section in
                 let selected = model.page.section == section
                 CoreIconButton(symbol: section.symbol, label: "\(section.title) (⌘\(section.key))", selected: selected)
                 {
@@ -177,6 +189,12 @@ private struct ProjectRail: View {
                 }
             }
             Spacer(minLength: 0)
+            CoreIconButton(
+                symbol: ProjectSection.settings.symbol, label: "Project Settings: name, machine, repos (⌘4)",
+                selected: model.page.section == .settings
+            ) {
+                model.page.section = .settings
+            }
         }
         .padding(Space.s2)
         .frame(width: Rail.width)
@@ -217,7 +235,7 @@ private struct ProjectHeader: View {
                         .frame(width: MacSize.controlMd, height: MacSize.controlMd)
                         .contentShape(coreShape(Radius.control))
                 }
-                .help("More for this project: Rename, Add Repo, Remove Repo, Delete")
+                .help("More for this project: Rename, Add Repo, Remove Repo, Project Settings, Delete")
             }
             if narrow && !fresh { HereField(project: project, header: true) }
         }
@@ -309,8 +327,10 @@ struct HereField: View {
         let prompt = text
         let focus = self.focus ?? model.page.focus
         Task {
-            if await model.start(prompt, focus: focus, in: project) {
+            if await model.start(prompt, focus: focus, in: project) != nil {
                 text = ""
+                // The header's repo focus was for this one AI Session; the next starts from the whole project again.
+                if self.focus == nil { model.page.focus = .project }
                 close?()
             }
         }
@@ -362,7 +382,11 @@ private struct DeleteBranchesConfirm: View {
             isPresented: Bindable(model).page.confirmingDelete,
             message: "They go from GitHub: \(names). No AI Session uses them, and this can't be undone.",
             confirmTitle: picked.count == 1 ? "Delete Branch" : "Delete Branches", destructive: true
-        ) { Task { await model.deleteBranches(picked, in: project.id) } }
+        ) {
+            let names = picked.map { BranchName(repo: $0.repo, name: $0.name) }
+            let pulse = model.page.pulseDelete
+            Task { await model.deleteBranches(names, in: project, fromPulse: pulse) }
+        }
     }
 }
 

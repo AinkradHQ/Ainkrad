@@ -19,11 +19,11 @@ public struct ProjectIdentity: Equatable, Sendable {
     /// Seeds the composition's details (how many ridges, where the blocks sit).
     let seed: UInt32
 
-    /// The identity of the project with this id. `slot`, its place among the projects (the mockup's rule), picks the hue
-    /// and the composition, so neighbours never share a colour; without one they come from the id. The id seeds the
-    /// details either way, so the same project always gives the same picture.
+    /// The identity of the project with this id. `slot`, its place among the projects (the mockup's rule), picks the hue,
+    /// the composition and its details, so neighbours never share a colour and a preview made before the project has an
+    /// id (New Project) draws the same picture; without a slot all of it comes from the id.
     public init(id: String, slot: Int? = nil) {
-        let hash = Self.fnv(id)
+        let hash = Self.fnv(slot.map { "slot \($0)" } ?? id)
         seed = hash
         if let slot, slot >= 0 {
             hue = Self.hues[slot % Self.hues.count]

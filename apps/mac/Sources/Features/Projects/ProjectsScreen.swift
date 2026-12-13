@@ -186,7 +186,7 @@ struct ProjectsScreen: View {
         }
     }
 
-    private var focused: Bool { shell.route == .projects && shell.stripInFront }
+    private var focused: Bool { shell.takesKeys(.projects) }
 
     /// Window-scoped shortcuts as hidden buttons: they act only while this window is the focused one.
     private var keys: some View {
@@ -195,10 +195,7 @@ struct ProjectsScreen: View {
             searchFocused = true
         }
         .keyboardShortcut("f", modifiers: [.command, .option])
-        .disabled(!focused)
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .coreHiddenShortcuts(active: focused)
     }
 }
 

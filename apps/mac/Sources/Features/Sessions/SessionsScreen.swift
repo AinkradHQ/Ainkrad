@@ -46,7 +46,7 @@ struct SessionsScreen: View {
         .onChange(of: shell.newSessionRequest, initial: true) { model.answerNewSession(shell.newSessionRequest) }
     }
 
-    private var focused: Bool { shell.route == .sessions && shell.stripInFront }
+    private var focused: Bool { shell.takesKeys(.sessions) }
 
     private func move(_ delta: Int) -> KeyPress.Result {
         // While a text box has focus the arrows move its cursor, never the list.
@@ -74,9 +74,6 @@ struct SessionsScreen: View {
                     .keyboardShortcut(KeyEquivalent(Character(String(n))), modifiers: .command)
             }
         }
-        .disabled(!focused)
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .coreHiddenShortcuts(active: focused)
     }
 }

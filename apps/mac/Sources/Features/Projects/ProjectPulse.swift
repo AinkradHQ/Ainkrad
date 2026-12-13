@@ -118,6 +118,17 @@ struct ProjectPulse: Equatable {
     }
 }
 
+extension ProjectPulse {
+    /// What the card's picture says, for VoiceOver: "Needs you: Fix login, Working: Speed up search".
+    var spoken: String {
+        switch quiet {
+        case .new: "No AI Sessions yet"
+        case .lastWork(_, let title): "Last work: \(title)"
+        case nil: lines.map { "\($0.kind.word): \($0.title)" }.joined(separator: ", ")
+        }
+    }
+}
+
 extension ProjectPulse.Part {
     /// The words of the strip: "1 more working", "3 open pull requests", "admin can't fetch".
     var text: String {

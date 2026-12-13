@@ -61,9 +61,13 @@ public struct CoreSearchField: View {
             .coreFieldPlaceholder(prompt, empty: text.isEmpty, size: MacTextSize.body)
             .autocorrectionDisabled()
             .onKeyPress(.escape) {
-                guard !text.isEmpty else { return .ignored }
-                text = ""
-                return .handled
+                guard text.isEmpty else {
+                    text = ""
+                    return .handled
+                }
+                // The second Esc leaves the field, and still reaches whoever closes on Esc (a sheet, the shell).
+                if let focus { focus.wrappedValue = false } else { ownFocus = false }
+                return .ignored
             }
             .accessibilityLabel(prompt)
         if let focus { base.focused(focus) } else { base.focused($ownFocus) }

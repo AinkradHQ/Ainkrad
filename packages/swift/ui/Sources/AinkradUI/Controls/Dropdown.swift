@@ -1,9 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
-import AppKit
-#endif
-
 /// One row of a `CoreDropdown`.
 public struct CoreDropdownItem: Identifiable {
     /// The same on every redraw: the title, unless the caller passes one (two rows with one title need their own).
@@ -99,11 +95,7 @@ public struct CoreDropdown<Label: View>: View {
         .buttonStyle(.plain)
         .focusable().focused($focused).focusEffectDisabled()
         .onKeyPress(keys: [.upArrow, .downArrow, .return, .keypadEnter]) { press in key(press) }
-        .background(
-            GeometryReader { g in
-                Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in triggerFrame = f }
-            }
-        )
+        .coreWindowFrame($triggerFrame)
         // The window's menu layer draws the panel above everything, below or above this button, wherever it fits.
         .anchorPreference(key: MenuRequestKey.self, value: .bounds) { a in
             open && host ? [MenuRequest(id: menuID, anchor: a, height: estimatedHeight, panel: AnyView(panel))] : []
@@ -167,13 +159,8 @@ public struct CoreDropdown<Label: View>: View {
         .padding(Space.s1)
         .frame(minWidth: max(Space.s8 * 6, triggerFrame.width), alignment: .leading)
         .fixedSize()
-        .coreFrame(radius: Radius.cardMac + Space.s1)
-        .shadow(color: GlassInk.shade(0.3), radius: 24, y: 8)
-        .background(
-            GeometryReader { g in
-                Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in panelFrame = f }
-            }
-        )
+        .coreMenuPanel()
+        .coreWindowFrame($panelFrame)
         .accessibilityElement(children: .contain)
     }
 
@@ -262,35 +249,14 @@ public struct CoreDropdown<Label: View>: View {
         selected = i
     }
 
-    /// A click outside both the button and the panel closes it, and still reaches what was clicked; scrolling outside the
-    /// panel closes it, as a Mac menu does (the button may be leaving the screen), while scrolling a long list inside it
-    /// scrolls the list. SwiftUI has no click-outside, so this one stays a monitor.
+    /// Closes on a click outside the button and the panel, or a scroll outside the panel (`OutsideClicks`).
     private func watchClicks() {
-        #if os(macOS)
         guard monitor == nil else { return }
-        let home = NSApp.keyWindow?.windowNumber
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { e in
-            // Anything in another window closes it too: the frames below are this window's coordinates.
-            if e.window?.windowNumber != home {
-                open = false
-                return e
-            }
-            let height = e.window?.contentView?.bounds.height ?? 0
-            let p = CGPoint(x: e.locationInWindow.x, y: height - e.locationInWindow.y)
-            if e.type == .scrollWheel {
-                if !panelFrame.contains(p) { open = false }
-            } else if !triggerFrame.contains(p) && !panelFrame.contains(p) {
-                open = false
-            }
-            return e
-        }
-        #endif
+        monitor = OutsideClicks.watch(trigger: { triggerFrame }, panel: { panelFrame }) { open = false }
     }
 
     private func stop() {
-        #if os(macOS)
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        #endif
+        OutsideClicks.stop(monitor)
         monitor = nil
     }
 }

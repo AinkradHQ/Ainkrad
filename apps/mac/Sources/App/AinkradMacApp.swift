@@ -66,6 +66,7 @@ struct AinkradMacApp: App {
         let projects = ProjectsModel(stores: account.stores) { [account] in account.connection }
         projects.showToast = { [shell] toast in shell.toast = toast }
         projects.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
+        account.stores.onEvent = { [projects] event in projects.heard(event) }
         feed = ShellFeed(shell: shell, stores: account.stores)
         feed.start()
         alerts = SessionAlerts(shell: shell, stores: account.stores)

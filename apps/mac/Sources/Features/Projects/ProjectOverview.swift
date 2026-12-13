@@ -66,6 +66,7 @@ private struct NowIsland: View {
     let fill: Bool
     @Environment(ProjectsModel.self) private var model
     @Environment(\.corePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         let sessions = model.sessions(of: project.id).filter { $0.archived != true }
@@ -87,10 +88,14 @@ private struct NowIsland: View {
                 )
             }
             group("Needs you", need, caution: true) { session in
-                Button("Answer…") { model.openSession(session.id) }.buttonStyle(
-                    CoreButtonStyle(.secondary, size: .small)
-                )
-                .help("Open it to answer its question")
+                if session.pendingAsk != nil {
+                    AnswerToggle(key: "\(session.id) now")
+                } else {
+                    Button("Answer…") { model.openSession(session.id) }.buttonStyle(
+                        CoreButtonStyle(.secondary, size: .small)
+                    )
+                    .help("Open it to answer its question")
+                }
             }
             group("Working", working, caution: false) { session in
                 CoreIconButton(symbol: "arrow.up.right.square", label: "Open this AI Session") {
@@ -126,20 +131,33 @@ private struct NowIsland: View {
                     action(session)
                 }
                 .onTapGesture(count: 2) { model.openSession(session.id) }
+                .task(id: session.id) { if session.state.isRunning { await model.openThread(session.id) } }
+                // Just started here: lit for a moment (C7); Reduce Motion drops the fade, not the light.
+                .background(
+                    model.page.fresh == session.id ? palette.accent.fill.opacity(Fresh.opacity) : .clear,
+                    in: coreShape(Radius.control)
+                )
+                .animation(reduce ? nil : Motion.out(Motion.ui), value: model.page.fresh)
+                if model.page.answering == "\(session.id) now" {
+                    AnswerChoices(session: session, numbered: true).padding(.leading, Space.s6)
+                }
             }
         }
     }
 
     /// "Claude · all repos · feat/cache · waiting 22 min".
     private func line(_ s: Session) -> String {
-        let repos = s.repoNames
-        let all = project.repoList.count
-        let where_ = repos.isEmpty ? nil : repos.count == all && all > 1 ? "all repos" : repos.joined(separator: " + ")
+        let where_ = s.reposWords(of: project.repoList.count)
         let when = SessionRow.ago(s.updatedAt, now: .now)
         let ago = s.needsYou ? "waiting \(BranchWords.span(s.updatedAt))" : when
-        let lead = s.state == .waiting ? "Ready to review" : nil
-        return [lead, model.stores.agentName(s), where_, s.branch, ago].compactMap { $0 }.joined(separator: " · ")
+        // A working row leads with the step it is on, once its thread is loaded (the mockup's live step).
+        let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map(StepText.title) : nil
+        return [step, model.stores.agentName(s), where_, s.branch, ago].compactMap { $0 }.joined(separator: " · ")
     }
+}
+
+private enum Fresh {
+    static let opacity: Double = 0.22
 }
 
 /// "#41 tiles  #88 web": a session's pull requests, each with its repo when the project has several.
@@ -153,7 +171,7 @@ struct PullRequestChips: View {
                 HStack(spacing: Space.s1) {
                     Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
                     Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary)
-                    if multi, let repo = prs[i].repo { RepoChip(name: repo, help: repo) }
+                    if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
                 }
             }
         }
@@ -191,7 +209,7 @@ private struct PullRequestsIsland: View {
                         IconTile("arrow.triangle.pull", hue: .faint, size: MacSize.controlMd)
                     } sub: {
                         HStack(spacing: Space.s1) {
-                            if multi { RepoChip(name: item.repo, help: item.repo) }
+                            if multi { SmallChip(name: item.repo, help: item.repo) }
                             Text("\(item.pr.branch) · \(SessionRow.ago(item.pr.createdAt, now: .now))")
                             if item.pr.draft { Text("· draft") }
                         }
@@ -208,7 +226,7 @@ private struct PullRequestsIsland: View {
                         IconTile("arrow.triangle.branch", hue: .faint, size: MacSize.controlMd)
                     } sub: {
                         HStack(spacing: Space.s1) {
-                            if multi { RepoChip(name: item.repo, help: item.repo) }
+                            if multi { SmallChip(name: item.repo, help: item.repo) }
                             Text(BranchWords.line(session: session, lastCommit: item.at))
                         }
                     } link: {
@@ -355,6 +373,12 @@ private struct RepoRow: View {
                     NSWorkspace.shared.open(url)
                 }
             }
+            // A project keeps at least one repo.
+            if project.repoList.count > 1 {
+                CoreIconButton(symbol: "trash", label: "Remove this repo from the project…") {
+                    model.page.removing = repo
+                }
+            }
         }
     }
 
@@ -363,7 +387,7 @@ private struct RepoRow: View {
         case nil: Text("\(repo.defaultBranch ?? "default branch") · asking GitHub…")
         case .cantFetch:
             HStack(spacing: Space.s1) {
-                Text("Can't fetch").foregroundStyle(GlassInk.redInk)
+                Text("Can't fetch").foregroundStyle(GlassInk.amberInk)
                 Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help(facts?.reason ?? "Sign in to GitHub again so Core can fetch it")
@@ -373,7 +397,7 @@ private struct RepoRow: View {
             if facts?.pending == true {
                 Text("\(branch) · GitHub is still counting commits…")
             } else if let last = facts?.lastCommit {
-                Text("\(branch) · last commit \(BranchWords.ago(last.at))")
+                Text("\(branch) · \(BranchWords.ago(last.at))")
                     .help(last.message)
             } else {
                 Text("\(branch) · no commits yet")
@@ -382,12 +406,11 @@ private struct RepoRow: View {
     }
 }
 
-/// Core keeps the GitHub login; this Mac can't sign it in. It hands over the command, as New Project does.
+/// Core keeps the GitHub login: Reconnect GitHub… signs Core in again from here, with GitHub's device code
+/// (`GitHubSignInSheet`).
 enum ReconnectGitHub {
     @MainActor static func run(_ model: ProjectsModel) {
-        CoreClipboard.copy("ainkrad login github")
-        model.showToast(
-            ToastItem("Copied “ainkrad login github”. Run it on a computer paired with your Core.", kind: .info))
+        Task { await model.signInToGitHub() }
     }
 }
 
@@ -413,10 +436,14 @@ private struct FirstSession: View {
             )
             .foregroundStyle(GlassInk.secondary).multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            HereField(project: project, focus: .project, placeholder: "What should the first AI Session do?", big: true)
+            // The page's focus, as the header's field would: Repos' sparkle points it at a repo here too.
+            let focus = model.page.focus
+            HereField(
+                project: project, header: true,
+                placeholder: focus == .project ? "What should the first AI Session do?" : nil, big: true)
             CoreFlow(spacing: Space.s2, lineSpacing: Space.s2) {
                 ForEach(Self.ideas, id: \.self) { idea in
-                    Button(idea) { Task { await model.start(idea, focus: .project, in: project) } }
+                    Button(idea) { Task { await model.start(idea, focus: focus, in: project) } }
                         .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                         .disabled(model.startBlocker(project) != nil)
                         .help("Start an AI Session with this task")

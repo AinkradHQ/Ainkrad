@@ -4,7 +4,8 @@ import SwiftUI
 
 /// Timeline (the mockup's `timeIsl`): every AI Session's steps and pull requests as one stream, oldest left, newest
 /// right, in columns of two tiles under each day's name. Only whole columns show; ‹ › page by a screenful, loading older
-/// pages from Core as they are reached. 7 Days or 30 Days. A tile opens its AI Session.
+/// pages from Core as they are reached. 7 Days or 30 Days. A session working right now ends the stream with a
+/// "Working now" tile (C8). A tile opens a popover: Open AI Session, its pull requests, Continue from here… (C9).
 struct TimelineIsland: View {
     let project: Project
     @Environment(ProjectsModel.self) private var model
@@ -12,7 +13,9 @@ struct TimelineIsland: View {
 
     var body: some View {
         let state = model.page.timeline
-        let columns = TimelineColumn.columns(state.events)
+        let now = Date.now
+        let live = model.sessions(of: project.id).filter { $0.archived != true && $0.state.isRunning }
+        let columns = TimelineColumn.columns(state.events + live.map { liveEvent($0, at: now) })
         let fit = max(1, Int((width + Tiles.gap) / (Tiles.width + Tiles.gap)))
         let shown = TimelineColumn.window(count: columns.count, fit: fit, offset: state.offset)
         let canEarlier = shown.lowerBound > 0 || state.next != nil
@@ -61,7 +64,9 @@ struct TimelineIsland: View {
                                 )
                                 .coreFont(size: MacTextSize.detail, weight: .semibold)
                                 .foregroundStyle(GlassInk.secondary)
-                                ForEach(column.events.indices, id: \.self) { i in tile(column.events[i]) }
+                                ForEach(column.events.indices, id: \.self) { i in
+                                    tile(column.events[i], live: column.events[i].at == now)
+                                }
                             }
                             .frame(width: Tiles.width, alignment: .topLeading)
                         }
@@ -89,16 +94,26 @@ struct TimelineIsland: View {
         }
     }
 
-    private func tile(_ event: TimelineEvent) -> some View {
-        TimelineTile(event: event, multi: project.repoList.count > 1, repos: repos(event), line: line(event)) {
-            model.openSession(event.sessionId)
+    private func tile(_ event: TimelineEvent, live: Bool) -> some View {
+        TimelineTile(
+            event: event, live: live, multi: project.repoList.count > 1, repos: repos(event), line: line(event)
+        ) { close in
+            TimelinePopover(project: project, sessionID: event.sessionId, close: close).environment(model)
         }
+    }
+
+    /// The "Working now" tile of a session working right now: its step once its thread is loaded, else its agent.
+    private func liveEvent(_ session: Session, at now: Date) -> TimelineEvent {
+        let step = model.stores.histories[session.id]?.steps.last.map(StepText.title)
+        return TimelineEvent(
+            at: now, kind: .working, sessionId: session.id, sessionTitle: session.title,
+            detail: step ?? model.stores.agentName(session))
     }
 
     /// What happened, in a few words: the prompt, the question, the error, or the pull request's branch.
     private func line(_ event: TimelineEvent) -> String {
         let session = model.stores.sessions[event.sessionId]
-        guard event.kind == .prOpened else {
+        guard event.kind == .prOpened || event.kind == .prMerged else {
             if let detail = event.detail, !detail.isEmpty { return detail.replacingOccurrences(of: "\n", with: " ") }
             // Started, ready, done: who did it, and on which branch.
             return [session.map { model.stores.agentName($0) }, session?.branch].compactMap { $0 }
@@ -116,46 +131,67 @@ struct TimelineIsland: View {
 
 /// One event: its kind with an icon and words, the time, the AI Session's title, and a quiet line (the repos and the
 /// detail Core gave).
-private struct TimelineTile: View {
+private struct TimelineTile<Popover: View>: View {
     let event: TimelineEvent
+    /// The "Working now" tile.
+    let live: Bool
     let multi: Bool
     let repos: [String]
     let line: String
-    let open: () -> Void
+    @ViewBuilder let popover: (_ close: @escaping () -> Void) -> Popover
     @State private var hover = false
+    @State private var open = false
     @Environment(\.corePalette) private var palette
 
     var body: some View {
-        Button(action: open) {
+        Button {
+            open.toggle()
+        } label: {
             VStack(alignment: .leading, spacing: Space.s1) {
                 HStack(spacing: Space.s1) {
-                    Image(systemName: event.symbol).accessibilityHidden(true)
-                    Text(event.words).fontWeight(.semibold).lineLimit(1)
-                    Spacer(minLength: Space.s1)
-                    Text(event.at, format: .dateTime.hour().minute()).monospacedDigit().foregroundStyle(
-                        GlassInk.tertiary)
+                    if live {
+                        StatusDot(color: palette.tone(.positive))
+                        Text("Working now").fontWeight(.semibold).lineLimit(1)
+                        Spacer(minLength: Space.s1)
+                        Text("now").foregroundStyle(GlassInk.tertiary)
+                    } else {
+                        Image(systemName: event.symbol).accessibilityHidden(true)
+                        Text(event.words).fontWeight(.semibold).lineLimit(1)
+                        Spacer(minLength: Space.s1)
+                        Text(event.at, format: .dateTime.hour().minute()).monospacedDigit().foregroundStyle(
+                            GlassInk.tertiary)
+                    }
                 }
                 .coreFont(size: MacTextSize.meta)
-                .foregroundStyle(event.tone == .neutral ? GlassInk.secondary : palette.tone(event.tone))
+                .foregroundStyle(
+                    live
+                        ? palette.tone(.positive)
+                        : event.tone == .neutral ? GlassInk.secondary : palette.tone(event.tone))
                 Text(event.sessionTitle).coreFont(size: MacTextSize.body, weight: .semibold)
                     .foregroundStyle(GlassInk.primary).lineLimit(1)
                 HStack(spacing: Space.s1) {
-                    if multi { ForEach(repos, id: \.self) { RepoChip(name: $0, help: $0) } }
+                    // A tile is narrow: its first repo, then "+N" for the rest, never past its edge.
+                    if multi, let first = repos.first {
+                        SmallChip(name: first, help: repos.joined(separator: ", "))
+                        if repos.count > 1 { SmallChip(more: Array(repos.dropFirst())) }
+                    }
                     Text(line).lineLimit(1).truncationMode(.tail)
                 }
+                .clipped()
                 .coreFont(size: MacTextSize.detail)
                 .foregroundStyle(GlassInk.secondary)
             }
             .padding(.horizontal, Space.s3)
             .padding(.vertical, Space.s2)
             .frame(width: Tiles.width, alignment: .leading)
-            .background(hover ? GlassInk.wellHover : GlassInk.card, in: coreShape(Radius.control))
+            .background(hover || open ? GlassInk.wellHover : GlassInk.card, in: coreShape(Radius.control))
             .contentShape(coreShape(Radius.control))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help("\(event.sessionTitle): open this AI Session")
-        .accessibilityLabel("\(event.words), \(event.sessionTitle)")
+        .corePopover(isPresented: $open, height: TimelinePopover.height) { popover { open = false } }
+        .help("\(event.sessionTitle): jump in")
+        .accessibilityLabel("\(live ? "Working now" : event.words), \(event.sessionTitle)")
     }
 
 }

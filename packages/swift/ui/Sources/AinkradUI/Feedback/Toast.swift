@@ -57,16 +57,22 @@ public struct ToastItem: Identifiable, Sendable {
     public let message: String
     public let kind: ToastKind
     public let action: ToastAction?
+    /// A second button before `action`, for a toast that offers two ways on ("Open" beside "Undo").
+    public let secondary: ToastAction?
     /// Hover help for the message: the technical detail (an id) that the words leave out.
     public let help: String?
-    public init(_ message: String, kind: ToastKind = .ok, help: String? = nil, action: ToastAction? = nil) {
+    public init(
+        _ message: String, kind: ToastKind = .ok, help: String? = nil, action: ToastAction? = nil,
+        secondary: ToastAction? = nil
+    ) {
         self.message = message
         self.kind = kind
         self.help = help
         self.action = action
+        self.secondary = secondary
     }
-    /// A toast with an action stays longer than a plain message (prototype: 7 s against 3.5 s).
-    public var lifetime: TimeInterval { action == nil ? 3.5 : 7 }
+    /// A toast with a button stays longer than a plain message (prototype: 7 s against 3.5 s).
+    public var lifetime: TimeInterval { action == nil && secondary == nil ? 3.5 : 7 }
 }
 
 /// The toast surface: a floating glass card with the message and an optional action. `dismiss` runs after the action.
@@ -84,6 +90,13 @@ public struct CoreToast: View {
         HStack(spacing: Space.s3) {
             ToneGlyph(symbol: item.kind.symbol, ink: palette.tone(item.kind.tone), size: 26)
             Text(item.message).coreFont(size: MacTextSize.body).help(item.help ?? "")
+            if let secondary = item.secondary {
+                Button(secondary.title) {
+                    secondary.run()
+                    dismiss()
+                }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            }
             if let action = item.action {
                 Button(action.title) {
                     action.run()

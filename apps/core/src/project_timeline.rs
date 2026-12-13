@@ -16,6 +16,10 @@ use crate::sessions::title_for;
 pub const PAGE: u32 = 200;
 /// Logged by `session_machine::open_pr` when a session's pull request is new.
 pub const PR_OPENED: &str = "session.pr_opened";
+/// Where pull request events sort among a session's events of the same millisecond: after its
+/// history rows (whose seq stays far below), opened before merged.
+const OPENED_ORDER: i64 = 1 << 40;
+const MERGED_ORDER: i64 = 1 << 41;
 /// The history rows the timeline shows.
 const ROW_KINDS: [&str; 5] = ["user", "ask", "answer", "turn_end", "state"];
 
@@ -135,7 +139,7 @@ pub async fn page(
     for opened in opened {
         let data = &opened.data;
         push(
-            (1 << 40) + opened.seq,
+            OPENED_ORDER + opened.seq,
             TimelineEvent {
                 repo: data["repo"].as_str().map(str::to_owned),
                 detail: data["url"].as_str().map(str::to_owned),
@@ -143,6 +147,38 @@ pub async fn page(
                 ..event(opened.at, TimelineKind::PrOpened, &opened.subject)
             },
         );
+    }
+    // Merges come from the repos' facts (cached, like the page's): a merged pull request whose
+    // branch a session of this project made in that repo. Facts GitHub can't give leave them out.
+    if let Ok(facts) = crate::project_facts::facts(project, false).await {
+        for (index, repo) in (0_i64..).zip(&facts.repos) {
+            for pr in repo
+                .merged_pull_requests
+                .iter()
+                .filter(|pr| pr.merged_at >= since)
+            {
+                let made = |s: &&Session| {
+                    (s.branches.0.iter()).any(|b| {
+                        b.name == pr.branch && b.repo.as_deref().is_none_or(|r| r == repo.repo)
+                    })
+                };
+                let Some(session) = sessions.iter().find(made) else {
+                    continue;
+                };
+                // Per repo, so two repos' pull requests of the same number merged in the same
+                // millisecond never share a key (and the cursor between them).
+                let number = i64::try_from(pr.number).unwrap_or(0) & 0xFFFF_FFFF;
+                push(
+                    MERGED_ORDER + (index << 32) + number,
+                    TimelineEvent {
+                        repo: Some(repo.repo.clone()),
+                        detail: Some(pr.url.clone()),
+                        number: Some(pr.number),
+                        ..event(pr.merged_at, TimelineKind::PrMerged, &session.id)
+                    },
+                );
+            }
+        }
     }
     // The first `session.updated` that says ended is the end; later ones are renames.
     let ended: Vec<Ended> = db::table("events")

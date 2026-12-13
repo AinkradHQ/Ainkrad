@@ -182,7 +182,10 @@ private struct SessionHeader: View {
         Binding {
             model.naming == session.id
         } set: {
-            if !$0 { model.naming = nil }
+            if !$0 {
+                model.naming = nil
+                model.namingRepo = nil
+            }
         }
     }
 
@@ -228,7 +231,9 @@ private struct PullRequestButton: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        if let url = session.pullRequest(session.branch) {
+        if session.spansRepos {
+            acrossRepos
+        } else if let url = session.pullRequest(session.branch) {
             Button("View Pull Request") { NSWorkspace.shared.open(url) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                 .help("Open its pull request on GitHub")
@@ -250,6 +255,27 @@ private struct PullRequestButton: View {
             .help("Commit and push its branch, then open a pull request on GitHub")
         }
     }
+
+    /// Across repos: one button for every repo's pull request, opening those not open yet and showing the rest.
+    @ViewBuilder private var acrossRepos: some View {
+        let heads = session.repoHeads
+        if heads.allSatisfy({ $0.prUrl != nil }) {
+            Button("View Pull Requests") {
+                for url in heads.compactMap({ $0.prUrl.flatMap(URL.init(string:)) }) { NSWorkspace.shared.open(url) }
+            }
+            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            .help("Open its pull requests on GitHub: \(heads.compactMap(\.repo).joined(separator: ", "))")
+        } else {
+            Button(model.pushing == session.id ? "Pushing…" : "Open Pull Requests") {
+                Task { await model.openPullRequests(session.id) }
+            }
+            .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.pushing == session.id))
+            .disabled(model.pushing != nil)
+            .help(
+                "Commit and push each repo's branch, then open a pull request in each: \(heads.compactMap(\.repo).joined(separator: ", "))"
+            )
+        }
+    }
 }
 
 /// Renames the branch the session is on (or names one for changes made without), before its pull request opens.
@@ -259,7 +285,8 @@ private struct BranchNameSheet: View {
     @State private var name = ""
 
     var body: some View {
-        CoreSheet("Rename Branch", symbol: "arrow.triangle.branch") {
+        CoreSheet(model.namingRepo.map { "Rename Branch in \($0)" } ?? "Rename Branch", symbol: "arrow.triangle.branch")
+        {
             VStack(alignment: .leading, spacing: Space.s3) {
                 Text("Its pull request opens from this branch.")
                 // The field takes Return itself, so it renames too.
@@ -271,13 +298,17 @@ private struct BranchNameSheet: View {
                 cancel: CoreAction("Cancel", key: .cancel) { model.naming = nil },
                 primary: CoreAction("Rename", key: .primary, run: rename))
         }
-        .onAppear { name = session.branch ?? session.suggestedBranch }
+        .onAppear {
+            let head = session.repoHeads.first { $0.repo == model.namingRepo }
+            name = head?.name ?? session.branch ?? session.suggestedBranch
+        }
     }
 
     private func rename() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        Task { await model.nameBranch(session.id, to: trimmed) }
+        let repo = model.namingRepo
+        Task { await model.nameBranch(session.id, to: trimmed, repo: repo) }
     }
 }
 

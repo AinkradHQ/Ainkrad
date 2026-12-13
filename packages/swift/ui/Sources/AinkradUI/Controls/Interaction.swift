@@ -122,3 +122,11 @@ private struct CoreFocusLook: ViewModifier {
             .animation(Motion.out(Motion.hover), value: show)
     }
 }
+
+extension View {
+    /// Hidden buttons that only carry keyboard shortcuts: unseen, unclickable, out of VoiceOver's way, and live only
+    /// while `active` (the screen's window is the focused one), so a key never reaches a window in the background.
+    public func coreHiddenShortcuts(active: Bool) -> some View {
+        disabled(!active).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}

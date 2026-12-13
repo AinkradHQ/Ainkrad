@@ -171,6 +171,12 @@ pub struct GitHubRepo {
     pub default_branch: String,
     /// Only people with access can see it.
     pub private: bool,
+    /// Its main language, when GitHub knows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// When it was last pushed to (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushed_at: Option<String>,
 }
 
 /// A repo's branches for the branch picker (`GET /api/github/repos/{owner}/{repo}/branches`).

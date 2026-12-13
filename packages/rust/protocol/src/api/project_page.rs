@@ -1,6 +1,8 @@
 //! What a project's page and card show beside its sessions: facts from GitHub about each repo
 //! (`GET /api/projects/{id}/facts`) and what its sessions did (`GET /api/projects/{id}/timeline`).
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +48,22 @@ pub struct RepoFacts {
     /// Its branches, most recently committed to first.
     #[serde(default)]
     pub branches: Vec<RepoBranch>,
+    /// Its most recently merged pull requests (up to 30), for the timeline's "Merged #N".
+    #[serde(default)]
+    pub merged_pull_requests: Vec<MergedPullRequest>,
+}
+
+/// A merged pull request of a repo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedPullRequest {
+    /// Its number in the repo.
+    pub number: u64,
+    /// Its page on GitHub.
+    pub url: String,
+    /// The branch it merged.
+    pub branch: String,
+    /// When it was merged.
+    pub merged_at: Timestamp,
 }
 
 /// Whether a repo's facts could be fetched.
@@ -161,6 +179,8 @@ pub enum TimelineKind {
     Ready,
     /// A pull request was opened from it.
     PrOpened,
+    /// One of its pull requests was merged.
+    PrMerged,
     /// It was ended.
     Done,
     /// It failed.
@@ -175,4 +195,16 @@ pub enum TimelineKind {
 pub struct DeletedBranches {
     /// The branches that are gone now, deleted here or before; one GitHub refused isn't listed.
     pub deleted: Vec<String>,
+    /// Each branch deleted here and the commit it pointed at, for Undo; empty when GitHub didn't say.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shas: BTreeMap<String, String>,
+}
+
+/// `POST /api/projects/{id}/repos/{repo}/branches`: a branch made again at a commit (Undo of a delete).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchRef {
+    /// The branch's name.
+    pub name: String,
+    /// The commit the branch points at.
+    pub sha: String,
 }

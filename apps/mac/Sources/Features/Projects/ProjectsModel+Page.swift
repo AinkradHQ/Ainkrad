@@ -16,6 +16,55 @@ struct ProjectPageState: Equatable {
     var confirmingDelete = false
     /// The header field asks for the cursor (a repo's "Start from here").
     var focusRequest = 0
+    /// The waiting session whose choices are open under its row: "<id> now" or "<id> pulse".
+    var answering: String?
+    /// Pulse's quiet rows for what was just done there, oldest first (the mockup's `doneRows`).
+    var done: [PulseDone] = []
+    /// The AI Session just started, highlighted in Now for a moment.
+    var fresh: String?
+    /// Branches deleted here ("repo/name"), hidden until the facts no longer list them.
+    var gone: Set<String> = []
+    /// Remove Repo… is asking about this repo.
+    var removing: Components.Schemas.ProjectRepo?
+    /// Delete Project… is asking.
+    var deleting = false
+    /// Delete Branches… was asked from Pulse: what it deletes becomes a done row there.
+    var pulseDelete = false
+}
+
+/// One of Pulse's done rows: what happened, and how to take it back when it can be.
+struct PulseDone: Equatable, Identifiable {
+    /// The Pulse item it came from (`ProjectHealth.Item.id`): that item stays hidden while the row shows.
+    let id: String
+    let text: String
+    let undo: PageUndo?
+}
+
+/// What Undo puts back after an action on the project page.
+enum PageUndo: Equatable {
+    /// Stops and archives an AI Session just started.
+    case takeBack(session: String)
+    /// Makes deleted branches again at their last commits.
+    case restore([RestoreBranch])
+}
+
+/// A deleted branch and the commit it pointed at, for Undo.
+struct RestoreBranch: Hashable {
+    /// Core's id of the project's repo (the path), and its short name (the facts').
+    let repoID: String
+    let repo: String
+    let name: String
+    let sha: String
+
+    var id: String { "\(repo)/\(name)" }
+}
+
+/// A branch of one of the project's repos, by the repo's short name.
+struct BranchName: Hashable {
+    let repo: String
+    let name: String
+
+    var id: String { "\(repo)/\(name)" }
 }
 
 /// The timeline's events as loaded so far, newest page last: 7 or 30 days back, in pages from the newest.
@@ -40,11 +89,15 @@ extension ProjectsModel {
         guard let core else { return }
         for attempt in 0..<Self.pendingTries {
             let ask = refresh && attempt == 0
-            guard
-                let answer = try? await core.call({
+            let answer: ProjectFacts
+            do {
+                answer = try await core.call {
                     try await $0.getProjectFacts(path: .init(id: project), query: .init(refresh: ask)).ok.body.json
-                })
-            else { return }
+                }
+            } catch {
+                showToast(ToastItem("Unable to load the repos' facts from GitHub. \(error.line)", kind: .error))
+                return
+            }
             keep(answer, of: project)
             guard answer.repos.contains(where: \.pending) else { return }
             try? await Task.sleep(for: .seconds(Self.pendingWait))
@@ -75,14 +128,19 @@ extension ProjectsModel {
     func loadEarlierTimeline(_ project: String) async {
         let state = page.timeline
         guard let before = state.next, let core else { return }
-        guard
-            let older = try? await core.call({
+        let older: Components.Schemas.Timeline
+        do {
+            older = try await core.call {
                 try await $0.getProjectTimeline(
                     path: .init(id: project), query: .init(days: state.days, before: before)
                 )
                 .ok.body.json
-            }), open == project
-        else { return }
+            }
+        } catch {
+            showToast(ToastItem("Unable to load earlier events. \(error.line)", kind: .error))
+            return
+        }
+        guard open == project else { return }
         page.timeline.events = older.events + page.timeline.events
         page.timeline.next = older.next
     }
@@ -98,70 +156,77 @@ extension ProjectsModel {
         return nil
     }
 
-    /// Starts an AI Session in the project, focused where it was started from. True when it started.
+    /// Starts an AI Session in the project, focused where it was started from, and shows it in Overview's Now, where it
+    /// is highlighted for a moment. The toast opens it, or takes it back (stops and archives it); a caller that says
+    /// its own words (Pulse) passes `toast: false`. The session when it started.
     @discardableResult
-    func start(_ prompt: String, focus: StartFocus, in project: Project) async -> Bool {
+    func start(_ prompt: String, focus: StartFocus, in project: Project, toast: Bool = true) async -> Session? {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = SessionDraft(project: project.id)
-        guard !text.isEmpty, !starting, let core, let agent = draft.agent(in: stores) else { return false }
+        guard !text.isEmpty, !starting, let core, let agent = draft.agent(in: stores) else { return nil }
         starting = true
         defer { starting = false }
         let body = focus.body(project: project.id, agent: agent, runner: draft.runner(in: stores)?.id, prompt: text)
         do {
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             stores.sessions.upsert(session)
+            if self.open == project.id {
+                page.section = .overview
+                highlight(session.id)
+            }
             let open = openSession
-            showToast(
-                ToastItem(
-                    "Started “\(session.title)” · \(focus.label(project))", action: .custom("Open") { open(session.id) }
-                ))
-            return true
+            if toast {
+                showToast(
+                    ToastItem(
+                        "Started “\(session.title)” · \(focus.label(project))",
+                        action: .undo { [weak self] in Task { await self?.takeBack(session.id) } },
+                        secondary: .custom("Open") { open(session.id) }))
+            }
+            return session
         } catch {
             showToast(ToastItem(error.line, kind: .error))
-            return false
+            return nil
         }
     }
 
-    // MARK: Branches
+    /// Highlights a new row in Now for `freshFor` seconds (C7).
+    func highlight(_ session: String) {
+        page.fresh = session
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.freshFor))
+            if self?.page.fresh == session { self?.page.fresh = nil }
+        }
+    }
 
-    /// Deletes the picked stale branches on GitHub, repo by repo, then reads the facts again.
-    func deleteBranches(_ branches: [StaleBranch], in project: String) async {
-        guard let core, !branches.isEmpty else { return }
-        var deleted = 0
-        var problem: String?
-        for (repo, names) in Dictionary(grouping: branches, by: \.repo) {
-            let body = Operations.DeleteProjectRepoBranches.Input.Body.JsonPayload(names: names.map(\.name))
-            do {
-                let answer = try await core.call {
-                    try await $0.deleteProjectRepoBranches(path: .init(id: project, repo: repo), body: .json(body)).ok
-                        .body.json
-                }
-                deleted += answer.deleted.count
-            } catch {
-                problem = error.line
+    static let freshFor: Double = 2.4
+
+    /// Loads a working session's thread once, so its Now row can say the step it is on; live events keep it current.
+    func openThread(_ id: String) async {
+        guard let core else { return }
+        try? await stores.histories.open(id, using: core)
+    }
+
+    /// Undo on the start toast: stops the session just started and archives it (Find still finds it).
+    func takeBack(_ session: String) async {
+        await send { core throws(CoreError) in
+            _ = try await core.call { try await $0.cancelSession(path: .init(id: session)).accepted }
+            let archived = try await core.call {
+                try await $0.updateSession(path: .init(id: session), body: .json(.init(archived: true))).ok.body.json
             }
+            stores.sessions.upsert(archived)
         }
-        page.picked = []
-        if let problem {
-            showToast(ToastItem(problem, kind: .error))
-        } else {
-            showToast(ToastItem(deleted == 1 ? "Deleted 1 branch" : "Deleted \(deleted) branches"))
-        }
-        await refreshFacts(project)
     }
 
     // MARK: The ••• menu
 
     func rename(_ project: String, to name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let core else { return }
-        do {
+        guard !name.isEmpty else { return }
+        await send { core throws(CoreError) in
             let updated = try await core.call {
                 try await $0.updateProject(path: .init(id: project), body: .json(.init(name: name))).ok.body.json
             }
             stores.projects.upsert(updated)
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
     }
 
@@ -170,16 +235,19 @@ extension ProjectsModel {
         problem = nil
         var draft = NewProjectDraft()
         draft.addingTo = project.id
+        draft.taken = Set(project.repoList.map { Project.fullName($0.repoUrl).lowercased() })
         self.draft = draft
         Task { await loadRepos() }
     }
 
-    /// Adds the picked repos, one call each; stops at the first refusal and says why.
+    /// Adds the picked repos, one call each; stops at the first refusal. Those added before it leave the picks, and the
+    /// sheet says which were added and why the next one wasn't.
     func addRepos() async {
         guard let draft, let project = draft.addingTo, !draft.picks.isEmpty, !creating, let core else { return }
         creating = true
         problem = nil
         defer { creating = false }
+        var added: [String] = []
         for pick in draft.picks {
             let branch = pick.branch.trimmingCharacters(in: .whitespaces)
             let body = Components.Schemas.NewProjectRepo(url: pick.url, defaultBranch: branch.isEmpty ? nil : branch)
@@ -187,40 +255,43 @@ extension ProjectsModel {
                 _ = try await core.call {
                     try await $0.addProjectRepo(path: .init(id: project), body: .json(body)).created
                 }
-            } catch .invalid(let message, let fields) {
-                problem = fields.values.first?.first ?? message
-                return
+                added.append(pick.fullName)
             } catch {
-                problem = error.line
+                let why: String
+                if case .invalid(let message, let fields) = error {
+                    why = fields.values.first?.first ?? message
+                } else {
+                    why = error.line
+                }
+                self.draft?.drop(added)
+                problem = NewProjectDraft.partlyAdded(added, failed: pick.fullName, why: why)
+                if !added.isEmpty { await refreshFacts(project, refresh: false) }
                 return
             }
         }
         self.draft = nil
-        let count = draft.picks.count
-        showToast(ToastItem(count == 1 ? "Added \(draft.picks[0].fullName)" : "Added \(count) repos"))
+        showToast(ToastItem("Added \(NewProjectDraft.list(added))"))
         await refreshFacts(project, refresh: false)
     }
 
-    func removeRepo(_ repo: String, from project: String) async {
-        guard let core else { return }
-        do {
-            _ = try await core.call { try await $0.removeProjectRepo(path: .init(id: project, repo: repo)).noContent }
-            showToast(ToastItem("Removed \(repo). Its branches and pull requests stay on GitHub."))
-            await refreshFacts(project, refresh: false)
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
-        }
-    }
-
     func deleteProject(_ project: Project) async {
-        guard let core else { return }
-        do {
+        let deleted = await send { core throws(CoreError) in
             _ = try await core.call { try await $0.deleteProject(path: .init(id: project.id)).noContent }
-            open = nil
-            stores.projects.remove(project.id)
-            showToast(ToastItem("Deleted \(project.name). Its AI Sessions are kept."))
-        } catch {
-            showToast(ToastItem(error.line, kind: .error))
         }
+        guard deleted else { return }
+        open = nil
+        stores.projects.remove(project.id)
+        showToast(ToastItem("Deleted \(project.name). Its AI Sessions are kept."))
+    }
+}
+
+extension CoreStores {
+    /// The last message a session was given, from its thread once loaded, else the prompt it started with; for Try Again.
+    func lastPrompt(of id: String) -> String? {
+        let last = (histories[id]?.items ?? []).reversed().lazy.compactMap { item -> String? in
+            if case .user(let text) = item.content { text } else { nil }
+        }.first
+        guard let text = last ?? sessions[id]?.prompt, !text.isEmpty else { return nil }
+        return text
     }
 }

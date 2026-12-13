@@ -1,10 +1,10 @@
 //! A project's branches on GitHub (M2 E3-5 P4): which ones its live sessions have, and deleting
 //! stale ones (`DELETE /projects/{id}/repos/{repo}/branches`) — never one a live session has,
-//! the repo's default branch or a protected one.
+//! the repo's default branch or a protected one — and making one again at its last commit (Undo).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
-use ainkrad_protocol::api::DeletedBranches;
+use ainkrad_protocol::api::{BranchRef, DeletedBranches};
 use laravel::cache;
 use laravel::http::client;
 
@@ -12,6 +12,8 @@ use crate::github::{self, API};
 use crate::http::errors::problem;
 use crate::models::{ProjectRepo, Session, State};
 use crate::project_facts;
+
+const NOT_FOUND: &str = "GitHub has no such repo, or the login can't see it.";
 
 /// The project's sessions that may still use their branches: not ended, failed or deleted.
 pub async fn live_sessions(project_id: &str) -> laravel::Result<Vec<Session>> {
@@ -58,9 +60,7 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
             "Git doesn't accept one of those branch names.",
         ));
     }
-    let token = github::token()
-        .await
-        .ok_or_else(|| problem(409, "Log in to GitHub first."))?;
+    let token = github::require_token().await?;
     let used = used_in(&live_sessions(&repo.project_id).await?, &repo.repo_url);
     let (default, protected) = kept(&owner, &name, &token).await?;
     let refused: Vec<String> = (names.iter())
@@ -86,54 +86,108 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
         ));
     }
     let mut deleted = Vec::new();
+    let mut shas = BTreeMap::new();
     for branch in names {
+        // Its last commit first, so Undo can make it again; a branch GitHub doesn't show has none.
+        let sha = last_commit(&owner, &name, &branch, &token).await;
         let response = client::delete(format!(
             "{API}/repos/{owner}/{name}/git/refs/heads/{branch}"
         ))
         .token(&token)
         .accept_json()
         .await?;
-        // 422: the branch is gone already, which is what was asked.
-        if response.successful() || response.status() == 422 {
+        // 422 for a branch GitHub didn't show: gone already, which is what was asked. For one it
+        // did show, GitHub refused (a protected branch past the first page, say).
+        let gone = response.status() == 422 && sha.is_none();
+        if response.successful() || gone {
+            if let Some(sha) = sha {
+                shas.insert(branch.clone(), sha);
+            }
             deleted.push(branch);
         } else {
             tracing::warn!(status = %response.status(), %branch, "GitHub didn't delete a branch");
         }
     }
     cache::forget(&project_facts::cache_key(&owner, &name)).await?;
-    Ok(DeletedBranches { deleted })
+    Ok(DeletedBranches { deleted, shas })
 }
 
-/// The repo's default branch and its protected branches, from GitHub.
+/// The commit `branch` points at, or `None` when GitHub doesn't say.
+async fn last_commit(owner: &str, name: &str, branch: &str, token: &str) -> Option<String> {
+    let response = client::get(format!("{API}/repos/{owner}/{name}/git/ref/heads/{branch}"))
+        .token(token)
+        .accept_json()
+        .await
+        .ok()?;
+    if !response.successful() {
+        return None;
+    }
+    let body = response.json::<serde_json::Value>().ok()?;
+    body["object"]["sha"].as_str().map(str::to_owned)
+}
+
+/// Makes `branch.name` again in the repo, pointing at `branch.sha`: Undo of a delete.
+pub async fn create(repo: &ProjectRepo, branch: BranchRef) -> laravel::Result<BranchRef> {
+    let (owner, name) = github::github_repo(&repo.repo_url)
+        .ok_or_else(|| problem(409, "Branches can be made on GitHub repos only."))?;
+    if !github::plain(&branch.name, true) || !branch.sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(problem(
+            422,
+            "Git doesn't accept that branch name or commit.",
+        ));
+    }
+    let token = github::require_token().await?;
+    let response = client::post(format!("{API}/repos/{owner}/{name}/git/refs"))
+        .token(&token)
+        .accept_json()
+        .json(
+            serde_json::json!({ "ref": format!("refs/heads/{}", branch.name), "sha": branch.sha }),
+        )
+        .await?;
+    match response.status().as_u16() {
+        200..300 => {}
+        422 => {
+            return Err(problem(
+                409,
+                format!(
+                    "{} is a branch already, or GitHub no longer has its commit.",
+                    branch.name
+                ),
+            ));
+        }
+        404 => return Err(problem(409, NOT_FOUND)),
+        status => {
+            tracing::warn!(%status, "GitHub didn't make a branch");
+            return Err(problem(502, "GitHub didn't answer. Try again."));
+        }
+    }
+    cache::forget(&project_facts::cache_key(&owner, &name)).await?;
+    Ok(branch)
+}
+
+/// The repo's default branch and its protected branches (the first 100), from GitHub.
 async fn kept(
     owner: &str,
     name: &str,
     token: &str,
 ) -> laravel::Result<(Option<String>, HashSet<String>)> {
-    let repo = client::get(format!("{API}/repos/{owner}/{name}"))
-        .token(token)
-        .accept_json()
-        .await?;
-    let protected = client::get(format!("{API}/repos/{owner}/{name}/branches"))
-        .query([("protected", "true"), ("per_page", "100")])
-        .token(token)
-        .accept_json()
-        .await?;
-    if repo.status() == 404 {
-        return Err(problem(
-            409,
-            "GitHub has no such repo, or the login can't see it.",
-        ));
-    }
-    if !repo.successful() || !protected.successful() {
-        tracing::warn!(status = %repo.status(), "GitHub didn't say which branches to keep");
-        return Err(problem(502, "GitHub didn't answer. Try again."));
-    }
-    let default = repo.json::<serde_json::Value>()?["default_branch"]
-        .as_str()
-        .map(str::to_owned);
-    let protected: Vec<serde_json::Value> = protected.json()?;
-    let protected = (protected.iter())
+    let missing = || problem(409, NOT_FOUND);
+    let repo = github::get_json(
+        token,
+        format!("{API}/repos/{owner}/{name}"),
+        Vec::new(),
+        missing,
+    )
+    .await?;
+    let protected = github::get_json(
+        token,
+        format!("{API}/repos/{owner}/{name}/branches"),
+        vec![("protected", "true".into()), ("per_page", "100".into())],
+        missing,
+    )
+    .await?;
+    let default = repo["default_branch"].as_str().map(str::to_owned);
+    let protected = (protected.as_array().into_iter().flatten())
         .filter_map(|branch| branch["name"].as_str().map(str::to_owned))
         .collect();
     Ok((default, protected))
