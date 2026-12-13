@@ -71,6 +71,8 @@ mod tests {
             pending_ask: None,
             usage: None,
             error: None,
+            step: None,
+            step_call: None,
             branch: None,
             branches: Vec::new(),
             repos: Vec::new(),

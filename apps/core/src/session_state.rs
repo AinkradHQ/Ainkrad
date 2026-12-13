@@ -23,6 +23,10 @@ pub struct Snapshot {
     pub pending_ask: Option<Value>,
     pub usage: Option<Value>,
     pub error: Option<String>,
+    /// What it is doing right now: its latest tool call's title, while it works.
+    pub step: Option<String>,
+    /// The tool call that set `step`: only its own updates may rename it (parallel calls interleave).
+    pub step_call: Option<String>,
     /// The branch checked out (across repos, the focused repo's, else the first one's).
     pub branch: Option<String>,
     /// The branches it made, with their repos and pull requests.
@@ -34,6 +38,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    fn clear_step(&mut self) {
+        self.step = None;
+        self.step_call = None;
+    }
+
     pub fn of(session: &Session) -> Self {
         Self {
             state: session.state,
@@ -41,6 +50,8 @@ impl Snapshot {
             pending_ask: session.pending_ask.clone(),
             usage: session.usage.clone(),
             error: session.error.clone(),
+            step: session.step.clone(),
+            step_call: session.step_call.clone(),
             branch: session.branch.clone(),
             branches: session.branches.0.clone(),
             repos: session.repos.0.clone(),
@@ -101,6 +112,7 @@ pub fn apply(session: &mut Snapshot, input: Input) -> bool {
         Input::Row(update) => match update {
             Update::User { .. } => {
                 move_to(session, State::Working);
+                session.clear_step();
             }
             Update::Acp(acp) => acp_update(session, acp),
             Update::Ask(ask) => {
@@ -158,6 +170,10 @@ fn move_to(session: &mut Snapshot, to: State) -> bool {
     if to != State::Asking {
         session.pending_ask = None;
     }
+    // A step only describes work in progress; a new turn starts without one.
+    if !matches!(to, State::Working | State::Asking) {
+        session.clear_step();
+    }
     true
 }
 
@@ -173,6 +189,21 @@ fn acp_update(session: &mut Snapshot, acp: &Value) {
                 .filter(|title| !title.trim().is_empty())
             {
                 session.title = crate::sessions::title_for(title);
+            }
+        }
+        // A new call becomes the step; its own update may name it better ("Read File", then "Read README.md").
+        Some(kind @ ("tool_call" | "tool_call_update")) => {
+            let call = acp["toolCallId"].as_str();
+            let title = acp["title"].as_str().filter(|t| !t.trim().is_empty());
+            let own =
+                kind == "tool_call" || (call.is_some() && call == session.step_call.as_deref());
+            if let Some(title) = title
+                && own
+                && matches!(session.state, State::Working | State::Asking)
+            {
+                // A shell call's title is its whole command: one short line, like a session's title.
+                session.step = Some(crate::sessions::title_for(title));
+                session.step_call = call.map(str::to_owned);
             }
         }
         Some("usage_update") => {
@@ -234,6 +265,8 @@ mod tests {
             pending_ask: None,
             usage: None,
             error: None,
+            step: None,
+            step_call: None,
             branch: None,
             branches: Vec::new(),
             repos: Vec::new(),
@@ -247,6 +280,78 @@ mod tests {
 
     fn ask() -> Update {
         row(json!({ "kind": "ask", "data": { "ask_id": "a1", "tool_call": {}, "options": [] } }))
+    }
+
+    fn acp(data: Value) -> Update {
+        row(json!({ "kind": "acp", "data": data }))
+    }
+
+    #[test]
+    fn a_long_command_step_is_one_short_line() {
+        let mut s = session(State::Working);
+        let command = format!(
+            "cargo test --workspace {}\nsecond line",
+            "-p crate ".repeat(30)
+        );
+        apply(
+            &mut s,
+            Input::Row(&acp(
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": command }),
+            )),
+        );
+        let step = s.step.unwrap();
+        assert!(step.chars().count() <= 61 && !step.contains('\n') && step.ends_with('…'));
+    }
+
+    #[test]
+    fn only_its_own_call_renames_the_step() {
+        let mut s = session(State::Working);
+        let call = |id: &str, title: &str| {
+            acp(json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": title }))
+        };
+        let update = |id: &str, title: &str| {
+            acp(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "title": title }))
+        };
+        apply(&mut s, Input::Row(&call("a", "Read File")));
+        apply(&mut s, Input::Row(&call("b", "Run tests")));
+        apply(&mut s, Input::Row(&update("a", "Read README.md")));
+        assert_eq!(s.step.as_deref(), Some("Run tests"));
+        apply(&mut s, Input::Row(&update("b", "Run cargo test")));
+        assert_eq!(s.step.as_deref(), Some("Run cargo test"));
+        // A machine restart mid-turn ends the step with the turn.
+        apply(&mut s, Input::Machine(&SessionState::Interrupted, None));
+        assert_eq!((s.step, s.step_call), (None, None));
+    }
+
+    #[test]
+    fn the_step_follows_tool_calls_while_it_works() {
+        let mut s = session(State::Working);
+        let call = |title: &str| {
+            row(
+                json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call", "toolCallId": "t", "title": title } }),
+            )
+        };
+        assert!(apply(&mut s, Input::Row(&call("Edit README.md"))));
+        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
+        let update = row(
+            json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed" } }),
+        );
+        apply(&mut s, Input::Row(&update));
+        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
+        apply(&mut s, Input::Row(&call("  ")));
+        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
+        apply(&mut s, Input::Row(&ask()));
+        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
+        apply(
+            &mut s,
+            Input::Row(&row(
+                json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn" } }),
+            )),
+        );
+        assert_eq!((s.state, s.step.as_deref()), (State::Waiting, None));
+        // Waiting, a stray tool call doesn't bring a step back.
+        apply(&mut s, Input::Row(&call("Run tests")));
+        assert_eq!(s.step, None);
     }
 
     #[test]

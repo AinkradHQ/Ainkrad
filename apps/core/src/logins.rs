@@ -58,6 +58,7 @@ pub async fn store(change: Change, by: &Device) -> laravel::Result<u64> {
                     updated_by: by.id.clone(),
                 })
                 .await?;
+                crate::event_log::append("login.updated", &login.name, info(&login)).await?;
                 Ok(version(&login))
             }
             None => {
@@ -70,6 +71,7 @@ pub async fn store(change: Change, by: &Device) -> laravel::Result<u64> {
                     meta: None,
                 })
                 .await?;
+                crate::event_log::append("login.updated", &login.name, info(&login)).await?;
                 Ok(version(&login))
             }
         }
@@ -81,14 +83,24 @@ pub async fn store(change: Change, by: &Device) -> laravel::Result<u64> {
 /// Never loads the row, so one that no longer decrypts (APP_KEY changed) can still go.
 pub async fn delete(agent: &str) -> laravel::Result<()> {
     check_agent(agent)?;
-    let deleted = db::table("logins")
-        .filter(db::col("name").eq(agent))
-        .delete()
+    db::transaction(async |_| {
+        let deleted = db::table("logins")
+            .filter(db::col("name").eq(agent))
+            .delete()
+            .await?;
+        if deleted == 0 {
+            return Err(problem(404, "Core holds no login for that agent."));
+        }
+        // Apps redraw which agents use Core's login.
+        crate::event_log::append(
+            "login.deleted",
+            agent,
+            serde_json::json!({ "agent": agent }),
+        )
         .await?;
-    if deleted == 0 {
-        return Err(problem(404, "Core holds no login for that agent."));
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// The login a `session.start` for `agent` carries, if Core holds one.

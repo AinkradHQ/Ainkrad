@@ -66,6 +66,12 @@ async fn a_login_is_stored_listed_without_values_and_refreshed_by_machines(app: 
         .token(&owner)
         .await
         .assert_json(json!([{ "version": 3, "updated_by": machine_id }]));
+    // Apps hear of every change, as the listed login: never its secret.
+    let updated = last_event(&app, &owner, "login.updated", "claude").await;
+    assert_eq!(
+        updated["data"],
+        json!({ "agent": "claude", "kind": "subscription", "version": 3, "updated_by": machine_id, "updated_at": updated["data"]["updated_at"] })
+    );
 
     // An API key goes in as the agent's key variable.
     app.put("/api/logins/codex")
@@ -112,6 +118,8 @@ async fn a_login_is_stored_listed_without_values_and_refreshed_by_machines(app: 
         .token(&owner)
         .await
         .assert_status(204);
+    let deleted = last_event(&app, &owner, "login.deleted", "claude").await;
+    assert_eq!(deleted["data"], json!({ "agent": "claude" }));
     app.delete("/api/logins/claude")
         .token(&owner)
         .await
@@ -174,4 +182,22 @@ async fn bad_logins_are_refused_and_each_token_reaches_only_its_side(app: Applic
         .token(&machine)
         .await
         .assert_status(401);
+}
+
+/// The newest event of `kind` about `subject`.
+async fn last_event(
+    app: &Application,
+    token: &str,
+    kind: &str,
+    subject: &str,
+) -> serde_json::Value {
+    let events = app.get("/api/events").token(token).await.json();
+    events
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|e| e["kind"] == kind && e["subject"] == subject)
+        .cloned()
+        .unwrap_or_else(|| panic!("no {kind} event for {subject}"))
 }

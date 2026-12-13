@@ -59,6 +59,9 @@ pub struct Session {
     /// Why it failed, for [`SessionState::Failed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What it is doing right now (its latest tool call's title), while it works or asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
     /// The first prompt, as written: a session that failed before its agent saw it can be started again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,

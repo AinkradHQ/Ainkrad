@@ -1328,6 +1328,10 @@ components:
             sends it; events stored before it existed leave it out, so clients read it as empty then.
           items: { $ref: "#/components/schemas/SessionBranch" }
         mode: { type: [string, "null"] }
+        step:
+          type: string
+          maxLength: 61
+          description: What it is doing right now (its latest tool call's title, one line), while it works or asks; left out otherwise
         pending_ask:
           # Core always sends it, as null when nothing is asked. A plain optional $ref rather than
           # oneOf [Ask, null], which the Swift client generator can't read (it dropped the field).
@@ -1399,7 +1403,8 @@ components:
           description: |
             project.created, project.updated, project.deleted, session.created, session.updated, session.deleted,
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
-            github.logged_in, github.login_failed, session.pr_opened. Clients skip kinds they don't know.
+            github.logged_in, github.login_failed, session.pr_opened, login.updated (data: LoginInfo, no secret),
+            login.deleted (data: {agent}). Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }
 
