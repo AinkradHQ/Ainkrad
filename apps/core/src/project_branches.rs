@@ -13,6 +13,8 @@ use crate::http::errors::problem;
 use crate::models::{ProjectRepo, Session, State};
 use crate::project_facts;
 
+const NOT_FOUND: &str = "GitHub has no such repo, or the login can't see it.";
+
 /// The project's sessions that may still use their branches: not ended, failed or deleted.
 pub async fn live_sessions(project_id: &str) -> laravel::Result<Vec<Session>> {
     Session::query()
@@ -58,9 +60,7 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
             "Git doesn't accept one of those branch names.",
         ));
     }
-    let token = github::token()
-        .await
-        .ok_or_else(|| problem(409, "Log in to GitHub first."))?;
+    let token = github::require_token().await?;
     let used = used_in(&live_sessions(&repo.project_id).await?, &repo.repo_url);
     let (default, protected) = kept(&owner, &name, &token).await?;
     let refused: Vec<String> = (names.iter())
@@ -96,11 +96,11 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
         .token(&token)
         .accept_json()
         .await?;
-        // 422: the branch is gone already, which is what was asked.
-        if response.successful() || response.status() == 422 {
-            if response.successful()
-                && let Some(sha) = sha
-            {
+        // 422 for a branch GitHub didn't show: gone already, which is what was asked. For one it
+        // did show, GitHub refused (a protected branch past the first page, say).
+        let gone = response.status() == 422 && sha.is_none();
+        if response.successful() || gone {
+            if let Some(sha) = sha {
                 shas.insert(branch.clone(), sha);
             }
             deleted.push(branch);
@@ -136,9 +136,7 @@ pub async fn create(repo: &ProjectRepo, branch: BranchRef) -> laravel::Result<Br
             "Git doesn't accept that branch name or commit.",
         ));
     }
-    let token = github::token()
-        .await
-        .ok_or_else(|| problem(409, "Log in to GitHub first."))?;
+    let token = github::require_token().await?;
     let response = client::post(format!("{API}/repos/{owner}/{name}/git/refs"))
         .token(&token)
         .accept_json()
@@ -157,12 +155,7 @@ pub async fn create(repo: &ProjectRepo, branch: BranchRef) -> laravel::Result<Br
                 ),
             ));
         }
-        404 => {
-            return Err(problem(
-                409,
-                "GitHub has no such repo, or the login can't see it.",
-            ));
-        }
+        404 => return Err(problem(409, NOT_FOUND)),
         status => {
             tracing::warn!(%status, "GitHub didn't make a branch");
             return Err(problem(502, "GitHub didn't answer. Try again."));
@@ -172,36 +165,29 @@ pub async fn create(repo: &ProjectRepo, branch: BranchRef) -> laravel::Result<Br
     Ok(branch)
 }
 
-/// The repo's default branch and its protected branches, from GitHub.
+/// The repo's default branch and its protected branches (the first 100), from GitHub.
 async fn kept(
     owner: &str,
     name: &str,
     token: &str,
 ) -> laravel::Result<(Option<String>, HashSet<String>)> {
-    let repo = client::get(format!("{API}/repos/{owner}/{name}"))
-        .token(token)
-        .accept_json()
-        .await?;
-    let protected = client::get(format!("{API}/repos/{owner}/{name}/branches"))
-        .query([("protected", "true"), ("per_page", "100")])
-        .token(token)
-        .accept_json()
-        .await?;
-    if repo.status() == 404 {
-        return Err(problem(
-            409,
-            "GitHub has no such repo, or the login can't see it.",
-        ));
-    }
-    if !repo.successful() || !protected.successful() {
-        tracing::warn!(status = %repo.status(), "GitHub didn't say which branches to keep");
-        return Err(problem(502, "GitHub didn't answer. Try again."));
-    }
-    let default = repo.json::<serde_json::Value>()?["default_branch"]
-        .as_str()
-        .map(str::to_owned);
-    let protected: Vec<serde_json::Value> = protected.json()?;
-    let protected = (protected.iter())
+    let missing = || problem(409, NOT_FOUND);
+    let repo = github::get_json(
+        token,
+        format!("{API}/repos/{owner}/{name}"),
+        Vec::new(),
+        missing,
+    )
+    .await?;
+    let protected = github::get_json(
+        token,
+        format!("{API}/repos/{owner}/{name}/branches"),
+        vec![("protected", "true".into()), ("per_page", "100".into())],
+        missing,
+    )
+    .await?;
+    let default = repo["default_branch"].as_str().map(str::to_owned);
+    let protected = (protected.as_array().into_iter().flatten())
         .filter_map(|branch| branch["name"].as_str().map(str::to_owned))
         .collect();
     Ok((default, protected))

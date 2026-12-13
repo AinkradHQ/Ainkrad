@@ -11,12 +11,12 @@ use laravel::model::{create, update};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
-use crate::logins;
 use crate::models::{Device, Kind, Project, ProjectRepo, Session, SessionRepo, State};
+use crate::{logins, project_repos};
 
 /// A session to create, already validated.
 pub struct NewSession {
-    /// With its repos loaded.
+    /// Its repos are read again under its lock.
     pub project: Project,
     pub agent: String,
     pub prompt: String,
@@ -29,42 +29,20 @@ pub struct NewSession {
 }
 
 /// Creates a session on every repo of its project and sends its start to the machine.
-pub async fn create(new: NewSession) -> laravel::Result<Session> {
+pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
     let hub = laravel::resolve::<Hub>().await?;
     let runner_id = pick_runner(&hub, new.runner_id.or(new.project.runner_id.clone())).await?;
-    let repos: Vec<SessionRepo> = new
-        .project
-        .repos
-        .iter()
-        .map(|repo| SessionRepo {
-            name: repo.name.clone(),
-            url: repo.repo_url.clone(),
-            // `HEAD` is the repo's default branch, for a repo that names none.
-            base: repo.default_branch.clone().unwrap_or_else(|| "HEAD".into()),
-            current: None,
-        })
-        .collect();
-    // Without one, the agent makes its own branches as it works, named the way the repo names them.
-    let branch = new.branch;
-    if let Some(name) = &branch {
-        if repos.len() > 1 {
-            return Err(problem(
-                422,
-                "A session across repos makes its own branches. Leave out the branch.",
-            ));
-        }
-        if branches_on_repo(&new.project.id, repos.first())
-            .await?
-            .contains(name)
-        {
-            return Err(problem(
-                422,
-                "Another session on this repo already uses that branch.",
-            ));
-        }
-    }
-    let only = repos.first().filter(|_| repos.len() == 1);
     let session = db::transaction(async |_| {
+        // Read under the project's lock, so a repo can't be removed while a session starts on it.
+        project_repos::lock(&new.project).await?;
+        new.project.load(Project::repos_in_order()).await?;
+        let repos = session_repos(&new.project.repos);
+        // Without one, the agent makes its own branches as it works, named the way the repo names them.
+        let branch = new.branch.clone();
+        if let Some(name) = &branch {
+            check_branch(&new.project.id, &repos, name).await?;
+        }
+        let only = repos.first().filter(|_| repos.len() == 1);
         let session = create!(Session {
             id: String::from(SessionId::generate()),
             project_id: new.project.id.clone(),
@@ -101,6 +79,42 @@ pub async fn create(new: NewSession) -> laravel::Result<Session> {
     hub.send(&session.runner_id, start_frame(&session).await?)
         .await;
     Ok(session)
+}
+
+/// The project's repos as a session starts on them.
+fn session_repos(repos: &[ProjectRepo]) -> Vec<SessionRepo> {
+    repos
+        .iter()
+        .map(|repo| SessionRepo {
+            name: repo.name.clone(),
+            url: repo.repo_url.clone(),
+            // `HEAD` is the repo's default branch, for a repo that names none.
+            base: repo.default_branch.clone().unwrap_or_else(|| "HEAD".into()),
+            current: None,
+        })
+        .collect()
+}
+
+/// 422 unless a session may start on the branch `name`: only on a single repo, and never one
+/// another session on that repo uses.
+async fn check_branch(project_id: &str, repos: &[SessionRepo], name: &str) -> laravel::Result<()> {
+    if repos.len() > 1 {
+        return Err(problem(
+            422,
+            "A session across repos makes its own branches. Leave out the branch.",
+        ));
+    }
+    if branches_on_repo(project_id, repos.first())
+        .await?
+        .iter()
+        .any(|used| used == name)
+    {
+        return Err(problem(
+            422,
+            "Another session on this repo already uses that branch.",
+        ));
+    }
+    Ok(())
 }
 
 /// The starts a machine still owes: its `starting` sessions, oldest first. A start can reach a

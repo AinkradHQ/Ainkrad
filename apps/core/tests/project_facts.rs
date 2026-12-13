@@ -381,3 +381,131 @@ async fn a_deleted_branch_is_made_again_at_its_last_commit(app: Application) {
             && r.data()["sha"] == "4f2a9c1e"
     });
 }
+
+#[laravel::test]
+async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application) {
+    let (token, device) = owner(&app).await;
+    let web = "https://github.com/example/lanterna-web.git";
+    let repos = json!([{ "url": API, "name": "api" }, { "url": web, "name": "web" }]);
+    let id = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "lanterna", "repos": repos }))
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    log_in_to_github(&device).await;
+    let repo = |name: &str, url: &str| SessionRepo {
+        name: name.into(),
+        url: url.into(),
+        base: "main".into(),
+        current: None,
+    };
+    let branch = |repo: &str| SessionBranch {
+        repo: Some(repo.into()),
+        name: "feat/x".into(),
+        pr_url: None,
+    };
+    create!(Session {
+        id: String::from(SessionId::generate()),
+        project_id: id.clone(),
+        runner_id: "dev_box".to_owned(),
+        agent: "claude".to_owned(),
+        title: "Both".to_owned(),
+        state: State::Waiting,
+        mode: None,
+        model: None,
+        branch: None,
+        branches: Json(vec![branch("api"), branch("web")]),
+        base: "main".to_owned(),
+        repos: Json(vec![repo("api", API), repo("web", web)]),
+        focus: None,
+        prompt: "Both".to_owned(),
+    })
+    .await
+    .unwrap();
+    // Both repos merged their pull request #9 from feat/x in the same instant.
+    let merged_at = (laravel::now().timestamp() - 60.minutes()).to_string();
+    let mut answer = repository();
+    answer["data"]["repository"]["merged"] = json!({ "nodes": [
+        { "number": 9, "url": "https://github.com/example/pull/9", "headRefName": "feat/x", "mergedAt": merged_at }
+    ] });
+    let _http = client::fake()
+        .with(GRAPHQL, answer)
+        .with("*/stats/commit_activity", weeks())
+        .prevent_stray_requests();
+
+    let mut merged = Vec::new();
+    let mut before: Option<String> = None;
+    for _ in 0..10 {
+        let cursor = before
+            .as_ref()
+            .map(|c| format!("&before={c}"))
+            .unwrap_or_default();
+        let page = app
+            .get(format!(
+                "/api/projects/{id}/timeline?days=7&limit=1{cursor}"
+            ))
+            .token(&token)
+            .await
+            .json();
+        let events = page["events"].as_array().unwrap();
+        merged.extend(
+            (events.iter())
+                .filter(|e| e["kind"] == "pr_merged")
+                .map(|e| e["repo"].as_str().unwrap().to_owned()),
+        );
+        match page["next"].as_str() {
+            Some(next) => before = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    merged.sort();
+    assert_eq!(merged, ["api", "web"]);
+}
+
+#[laravel::test]
+async fn a_branch_github_refuses_to_delete_isnt_reported_deleted(app: Application) {
+    let (token, device) = owner(&app).await;
+    let (id, repo) = project(&app, &token).await;
+    log_in_to_github(&device).await;
+    let _http = client::fake()
+        .with(
+            "lanterna-api/git/ref/heads/*",
+            json!({ "object": { "sha": "4f2a9c1e" } }),
+        )
+        .with("lanterna-api/git/refs/heads/*", 422)
+        .with("lanterna-api/branches*", json!([]))
+        .with(
+            "api.github.com/repos/example/lanterna-api",
+            json!({ "default_branch": "main" }),
+        )
+        .prevent_stray_requests();
+
+    app.delete(format!("/api/projects/{id}/repos/{repo}/branches"))
+        .token(&token)
+        .json(json!({ "names": ["release/late"] }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "deleted": [] }));
+}
+
+#[laravel::test]
+async fn a_refused_login_is_dropped_when_branches_are_deleted(app: Application) {
+    let (token, device) = owner(&app).await;
+    let (id, repo) = project(&app, &token).await;
+    log_in_to_github(&device).await;
+    let _http = client::fake()
+        .with("api.github.com/*", 401)
+        .prevent_stray_requests();
+
+    app.delete(format!("/api/projects/{id}/repos/{repo}/branches"))
+        .token(&token)
+        .json(json!({ "names": ["feat/old"] }))
+        .await
+        .assert_status(409)
+        .assert_see("GitHub no longer accepts the login. Log in again.");
+    assert!(!app::github::status().await.unwrap().logged_in);
+}
