@@ -1,0 +1,385 @@
+import AinkradKit
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// One island of the project page (the mockup's `.isl`): a plain well with its title, an optional count and line, and
+/// actions on the right. Filling a fixed height (three columns), its content scrolls on its own.
+struct Island<Accessory: View, Content: View>: View {
+    let title: String
+    var count: Int?
+    var subtitle: String?
+    let fill: Bool
+    let accessory: Accessory
+    let content: Content
+
+    init(
+        _ title: String, count: Int? = nil, subtitle: String? = nil, fill: Bool,
+        @ViewBuilder accessory: () -> Accessory,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.count = count
+        self.subtitle = subtitle
+        self.fill = fill
+        self.accessory = accessory()
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            HStack(spacing: Space.s2) {
+                Text(title).coreFont(size: MacTextSize.headline, weight: .semibold).foregroundStyle(GlassInk.primary)
+                    .lineLimit(1).accessibilityAddTraits(.isHeader)
+                if let count { CountBadge(count, tone: .neutral, showsZero: true) }
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary).lineLimit(1)
+                }
+                Spacer(minLength: Space.s2)
+                accessory
+            }
+            .frame(minHeight: MacSize.controlMd)
+            if fill {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.automatic)
+                .frame(maxHeight: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(Space.s4)
+        .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
+        .coreWell(radius: Radius.pane)
+    }
+}
+
+/// A group's heading in an island: "Needs you 1" in amber, or "Working 2".
+struct GroupLabel: View {
+    let title: String
+    let count: Int?
+    let caution: Bool
+
+    init(_ title: String, count: Int?, caution: Bool) {
+        self.title = title
+        self.count = count
+        self.caution = caution
+    }
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            Text(title).coreFont(size: MacTextSize.detail, weight: .semibold)
+                .foregroundStyle(caution ? GlassInk.amberInk : GlassInk.secondary)
+            if let count { CountBadge(count, tone: caution ? .caution : .neutral) }
+        }
+        .padding(.top, Space.s3)
+        .padding(.bottom, Space.s1)
+        .padding(.horizontal, Space.s2)
+    }
+}
+
+/// A quiet sentence in an island: an empty or loading state.
+struct IslandNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Space.s2)
+            .padding(.vertical, Space.s2)
+    }
+}
+
+/// A row of an island: something on the left, a title over a quiet line, columns of facts, and its actions on the right,
+/// which show on hover (they stay reachable by VoiceOver and the keyboard).
+struct WorkRow<Lead: View, Sub: View, Trailing: View, Actions: View>: View {
+    let title: String
+    let lead: Lead
+    let sub: Sub
+    let trailing: Trailing
+    let actions: Actions
+    /// The actions are the row's point (Answer…, Review): they stay visible.
+    var showsActions = false
+    @State private var hover = false
+
+    init(
+        title: String, showsActions: Bool = false, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
+        @ViewBuilder trailing: () -> Trailing, @ViewBuilder actions: () -> Actions
+    ) {
+        self.title = title
+        self.showsActions = showsActions
+        self.lead = lead()
+        self.sub = sub()
+        self.trailing = trailing()
+        self.actions = actions()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Space.s3) {
+            lead
+            VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                Text(title).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
+                    .lineLimit(1).truncationMode(.tail)
+                sub.coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+            HStack(spacing: Space.s1) { actions }.opacity(hover || showsActions ? 1 : Rows.restingActions)
+        }
+        .padding(.horizontal, Space.s2)
+        .padding(.vertical, Space.s2 - 2)
+        .background(hover ? GlassInk.dim : .clear, in: coreShape(Radius.control))
+        .contentShape(coreShape(Radius.control))
+        .onHover { hover = $0 }
+        .animation(Motion.out(Motion.hover), value: hover)
+    }
+}
+
+extension WorkRow where Trailing == EmptyView {
+    init(
+        title: String, showsActions: Bool = false, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
+        @ViewBuilder actions: () -> Actions
+    ) {
+        self.init(
+            title: title, showsActions: showsActions, lead: lead, sub: sub, trailing: { EmptyView() }, actions: actions)
+    }
+}
+
+/// A pull request or branch row that can start an AI Session focused on it: the sparkle opens a field under the row
+/// (one at a time), the arrow opens it on GitHub; right-click offers the same, in the glass menu.
+struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
+    let project: Project
+    let focus: StartFocus
+    let title: String
+    let lead: Lead
+    let sub: Sub
+    let trailing: Trailing
+    let link: URL?
+    @Environment(ProjectsModel.self) private var model
+
+    init(
+        project: Project, focus: StartFocus, title: String, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
+        @ViewBuilder trailing: () -> Trailing, link: () -> URL?
+    ) {
+        self.project = project
+        self.focus = focus
+        self.title = title
+        self.lead = lead()
+        self.sub = sub()
+        self.trailing = trailing()
+        self.link = link()
+    }
+
+    var body: some View {
+        let open = model.page.inline == focus
+        VStack(alignment: .leading, spacing: Space.s1) {
+            WorkRow(title: title) {
+                lead
+            } sub: {
+                sub
+            } trailing: {
+                trailing
+            } actions: {
+                CoreIconButton(symbol: "sparkle", label: "Start an AI Session \(what). It still gets every repo") {
+                    toggle()
+                }
+                if let link {
+                    CoreIconButton(symbol: "arrow.up.right.square", label: "Open it on GitHub") {
+                        NSWorkspace.shared.open(link)
+                    }
+                }
+            }
+            .coreContextMenu { menu }
+            if open {
+                HereField(project: project, focus: focus) { model.page.inline = nil }
+                    .padding(.leading, Space.s8 + Space.s3)
+                    .padding(.bottom, Space.s2)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Motion.out(Motion.ui), value: open)
+    }
+
+    private var what: String { focus.pr != nil ? "on this pull request" : "on this branch" }
+
+    private func toggle() { model.page.inline = model.page.inline == focus ? nil : focus }
+
+    private var menu: [CoreDropdownItem] {
+        var items = [CoreDropdownItem("Start an AI Session Here…", symbol: "sparkle") { toggle() }]
+        if let link {
+            items.append(
+                CoreDropdownItem("Open on GitHub", symbol: "arrow.up.right.square") { NSWorkspace.shared.open(link) })
+        }
+        return items
+    }
+}
+
+extension HereRow where Trailing == EmptyView {
+    init(
+        project: Project, focus: StartFocus, title: String, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
+        link: () -> URL?
+    ) {
+        self.init(
+            project: project, focus: focus, title: title, lead: lead, sub: sub, trailing: { EmptyView() }, link: link)
+    }
+}
+
+enum Rows {
+    /// Row actions at rest: hidden until hover.
+    static let restingActions: Double = 0
+}
+
+// MARK: Pulse
+
+/// Pulse (the mockup's `pulseIsl`): how many things want a look and the week in AI Sessions, one line per repo, then each
+/// thing with its one action. Computed here from the sessions and the facts; never a gauge.
+struct PulseIsland: View {
+    let project: Project
+    let fill: Bool
+    @Environment(ProjectsModel.self) private var model
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        let health = ProjectHealth(
+            project: project, sessions: model.sessions(of: project.id), facts: model.repoFacts[project.id], now: .now)
+        Island("Pulse", fill: fill) {
+            EmptyView()
+        } content: {
+            VStack(alignment: .leading, spacing: Space.s2) {
+                heart(health)
+                ForEach(health.items) { item(health, $0) }
+            }
+        }
+    }
+
+    private func heart(_ health: ProjectHealth) -> some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            HStack(alignment: .bottom, spacing: Space.s3) {
+                VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                    Text(health.headline).coreFont(size: MacTextSize.title, weight: .semibold)
+                        .foregroundStyle(GlassInk.primary)
+                    Text(
+                        "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions") · \(health.weekCost, format: .currency(code: "USD"))"
+                    )
+                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Space.s2)
+                DayBars(days: health.perDay)
+            }
+            ForEach(health.repos, id: \.repo) { line in
+                VStack(alignment: .leading, spacing: Space.s1 / 2) {
+                    RepoChip(name: line.repo, help: line.repo)
+                    Text(line.text).foregroundStyle(line.ok ? GlassInk.secondary : GlassInk.amberInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .coreFont(size: MacTextSize.detail)
+            }
+        }
+        .padding(Space.s3)
+        .background(GlassInk.card, in: coreShape(Radius.cardMac))
+    }
+
+    private func item(_ health: ProjectHealth, _ item: ProjectHealth.Item) -> some View {
+        HStack(alignment: .top, spacing: Space.s3) {
+            IconTile(symbol(item), hue: hue(item), size: MacSize.controlMd)
+            VStack(alignment: .leading, spacing: Space.s2) {
+                text(item).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                action(item)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Space.s3)
+        .background(GlassInk.card, in: coreShape(Radius.cardMac))
+    }
+
+    private func symbol(_ item: ProjectHealth.Item) -> String {
+        switch item {
+        case .cantFetch, .failed: "exclamationmark.triangle"
+        case .waiting: "questionmark.bubble"
+        case .review: "arrow.triangle.pull"
+        case .stale: "arrow.triangle.branch"
+        }
+    }
+
+    private func hue(_ item: ProjectHealth.Item) -> Hue {
+        switch item {
+        case .cantFetch, .failed: .red
+        case .waiting: .amber
+        case .review, .stale: .faint
+        }
+    }
+
+    private func text(_ item: ProjectHealth.Item) -> Text {
+        let bold = { (s: String) in Text(s).fontWeight(.semibold).foregroundStyle(GlassInk.primary) }
+        switch item {
+        case .cantFetch(let repo, let reason):
+            return Text("Core can't fetch ") + bold(repo) + Text(". \(reason)")
+        case .waiting(_, let title, let since):
+            return bold(title) + Text(" has waited \(BranchWords.span(since)) for your answer.")
+        case .review(let repo, let number, let title, _, let since):
+            return bold("#\(number) \(title)") + Text(" in \(repo) has waited \(BranchWords.span(since)) for review.")
+        case .stale(let branches):
+            let repos = Set(branches.map(\.repo)).sorted().joined(separator: " and ")
+            let names = branches.map { "\($0.repo): \($0.name)" }.joined(separator: ", ")
+            return bold(branches.count == 1 ? "1 branch" : "\(branches.count) branches")
+                + Text(" in \(repos) had no commits in over \(StaleBranch.after) days. ")
+                + Text(names).foregroundStyle(GlassInk.tertiary)
+        case .failed(_, let title, let at):
+            return bold(title) + Text(" stopped with an error \(BranchWords.ago(at)).")
+        }
+    }
+
+    @ViewBuilder private func action(_ item: ProjectHealth.Item) -> some View {
+        let small = CoreButtonStyle(.secondary, size: .small)
+        switch item {
+        case .cantFetch:
+            Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }.buttonStyle(small)
+        case .waiting(let id, _, _):
+            Button("Answer…") { model.openSession(id) }.buttonStyle(small).help("Open it to answer its question")
+        case .review(let repo, let number, _, let branch, _):
+            Button("Start a Review Session") {
+                Task {
+                    await model.start(
+                        "Review pull request #\(number) in \(repo): read the changes and list what should change.",
+                        focus: StartFocus(repo: repo, branch: branch, pr: number), in: project)
+                }
+            }
+            .buttonStyle(small).disabled(model.startBlocker(project) != nil || model.starting)
+            .help("Start an AI Session that reviews this pull request")
+        case .stale(let branches):
+            Button(branches.count == 1 ? "Delete 1 Branch…" : "Delete \(branches.count) Branches…") {
+                model.page.picked = Set(branches.map(\.id))
+                model.page.confirmingDelete = true
+            }
+            .buttonStyle(small)
+        case .failed(let id, _, _):
+            Button("Open AI Session") { model.openSession(id) }.buttonStyle(small).help(
+                "See what went wrong, and try again")
+        }
+    }
+}
+
+/// AI Sessions started on each of the last seven days, as small rounded bars, today in full ink.
+private struct DayBars: View {
+    let days: [Int]
+
+    var body: some View {
+        let top = max(days.max() ?? 0, 1)
+        HStack(alignment: .bottom, spacing: Space.s1 / 2) {
+            ForEach(days.indices, id: \.self) { i in
+                coreShape(Space.s1 / 2)
+                    .fill(i == days.count - 1 ? GlassInk.primary : GlassInk.tertiary)
+                    .frame(
+                        width: Space.s1 + 1, height: Space.s1 + (Space.s8 - Space.s1) * CGFloat(days[i]) / CGFloat(top))
+            }
+        }
+        .frame(height: Space.s8, alignment: .bottom)
+        .help("AI Sessions started each day, last 7 days")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("AI Sessions per day this week: \(days.map(String.init).joined(separator: ", "))")
+    }
+}

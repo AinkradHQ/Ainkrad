@@ -65,12 +65,13 @@ struct AinkradMacApp: App {
         sessions.showToast = { [shell] toast in shell.toast = toast }
         let projects = ProjectsModel(stores: account.stores) { [account] in account.connection }
         projects.showToast = { [shell] toast in shell.toast = toast }
+        projects.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
         feed = ShellFeed(shell: shell, stores: account.stores)
         feed.start()
         alerts = SessionAlerts(shell: shell, stores: account.stores)
         alerts.start()
         #if DEBUG
-        DebugSnapshot.listen(shell)
+        DebugSnapshot.listen(shell, projects: projects)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)

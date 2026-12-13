@@ -11,19 +11,29 @@ final class ProjectsModel {
     private let connection: @MainActor () -> CoreConnection?
 
     var query = ""
-    /// The project whose page is open; nil shows the gallery.
-    var open: String?
+    /// The project whose page is open; nil shows the gallery. Opening one starts on its Overview.
+    var open: String? {
+        didSet { if open != oldValue { page = ProjectPageState() } }
+    }
+    /// What the open project's page shows: its section, the timeline, the branches picked for deletion.
+    var page = ProjectPageState()
+    /// An AI Session is being started from the page.
+    var starting = false
     /// New Project, while its sheet is open.
     var draft: NewProjectDraft?
     /// The repos the GitHub login can reach, for the sheet.
     private(set) var repos = RepoList.loading
-    private(set) var creating = false
+    var creating = false
     /// Why Create Project failed, shown above its buttons.
     var problem: String?
     /// Each project's facts as GitHub last told Core; missing while they load.
     private(set) var facts: [String: FactsSummary] = [:]
+    /// The same facts per repo, for the project's page.
+    var repoFacts: [String: ProjectFacts] = [:]
     @ObservationIgnored private var asked: Set<String> = []
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+    /// Opens an AI Session in its own window.
+    @ObservationIgnored var openSession: (String) -> Void = { _ in }
     /// The shell's last New Project request this screen answered.
     @ObservationIgnored private var answeredNewProject = 0
 
@@ -40,6 +50,9 @@ final class ProjectsModel {
         self.connection = connection
     }
 
+    /// The paired Core, for the page's calls (`ProjectsModel+Page`).
+    var core: CoreConnection? { connection() }
+
     // MARK: The gallery
 
     /// Projects whose name or repos match the search, by name.
@@ -55,11 +68,16 @@ final class ProjectsModel {
         asked.insert(project)
         do {
             let answer = try await core.call { try await $0.getProjectFacts(path: .init(id: project)).ok.body.json }
-            facts[project] = FactsSummary(answer)
+            keep(answer, of: project)
         } catch {
             // ponytail: a failed load stays missing until the next launch; retry on reconnect if it shows.
             asked.remove(project)
         }
+    }
+
+    func keep(_ answer: ProjectFacts, of project: String) {
+        facts[project] = FactsSummary(answer)
+        repoFacts[project] = answer
     }
 
     // MARK: New Project

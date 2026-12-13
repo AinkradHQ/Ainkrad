@@ -8,7 +8,26 @@ struct NewProjectSheet: View {
     @Environment(ProjectsModel.self) private var model
 
     var body: some View {
-        if let draft = model.draft {
+        if let draft = model.draft, let project = draft.addingTo.flatMap({ model.stores.projects[$0] }) {
+            // Add Repo…: the same picker, one step, the repos join the project.
+            CoreSheet("Add Repos to \(project.name)", symbol: "plus", width: CoreSheetWidth.wide) {
+                VStack(alignment: .leading, spacing: Space.s3) {
+                    Text("New AI Sessions get these repos too, beside the others.")
+                    RepoPicker(draft: draft)
+                    if let problem = model.problem {
+                        CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
+                    }
+                }
+            } footer: {
+                Button("Cancel") { model.draft = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
+                Spacer(minLength: Space.s3)
+                Button(draft.picks.count > 1 ? "Add \(draft.picks.count) Repos" : "Add Repo") {
+                    Task { await model.addRepos() }
+                }
+                .buttonStyle(CoreButtonStyle(.prominent, busy: model.creating)).coreShortcut(.primary)
+                .disabled(draft.picks.isEmpty || model.creating)
+            }
+        } else if let draft = model.draft {
             CoreSheet(
                 draft.step == .repos ? "New Project" : "Confirm Project", symbol: Route.projects.symbol,
                 width: CoreSheetWidth.wide
