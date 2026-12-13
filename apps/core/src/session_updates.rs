@@ -161,6 +161,8 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         pending_ask,
         usage,
         error,
+        step,
+        step_call,
         branch,
         branches,
         repos,
@@ -172,6 +174,8 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         pending_ask,
         usage,
         error,
+        step,
+        step_call,
         branch,
         branches: laravel::db::Json(branches),
         repos: laravel::db::Json(repos)

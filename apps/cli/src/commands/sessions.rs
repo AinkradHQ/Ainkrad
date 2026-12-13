@@ -77,7 +77,11 @@ pub fn list(project: Option<&str>, json: bool) -> Result<()> {
                 s.id.to_string(),
                 state_name(&s.state),
                 s.agent.clone(),
-                s.title.clone(),
+                // A working session also says what it is doing, as the Mac's Machines rows do.
+                match &s.step {
+                    Some(step) => format!("{} · {step}", s.title),
+                    None => s.title.clone(),
+                },
             ]
         });
         table(&["ID", "STATE", "AGENT", "TITLE"], rows)

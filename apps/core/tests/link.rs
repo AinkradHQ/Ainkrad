@@ -135,11 +135,37 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
         .unwrap()
         .unwrap();
     assert_eq!(stopped, Stopped::Revoked);
-    wait_for_event(&app, &app_token, "runner.offline", &runner_id).await;
+    wait_for_event(&app, &app_token, "device.revoked", &runner_id).await;
     app.get("/api/runners")
         .token(&app_token)
         .await
         .assert_json_count(0);
+}
+
+#[laravel::test]
+async fn a_revoked_machine_says_nothing_when_its_link_ends(app: Application) {
+    let (app_token, _) = paired(&app, "app").await;
+    let (_, runner_id) = paired(&app, "runner").await;
+    let mut device = app::models::Device::find(&runner_id)
+        .await
+        .unwrap()
+        .unwrap();
+    app::pairing::revoke(&mut device).await.unwrap();
+    // The link handler ends after the revoke with the copy it held: a late `runner.offline` would put the machine
+    // back on every list.
+    app::hub::offline(device).await.unwrap();
+    let events = app.get("/api/events").token(&app_token).await.json();
+    let kinds: Vec<&str> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["subject"] == runner_id.as_str())
+        .filter_map(|e| e["kind"].as_str())
+        .collect();
+    assert!(
+        kinds.contains(&"device.revoked") && !kinds.contains(&"runner.offline"),
+        "{kinds:?}"
+    );
 }
 
 /// A raw WebSocket to the link, as `token`.

@@ -71,6 +71,8 @@ pub struct Session {
     pub pending_ask: Option<serde_json::Value>,
     pub usage: Option<serde_json::Value>,
     pub error: Option<String>,
+    pub step: Option<String>,
+    pub step_call: Option<String>,
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub model: Option<String>,
@@ -125,6 +127,7 @@ impl Session {
                 .and_then(|usage| serde_json::from_value(usage).ok())
                 .unwrap_or_default(),
             error: self.error.clone(),
+            step: self.step.clone(),
             prompt: Some(self.prompt.clone()),
             archived: self.archived_at.is_some(),
             created_at: self.created_at,

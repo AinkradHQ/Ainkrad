@@ -392,9 +392,22 @@ async fn online(device: &mut Device, hello: Up) -> laravel::Result<()> {
     .await
 }
 
-/// Records when Core last heard from the machine, and `runner.offline`.
-async fn offline(mut device: Device) -> laravel::Result<()> {
+/// Records when Core last heard from the machine, and `runner.offline`. A revoked machine says nothing: its
+/// `device.revoked` already took it off every list, and a late `runner.offline` would put it back. The row is locked
+/// first, so a revoke committing meanwhile is seen here; the event carries the row as it is now (a rename while linked).
+pub async fn offline(device: Device) -> laravel::Result<()> {
     db::transaction(async |_| {
+        let live: Option<String> = db::table("devices")
+            .filter(db::col("id").eq(&device.id) & db::col("revoked_at").is_null())
+            .lock_for_update()
+            .value("id")
+            .await?;
+        if live.is_none() {
+            return Ok(());
+        }
+        let Some(mut device) = Device::find(&device.id).await? else {
+            return Ok(());
+        };
         update!(device {
             last_seen_at: Some(laravel::now().timestamp())
         })
