@@ -238,23 +238,36 @@ public struct ChoiceTile: View {
     }
 }
 
-/// The header every dialog shares: its icon tile (bouncing in), a big title, and an optional close at the right.
+/// The header every dialog shares: its icon tile (bouncing in), a big title, and an optional close at the right. With
+/// no `symbol` it is the title alone (a sheet that opens on a picture of its own); `subtitle` is one quiet line under
+/// the title.
 public struct ModalHeader: View {
     let title: String
-    let symbol: String
+    let symbol: String?
     let hue: Hue
+    let subtitle: String?
     let close: (() -> Void)?
     @State private var shown = false
-    public init(_ title: String, symbol: String, hue: Hue = .accent, close: (() -> Void)? = nil) {
+    public init(
+        _ title: String, symbol: String?, hue: Hue = .accent, subtitle: String? = nil, close: (() -> Void)? = nil
+    ) {
         self.title = title
         self.symbol = symbol
         self.hue = hue
+        self.subtitle = subtitle
         self.close = close
     }
     public var body: some View {
         HStack(spacing: Space.s3) {
-            IconTile(symbol, hue: hue, size: 44, bounce: shown)
-            Text(title).coreFont(size: MacTextSize.large + 2, weight: .bold).accessibilityAddTraits(.isHeader)
+            if let symbol { IconTile(symbol, hue: hue, size: 44, bounce: shown) }
+            VStack(alignment: .leading, spacing: Space.s1) {
+                Text(title).coreFont(size: symbol == nil ? MacTextSize.large : MacTextSize.large + 2, weight: .bold)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Spacer(minLength: Space.s2)
             if let close { CoreIconButton(symbol: "xmark", label: "Close", action: close) }
         }

@@ -9,7 +9,8 @@ public enum CoreSheetWidth {
 /// Sheet content: title, body, footer. Esc closes (the system sheet returns focus to the control that opened it).
 public struct CoreSheet<Content: View, Footer: View>: View {
     let title: String
-    let symbol: String
+    let symbol: String?
+    let subtitle: String?
     let hue: Hue
     let content: Content
     let footer: Footer
@@ -17,9 +18,10 @@ public struct CoreSheet<Content: View, Footer: View>: View {
     @Environment(\.corePalette) private var palette
 
     public init(
-        _ title: String, symbol: String, hue: Hue = .accent, width: CGFloat = CoreSheetWidth.narrow,
-        @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer
+        _ title: String, symbol: String?, hue: Hue = .accent, subtitle: String? = nil,
+        width: CGFloat = CoreSheetWidth.narrow, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer
     ) {
+        self.subtitle = subtitle
         self.width = width
         self.title = title
         self.symbol = symbol
@@ -30,7 +32,7 @@ public struct CoreSheet<Content: View, Footer: View>: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
-            ModalHeader(title, symbol: symbol, hue: hue)
+            ModalHeader(title, symbol: symbol, hue: hue, subtitle: subtitle)
             content.coreFont(size: MacTextSize.body).foregroundStyle(palette.text2)
             // Right-aligned by default; a footer that holds a Spacer spreads its buttons to both edges.
             HStack(spacing: Space.s2) { footer }.frame(maxWidth: .infinity, alignment: .trailing)

@@ -1,5 +1,7 @@
 import Foundation
+import Observation
 import Testing
+import os
 
 @testable import AinkradKit
 
@@ -13,6 +15,30 @@ struct LiveStoreTests {
         store.apply(try event("project.created", project("prj_1", "Orbit", at: 1)))
         store.apply(try event("project.updated", project("prj_1", "Atlas", at: 2)))
         #expect(store.records.map(\.name) == ["Atlas", "Nimbus"])
+    }
+
+    @Test func anUnchangedCopyRedrawsNothing() throws {
+        let store = LiveStore(rules(rest: []))
+        store.apply(try event("project.created", project("prj_1", "Orbit", at: 1)))
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.records
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        store.apply(try event("project.updated", project("prj_1", "Orbit", at: 1)))
+        #expect(!changed.withLock { $0 })
+        store.apply(try event("project.updated", project("prj_1", "Atlas", at: 2)))
+        #expect(changed.withLock { $0 })
+        #expect(store.records.map(\.name) == ["Atlas"])
+    }
+
+    @Test func anUpsertThatChangesTheOrderResorts() throws {
+        let store = LiveStore(rules(rest: []))
+        store.upsert(project("prj_1", "Atlas", at: 1))
+        store.upsert(project("prj_2", "Nimbus", at: 1))
+        store.upsert(project("prj_1", "Zeta", at: 2))
+        #expect(store.records.map(\.name) == ["Nimbus", "Zeta"])
     }
 
     @Test func anOlderVersionNeverReplacesANewerOne() throws {
@@ -48,6 +74,19 @@ struct LiveStoreTests {
                         .utf8)))
         #expect(store.records.isEmpty)
         #expect(!store.loaded)
+    }
+
+    @Test func aRevokedDeviceLeavesTheMachines() throws {
+        let store = LiveStore(.runners)
+        store.load([
+            Runner(
+                id: "dev_1", name: "build-box", platform: "linux-x86_64", online: true, agents: [], version: nil,
+                lastSeenAt: nil)
+        ])
+        let envelope =
+            #"{"seq":2,"at":"2026-12-04T10:00:00Z","kind":"device.revoked","subject":"dev_1","data":{"id":"dev_1"}}"#
+        store.apply(try Event(json: Data(envelope.utf8)))
+        #expect(store.records.isEmpty)
     }
 
     // MARK: Helpers

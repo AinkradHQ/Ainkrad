@@ -184,15 +184,16 @@ public struct SettingRow<Content: View>: View {
     }
 }
 
-/// A fact on one line: an icon, the name, and the value at the right (monospaced for identifiers).
+/// A fact on one line: an icon, the name, and the value at the right (monospaced for identifiers). Without a symbol it
+/// is the quiet fact of a panel's list: small type, the name in the tertiary ink, the value selectable.
 public struct InfoRow<Trailing: View>: View {
-    let symbol: String
+    let symbol: String?
     let key: String
     let value: String
     let mono: Bool
     let trailing: Trailing
     public init(
-        _ symbol: String, _ key: String, _ value: String, mono: Bool = false, @ViewBuilder trailing: () -> Trailing
+        _ symbol: String?, _ key: String, _ value: String, mono: Bool = false, @ViewBuilder trailing: () -> Trailing
     ) {
         self.symbol = symbol
         self.key = key
@@ -201,6 +202,21 @@ public struct InfoRow<Trailing: View>: View {
         self.trailing = trailing()
     }
     public var body: some View {
+        if let symbol { full(symbol) } else { quiet }
+    }
+
+    private var quiet: some View {
+        HStack {
+            Text(key).foregroundStyle(GlassInk.tertiary)
+            Spacer(minLength: Space.s3)
+            Text(value).fontWeight(.medium).foregroundStyle(GlassInk.primary).lineLimit(1).textSelection(.enabled)
+            trailing
+        }
+        .coreFont(size: MacTextSize.detail)
+        .padding(.vertical, Space.s1)
+    }
+
+    private func full(_ symbol: String) -> some View {
         HStack(spacing: Space.s3) {
             Image(systemName: symbol).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
                 .frame(width: 20).accessibilityHidden(true)
@@ -219,5 +235,10 @@ public struct InfoRow<Trailing: View>: View {
 extension InfoRow where Trailing == EmptyView {
     public init(_ symbol: String, _ key: String, _ value: String, mono: Bool = false) {
         self.init(symbol, key, value, mono: mono) { EmptyView() }
+    }
+
+    /// The quiet fact: no symbol.
+    public init(_ key: String, _ value: String) {
+        self.init(nil, key, value) { EmptyView() }
     }
 }

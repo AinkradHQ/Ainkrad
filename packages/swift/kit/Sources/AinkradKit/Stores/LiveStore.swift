@@ -8,7 +8,7 @@ import Observation
 /// carries a version (its `updated_at`), and the newer version always wins, so a stale copy can't overwrite a fresh
 /// one.
 @MainActor @Observable
-public final class LiveStore<Record: Identifiable & Decodable & Sendable> where Record.ID == String {
+public final class LiveStore<Record: Identifiable & Decodable & Sendable & Equatable> where Record.ID == String {
     /// Every record, newest version of each, in the order `sort` gives.
     public private(set) var records: [Record] = []
     /// The first load finished: until then an empty list means "nobody knows yet", not "none".
@@ -60,13 +60,16 @@ public final class LiveStore<Record: Identifiable & Decodable & Sendable> where 
     /// it shows before its event arrives.
     public func upsert(_ record: Record) {
         guard !isRemoved(record) else { return }
-        if let index = records.firstIndex(where: { $0.id == record.id }) {
-            guard rules.version(record) >= rules.version(records[index]) else { return }
-            records[index] = record
+        // Every view that lists these records redraws when `records` is set: an unchanged copy (events repeat) returns
+        // before anything is set.
+        var next = records
+        if let index = next.firstIndex(where: { $0.id == record.id }) {
+            guard rules.version(record) >= rules.version(next[index]), next[index] != record else { return }
+            next[index] = record
         } else {
-            records.append(record)
+            next.append(record)
         }
-        records = rules.sorted(records)
+        records = rules.sorted(next)
     }
 
     /// Takes a record out at once, for something the app just deleted, before its event arrives.

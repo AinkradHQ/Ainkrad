@@ -143,7 +143,6 @@ public struct StatusDot: View {
     let size: CGFloat
     let breathe: Double?
     let state: String
-    @State private var low = false
 
     /// The smaller square, as in a header's quiet line or the top bar.
     public static let small: CGFloat = 7
@@ -156,24 +155,30 @@ public struct StatusDot: View {
     }
 
     public var body: some View {
-        coreShape(2).fill(color).frame(width: size, height: size)
-            .opacity(low ? 0.3 : 1)
-            .keyframeAnimator(initialValue: 1.0, trigger: state) { dot, scale in
-                dot.scaleEffect(scale)
-            } keyframes: { _ in
-                KeyframeTrack {
-                    CubicKeyframe(1.6, duration: 0.16)
-                    CubicKeyframe(1, duration: 0.24)
-                }
+        // Breathing is drawn from the clock at a gentle rate: an endless opacity animation redrew the whole window at
+        // 120 Hz while anything worked (2026-12-13).
+        // A quick breath (the reconnecting dot's 0.9 s) needs more frames than the loop rate to stay smooth.
+        TimelineView(
+            .animation(minimumInterval: min(Motion.loopFrame, (breathe ?? 1) / 24), paused: breathe == nil)
+        ) { time in
+            coreShape(2).fill(color).frame(width: size, height: size)
+                .opacity(opacity(at: time.date))
+        }
+        .keyframeAnimator(initialValue: 1.0, trigger: state) { dot, scale in
+            dot.scaleEffect(scale)
+        } keyframes: { _ in
+            KeyframeTrack {
+                CubicKeyframe(1.6, duration: 0.16)
+                CubicKeyframe(1, duration: 0.24)
             }
-            .task(id: breathe) {
-                low = false
-                guard let breathe else { return }
-                while !Task.isCancelled {
-                    withAnimation(.easeInOut(duration: breathe / 2)) { low.toggle() }
-                    try? await Task.sleep(for: .seconds(breathe / 2))
-                }
-            }
-            .accessibilityHidden(true)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Full, down to 0.3 and back once per `breathe` seconds.
+    private func opacity(at date: Date) -> Double {
+        guard let breathe, breathe > 0 else { return 1 }
+        let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: breathe) / breathe
+        return 0.65 + 0.35 * cos(phase * 2 * .pi)
     }
 }

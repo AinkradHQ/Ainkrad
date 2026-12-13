@@ -12,8 +12,18 @@ public struct CoreTextField: View {
     let suffix: String?
     /// Dots while typing (`CoreSecureField`).
     var secure = false
+    /// The caller's focus, when it moves the cursor in (`focused(by:)`); else the field keeps its own.
+    var focus: FocusState<Bool>.Binding?
     @Environment(\.corePalette) private var palette
-    @FocusState private var focused: Bool
+    @FocusState private var ownFocus: Bool
+    private var focused: Bool { focus?.wrappedValue ?? ownFocus }
+
+    /// Lets the caller put the cursor in the field (an inline rename that opens ready to type).
+    public func focused(by binding: FocusState<Bool>.Binding) -> CoreTextField {
+        var field = self
+        field.focus = binding
+        return field
+    }
 
     public init(
         _ label: String, placeholder: String, text: Binding<String>, error: String? = nil, mono: Bool = false,
@@ -31,11 +41,19 @@ public struct CoreTextField: View {
     private var fieldSize: CGFloat { mono ? (big ? MacTextSize.large : MacTextSize.title) : MacTextSize.body }
     private var fieldDesign: Font.Design { mono ? .monospaced : .default }
 
+    @ViewBuilder private var entry: some View {
+        if secure { SecureField("", text: $text) } else { TextField("", text: $text) }
+    }
+
     public var body: some View {
         // An empty label draws none (a card that already names the field), and VoiceOver reads the placeholder.
         CoreFormField(label: label.isEmpty ? nil : label, error: error) {
             Group {
-                if secure { SecureField("", text: $text) } else { TextField("", text: $text) }
+                if let focus {
+                    entry.focused(focus)
+                } else {
+                    entry.focused($ownFocus)
+                }
             }
             .textFieldStyle(.plain)
             .coreFont(size: fieldSize, design: fieldDesign)
@@ -45,7 +63,6 @@ public struct CoreTextField: View {
                 alignment: big ? .center : .leading
             )
             .autocorrectionDisabled()
-            .focused($focused)
             .padding(.horizontal, Space.s3)
             .frame(minHeight: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg)
             .overlay(alignment: .trailing) {
