@@ -75,8 +75,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The macOS job compares with the base to skip iOS builds of packages nothing changed in.
-          fetch-depth: ${{ runner.os == 'macOS' && 0 || 1 }}
+          # The macOS job compares with the base to skip iOS builds of packages nothing changed in. The 0 is a
+          # string: a bare 0 is falsy in an expression, so `&& 0 || 1` always gave 1.
+          fetch-depth: ${{ runner.os == 'macOS' && '0' || '1' }}
 
       - name: Cache Rust builds
         if: contains(fromJson('["rust", "rust-lib", "laravel"]'), matrix.kind)
