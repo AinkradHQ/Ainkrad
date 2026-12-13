@@ -9,14 +9,16 @@ use ainkrad_protocol::link::{
 };
 use laravel::db;
 use laravel::validation::InvalidInput;
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::{Hub, NoReply, Reply};
 use crate::models::{Session, SessionRepo};
+use crate::project_timeline;
+use crate::session_actions::check;
 use crate::session_state::{Action, Snapshot};
 use crate::session_updates;
-use crate::sessions::check;
 
 /// Said when the agent is busy with the files, or hasn't started.
 const BUSY: &str = "Stop it first: it's working on these files.";
@@ -145,7 +147,14 @@ pub async fn open_pr(
         session.prompt.replace('\n', "\n> ")
     );
     let pr = crate::github::open_pr(&repo.url, &pushed.branch, base, &title, &body).await?;
-    save_branches(&mut session, None, (&tag, &pushed.branch), Some(pr)).await?;
+    let known = (session.branches.0.iter()).any(|b| b.pr_url.as_ref() == Some(&pr));
+    save_branches(&mut session, None, (&tag, &pushed.branch), Some(pr.clone())).await?;
+    // For the project's timeline: a pull request found open again isn't news.
+    if !known {
+        let number = pr.rsplit('/').next().and_then(|n| n.parse::<u64>().ok());
+        let data = json!({ "repo": repo.name, "number": number, "url": pr });
+        event_log::append(project_timeline::PR_OPENED, &session.id, data).await?;
+    }
     Ok(session)
 }
 

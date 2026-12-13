@@ -247,6 +247,70 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /projects/{id}/facts:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getProjectFacts
+      tags: [Projects]
+      summary: Facts from GitHub about each repo, for the project's page and card
+      description: |
+        Cached per repo for 10 minutes; one call per project, never per card render. A repo whose
+        facts can't be fetched (not on GitHub, no GitHub login, no access, rate limit, GitHub down)
+        says so in its `fetch_state` and `reason`: the answer is still 200.
+      parameters:
+        - { name: refresh, in: query, schema: { type: boolean, default: false }, description: "Ask GitHub again; at most once a minute per repo" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectFacts" }
+              example:
+                fetched_at: "2026-12-12T10:00:00Z"
+                repos:
+                  - repo: api
+                    fetch_state: ok
+                    languages: [{ name: Rust, share: 0.75 }, { name: Swift, share: 0.25 }]
+                    commits_this_month: 42
+                    weekly_commits: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+                    pending: false
+                    last_commit: { sha: "abc123", message: "Fix the login redirect", at: "2026-12-10T09:00:00Z" }
+                    open_pull_requests:
+                      - { number: 7, title: "Add facts", url: "https://github.com/example/demo/pull/7", branch: "feat/facts", author: octo, created_at: "2026-12-09T09:00:00Z", draft: false }
+                    branches:
+                      - { name: main, last_commit_at: "2026-12-10T09:00:00Z", in_session: false }
+                      - { name: "feat/facts", last_commit_at: "2026-12-09T09:00:00Z", in_session: true }
+                  - { repo: docs, fetch_state: cant_fetch, reason: "Facts come from GitHub repos only.", languages: [], commits_this_month: 0, weekly_commits: [], pending: false, last_commit: null, open_pull_requests: [], branches: [] }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /projects/{id}/timeline:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getProjectTimeline
+      tags: [Projects]
+      summary: What the project's sessions did, newest last, in pages from the newest back
+      description: |
+        From each session's start, its history and the event log. `done` and `pr_opened` come from
+        the event log, which keeps a week at least, so a 30-day view may lack older ones.
+      parameters:
+        - { name: days, in: query, schema: { type: integer, default: 7, minimum: 1, maximum: 30 }, description: "How far back; the app asks 7 or 30" }
+        - { name: before, in: query, schema: { type: string }, description: "A `next` cursor: the page of events before it" }
+        - { name: limit, in: query, schema: { type: integer, default: 200, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Timeline" }
+              example:
+                events:
+                  - { at: "2026-12-12T09:00:00Z", kind: started, session_id: "ses_01JF91…", session_title: "Fix the login redirect" }
+                  - { at: "2026-12-12T09:00:05Z", kind: working, session_id: "ses_01JF91…", session_title: "Fix the login redirect", detail: "Fix the login redirect" }
+                  - { at: "2026-12-12T09:10:00Z", kind: pr_opened, session_id: "ses_01JF91…", session_title: "Fix the login redirect", repo: api, number: 7, detail: "https://github.com/example/demo/pull/7" }
+                next: "1765530000000:ses_01JF91…:0"
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
   /projects/{id}/repos:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
@@ -285,6 +349,49 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: { code: conflict, message: "A session of this project is working; try again when it stops." } }
+
+  /projects/{id}/repos/{repo}/branches:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteProjectRepoBranches
+      tags: [Projects]
+      summary: Delete branches of a GitHub repo of the project
+      description: |
+        Refuses them all if any is one a live AI Session of the project has (`in_session` in the
+        facts), the repo's default branch or a protected branch. A branch already gone counts as
+        deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [names]
+              properties:
+                names: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeletedBranches" }
+              example: { deleted: ["feat/old-idea"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: A branch must stay, the repo isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "Nothing was deleted. These stay: main (it's the repo's default branch)." } }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502":
+          description: GitHub didn't answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
 
   /runners:
     get:
@@ -979,6 +1086,78 @@ components:
         url: { type: string, description: "https://, ssh:// or git@" }
         name: { type: string, description: "Letters, digits, ., _ and -; the last part of the URL without .git when left out" }
         default_branch: { type: string, description: "On a https://github.com repo with a GitHub login on Core: filled from GitHub when left out, and checked there (422 if the repo lacks it)" }
+    ProjectFacts:
+      type: object
+      required: [repos, fetched_at]
+      properties:
+        repos: { type: array, items: { $ref: "#/components/schemas/RepoFacts" } }
+        fetched_at: { type: string, format: date-time }
+    RepoFacts:
+      type: object
+      required: [repo, fetch_state, languages, commits_this_month, weekly_commits, pending, last_commit, open_pull_requests, branches]
+      properties:
+        repo: { type: string, description: "The repo's name in the project" }
+        fetch_state: { type: string, enum: [ok, cant_fetch] }
+        reason: { type: string, description: "Why the facts can't be fetched, as a sentence; only with cant_fetch" }
+        languages:
+          type: array
+          description: Largest first; the shares add up to 1
+          items: { type: object, required: [name, share], properties: { name: { type: string }, share: { type: number } } }
+        commits_this_month: { type: integer, description: "On the default branch" }
+        weekly_commits: { type: array, items: { type: integer }, description: "The last 12 weeks, oldest first; empty while pending" }
+        pending: { type: boolean, description: "GitHub is still counting the weekly commits; ask again in a moment" }
+        last_commit:
+          type: [object, "null"]
+          required: [sha, message, at]
+          properties: { sha: { type: string }, message: { type: string, description: "Its first line" }, at: { type: string, format: date-time } }
+        open_pull_requests:
+          type: array
+          items:
+            type: object
+            required: [number, title, url, branch, author, created_at, draft]
+            properties:
+              number: { type: integer }
+              title: { type: string }
+              url: { type: string }
+              branch: { type: string }
+              author: { type: [string, "null"] }
+              created_at: { type: string, format: date-time }
+              draft: { type: boolean }
+        branches:
+          type: array
+          description: Most recently committed to first
+          items:
+            type: object
+            required: [name, last_commit_at, in_session]
+            properties:
+              name: { type: string }
+              last_commit_at: { type: [string, "null"], format: date-time }
+              in_session: { type: boolean, description: "A live AI Session of the project has it, so it can't be deleted" }
+    Timeline:
+      type: object
+      required: [events, next]
+      properties:
+        events: { type: array, items: { $ref: "#/components/schemas/TimelineEvent" }, description: "Oldest first" }
+        next: { type: [string, "null"], description: "Pass as `before` for the earlier page; null when there is none" }
+    TimelineEvent:
+      type: object
+      required: [at, kind, session_id, session_title]
+      properties:
+        at: { type: string, format: date-time }
+        kind:
+          type: string
+          enum: [started, working, asked, answered, ready, pr_opened, done, failed]
+          description: Clients skip kinds they don't know
+        session_id: { type: string }
+        session_title: { type: string }
+        repo: { type: string, description: "For pr_opened: the repo, by name in the project" }
+        number: { type: integer, description: "For pr_opened: the pull request's number" }
+        detail: { type: string, description: "The prompt (working), the question (asked), the error (failed) or the pull request's address (pr_opened)" }
+    DeletedBranches:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: array, items: { type: string }, description: "Gone now, deleted here or before; a branch GitHub refused isn't listed" }
     AgentInfo:
       type: object
       required: [id, name, ready]
@@ -1133,7 +1312,7 @@ components:
           description: |
             project.created, project.updated, project.deleted, session.created, session.updated, session.deleted,
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
-            github.logged_in, github.login_failed. Clients skip kinds they don't know.
+            github.logged_in, github.login_failed, session.pr_opened. Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }
 

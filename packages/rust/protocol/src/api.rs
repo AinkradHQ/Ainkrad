@@ -12,7 +12,9 @@ use serde_json::Value;
 
 use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 
+mod project_page;
 mod session;
+pub use project_page::*;
 pub use session::*;
 
 /// `GET /api/health`.

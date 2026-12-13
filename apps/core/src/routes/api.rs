@@ -4,8 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    devices, events, github, health, link, logins, me, pair, project_repos, projects, runners,
-    session_actions, session_history, sessions,
+    devices, events, github, health, link, logins, me, pair, project_page, project_repos, projects,
+    runners, session_actions, session_history, sessions,
 };
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
@@ -44,11 +44,19 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}", projects::show);
             route.patch("/projects/{project}", projects::update);
             route.delete("/projects/{project}", projects::destroy);
+            route.get("/projects/{project}/facts", project_page::facts);
+            route.get("/projects/{project}/timeline", project_page::timeline);
             route.post("/projects/{project}/repos", project_repos::store);
             route
                 .delete(
                     "/projects/{project}/repos/{project_repo}",
                     project_repos::destroy,
+                )
+                .scope_bindings();
+            route
+                .delete(
+                    "/projects/{project}/repos/{project_repo}/branches",
+                    project_page::destroy_branches,
                 )
                 .scope_bindings();
             route.get("/sessions", sessions::index);
@@ -67,7 +75,7 @@ pub fn routes(route: &mut Router) {
             // Images ride base64 in the JSON: the limit follows the image limits.
             route
                 .post("/sessions/{session}/prompt", session_actions::prompt)
-                .middleware(LimitBody::bytes(crate::sessions::MAX_PROMPT_BODY));
+                .middleware(LimitBody::bytes(crate::session_actions::MAX_PROMPT_BODY));
             route.post("/sessions/{session}/answer", session_actions::answer);
             route.post("/sessions/{session}/cancel", session_actions::cancel);
             route.post("/sessions/{session}/mode", session_actions::mode);

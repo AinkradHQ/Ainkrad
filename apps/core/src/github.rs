@@ -22,7 +22,7 @@ use crate::models::{Device, Login, Secret};
 
 const NAME: &str = "github";
 const SCOPES: &str = "repo read:org workflow";
-const API: &str = "https://api.github.com";
+pub(crate) const API: &str = "https://api.github.com";
 
 /// Counts device flows started: a poll whose flow was replaced by a newer one stops quietly.
 pub struct Flows(AtomicU64);
@@ -234,7 +234,8 @@ pub async fn for_start() -> laravel::Result<Option<StartGitHub>> {
     Ok(token().await.map(|token| StartGitHub { token }))
 }
 
-async fn token() -> Option<String> {
+/// The stored login's token, if Core holds one it can read.
+pub(crate) async fn token() -> Option<String> {
     let row = Login::find(NAME).await.ok().flatten()?;
     (row.value.agent == NAME)
         .then(|| row.value.env.get("GH_TOKEN").cloned())
@@ -383,20 +384,49 @@ async fn repo_visible(owner: &str, repo: &str, token: &str) -> bool {
 }
 
 /// `owner` and `repo` from `https://github.com/<owner>/<repo>[.git][/]`.
-fn github_repo(url: &str) -> Option<(String, String)> {
-    let rest = url
-        .strip_prefix("https://github.com/")?
+pub(crate) fn github_repo(url: &str) -> Option<(String, String)> {
+    // A project accepts the HTTPS and both SSH spellings of a repo address, so each reaches GitHub.
+    let rest = GITHUB_PREFIXES
+        .iter()
+        .find_map(|prefix| url.strip_prefix(prefix))?
         .trim_end_matches('/');
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
     let (owner, repo) = rest.split_once('/')?;
     (plain(owner, false) && plain(repo, false)).then(|| (owner.to_owned(), repo.to_owned()))
 }
 
+/// How a github.com repo address can start: HTTPS, scp-style SSH and URL-style SSH.
+const GITHUB_PREFIXES: [&str; 3] = [
+    "https://github.com/",
+    "git@github.com:",
+    "ssh://git@github.com/",
+];
+
 /// Letters, digits, `.`, `_`, `-` (and `/` in branches), never `..`: safe inside a URL path.
-fn plain(name: &str, slashes: bool) -> bool {
+pub(crate) fn plain(name: &str, slashes: bool) -> bool {
     !name.is_empty()
         && !name.contains("..")
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c) || (slashes && c == '/'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::github_repo;
+
+    #[test]
+    fn every_spelling_of_a_github_repo_names_the_same_repo() {
+        let want = Some(("example".to_owned(), "demo".to_owned()));
+        for url in [
+            "https://github.com/example/demo",
+            "https://github.com/example/demo.git",
+            "git@github.com:example/demo.git",
+            "ssh://git@github.com/example/demo",
+        ] {
+            assert_eq!(github_repo(url), want, "{url}");
+        }
+        assert_eq!(github_repo("https://gitlab.com/example/demo"), None);
+        assert_eq!(github_repo("git@github.com:example/../demo"), None);
+    }
 }

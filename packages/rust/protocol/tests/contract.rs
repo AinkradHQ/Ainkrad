@@ -56,6 +56,9 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "SessionState" => parses::<api::SessionState>(example),
         "SessionUpdateRow" => parses::<api::SessionUpdateRow>(example),
         "Event" => parses::<api::Event>(example),
+        "ProjectFacts" => parses::<api::ProjectFacts>(example),
+        "Timeline" => parses::<api::Timeline>(example),
+        "DeletedBranches" => parses::<api::DeletedBranches>(example),
         _ => return None,
     })
 }

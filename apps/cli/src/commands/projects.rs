@@ -1,11 +1,11 @@
-//! `projects` and `project add`.
+//! `projects`, `project add` and `project facts`.
 
-use ainkrad_protocol::api::{Project, ProjectRepo, Runner};
+use ainkrad_protocol::api::{FetchState, Project, ProjectFacts, ProjectRepo, RepoFacts, Runner};
 use ainkrad_runner::{Error, Result};
 use serde_json::json;
 
 use crate::connection::Connection;
-use crate::lookup::{machine_id, machine_name};
+use crate::lookup::{machine_id, machine_name, project_id};
 use crate::output::{show, table};
 
 /// `ainkrad projects`.
@@ -63,6 +63,51 @@ pub fn add(
     Ok(())
 }
 
+/// `ainkrad project facts [<name>]`.
+pub fn facts(name: Option<&str>, json: bool) -> Result<()> {
+    let connection = Connection::load()?;
+    let id = project_id(&connection, name)?;
+    let facts: ProjectFacts = connection.get(&format!("/api/projects/{id}/facts"))?;
+    show(json, &facts, |facts| facts_table(&facts.repos));
+    Ok(())
+}
+
+/// One row per repo; a repo whose facts couldn't be fetched says why in the last column.
+fn facts_table(repos: &[RepoFacts]) -> Vec<String> {
+    let rows = repos.iter().map(|repo| {
+        let fetched = repo.fetch_state == FetchState::Ok;
+        let counted = |n: usize| if fetched { n.to_string() } else { "-".into() };
+        let languages: Vec<String> = (repo.languages.iter().take(3))
+            .map(|l| format!("{} {:.0}%", l.name, l.share * 100.0))
+            .collect();
+        vec![
+            repo.repo.clone(),
+            if languages.is_empty() {
+                "-".into()
+            } else {
+                languages.join(", ")
+            },
+            counted(repo.commits_this_month as usize),
+            counted(repo.open_pull_requests.len()),
+            match (fetched, &repo.reason) {
+                (true, _) => "ok".into(),
+                (false, Some(reason)) => reason.clone(),
+                (false, None) => "can't fetch".into(),
+            },
+        ]
+    });
+    table(
+        &[
+            "REPO",
+            "LANGUAGES",
+            "COMMITS THIS MONTH",
+            "OPEN PRS",
+            "FACTS",
+        ],
+        rows,
+    )
+}
+
 /// The project's name and its repo URLs from what was typed: a word without `/` or `:` is the
 /// name, the rest are repos. With no name, the first repo's own.
 fn name_and_repos(items: Vec<String>, repos: Vec<String>) -> Result<(String, Vec<String>)> {
@@ -104,8 +149,8 @@ fn repo_url(repo: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_and_repos, repo_names, repo_url};
-    use ainkrad_protocol::api::Project;
+    use super::{facts_table, name_and_repos, repo_names, repo_url};
+    use ainkrad_protocol::api::{Project, RepoFacts};
 
     #[test]
     fn owner_slash_name_is_a_github_repo() {
@@ -170,6 +215,31 @@ mod tests {
                 repo("web", 1)
             ]))),
             "api, web"
+        );
+    }
+
+    #[test]
+    fn facts_show_the_top_three_languages_and_why_a_repo_has_none() {
+        let repo =
+            |value: serde_json::Value| -> RepoFacts { serde_json::from_value(value).unwrap() };
+        let api = repo(
+            serde_json::json!({ "repo": "api", "fetch_state": "ok", "commits_this_month": 42,
+            "languages": [{ "name": "Rust", "share": 0.6 }, { "name": "Swift", "share": 0.3 },
+                { "name": "Shell", "share": 0.06 }, { "name": "Make", "share": 0.04 }],
+            "open_pull_requests": [{ "number": 7, "title": "x", "url": "u", "branch": "b",
+                "author": null, "created_at": "2026-12-09T09:00:00Z", "draft": false }] }),
+        );
+        let docs = repo(
+            serde_json::json!({ "repo": "docs", "fetch_state": "cant_fetch",
+            "reason": "Facts come from GitHub repos only." }),
+        );
+        assert_eq!(
+            facts_table(&[api, docs]),
+            [
+                "REPO  LANGUAGES                      COMMITS THIS MONTH  OPEN PRS  FACTS",
+                "api   Rust 60%, Swift 30%, Shell 6%  42                  1         ok",
+                "docs  -                              -                   -         Facts come from GitHub repos only.",
+            ]
         );
     }
 }

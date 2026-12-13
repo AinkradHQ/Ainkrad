@@ -297,6 +297,18 @@ async fn branches_keep_their_repo_and_a_pull_request_opens_on_its_own(app: Appli
             { "repo": "api", "name": "feat/api" },
         ],
     }));
+    // The project's timeline hears of the new pull request, with its repo and number.
+    let events = app.get("/api/events").token(&token).await.json();
+    let opened: Vec<_> = (events.as_array().unwrap().iter())
+        .filter(|e| e["kind"] == "session.pr_opened")
+        .map(|e| e["data"].clone())
+        .collect();
+    assert_eq!(
+        opened,
+        [
+            json!({ "repo": "web", "number": 3, "url": "https://github.com/example/lanterna-web/pull/3" })
+        ]
+    );
 }
 
 #[laravel::test]
