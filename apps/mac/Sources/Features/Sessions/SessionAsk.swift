@@ -42,7 +42,12 @@ struct AskDock: View {
                     Button {
                         Task { await model.answer(ask.id, option: option.id) }
                     } label: {
-                        Text(title(option, role)).lineLimit(1).frame(maxWidth: .infinity)
+                        // A narrow window shortens "Always in Sandbox Duo" to "Always" rather than cut it.
+                        ViewThatFits(in: .horizontal) {
+                            Text(title(option, role)).lineLimit(1)
+                            Text(short(option, role)).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(CoreButtonStyle(role == .allowOnce ? .prominent : .secondary, size: .large))
                     .modifier(AskKey(role: role))
@@ -134,6 +139,14 @@ struct AskDock: View {
             return ra == rb ? a.offset < b.offset : ra < rb
         }
         .map(\.element)
+    }
+
+    private func short(_ option: SessionTimeline.AskOption, _ role: Role) -> String {
+        switch role {
+        case .allowAlways: "Always"
+        case .rejectAlways: "Never"
+        default: title(option, role)
+        }
     }
 
     private func title(_ option: SessionTimeline.AskOption, _ role: Role) -> String {
