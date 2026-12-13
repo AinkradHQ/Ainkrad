@@ -46,6 +46,7 @@ pub async fn diff(session: &Session) -> laravel::Result<Value> {
     let reply = request(session, REPLY_WITHIN, |req| Down::SessionDiff {
         req,
         session_id,
+        repo: None,
     })
     .await?;
     answered(
@@ -83,6 +84,7 @@ pub async fn revert(session: &Session, patch: String) -> laravel::Result<()> {
         req,
         session_id,
         patch,
+        repo: None,
     })
     .await?;
     answered(
@@ -113,6 +115,7 @@ pub async fn open_pr(mut session: Session, branch: Option<String>) -> laravel::R
         session_id,
         branch,
         message,
+        repo: None,
     })
     .await?;
     let data = answered(
@@ -156,6 +159,7 @@ pub async fn name_branch(mut session: Session, name: String) -> laravel::Result<
         session_id,
         name,
         from,
+        repo: None,
     })
     .await?;
     let data = answered(
@@ -189,7 +193,7 @@ async fn save_branches(
     db::transaction(async |_| {
         let mut fresh = session_updates::locked(&session.id).await?;
         let mut snapshot = Snapshot::of(&fresh);
-        if let Some(BranchesReply { current, names }) = &reported {
+        if let Some(BranchesReply { current, names, .. }) = &reported {
             snapshot.branches(current.clone(), names);
         }
         match snapshot.branches.iter_mut().find(|b| b.name == pushed) {
@@ -253,6 +257,8 @@ fn said(code: Option<ReplyError>) -> Option<&'static str> {
         ReplyError::PatchMismatch => {
             "That change no longer matches the file, so it was left as it is. Check the changes again."
         }
+        ReplyError::RepoRequired => "Pick which of the session's repos this is for.",
+        ReplyError::NoSuchRepo => "This AI Session has no such repo.",
         ReplyError::Other => return None,
     })
 }

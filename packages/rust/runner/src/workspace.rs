@@ -1,26 +1,31 @@
-//! Where a session works: one bare clone per repo, and a git worktree per session on its own
-//! branch. Uses the `git` command, so the machine's own git setup (keys, credential helpers)
-//! applies.
+//! Where a session works: one bare clone per repo, and a git worktree per session and repo.
+//! Uses the `git` command, so the machine's own git setup (keys, credential helpers) applies.
 //!
 //! ```text
-//! repos/<name>.git   bare clone, shared by every session of that repo
-//! work/<session>     the session's worktree, on branch <branch> from <base>
+//! repos/<name>.git         bare clone, shared by every session of that repo
+//! work/<session>           a single-repo session's worktree, on branch <branch> from <base>
+//! work/<session>/<repo>/   a session across repos: one worktree per repo, side by side
 //! ```
 //!
 //! Calls block: run them with `spawn_blocking`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Mutex;
 
+use ainkrad_protocol::link::{SessionStart, StartRepo};
 use serde::Serialize;
 
 use crate::{Error, Result};
 
 mod branches;
+mod checkpoint;
+mod diff;
+mod trees;
 pub use branches::Pushed;
+use trees::{Tree, base_key};
 
 /// The diff shown for one session stops growing past this.
 pub const DIFF_CAP: usize = 2 * 1024 * 1024;
@@ -38,7 +43,10 @@ pub struct Workspace {
 /// One changed file (contracts §AI Sessions, `/diff`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileDiff {
-    /// Its path in the worktree.
+    /// The repo it is in, for a session across repos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// Its path in its repo's worktree.
     pub path: String,
     /// `added` (new files too, committed or not), `modified`, `deleted` or `renamed`.
     pub status: String,
@@ -60,16 +68,6 @@ impl Workspace {
         self.dir.join("work").join(session)
     }
 
-    /// The session's worktree, when it has a repo: what every git call on it needs.
-    fn repo_worktree(&self, session: &str) -> Result<PathBuf> {
-        let work = self.worktree(session);
-        if work.join(".git").exists() {
-            Ok(work)
-        } else {
-            Err(Error::NoRepo)
-        }
-    }
-
     /// Makes the session's worktree: clones the repo (or fetches it, if cloned before) and adds
     /// a worktree at `base` (`HEAD` = the repo's default branch): on a new `branch` when one is
     /// given, else detached, for the agent to make its own branches. Without a repo, an empty
@@ -89,13 +87,69 @@ impl Workspace {
             fs::create_dir_all(&work).map_err(|source| io(&work, source))?;
             return Ok(work);
         };
+        let _one_at_a_time = lock();
+        self.add_tree(url, branch, base, &work, &base_key(session, None))?;
+        Ok(work)
+    }
+
+    /// Makes the session's folder for `start`: [`Workspace::prepare`] for one repo or none, and
+    /// for more, a worktree per repo side by side, each detached at its own base.
+    pub fn prepare_start(&self, start: &SessionStart) -> Result<PathBuf> {
+        let (id, base) = (start.session_id.as_str(), start.base.as_str());
+        match start.repos.as_slice() {
+            [] => self.prepare(id, start.repo_url.as_deref(), start.branch.as_deref(), base),
+            [one] => {
+                let base = one.base.as_deref().unwrap_or(base);
+                self.prepare(id, Some(&one.url), start.branch.as_deref(), base)
+            }
+            many => self.prepare_repos(id, many, base),
+        }
+    }
+
+    fn prepare_repos(&self, session: &str, repos: &[StartRepo], base: &str) -> Result<PathBuf> {
+        let work = self.worktree(session);
+        if work.exists() {
+            return Ok(work);
+        }
+        let mut seen = HashSet::new();
+        for repo in repos {
+            check_repo_name(&repo.name)?;
+            if !seen.insert(repo.name.as_str()) {
+                return Err(Error::BadRepoName(repo.name.clone()));
+            }
+        }
+        let _one_at_a_time = lock();
+        fs::create_dir_all(&work).map_err(|source| io(&work, source))?;
+        for repo in repos {
+            let base = repo.base.as_deref().unwrap_or(base);
+            let key = base_key(session, Some(&repo.name));
+            if let Err(error) = self.add_tree(&repo.url, None, base, &work.join(&repo.name), &key) {
+                // Half a session is none: the folder goes, so a retry starts over.
+                let _ = fs::remove_dir_all(&work);
+                for repo in repos {
+                    let _ = git(&self.repo(&repo.url), ["worktree", "prune"]);
+                }
+                return Err(error);
+            }
+        }
+        Ok(work)
+    }
+
+    /// Clones `url` (or fetches it, if cloned before) and adds a worktree for it at `path`, from
+    /// `base`: on a new `branch` when one is given, else detached. Keeps the base under `key`.
+    /// The caller holds the git lock.
+    fn add_tree(
+        &self,
+        url: &str,
+        branch: Option<&str>,
+        base: &str,
+        path: &Path,
+        key: &str,
+    ) -> Result<()> {
         if let Some(branch) = branch {
             check_branch(branch)?;
         }
         check_branch(base)?;
-        let _one_at_a_time = GIT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let repo = self.repo(url);
         // Clone and fetch reach the network: they get Core's GitHub token, if it sent one.
         let exe = std::env::current_exe().unwrap_or_default();
@@ -146,10 +200,12 @@ impl Workspace {
             };
             return Err(Error::Git(said));
         }
-        fs::create_dir_all(self.dir.join("work")).map_err(|source| io(&self.dir, source))?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
+        }
         // Logged, so [`Workspace::branches`] can tell which branches this worktree switched to.
         git(&repo, ["config", "core.logAllRefUpdates", "true"])?;
-        let path = path_arg(&work);
+        let path = path_arg(path);
         match branch {
             Some(branch) => git(
                 &repo,
@@ -170,92 +226,36 @@ impl Workspace {
             )?,
         };
         // Kept with the repo, so the diff knows the base for as long as the worktree lives.
-        git(&repo, ["config", &base_key(session), base])?;
-        Ok(work)
-    }
-
-    /// Snapshots the session's files, committed or not, as a commit that changes nothing: its
-    /// branch, index and files stay as they are. A private ref keeps it; it is never pushed.
-    pub fn checkpoint(&self, session: &str) -> Result<String> {
-        let work = self.repo_worktree(session)?;
-        let index = self.dir.join(format!("checkpoint-{session}.index"));
-        let mut env = BTreeMap::from([
-            ("GIT_INDEX_FILE".to_owned(), path_arg(&index)),
-            ("GIT_AUTHOR_NAME".to_owned(), "Ainkrad".to_owned()),
-            (
-                "GIT_AUTHOR_EMAIL".to_owned(),
-                "checkpoint@ainkrad.invalid".to_owned(),
-            ),
-        ]);
-        env.insert("GIT_COMMITTER_NAME".into(), "Ainkrad".into());
-        env.insert(
-            "GIT_COMMITTER_EMAIL".into(),
-            "checkpoint@ainkrad.invalid".into(),
-        );
-        let snapshot = (|| {
-            run(&work, ["read-tree", "HEAD"], &[0], &env)?;
-            run(&work, ["add", "-A"], &[0], &env)?;
-            let tree = text(&run(&work, ["write-tree"], &[0], &env)?)
-                .trim()
-                .to_owned();
-            let commit = run(
-                &work,
-                [
-                    "commit-tree",
-                    &tree,
-                    "-p",
-                    "HEAD",
-                    "-m",
-                    "Ainkrad checkpoint",
-                ],
-                &[0],
-                &env,
-            )?;
-            let commit = text(&commit).trim().to_owned();
-            git(
-                &work,
-                [
-                    "update-ref",
-                    &format!("refs/ainkrad/checkpoints/{commit}"),
-                    &commit,
-                ],
-            )?;
-            Ok(commit)
-        })();
-        let _ = fs::remove_file(&index);
-        snapshot
-    }
-
-    /// Puts the session's files back as `checkpoint` holds them. Its commits stay; what differs
-    /// shows as uncommitted changes, and files made since are removed (ignored ones stay).
-    pub fn rewind(&self, session: &str, checkpoint: &str) -> Result<()> {
-        let work = self.repo_worktree(session)?;
-        if checkpoint.len() < 40 || !checkpoint.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(Error::Git("That isn't a checkpoint.".into()));
-        }
-        let ours = format!("refs/ainkrad/checkpoints/{checkpoint}");
-        git(&work, ["show-ref", "--verify", "--quiet", &ours])?;
-        git(&work, ["read-tree", "--reset", "-u", checkpoint])?;
-        git(&work, ["clean", "-fdq"])?;
+        git(&repo, ["config", key, base])?;
         Ok(())
     }
 
-    /// The session's files from the repo root, tracked and new, ignored ones left out; at most
-    /// [`FILES_CAP`].
+    /// The session's files from its folder, tracked and new, ignored ones left out; at most
+    /// [`FILES_CAP`]. Across repos, each path starts with its repo's folder (`web/src/a.rs`).
     pub fn files(&self, session: &str) -> Result<Vec<String>> {
-        let work = self.repo_worktree(session)?;
-        let listed = git(&work, ["ls-files", "-co", "--exclude-standard"])?;
-        Ok(text(&listed)
-            .lines()
-            .take(FILES_CAP)
-            .map(str::to_owned)
-            .collect())
+        let trees = self.trees(session)?;
+        if trees.is_empty() {
+            return Err(Error::NoRepo);
+        }
+        let mut files = Vec::new();
+        for tree in trees {
+            let listed = git(&tree.path, ["ls-files", "-co", "--exclude-standard"])?;
+            let folder = tree.name.map(|name| format!("{name}/")).unwrap_or_default();
+            let room = FILES_CAP.saturating_sub(files.len());
+            files.extend(
+                text(&listed)
+                    .lines()
+                    .take(room)
+                    .map(|f| format!("{folder}{f}")),
+            );
+        }
+        Ok(files)
     }
 
-    /// Takes `patch` back in the session's worktree (`git apply -R`). git refuses paths outside
+    /// Takes `patch` back in the worktree of `repo` (`git apply -R`). git refuses paths outside
     /// the worktree, and a patch that no longer matches leaves every file as it was.
-    pub fn revert(&self, session: &str, patch: &str) -> Result<()> {
-        let work = self.repo_worktree(session)?;
+    pub fn revert(&self, session: &str, repo: Option<&str>, patch: &str) -> Result<()> {
+        let work = self.tree(session, repo)?.path;
         let file = self.dir.join(format!("revert-{session}.patch"));
         // A patch's last line needs its newline; a trimmed one is "corrupt" to git.
         let patch = format!("{}\n", patch.trim_end_matches('\n'));
@@ -269,85 +269,6 @@ impl Workspace {
             Err(Error::Git(said)) => Err(Error::PatchMismatch(said)),
             done => done.map(|_| ()),
         }
-    }
-
-    /// What the session changed since it branched from `base`: commits, uncommitted edits and
-    /// new files. Patches add up to at most [`DIFF_CAP`]; the list stays whole.
-    pub fn diff(&self, session: &str) -> Result<Vec<FileDiff>> {
-        let work = self.worktree(session);
-        if !work.exists() {
-            return Err(Error::NoRepo);
-        }
-        if !work.join(".git").exists() {
-            return Ok(Vec::new());
-        }
-        let base = self.base(session)?;
-        check_branch(&base)?;
-        let from = text(&git(
-            &work,
-            ["merge-base", "HEAD", &format!("origin/{base}")],
-        )?)
-        .trim()
-        .to_owned();
-        let mut files = Vec::new();
-        let listed = git(&work, ["diff", "--name-status", "-z", "-M", &from])?;
-        let mut fields = listed
-            .stdout
-            .split(|byte| *byte == 0)
-            .map(|field| String::from_utf8_lossy(field).into_owned());
-        while let Some(code) = fields.next().filter(|code| !code.is_empty()) {
-            let renamed = code.starts_with('R');
-            let path = if renamed {
-                fields.next();
-                fields.next()
-            } else {
-                fields.next()
-            };
-            let Some(path) = path else { break };
-            let status = match code.chars().next() {
-                Some('A') => "added",
-                Some('D') => "deleted",
-                Some('R') => "renamed",
-                _ => "modified",
-            };
-            let patch = text(&git(&work, ["diff", "-M", &from, "--", &path])?);
-            files.push(FileDiff {
-                path,
-                status: status.into(),
-                patch,
-            });
-        }
-        let untracked = git(&work, ["ls-files", "--others", "--exclude-standard", "-z"])?;
-        for path in untracked
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty())
-        {
-            let path = String::from_utf8_lossy(path).into_owned();
-            // `--no-index` exits 1 when the files differ, which they always do here.
-            let patch = text(&run(
-                &work,
-                ["diff", "--no-index", "--", "/dev/null", &path],
-                &[0, 1],
-                &BTreeMap::new(),
-            )?);
-            files.push(FileDiff {
-                path,
-                status: "added".into(),
-                patch,
-            });
-        }
-        // Patches that fit are kept in order; one that doesn't is dropped, smaller ones after it
-        // may still fit.
-        let mut used = 0;
-        for file in &mut files {
-            if used + file.patch.len() > DIFF_CAP {
-                file.patch = TOO_LARGE.into();
-            } else {
-                used += file.patch.len();
-            }
-        }
-        Ok(files)
     }
 
     /// `repos/<name>.git`, the name read from the URL so the folder says which repo it is.
@@ -375,9 +296,22 @@ impl Workspace {
     }
 }
 
-/// The repo config key that keeps a session's base.
-fn base_key(session: &str) -> String {
-    format!("ainkrad.{session}.base")
+/// The git lock, held across a clone and its worktree.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    GIT.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A repo name that is a plain folder name, so a session's worktrees stay inside its folder.
+fn check_repo_name(name: &str) -> Result<()> {
+    let plain = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if plain && !name.is_empty() && !name.starts_with('.') {
+        Ok(())
+    } else {
+        Err(Error::BadRepoName(name.to_owned()))
+    }
 }
 
 /// A branch name git accepts that can't be read as an option.
