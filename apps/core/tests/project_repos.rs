@@ -8,16 +8,16 @@ const API: &str = "https://github.com/example/lanterna-api.git";
 const WEB: &str = "https://github.com/example/lanterna-web.git";
 const DOCS: &str = "git@github.com:example/lanterna-docs.git";
 
-async fn paired(app: &Application, kind: app::models::Kind) -> (String, String) {
-    let name = if kind == app::models::Kind::App {
-        "app"
+async fn paired(app: &Application, kind: &str) -> (String, String) {
+    let model_kind = if kind == "app" {
+        app::models::Kind::App
     } else {
-        "runner"
+        app::models::Kind::Runner
     };
-    let code = app::pairing::issue_code(kind, None).await.unwrap().0;
+    let code = app::pairing::issue_code(model_kind, None).await.unwrap().0;
     let json = app
         .post("/api/pair/claim")
-        .json(json!({ "code": code, "name": "Box", "kind": name, "platform": "linux-x64" }))
+        .json(json!({ "code": code, "name": "Box", "kind": kind, "platform": "linux-x64" }))
         .await
         .json();
     (
@@ -27,7 +27,7 @@ async fn paired(app: &Application, kind: app::models::Kind) -> (String, String) 
 }
 
 async fn owner(app: &Application) -> String {
-    paired(app, app::models::Kind::App).await.0
+    paired(app, "app").await.0
 }
 
 fn repos(project: &serde_json::Value) -> Vec<(String, String, u64)> {
@@ -133,6 +133,23 @@ async fn a_body_from_before_repos_still_makes_one(app: Application) {
     cleared
         .assert_ok()
         .assert_json(json!({ "repo_url": null, "repos": [] }));
+
+    // The first can't move onto a repo the project has already.
+    let two = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "two", "repos": [{ "url": API }, { "url": WEB }] }))
+        .await
+        .json();
+    let two = two["id"].as_str().unwrap();
+    app.patch(format!("/api/projects/{two}"))
+        .token(&token)
+        .json(json!({ "repo_url": WEB }))
+        .await
+        .assert_unprocessable()
+        .assert_json(
+            json!({ "error": { "fields": { "repo_url": ["This repo is in the project already."] } } }),
+        );
 }
 
 #[laravel::test]
@@ -268,7 +285,7 @@ async fn repos_are_added_and_removed_and_the_first_follows(app: Application) {
 #[laravel::test]
 async fn a_repo_stays_while_a_session_of_its_project_works(app: Application) {
     let token = owner(&app).await;
-    let (_, runner) = paired(&app, app::models::Kind::Runner).await;
+    let (_, runner) = paired(&app, "runner").await;
     let project = app
         .post("/api/projects")
         .token(&token)
@@ -328,4 +345,26 @@ async fn a_project_from_before_repos_gets_its_repo_first(app: Application) {
     assert_eq!(repos(old), named(&[("lanterna-api", API)]));
     assert_eq!(old["repos"][0]["default_branch"], "main");
     assert_eq!(repos(bare), named(&[]));
+}
+
+#[laravel::test]
+async fn adding_stops_at_the_limit(app: Application) {
+    let token = owner(&app).await;
+    let url = |n: usize| format!("https://github.com/example/r{n}.git");
+    let ten: Vec<_> = (0..10).map(|n| json!({ "url": url(n) })).collect();
+    let project = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "big", "repos": ten }))
+        .await
+        .json();
+    let id = project["id"].as_str().unwrap();
+    app.post(format!("/api/projects/{id}/repos"))
+        .token(&token)
+        .json(json!({ "url": url(10) }))
+        .await
+        .assert_unprocessable()
+        .assert_json(
+            json!({ "error": { "fields": { "url": ["A project holds at most 10 repos."] } } }),
+        );
 }

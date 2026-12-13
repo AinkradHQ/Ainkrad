@@ -191,8 +191,7 @@ pub enum Command {
 pub enum ProjectCommand {
     /// Add a project on one or more repos, or none.
     ///
-    /// Example: ainkrad project add example/lanterna-api example/lanterna-web -m MacBookPro
-    /// Example: ainkrad project add demo --repo example/demo
+    /// Example: ainkrad project add example/lanterna-api example/lanterna-web -m MacBookPro      ainkrad project add demo --repo example/demo
     Add {
         /// Its repos, each `owner/name` on GitHub or a clone URL, and maybe its name first: a
         /// word without `/` or `:`. Named after the first repo if left out.
