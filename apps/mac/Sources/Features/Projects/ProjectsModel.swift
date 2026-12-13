@@ -103,7 +103,8 @@ final class ProjectsModel {
         } catch {
             // ponytail: a failed load stays missing until the card shows again; retry on reconnect if it matters.
             asked.remove(project)
-            guard !toldFactsFailed else { return }
+            // A load cancelled by leaving the page (or switching windows) is not a failure: say nothing.
+            guard !Task.isCancelled, !toldFactsFailed else { return }
             toldFactsFailed = true
             showToast(ToastItem("Unable to load the projects' facts from GitHub. \(error.line)", kind: .error))
         }
