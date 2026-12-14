@@ -222,6 +222,27 @@ final class SurfaceContainer: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + Motion.tick, execute: work)
     }
 
+    /// The screen as a picture: its well, then the terminal's text. For the debug snapshot (a terminal is an AppKit
+    /// view inside SwiftUI's layers, which a window's `cacheDisplay` leaves out) and its test.
+    func snapshot() -> NSImage {
+        layoutSubtreeIfNeeded()
+        let well = layer?.backgroundColor.flatMap { NSColor(cgColor: $0) } ?? .black
+        let text = term.flatMap { term -> NSImage? in
+            guard let rep = term.bitmapImageRepForCachingDisplay(in: term.bounds) else { return nil }
+            term.cacheDisplay(in: term.bounds, to: rep)
+            let image = NSImage(size: term.bounds.size)
+            image.addRepresentation(rep)
+            return image
+        }
+        let frame = term?.frame ?? .zero
+        return NSImage(size: bounds.size, flipped: true) { rect in
+            well.setFill()
+            rect.fill()
+            text?.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            return true
+        }
+    }
+
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
     override func accessibilityLabel() -> String? { "Terminal screen" }

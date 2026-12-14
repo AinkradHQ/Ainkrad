@@ -15,8 +15,8 @@ import AppKit
 /// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
 ///   them; `settings:login:<agent>` and `settings:github` open the login sheets; `settings:scroll:<card>` scrolls to a
 ///   card (`agents`, `github`, `reset`, `unlock`…).
-/// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<name>` (opens it; `terminal:` back to
-///   the list), `focus:` (Focus on or off).
+/// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
+///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off).
 /// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
     @MainActor static func listen(
@@ -69,7 +69,13 @@ enum DebugSnapshot {
                     shell.go(.terminals)
                     if value == "new" { terminals.showSheet() }
                 case "terminal":
-                    if let item = terminals.items.first(where: { $0.title == value }) {
+                    // `terminal:#2` is the second in list order; else an id, else a title.
+                    let order = terminals.order
+                    let item =
+                        value.hasPrefix("#")
+                        ? Int(value.dropFirst()).flatMap { order.indices.contains($0 - 1) ? order[$0 - 1] : nil }
+                        : order.first { $0.id == value } ?? order.first { $0.title == value }
+                    if let item {
                         terminals.open(item.id, fromList: false)
                     } else {
                         terminals.back()
@@ -105,12 +111,32 @@ enum DebugSnapshot {
         }
     }
 
+    /// Terminal screens are AppKit views inside SwiftUI's layers, which `cacheDisplay` leaves out: each is drawn on top
+    /// where it sits.
+    @MainActor private static func drawTerminals(in root: NSView, onto rep: NSBitmapImageRep) {
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        for screen in views(in: root).compactMap({ $0 as? SurfaceContainer }) where !screen.isHiddenOrHasHiddenAncestor
+        {
+            var rect = screen.convert(screen.bounds, to: root)
+            if root.isFlipped { rect.origin.y = root.bounds.height - rect.maxY }
+            screen.snapshot().draw(in: rect)
+        }
+    }
+
+    @MainActor private static func views(in view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap { views(in: $0) }
+    }
+
     @MainActor private static func write(to path: String) {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.height > 300 }),
             let view = window.contentView?.superview ?? window.contentView,
             let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
+        drawTerminals(in: view, onto: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         // A sheet or child window is a window of its own: it goes beside, as `<path>-sheet.png`.
         guard let sheet = window.attachedSheet ?? window.sheets.first ?? window.childWindows?.first,

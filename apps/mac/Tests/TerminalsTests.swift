@@ -105,6 +105,20 @@ struct TerminalsTests {
         link.detach()
     }
 
+    @Test func replayAndLiveBytesReachTheScreenWhileAnotherDeviceSizesIt() async throws {
+        let socket = Socket(
+            [size(120, 34, mine: false), output(0, "hello\r\n"), live(7), output(7, "$ ")], holdOpen: true)
+        let engine = Engine()
+        let link = TerminalLink(id: "t", open: { _ in socket }, engine: engine, sleep: { _ in })
+        link.layoutWait = .zero
+        link.start()
+        try await until { engine.fed.count == 2 }
+        #expect(engine.fed.map(\.data) == [Data("hello\r\n".utf8), Data("$ ".utf8)])
+        #expect(engine.fed.map(\.history) == [true, false])
+        #expect(link.state == .attached && engine.mode == .letterbox(cols: 120, rows: 34))
+        link.detach()
+    }
+
     @Test func anotherDevicesSizeLetterboxesUntilThisOneTypesOrTakesItBack() async throws {
         let socket = Socket([size(80, 24, mine: false)], holdOpen: true)
         let engine = Engine()
@@ -139,6 +153,25 @@ struct TerminalsTests {
         link.handle(.output(Data("y".utf8), history: false))
         #expect(link.note == .resumed(bytes: 4))
         link.detach()
+    }
+
+    @Test func aSnapshotOfAScreenShowsItsText() throws {
+        let surface = TerminalSurface()
+        surface.apply(TerminalStyle())
+        surface.container.frame = CGRect(x: 0, y: 0, width: 400, height: 160)
+        surface.container.layoutSubtreeIfNeeded()
+        surface.feed(Data("HELLO WORLD █████\r\n".utf8), history: false)
+        let image = surface.container.snapshot()
+        let rep = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil).map(NSBitmapImageRep.init))
+        let background = TerminalColors.ns(TerminalTheme.graphite.colors.background).usingColorSpace(.sRGB)!
+        var ink = 0
+        for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if abs(c.brightnessComponent - background.brightnessComponent) > 0.3 { ink += 1 }
+            }
+        }
+        #expect(ink > 50)
     }
 
     // MARK: Moving around

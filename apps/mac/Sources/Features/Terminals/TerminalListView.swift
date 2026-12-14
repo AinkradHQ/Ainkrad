@@ -30,7 +30,11 @@ struct TerminalListView: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             header
             Group {
-                if model.loaded && model.items.isEmpty {
+                if !model.loaded {
+                    // Before the first load nobody knows yet: no rows, no key bar, no empty state.
+                    Text("Loading terminals…").coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.tertiary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.items.isEmpty {
                     empty
                 } else if model.groups.isEmpty && !model.query.isEmpty {
                     CoreStateCard(
