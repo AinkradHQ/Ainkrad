@@ -446,48 +446,158 @@ paths:
                   version: "0.1.0"
                   last_seen_at: "2026-12-04T11:00:00Z"
 
+  /runners/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: updateRunner
+      tags: [Machines]
+      summary: Set how many sessions a machine runs at once
+      description: |
+        Core asks the machine over its link; the machine keeps the count in its `config.toml`,
+        says hello again (so `runner.online` carries the new count) and answers. Returns the
+        machine as Core stored it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slots]
+              properties:
+                slots: { type: integer, minimum: 1, maximum: 16 }
+      responses:
+        "200":
+          description: The machine, with its new slots
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Runner" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
   /logins:
     get:
       operationId: listLogins
       tags: [Logins]
-      summary: Which agent logins Core holds. Values are never returned.
+      summary: Every agent account Core holds, by agent, then priority. Values are never returned.
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/LoginInfo" } }
-              example: [{ agent: claude, kind: subscription, version: 2, updated_at: "2026-12-04T10:00:00Z", updated_by: "dev_01JF8Z…" }]
-
-  /logins/{agent}:
-    parameters: [{ $ref: "#/components/parameters/Agent" }]
-    put:
-      operationId: setLogin
+              example: [{ id: "lgn_01JF8Z…", agent: claude, label: "ahmed@example.com", priority: 1, state: ready, limited_until: null, kind: subscription, version: 2, updated_at: "2026-12-04T10:00:00Z", updated_by: "dev_01JF8Z…" }]
+    post:
+      operationId: addLogin
       tags: [Logins]
-      summary: Store an agent login (from `ainkrad login <agent>`)
+      summary: Add an agent account after the agent's others (from `ainkrad login <agent>`, or an API key)
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/LoginValue" }
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  required: [agent]
+                  properties:
+                    agent: { type: string, example: claude }
+                    label: { type: string, maxLength: 100, description: "Shown in lists; \"Account N\" when left out" }
       responses:
-        "200": { $ref: "#/components/responses/LoginVersion" }
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /logins/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    put:
+      operationId: replaceLogin
+      tags: [Logins]
+      summary: Log in to an account again (`ainkrad login <agent> --account <id>`). Its value is replaced, its label and place kept, and it is ready again
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  required: [agent]
+                  properties:
+                    agent: { type: string, description: "The account's agent; 422 when it is another's" }
+      responses:
+        "200":
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    patch:
+      operationId: updateLogin
+      tags: [Logins]
+      summary: Rename an account, or move it to another place in its agent's order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label: { type: string, maxLength: 100 }
+                priority: { type: integer, minimum: 1, description: "1 is tried first; the agent's other accounts are numbered again around it. Past the end means last" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/Invalid" }
     delete:
       operationId: deleteLogin
       tags: [Logins]
-      summary: Delete it; machines fall back to their own CLI login
+      summary: Delete an account; with none left, machines fall back to their own CLI login
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /runner/logins:
+    post:
+      operationId: addRunnerLogin
+      tags: [Logins]
+      summary: A machine adds an account it made with `ainkrad login <agent>` (machine token)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  required: [agent]
+                  properties:
+                    agent: { type: string }
+                    label: { type: string, maxLength: 100 }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
         "422": { $ref: "#/components/responses/Invalid" }
 
-  /runner/logins/{agent}:
-    parameters: [{ $ref: "#/components/parameters/Agent" }]
+  /runner/logins/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
-      operationId: setRunnerLogin
+      operationId: refreshRunnerLogin
       tags: [Logins]
-      summary: A machine stores a login it made, or a copy the agent refreshed (machine token)
+      summary: A machine sends back an account's copy the agent refreshed (machine token)
       requestBody:
         required: true
         content:
@@ -500,6 +610,7 @@ paths:
                     base_version: { type: integer, description: "Rejected with 409 if Core holds a newer version" }
       responses:
         "200": { $ref: "#/components/responses/LoginVersion" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
@@ -507,7 +618,7 @@ paths:
     post:
       operationId: startGithubLogin
       tags: [GitHub]
-      summary: Start GitHub's device login. Core polls GitHub itself; the result arrives as a `github.logged_in` or `github.login_failed` event.
+      summary: Add a GitHub connection with GitHub's device login. Core polls GitHub itself; the result arrives as a `github.logged_in` (data a GitHubConnection) or `github.login_failed` event. An account already connected gets the new token and keeps its place.
       responses:
         "200":
           description: Show the code and the link
@@ -522,37 +633,64 @@ paths:
                   expires_in: { type: integer, description: Seconds }
               example: { user_code: "30B4-4D58", verification_uri: "https://github.com/login/device", expires_in: 899 }
         "502": { description: "GitHub gave no code (Device Flow must be enabled for the OAuth app)" }
+    delete:
+      operationId: cancelGithubLogin
+      tags: [GitHub]
+      summary: Cancel the device login in progress. Core stops polling GitHub, so a code approved afterwards adds nothing. Always succeeds.
+      responses:
+        "204": { description: Cancelled }
 
   /github:
     get:
-      operationId: getGithub
+      operationId: listGithubConnections
       tags: [GitHub]
-      summary: Whether Core holds a GitHub login
+      summary: The GitHub connections, in the order Core tries them. Each repo uses the first usable one that reaches its owner.
+      parameters:
+        - { name: refresh, in: query, description: "Ask GitHub again for each ready connection's owners and repo count. One whose token GitHub refuses comes back expired (and github.updated is sent)", schema: { type: boolean } }
       responses:
         "200":
           description: OK
           content:
             application/json:
-              schema:
-                type: object
-                required: [logged_in]
-                properties:
-                  logged_in: { type: boolean }
-                  login: { type: string }
-                  scopes: { type: array, items: { type: string } }
-              example: { logged_in: true, login: "octocat", scopes: [repo] }
-    delete:
-      operationId: logoutGithub
+              schema: { type: array, items: { $ref: "#/components/schemas/GitHubConnection" } }
+              example: [{ id: "lgn_01JF8Z…", login: "octocat", kind: user, priority: 1, state: ready, repos: 42, owners: [octocat, example], scopes: [repo, "read:org", workflow] }]
+
+  /github/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: updateGithubConnection
       tags: [GitHub]
-      summary: Log out (deletes the token)
+      summary: Move a connection to another place in the order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority]
+              properties:
+                priority: { type: integer, minimum: 1, description: "1 is tried first; past the end means last" }
       responses:
-        "204": { description: Logged out }
+        "200":
+          description: Moved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GitHubConnection" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteGithubConnection
+      tags: [GitHub]
+      summary: Remove a connection (deletes its token)
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /github/repos:
     get:
       operationId: listGithubRepos
       tags: [GitHub]
-      summary: Repos the login can reach, for the project picker
+      summary: Repos the GitHub connections reach, merged and without repeats, for the project picker
       parameters:
         - { name: q, in: query, description: "Only the reachable repos whose owner/name holds this, any case (up to 1000 searched)", schema: { type: string } }
       responses:
@@ -573,7 +711,7 @@ paths:
                     language: { type: string, description: "Its main language, when GitHub knows one" }
                     pushed_at: { type: string, format: date-time, description: "When it was last pushed to" }
               example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true, language: Swift, pushed_at: "2026-12-12T09:30:00Z" }]
-        "409": { description: "Not logged in to GitHub, or GitHub no longer accepts the login (the token is then deleted)" }
+        "409": { description: "No GitHub connection, or GitHub refused every one. A connection GitHub refuses is skipped and marked expired (github.updated), and the others still answer" }
         "502": { description: "GitHub didn't answer" }
 
   /github/repos/{owner}/{repo}/branches:
@@ -641,6 +779,12 @@ paths:
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
                 model: { type: string, description: "One of the models the agent offers; its default when left out" }
+                login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
+                branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
+                allow:
+                  type: array
+                  items: { type: string, enum: [read, edit, execute] }
+                  description: "Lanes of tool kinds Core allows without asking: read covers the ACP kinds read, search and fetch; edit covers edit, delete and move; execute covers execute. An ask whose tool_call kind is in an allowed lane is answered at once with its allow_once option, recorded as a normal answer. Other kinds (think, switch_mode, other) still ask. Empty or left out: everything asks"
                 focus:
                   type: object
                   description: "What the work is about (\"Start from here\"). The agent is told the repo; the branch and pull request are kept for later clients"
@@ -722,6 +866,12 @@ paths:
               properties:
                 repo: { type: string, description: "Which of its repos, by name; required across repos" }
                 branch: { type: string, description: "One of its branches in that repo; the one checked out when left out. In a worktree with no branch yet, the name for a new one" }
+                draft: { type: boolean, default: false, description: "Open it as a draft" }
+                reviewers:
+                  type: array
+                  maxItems: 15
+                  items: { type: string, example: "octocat" }
+                  description: "Who to ask for a review once it opens: GitHub logins, or teams as `org/team`. A request GitHub refuses is logged and the pull request is still returned"
       responses:
         "200":
           description: The pull request
@@ -1085,7 +1235,7 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string, enum: [bad_request, unauthenticated, not_found, conflict, cursor_expired, invalid, rate_limited, runner_offline] }
+            code: { type: string, enum: [bad_request, unauthenticated, not_found, conflict, cursor_expired, invalid, rate_limited, runner_offline, runner_timeout] }
             message: { type: string }
             fields: { type: object, additionalProperties: { type: array, items: { type: string } } }
     DeviceKind: { type: string, enum: [app, runner] }
@@ -1281,13 +1431,34 @@ components:
         slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
     LoginInfo:
       type: object
-      required: [agent, kind, version, updated_at, updated_by]
+      description: An agent account. Sessions use an agent's first usable account (ready, or limited past limited_until) unless one is pinned.
+      required: [id, agent, label, priority, state, kind, version, updated_at, updated_by]
       properties:
+        id: { type: string, example: "lgn_01JF8Z…" }
         agent: { type: string }
+        label: { type: string }
+        priority: { type: integer, description: "1 is tried first, per agent" }
+        state:
+          type: string
+          enum: [ready, limited, expired]
+          description: "limited: the agent reported a usage limit, until limited_until. expired: the agent refused the login; add it again"
+        limited_until: { type: [string, "null"], format: date-time }
         kind: { type: string, enum: [subscription, api_key] }
         version: { type: integer }
         updated_at: { type: string, format: date-time }
         updated_by: { type: string }
+    GitHubConnection:
+      type: object
+      required: [id, login, kind, priority, state, repos, owners, scopes]
+      properties:
+        id: { type: string, example: "lgn_01JF8Z…" }
+        login: { type: string, description: "The GitHub account" }
+        kind: { type: string, enum: [user, org], description: "user for a device login (the only kind so far)" }
+        priority: { type: integer, description: "1 is tried first" }
+        state: { type: string, enum: [ready, expired], description: "expired: GitHub refused its token; connect it again" }
+        repos: { type: integer, description: "How many repos it reaches, from its last login or refresh" }
+        owners: { type: array, items: { type: string }, description: "The account and its organizations: the repo owners it reaches" }
+        scopes: { type: array, items: { type: string } }
     LoginValue:
       oneOf:
         - type: object
@@ -1328,6 +1499,7 @@ components:
             sends it; events stored before it existed leave it out, so clients read it as empty then.
           items: { $ref: "#/components/schemas/SessionBranch" }
         mode: { type: [string, "null"] }
+        login_id: { type: [string, "null"], description: "The agent account it runs on; null when Core holds none for the agent" }
         step:
           type: string
           maxLength: 61
@@ -1384,14 +1556,16 @@ components:
       properties:
         seq: { type: integer }
         at: { type: string, format: date-time }
-        kind: { type: string, enum: [user, acp, ask, answer, turn_end, state, branches, gap] }
+        kind: { type: string, enum: [user, acp, ask, answer, turn_end, state, branches, gap, note] }
         data:
           type: object
           description: |
             user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
-            turn_end: {stop_reason, usage?} (usage = the ACP turn usage, unchanged). state: {state, error?}.
+            turn_end: {stop_reason, usage?, error?, login_id?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
+            account it ran on). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
             branches: {current?, names, repos?}: the branches it made, after a turn; across repos, repos: [{repo, current?, names}] instead. gap: {from, to}.
+            note: {text}: a quiet line for the person, like "Switched to work@example.com".
     Event:
       type: object
       required: [seq, at, kind, subject, data]
@@ -1403,8 +1577,11 @@ components:
           description: |
             project.created, project.updated, project.deleted, session.created, session.updated, session.deleted,
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
-            github.logged_in, github.login_failed, session.pr_opened, login.updated (data: LoginInfo, no secret),
-            login.deleted (data: {agent}). Clients skip kinds they don't know.
+            github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
+            github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
+            login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            account ids; reason limit or expired; to null when the session stayed, because it is pinned or
+            no other account of the agent is ready). Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }
 
@@ -1486,3 +1663,9 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: { code: runner_offline, message: "build-box is offline." } }
+    RunnerTimeout:
+      description: The machine is connected but didn't answer in time
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: runner_timeout, message: "The machine didn't answer in time. Try again." } }

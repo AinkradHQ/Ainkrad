@@ -82,6 +82,7 @@ impl Session {
             redactor,
             root: format!("{}/", work.display()),
             written: applied.written,
+            switch: None,
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;

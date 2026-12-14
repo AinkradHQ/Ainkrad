@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{DeviceId, ProjectId, SessionId};
+use crate::ids::{DeviceId, LoginId, ProjectId, SessionId};
 
 /// Where a session is in its life.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +52,9 @@ pub struct Session {
     pub branches: Vec<SessionBranch>,
     /// The agent's ACP mode id, if one was set.
     pub mode: Option<String>,
+    /// The agent account it runs on; `None` when Core holds none for its agent.
+    #[serde(default)]
+    pub login_id: Option<LoginId>,
     /// The open permission request, while [`SessionState::Asking`].
     pub pending_ask: Option<Ask>,
     /// Tokens and cost so far.
@@ -184,6 +187,13 @@ pub enum Update {
         /// reports it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<Value>,
+        /// The agent's refusal, for `stop_reason` `error`: a usage limit, a rejected login.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        /// With `error`: the Core account the agent ran on, when it had one. Only the agent's own
+        /// refusals carry it, so only they can mark an account limited or expired.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login_id: Option<LoginId>,
     },
     /// The session changed state.
     State {
@@ -192,6 +202,10 @@ pub enum Update {
         /// Why, for [`SessionState::Failed`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// When the agent itself refused to open or load the session: the Core account it ran on.
+        /// A workspace or git failure never carries it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login_id: Option<LoginId>,
     },
     /// The session's branches after a turn or a push.
     Branches {
@@ -204,6 +218,11 @@ pub enum Update {
         /// out for a single repo.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         repos: Vec<RepoBranches>,
+    },
+    /// A quiet line for the person, like "Switched to work@example.com".
+    Note {
+        /// The line.
+        text: String,
     },
     /// The machine dropped the rows from `from` to `to` (its buffer overflowed).
     Gap {

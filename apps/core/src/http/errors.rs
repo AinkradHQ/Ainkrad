@@ -49,6 +49,10 @@ pub fn envelope(response: Response, error: &laravel::Error, _request: &Request) 
             "Too many tries. Wait a minute, then try again.",
         ),
         503 => (ErrorCode::RunnerOffline, "That machine isn't connected."),
+        504 => (
+            ErrorCode::RunnerTimeout,
+            "The machine didn't answer in time. Try again.",
+        ),
         s if s >= 500 => (
             ErrorCode::Unknown("server_error".into()),
             "Something went wrong in Core. Its log says what.",

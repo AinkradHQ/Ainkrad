@@ -1,7 +1,7 @@
 //! What people do to a running session: a prompt, an answer, a cancel, a mode, a setting, the
 //! end. Each moves the session first and then tells its machine (see [`send_moved`]).
 
-use ainkrad_protocol::api::{SessionState, Update};
+use ainkrad_protocol::api::{Ask, SessionState, Update};
 use ainkrad_protocol::link::Down;
 use laravel::db;
 use laravel::model::update;
@@ -9,7 +9,7 @@ use laravel::model::update;
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
-use crate::models::Session;
+use crate::models::{Session, State};
 use crate::session_state::{self, Action, Input, Snapshot};
 use crate::session_updates;
 
@@ -90,12 +90,67 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
         ask_id: ask_id.clone(),
         option_id: option_id.clone(),
     };
+    let hub = laravel::resolve::<Hub>().await?;
+    if !hub.online(&session.runner_id) {
+        return Err(problem(503, "That machine isn't connected."));
+    }
+    // Checked again under the session's lock, so an automatic answer and a person's can't both
+    // go out: the second finds the question answered.
+    let (mut fresh, before) = db::transaction(async |_| {
+        let mut fresh = session_updates::locked(&session.id).await?;
+        let open = fresh.state == State::Asking
+            && session_state::pending_ask_id(&fresh.pending_ask).as_deref() == Some(&ask_id);
+        if !open {
+            return Err(problem(409, "That question isn't open any more."));
+        }
+        let before = Snapshot::of(&fresh);
+        let mut after = before.clone();
+        session_state::apply(&mut after, Input::Row(&row));
+        session_updates::save(&mut fresh, after).await?;
+        Ok((fresh, before))
+    })
+    .await?;
     let frame = Down::SessionAnswer {
-        session_id: session.id.clone().into(),
+        session_id: fresh.id.clone().into(),
         ask_id,
         option_id,
     };
-    send_moved(session, Input::Row(&row), frame).await
+    if hub.send(&fresh.runner_id, frame).await {
+        return Ok(());
+    }
+    db::transaction(async |_| session_updates::save(&mut fresh, before).await).await?;
+    Err(problem(503, "That machine isn't connected."))
+}
+
+/// Answers the open ask at once with its `allow_once` option, as a person would, when the
+/// session allows its tool's kind. Other asks stay open.
+pub async fn answer_if_allowed(session: Session) -> laravel::Result<()> {
+    if session.state != State::Asking {
+        return Ok(());
+    }
+    let Some(ask) = session_state::pending(&session.pending_ask) else {
+        return Ok(());
+    };
+    match allowed_option(&session.allow.0, &ask) {
+        Some(option_id) => answer(session, ask.ask_id, option_id).await,
+        None => Ok(()),
+    }
+}
+
+/// The ask's `allow_once` option, if its tool call's kind is in one of the lanes in `allow`.
+fn allowed_option(allow: &[String], ask: &Ask) -> Option<String> {
+    let lane = match ask.tool_call["kind"].as_str()? {
+        "read" | "search" | "fetch" => "read",
+        "edit" | "delete" | "move" => "edit",
+        "execute" => "execute",
+        _ => return None,
+    };
+    allow.iter().any(|allowed| allowed == lane).then_some(())?;
+    let once = ask
+        .options
+        .iter()
+        .find(|option| option.kind == "allow_once")?;
+    Some(once.option_id.clone())
 }
 
 /// Stops the current turn; the machine reports how it ended.
@@ -212,4 +267,51 @@ async fn moved(mut session: Session, input: Input<'_>) -> laravel::Result<()> {
         db::transaction(async |_| session_updates::save(&mut session, snapshot).await).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_allowed_kind_with_an_allow_once_option_is_answered() {
+        let ask = |kind: &str, options: serde_json::Value| -> Ask {
+            serde_json::from_value(serde_json::json!({ "ask_id": "a1",
+                "tool_call": { "kind": kind }, "options": options }))
+            .unwrap()
+        };
+        let both = serde_json::json!([{ "option_id": "always", "name": "Always", "kind": "allow_always" },
+            { "option_id": "once", "name": "Allow", "kind": "allow_once" }]);
+        let allow = ["read".to_owned(), "edit".to_owned()];
+        assert_eq!(
+            allowed_option(&allow, &ask("edit", both.clone())),
+            Some("once".into())
+        );
+        assert_eq!(allowed_option(&allow, &ask("execute", both.clone())), None);
+        // Each lane covers its kinds; thinking and anything unknown always ask.
+        for kind in ["search", "fetch", "delete", "move"] {
+            assert_eq!(
+                allowed_option(&allow, &ask(kind, both.clone())),
+                Some("once".into()),
+                "{kind}"
+            );
+        }
+        let all = ["read".to_owned(), "edit".to_owned(), "execute".to_owned()];
+        assert_eq!(
+            allowed_option(&all, &ask("execute", both.clone())),
+            Some("once".into())
+        );
+        for kind in ["think", "switch_mode", "other"] {
+            assert_eq!(
+                allowed_option(&all, &ask(kind, both.clone())),
+                None,
+                "{kind}"
+            );
+        }
+        assert_eq!(allowed_option(&[], &ask("edit", both)), None);
+        let no_once =
+            serde_json::json!([{ "option_id": "no", "name": "Reject", "kind": "reject_once" }]);
+        assert_eq!(allowed_option(&allow, &ask("read", no_once)), None);
+    }
 }

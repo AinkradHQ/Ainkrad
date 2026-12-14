@@ -83,12 +83,18 @@ const NO_PUSH: &str = "Never push and never open pull requests: the person does 
 pub(super) fn instructions(start: &SessionStart) -> Option<String> {
     // A branch to start on is for a single repo; across repos each worktree starts detached.
     let on_a_branch = start.repos.len() < 2 && start.branch.is_some();
-    match start.repos.as_slice() {
+    let text = match start.repos.as_slice() {
         _ if on_a_branch => None,
         [] => start.repo_url.as_ref().map(|_| branching(&start.base)),
         [one] => Some(branching(one.base.as_deref().unwrap_or(&start.base))),
         many => Some(branching_across(many, &start.base, start.focus.as_deref())),
-    }
+    }?;
+    Some(match &start.branch_prefix {
+        Some(prefix) => format!(
+            "{text} Start every branch name with `{prefix}`, like `{prefix}fix/login-redirect`."
+        ),
+        None => text,
+    })
 }
 
 fn origin(base: &str) -> String {
@@ -204,5 +210,12 @@ mod tests {
             single.starts_with("You work in a git worktree that starts detached at origin/main.")
         );
         assert!(instructions(&start(json!([]), Some("fix/a"))).is_none());
+        let mut prefixed = start(json!([]), None);
+        prefixed.branch_prefix = Some("ahmed/".into());
+        assert!(
+            instructions(&prefixed).unwrap().ends_with(
+                "Start every branch name with `ahmed/`, like `ahmed/fix/login-redirect`."
+            )
+        );
     }
 }

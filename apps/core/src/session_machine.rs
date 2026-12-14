@@ -111,6 +111,8 @@ pub async fn open_pr(
     mut session: Session,
     repo: Option<String>,
     branch: Option<String>,
+    draft: bool,
+    reviewers: &[String],
 ) -> laravel::Result<Session> {
     check(&session, Action::Files, BUSY)?;
     let repo = pick(&session, repo.as_deref())?
@@ -146,7 +148,15 @@ pub async fn open_pr(
         "From an AI Session. Its task:\n\n> {}",
         session.prompt.replace('\n', "\n> ")
     );
-    let pr = crate::github::open_pr(&repo.url, &pushed.branch, base, &title, &body).await?;
+    let pr = crate::github::open_pr(
+        &repo.url,
+        &pushed.branch,
+        base,
+        (&title, &body),
+        draft,
+        reviewers,
+    )
+    .await?;
     let known = (session.branches.0.iter()).any(|b| b.pr_url.as_ref() == Some(&pr));
     save_branches(&mut session, None, (&tag, &pushed.branch), Some(pr.clone())).await?;
     // For the project's timeline: a pull request found open again isn't news.

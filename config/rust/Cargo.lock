@@ -62,6 +62,7 @@ dependencies = [
  "futures-util",
  "jiff",
  "regex",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "serde",

@@ -26,6 +26,7 @@ pub fn list(json: bool) -> Result<()> {
                 m.name.clone(),
                 if m.online { "online" } else { "offline" }.into(),
                 m.platform.clone(),
+                m.slots.map_or_else(|| "-".into(), |n| n.to_string()),
                 if ready.is_empty() {
                     "-".into()
                 } else {
@@ -33,7 +34,10 @@ pub fn list(json: bool) -> Result<()> {
                 },
             ]
         });
-        table(&["NAME", "STATUS", "PLATFORM", "AGENTS READY"], rows)
+        table(
+            &["NAME", "STATUS", "PLATFORM", "SLOTS", "AGENTS READY"],
+            rows,
+        )
     });
     Ok(())
 }

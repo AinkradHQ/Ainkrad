@@ -56,6 +56,12 @@ fn up_frames_match_contract() {
 
 #[test]
 fn down_frames_match_contract() {
+    round_trip::<Down>(json!({ "t": "runner.slots", "req": 3, "slots": 6 }));
+    round_trip::<Down>(json!({ "t": "session.login", "session_id": "ses_1",
+        "login": { "id": "lgn_1", "version": 2, "env": { "CLAUDE_CODE_OAUTH_TOKEN": "t" } }, "note": "Switched to b" }));
+    round_trip::<Down>(
+        json!({ "t": "session.login", "session_id": "ses_1", "note": "Stays pinned" }),
+    );
     round_trip::<Down>(
         json!({ "t": "welcome", "runner_id": "dev_1", "ack": [{ "session_id": "ses_1", "seq": 12 }] }),
     );

@@ -35,9 +35,12 @@ pub async fn ingest(
     if owned(runner, session_id).await?.is_none() {
         return Ok(None);
     }
-    let last = db::transaction(async |_| {
+    let (last, session, refusal) = db::transaction(async |_| {
         let mut session = locked(session_id).await?;
         let mut last = last_seq(session_id).await?;
+        // The agent's own refusal (the machine names the account it ran on): a usage limit or a
+        // rejected login may switch the account. Only the batch's last one counts.
+        let mut refusal = None;
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
         // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
@@ -63,15 +66,39 @@ pub async fn ingest(
                 })
                 .await?;
             changed |= session_state::apply(&mut snapshot, Input::Row(&row.update));
+            if let Update::TurnEnd {
+                error: Some(error),
+                login_id: Some(login),
+                ..
+            }
+            | Update::State {
+                error: Some(error),
+                login_id: Some(login),
+                ..
+            } = &row.update
+            {
+                refusal = Some((error.clone(), login.to_string()));
+            }
             event_log::append("session.update", session_id, &row).await?;
             last = row.seq as i64;
         }
         if changed {
             save(&mut session, snapshot).await?;
         }
-        Ok(last)
+        Ok((last, session, refusal))
     })
     .await?;
+    // Apart from the ack, which never waits on it: it reads accounts and tells the machine over
+    // this same link. The rows are stored either way; an ask that wasn't answered stays open.
+    laravel::task::spawn(async move {
+        if let Some((error, login)) = refusal {
+            crate::login_switch::after_refusal(&session, &error, &login).await;
+        }
+        let id = session.id.clone();
+        if let Err(error) = crate::session_actions::answer_if_allowed(session).await {
+            tracing::warn!(session = %id, %error, "couldn't answer an allowed ask");
+        }
+    });
     Ok(Some(Ack {
         session_id: session_id.to_owned().into(),
         seq: last.max(0) as u64,

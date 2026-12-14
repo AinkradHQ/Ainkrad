@@ -247,3 +247,96 @@ async fn app_tokens_cant_open_the_link(app: Application) {
         .await
         .assert_status(401);
 }
+
+#[laravel::test]
+async fn slots_change_through_the_link_and_come_back_in_its_hello(app: Application) {
+    let (app_token, _) = paired(&app, "app").await;
+    let (runner_token, runner_id) = paired(&app, "runner").await;
+    let path = format!("/api/runners/{runner_id}");
+    // Offline: the house 503.
+    app.patch(&path)
+        .token(&app_token)
+        .json(json!({ "slots": 6 }))
+        .await
+        .assert_status(503)
+        .assert_json(json!({ "error": { "code": "runner_offline" } }));
+
+    let core_url = serve(&app).await;
+    let mut socket = raw(&core_url, &runner_token).await;
+    let said = serde_json::to_string(&hello()).unwrap();
+    socket.send(Message::text(said)).await.unwrap();
+    assert!(matches!(
+        next_down(&mut socket).await,
+        Some(Down::Welcome { .. })
+    ));
+    for slots in [0, 17] {
+        app.patch(&path)
+            .token(&app_token)
+            .json(json!({ "slots": slots }))
+            .await
+            .assert_unprocessable();
+    }
+
+    // The machine says hello again with the new count, then answers.
+    let (changed, ()) = tokio::join!(
+        app.patch(&path)
+            .token(&app_token)
+            .json(json!({ "slots": 6 })),
+        async {
+            let mut frame = next_down(&mut socket).await;
+            while frame == Some(Down::Ping) {
+                frame = next_down(&mut socket).await;
+            }
+            let Some(Down::RunnerSlots { req, slots: 6 }) = frame else {
+                panic!("no slots request: {frame:?}")
+            };
+            let Up::Hello {
+                version,
+                platform,
+                agents,
+                sessions,
+                ..
+            } = hello()
+            else {
+                unreachable!()
+            };
+            let again = Up::Hello {
+                version,
+                platform,
+                agents,
+                sessions,
+                slots: Some(6),
+            };
+            let reply = Up::Reply {
+                req,
+                ok: true,
+                data: None,
+                error: None,
+                code: None,
+            };
+            for frame in [again, reply] {
+                let text = serde_json::to_string(&frame).unwrap();
+                socket.send(Message::text(text)).await.unwrap();
+            }
+        }
+    );
+    changed
+        .assert_ok()
+        .assert_json(json!({ "id": runner_id, "online": true, "slots": 6 }));
+    let events = app.get("/api/events").token(&app_token).await.json();
+    let online: Vec<_> = (events.as_array().unwrap().iter())
+        .filter(|event| event["kind"] == "runner.online")
+        .map(|event| event["data"]["slots"].clone())
+        .collect();
+    assert_eq!(online, [json!(3), json!(6)]);
+
+    // A linked machine that doesn't answer (an older one skips the frame) is a timeout, not offline.
+    let hub = laravel::resolve::<app::hub::Hub>().await.unwrap();
+    hub.set_reply_within(Duration::from_millis(200));
+    app.patch(&path)
+        .token(&app_token)
+        .json(json!({ "slots": 2 }))
+        .await
+        .assert_status(504)
+        .assert_json(json!({ "error": { "code": "runner_timeout" } }));
+}

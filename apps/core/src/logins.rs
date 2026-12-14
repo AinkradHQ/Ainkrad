@@ -1,146 +1,325 @@
-//! Agent logins held for every machine (E2-9). The owner stores one with `ainkrad login <agent>`
-//! or pastes an API key; a machine stores one it made or a copy the agent refreshed. Each
-//! `session.start` carries its agent's login. Values are encrypted with APP_KEY and never leave
-//! Core except inside a `session.start`.
+//! Agent accounts held for every machine (E2-9, M2 E3-7 C6). An agent may have several, tried in
+//! priority order: a session runs on its agent's first usable account, or one the person pinned.
+//! The owner adds one with `ainkrad login <agent>` or pastes an API key; a machine adds one it
+//! made, or sends back a copy the agent refreshed. Values are encrypted with APP_KEY and never
+//! leave Core except inside a `session.start`.
 
 use std::collections::BTreeMap;
 
 use ainkrad_protocol::api::{LoginInfo, LoginValue};
+use ainkrad_protocol::ids::LoginId;
 use ainkrad_protocol::link::Login as StartLogin;
 use laravel::db;
 use laravel::model::{create, update};
+use laravel::time::Timestamp;
+use serde_json::json;
 
+use crate::event_log;
 use crate::http::errors::problem;
-use crate::models::{Device, Login, Secret};
+use crate::models::{AccountState, Device, Login, Secret};
 
 /// Everything a login may hold, files included: an `auth.json` is a few KB.
 const MAX_BYTES: usize = 1 << 20;
+/// GitHub's own accounts: they have their own endpoints.
+const GITHUB: &str = "github";
 
-/// What `PUT /logins/{agent}` and `PUT /runner/logins/{agent}` change.
-pub struct Change {
-    pub agent: String,
-    pub value: LoginValue,
-    /// A machine's refreshed copy: refused when Core already holds a newer version.
-    pub base_version: Option<u64>,
-}
-
-/// Every stored login, without values.
+/// Every agent account, by agent and priority, without values.
 pub async fn list() -> laravel::Result<Vec<LoginInfo>> {
-    let logins = Login::query()
-        .filter(Login::kind.ne("oauth"))
-        .oldest(Login::name)
+    let accounts = Login::query()
+        .filter(Login::agent.ne(GITHUB))
+        .oldest(Login::agent)
+        .oldest(Login::priority)
         .get()
         .await?;
-    Ok(logins.iter().map(info).collect())
+    Ok(accounts.iter().map(Login::to_api).collect())
 }
 
-/// Stores a login and returns its new version.
-pub async fn store(change: Change, by: &Device) -> laravel::Result<u64> {
-    check_agent(&change.agent)?;
-    let (kind, secret) = secret_for(&change.agent, change.value)?;
+/// Adds an account after the agent's others. Without a label it is "Account N".
+pub async fn add(
+    agent: String,
+    label: Option<String>,
+    value: LoginValue,
+    by: &Device,
+) -> laravel::Result<LoginInfo> {
+    check_agent(&agent)?;
+    let (kind, secret) = secret_for(&agent, value)?;
     db::transaction(async |_| {
-        // ponytail: two machines refreshing in the same moment can both pass this check; the
-        // later write wins and the earlier copy re-uploads on its next change. Lock the row if
-        // that ever matters.
-        match Login::find(&change.agent).await? {
-            Some(mut login) => {
-                if change
-                    .base_version
-                    .is_some_and(|base| base < version(&login))
-                {
-                    return Err(problem(409, "Core holds a newer copy of this login."));
-                }
-                let next = login.version + 1;
-                update!(login {
-                    kind: kind,
-                    value: secret,
-                    version: next,
-                    updated_by: by.id.clone(),
-                })
-                .await?;
-                crate::event_log::append("login.updated", &login.name, info(&login)).await?;
-                Ok(version(&login))
-            }
-            None => {
-                let login = create!(Login {
-                    name: change.agent.clone(),
-                    kind: kind,
-                    value: secret,
-                    version: 1,
-                    updated_by: by.id.clone(),
-                    meta: None,
-                })
-                .await?;
-                crate::event_log::append("login.updated", &login.name, info(&login)).await?;
-                Ok(version(&login))
-            }
-        }
+        let order = locked_order(&agent).await?;
+        let place = order.len() + 1;
+        let account = create!(Login {
+            id: String::from(LoginId::generate()),
+            agent: agent.clone(),
+            label: label.clone().unwrap_or_else(|| format!("Account {place}")),
+            priority: i32::try_from(place).unwrap_or(i32::MAX),
+            state: AccountState::Ready,
+            limited_until: None,
+            kind: kind.clone(),
+            value: secret.clone(),
+            version: 1,
+            updated_by: by.id.clone(),
+            meta: None,
+        })
+        .await?;
+        event_log::append("login.updated", &account.id, account.to_api()).await?;
+        Ok(account.to_api())
     })
     .await
 }
 
-/// Deletes it: machines fall back to their own CLI login.
-/// Never loads the row, so one that no longer decrypts (APP_KEY changed) can still go.
-pub async fn delete(agent: &str) -> laravel::Result<()> {
-    check_agent(agent)?;
+/// A machine's refreshed copy of an account. Refused when Core holds a newer version. Returns
+/// the new version.
+pub async fn refresh(
+    id: &str,
+    value: LoginValue,
+    base_version: Option<u64>,
+    by: &Device,
+) -> laravel::Result<u64> {
     db::transaction(async |_| {
-        let deleted = db::table("logins")
-            .filter(db::col("name").eq(agent))
+        // ponytail: two machines refreshing in the same moment can both pass this check; the
+        // later write wins and the earlier copy re-uploads on its next change. Lock the row if
+        // that ever matters.
+        let mut account = agent_account(id).await?;
+        let (kind, secret) = secret_for(&account.agent, value)?;
+        let version = u64::try_from(account.version).unwrap_or_default();
+        if base_version.is_some_and(|base| base < version) {
+            return Err(problem(409, "Core holds a newer copy of this login."));
+        }
+        let next = account.version + 1;
+        update!(account {
+            kind: kind,
+            value: secret,
+            version: next,
+            updated_by: by.id.clone(),
+        })
+        .await?;
+        event_log::append("login.updated", &account.id, account.to_api()).await?;
+        Ok(version + 1)
+    })
+    .await
+}
+
+/// Logs in to an account again: its value is replaced, its label and place kept, and it is ready
+/// again.
+pub async fn replace(
+    id: &str,
+    agent: &str,
+    value: LoginValue,
+    by: &Device,
+) -> laravel::Result<LoginInfo> {
+    db::transaction(async |_| {
+        let mut account = agent_account(id).await?;
+        if account.agent != agent {
+            return Err(problem(422, "That account belongs to another agent."));
+        }
+        let (kind, secret) = secret_for(&account.agent, value)?;
+        let next = account.version + 1;
+        update!(account {
+            kind: kind,
+            value: secret,
+            version: next,
+            state: AccountState::Ready,
+            limited_until: None,
+            updated_by: by.id.clone(),
+        })
+        .await?;
+        event_log::append("login.updated", &account.id, account.to_api()).await?;
+        Ok(account.to_api())
+    })
+    .await
+}
+
+/// Renames an account, or moves it to `priority` (1 first; past the end is last), numbering the
+/// agent's other accounts again around it.
+pub async fn edit(
+    id: &str,
+    label: Option<String>,
+    priority: Option<u32>,
+) -> laravel::Result<LoginInfo> {
+    db::transaction(async |_| {
+        let mut account = agent_account(id).await?;
+        if let Some(label) = label {
+            update!(account { label }).await?;
+        }
+        if let Some(priority) = priority {
+            place(&account.agent, id, priority).await?;
+        }
+        let account = agent_account(id).await?;
+        event_log::append("login.updated", &account.id, account.to_api()).await?;
+        Ok(account.to_api())
+    })
+    .await
+}
+
+/// Deletes an account; with none left, machines fall back to their own CLI login. Never loads
+/// the row, so one that no longer decrypts (APP_KEY changed) can still go.
+pub async fn delete(id: &str) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        let agent: Option<String> = db::table("logins")
+            .filter(db::col("id").eq(id) & db::col("agent").ne(GITHUB))
+            .value("agent")
+            .await?;
+        let Some(agent) = agent else {
+            return Err(problem(404, "Core holds no such account."));
+        };
+        lock(&agent).await?;
+        db::table("logins")
+            .filter(db::col("id").eq(id))
             .delete()
             .await?;
-        if deleted == 0 {
-            return Err(problem(404, "Core holds no login for that agent."));
-        }
-        // Apps redraw which agents use Core's login.
-        crate::event_log::append(
-            "login.deleted",
-            agent,
-            serde_json::json!({ "agent": agent }),
-        )
-        .await?;
+        renumber(&locked_order(&agent).await?).await?;
+        event_log::append("login.deleted", id, json!({ "id": id, "agent": agent })).await?;
         Ok(())
     })
     .await
 }
 
-/// The login a `session.start` for `agent` carries, if Core holds one.
-/// A login that doesn't decrypt is left out, so the session still starts on the machine's own
-/// login instead of failing.
-pub async fn for_start(agent: &str) -> laravel::Result<Option<StartLogin>> {
-    if agent == "github" {
+/// The agent's first usable account, other than `except`. One that no longer decrypts is
+/// skipped.
+pub async fn first_usable(agent: &str, except: Option<&str>) -> laravel::Result<Option<Login>> {
+    if agent == GITHUB {
         return Ok(None);
     }
-    let login = match Login::find(agent).await {
-        Ok(Some(login)) => login,
-        Ok(None) => return Ok(None),
-        Err(error) => {
-            tracing::warn!(agent, %error, "left out a login Core can't read; was APP_KEY changed?");
-            return Ok(None);
+    for id in db::table("logins")
+        .filter(db::col("agent").eq(agent))
+        .order_by(db::col("priority").asc())
+        .pluck::<String>("id")
+        .await?
+    {
+        if Some(id.as_str()) == except {
+            continue;
         }
+        if let Some(account) = readable(&id).await
+            && account.usable()
+        {
+            return Ok(Some(account));
+        }
+    }
+    Ok(None)
+}
+
+/// The account, if it exists and decrypts.
+pub async fn readable(id: &str) -> Option<Login> {
+    match Login::find(id).await {
+        Ok(Some(account)) if account.value.agent == account.agent => Some(account),
+        Ok(Some(account)) => {
+            tracing::warn!(id, agent = %account.agent, "skipped a login stored for another agent");
+            None
+        }
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(id, %error, "left out a login Core can't read; was APP_KEY changed?");
+            None
+        }
+    }
+}
+
+/// What a `session.start` (or a switch) carries of an account.
+pub fn for_start(account: &Login) -> StartLogin {
+    StartLogin {
+        id: Some(account.id.clone().into()),
+        version: u64::try_from(account.version).unwrap_or_default(),
+        env: account.value.env.clone(),
+        files: account.value.files.clone(),
+    }
+}
+
+/// Marks the account limited until `until`, or expired (`until` `None`), and says so.
+pub async fn mark(account: &mut Login, until: Option<Timestamp>) -> laravel::Result<()> {
+    let state = match until {
+        Some(_) => AccountState::Limited,
+        None => AccountState::Expired,
     };
-    if login.value.agent != login.name {
-        tracing::warn!(agent, "skipped a login stored for another agent");
-        return Ok(None);
-    }
-    Ok(Some(StartLogin {
-        version: version(&login),
-        env: login.value.env.clone(),
-        files: login.value.files.clone(),
-    }))
+    update!(account {
+        state,
+        limited_until: until
+    })
+    .await?;
+    event_log::append("login.updated", &account.id, account.to_api()).await?;
+    Ok(())
 }
 
-fn info(login: &Login) -> LoginInfo {
-    LoginInfo {
-        agent: login.name.clone(),
-        kind: login.kind.clone(),
-        version: version(login),
-        updated_at: login.updated_at,
-        updated_by: login.updated_by.clone().into(),
+/// Moves `id` to `priority` among `agent`'s rows (1 first; past the end is last), numbering the
+/// others again around it. Call inside a transaction.
+pub(crate) async fn place(agent: &str, id: &str, priority: u32) -> laravel::Result<()> {
+    let mut order = locked_order(agent).await?;
+    order.retain(|other| other != id);
+    let at = (priority.max(1) as usize - 1).min(order.len());
+    order.insert(at, id.to_owned());
+    renumber(&order).await
+}
+
+/// An agent account (not GitHub's), or 404.
+async fn agent_account(id: &str) -> laravel::Result<Login> {
+    match Login::find(id).await? {
+        Some(account) if account.agent != GITHUB => Ok(account),
+        _ => Err(problem(404, "Core holds no such account.")),
     }
 }
 
-fn version(login: &Login) -> u64 {
-    u64::try_from(login.version).unwrap_or_default()
+/// The agent's account ids in priority order, after [`lock`]ing the agent.
+pub(crate) async fn locked_order(agent: &str) -> laravel::Result<Vec<String>> {
+    lock(agent).await?;
+    db::table("logins")
+        .filter(db::col("agent").eq(agent))
+        .order_by(db::col("priority").asc())
+        .pluck("id")
+        .await
+}
+
+/// Serializes changes to an agent's order (an add, a move, a delete) until the transaction
+/// ends, including an add that a row lock couldn't see coming. Call inside a transaction.
+pub(crate) async fn lock(agent: &str) -> laravel::Result<()> {
+    let key = format!("logins:{agent}");
+    db::query!("SELECT pg_advisory_xact_lock(hashtext({key}))")
+        .statement()
+        .await?;
+    Ok(())
+}
+
+/// Gives each id its place in `order` as its priority, from 1.
+pub(crate) async fn renumber(order: &[String]) -> laravel::Result<()> {
+    for (place, id) in order.iter().enumerate() {
+        let priority = i32::try_from(place + 1).unwrap_or(i32::MAX);
+        db::table("logins")
+            .filter(db::col("id").eq(id.as_str()))
+            .update(db::values! { "priority": priority })
+            .await?;
+    }
+    Ok(())
+}
+
+/// Turns the logins table from one row per agent into accounts (migration
+/// `2026_12_14_000003`): each login so far becomes its agent's first account, labelled
+/// "Account 1", or with its GitHub user for GitHub's.
+pub async fn make_accounts() -> laravel::Result<()> {
+    db::query!(
+        "ALTER TABLE logins ADD COLUMN id varchar(255), ADD COLUMN agent varchar(255), \
+         ADD COLUMN label varchar(255), ADD COLUMN priority integer NOT NULL DEFAULT 1, \
+         ADD COLUMN state varchar(255) NOT NULL DEFAULT 'ready', ADD COLUMN limited_until timestamp(6)"
+    )
+    .statement()
+    .await?;
+    let names: Vec<String> = db::table("logins").pluck("name").await?;
+    for name in names {
+        let id = String::from(LoginId::generate());
+        db::query!(
+            "UPDATE logins SET id = {id}, agent = name, \
+             label = COALESCE(meta->>'login', 'Account 1') WHERE name = {name}"
+        )
+        .statement()
+        .await?;
+    }
+    db::query!(
+        "ALTER TABLE logins DROP CONSTRAINT logins_pkey, DROP COLUMN name, \
+         ALTER COLUMN id SET NOT NULL, ALTER COLUMN agent SET NOT NULL, \
+         ALTER COLUMN label SET NOT NULL, ADD PRIMARY KEY (id)"
+    )
+    .statement()
+    .await?;
+    db::query!("CREATE INDEX logins_agent_priority_index ON logins (agent, priority)")
+        .statement()
+        .await?;
+    Ok(())
 }
 
 /// Agent names name a row and a folder on each machine.

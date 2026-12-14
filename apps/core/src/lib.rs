@@ -11,6 +11,7 @@ pub mod github;
 pub mod http;
 pub mod hub;
 pub mod listeners;
+pub mod login_switch;
 pub mod logins;
 pub mod models;
 pub mod pairing;

@@ -184,6 +184,7 @@ impl Outbox {
                     Update::State {
                         state: SessionState::Interrupted,
                         error: None,
+                        login_id: None,
                     },
                 );
             }

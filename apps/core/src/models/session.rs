@@ -76,6 +76,14 @@ pub struct Session {
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub model: Option<String>,
+    /// Tool kinds Core allows without asking (`read`, `edit`, `execute`).
+    pub allow: Json<Vec<String>>,
+    /// Put before every branch name its agent makes, like `ahmed/`.
+    pub branch_prefix: Option<String>,
+    /// The agent account it runs on, when Core holds one.
+    pub login_id: Option<String>,
+    /// The person chose the account: it never switches.
+    pub login_pinned: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -117,6 +125,7 @@ impl Session {
             branch: self.branch.clone(),
             branches: self.branches.0.clone(),
             mode: self.mode.clone(),
+            login_id: self.login_id.clone().map(Into::into),
             pending_ask: self
                 .pending_ask
                 .clone()

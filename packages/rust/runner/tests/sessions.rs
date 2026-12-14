@@ -71,6 +71,7 @@ fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
         login: None,
         github: None,
         resume: None,
+        branch_prefix: None,
     };
     (id, Down::SessionStart(Box::new(start)))
 }
@@ -311,6 +312,7 @@ fn failure(frame: Up) -> Option<(SessionId, String)> {
         Update::State {
             state: SessionState::Failed,
             error,
+            ..
         } => Some((session_id.clone(), error.unwrap_or_default())),
         _ => None,
     })

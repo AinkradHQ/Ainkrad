@@ -54,11 +54,10 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $since: GitTimesta
 /// [`FRESH`] minutes or `refresh` asks (at most once a minute per repo). Which branches a live
 /// session has is read fresh, never cached.
 pub async fn facts(project: &Project, refresh: bool) -> laravel::Result<ProjectFacts> {
-    let token = github::token().await;
     let sessions = project_branches::live_sessions(&project.id).await?;
     let mut repos = Vec::with_capacity(project.repos.len());
     for repo in &project.repos {
-        let mut facts = repo_facts(repo, token.as_deref(), refresh).await?;
+        let mut facts = repo_facts(repo, refresh).await?;
         let used = project_branches::used_in(&sessions, &repo.repo_url);
         for branch in &mut facts.branches {
             branch.in_session = used.contains(&branch.name);
@@ -80,15 +79,11 @@ pub fn cache_key(owner: &str, name: &str) -> String {
     )
 }
 
-async fn repo_facts(
-    repo: &ProjectRepo,
-    token: Option<&str>,
-    refresh: bool,
-) -> laravel::Result<RepoFacts> {
+async fn repo_facts(repo: &ProjectRepo, refresh: bool) -> laravel::Result<RepoFacts> {
     let Some((owner, name)) = github::github_repo(&repo.repo_url) else {
         return Ok(cant_fetch(&repo.name, NOT_GITHUB));
     };
-    let Some(token) = token else {
+    let Some(token) = github::connections::token_for(Some(&owner)).await else {
         return Ok(cant_fetch(&repo.name, NO_LOGIN));
     };
     let key = cache_key(&owner, &name);
@@ -102,7 +97,7 @@ async fn repo_facts(
     let mut facts = match cached {
         Some(facts) => facts,
         None => {
-            let facts = fetch(&owner, &name, token).await;
+            let facts = fetch(&owner, &name, &token).await;
             // Only whole facts are kept: a pending count or a failure is asked again next time.
             if facts.fetch_state == FetchState::Ok && !facts.pending {
                 cache::put(&key, &facts, FRESH.minutes()).await?;
