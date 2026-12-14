@@ -78,6 +78,10 @@ id!(
     SessionId, "ses"
 );
 id!(
+    /// An agent account Core holds: `lgn_…`.
+    LoginId, "lgn"
+);
+id!(
     /// An app, a laptop or a machine: `dev_…`. A machine is a device of kind `runner`.
     DeviceId, "dev"
 );

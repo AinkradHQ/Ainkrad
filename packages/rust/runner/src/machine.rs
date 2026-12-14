@@ -1,6 +1,7 @@
 //! `ainkrad machine run`: what the machine service runs. It keeps the link to Core up until
 //! it is stopped (Ctrl-C, SIGTERM) or removed from Core.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -28,7 +29,7 @@ pub fn run(state: &State) -> Result<()> {
 
     runtime.block_on(async {
         let mut terminate = signal(SignalKind::terminate()).map_err(io)?;
-        let (down, mut from_core) = mpsc::channel::<Down>(256);
+        let (down, from_core) = mpsc::channel::<Down>(256);
         let (to_core, up) = mpsc::channel::<Up>(256);
         // Checked before connecting, so the first hello already says which agents work. Later
         // checks reach Core with the next hello, after a reconnect.
@@ -51,25 +52,29 @@ pub fn run(state: &State) -> Result<()> {
             }
         });
         // The same count the sessions use, so Core never plans on a slot this machine lacks.
-        let slots = u32::try_from(config.max_sessions.max(1)).ok();
-        let mut sessions = Sessions::new(state.dir(), config, &credentials.token, to_core);
+        let slots = Arc::new(AtomicU32::new(
+            u32::try_from(config.max_sessions.max(1)).unwrap_or(1),
+        ));
+        let sessions = Sessions::new(state.dir(), config, &credentials.token, to_core.clone());
         let outbox = sessions.outbox();
-        tokio::spawn(async move {
-            while let Some(frame) = from_core.recv().await {
-                // Frames can carry logins and tokens: log the type only.
-                tracing::info!(frame = frame_type(&frame), "frame from Core");
-                sessions.handle(frame);
-            }
-        });
-        let hello = || Up::Hello {
+        let said = Arc::clone(&slots);
+        let hello = Arc::new(move || Up::Hello {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform(),
             agents: ready.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             sessions: outbox.marks(),
+            slots: Some(said.load(Ordering::SeqCst)),
+        });
+        let again = Arc::clone(&hello);
+        let frames = Frames {
+            state: state.clone(),
+            sessions,
+            to_core,
             slots,
         };
+        tokio::spawn(frames.take(from_core, move || again()));
         let stopped = tokio::select! {
-            linked = link::run(&credentials, hello, down, up, Backoff::default()) => linked?,
+            linked = link::run(&credentials, || hello(), down, up, Backoff::default()) => linked?,
             _ = tokio::signal::ctrl_c() => Stopped::Shutdown,
             _ = terminate.recv() => Stopped::Shutdown,
         };
@@ -83,6 +88,58 @@ pub fn run(state: &State) -> Result<()> {
     })
 }
 
+/// What takes Core's frames: the sessions, and the machine's own settings.
+struct Frames {
+    state: State,
+    sessions: Sessions,
+    to_core: mpsc::Sender<Up>,
+    /// What `hello` says.
+    slots: Arc<AtomicU32>,
+}
+
+impl Frames {
+    /// Takes every frame until the link's side closes; `hello` is said again when it changes.
+    async fn take(mut self, mut from_core: mpsc::Receiver<Down>, hello: impl Fn() -> Up) {
+        while let Some(frame) = from_core.recv().await {
+            // Frames can carry logins and tokens: log the type only.
+            tracing::info!(frame = frame_type(&frame), "frame from Core");
+            match frame {
+                Down::RunnerSlots { req, slots } => {
+                    let reply = self.set_slots(req, slots, &hello).await;
+                    let _ = self.to_core.send(reply).await;
+                }
+                frame => self.sessions.handle(frame),
+            }
+        }
+    }
+
+    /// Keeps the count in `config.toml`, runs that many from now on, and says hello again before
+    /// the reply, so Core stores the count first.
+    async fn set_slots(&mut self, req: u64, slots: u32, hello: &impl Fn() -> Up) -> Up {
+        let slots = slots.max(1);
+        if let Err(error) = self.state.set_max_sessions(slots as usize) {
+            tracing::warn!(%error, "couldn't save the slots");
+            return Up::Reply {
+                req,
+                ok: false,
+                data: None,
+                error: Some(error.to_string()),
+                code: None,
+            };
+        }
+        self.sessions.resize(slots as usize);
+        self.slots.store(slots, Ordering::SeqCst);
+        let _ = self.to_core.send(hello()).await;
+        Up::Reply {
+            req,
+            ok: true,
+            data: None,
+            error: None,
+            code: None,
+        }
+    }
+}
+
 fn frame_type(frame: &Down) -> &'static str {
     match frame {
         Down::Welcome { .. } => "welcome",
@@ -91,6 +148,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionPrompt { .. } => "session.prompt",
         Down::SessionAnswer { .. } => "session.answer",
         Down::SessionCancel { .. } => "session.cancel",
+        Down::SessionLogin { .. } => "session.login",
         Down::SessionEnd { .. } => "session.end",
         Down::SessionMode { .. } => "session.mode",
         Down::SessionConfig { .. } => "session.config",
@@ -100,7 +158,74 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionRevert { .. } => "session.revert",
         Down::SessionFiles { .. } => "session.files",
         Down::SessionRewind { .. } => "session.rewind",
+        Down::RunnerSlots { .. } => "runner.slots",
         Down::Ping => "ping",
         Down::Unknown => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Config;
+
+    #[tokio::test]
+    async fn new_slots_are_saved_said_in_a_hello_then_answered() {
+        let root = tempfile::tempdir().unwrap();
+        let state = State::at(root.path());
+        state.ensure_config().unwrap();
+        let (to_core, mut sent) = mpsc::channel(8);
+        let config = Config {
+            max_sessions: 4,
+            agents: Default::default(),
+        };
+        let slots = Arc::new(AtomicU32::new(4));
+        let frames = Frames {
+            state: state.clone(),
+            sessions: Sessions::new(state.dir(), config, "ak_run_secret", to_core.clone()),
+            to_core,
+            slots: Arc::clone(&slots),
+        };
+        let (down, from_core) = mpsc::channel(8);
+        let said = Arc::clone(&slots);
+        tokio::spawn(frames.take(from_core, move || Up::Hello {
+            version: "0".into(),
+            platform: "test".into(),
+            agents: vec![],
+            sessions: vec![],
+            slots: Some(said.load(Ordering::SeqCst)),
+        }));
+
+        down.send(Down::RunnerSlots { req: 7, slots: 6 })
+            .await
+            .unwrap();
+        assert!(matches!(
+            sent.recv().await,
+            Some(Up::Hello { slots: Some(6), .. })
+        ));
+        assert!(matches!(
+            sent.recv().await,
+            Some(Up::Reply {
+                req: 7,
+                ok: true,
+                ..
+            })
+        ));
+        assert_eq!(state.config().unwrap().max_sessions, 6);
+
+        // A config that can't be read stays as it is, and Core hears why.
+        std::fs::write(state.config_path(), "max_sessions = 6\n[agents.x\n").unwrap();
+        down.send(Down::RunnerSlots { req: 8, slots: 2 })
+            .await
+            .unwrap();
+        assert!(matches!(
+            sent.recv().await,
+            Some(Up::Reply {
+                req: 8,
+                ok: false,
+                ..
+            })
+        ));
+        assert_eq!(slots.load(Ordering::SeqCst), 6);
     }
 }

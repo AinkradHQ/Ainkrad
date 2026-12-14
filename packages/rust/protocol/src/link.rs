@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{AgentInfo, RepoBranches, SessionState, SessionUpdateRow};
-use crate::ids::{DeviceId, SessionId};
+use crate::ids::{DeviceId, LoginId, SessionId};
 
 /// How long Core waits for a machine's reply to a request; the machine answers within it.
 pub const REPLY_WITHIN: Duration = Duration::from_secs(10);
@@ -24,7 +24,8 @@ pub const PUSH_WITHIN: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum Up {
-    /// The first frame after connecting.
+    /// The first frame after connecting; sent again on a live link when what it reports changed
+    /// (its slots).
     #[serde(rename = "hello")]
     Hello {
         /// The machine's `ainkrad` version.
@@ -189,6 +190,18 @@ pub enum Down {
         /// The option chosen.
         option_id: String,
     },
+    /// From its next turn, run on another account: the agent restarts and loads its session.
+    /// Either way the machine records `note` as a [`crate::api::Update::Note`] row.
+    #[serde(rename = "session.login")]
+    SessionLogin {
+        /// The session.
+        session_id: SessionId,
+        /// The account to switch to; `None` only says `note`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<Login>,
+        /// What the person reads, like "Switched to work@example.com".
+        note: String,
+    },
     /// Stop the current turn.
     #[serde(rename = "session.cancel")]
     SessionCancel {
@@ -298,6 +311,15 @@ pub enum Down {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
     },
+    /// Run `slots` sessions at once from now on, and keep it in `config.toml`. The machine says
+    /// [`Up::Hello`] again with the new count, then answers with [`Up::Reply`].
+    #[serde(rename = "runner.slots")]
+    RunnerSlots {
+        /// Echoed in the reply.
+        req: u64,
+        /// 1 to 16.
+        slots: u32,
+    },
     /// Are you there? Answered by [`Up::Pong`].
     #[serde(rename = "ping")]
     Ping,
@@ -358,6 +380,9 @@ pub struct SessionStart {
     /// Resume an earlier ACP session instead of starting a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
+    /// Put before every branch name the agent makes, like `ahmed/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_prefix: Option<String>,
 }
 
 /// One repo of a session across repos.
@@ -376,6 +401,9 @@ pub struct StartRepo {
 /// `Debug` never prints values.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Login {
+    /// The account; a machine sends a refreshed copy back to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<LoginId>,
     /// Bumped on every change, so a machine knows when its copy is stale.
     pub version: u64,
     /// Variables to set for the agent.
@@ -389,6 +417,7 @@ pub struct Login {
 impl std::fmt::Debug for Login {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Login")
+            .field("id", &self.id)
             .field("version", &self.version)
             .field("env", &self.env.keys().collect::<Vec<_>>())
             .field("files", &self.files.keys().collect::<Vec<_>>())

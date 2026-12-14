@@ -12,8 +12,10 @@ use serde_json::Value;
 
 use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 
+mod logins;
 mod project_page;
 mod session;
+pub use logins::*;
 pub use project_page::*;
 pub use session::*;
 
@@ -69,6 +71,8 @@ pub enum ErrorCode {
     RateLimited,
     /// 503: the session's machine is not connected.
     RunnerOffline,
+    /// 504: the machine is connected but didn't answer in time.
+    RunnerTimeout,
     /// A code this build does not know, kept as sent.
     #[serde(untagged)]
     Unknown(String),
@@ -85,124 +89,6 @@ pub enum DeviceKind {
     /// A kind this build does not know, kept as sent.
     #[serde(untagged)]
     Unknown(String),
-}
-
-/// An agent login Core holds, without its value (`GET /api/logins`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LoginInfo {
-    /// The agent, like `claude`.
-    pub agent: String,
-    /// `subscription` or `api_key`.
-    pub kind: String,
-    /// Bumped on every change.
-    pub version: u64,
-    /// When it last changed.
-    pub updated_at: Timestamp,
-    /// The device that stored it.
-    pub updated_by: DeviceId,
-}
-
-/// A login to store (`PUT /api/logins/{agent}`, `PUT /api/runner/logins/{agent}`). `Debug`
-/// never prints values.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum LoginValue {
-    /// What the agent's own login left: env vars and/or files (base64, by path).
-    Subscription {
-        /// Variables to set for the agent.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        env: BTreeMap<String, String>,
-        /// Files to write in the agent's login folder.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        files: BTreeMap<String, String>,
-    },
-    /// A key pasted by the owner, sent as the agent's key variable.
-    ApiKey {
-        /// The key.
-        value: String,
-    },
-}
-
-impl std::fmt::Debug for LoginValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Subscription { env, files } => f
-                .debug_struct("Subscription")
-                .field("env", &env.keys().collect::<Vec<_>>())
-                .field("files", &files.keys().collect::<Vec<_>>())
-                .finish(),
-            Self::ApiKey { .. } => f.write_str("ApiKey([redacted])"),
-        }
-    }
-}
-
-/// A GitHub device code to show (`POST /api/github/login`). Core polls GitHub itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitHubCode {
-    /// What the owner types at `verification_uri`.
-    pub user_code: String,
-    /// Where the owner types it.
-    pub verification_uri: String,
-    /// Seconds until the code expires.
-    pub expires_in: u64,
-}
-
-/// Whether Core holds a GitHub login (`GET /api/github`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitHubStatus {
-    /// Core holds a token GitHub accepted.
-    pub logged_in: bool,
-    /// The GitHub username.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub login: Option<String>,
-    /// What the token may do, such as `repo`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scopes: Vec<String>,
-}
-
-/// A repo the GitHub login reaches (`GET /api/github/repos`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitHubRepo {
-    /// `owner/name`.
-    pub full_name: String,
-    /// The HTTPS clone URL.
-    pub clone_url: String,
-    /// The branch new sessions start from.
-    pub default_branch: String,
-    /// Only people with access can see it.
-    pub private: bool,
-    /// Its main language, when GitHub knows one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub language: Option<String>,
-    /// When it was last pushed to (RFC 3339).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pushed_at: Option<String>,
-}
-
-/// A repo's branches for the branch picker (`GET /api/github/repos/{owner}/{repo}/branches`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitHubBranches {
-    /// The branch new sessions start from unless told otherwise.
-    pub default_branch: String,
-    /// The default branch first, then the rest by name.
-    pub branches: Vec<GitHubBranch>,
-}
-
-/// One branch of a GitHub repo.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitHubBranch {
-    /// The branch name, such as `main` or `feat/x`.
-    pub name: String,
-    /// GitHub's branch protection is on.
-    #[serde(default)]
-    pub protected: bool,
-}
-
-/// The version a stored login got.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LoginVersion {
-    /// Bumped on every change.
-    pub version: u64,
 }
 
 /// An app, a laptop or a machine that holds a token.

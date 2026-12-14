@@ -144,8 +144,12 @@ pub enum Command {
     /// List machines, online or not, with the agents ready on each.
     #[command(display_order = 31)]
     Machines,
-    /// Log in once, for every machine: claude, codex, opencode (their own login runs here), or
-    /// github (a device code).
+    /// Add an account, for every machine: claude, codex, opencode (their own login runs here),
+    /// or github (a device code). Sessions use an agent's accounts in order, moving on at a limit.
+    ///
+    /// With --json, for an app with no terminal: the agent's login runs on a pseudo-terminal and
+    /// each step is a JSON line (open, code, done, error); the code is read from stdin. GitHub
+    /// isn't offered that way (the app connects it through Core): one error line says so.
     ///
     /// Example: ainkrad login claude      ainkrad login codex --api-key < key.txt
     #[command(display_order = 20)]
@@ -155,14 +159,20 @@ pub enum Command {
         /// Store an API key instead, read from stdin (never from the command line).
         #[arg(long)]
         api_key: bool,
+        /// What to call this account; the email the login prints, else "Account N".
+        #[arg(long)]
+        label: Option<String>,
+        /// Log in to this account again (its id, from `ainkrad logins`) instead of adding one.
+        #[arg(long)]
+        account: Option<String>,
     },
-    /// Delete a login from Core; machines fall back to their own.
+    /// Delete an account from Core; with none left, machines fall back to their own login.
     #[command(display_order = 21)]
     Logout {
-        /// An agent, or github.
+        /// An account's id or label, an agent that has one account, or github.
         name: String,
     },
-    /// Which logins Core holds and when they changed (never their values).
+    /// Which accounts Core holds, in the order sessions try them (never their values).
     #[command(display_order = 22)]
     Logins,
     /// Run a command of Core itself, on the Core box: pair, backup, serve, migrate, …

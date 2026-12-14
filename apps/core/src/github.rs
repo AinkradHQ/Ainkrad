@@ -1,28 +1,27 @@
-//! GitHub, logged in once on Core (E2-10). `POST /github/login` starts GitHub's device flow and a
-//! background task polls it until the owner approves, denies or the code expires. The token is
-//! the `github` row in `logins` (kind `oauth`, encrypted like agent logins), and each
-//! `session.start` carries it so machines can clone and push.
+//! GitHub on Core (E2-10, M2 E3-7 C7). `POST /github/login` starts GitHub's device flow and a
+//! background task polls it until the owner approves, denies or the code expires. Each approved
+//! account becomes a connection (see [`connections`]); each `session.start` carries the token of
+//! the one that reaches its repo, so machines can clone and push.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use ainkrad_protocol::api::{GitHubCode, GitHubStatus};
-use ainkrad_protocol::link::GitHub as StartGitHub;
+use ainkrad_protocol::api::GitHubCode;
 use laravel::container::singleton;
-use laravel::db;
 use laravel::http::client;
-use laravel::model::{create, update};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::config::services::GitHub;
 use crate::event_log;
 use crate::http::errors::problem;
-use crate::models::{Device, Login, Secret};
+use crate::models::Device;
 
+pub mod connections;
 mod repos;
+pub use connections::for_start;
 pub use repos::{branch_for, branches, open_pr, repos};
-pub(crate) use repos::{get_json, require_token};
+pub(crate) use repos::{get_json, require_token_for};
 
 const NAME: &str = "github";
 const SCOPES: &str = "repo read:org workflow";
@@ -92,6 +91,15 @@ pub async fn start(by: &Device) -> laravel::Result<GitHubCode> {
     Ok(shown)
 }
 
+/// Stops the device login in progress: its poll ends at its next turn and stores nothing.
+pub async fn cancel() -> laravel::Result<()> {
+    laravel::resolve::<Flows>()
+        .await?
+        .0
+        .fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
 async fn poll(
     flow: u64,
     client_id: String,
@@ -145,13 +153,6 @@ async fn failed(reason: &str) -> laravel::Result<()> {
 }
 
 async fn logged_in(token: String, scope: Option<String>, device: String) -> laravel::Result<()> {
-    let user: serde_json::Value = client::get(format!("{API}/user"))
-        .token(&token)
-        .accept_json()
-        .ensure_successful()
-        .await?
-        .json()?;
-    let login = user["login"].as_str().unwrap_or_default().to_owned();
     let scopes: Vec<String> = scope
         .unwrap_or_default()
         .split(',')
@@ -159,91 +160,7 @@ async fn logged_in(token: String, scope: Option<String>, device: String) -> lara
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect();
-    let secret = Secret {
-        agent: NAME.to_owned(),
-        env: [("GH_TOKEN".to_owned(), token)].into(),
-        files: Default::default(),
-    };
-    let meta = json!({ "login": login, "scopes": scopes });
-    db::transaction(async |_| {
-        match Login::find(NAME).await.ok().flatten() {
-            Some(mut row) => {
-                let next = row.version + 1;
-                update!(row {
-                    kind: "oauth".to_owned(),
-                    value: secret,
-                    version: next,
-                    updated_by: device.clone(),
-                    meta: Some(meta.clone())
-                })
-                .await?;
-            }
-            None => {
-                // A row that no longer decrypts can't load: clear it first.
-                db::table("logins")
-                    .filter(db::col("name").eq(NAME))
-                    .delete()
-                    .await?;
-                create!(Login {
-                    name: NAME.to_owned(),
-                    kind: "oauth".to_owned(),
-                    value: secret,
-                    version: 1,
-                    updated_by: device.clone(),
-                    meta: Some(meta.clone()),
-                })
-                .await?;
-            }
-        }
-        event_log::append("github.logged_in", NAME, json!({ "login": login })).await?;
-        Ok(())
-    })
-    .await
-}
-
-/// `GET /github`.
-pub async fn status() -> laravel::Result<GitHubStatus> {
-    // A row that no longer decrypts counts as logged out.
-    let Some(row) = Login::find(NAME).await.ok().flatten() else {
-        return Ok(GitHubStatus {
-            logged_in: false,
-            login: None,
-            scopes: Vec::new(),
-        });
-    };
-    let meta = row.meta.unwrap_or_default();
-    Ok(GitHubStatus {
-        logged_in: true,
-        login: meta["login"].as_str().map(str::to_owned),
-        scopes: serde_json::from_value(meta["scopes"].clone()).unwrap_or_default(),
-    })
-}
-
-/// `DELETE /github`: always succeeds, so a stale app can sign out twice. A login still waiting
-/// for approval is dropped too, so it can't log Core back in afterwards.
-pub async fn logout() -> laravel::Result<()> {
-    laravel::resolve::<Flows>()
-        .await?
-        .0
-        .fetch_add(1, Ordering::SeqCst);
-    db::table("logins")
-        .filter(db::col("name").eq(NAME))
-        .delete()
-        .await?;
-    Ok(())
-}
-
-/// The token for a `session.start`, if Core holds one it can read.
-pub async fn for_start() -> laravel::Result<Option<StartGitHub>> {
-    Ok(token().await.map(|token| StartGitHub { token }))
-}
-
-/// The stored login's token, if Core holds one it can read.
-pub(crate) async fn token() -> Option<String> {
-    let row = Login::find(NAME).await.ok().flatten()?;
-    (row.value.agent == NAME)
-        .then(|| row.value.env.get("GH_TOKEN").cloned())
-        .flatten()
+    connections::save(token, scopes, device).await
 }
 
 /// `owner` and `repo` from `https://github.com/<owner>/<repo>[.git][/]`.

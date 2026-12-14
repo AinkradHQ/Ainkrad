@@ -1,8 +1,10 @@
 //! `ainkrad login`, `logout` and `logins`: logins stored once on Core, for every machine.
 
+use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
 
-use ainkrad_protocol::api::{GitHubCode, GitHubStatus, LoginInfo, LoginVersion};
+use ainkrad_protocol::api::{GitHubCode, GitHubConnection, LoginInfo, LoginState};
+use ainkrad_runner::logins::Prompt;
 use ainkrad_runner::state::State;
 use ainkrad_runner::{Error, Result};
 use serde_json::json;
@@ -11,72 +13,196 @@ use crate::connection::{Connection, path};
 use crate::output::{show, table};
 use crate::{events, terminal};
 
-/// `ainkrad logins`: which logins Core holds, never their values.
+/// `ainkrad logins`: which accounts Core holds, never their values.
 pub fn list(json: bool) -> Result<()> {
     let connection = Connection::load()?;
     let logins: Vec<LoginInfo> = connection.get("/api/logins")?;
-    let github: GitHubStatus = connection.get("/api/github")?;
+    let github: Vec<GitHubConnection> = connection.get("/api/github")?;
     let shown = json!({ "agents": logins, "github": github });
     show(json, &shown, |_| {
         let mut rows: Vec<Vec<String>> = logins
             .iter()
             .map(|l| {
+                let state = match (&l.state, l.limited_until) {
+                    (LoginState::Limited, Some(until)) => format!("limited until {until}"),
+                    (state, _) => state_name(state),
+                };
                 vec![
                     l.agent.clone(),
+                    l.priority.to_string(),
+                    l.label.clone(),
                     l.kind.clone(),
-                    format!("{} (version {})", l.updated_at, l.version),
+                    state,
+                    l.id.to_string(),
                 ]
             })
             .collect();
-        if let Some(login) = &github.login {
-            rows.push(vec![
+        rows.extend(github.iter().map(|c| {
+            vec![
                 "github".into(),
-                format!("oauth ({login})"),
-                "-".into(),
-            ]);
-        }
+                c.priority.to_string(),
+                c.login.clone(),
+                format!("{} repos", c.repos),
+                state_name(&c.state),
+                c.id.to_string(),
+            ]
+        }));
         if rows.is_empty() {
             return vec!["No logins yet. Add one: ainkrad login claude | codex | github".into()];
         }
-        table(&["LOGIN", "KIND", "UPDATED"], rows)
+        table(&["AGENT", "ORDER", "ACCOUNT", "KIND", "STATE", "ID"], rows)
     });
     Ok(())
 }
 
-/// `ainkrad login <name> [--api-key]`.
-pub fn login(name: &str, api_key: bool) -> Result<()> {
+fn state_name(state: &LoginState) -> String {
+    serde_json::to_value(state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// `ainkrad login <name> [--api-key] [--label] [--account]`: adds an account after the agent's
+/// others, or logs in to `account` again.
+pub fn login(
+    name: &str,
+    api_key: bool,
+    label: Option<&str>,
+    account: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    if name == "github" && json {
+        let error = Error::Login(
+            "GitHub connects from the app's Logins page, or run ainkrad login github in a terminal."
+                .into(),
+        );
+        say(&json!({ "step": "error", "message": error.to_string() }));
+        return Err(error);
+    }
     if name == "github" {
         return login_github();
     }
+    let target = Target { label, account };
+    if json && !api_key {
+        return login_for_app(name, &target);
+    }
     let connection = match Connection::load() {
-        // A joined machine without a connection stores it with its own token, as before.
-        Err(Error::NotConnected) if !api_key => {
+        // A joined machine without a connection adds it with its own token, as before.
+        Err(Error::NotConnected) if !api_key && account.is_none() => {
             let state = State::locate()?;
             if state.credentials()?.is_some() {
-                let version = ainkrad_runner::logins::capture(&state, name)?;
-                println!(
-                    "Stored the {name} login on Core (version {version}). Every machine uses it from its next session."
-                );
+                let added = ainkrad_runner::logins::capture(&state, name, label)?;
+                print_added(&added);
                 return Ok(());
             }
             return Err(Error::NotConnected);
         }
         other => other?,
     };
-    let body = if api_key {
-        json!({ "kind": "api_key", "value": terminal::read_secret(&format!("Paste the {name} API key, then press Enter: "))? })
+    let (value, email) = if api_key {
+        let key = terminal::read_secret(&format!("Paste the {name} API key, then press Enter: "))?;
+        (json!({ "kind": "api_key", "value": key }), None)
     } else {
         let scratch = path()?.with_file_name(format!(".capture-{name}"));
-        let value = ainkrad_runner::logins::capture_value(&State::locate()?, name, &scratch)?;
-        serde_json::to_value(&value).map_err(|e| Error::Login(e.to_string()))?
+        let (value, email) =
+            ainkrad_runner::logins::capture_value(&State::locate()?, name, &scratch)?;
+        let value = serde_json::to_value(&value).map_err(|e| Error::Login(e.to_string()))?;
+        (value, email)
     };
-    let stored: LoginVersion =
-        connection.send("PUT", &format!("/api/logins/{name}"), Some(&body))?;
-    println!(
-        "Stored the {name} login on Core (version {}). Every machine uses it from its next session.",
-        stored.version
-    );
+    print_added(&store(&connection, name, &target, email.as_deref(), value)?);
     Ok(())
+}
+
+/// Where a login goes: a new account (with its label), or an existing one logged in again.
+struct Target<'a> {
+    label: Option<&'a str>,
+    account: Option<&'a str>,
+}
+
+fn print_added(added: &LoginInfo) {
+    println!(
+        "Stored {} as {} account {}. Sessions use it in that order, from their next start.",
+        added.label, added.agent, added.priority
+    );
+}
+
+/// `PUT /api/logins/{account}` with the value, or `POST /api/logins` with its agent and label
+/// (`--label`, else the email the login printed).
+fn store(
+    connection: &Connection,
+    agent: &str,
+    target: &Target,
+    email: Option<&str>,
+    mut value: serde_json::Value,
+) -> Result<LoginInfo> {
+    value["agent"] = agent.into();
+    if let Some(account) = target.account {
+        return connection.send("PUT", &format!("/api/logins/{account}"), Some(&value));
+    }
+    if let Some(label) = target.label.or(email) {
+        value["label"] = label.into();
+    }
+    connection.send("POST", "/api/logins", Some(&value))
+}
+
+/// `ainkrad login <agent> --json`: the app's login, with no terminal. Says each step as a JSON
+/// line on stdout (`open`, `code`, `done`, `error`) and reads the code from stdin. Nothing the
+/// agent prints reaches stdout: it holds the token.
+fn login_for_app(name: &str, target: &Target) -> Result<()> {
+    let result = capture_for_app(name, target);
+    let step = match &result {
+        Ok(added) => {
+            json!({ "step": "done", "version": added.version, "id": added.id, "label": added.label })
+        }
+        Err(error) => json!({ "step": "error", "message": error.to_string() }),
+    };
+    say(&step);
+    result.map(drop)
+}
+
+fn capture_for_app(name: &str, target: &Target) -> Result<LoginInfo> {
+    let connection = Connection::load()?;
+    let scratch = path()?.with_file_name(format!(".capture-{name}"));
+    let (value, email) = ainkrad_runner::logins::capture_value_on_pty(
+        &State::locate()?,
+        name,
+        &scratch,
+        |prompt| match prompt {
+            Prompt::Open(url) => {
+                say(&json!({ "step": "open", "url": url }));
+                open(&url);
+                None
+            }
+            Prompt::Code => {
+                say(&json!({ "step": "code" }));
+                let mut line = String::new();
+                let read = std::io::stdin().lock().read_line(&mut line).ok()?;
+                (read > 0).then_some(line)
+            }
+        },
+    )?;
+    let value = serde_json::to_value(&value).map_err(|e| Error::Login(e.to_string()))?;
+    store(&connection, name, target, email.as_deref(), value)
+}
+
+/// One JSON line, flushed at once: the app reads them as they come.
+fn say(step: &serde_json::Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{step}").and_then(|()| out.flush());
+}
+
+/// Opens `url` in the browser, quietly.
+fn open(url: &str) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(opener)
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// GitHub's device login, done by Core: shows the code, then waits for Core's event.
@@ -92,16 +218,7 @@ fn login_github() -> Result<()> {
         "Open {} and enter the code {}",
         code.verification_uri, code.user_code
     );
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(opener)
-        .arg(&code.verification_uri)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    open(&code.verification_uri);
     println!(
         "Waiting for GitHub (the code works for {} minutes)…",
         code.expires_in / 60
@@ -115,10 +232,17 @@ fn login_github() -> Result<()> {
         match event.kind.as_str() {
             "github.logged_in" => {
                 let who = event.data["login"].as_str().unwrap_or("GitHub");
-                println!("Logged in to GitHub as {who}. Every machine can now clone and push.");
+                let owners: Vec<&str> = (event.data["owners"].as_array().into_iter().flatten())
+                    .filter_map(|owner| owner.as_str())
+                    .collect();
+                println!(
+                    "Connected GitHub as {who}, for repos of {}. Every machine can now clone and push them.",
+                    owners.join(", ")
+                );
                 return Ok(());
             }
-            "github.login_failed" => {
+            // One with an id is a connection GitHub refused, not this login.
+            "github.login_failed" if event.data["id"].is_null() => {
                 let reason = event.data["reason"]
                     .as_str()
                     .unwrap_or("GitHub refused the login.");
@@ -132,17 +256,51 @@ fn login_github() -> Result<()> {
     ))
 }
 
-/// `ainkrad logout <name>`.
+/// `ainkrad logout <account>`: by id, by label, or an agent that has one account.
 pub fn logout(name: &str) -> Result<()> {
     let connection = Connection::load()?;
-    let path = if name == "github" {
-        "/api/github".to_owned()
+    let github: Vec<GitHubConnection> = connection.get("/api/github")?;
+    let connected: Vec<&GitHubConnection> = (github.iter())
+        .filter(|c| {
+            c.id.as_str() == name || c.login == name || (name == "github" && github.len() == 1)
+        })
+        .collect();
+    if let [one] = connected.as_slice() {
+        connection.request("DELETE", &format!("/api/github/{}", one.id), None)?;
+        println!("Removed the GitHub connection {} from Core.", one.login);
+        return Ok(());
+    }
+    if name == "github" {
+        return Err(Error::Cli(
+            "Core holds no GitHub connection, or more than one. Pick one by its login or id: ainkrad logins".into(),
+        ));
+    }
+    let accounts: Vec<LoginInfo> = connection.get("/api/logins")?;
+    let by_id_or_label: Vec<&LoginInfo> = (accounts.iter())
+        .filter(|a| a.id.as_str() == name || a.label == name)
+        .collect();
+    let found: Vec<&LoginInfo> = if by_id_or_label.is_empty() {
+        accounts.iter().filter(|a| a.agent == name).collect()
     } else {
-        format!("/api/logins/{name}")
+        by_id_or_label
     };
-    connection.request("DELETE", &path, None)?;
+    let account = match found.as_slice() {
+        [one] => *one,
+        [] => {
+            return Err(Error::Cli(format!(
+                "Core holds no account called {name}. See: ainkrad logins"
+            )));
+        }
+        _ => {
+            return Err(Error::Cli(format!(
+                "{name} names more than one account. Pick one by its id: ainkrad logins"
+            )));
+        }
+    };
+    connection.request("DELETE", &format!("/api/logins/{}", account.id), None)?;
     println!(
-        "Removed the {name} login from Core. Machines use their own login from their next session."
+        "Removed {} ({}) from Core. Sessions use the agent's next account, or the machine's own login.",
+        account.label, account.agent
     );
     Ok(())
 }

@@ -16,9 +16,9 @@ Commands:
   end          End the session
   projects     List projects
   project      Add a project, or see its repos' facts
-  login        Log in once, for every machine: claude, codex, opencode (their own login runs here), or github (a device code)
-  logout       Delete a login from Core; machines fall back to their own
-  logins       Which logins Core holds and when they changed (never their values)
+  login        Add an account, for every machine: claude, codex, opencode (their own login runs here), or github (a device code). Sessions use an agent's accounts in order, moving on at a limit
+  logout       Delete an account from Core; with none left, machines fall back to their own login
+  logins       Which accounts Core holds, in the order sessions try them (never their values)
   machine      This computer as a machine that runs AI sessions for a Core
   machines     List machines, online or not, with the agents ready on each
   devices      List the apps and computers connected to Core

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ainkrad_protocol::api::{
-    ApiError, Claim, DeviceKind, ErrorCode, LoginValue, LoginVersion, Me, Paired,
+    ApiError, Claim, DeviceKind, ErrorCode, LoginInfo, LoginValue, LoginVersion, Me, Paired,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -87,22 +87,41 @@ pub fn join(state: &State, url: &str, code: &str, name: Option<String>) -> Resul
     })
 }
 
-/// Stores an agent login on Core with this machine's token. `base_version`: the version a
-/// refreshed copy came from, refused (409) when Core holds a newer one.
-pub fn store_login(
+/// Adds an agent account on Core with this machine's token, after the agent's others.
+pub fn add_login(
     credentials: &Credentials,
     agent: &str,
+    label: Option<&str>,
     value: &LoginValue,
-    base_version: Option<u64>,
+) -> Result<LoginInfo> {
+    let mut body = serde_json::to_value(value).map_err(|e| Error::Login(e.to_string()))?;
+    body["agent"] = agent.into();
+    if let Some(label) = label {
+        body["label"] = label.into();
+    }
+    let core = Core::new(&credentials.core_url);
+    core.call(
+        "POST",
+        "/api/runner/logins",
+        Some(&credentials.token),
+        Some(&body),
+    )
+}
+
+/// Sends back a copy of account `id` the agent refreshed, from version `base_version`: refused
+/// (409) when Core holds a newer one. Returns the new version.
+pub fn refresh_login(
+    credentials: &Credentials,
+    id: &str,
+    value: &LoginValue,
+    base_version: u64,
 ) -> Result<u64> {
     let mut body = serde_json::to_value(value).map_err(|e| Error::Login(e.to_string()))?;
-    if let Some(base) = base_version {
-        body["base_version"] = base.into();
-    }
+    body["base_version"] = base_version.into();
     let core = Core::new(&credentials.core_url);
     let stored: LoginVersion = core.call(
         "PUT",
-        &format!("/api/runner/logins/{agent}"),
+        &format!("/api/runner/logins/{id}"),
         Some(&credentials.token),
         Some(&body),
     )?;

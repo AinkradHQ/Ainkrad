@@ -86,11 +86,19 @@ impl Renderer {
                     .to_owned();
                 self.line(&format!("  ↳ {name}"))
             }
-            Update::TurnEnd { stop_reason, .. } => match stop_reason.as_str() {
+            Update::TurnEnd {
+                stop_reason, error, ..
+            } => match stop_reason.as_str() {
                 "end_turn" => self.line(&format!("{} Done", self.paint("■", 32))),
                 "cancelled" => self.line(&format!("{} Cancelled", self.paint("■", 33))),
+                "error" => self.line(&format!(
+                    "{} The agent refused: {}",
+                    self.paint("■", 31),
+                    error.as_deref().unwrap_or("no reason given")
+                )),
                 other => self.line(&format!("{} Stopped: {other}", self.paint("■", 33))),
             },
+            Update::Note { text } => self.line(&self.paint(text, 2)),
             // A failure is reported once, as the command's error (`work::settled`).
             Update::State { state, .. } => match state {
                 SessionState::Interrupted => self.line(&format!(

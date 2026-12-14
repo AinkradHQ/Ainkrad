@@ -1,4 +1,5 @@
-//! GitHub, logged in once on Core (E2-10), against faked GitHub responses.
+//! What Core asks GitHub about repos (E2-10, M2 E3-7 C7): repo search across connections, a
+//! project's branch and a repo's branches, against faked GitHub responses.
 #![allow(clippy::unwrap_used)]
 
 use std::time::Duration;
@@ -41,140 +42,84 @@ async fn event(app: &Application, token: &str, kind: &str) -> serde_json::Value 
     panic!("no {kind} event");
 }
 
-#[laravel::test]
-async fn logging_in_stores_the_token_for_sessions_and_lists_repos(app: Application) {
-    let token = owner(&app).await;
-    let http = client::fake()
-        .with("github.com/login/device/code", device_code())
-        .with(
-            "github.com/login/oauth/access_token",
-            client::sequence()
-                .push(json!({ "error": "authorization_pending" }))
-                .push(json!({ "access_token": TOKEN, "scope": "repo,read:org,workflow", "token_type": "bearer" })),
-        )
-        .with(
-            "api.github.com/user/repos*",
-            client::sequence()
-                .push(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true, "id": 1, "language": "Swift", "pushed_at": "2026-12-12T09:30:00Z" }]))
-                .push(json!([
-                    { "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true },
-                    { "full_name": "example/Other", "clone_url": "https://github.com/example/other.git", "default_branch": "dev", "private": false }
-                ]))
-                .push(client::response().status(401)),
-        )
-        .with("api.github.com/user", json!({ "login": "octo-tester" }))
-        .prevent_stray_requests();
+const SECOND: &str = "gho_the_second_account_token_456789";
 
-    app.get("/api/github/repos")
-        .token(&token)
-        .await
-        .assert_status(409);
+/// Starts a device login and waits for its `github.logged_in` number `nth` (from 1).
+async fn connect(app: &Application, token: &str, nth: usize) -> serde_json::Value {
     app.post("/api/github/login")
-        .token(&token)
+        .token(token)
         .await
         .assert_ok()
         .assert_json(json!({ "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_in": 900 }));
-    let logged_in = event(&app, &token, "github.logged_in").await;
-    assert_eq!(logged_in["data"]["login"], "octo-tester");
-    http.assert_sent(|r| {
-        r.url().contains("device/code") && r.data()["scope"] == "repo read:org workflow"
-    });
-    http.assert_sent(|r| {
-        r.url() == "https://api.github.com/user"
-            && r.has_header("authorization", &format!("Bearer {TOKEN}"))
-    });
-
-    app.get("/api/github")
-        .token(&token)
-        .await
-        .assert_ok()
-        .assert_json(json!({ "logged_in": true, "login": "octo-tester", "scopes": ["repo", "read:org", "workflow"] }));
-    // Not an agent login: not listed with them, and their endpoints can't touch it.
-    app.get("/api/logins")
-        .token(&token)
-        .await
-        .assert_json(json!([]));
-    app.put("/api/logins/github")
-        .token(&token)
-        .json(json!({ "kind": "api_key", "value": "x" }))
-        .await
-        .assert_status(422);
-    app.delete("/api/logins/github")
-        .token(&token)
-        .await
-        .assert_status(422);
-    // The token leaves Core only inside a session.start.
-    for path in ["/api/github", "/api/logins", "/api/events", "/api/me"] {
-        let body = app.get(path).token(&token).await.text().to_string();
-        assert!(!body.contains(TOKEN), "{path} leaked the token");
+    for _ in 0..100 {
+        let events = app.get("/api/events").token(token).await.json();
+        let logged_in: Vec<_> = (events.as_array().unwrap().iter())
+            .filter(|e| e["kind"] == "github.logged_in")
+            .collect();
+        if logged_in.len() >= nth {
+            return logged_in[nth - 1]["data"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let stored = laravel::db::table("logins")
-        .pluck::<String>("value")
-        .await
-        .unwrap();
-    assert!(stored.len() == 1 && !stored[0].contains(TOKEN));
-    assert_eq!(
-        app::github::for_start().await.unwrap().unwrap().token,
-        TOKEN
-    );
-
-    app.get("/api/github/repos")
-        .token(&token)
-        .await
-        .assert_ok()
-        .assert_json(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true, "language": "Swift", "pushed_at": "2026-12-12T09:30:00Z" }]));
-    // A search looks only through the repos the login reaches, any case; never GitHub's public search.
-    app.get("/api/github/repos?q=OTHER")
-        .token(&token)
-        .await
-        .assert_ok()
-        .assert_json(json!([{ "full_name": "example/Other", "clone_url": "https://github.com/example/other.git", "default_branch": "dev", "private": false }]));
-    http.assert_not_sent(|r| r.url().contains("search/repositories"));
-
-    // A token GitHub refuses is dropped: sessions stop carrying it and the app asks again.
-    app.get("/api/github/repos")
-        .token(&token)
-        .await
-        .assert_status(409);
-    event(&app, &token, "github.login_failed").await;
-    app.get("/api/github")
-        .token(&token)
-        .await
-        .assert_json(json!({ "logged_in": false }));
-    assert!(app::github::for_start().await.unwrap().is_none());
+    panic!("never logged in to GitHub");
 }
 
 #[laravel::test]
-async fn a_denied_login_stores_nothing_and_logout_always_works(app: Application) {
+async fn search_and_refresh_skip_a_refused_connection_and_expire_it(app: Application) {
     let token = owner(&app).await;
+    // The second account's token works at login, then GitHub refuses it.
+    let refused_later = |ok: serde_json::Value| {
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        move |r: &client::Request| {
+            let second = r.has_header("authorization", &format!("Bearer {SECOND}"));
+            let late =
+                calls.fetch_add(usize::from(second), std::sync::atomic::Ordering::SeqCst) > 0;
+            if second && late {
+                client::response().status(401)
+            } else {
+                client::response().json(ok.clone())
+            }
+        }
+    };
     let _http = client::fake()
         .with("github.com/login/device/code", device_code())
         .with(
             "github.com/login/oauth/access_token",
-            json!({ "error": "access_denied" }),
+            client::sequence()
+                .push(json!({ "access_token": TOKEN, "scope": "repo" }))
+                .push(json!({ "access_token": SECOND, "scope": "repo" })),
+        )
+        .with("api.github.com/user", |r: &client::Request| {
+            let first = r.has_header("authorization", &format!("Bearer {TOKEN}"));
+            json!({ "login": if first { "octo-tester" } else { "acme-bot" } })
+        })
+        .with("api.github.com/user/orgs", 404)
+        .with(
+            "api.github.com/user/repos*",
+            refused_later(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true }])),
         )
         .prevent_stray_requests();
-
-    app.post("/api/github/login")
+    connect(&app, &token, 1).await;
+    let second = connect(&app, &token, 2).await;
+    // Both answer the first search; GitHub refuses the second token in the next one.
+    app.get("/api/github/repos")
         .token(&token)
         .await
-        .assert_ok();
-    let failed = event(&app, &token, "github.login_failed").await;
-    assert_eq!(failed["data"]["reason"], "The login was denied on GitHub.");
-    app.get("/api/github")
+        .assert_ok()
+        .assert_json(json!([{ "full_name": "example/demo" }]));
+    app.get("/api/github/repos")
         .token(&token)
         .await
-        .assert_json(json!({ "logged_in": false }));
-    app.delete("/api/github")
-        .token(&token)
-        .await
-        .assert_status(204);
-    app.delete("/api/github")
-        .token(&token)
-        .await
-        .assert_status(204);
-    // App endpoints only.
-    app.get("/api/github").await.assert_status(401);
+        .assert_ok()
+        .assert_json(json!([{ "full_name": "example/demo" }]));
+    let updated = event(&app, &token, "github.updated").await;
+    assert_eq!(
+        (
+            updated["data"]["id"].clone(),
+            updated["data"]["state"].clone()
+        ),
+        (second["id"].clone(), json!("expired"))
+    );
 }
 
 #[laravel::test]

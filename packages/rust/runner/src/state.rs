@@ -145,6 +145,32 @@ impl State {
         })
     }
 
+    /// Keeps `slots` as `max_sessions` in `config.toml`, leaving the rest as the owner wrote it.
+    pub fn set_max_sessions(&self, slots: usize) -> Result<()> {
+        let path = self.config_path();
+        let text = read_if_present(&path)?.unwrap_or_else(|| DEFAULT_CONFIG.to_owned());
+        let line = format!("max_sessions = {slots}");
+        let mut lines: Vec<&str> = text.lines().collect();
+        // Only a top-level key counts: the part before the first [table].
+        let top = (lines.iter())
+            .position(|l| l.trim_start().starts_with('['))
+            .unwrap_or(lines.len());
+        let key = |l: &&str| {
+            (l.trim_start().strip_prefix("max_sessions"))
+                .is_some_and(|rest| rest.trim_start().starts_with('='))
+        };
+        match lines[..top].iter().position(key) {
+            Some(at) => lines[at] = &line,
+            None => lines.insert(0, &line),
+        }
+        let written = lines.join("\n") + "\n";
+        toml::from_str::<Config>(&written).map_err(|e| Error::BadFile {
+            path: path.clone(),
+            message: e.message().to_owned(),
+        })?;
+        self.write(&path, written.as_bytes())
+    }
+
     /// Writes `bytes` to `path` in the folder: 0600, through a temporary file and a rename.
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         let io = |path: &Path| {
@@ -309,6 +335,32 @@ mod tests {
         fs::write(state.config_path(), "max_sessions = 1\n").unwrap();
         assert!(!state.ensure_config().unwrap(), "an edited config is kept");
         assert_eq!(state.config().unwrap().max_sessions, 1);
+    }
+
+    #[test]
+    fn slots_are_kept_in_the_config_with_its_comments() {
+        let root = tempfile::tempdir().unwrap();
+        let state = State::at(root.path());
+        state.ensure_config().unwrap();
+        state.set_max_sessions(7).unwrap();
+        let text = fs::read_to_string(state.config_path()).unwrap();
+        assert!(
+            text.contains("# AI sessions that may run at once"),
+            "{text}"
+        );
+        assert_eq!(text.matches("max_sessions").count(), 1, "{text}");
+        assert_eq!(state.config().unwrap().max_sessions, 7);
+        assert_eq!(state.config().unwrap().agents.len(), 4);
+
+        // A config without the key gets it at the top, outside every table.
+        fs::write(
+            state.config_path(),
+            "[agents.x]\nname = \"X\"\ncommand = [\"x\"]\n",
+        )
+        .unwrap();
+        state.set_max_sessions(2).unwrap();
+        assert_eq!(state.config().unwrap().max_sessions, 2);
+        assert_eq!(mode(&state.config_path()), 0o600);
     }
 
     #[test]

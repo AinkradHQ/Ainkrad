@@ -10,15 +10,20 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 
-use ainkrad_protocol::api::LoginValue;
+use ainkrad_protocol::api::{LoginInfo, LoginValue};
 use ainkrad_protocol::link::Login;
 use ainkrad_redact::Redactor;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use regex::Regex;
 
-use crate::state::{AgentConfig, State};
+use crate::state::{AgentConfig, LoginConfig, State};
 use crate::{Error, Result};
+
+mod pty;
+use pty::run_on_pty;
 
 /// What a session starts its agent with.
 pub(crate) struct Applied {
@@ -32,15 +37,20 @@ pub(crate) struct Applied {
 
 /// A login as written for a session.
 pub(crate) struct Written {
-    agent: String,
+    /// The account; `None` for one from a Core before accounts, never sent back.
+    id: Option<String>,
     version: u64,
     folder: PathBuf,
     files: BTreeMap<String, Vec<u8>>,
 }
 
-/// Writes the login Core sent with a start, or forgets the stored one when it sent none, so the
-/// agent falls back to the machine's own login. A resumed session (`login` is `None` then, as a
-/// restart has no start) reads back what the last start wrote.
+/// Writes the login Core sent with a start (or a switch to another account), or forgets the
+/// stored one when a start sent none, so the agent falls back to the machine's own login. A
+/// resumed session with no new login reads back what the last start wrote.
+///
+/// ponytail: one folder per agent per machine, so a switch also moves that agent's other
+/// sessions here to the new account's files (their env stays as started). Give each account its
+/// own folder if machines run different accounts of one agent at once.
 pub(crate) fn apply(
     state: &Path,
     agent: &str,
@@ -50,17 +60,16 @@ pub(crate) fn apply(
     machine: &Redactor,
 ) -> std::io::Result<Applied> {
     let folder = state.join("logins").join(agent);
-    if !resumed {
-        match login {
-            // Unchanged since the last start: leave it, since a running session may have just
-            // refreshed a file there.
-            Some(login) if version_on_disk(&folder) == Some(login.version) => {}
-            Some(login) => write(&folder, login)?,
-            None => match fs::remove_dir_all(&folder) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            },
-        }
+    match login {
+        // Unchanged since the last start: leave it, since a running session may have just
+        // refreshed a file there.
+        Some(login) if on_disk(&folder) == Some((login.id.clone(), login.version)) => {}
+        Some(login) => write(&folder, login)?,
+        None if resumed => {}
+        None => match fs::remove_dir_all(&folder) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        },
     }
     let mut redactor = machine.clone();
     let stored = match fs::read(folder.join("login.json")) {
@@ -90,7 +99,7 @@ pub(crate) fn apply(
         env.insert(home, folder.to_string_lossy().into_owned());
     }
     let written = Written {
-        agent: agent.to_owned(),
+        id: login.id.map(String::from),
         version: login.version,
         folder,
         files,
@@ -102,9 +111,26 @@ pub(crate) fn apply(
     })
 }
 
+impl Written {
+    /// The account it is a copy of.
+    pub(crate) fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+}
+
 /// The files that changed since the session started (the agent refreshed its token), as the
-/// login to send back, and the version it came from.
+/// login to send back to its account, and the version it came from.
 pub(crate) fn refreshed(written: &Written) -> Option<(String, LoginValue, u64)> {
+    let id = written.id.clone()?;
+    // The folder is the agent's, shared by its sessions: when another account was written there
+    // since, these files are that account's, not a refresh of this one.
+    let login = fs::read(written.folder.join("login.json")).ok()?;
+    let login = serde_json::from_slice::<Login>(&login).ok()?;
+    if login.id.as_ref().map(|id| id.as_str()) != Some(id.as_str())
+        || login.version != written.version
+    {
+        return None;
+    }
     let mut changed = false;
     let mut files = BTreeMap::new();
     for (path, before) in &written.files {
@@ -116,36 +142,32 @@ pub(crate) fn refreshed(written: &Written) -> Option<(String, LoginValue, u64)> 
         return None;
     }
     // The env (a token) can't change during a session: only files are refreshed.
-    let login = fs::read(written.folder.join("login.json")).ok()?;
-    let env = serde_json::from_slice::<Login>(&login).ok()?.env;
-    Some((
-        written.agent.clone(),
-        LoginValue::Subscription { env, files },
-        written.version,
-    ))
+    let env = login.env;
+    Some((id, LoginValue::Subscription { env, files }, written.version))
 }
 
 /// Sends a refreshed login to Core. A 409 means another machine sent a newer one first: the
 /// next start brings that.
 pub(crate) fn upload(state: &State, written: &Written) {
-    let Some((agent, value, base)) = refreshed(written) else {
+    let Some((id, value, base)) = refreshed(written) else {
         return;
     };
     let result = state
         .credentials()
         .and_then(|credentials| credentials.ok_or(Error::NotJoined))
-        .and_then(|credentials| crate::join::store_login(&credentials, &agent, &value, Some(base)));
+        .and_then(|credentials| crate::join::refresh_login(&credentials, &id, &value, base));
     match result {
-        Ok(version) => tracing::info!(agent, version, "sent a refreshed login to Core"),
-        Err(error) => tracing::warn!(agent, %error, "couldn't send a refreshed login to Core"),
+        Ok(version) => tracing::info!(id, version, "sent a refreshed login to Core"),
+        Err(error) => tracing::warn!(id, %error, "couldn't send a refreshed login to Core"),
     }
 }
 
-fn version_on_disk(folder: &Path) -> Option<u64> {
+/// The account and version written in `folder`.
+fn on_disk(folder: &Path) -> Option<(Option<ainkrad_protocol::ids::LoginId>, u64)> {
     let bytes = fs::read(folder.join("login.json")).ok()?;
     serde_json::from_slice::<Login>(&bytes)
         .ok()
-        .map(|login| login.version)
+        .map(|login| (login.id, login.version))
 }
 
 /// Writes beside the folder, then swaps it in, so a session of the same agent that is still
@@ -226,19 +248,54 @@ fn mask_file(redactor: &mut Redactor, bytes: &[u8]) {
     }
 }
 
-/// `ainkrad login <agent>` on a joined machine: [`capture_value`], then stored on Core with the
-/// machine's token. Returns the version Core gave it.
-pub fn capture(state: &State, agent: &str) -> Result<u64> {
+/// `ainkrad login <agent>` on a joined machine: [`capture_value`], then added on Core as the
+/// agent's next account, with the machine's token.
+pub fn capture(state: &State, agent: &str, label: Option<&str>) -> Result<LoginInfo> {
     let credentials = state.credentials()?.ok_or(Error::NotJoined)?;
     let scratch = state.dir().join("logins").join(format!(".capture-{agent}"));
-    let value = capture_value(state, agent, &scratch)?;
-    crate::join::store_login(&credentials, agent, &value, None)
+    let (value, email) = capture_value(state, agent, &scratch)?;
+    crate::join::add_login(&credentials, agent, label.or(email.as_deref()), &value)
 }
 
 /// Runs the agent's login command (from `config.toml`, or the default config when this computer
 /// isn't a machine) with its home in the empty folder `scratch`, so this computer's own login is
-/// never touched. Shows its output and returns what it leaves. `scratch` is always removed.
-pub fn capture_value(state: &State, agent: &str, scratch: &Path) -> Result<LoginValue> {
+/// never touched. Shows its output and returns what it leaves, with the first email it printed
+/// (the account, to label it by). `scratch` is always removed.
+pub fn capture_value(state: &State, agent: &str, scratch: &Path) -> Result<Captured> {
+    in_scratch(state, agent, scratch, run_capture)
+}
+
+/// What a login run by [`capture_value_on_pty`] asks for as it goes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Prompt {
+    /// The first `https://` address it printed: where to log in.
+    Open(String),
+    /// It asks to paste a code: answer with the line to type.
+    Code,
+}
+
+/// As [`capture_value`], for an app with no terminal: the command runs on a pseudo-terminal (agent
+/// CLIs often need one), nothing it prints is shown, and `on` hears each [`Prompt`]. For
+/// [`Prompt::Code`] it returns the line to type, or `None` to give up.
+pub fn capture_value_on_pty(
+    state: &State,
+    agent: &str,
+    scratch: &Path,
+    on: impl FnMut(Prompt) -> Option<String>,
+) -> Result<Captured> {
+    in_scratch(state, agent, scratch, |login, program, args, folder| {
+        run_on_pty(login, program, args, folder, on)
+    })
+}
+
+/// Reads the agent's login section, makes `scratch` empty, runs `run` with its home there, and
+/// removes `scratch` afterwards.
+fn in_scratch(
+    state: &State,
+    agent: &str,
+    scratch: &Path,
+    run: impl FnOnce(&LoginConfig, &str, &[String], &Path) -> Result<Captured>,
+) -> Result<Captured> {
     let config = state.config()?;
     let login = config
         .agents
@@ -262,17 +319,17 @@ pub fn capture_value(state: &State, agent: &str, scratch: &Path) -> Result<Login
             path: scratch.to_owned(),
             source,
         })?;
-    let value = run_capture(&login, program, args, scratch);
+    let value = run(&login, program, args, scratch);
     let _ = fs::remove_dir_all(scratch);
     value
 }
 
 fn run_capture(
-    login: &crate::state::LoginConfig,
+    login: &LoginConfig,
     program: &str,
     args: &[String],
     folder: &Path,
-) -> Result<LoginValue> {
+) -> Result<Captured> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -300,6 +357,30 @@ fn run_capture(
     let status = child
         .wait()
         .map_err(|e| Error::Login(format!("`{program}` failed: {e}")))?;
+    finished(login, program, status, &printed, folder)
+}
+
+/// An email address.
+#[allow(
+    clippy::expect_used,
+    reason = "a constant pattern; the login tests compile it"
+)]
+static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+        .expect("a valid pattern")
+});
+
+/// What a login left, and the first email it printed: most say which account logged in.
+pub type Captured = (LoginValue, Option<String>);
+
+/// What a finished login leaves: the token it printed and the files it wrote.
+fn finished(
+    login: &LoginConfig,
+    program: &str,
+    status: std::process::ExitStatus,
+    printed: &str,
+    folder: &Path,
+) -> Result<Captured> {
     if !status.success() {
         return Err(Error::Login(format!(
             "`{program}` didn't finish the login ({status})."
@@ -307,10 +388,10 @@ fn run_capture(
     }
     let mut env = BTreeMap::new();
     if let (Some(name), Some(pattern)) = (&login.token_env, &login.token_pattern) {
-        let pattern = regex::Regex::new(pattern)
+        let pattern = Regex::new(pattern)
             .map_err(|e| Error::Login(format!("token_pattern isn't a pattern: {e}")))?;
         let token = pattern
-            .find(&printed)
+            .find(printed)
             .ok_or_else(|| Error::Login("The login finished, but printed no token.".into()))?;
         env.insert(name.clone(), token.as_str().to_owned());
     }
@@ -325,7 +406,8 @@ fn run_capture(
             "The login section names no token and no files to keep.".into(),
         ));
     }
-    Ok(LoginValue::Subscription { env, files })
+    let email = EMAIL.find(printed).map(|found| found.as_str().to_owned());
+    Ok((LoginValue::Subscription { env, files }, email))
 }
 
 #[cfg(test)]
@@ -337,6 +419,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("codex");
         let login = |version, files: &[(&str, &str)]| Login {
+            id: None,
             version,
             env: BTreeMap::new(),
             files: files
@@ -352,8 +435,49 @@ mod tests {
         write(&folder, &login(2, &[("auth.json", "two")])).unwrap();
         assert_eq!(fs::read_to_string(folder.join("auth.json")).unwrap(), "two");
         assert!(!folder.join("old.json").exists());
-        assert_eq!(version_on_disk(&folder), Some(2));
+        assert_eq!(on_disk(&folder), Some((None, 2)));
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
         assert!(write(&folder, &login(3, &[("../x", "y")])).is_err());
+    }
+
+    #[test]
+    fn only_a_refresh_of_the_same_account_goes_back() {
+        let root = tempfile::tempdir().unwrap();
+        let account = |id: &str, data: &str| Login {
+            id: Some(id.to_owned().into()),
+            version: 1,
+            env: BTreeMap::new(),
+            files: BTreeMap::from([("auth.json".into(), STANDARD.encode(data))]),
+        };
+        let config = AgentConfig {
+            name: "Codex".into(),
+            command: vec!["true".into()],
+            ask_mode: None,
+            login: None,
+        };
+        let started = account("lgn_1", "first");
+        let applied = apply(
+            root.path(),
+            "codex",
+            &config,
+            Some(&started),
+            false,
+            &Redactor::new(),
+        )
+        .unwrap();
+        let written = applied.written.unwrap();
+        let folder = root.path().join("logins/codex");
+
+        // The agent refreshed its file: sent back to account 1.
+        fs::write(folder.join("auth.json"), "first, refreshed").unwrap();
+        assert_eq!(
+            refreshed(&written).map(|(id, _, base)| (id, base)),
+            Some(("lgn_1".into(), 1))
+        );
+
+        // Another session wrote account 2 there meanwhile: nothing goes back to account 1.
+        write(&folder, &account("lgn_2", "second")).unwrap();
+        fs::write(folder.join("auth.json"), "second, refreshed").unwrap();
+        assert!(refreshed(&written).is_none());
     }
 }

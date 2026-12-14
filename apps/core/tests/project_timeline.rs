@@ -42,6 +42,10 @@ async fn session(project_id: &str, title: &str, minutes: i64) -> String {
         base: "main".to_owned(),
         repos: Json(vec![]),
         focus: None,
+        allow: Json(vec![]),
+        branch_prefix: None,
+        login_id: None,
+        login_pinned: false,
         prompt: title.to_owned(),
     })
     .await

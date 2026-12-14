@@ -32,14 +32,19 @@ pub fn routes(route: &mut Router) {
             route.get("/events", events::index);
             route.get("/events/stream", events::stream);
             route.get("/runners", runners::index);
-            route.get("/github", github::show);
-            route.delete("/github", github::destroy);
+            route.patch("/runners/{device}", runners::update);
+            route.get("/github", github::index);
+            route.patch("/github/{id}", github::update);
+            route.delete("/github/{id}", github::destroy);
             route.post("/github/login", github::store);
+            route.delete("/github/login", github::cancel);
             route.get("/github/repos", github::repos);
             route.get("/github/repos/{owner}/{repo}/branches", github::branches);
             route.get("/logins", logins::index);
-            route.put("/logins/{agent}", logins::update);
-            route.delete("/logins/{agent}", logins::destroy);
+            route.post("/logins", logins::store);
+            route.put("/logins/{id}", logins::replace);
+            route.patch("/logins/{id}", logins::update);
+            route.delete("/logins/{id}", logins::destroy);
             route.get("/projects", projects::index);
             route.post("/projects", projects::store);
             route.get("/projects/{project}", projects::show);
@@ -96,7 +101,8 @@ pub fn routes(route: &mut Router) {
             route
                 .get("/runner/link", link::show)
                 .middleware(Timeout::none());
-            route.put("/runner/logins/{agent}", logins::runner_update);
+            route.post("/runner/logins", logins::store);
+            route.put("/runner/logins/{id}", logins::runner_update);
         });
 
     route.fallback(async || laravel::abort(404));

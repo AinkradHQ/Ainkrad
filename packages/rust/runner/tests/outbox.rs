@@ -55,6 +55,7 @@ fn start(agent: &str) -> (SessionId, Down) {
         login: None,
         github: None,
         resume: None,
+        branch_prefix: None,
     };
     (id, Down::SessionStart(Box::new(start)))
 }

@@ -60,7 +60,7 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
             "Git doesn't accept one of those branch names.",
         ));
     }
-    let token = github::require_token().await?;
+    let token = github::require_token_for(Some(&owner)).await?;
     let used = used_in(&live_sessions(&repo.project_id).await?, &repo.repo_url);
     let (default, protected) = kept(&owner, &name, &token).await?;
     let refused: Vec<String> = (names.iter())
@@ -136,7 +136,7 @@ pub async fn create(repo: &ProjectRepo, branch: BranchRef) -> laravel::Result<Br
             "Git doesn't accept that branch name or commit.",
         ));
     }
-    let token = github::require_token().await?;
+    let token = github::require_token_for(Some(&owner)).await?;
     let response = client::post(format!("{API}/repos/{owner}/{name}/git/refs"))
         .token(&token)
         .accept_json()

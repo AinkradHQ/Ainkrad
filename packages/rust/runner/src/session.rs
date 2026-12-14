@@ -19,9 +19,9 @@ use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
-use ainkrad_protocol::api::{Ask, AskOption, SessionState, Update};
-use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{Down, SessionStart, Up};
+use ainkrad_protocol::api::{SessionState, Update};
+use ainkrad_protocol::ids::{LoginId, SessionId};
+use ainkrad_protocol::link::{Down, Login, SessionStart, Up};
 use ainkrad_redact::Redactor;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore, mpsc};
@@ -32,11 +32,13 @@ use crate::requests;
 use crate::state::Config;
 use crate::workspace::Workspace;
 
+mod heard;
 mod open;
 mod slots;
 mod turn;
 
 pub(crate) use slots::Shared;
+use slots::Shrink;
 use slots::{resume, run};
 use turn::{Turn, relative};
 
@@ -44,15 +46,32 @@ use turn::{Turn, relative};
 pub struct Sessions {
     shared: Arc<Shared>,
     live: HashMap<SessionId, mpsc::UnboundedSender<Command>>,
+    /// Every permit the slots semaphore was given.
+    capacity: usize,
+    /// Permits held back to run fewer than `capacity`, while slots are fewer.
+    shrink: Arc<Mutex<Shrink>>,
+    /// The task taking those permits, until it has them.
+    shrinking: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// What Core asks of a running session.
 enum Command {
     Prompt(Turn),
-    Answer { ask_id: String, option_id: String },
+    Answer {
+        ask_id: String,
+        option_id: String,
+    },
     Cancel,
     Mode(String),
-    Config { id: String, value: String },
+    Config {
+        id: String,
+        value: String,
+    },
+    /// Run on another account from the next turn (`None`: only say `note`).
+    Login {
+        login: Option<Login>,
+        note: String,
+    },
 }
 
 impl Sessions {
@@ -82,9 +101,22 @@ impl Sessions {
         for (id, meta) in restored {
             let (commands, receiver) = mpsc::unbounded_channel();
             live.insert(id.clone(), commands);
-            tokio::spawn(resume(Arc::clone(&shared), id, meta, receiver));
+            tokio::spawn(resume(
+                Arc::clone(&shared),
+                id,
+                meta,
+                receiver,
+                None,
+                VecDeque::new(),
+            ));
         }
-        Self { shared, live }
+        Self {
+            shared,
+            live,
+            capacity: config_slots,
+            shrink: Arc::default(),
+            shrinking: None,
+        }
     }
 
     /// The rows on their way to Core; `hello` reads where each session stands from it.
@@ -114,6 +146,11 @@ impl Sessions {
                 option_id,
             } => self.send(&session_id, Command::Answer { ask_id, option_id }),
             Down::SessionCancel { session_id } => self.send(&session_id, Command::Cancel),
+            Down::SessionLogin {
+                session_id,
+                login,
+                note,
+            } => self.send(&session_id, Command::Login { login, note }),
             Down::SessionMode { session_id, mode } => self.send(&session_id, Command::Mode(mode)),
             Down::SessionConfig {
                 session_id,
@@ -222,6 +259,14 @@ enum Stop {
     Failed(String),
     /// Idle, it gave its slot to a session that needed one.
     Parked,
+    /// It stopped its agent to start it again on another account, with the turns still to run.
+    Switch(Login, VecDeque<Turn>),
+    /// The agent itself refused a prompt (the turn ends, the session goes on) or to open or load
+    /// the session: what it said, and the Core account it ran on.
+    Refused {
+        error: String,
+        login: Option<LoginId>,
+    },
 }
 
 struct Session {
@@ -245,6 +290,8 @@ struct Session {
     root: String,
     /// The login as written at start, sent back to Core if the agent refreshed it.
     written: Option<crate::logins::Written>,
+    /// The account to run on from the next turn.
+    switch: Option<Login>,
 }
 
 /// What a session waits on.
@@ -262,6 +309,12 @@ impl Session {
                 Some(turn) => turn,
                 None => self.idle().await?,
             };
+            // Switched while a turn ran: the next one runs on the new account.
+            if let Some(login) = self.switch.take() {
+                let mut pending = std::mem::take(&mut self.queued);
+                pending.push_front(turn);
+                return Err(Stop::Switch(login, pending));
+            }
             self.set_state(SessionState::Working);
             let (blocks, attachments) = turn.blocks(self.images);
             let checkpoint = self.checkpoint().await;
@@ -275,7 +328,24 @@ impl Session {
                 self.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
             }
             let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
-            let result = self.call("session/prompt", prompt).await?;
+            let result = match self.call("session/prompt", prompt).await {
+                Ok(result) => result,
+                // A usage limit or a rejected login: Core may move the session to another account.
+                Err(Stop::Refused { error, login }) => {
+                    self.asks.clear();
+                    let error = Some(self.redactor.text(&error).into_owned());
+                    let stop_reason = "error".to_owned();
+                    self.emit(Update::TurnEnd {
+                        stop_reason,
+                        usage: None,
+                        error,
+                        login_id: login,
+                    });
+                    self.set_state(SessionState::Waiting);
+                    continue;
+                }
+                Err(stop) => return Err(stop),
+            };
             let stop_reason = result["stopReason"]
                 .as_str()
                 .unwrap_or("end_turn")
@@ -286,7 +356,12 @@ impl Session {
                 .cloned();
             // A request the agent left open is dead once its turn is over.
             self.asks.clear();
-            self.emit(Update::TurnEnd { stop_reason, usage });
+            self.emit(Update::TurnEnd {
+                stop_reason,
+                usage,
+                error: None,
+                login_id: None,
+            });
             self.branches().await;
             self.set_state(SessionState::Waiting);
         }
@@ -296,6 +371,9 @@ impl Session {
     /// up when another session waits for one.
     async fn idle(&mut self) -> Result<Turn, Stop> {
         loop {
+            if let Some(login) = self.switch.take() {
+                return Err(Stop::Switch(login, VecDeque::new()));
+            }
             let shared = Arc::clone(&self.shared);
             let heard = tokio::select! {
                 heard = self.hear() => heard,
@@ -330,59 +408,28 @@ impl Session {
                 Heard::Core(Some(command)) => self.command(command).await,
                 Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
                 Heard::Agent(Some(msg)) if msg.get("method").is_none() && msg["id"] == id => {
-                    return match msg.get("error") {
-                        Some(error) => Err(Stop::Failed(format!(
-                            "The agent refused {method}: {}",
-                            error["message"].as_str().unwrap_or("no reason given")
-                        ))),
-                        None => Ok(msg["result"].clone()),
+                    let Some(error) = msg.get("error") else {
+                        return Ok(msg["result"].clone());
                     };
+                    let said = error["message"].as_str().unwrap_or("no reason given");
+                    // What it says about a limit is often only in the data.
+                    let said = match error.get("data") {
+                        Some(data) if !data.is_null() => format!("{said} {data}"),
+                        _ => said.to_owned(),
+                    };
+                    let login = (self.written.as_ref())
+                        .and_then(crate::logins::Written::id)
+                        .map(|id| LoginId::from(id.to_owned()));
+                    return Err(match method {
+                        "session/prompt" => Stop::Refused { error: said, login },
+                        "session/new" | "session/load" => Stop::Refused {
+                            error: format!("The agent refused {method}: {said}"),
+                            login,
+                        },
+                        _ => Stop::Failed(format!("The agent refused {method}: {said}")),
+                    });
                 }
                 Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
-            }
-        }
-    }
-
-    /// Answers, cancels and mode changes, at any point of a turn.
-    async fn command(&mut self, command: Command) {
-        match command {
-            Command::Prompt(turn) => self.queued.push_back(turn),
-            Command::Answer { ask_id, option_id } => {
-                let Some(id) = self.asks.remove(&ask_id) else {
-                    tracing::warn!(session = %self.id, "skipped an answer to an ask that isn't open");
-                    return;
-                };
-                let outcome = json!({ "outcome": "selected", "optionId": option_id });
-                self.reply(id, json!({ "outcome": outcome })).await;
-                self.emit(Update::Answer { ask_id, option_id });
-                self.set_state(SessionState::Working);
-            }
-            Command::Cancel => {
-                let params = json!({ "sessionId": self.meta.acp_id });
-                let cancel =
-                    json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": params });
-                let _ = self.agent.write(&cancel).await;
-                for (_, id) in std::mem::take(&mut self.asks) {
-                    self.reply(id, json!({ "outcome": { "outcome": "cancelled" } }))
-                        .await;
-                }
-            }
-            // Its answer is skipped like any answer nobody waits for.
-            Command::Mode(mode) => {
-                let params = json!({ "sessionId": self.meta.acp_id, "modeId": mode });
-                let _ = self.agent.request("session/set_mode", params).await;
-            }
-            // The agent answers with every setting; `take_from_agent` turns that into a config update.
-            Command::Config { id, value } => {
-                let params =
-                    json!({ "sessionId": self.meta.acp_id, "configId": id, "value": value });
-                if let Ok(request) = self
-                    .agent
-                    .request("session/set_config_option", params)
-                    .await
-                {
-                    self.config_requests.insert(request);
-                }
             }
         }
     }
@@ -398,64 +445,6 @@ impl Session {
         tokio::select! {
             msg = self.agent.from.recv() => Heard::Agent(msg),
             command = self.commands.recv() => Heard::Core(command),
-        }
-    }
-
-    /// A notification or request from the agent.
-    async fn take_from_agent(&mut self, msg: Value) {
-        let id = msg.get("id").cloned();
-        match (msg["method"].as_str(), id) {
-            (Some("session/update"), _) if self.loading => {}
-            (Some("session/update"), _) => {
-                let mut update = msg["params"]["update"].clone();
-                self.redactor.json(&mut update);
-                relative(&mut update, &self.root);
-                self.emit(Update::Acp(update));
-            }
-            (Some("session/request_permission"), Some(id)) => {
-                let ask_id = format!("ask-{}", self.shared.outbox.next_seq(&self.id));
-                let mut tool_call = msg["params"]["toolCall"].clone();
-                self.redactor.json(&mut tool_call);
-                relative(&mut tool_call, &self.root);
-                let options = msg["params"]["options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|option| AskOption {
-                        option_id: option["optionId"].as_str().unwrap_or_default().to_owned(),
-                        name: option["name"].as_str().unwrap_or_default().to_owned(),
-                        kind: option["kind"].as_str().unwrap_or_default().to_owned(),
-                    })
-                    .collect();
-                self.asks.insert(ask_id.clone(), id);
-                self.emit(Update::Ask(Ask {
-                    ask_id,
-                    tool_call,
-                    options,
-                }));
-                // What hello reports: Core keeps the open question only for `asking`.
-                self.set_state(SessionState::Asking);
-            }
-            (Some(method), Some(id)) => {
-                let error = json!({ "code": -32601, "message": format!("{method} isn't offered") });
-                let _ = self
-                    .agent
-                    .write(&json!({ "jsonrpc": "2.0", "id": id, "error": error }))
-                    .await;
-            }
-            (None, Some(id))
-                if id
-                    .as_u64()
-                    .is_some_and(|id| self.config_requests.remove(&id)) =>
-            {
-                let options = &msg["result"]["configOptions"];
-                if options.is_array() {
-                    let update = json!({ "sessionUpdate": "config_option_update", "configOptions": options });
-                    self.emit(Update::Acp(update));
-                }
-            }
-            // Other notifications, and answers nobody waits for (like a late set_mode).
-            _ => {}
         }
     }
 

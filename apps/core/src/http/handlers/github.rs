@@ -1,15 +1,21 @@
-//! `/api/github`: log in to GitHub once on Core, and list repos for the project picker.
+//! `/api/github`: GitHub connections on Core, and repos for the project picker.
 
-use ainkrad_protocol::api::{GitHubBranches, GitHubCode, GitHubRepo, GitHubStatus};
+use ainkrad_protocol::api::{GitHubBranches, GitHubCode, GitHubConnection, GitHubRepo};
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
 use crate::github;
 use crate::models::Device;
 
-/// `GET /api/github`.
-pub async fn show() -> laravel::Result<Json<GitHubStatus>> {
-    Ok(Json(github::status().await?))
+#[laravel::query]
+pub struct List {
+    #[default]
+    refresh: bool,
+}
+
+/// `GET /api/github?refresh`: the connections, first to last.
+pub async fn index(Query(list): Query<List>) -> laravel::Result<Json<Vec<GitHubConnection>>> {
+    Ok(Json(github::connections::list(list.refresh).await?))
 }
 
 /// `POST /api/github/login`: a code to show; the result arrives as an event.
@@ -19,9 +25,32 @@ pub async fn store(
     Ok(Json(github::start(&device).await?))
 }
 
-/// `DELETE /api/github`.
-pub async fn destroy() -> laravel::Result<StatusCode> {
-    github::logout().await?;
+/// `DELETE /api/github/login`: cancels the device login in progress.
+pub async fn cancel() -> laravel::Result<StatusCode> {
+    github::cancel().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Move {
+    #[validate(required, min_value(1))]
+    priority: u32,
+}
+
+/// `PATCH /api/github/{id}`: moves a connection.
+pub async fn update(
+    Params(id): Params<String>,
+    Valid(input): Valid<Move>,
+) -> laravel::Result<Json<GitHubConnection>> {
+    Ok(Json(
+        github::connections::move_to(&id, input.priority).await?,
+    ))
+}
+
+/// `DELETE /api/github/{id}`.
+pub async fn destroy(Params(id): Params<String>) -> laravel::Result<StatusCode> {
+    github::connections::delete(&id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -50,6 +50,7 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "Project" => parses::<api::Project>(example),
         "ProjectRepo" => parses::<api::ProjectRepo>(example),
         "Runner" => parses::<api::Runner>(example),
+        "GitHubConnection" => parses::<api::GitHubConnection>(example),
         "AgentInfo" => parses::<api::AgentInfo>(example),
         "Session" => parses::<api::Session>(example),
         "Ask" => parses::<api::Ask>(example),

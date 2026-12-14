@@ -36,14 +36,15 @@ fn machine(url: &str, config: &str) -> (tempfile::TempDir, State) {
 
 #[test]
 fn login_keeps_the_printed_token_and_the_files_it_leaves() {
-    let (url, core) = fake_core(vec![(200, r#"{"version":4}"#.to_owned())]);
+    let added = r#"{"id":"lgn_1","agent":"claude","label":"me@example.com","priority":2,"state":"ready","limited_until":null,"kind":"subscription","version":1,"updated_at":"2026-12-14T10:00:00Z","updated_by":"dev_1"}"#;
+    let (url, core) = fake_core(vec![(201, added.to_owned())]);
     // Prints its token among other lines and writes a file in its home, like `codex login`.
     let config = format!(
         r#"[agents.claude]
 name = "Claude"
 command = ["true"]
 [agents.claude.login]
-command = ["sh", "-c", "echo 'Open the browser'; echo 'Your token: {TOKEN}'; mkdir -p \"$CODEX_HOME/sub\"; printf '{{\"t\":1}}' > \"$CODEX_HOME/sub/auth.json\""]
+command = ["sh", "-c", "echo 'Open the browser'; echo 'Logged in as me@example.com'; echo 'Your token: {TOKEN}'; mkdir -p \"$CODEX_HOME/sub\"; printf '{{\"t\":1}}' > \"$CODEX_HOME/sub/auth.json\""]
 token_env = "CLAUDE_CODE_OAUTH_TOKEN"
 token_pattern = "sk-ant-oat01-[A-Za-z0-9_-]+"
 home_env = "CODEX_HOME"
@@ -52,14 +53,18 @@ files = ["sub/auth.json"]
     );
     let (_root, state) = machine(&url, &config);
 
-    assert_eq!(capture(&state, "claude").unwrap(), 4);
+    assert_eq!(capture(&state, "claude", None).unwrap().priority, 2);
 
     let seen = core.join().unwrap();
     assert!(
-        seen[0].starts_with("PUT /api/runner/logins/claude")
-            && seen[0].contains("Bearer ak_run_secret")
+        seen[0].starts_with("POST /api/runner/logins ") && seen[0].contains("Bearer ak_run_secret")
     );
     let body: String = seen[0].split_whitespace().collect();
+    // Labelled by the email it printed.
+    assert!(
+        body.contains(r#""agent":"claude""#) && body.contains(r#""label":"me@example.com""#),
+        "{body}"
+    );
     assert!(
         body.contains(&format!(r#""CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}""#)),
         "{body}"
@@ -87,10 +92,10 @@ files = ["auth.json"]
 "#;
     // No Core answers: a request would fail the test with "Couldn't talk to Core".
     let (_root, state) = machine("http://127.0.0.1:9", config);
-    let error = capture(&state, "codex").unwrap_err().to_string();
+    let error = capture(&state, "codex", None).unwrap_err().to_string();
     assert!(error.contains("didn't finish the login"), "{error}");
     assert!(
-        capture(&state, "nope")
+        capture(&state, "nope", None)
             .unwrap_err()
             .to_string()
             .contains("[agents.nope.login]")
@@ -130,6 +135,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
 
     let id = SessionId::generate();
     let login = Login {
+        id: Some("lgn_codex".to_owned().into()),
         version: 3,
         env: BTreeMap::from([("CODEX_API_KEY".into(), "codex-key-0123456789abcdef".into())]),
         files: BTreeMap::from([("auth.json".into(), "eyJ0b2tlbiI6Im9sZCJ9".into())]), // {"token":"old"}
@@ -151,6 +157,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
             token: "gho_session_token_0123456789".into(),
         }),
         resume: None,
+        branch_prefix: None,
     })));
     loop {
         let frame = timeout(Duration::from_secs(10), from.recv())
@@ -201,7 +208,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         .unwrap();
     let body: String = seen[0].split_whitespace().collect();
     assert!(
-        seen[0].starts_with("PUT /api/runner/logins/codex"),
+        seen[0].starts_with("PUT /api/runner/logins/lgn_codex"),
         "{}",
         seen[0]
     );

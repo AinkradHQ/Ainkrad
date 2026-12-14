@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, interval, timeout};
 
 use crate::event_log;
+use crate::http::errors::problem;
 use crate::models::Device;
 
 /// The first frame, `hello`, must come this soon.
@@ -36,6 +37,8 @@ pub struct Hub {
     next: AtomicU64,
     /// Requests waiting for the machine's `reply`, by `req`.
     pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
+    /// How long [`Hub::request`] waits, in milliseconds; 0 is [`REPLY_WITHIN`].
+    reply_within: AtomicU64,
 }
 
 /// A machine's answer to a request.
@@ -86,7 +89,18 @@ impl Hub {
         runner: &str,
         make: impl FnOnce(u64) -> Down,
     ) -> Result<Reply, NoReply> {
-        self.request_within(runner, REPLY_WITHIN, make).await
+        let within = match self.reply_within.load(Ordering::Relaxed) {
+            0 => REPLY_WITHIN,
+            ms => Duration::from_millis(ms),
+        };
+        self.request_within(runner, within, make).await
+    }
+
+    /// Waits `within` for a reply instead of [`REPLY_WITHIN`], so a test of a machine that
+    /// never answers needn't wait ten seconds.
+    pub fn set_reply_within(&self, within: Duration) {
+        let ms = u64::try_from(within.as_millis()).unwrap_or(u64::MAX).max(1);
+        self.reply_within.store(ms, Ordering::Relaxed);
     }
 
     /// As [`Hub::request`], waiting up to `within` for slow work such as a push.
@@ -343,7 +357,13 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
             );
             Ok(())
         }
-        Up::Hello { .. } | Up::Pong | Up::Unknown => Ok(()),
+        // Said again on a live link when what it reports changed, like its slots.
+        hello @ Up::Hello { .. } => match Device::find(runner).await {
+            Ok(Some(mut device)) => online(&mut device, hello).await,
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        },
+        Up::Pong | Up::Unknown => Ok(()),
     };
     if let Err(error) = result {
         tracing::error!(%runner, %error, "couldn't apply a frame from the machine");
@@ -354,6 +374,26 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
 async fn send(socket: &mut WebSocket, frame: &Down) -> Result<(), axum::Error> {
     let text = serde_json::to_string(frame).map_err(axum::Error::new)?;
     socket.send(Message::text(text)).await
+}
+
+/// Asks the linked machine to run `slots` sessions at once. It says hello again with the count
+/// before it answers, so the machine comes back as stored from that hello.
+pub async fn set_slots(device: Device, slots: u32) -> laravel::Result<Device> {
+    let hub = laravel::resolve::<Hub>().await?;
+    let reply = hub
+        .request(&device.id, |req| Down::RunnerSlots { req, slots })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(504, "The machine didn't answer in time. Try again."),
+        })?;
+    if !reply.ok {
+        tracing::warn!(runner = %device.id, error = ?reply.error, "the machine couldn't change its slots");
+        return Err(problem(409, "The machine couldn't save its slots."));
+    }
+    Device::find(&device.id)
+        .await?
+        .ok_or_else(|| problem(404, "Machine not found."))
 }
 
 /// Stores what the machine reported and records `runner.online`.

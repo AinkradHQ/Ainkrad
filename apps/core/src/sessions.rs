@@ -26,11 +26,24 @@ pub struct NewSession {
     pub model: Option<String>,
     /// One of the project's repos, by name.
     pub focus: Option<String>,
+    /// Tool kinds answered without asking.
+    pub allow: Vec<String>,
+    /// Checked with [`branch_prefix_ok`].
+    pub branch_prefix: Option<String>,
+    /// One of the agent's accounts the person pinned; else its first usable one.
+    pub login: Option<crate::models::Login>,
 }
 
 /// Creates a session on every repo of its project and sends its start to the machine.
 pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
     let hub = laravel::resolve::<Hub>().await?;
+    let login_pinned = new.login.is_some();
+    let login_id = match new.login.take() {
+        Some(pinned) => Some(pinned.id),
+        None => logins::first_usable(&new.agent, None)
+            .await?
+            .map(|account| account.id),
+    };
     let runner_id = pick_runner(&hub, new.runner_id.or(new.project.runner_id.clone())).await?;
     let session = db::transaction(async |_| {
         // Read under the project's lock, so a repo can't be removed while a session starts on it.
@@ -68,6 +81,10 @@ pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
                 .map_or_else(|| "HEAD".into(), |repo| repo.base.clone()),
             repos: Json(repos.clone()),
             focus: new.focus.clone(),
+            allow: Json(new.allow.clone()),
+            branch_prefix: new.branch_prefix.clone(),
+            login_id: login_id.clone(),
+            login_pinned,
             prompt: new.prompt.clone(),
         })
         .await?;
@@ -134,7 +151,10 @@ pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
 
 /// Read fresh at every send, so a resend carries the newest login.
 async fn start_frame(session: &Session) -> laravel::Result<Down> {
-    let login = logins::for_start(&session.agent).await?;
+    let login = start_login(session).await?;
+    let owner = (session.repos.0.first())
+        .and_then(|repo| crate::github::github_repo(&repo.url))
+        .map(|(owner, _)| owner);
     let repos = &session.repos.0;
     Ok(Down::SessionStart(Box::new(SessionStart {
         session_id: session.id.clone().into(),
@@ -157,9 +177,25 @@ async fn start_frame(session: &Session) -> laravel::Result<Down> {
         model: session.model.clone(),
         env: Default::default(),
         login,
-        github: crate::github::for_start().await?,
+        // ponytail: one token per session, the one that reaches its first repo's owner.
+        github: crate::github::for_start(owner.as_deref()).await?,
         resume: None,
+        branch_prefix: session.branch_prefix.clone(),
     })))
+}
+
+/// The account a start carries: the session's own, else (one from before accounts, or one whose
+/// account was deleted) the agent's first usable one.
+async fn start_login(session: &Session) -> laravel::Result<Option<ainkrad_protocol::link::Login>> {
+    let own = match &session.login_id {
+        Some(id) => logins::readable(id).await,
+        None => None,
+    };
+    let account = match own {
+        Some(account) => Some(account),
+        None => logins::first_usable(&session.agent, None).await?,
+    };
+    Ok(account.as_ref().map(logins::for_start))
 }
 
 /// Gives sessions from before repos their project's first repo, and tags their branches with
@@ -286,6 +322,22 @@ async fn pick_runner(hub: &Hub, asked: Option<String>) -> laravel::Result<String
     }
 }
 
+/// Whether git accepts a branch name that starts with `prefix` (`git check-ref-format --branch`):
+/// no spaces, controls, `~^:?*[\`, backticks (they would reach the agent's instructions), `..`,
+/// `@{` or `//`, no part starting with `.` or ending with `.lock`, and not starting with `-` or
+/// `/`.
+pub fn branch_prefix_ok(prefix: &str) -> bool {
+    let name = format!("{prefix}x");
+    !name.starts_with(['-', '/'])
+        && !name
+            .chars()
+            .any(|c| c.is_ascii_control() || " ~^:?*[\\`".contains(c))
+        && !["..", "@{", "//", ".lock/"]
+            .iter()
+            .any(|bad| name.contains(bad))
+        && !name.split('/').any(|part| part.starts_with('.'))
+}
+
 /// The prompt's first line, at most 60 characters.
 pub fn title_for(prompt: &str) -> String {
     let line = prompt.trim().lines().next().unwrap_or_default().trim();
@@ -303,5 +355,18 @@ mod tests {
     fn titles_come_from_the_prompt() {
         assert_eq!(title_for("  Fix the login\nmore detail"), "Fix the login");
         assert_eq!(title_for(&"é".repeat(70)), format!("{}…", "é".repeat(60)));
+    }
+
+    #[test]
+    fn a_branch_prefix_must_start_a_name_git_accepts() {
+        for good in ["ahmed/", "ai-", "team/ahmed/", "x.y_z/"] {
+            assert!(branch_prefix_ok(good), "{good}");
+        }
+        for bad in [
+            "-x", "/x", "a b/", "a..b", "a//", ".hidden/", "a/.b", "x.lock/", "a~", "a:b", "a@{",
+            "a`b", "a\\b",
+        ] {
+            assert!(!branch_prefix_ok(bad), "{bad}");
+        }
     }
 }

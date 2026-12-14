@@ -27,6 +27,35 @@ pub struct NewSession {
     model: Option<String>,
     /// What the work is about: one of the project's repos (checked in `store`).
     focus: Option<Focus>,
+    /// Put before every branch name the agent makes; trimmed, then checked in `store`.
+    #[validate(max_length(40))]
+    branch_prefix: Option<String>,
+    /// Pins one of the agent's accounts (checked in `store`).
+    #[validate(max_length(64))]
+    login_id: Option<String>,
+    /// Lanes of tool kinds Core allows without asking (see `session_actions::allowed_option`).
+    #[validate(max_items(3))]
+    allow: Option<Vec<Allow>>,
+}
+
+/// A tool kind a new session may run without asking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Allow {
+    Read,
+    Edit,
+    Execute,
+}
+
+impl Allow {
+    /// As an ACP tool call names its kind.
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Edit => "edit",
+            Self::Execute => "execute",
+        }
+    }
 }
 
 /// Where "Start from here" was: a repo, maybe one of its branches or pull requests. Only the
@@ -59,6 +88,11 @@ pub struct OpenPr {
     /// Which of its branches; the one checked out when left out. Named, when it has none yet.
     #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
     pub branch: Option<String>,
+    /// Open it as a draft.
+    pub draft: Option<bool>,
+    /// GitHub logins, or teams as `org/team`, asked to review it.
+    #[validate(bail, max_items(15), each(regex(r"\A[A-Za-z0-9-]{1,39}(/[A-Za-z0-9._-]{1,100})?\z").message("A reviewer is a GitHub login, or a team as org/team.")))]
+    pub reviewers: Option<Vec<String>>,
 }
 
 #[laravel::input]
@@ -128,6 +162,21 @@ pub async fn store(
     {
         invalid!("focus.repo" => "Pick one of the project's repos.");
     }
+    let branch_prefix =
+        (input.branch_prefix.map(|p| p.trim().to_owned())).filter(|p| !p.is_empty());
+    if branch_prefix
+        .as_deref()
+        .is_some_and(|p| !sessions::branch_prefix_ok(p))
+    {
+        invalid!("branch_prefix" => "Use a prefix git accepts at the start of a branch name, like ahmed/.");
+    }
+    let login = match &input.login_id {
+        Some(id) => match crate::logins::readable(id).await {
+            Some(account) if account.agent == input.agent => Some(account),
+            _ => invalid!("login_id" => "Pick one of this agent's accounts."),
+        },
+        None => None,
+    };
     let session = sessions::create(sessions::NewSession {
         project,
         agent: input.agent,
@@ -137,6 +186,11 @@ pub async fn store(
         mode: input.mode,
         model: input.model,
         focus,
+        branch_prefix,
+        login,
+        allow: (input.allow.unwrap_or_default().into_iter())
+            .map(|allow| allow.kind().to_owned())
+            .collect(),
     })
     .await?;
     Ok((StatusCode::CREATED, Json(session.to_api())))
@@ -171,7 +225,11 @@ pub async fn pr(
     session: Session,
     Valid(input): Valid<OpenPr>,
 ) -> laravel::Result<Json<api::Session>> {
-    let session = session_machine::open_pr(live(session)?, input.repo, input.branch).await?;
+    let reviewers = input.reviewers.unwrap_or_default();
+    let draft = input.draft.unwrap_or(false);
+    let session =
+        session_machine::open_pr(live(session)?, input.repo, input.branch, draft, &reviewers)
+            .await?;
     Ok(Json(session.to_api()))
 }
 

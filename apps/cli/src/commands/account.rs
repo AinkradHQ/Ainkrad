@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use ainkrad_protocol::api::{
-    Claim, DeviceKind, GitHubStatus, Health, LoginInfo, Paired, Runner, Session, SessionState,
+    Claim, DeviceKind, GitHubConnection, Health, LoginInfo, Paired, Runner, Session, SessionState,
 };
 use ainkrad_runner::join::{Core, core_url, host_name, platform};
 use ainkrad_runner::{Error, Result};
@@ -48,7 +48,7 @@ pub fn status(json: bool) -> Result<()> {
     let machines: Vec<Runner> = connection.get("/api/runners")?;
     let sessions: Vec<Session> = connection.get("/api/sessions")?;
     let logins: Vec<LoginInfo> = connection.get("/api/logins")?;
-    let github: GitHubStatus = connection.get("/api/github")?;
+    let github: Vec<GitHubConnection> = connection.get("/api/github")?;
     let running = sessions
         .iter()
         .filter(|s| {
@@ -73,7 +73,8 @@ pub fn status(json: bool) -> Result<()> {
             names => format!(": {}", names.join(", ")),
         };
         let mut names: Vec<String> = logins.iter().map(|l| l.agent.clone()).collect();
-        names.extend(github.login.iter().map(|login| format!("github ({login})")));
+        names.dedup();
+        names.extend(github.iter().map(|c| format!("github ({})", c.login)));
         let logins = match names.as_slice() {
             [] => "none yet: ainkrad login <agent>".to_owned(),
             names => names.join(", "),

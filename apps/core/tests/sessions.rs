@@ -7,6 +7,7 @@ use std::time::Duration;
 use ainkrad_protocol::link::{Down, Up};
 use futures_util::{SinkExt, StreamExt};
 use laravel::testing::prelude::*;
+use serde_json::Value;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -240,51 +241,84 @@ async fn a_session_is_shown_by_id(app: Application) {
 }
 
 #[laravel::test]
-async fn a_start_carries_the_agents_login(app: Application) {
+async fn a_start_carries_the_first_usable_account_or_the_pinned_one(app: Application) {
     let (token, _) = paired(&app, "app").await;
     let (runner_token, _) = paired(&app, "runner").await;
     let project = project(&app, &token).await;
     let mut machine = linked(&serve(&app).await, &runner_token).await;
-    app.put("/api/logins/codex")
-        .token(&token)
-        .json(json!({ "kind": "api_key", "value": "sk-proj-key" }))
-        .await
-        .assert_ok();
-
-    for (agent, login) in [("codex", true), ("claude", false)] {
-        app.post("/api/sessions")
+    let mut ids = Vec::new();
+    for key in ["sk-proj-one", "sk-proj-two", "sk-proj-three"] {
+        let added = app
+            .post("/api/logins")
             .token(&token)
-            .json(json!({ "project_id": project, "agent": agent, "prompt": "Hi" }))
-            .await
-            .assert_created();
+            .json(json!({ "agent": "codex", "kind": "api_key", "value": key }))
+            .await;
+        ids.push(added.json()["id"].as_str().unwrap().to_owned());
+    }
+    let set = async |id: &str, state: &str, until: Option<&str>| {
+        laravel::db::query!(
+            "UPDATE logins SET state = {state}, limited_until = {until}::timestamptz WHERE id = {id}"
+        )
+        .statement()
+        .await
+        .unwrap();
+    };
+    // Which key a new session starts with, and the account it shows.
+    let mut started = async |agent: &str, extra: Value| -> (Option<String>, Value) {
+        let mut body = json!({ "project_id": project, "agent": agent, "prompt": "Hi" });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let created = app.post("/api/sessions").token(&token).json(body).await;
+        created.assert_created();
         let Down::SessionStart(start) = next(&mut machine).await else {
             panic!("not a start")
         };
-        match start.login {
-            Some(login) => assert_eq!(
-                (login.version, login.env["CODEX_API_KEY"].as_str()),
-                (1, "sk-proj-key")
-            ),
-            None => assert!(!login, "{agent} should carry its login"),
-        }
-    }
+        let key = start.login.map(|login| login.env["CODEX_API_KEY"].clone());
+        (key, created.json()["login_id"].clone())
+    };
 
-    // A login Core can no longer read (APP_KEY changed) is left out, and can still be deleted.
+    assert_eq!(
+        started("codex", json!({})).await,
+        (Some("sk-proj-one".into()), json!(ids[0]))
+    );
+    // A limited account waits, an expired one is skipped.
+    set(&ids[0], "limited", Some("2999-01-01T00:00:00Z")).await;
+    set(&ids[1], "expired", None).await;
+    assert_eq!(
+        started("codex", json!({})).await,
+        (Some("sk-proj-three".into()), json!(ids[2]))
+    );
+    // A limit that has passed is usable again.
+    set(&ids[0], "limited", Some("2000-01-01T00:00:00Z")).await;
+    app.get("/api/logins")
+        .token(&token)
+        .await
+        .assert_json(json!([{ "id": ids[0], "state": "ready", "limited_until": null }]));
+    assert_eq!(
+        started("codex", json!({})).await.0.as_deref(),
+        Some("sk-proj-one")
+    );
+    // Pinned: that account, whatever its state.
+    let pinned = started("codex", json!({ "login_id": ids[1] })).await;
+    assert_eq!(pinned, (Some("sk-proj-two".into()), json!(ids[1])));
+    // An agent without accounts runs on the machine's own login.
+    assert_eq!(started("claude", json!({})).await, (None, Value::Null));
+    app.post("/api/sessions")
+        .token(&token)
+        .json(
+            json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "login_id": ids[0] }),
+        )
+        .await
+        .assert_unprocessable();
+
+    // Accounts Core can no longer read (APP_KEY changed) are left out, and can still be deleted.
     laravel::db::table("logins")
-        .filter(laravel::db::col("name").eq("codex"))
         .update(laravel::db::values! { "value": "not-ciphertext" })
         .await
         .unwrap();
-    app.post("/api/sessions")
-        .token(&token)
-        .json(json!({ "project_id": project, "agent": "codex", "prompt": "Hi" }))
-        .await
-        .assert_created();
-    let Down::SessionStart(start) = next(&mut machine).await else {
-        panic!("not a start")
-    };
-    assert!(start.login.is_none());
-    app.delete("/api/logins/codex")
+    assert_eq!(started("codex", json!({})).await, (None, Value::Null));
+    app.delete(format!("/api/logins/{}", ids[0]))
         .token(&token)
         .await
         .assert_status(204);

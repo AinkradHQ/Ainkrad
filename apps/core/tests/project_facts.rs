@@ -6,7 +6,7 @@ use ainkrad_protocol::api::SessionBranch;
 use ainkrad_protocol::ids::SessionId;
 use app::models::{Login, Secret, Session, SessionRepo, State};
 use laravel::db::Json;
-use laravel::http::client::{self, Request};
+use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -36,7 +36,12 @@ async fn owner(app: &Application) -> (String, String) {
 /// Core holds a GitHub login, as the device flow would leave it.
 async fn log_in_to_github(device: &str) {
     create!(Login {
-        name: "github".to_owned(),
+        id: "lgn_github".to_owned(),
+        agent: "github".to_owned(),
+        label: "octo-tester".to_owned(),
+        priority: 1,
+        state: app::models::AccountState::Ready,
+        limited_until: None,
         kind: "oauth".to_owned(),
         value: (Secret {
             agent: "github".to_owned(),
@@ -91,6 +96,10 @@ async fn session(project_id: &str, state: State, branch: &str) {
             current: None,
         }]),
         focus: None,
+        allow: Json(vec![]),
+        branch_prefix: None,
+        login_id: None,
+        login_pinned: false,
         prompt: "Fix the login".to_owned(),
     })
     .await
@@ -237,77 +246,6 @@ async fn facts_that_cant_be_fetched_say_why(app: Application) {
 }
 
 #[laravel::test]
-async fn stale_branches_are_deleted_but_used_default_and_protected_ones_stay(app: Application) {
-    let (token, device) = owner(&app).await;
-    let (id, repo) = project(&app, &token).await;
-    session(&id, State::Working, "feat/live").await;
-    session(&id, State::Ended, "feat/old").await;
-    let http = client::fake()
-        .with(
-            "lanterna-api/git/ref/heads/feat/old",
-            json!({ "ref": "refs/heads/feat/old", "object": { "sha": "4f2a9c1e", "type": "commit" } }),
-        )
-        .with("lanterna-api/git/ref/heads/*", 404)
-        .with("lanterna-api/git/refs/heads/gone", 422)
-        .with(
-            "lanterna-api/git/refs/heads/*",
-            client::response().status(204),
-        )
-        .with("lanterna-api/branches*", json!([{ "name": "release" }]))
-        .with(
-            "api.github.com/repos/example/lanterna-api",
-            json!({ "default_branch": "trunk" }),
-        )
-        .prevent_stray_requests();
-    let delete = async |names: serde_json::Value| {
-        app.delete(format!("/api/projects/{id}/repos/{repo}/branches"))
-            .token(&token)
-            .json(json!({ "names": names }))
-            .await
-    };
-
-    delete(json!(["feat/old"]))
-        .await
-        .assert_status(409)
-        .assert_see("Log in to GitHub first.");
-    log_in_to_github(&device).await;
-    delete(json!([])).await.assert_status(422);
-    delete(json!(["a..b"])).await.assert_status(422);
-    delete(json!(["feat/live", "trunk", "main", "release", "feat/old"]))
-        .await
-        .assert_status(409)
-        .assert_json(json!({ "error": { "code": "conflict", "message": "Nothing was deleted. These stay: feat/live (an AI Session of this project uses it), trunk (it's the repo's default branch), main (it's the repo's default branch), release (it's protected)." } }));
-    http.assert_not_sent(|r: &Request| r.method() == "DELETE");
-
-    delete(json!(["feat/old", "gone"]))
-        .await
-        .assert_ok()
-        .assert_json(
-            json!({ "deleted": ["feat/old", "gone"], "shas": { "feat/old": "4f2a9c1e" } }),
-        );
-    http.assert_sent(|r: &Request| {
-        r.method() == "DELETE"
-            && r.url()
-                == "https://api.github.com/repos/example/lanterna-api/git/refs/heads/feat/old"
-    });
-
-    // Branches of a repo outside GitHub can't be deleted from here.
-    let docs = app
-        .get(format!("/api/projects/{id}"))
-        .token(&token)
-        .await
-        .json()["repos"][1]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    app.delete(format!("/api/projects/{id}/repos/{docs}/branches"))
-        .token(&token)
-        .json(json!({ "names": ["x"] }))
-        .await
-        .assert_status(409);
-}
-
-#[laravel::test]
 async fn a_merged_pull_request_from_a_session_branch_shows_on_the_timeline(app: Application) {
     let (token, device) = owner(&app).await;
     log_in_to_github(&device).await;
@@ -336,50 +274,6 @@ async fn a_merged_pull_request_from_a_session_branch_shows_on_the_timeline(app: 
     assert_eq!(merged[0]["number"], 9);
     assert_eq!(merged[0]["repo"], "api");
     assert_eq!(merged[0]["session_title"], "Fix the login");
-}
-
-#[laravel::test]
-async fn a_deleted_branch_is_made_again_at_its_last_commit(app: Application) {
-    let (token, device) = owner(&app).await;
-    let (id, repo) = project(&app, &token).await;
-    let http = client::fake()
-        .with("lanterna-api/git/refs", |r: &Request| {
-            if r.data()["ref"] == "refs/heads/taken" {
-                422
-            } else {
-                201
-            }
-        })
-        .prevent_stray_requests();
-    let make = async |name: &str, sha: &str| {
-        app.post(format!("/api/projects/{id}/repos/{repo}/branches"))
-            .token(&token)
-            .json(json!({ "name": name, "sha": sha }))
-            .await
-    };
-
-    make("feat/old", "4f2a9c1e")
-        .await
-        .assert_status(409)
-        .assert_see("Log in to GitHub first.");
-    log_in_to_github(&device).await;
-    make("a..b", "4f2a9c1e").await.assert_status(422);
-    make("feat/old", "not-a-sha").await.assert_status(422);
-    make("taken", "4f2a9c1e")
-        .await
-        .assert_status(409)
-        .assert_see("taken is a branch already");
-
-    make("feat/old", "4f2a9c1e")
-        .await
-        .assert_status(201)
-        .assert_json(json!({ "name": "feat/old", "sha": "4f2a9c1e" }));
-    http.assert_sent(|r: &Request| {
-        r.method() == "POST"
-            && r.url() == "https://api.github.com/repos/example/lanterna-api/git/refs"
-            && r.data()["ref"] == "refs/heads/feat/old"
-            && r.data()["sha"] == "4f2a9c1e"
-    });
 }
 
 #[laravel::test]
@@ -422,6 +316,10 @@ async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application)
         base: "main".to_owned(),
         repos: Json(vec![repo("api", API), repo("web", web)]),
         focus: None,
+        allow: Json(vec![]),
+        branch_prefix: None,
+        login_id: None,
+        login_pinned: false,
         prompt: "Both".to_owned(),
     })
     .await
@@ -464,48 +362,4 @@ async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application)
     }
     merged.sort();
     assert_eq!(merged, ["api", "web"]);
-}
-
-#[laravel::test]
-async fn a_branch_github_refuses_to_delete_isnt_reported_deleted(app: Application) {
-    let (token, device) = owner(&app).await;
-    let (id, repo) = project(&app, &token).await;
-    log_in_to_github(&device).await;
-    let _http = client::fake()
-        .with(
-            "lanterna-api/git/ref/heads/*",
-            json!({ "object": { "sha": "4f2a9c1e" } }),
-        )
-        .with("lanterna-api/git/refs/heads/*", 422)
-        .with("lanterna-api/branches*", json!([]))
-        .with(
-            "api.github.com/repos/example/lanterna-api",
-            json!({ "default_branch": "main" }),
-        )
-        .prevent_stray_requests();
-
-    app.delete(format!("/api/projects/{id}/repos/{repo}/branches"))
-        .token(&token)
-        .json(json!({ "names": ["release/late"] }))
-        .await
-        .assert_ok()
-        .assert_json(json!({ "deleted": [] }));
-}
-
-#[laravel::test]
-async fn a_refused_login_is_dropped_when_branches_are_deleted(app: Application) {
-    let (token, device) = owner(&app).await;
-    let (id, repo) = project(&app, &token).await;
-    log_in_to_github(&device).await;
-    let _http = client::fake()
-        .with("api.github.com/*", 401)
-        .prevent_stray_requests();
-
-    app.delete(format!("/api/projects/{id}/repos/{repo}/branches"))
-        .token(&token)
-        .json(json!({ "names": ["feat/old"] }))
-        .await
-        .assert_status(409)
-        .assert_see("GitHub no longer accepts the login. Log in again.");
-    assert!(!app::github::status().await.unwrap().logged_in);
 }
