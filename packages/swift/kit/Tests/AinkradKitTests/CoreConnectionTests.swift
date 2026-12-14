@@ -79,6 +79,7 @@ struct CoreConnectionTests {
         ),
         (429, #"{"error":{"code":"rate_limited","message":"Wait."}}"#, .rateLimited(message: "Wait.")),
         (503, #"{"error":{"code":"runner_offline","message":"Off."}}"#, .runnerOffline(message: "Off.")),
+        (504, #"{"error":{"code":"runner_timeout","message":"Late."}}"#, .runnerTimeout(message: "Late.")),
         (400, #"{"error":{"code":"bad_request","message":"Bad."}}"#, .unexpected(status: 400)),
         (401, "", .unauthenticated),
         (502, "Bad Gateway", .unexpected(status: 502)),

@@ -3,10 +3,14 @@ import Foundation
 public typealias Session = Components.Schemas.Session
 public typealias Project = Components.Schemas.Project
 public typealias Runner = Components.Schemas.Runner
+public typealias Login = Components.Schemas.LoginInfo
+public typealias GitHubConnection = Components.Schemas.GitHubConnection
 
 extension Session: Identifiable {}
 extension Project: Identifiable {}
 extension Runner: Identifiable {}
+extension Login: Identifiable {}
+extension GitHubConnection: Identifiable {}
 
 extension LiveStore.Rules where Record == Session {
     /// AI sessions, the most recently changed first.
@@ -55,6 +59,36 @@ extension LiveStore.Rules where Record == Runner {
     }
 }
 
+extension LiveStore.Rules where Record == Login {
+    /// The agent accounts Core holds (never their values), by agent, then priority (1 is tried first).
+    public static var logins: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listLogins().ok.body.json }
+            },
+            upserts: ["login.updated"],
+            removes: ["login.deleted"],
+            version: \.updatedAt,
+            order: { ($0.agent, $0.priority) < ($1.agent, $1.priority) }
+        )
+    }
+}
+
+extension LiveStore.Rules where Record == GitHubConnection {
+    /// GitHub's connections, in the order Core tries them. A connection has no version: the latest word wins.
+    public static var github: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listGithubConnections().ok.body.json }
+            },
+            upserts: ["github.logged_in", "github.updated"],
+            removes: ["github.deleted"],
+            version: { _ in .distantPast },
+            order: { $0.priority < $1.priority }
+        )
+    }
+}
+
 /// Core's live records for one connection: what every screen lists. Load once, then feed it the event stream; a
 /// `.resync` reloads everything.
 @MainActor
@@ -62,6 +96,8 @@ public final class CoreStores {
     public let sessions = LiveStore(.sessions)
     public let projects = LiveStore(.projects)
     public let runners = LiveStore(.runners)
+    public let logins = LiveStore(.logins)
+    public let github = LiveStore(.github)
     /// The threads of the sessions opened so far.
     public let histories = SessionHistories()
     /// Whether the live link to Core is up: nil before it first tries, false while it retries.
@@ -72,16 +108,39 @@ public final class CoreStores {
 
     public init() {}
 
-    /// Loads every store from REST, side by side; the first failure is thrown.
+    /// The stores, one per kind of record, for loading each on its own.
+    enum Part: CaseIterable, Sendable { case sessions, projects, runners, logins, github }
+
+    /// Loads every store from REST, side by side; the first failure is thrown (the others still load).
     public func reload(using connection: CoreConnection) async throws(CoreError) {
-        async let s: Void = sessions.reload(using: connection)
-        async let p: Void = projects.reload(using: connection)
-        async let r: Void = runners.reload(using: connection)
-        do {
-            _ = try await (s, p, r)
-        } catch {
-            throw error as? CoreError ?? .unexpected(status: nil)
+        if let failure = await load(Part.allCases, using: connection).first?.error { throw failure }
+    }
+
+    /// Loads `parts` side by side, each on its own: one that fails leaves the others loaded. The ones that failed.
+    func load(_ parts: [Part], using connection: CoreConnection) async -> [(part: Part, error: CoreError)] {
+        // Tasks side by side, awaited in turn: a task group here trips the region checker (swift-swiftui skill).
+        let tasks = parts.map { part in
+            Task { @MainActor () -> (Part, CoreError?) in
+                do throws(CoreError) {
+                    switch part {
+                    case .sessions: try await sessions.reload(using: connection)
+                    case .projects: try await projects.reload(using: connection)
+                    case .runners: try await runners.reload(using: connection)
+                    case .logins: try await logins.reload(using: connection)
+                    case .github: try await github.reload(using: connection)
+                    }
+                    return (part, nil)
+                } catch {
+                    return (part, error)
+                }
+            }
         }
+        var failed: [(part: Part, error: CoreError)] = []
+        for task in tasks {
+            let (part, error) = await task.value
+            if let error { failed.append((part, error)) }
+        }
+        return failed
     }
 
     /// Hands one event to the store it belongs to.
@@ -89,6 +148,9 @@ public final class CoreStores {
         sessions.apply(event)
         projects.apply(event)
         runners.apply(event)
+        logins.apply(event)
+        github.apply(event)
+        if event.kind == "github.login_failed" { github.refused(event) }
         histories.apply(event)
         onEvent?(event)
     }
@@ -100,20 +162,41 @@ public final class CoreStores {
         // The stream and the first load start together, and versions decide between them, so their order doesn't
         // matter. ponytail: an event Core sends after the REST snapshot but before the stream is open is missed until
         // that record changes again; close it with a "newest seq" from Core to resume the stream from, if it shows.
-        let first = Task { (try? await self.reload(using: connection)) != nil }
+        let first = Task { await self.load(Part.allCases, using: connection).map(\.part) }
         defer { first.cancel() }
-        // nil while the first load runs; false after a failed load or a `.resync`, until a reload succeeds.
-        var loaded: Bool?
+        // nil while the first load runs; then the stores still to load (after a failure or a `.resync`). Only those are
+        // asked again at the next event, so one that fails doesn't reload the others every time.
+        var pending: [Part]?
         for try await message in connection.events() {
             switch message {
             case .resync:
-                loaded = false
+                pending = Part.allCases
                 histories.reset()
             case .event(let event): apply(event)
             case .link(let up): reachable = up
             }
-            if loaded == nil { loaded = await first.value }
-            if loaded == false { loaded = (try? await reload(using: connection)) != nil }
+            if pending == nil { pending = await first.value }
+            if let parts = pending, !parts.isEmpty { pending = await load(parts, using: connection).map(\.part) }
         }
     }
+}
+
+extension LiveStore where Record == GitHubConnection {
+    /// `github.login_failed` with an id: GitHub refused that connection's stored token, so it is expired now.
+    func refused(_ event: Event) {
+        guard let id = (try? event.data(as: GitHubLoginFailed.self))?.id else { return }
+        edit(id) { $0.state = .expired }
+    }
+
+    /// Every owner the connections reach, each once, in the connections' order.
+    public var owners: [String] {
+        var seen = Set<String>()
+        return records.flatMap(\.owners).filter { seen.insert($0.lowercased()).inserted }
+    }
+}
+
+/// `github.login_failed`'s data: why, and the connection whose token was refused, when it was a stored one.
+public struct GitHubLoginFailed: Decodable, Sendable {
+    public let reason: String?
+    public let id: String?
 }

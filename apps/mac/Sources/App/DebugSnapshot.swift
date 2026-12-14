@@ -12,10 +12,14 @@ import AppKit
 /// - AI Sessions: `session:<title>`, `list:` (⌃⌘S).
 /// - Machines: `machine:<name>` (its page; `machine:` back to the map), `select:<name>` (the panel),
 ///   `rename:<name>` (the inline rename), `open:addMachine`, `open:revoke:<app name>`.
+/// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
+///   them; `settings:login:<agent>` and `settings:github` open the login sheets; `settings:scroll:<card>` scrolls to a
+///   card (`agents`, `github`, `reset`, `unlock`…).
 /// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
     @MainActor static func listen(
-        _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel
+        _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
+        settings: SettingsModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -45,6 +49,19 @@ enum DebugSnapshot {
                         "overview": .overview, "sessions": .sessions, "branches": .branches, "settings": .settings,
                     ]
                     if let section = all[value] { projects.page.section = section }
+                case "settings":
+                    if value.isEmpty {
+                        shell.settingsOpen = false
+                    } else if value.hasPrefix("login:") {
+                        settings.showLogin(LoginAgent.named(String(value.dropFirst("login:".count))))
+                    } else if value == "github" {
+                        settings.showGitHubLogin()
+                    } else if value.hasPrefix("scroll:") {
+                        shell.settings.scrollTarget = String(value.dropFirst("scroll:".count))
+                    } else if let page = SettingsPage(rawValue: value) {
+                        shell.settings.open(page)
+                        if !shell.settingsOpen { shell.go(.settings) }
+                    }
                 case "theme":
                     if let theme = AppTheme(rawValue: value) {
                         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)

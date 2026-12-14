@@ -47,6 +47,9 @@ public struct SessionUpdateRow: Decodable, Equatable, Sendable {
         case "state":
             let state = try row.decode(State.self, forKey: .data)
             return .state(state.state, error: state.error)
+        case "note":
+            struct Note: Decodable { let text: String }
+            return .note(try row.decode(Note.self, forKey: .data).text)
         case "gap":
             let gap = try row.decode(Gap.self, forKey: .data)
             return gap.from <= gap.to ? .gap(gap.from...gap.to) : .unknown
@@ -75,6 +78,8 @@ enum Update: Equatable, Sendable {
     case state(Components.Schemas.SessionState, error: String?)
     /// The machine dropped these rows.
     case gap(ClosedRange<Int>)
+    /// A quiet line for the person from Core, like "Switched to work@example.com".
+    case note(String)
     /// Nothing this build shows.
     case unknown
 

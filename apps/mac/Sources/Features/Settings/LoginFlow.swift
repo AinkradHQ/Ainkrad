@@ -1,0 +1,171 @@
+import Foundation
+import Observation
+
+/// An agent Core can hold a login for, as Logins lists it.
+struct LoginAgent: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let symbol: String
+    /// Whose account the browser signs in with.
+    let account: String
+    /// It also takes an API key.
+    let takesKey: Bool
+
+    static let all = [
+        LoginAgent(
+            id: "claude", name: "Claude Code", symbol: "asterisk", account: "your Claude account", takesKey: true),
+        LoginAgent(id: "codex", name: "Codex", symbol: "terminal", account: "your ChatGPT account", takesKey: true),
+        LoginAgent(
+            id: "opencode", name: "OpenCode", symbol: "chevron.left.forwardslash.chevron.right",
+            account: "your OpenCode account", takesKey: false),
+        LoginAgent(
+            id: "gemini", name: "Gemini CLI", symbol: "sparkle", account: "your Google account", takesKey: false),
+    ]
+
+    static func named(_ id: String) -> LoginAgent {
+        all.first { $0.id == id }
+            ?? LoginAgent(id: id, name: id.capitalized, symbol: "key", account: "your account", takesKey: false)
+    }
+}
+
+/// What saving an API key came to: the account Core added, or why not.
+enum LoginKeyResult: Sendable {
+    case saved(id: String, label: String)
+    case failed(String)
+}
+
+/// One agent login sheet at work: drives `ainkrad login <agent> --json` through its steps, or saves an API key.
+@MainActor @Observable
+final class LoginFlow: Identifiable {
+    let agent: LoginAgent
+    /// Add Account…: another account for an agent that has one (the sheet's title says so).
+    let adding: Bool
+    /// Log In Again: the account whose login this replaces (it keeps its place); nil adds or logs in.
+    let replacing: String?
+    private(set) var machine = LoginMachine()
+    var code = ""
+    var key = ""
+    /// The API key is on its way to Core.
+    private(set) var saving = false
+    /// The account Core added, once done: its id and label (the CLI's done line, or the API key's answer).
+    private(set) var added: (id: String?, label: String?)?
+    var step: LoginStep { machine.step }
+    nonisolated var id: String { agent.id }
+
+    @ObservationIgnored private var process: (any LoginProcess)?
+    /// Bumped by each start and each cancel: a launch that finishes after a cancel is dropped.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private let launch: @MainActor () async throws(LoginLaunchError) -> any LoginProcess
+    @ObservationIgnored private let saveKey: @MainActor (String) async -> LoginKeyResult
+    @ObservationIgnored private let finished: @MainActor () -> Void
+
+    /// - Parameters:
+    ///   - launch: makes the CLI process (or says why it can't).
+    ///   - saveKey: stores an API key on Core: the account it made or replaced, or why not.
+    ///   - finished: Core holds the login now.
+    init(
+        agent: LoginAgent, adding: Bool = false, replacing: String? = nil,
+        launch: @escaping @MainActor () async throws(LoginLaunchError) -> any LoginProcess,
+        saveKey: @escaping @MainActor (String) async -> LoginKeyResult,
+        finished: @escaping @MainActor () -> Void
+    ) {
+        self.agent = agent
+        self.adding = adding
+        self.replacing = replacing
+        self.launch = launch
+        self.saveKey = saveKey
+        self.finished = finished
+    }
+
+    /// Open Browser… or Try Again: starts the CLI, which opens the browser.
+    func openBrowser() async {
+        stopProcess()
+        code = ""
+        machine.started()
+        generation += 1
+        let mine = generation
+        do {
+            let process = try await launch()
+            // Cancelled (or started again) while it was launching: nothing runs.
+            guard generation == mine, machine.step == .waiting else { return }
+            self.process = process
+            try process.start(
+                line: { [weak self] text in self?.heard(text) },
+                ended: { [weak self] in self?.ended() })
+        } catch {
+            process = nil
+            machine.failed(error.message)
+        }
+    }
+
+    private func heard(_ text: String) {
+        guard let line = LoginLine.parse(text) else { return }
+        if case .done(_, let id, let label) = line { added = (id, label) }
+        switch machine.take(line) {
+        // The CLI opened the browser itself; the sheet only waits.
+        case .openBrowser: break
+        case .finished: done()
+        case nil: break
+        }
+    }
+
+    private func ended() {
+        process = nil
+        machine.ended()
+    }
+
+    /// Continue: the code goes to the CLI, which hands it to the agent.
+    func sendCode() {
+        let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard machine.step == .code, !text.isEmpty else { return }
+        process?.send(text + "\n")
+        machine.sentCode()
+    }
+
+    func useKey() {
+        stopProcess()
+        machine.useKey()
+    }
+
+    func useBrowser() { machine.useBrowser() }
+
+    /// Try Again on the error step: back to the API key when that was what failed, else the browser again.
+    func tryAgain() async {
+        if machine.failedOnKey { useKey() } else { await openBrowser() }
+    }
+
+    /// Save: the key goes to Core (`POST /logins`, or `PUT /logins/{id}` on Log In Again). A refused key is cleared.
+    func saveTheKey() async {
+        let text = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard machine.step == .key, !text.isEmpty, !saving else { return }
+        saving = true
+        defer { saving = false }
+        switch await saveKey(text) {
+        case .failed(let problem):
+            key = ""
+            machine.failed(problem)
+        case .saved(let id, let label):
+            key = ""
+            added = (id, label)
+            machine.keySaved()
+            finished()
+        }
+    }
+
+    private func done() {
+        stopProcess()
+        finished()
+    }
+
+    /// Cancel or Esc: the CLI stops (its settings file goes with it), and a launch still on its way is dropped.
+    func cancel() {
+        generation += 1
+        stopProcess()
+    }
+
+    private func stopProcess() {
+        let running = process
+        process = nil
+        running?.stop()
+    }
+}

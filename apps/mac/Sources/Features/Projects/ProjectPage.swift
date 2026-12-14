@@ -161,9 +161,13 @@ struct ProjectPage: View {
 private struct ProjectRail: View {
     let project: Project
     @Environment(ProjectsModel.self) private var model
+    /// Settings → Projects → Stale after, observed so a change shows at once.
+    @AppStorage(Prefs.staleDays) private var staleDays: Int
 
     var body: some View {
-        let stale = StaleBranch.all(model.repoFacts[project.id], project: project, now: .now).count
+        let stale = StaleBranch.all(
+            model.repoFacts[project.id], project: project, now: .now, after: Prefs.clampedStale(staleDays)
+        ).count
         VStack(spacing: Space.s2) {
             CoreIconButton(symbol: "chevron.left", label: "Back to Projects (⌘[)") { model.open = nil }
             ProjectArt(id: project.id, slot: model.slot(of: project.id), drifts: false).frame(
@@ -371,10 +375,14 @@ private struct FocusChip: View {
 private struct DeleteBranchesConfirm: View {
     let project: Project
     @Environment(ProjectsModel.self) private var model
+    /// Settings → Projects → Stale after, observed so a change shows at once.
+    @AppStorage(Prefs.staleDays) private var staleDays: Int
 
     var body: some View {
-        let picked = StaleBranch.all(model.repoFacts[project.id], project: project, now: .now)
-            .filter { model.page.picked.contains($0.id) }
+        let picked = StaleBranch.all(
+            model.repoFacts[project.id], project: project, now: .now, after: Prefs.clampedStale(staleDays)
+        )
+        .filter { model.page.picked.contains($0.id) }
         let names = Dictionary(grouping: picked, by: \.repo).sorted { $0.key < $1.key }
             .map { "\($0.key): \($0.value.map(\.name).joined(separator: ", "))" }.joined(separator: "; ")
         Color.clear.coreConfirm(

@@ -72,6 +72,15 @@ public final class LiveStore<Record: Identifiable & Decodable & Sendable & Equat
         records = rules.sorted(next)
     }
 
+    /// Changes a record here at once, for something the app just asked Core to change (a new place in an order), before
+    /// Core's answer or event brings the real one; the list is ordered again.
+    public func edit(_ id: String, _ change: (inout Record) -> Void) {
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        var next = records
+        change(&next[index])
+        records = rules.sorted(next)
+    }
+
     /// Takes a record out at once, for something the app just deleted, before its event arrives.
     public func remove(_ id: String, at: Date = .now) {
         removed[id] = at

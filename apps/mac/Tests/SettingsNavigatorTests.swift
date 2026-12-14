@@ -9,9 +9,9 @@ struct SettingsNavigatorTests {
     private let scratch = Scratch()
     private func defaults() -> UserDefaults { scratch.defaults }
 
-    @Test func startsOnAppearanceLook() {
+    @Test func startsOnGeneral() {
         let navigator = SettingsNavigator(defaults: defaults())
-        #expect(navigator.page == .appearance && navigator.tab == .look)
+        #expect(navigator.page == .general && navigator.tab == nil)
     }
 
     @Test func aPageWithTabsShowsItsFirstUntilOneIsPicked() {

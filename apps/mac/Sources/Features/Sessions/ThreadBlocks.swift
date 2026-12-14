@@ -61,6 +61,8 @@ enum ThreadBlock: Identifiable, Equatable {
             case .gap:
                 blocks.append(
                     .note(id: item.id, Note(kind: .quiet, text: "Some updates from the machine were lost here.")))
+            // Core's own line, like a switch to the next account at a usage limit: quiet, centred.
+            case .note(let text): blocks.append(.note(id: item.id, Note(kind: .quiet, text: text)))
             }
         }
         return blocks
@@ -85,6 +87,10 @@ enum ThreadBlock: Identifiable, Equatable {
         case .maxTokens: Note(kind: .caution, text: "It stopped: the answer reached its length limit.")
         case .maxTurnRequests: Note(kind: .caution, text: "It stopped: the turn reached its step limit.")
         case .refusal: Note(kind: .caution, text: "It declined to do this.")
+        case .error:
+            Note(
+                kind: .caution, text: PlainError.sentence(end.error),
+                detail: end.error == PlainError.sentence(end.error) ? nil : end.error)
         case .endTurn, nil: nil
         }
     }

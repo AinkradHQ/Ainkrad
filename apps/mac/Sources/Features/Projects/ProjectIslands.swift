@@ -251,10 +251,16 @@ struct PulseIsland: View {
     let fill: Bool
     @Environment(ProjectsModel.self) private var model
     @Environment(\.corePalette) private var palette
+    /// Settings → Projects → Stale branches, observed so a change shows at once.
+    @AppStorage(Prefs.staleDays) private var staleDays: Int
+    @AppStorage(Prefs.offerCleanup) private var offerCleanup: Bool
+    /// Settings → AI Sessions → Show tokens and cost.
+    @AppStorage(Prefs.showUsage) private var showUsage: Bool
 
     var body: some View {
         var health = ProjectHealth(
-            project: project, sessions: model.sessions(of: project.id), facts: model.repoFacts[project.id], now: .now)
+            project: project, sessions: model.sessions(of: project.id), facts: model.repoFacts[project.id], now: .now,
+            staleAfter: Prefs.clampedStale(staleDays), offerCleanup: offerCleanup)
         // An item acted on shows as its done row instead, until Undo brings it back.
         let done = model.page.done
         health.items.removeAll { item in done.contains { $0.id == item.id } }
@@ -280,7 +286,7 @@ struct PulseIsland: View {
                             Text("Nothing is waiting on you.")
                         } else {
                             Text(
-                                "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions") · \(health.weekCost, format: .currency(code: "USD"))"
+                                "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions")\(showUsage ? " · " + health.weekCost.formatted(.currency(code: "USD")) : "")"
                             )
                         }
                     }
@@ -346,7 +352,7 @@ struct PulseIsland: View {
             let repos = Set(branches.map(\.repo)).sorted().joined(separator: " and ")
             let names = branches.map { "\($0.repo): \($0.name)" }.joined(separator: ", ")
             return bold(branches.count == 1 ? "1 branch" : "\(branches.count) branches")
-                + Text(" in \(repos) had no commits in over \(StaleBranch.after) days. ")
+                + Text(" in \(repos) had no commits in over \(Prefs.clampedStale(staleDays)) days. ")
                 + Text(names).foregroundStyle(GlassInk.tertiary)
         case .failed(_, let title, let at):
             return bold(title) + Text(" stopped with an error \(BranchWords.ago(at)).")

@@ -6,18 +6,20 @@ public struct GlassSection<Content: View, Accessory: View>: View {
     let title: String
     let sub: String?
     let symbol: String
+    let mark: String?
     let hue: Hue
     let index: Int
     let accessory: Accessory
     let content: Content
     @State private var shown = false
     public init(
-        _ title: String, sub: String? = nil, symbol: String, hue: Hue, index: Int = 0,
+        _ title: String, sub: String? = nil, symbol: String, mark: String? = nil, hue: Hue, index: Int = 0,
         @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.sub = sub
         self.symbol = symbol
+        self.mark = mark
         self.hue = hue
         self.index = index
         self.accessory = accessory()
@@ -26,7 +28,7 @@ public struct GlassSection<Content: View, Accessory: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack(spacing: Space.s3) {
-                IconTile(symbol, hue: hue, bounce: shown)
+                IconTile(symbol, hue: hue, mark: mark, bounce: shown)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).coreFont(size: MacTextSize.headline + 1, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
@@ -48,10 +50,12 @@ public struct GlassSection<Content: View, Accessory: View>: View {
 
 extension GlassSection where Accessory == EmptyView {
     public init(
-        _ title: String, sub: String? = nil, symbol: String, hue: Hue, index: Int = 0,
+        _ title: String, sub: String? = nil, symbol: String, mark: String? = nil, hue: Hue, index: Int = 0,
         @ViewBuilder content: () -> Content
     ) {
-        self.init(title, sub: sub, symbol: symbol, hue: hue, index: index, accessory: { EmptyView() }, content: content)
+        self.init(
+            title, sub: sub, symbol: symbol, mark: mark, hue: hue, index: index, accessory: { EmptyView() },
+            content: content)
     }
 }
 

@@ -34,4 +34,45 @@ struct ControlTests {
         #expect(!CoreInputMode.navigating(after: .click, was: was))
         #expect(CoreInputMode.navigating(after: .otherKey, was: was) == was)
     }
+
+    @Test func sendKeyDecidesWhatSends() {
+        #expect(CoreSendKey.return.sends([]) && !CoreSendKey.return.sends(.shift))
+        #expect(CoreSendKey.commandReturn.sends(.command) && !CoreSendKey.commandReturn.sends([]))
+        #expect(CoreSendKey.commandReturn.keys == "⌘↩")
+    }
+
+    /// The picture sits beside the rows from 600 pt offered, under them below (the mockup's container query).
+    @Test func previewSplitStacksWhenNarrow() {
+        #expect(PreviewSplitLayout.side(600) && PreviewSplitLayout.side(nil))
+        #expect(!PreviewSplitLayout.side(599))
+        #expect(PreviewSplitLayout.column == 200)
+    }
+
+    /// A link's packet fades in over its first 15 % and out over its last, and never leaves the line.
+    @Test func linkPacketsStayOnTheLine() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let first = CoreStepLink.packet(at: start, offset: 0, width: 72)
+        #expect(first.x == 0 && first.opacity == 0)
+        let middle = CoreStepLink.packet(at: start, offset: CoreStepLink.period / 2, width: 72)
+        #expect(middle.opacity > 0.9 && middle.x > 0 && middle.x < 72 - CoreStepLink.packet.width)
+    }
+
+    /// A dragged row lands on the nearest place, held to the list's ends.
+    @Test func priorityRowsLandOnTheNearestPlace() {
+        let row = CorePriorityMetrics.rowHeight
+        #expect(CorePriorityList<Item, EmptyView>.target(from: 0, offset: row * 0.6, count: 3) == 1)
+        #expect(CorePriorityList<Item, EmptyView>.target(from: 2, offset: -row * 5, count: 3) == 0)
+        #expect(CorePriorityList<Item, EmptyView>.target(from: 1, offset: row * 0.3, count: 3) == 1)
+    }
+
+    /// Every provider has its mark in the bundle, as a template image.
+    @Test func providerMarksAreBundled() {
+        for id in ["claude", "codex", "gemini", "opencode", "github"] {
+            #expect(AgentMark.has(id))
+            #expect(AgentMark.image(id) != nil)
+        }
+        #expect(!AgentMark.has("someone-else"))
+    }
+
+    private struct Item: Identifiable { let id: Int }
 }

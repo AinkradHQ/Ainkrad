@@ -189,6 +189,21 @@ final class SetupModel {
     }
 
     func finish() { finished = true }
+
+    /// This Mac left its Core (Settings → Disconnect this Mac… or Forget This Core…): setup starts again from its first
+    /// page.
+    func startOver() {
+        finished = false
+        connected = false
+        connecting = false
+        problem = nil
+        code = ""
+        linkText = ""
+        joinLine = nil
+        joined = nil
+        back = false
+        page = .connect
+    }
 }
 
 #if DEBUG

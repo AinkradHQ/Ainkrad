@@ -11,13 +11,18 @@ private let quietHeight: CGFloat = MacSize.controlSm + 2
 /// Opens the glass dropdown with `items`.
 public struct CoreQuietPicker: View {
     let symbol: String
+    let mark: String?
     let title: String
     let help: String
     let items: () -> [CoreDropdownItem]
     @State private var hover = false
 
-    public init(symbol: String, title: String, help: String, items: @escaping () -> [CoreDropdownItem]) {
+    /// `mark`: a provider's mark (`AgentMark`) drawn in place of `symbol`, when it has one.
+    public init(
+        symbol: String, mark: String? = nil, title: String, help: String, items: @escaping () -> [CoreDropdownItem]
+    ) {
         self.symbol = symbol
+        self.mark = mark
         self.title = title
         self.help = help
         self.items = items
@@ -26,7 +31,12 @@ public struct CoreQuietPicker: View {
     public var body: some View {
         CoreDropdown(items: items()) {
             HStack(spacing: symbolGap) {
-                Image(systemName: symbol).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                if let mark, AgentMark.has(mark) {
+                    AgentMark(mark).frame(width: MacTextSize.meta, height: MacTextSize.meta)
+                        .foregroundStyle(GlassInk.secondary)
+                } else {
+                    Image(systemName: symbol).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                }
                 Text(title).coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(GlassInk.primary)
                 Image(systemName: "chevron.down").coreFont(size: chevronSize, weight: .semibold)
                     .foregroundStyle(GlassInk.tertiary)

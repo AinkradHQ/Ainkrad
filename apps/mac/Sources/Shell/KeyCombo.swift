@@ -200,6 +200,14 @@ final class ShortcutStore: ObservableObject {
         save()
     }
 
+    /// The person's changes, to put back with `restore` (Undo of Reset Shortcuts).
+    var changes: [String: KeyCombo?] { custom }
+
+    func restore(_ changes: [String: KeyCombo?]) {
+        custom = changes.filter { ShellShortcut(rawValue: $0.key) != nil }
+        save()
+    }
+
     private func save() {
         if custom.isEmpty {
             defaults.removeObject(forKey: Self.key)

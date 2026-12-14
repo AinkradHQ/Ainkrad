@@ -14,13 +14,17 @@ struct SessionPanel: View {
     let session: Session
     let tab: SidePanel
     @Environment(SessionsModel.self) private var model
+    /// Settings → AI Sessions → Show tokens and cost: off, the Usage tab is left out.
+    @AppStorage(Prefs.showUsage) private var showUsage: Bool
 
     var body: some View {
         let timeline = model.stores.histories[session.id]
+        let tab = !showUsage && self.tab == .usage ? .changes : self.tab
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack {
                 CoreTabs(
-                    "Side panel", tabs: SidePanel.allCases.map { CoreTab($0, $0.title) },
+                    "Side panel",
+                    tabs: SidePanel.allCases.filter { showUsage || $0 != .usage }.map { CoreTab($0, $0.title) },
                     selection: Binding(get: { tab }, set: { model.open($0) }))
                 Spacer(minLength: 0)
                 CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }

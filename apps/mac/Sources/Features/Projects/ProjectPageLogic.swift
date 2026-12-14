@@ -100,11 +100,11 @@ struct StaleBranch: Hashable, Identifiable, Sendable {
     let name: String
     let days: Int
 
-    static let after = 30
-
-    /// Every repo's stale branches, oldest first: older than `after` days, never one a live AI Session has, never the
+    /// Every repo's stale branches, oldest first: older than `after` days (Settings → Projects → Stale after), never one a live AI Session has, never the
     /// repo's default branch, never one with an open pull request.
-    static func all(_ facts: ProjectFacts?, project: Project, now: Date) -> [StaleBranch] {
+    static func all(_ facts: ProjectFacts?, project: Project, now: Date, after: Int = Prefs.staleDays.initial)
+        -> [StaleBranch]
+    {
         guard let facts else { return [] }
         let defaults = Dictionary(project.repoList.map { ($0.name, $0.defaultBranch) }, uniquingKeysWith: { a, _ in a })
         return facts.repos.filter { $0.fetchState == .ok }.flatMap { repo -> [StaleBranch] in
@@ -190,7 +190,12 @@ struct ProjectHealth: Equatable {
     /// A pull request waits for review after this long.
     static let reviewAfter: TimeInterval = 2 * 86_400
 
-    init(project: Project, sessions all: [Session], facts: ProjectFacts?, now: Date, calendar: Calendar = .current) {
+    /// `staleAfter` and `offerCleanup`: Settings → Projects → Stale branches; with cleanup off, stale branches are never
+    /// suggested.
+    init(
+        project: Project, sessions all: [Session], facts: ProjectFacts?, now: Date, calendar: Calendar = .current,
+        staleAfter: Int = Prefs.staleDays.initial, offerCleanup: Bool = Prefs.offerCleanup.initial
+    ) {
         let sessions = all.filter { $0.archived != true }
         var items: [Item] = []
         for repo in facts?.repos ?? [] where repo.fetchState == .cantFetch {
@@ -205,8 +210,8 @@ struct ProjectHealth: Equatable {
             items.append(
                 .review(repo: repo, number: pr.number, title: pr.title, branch: pr.branch, since: pr.createdAt))
         }
-        let stale = StaleBranch.all(facts, project: project, now: now)
-        if !stale.isEmpty { items.append(.stale(stale)) }
+        let stale = StaleBranch.all(facts, project: project, now: now, after: staleAfter)
+        if offerCleanup, !stale.isEmpty { items.append(.stale(stale)) }
         for s in sessions where s.state == .failed && now.timeIntervalSince(s.updatedAt) < 7 * 86_400 {
             items.append(.failed(session: s.id, title: s.title, at: s.updatedAt))
         }

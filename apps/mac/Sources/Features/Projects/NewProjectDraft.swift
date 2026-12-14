@@ -44,6 +44,8 @@ struct NewProjectDraft: Equatable {
     /// Filled from the picks' names; the person can change it on the second step.
     var name = ""
     var runnerID: String?
+    /// Settings → Projects → Base branch: picked for a repo that has it, in place of GitHub's default.
+    var preferredBase: String?
     /// Each picked repo's branches by full name, kept while the sheet is open.
     var branchLists: [String: BranchList] = [:]
     /// Add Repo… on a project's page: the picked repos join this project instead of making a new one.
@@ -104,14 +106,15 @@ struct NewProjectDraft: Equatable {
         picks[at].branch = branch
     }
 
-    /// Keeps a repo's branches and picks its default branch when none is chosen yet (a pasted link's).
+    /// Keeps a repo's branches and picks its default branch when none is chosen yet (a pasted link's); Settings' base
+    /// branch instead, when the repo has it and GitHub's default is still the one chosen.
     mutating func keep(_ list: BranchList, of fullName: String) {
         branchLists[fullName] = list
-        if case .loaded(let main, _) = list, let at = picks.firstIndex(where: { $0.fullName == fullName }),
-            picks[at].branch.isEmpty
-        {
-            picks[at].branch = main
-        }
+        guard case .loaded(let main, let names) = list, let at = picks.firstIndex(where: { $0.fullName == fullName })
+        else { return }
+        if picks[at].branch.isEmpty { picks[at].branch = main }
+        let base = (preferredBase ?? "").trimmingCharacters(in: .whitespaces)
+        if !base.isEmpty, base != main, names.contains(base), picks[at].branch == main { picks[at].branch = base }
     }
 
     /// Takes repos out of the picks (those Add Repo… already added before a refusal).

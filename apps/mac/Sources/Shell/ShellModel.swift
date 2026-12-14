@@ -138,6 +138,12 @@ final class ShellModel {
         strip.open(.settings)
     }
 
+    /// The Settings window's "Show over the screen": Settings leave the strip and open as the overlay this once.
+    func showSettingsOverScreen() {
+        strip.close(.settings)
+        settingsOpen = true
+    }
+
     /// ⌘W: the Settings overlay first, else the focused window.
     func closeFront() {
         if settingsOpen {

@@ -1,0 +1,237 @@
+import Foundation
+import Testing
+
+@testable import AinkradMac
+
+/// The agent login sheet's driver: the CLI's JSON lines, the steps they lead to, and the process around them.
+@MainActor
+struct LoginDriverTests {
+    @Test func readsTheFourLines() {
+        #expect(
+            LoginLine.parse(#"{"step":"open","url":"https://claude.ai/oauth?x=1"}"#)
+                == .open(URL(string: "https://claude.ai/oauth?x=1")!))
+        #expect(LoginLine.parse(#"{"step":"code"}"#) == .code)
+        #expect(LoginLine.parse(#" {"step":"done","version":3} "#) == .done(version: 3))
+        #expect(
+            LoginLine.parse(#"{"step":"done","version":1,"id":"lgn_1","label":"work@x"}"#)
+                == .done(version: 1, id: "lgn_1", label: "work@x"))
+        #expect(LoginLine.parse(#"{"step":"error","message":"Timed out"}"#) == .error("Timed out"))
+    }
+
+    @Test func ignoresAnythingElse() {
+        #expect(LoginLine.parse("Opening your browser…") == nil)
+        #expect(LoginLine.parse("") == nil)
+        #expect(LoginLine.parse(#"{"step":"open","url":"file:///etc/passwd"}"#) == nil)
+        #expect(LoginLine.parse(#"{"step":"later"}"#) == nil)
+    }
+
+    @Test func theMachineWalksBrowserCodeDone() {
+        var machine = LoginMachine()
+        #expect(machine.take(.code) == nil && machine.step == .start)
+        machine.started()
+        #expect(
+            machine.take(.open(URL(string: "https://x.example")!)) == .openBrowser(URL(string: "https://x.example")!))
+        #expect(machine.step == .waiting)
+        _ = machine.take(.code)
+        #expect(machine.step == .code)
+        machine.sentCode()
+        #expect(machine.step == .waiting)
+        #expect(machine.take(.done(version: 2)) == .finished(version: 2) && machine.step == .done)
+        machine.ended()
+        #expect(machine.step == .done)
+        #expect(machine.take(.error("late")) == nil && machine.step == .done)
+    }
+
+    @Test func anEndWithoutDoneIsAFailure() {
+        var machine = LoginMachine()
+        machine.started()
+        machine.ended()
+        #expect(machine.step == .failed(LoginStep.unfinished))
+        var errored = LoginMachine()
+        errored.started()
+        _ = errored.take(.error("The agent refused the code."))
+        errored.ended()
+        #expect(errored.step == .failed("The agent refused the code."))
+    }
+
+    @Test func theFlowDrivesTheProcess() async {
+        let fake = FakeProcess()
+        var finished = 0
+        let flow = LoginFlow(
+            agent: LoginAgent.named("claude"), launch: { fake },
+            saveKey: { _ in .saved(id: "l", label: "l") }, finished: { finished += 1 })
+        await flow.openBrowser()
+        #expect(fake.started && flow.step == .waiting)
+        // The CLI opens the browser itself: the sheet keeps waiting.
+        fake.say(#"{"step":"open","url":"https://claude.ai/login"}"#)
+        #expect(flow.step == .waiting)
+        fake.say(#"{"step":"code"}"#)
+        #expect(flow.step == .code)
+        flow.code = " cl-7Q2M "
+        flow.sendCode()
+        #expect(fake.written == ["cl-7Q2M\n"] && flow.step == .waiting)
+        fake.say(#"{"step":"done","version":1,"id":"lgn_2","label":"work@river.dev"}"#)
+        #expect(flow.step == .done && finished == 1 && fake.stopped)
+        #expect(flow.added?.label == "work@river.dev")
+    }
+
+    @Test func theProcessEndingEarlySaysSo() async {
+        let fake = FakeProcess()
+        let flow = LoginFlow(
+            agent: LoginAgent.named("codex"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            finished: {})
+        await flow.openBrowser()
+        fake.end()
+        #expect(flow.step == .failed(LoginStep.unfinished))
+    }
+
+    @Test func aMissingBinaryIsAClearError() async {
+        let flow = LoginFlow(
+            agent: LoginAgent.named("claude"),
+            launch: { () async throws(LoginLaunchError) -> any LoginProcess in
+                throw .noBinary
+            }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
+        await flow.openBrowser()
+        #expect(flow.step == .failed(LoginLaunchError.noBinary.message))
+    }
+
+    @Test func cancelDuringLaunchStartsNothing() async {
+        let fake = FakeProcess()
+        var flow: LoginFlow?
+        flow = LoginFlow(
+            agent: LoginAgent.named("claude"),
+            launch: { () async throws(LoginLaunchError) -> any LoginProcess in
+                flow?.cancel()
+                return fake
+            }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
+        await flow?.openBrowser()
+        #expect(!fake.started)
+    }
+
+    @Test func theSettingsFileIsPrivateFromItsFirstByteAndSweptAtLaunch() throws {
+        let scratch = Scratch()
+        try FileManager.default.createDirectory(at: scratch.folder, withIntermediateDirectories: true)
+        let file = scratch.folder.appending(path: "\(CLILoginProcess.configPrefix)x.json")
+        #expect(CLILoginProcess.writePrivate(Data("{}".utf8), to: file))
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+        #expect(!CLILoginProcess.writePrivate(Data("{}".utf8), to: file), "an existing name is never reused")
+        let other = scratch.folder.appending(path: "keep.json")
+        FileManager.default.createFile(atPath: other.path, contents: Data())
+        CLILoginProcess.sweepLeftovers(in: scratch.folder)
+        #expect(
+            !FileManager.default.fileExists(atPath: file.path) && FileManager.default.fileExists(atPath: other.path))
+    }
+
+    @Test func cancelStopsTheProcess() async {
+        let fake = FakeProcess()
+        let flow = LoginFlow(
+            agent: LoginAgent.named("claude"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            finished: {})
+        await flow.openBrowser()
+        flow.cancel()
+        #expect(fake.stopped)
+    }
+
+    @Test func anAPIKeyGoesToCore() async {
+        var saved: [String] = []
+        var finished = 0
+        let flow = LoginFlow(
+            agent: LoginAgent.named("claude"), launch: { FakeProcess() },
+            saveKey: { key in
+                saved.append(key)
+                return key == "bad" ? .failed("Core refused it.") : .saved(id: "lgn_9", label: "API key")
+            }, finished: { finished += 1 })
+        flow.useKey()
+        flow.key = "  sk-test  "
+        await flow.saveTheKey()
+        #expect(saved == ["sk-test"] && flow.step == .done && finished == 1 && flow.key.isEmpty)
+        #expect(flow.added?.id == "lgn_9")
+        flow.useKey()
+        flow.key = "bad"
+        await flow.saveTheKey()
+        #expect(flow.step == .failed("Core refused it.") && finished == 1)
+    }
+
+    @Test func findsTheBinaryInOrder() {
+        let bundle = URL(fileURLWithPath: "/Applications/Ainkrad.app")
+        let dev = URL(fileURLWithPath: "/repo/config/rust/target/debug/ainkrad")
+        func find(_ present: Set<String>) -> String? {
+            CLILoginProcess.findBinary(bundle: bundle, path: "/a:/b", devBuild: dev) { present.contains($0.path) }?.path
+        }
+        #expect(
+            find(["/Applications/Ainkrad.app/Contents/Helpers/ainkrad", "/b/ainkrad"])
+                == "/Applications/Ainkrad.app/Contents/Helpers/ainkrad")
+        // The dev build wins over an older installed one; relative PATH entries are never used.
+        #expect(find(["/b/ainkrad", dev.path]) == dev.path)
+        #expect(find(["/b/ainkrad"]) == "/b/ainkrad")
+        let relative = CLILoginProcess.findBinary(bundle: bundle, path: "bin:/b", devBuild: nil) {
+            $0.path.hasSuffix("bin/ainkrad")
+        }
+        #expect(relative?.path == "/usr/local/bin/ainkrad")
+        #expect(find([]) == nil)
+    }
+
+    @Test func theRealProcessRemovesItsSettingsFile() async throws {
+        // A stand-in CLI: prints the steps, checks the settings file it was given is private, then ends.
+        let scratch = Scratch()
+        try FileManager.default.createDirectory(at: scratch.folder, withIntermediateDirectories: true)
+        let script = scratch.folder.appending(path: "ainkrad")
+        try """
+        #!/bin/sh
+        mode=$(stat -f %Lp "$AINKRAD_CLI_CONFIG")
+        echo "{\\"step\\":\\"code\\"}"
+        read code
+        echo "{\\"step\\":\\"error\\",\\"message\\":\\"$mode $code\\"}"
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let process = CLILoginProcess(
+            binary: script, agent: "claude",
+            connection: CLIConnection(coreURL: "http://127.0.0.1:1", coreName: "Test", deviceID: "dev", token: "t"))
+        var lines: [String] = []
+        var ended = false
+        try process.start(
+            line: { text in
+                lines.append(text)
+                if text.contains("code") && lines.count == 1 { process.send("abc\n") }
+            }, ended: { ended = true })
+        for _ in 0..<100 where !ended { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(ended)
+        #expect(lines.last?.contains("600 abc") == true)
+        let left = try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
+        #expect(!left.contains { $0.hasPrefix("ainkrad-login-") })
+    }
+}
+
+/// Stands in for `ainkrad login --json`: the test says its lines and ends it.
+@MainActor
+final class FakeProcess: LoginProcess {
+    private var line: (@MainActor (String) -> Void)?
+    private var ended: (@MainActor () -> Void)?
+    private(set) var started = false
+    private(set) var stopped = false
+    private(set) var written: [String] = []
+
+    func start(line: @escaping @MainActor (String) -> Void, ended: @escaping @MainActor () -> Void)
+        throws(LoginLaunchError)
+    {
+        started = true
+        self.line = line
+        self.ended = ended
+    }
+
+    func send(_ text: String) { written.append(text) }
+
+    func stop() {
+        stopped = true
+        end()
+    }
+
+    func say(_ text: String) { line?(text) }
+
+    func end() {
+        let ended = self.ended
+        self.ended = nil
+        ended?()
+    }
+}

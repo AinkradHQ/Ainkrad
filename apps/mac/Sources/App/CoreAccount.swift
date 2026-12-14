@@ -98,9 +98,36 @@ final class CoreAccount {
     }
 
     private func show(_ core: Components.Schemas.Health) {
+        AppLog.note("core connected: \(core.name) \(core.version)")
         shell.link = .connected
         shell.coreName = core.name
         shell.coreVersion = core.version
+    }
+
+    /// Leaves this Core from Settings: Disconnect this Mac… revokes the token on Core first (`DELETE /me`, so it can't be
+    /// used again), Forget This Core… only signs out here. Either way the pairing is forgotten, so Setup shows again;
+    /// nothing on Core is deleted.
+    func signOut(revoke: Bool) async throws(CoreError) {
+        guard let endpoint = savedEndpoint else { return }
+        if revoke, let connection {
+            do {
+                _ = try await connection.call { try await $0.leave().noContent }
+            } catch .unauthenticated {
+                // Already revoked: nothing left to do on Core.
+            }
+        }
+        await forget(endpoint)
+    }
+
+    /// What `ainkrad` needs to act as this Mac (`apps/cli/src/connection.rs`): the Core's address and name, this Mac's
+    /// device id and its token. Only for a CLI the app starts itself, written to a 0600 file it removes afterwards.
+    func cliConnection(deviceID: String) async -> CLIConnection? {
+        guard let endpoint = savedEndpoint else { return nil }
+        let tokens = self.tokens
+        guard let token = await Task.detached(operation: { try? tokens.token(for: endpoint) }).value else { return nil }
+        return CLIConnection(
+            coreURL: endpoint.url.absoluteString, coreName: shell.coreName ?? endpoint.shortName, deviceID: deviceID,
+            token: token)
     }
 
     /// The token was revoked: forget the pairing, so Setup shows again. The Keychain delete is awaited, so a pairing
@@ -108,6 +135,7 @@ final class CoreAccount {
     private func forget(_ endpoint: CoreEndpoint) async {
         let tokens = self.tokens
         await Task.detached { try? tokens.removeToken(for: endpoint) }.value
+        AppLog.note("signed out of the core")
         defaults.removeObject(forKey: Self.endpointKey)
         connection = nil
         shell.link = .notConnected
@@ -125,6 +153,21 @@ final class CoreAccount {
         #else
         "macos-x86_64"
         #endif
+    }
+}
+
+/// The CLI's saved connection, in the shape `apps/cli/src/connection.rs` reads.
+struct CLIConnection: Encodable, Sendable {
+    let coreURL: String
+    let coreName: String
+    let deviceID: String
+    let token: String
+
+    enum CodingKeys: String, CodingKey {
+        case coreURL = "core_url"
+        case coreName = "core_name"
+        case deviceID = "device_id"
+        case token
     }
 }
 

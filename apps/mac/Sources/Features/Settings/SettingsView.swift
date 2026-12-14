@@ -8,6 +8,7 @@ import SwiftUI
 struct SettingsView: View {
     var inOverlay = false
     @Environment(ShellModel.self) private var shell
+    @Environment(SettingsModel.self) private var model
     @State private var compact = false
 
     /// Narrower than this, Settings go compact.
@@ -22,7 +23,14 @@ struct SettingsView: View {
                 HStack(alignment: .top, spacing: Space.s4) {
                     PageHeader(page: navigator.page, compact: compact)
                     Spacer(minLength: Space.s3)
-                    if inOverlay { OverlayButtons() }
+                    if inOverlay {
+                        OverlayButtons()
+                    } else {
+                        CoreIconButton(symbol: "rectangle.inset.filled", label: "Show over the screen") {
+                            shell.showSettingsOverScreen()
+                        }
+                        .help("Put Settings back over the screen")
+                    }
                 }
                 if let tab = navigator.tab {
                     CoreTabs(
@@ -31,15 +39,23 @@ struct SettingsView: View {
                         selection: Binding(get: { tab }, set: { navigator.select($0) }))
                 }
                 // The scroller runs to the panel's right edge: the page's margin is inside it.
-                ScrollView {
-                    SettingsContent(page: navigator.page, tab: navigator.tab)
-                        .padding(.horizontal, margin)
-                        .padding(.bottom, Space.s5)
-                        .id("\(navigator.page)-\(navigator.tab?.rawValue ?? "")")
-                        .transition(.opacity)
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        SettingsContent(page: navigator.page, tab: navigator.tab)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, margin)
+                            .padding(.bottom, Space.s5)
+                            .id("\(navigator.page)-\(navigator.tab?.rawValue ?? "")")
+                            .transition(.opacity)
+                    }
+                    .scrollIndicators(.automatic)
+                    .padding(.horizontal, -margin)
+                    .onChange(of: navigator.scrollTarget) {
+                        guard let card = navigator.scrollTarget else { return }
+                        scroller.scrollTo("card-\(card)", anchor: .top)
+                        navigator.scrollTarget = nil
+                    }
                 }
-                .scrollIndicators(.automatic)
-                .padding(.horizontal, -margin)
             }
             .padding([.top, .horizontal], margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -53,6 +69,8 @@ struct SettingsView: View {
             compact = $0
         }
         .coreAnimation(Motion.out(Motion.ui), value: compact)
+        // This Mac, logins and GitHub for every page, each time Settings show and with each connection.
+        .task(id: model.connectionID) { await model.load() }
     }
 }
 
@@ -86,11 +104,20 @@ private struct SettingsContent: View {
     let tab: SettingsTab?
 
     var body: some View {
-        switch page {
-        case .appearance: AppearanceSettings(tab: tab ?? .look)
-        case .keyboard: KeyboardSettings()
-        case .lock: LockSettings()
+        Group {
+            switch page {
+            case .general: GeneralSettings()
+            case .appearance: AppearanceSettings(tab: tab ?? .look)
+            case .keyboard: KeyboardSettings()
+            case .lock: LockSettings()
+            case .sessions: SessionsSettings()
+            case .projects: ProjectsSettings()
+            case .machines: MachinesSettings()
+            case .logins: LoginsSettings()
+            case .advanced: AdvancedSettings()
+            }
         }
+
     }
 }
 

@@ -11,6 +11,8 @@ struct ProjectSessionsPage: View {
     @Environment(ProjectsModel.self) private var model
     @Environment(\.corePalette) private var palette
     @State private var filter = Filter.all
+    /// Settings → AI Sessions → Show tokens and cost.
+    @AppStorage(Prefs.showUsage) private var showUsage: Bool
 
     enum Filter: Hashable, Sendable { case all, needsYou, working, done }
 
@@ -60,7 +62,8 @@ struct ProjectSessionsPage: View {
                 .frame(width: Columns.repos, alignment: .leading)
                 PullRequestChips(prs: session.pullRequests, multi: project.repoList.count > 1)
                     .frame(width: Columns.prs, alignment: .leading)
-                Text((session.usage.costUsd ?? 0), format: .currency(code: "USD")).monospacedDigit()
+                Text(showUsage ? (session.usage.costUsd ?? 0).formatted(.currency(code: "USD")) : "")
+                    .monospacedDigit()
                     .frame(width: Columns.cost, alignment: .trailing)
             }
             Text(SessionRow.ago(session.updatedAt, now: .now)).monospacedDigit()
@@ -89,6 +92,8 @@ struct ProjectBranchesPage: View {
     @Environment(ProjectsModel.self) private var model
     @State private var repo = "all"
     @State private var kind = Kind.all
+    /// Settings → Projects → Stale branches, observed so a change shows at once.
+    @AppStorage(Prefs.staleDays) private var staleDays: Int
 
     enum Kind: Hashable, Sendable { case all, pullRequests, stale }
 
@@ -109,7 +114,7 @@ struct ProjectBranchesPage: View {
 
     var body: some View {
         let facts = model.repoFacts[project.id]
-        let stale = StaleBranch.all(facts, project: project, now: .now)
+        let stale = StaleBranch.all(facts, project: project, now: .now, after: Prefs.clampedStale(staleDays))
         let items = items(facts, stale: stale).filter {
             (repo == "all" || $0.repo == repo)
                 && (kind == .all || (kind == .pullRequests ? $0.pr != nil || $0.merged != nil : $0.stale != nil))
@@ -195,7 +200,7 @@ struct ProjectBranchesPage: View {
                             .coreFont(size: MacTextSize.detail, weight: .medium)
                             .help("Pull request #\(merged) was merged")
                     } else if item.stale != nil {
-                        SmallChip(name: "Stale", help: "No commits in over \(StaleBranch.after) days")
+                        SmallChip(name: "Stale", help: "No commits in over \(Prefs.clampedStale(staleDays)) days")
                     } else if !narrow {
                         Text("No pull request").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                     }

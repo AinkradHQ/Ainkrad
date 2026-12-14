@@ -12,6 +12,8 @@ struct TimelinePopover: View {
     let close: () -> Void
     @Environment(ProjectsModel.self) private var model
     @Environment(\.corePalette) private var palette
+    /// Settings → AI Sessions → Show tokens and cost.
+    @AppStorage(Prefs.showUsage) private var showUsage: Bool
 
     /// Its height before it is drawn, for opening below or above the tile.
     static let height: CGFloat = 230
@@ -47,7 +49,7 @@ struct TimelinePopover: View {
                         ["#\(pr.number)", pr.repo].compactMap { $0 }.joined(separator: " "),
                         symbol: "arrow.triangle.pull")
                 }
-                if let cost = session.usage.costUsd {
+                if showUsage, let cost = session.usage.costUsd {
                     CoreChip(cost.formatted(.currency(code: "USD")), symbol: "chart.bar")
                 }
                 CoreChip("started \(BranchWords.ago(session.createdAt))", symbol: "clock.arrow.circlepath")

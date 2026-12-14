@@ -51,8 +51,14 @@ final class ProjectsModel {
         case failed(String)
     }
 
-    init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
+    /// Where Settings' project defaults are read (Settings → Projects); tests pass their own.
+    @ObservationIgnored let defaults: UserDefaults
+
+    init(
+        stores: CoreStores, defaults: UserDefaults = .standard, connection: @escaping @MainActor () -> CoreConnection?
+    ) {
         self.stores = stores
+        self.defaults = defaults
         self.connection = connection
     }
 
@@ -128,7 +134,11 @@ final class ProjectsModel {
         open = nil
         problem = nil
         var draft = NewProjectDraft()
-        draft.runnerID = (stores.runners.records.first(where: \.online) ?? stores.runners.records.first)?.id
+        // Settings → Projects: the machine and base branch New Project fills in.
+        let preferred = stores.runners[Prefs.projectMachine.read(defaults)]
+        draft.runnerID =
+            (preferred ?? stores.runners.records.first(where: \.online) ?? stores.runners.records.first)?.id
+        draft.preferredBase = Prefs.baseBranch.read(defaults)
         draft.used = Set(
             stores.projects.records.flatMap { $0.repoList.map { Project.fullName($0.repoUrl).lowercased() } })
         self.draft = draft
@@ -167,10 +177,12 @@ final class ProjectsModel {
     }
 
     /// The repos a search shows: the listed ones that match, then what GitHub's search found for the same words.
-    func hits(_ draft: NewProjectDraft) -> [GitHubRepo] {
+    func hits(_ draft: NewProjectDraft, owners: [String]) -> [GitHubRepo] {
         guard case .loaded(let all) = repos else { return [] }
         let remote = searched.query == draft.query.trimmingCharacters(in: .whitespacesAndNewlines) ? searched.repos : []
-        return NewProjectDraft.merge(draft.matches(all), remote)
+        // Settings → Projects → Owners in New Project: only theirs, when any are set.
+        return OwnerFilter.filter(
+            NewProjectDraft.merge(draft.matches(all), remote), owners: owners, fullName: \.fullName)
     }
 
     /// Loads each picked repo's branches once, when the second step opens; a repo keeps its default branch meanwhile.

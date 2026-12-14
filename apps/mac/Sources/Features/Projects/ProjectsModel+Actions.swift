@@ -61,7 +61,13 @@ extension ProjectsModel {
         starting = true
         defer { starting = false }
         let body = Operations.CreateSession.Input.Body.JsonPayload(
-            projectId: session.projectId, agent: session.agent, prompt: text, runnerId: session.runnerId)
+            projectId: session.projectId, agent: session.agent, prompt: text, runnerId: session.runnerId
+        ).withSettings(defaults)
+            .withDefaults(
+                of: SessionDraft(
+                    project: session.projectId, runner: session.runnerId, agent: session.agent,
+                    preset: .stored(defaults)),
+                in: stores)
         do {
             let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             stores.sessions.upsert(again)

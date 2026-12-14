@@ -20,6 +20,7 @@ extension CoreError {
         switch self {
         case .unreachable: "Can't reach the Core. Check it's running, then try again."
         case .runnerOffline: "That machine is offline. Pick another, or start it."
+        case .runnerTimeout: "That machine didn't answer in time. Try again."
         case .invalid(let message, _), .conflict(let message), .notFound(let message): message
         case .rateLimited: "Too many tries. Wait a minute, then try again."
         case .unauthenticated: "This Mac isn't paired with the Core any more. Pair it again."

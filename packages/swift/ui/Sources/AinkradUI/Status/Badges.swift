@@ -84,26 +84,51 @@ public struct CountBadge: View {
 }
 
 /// A small label chip: one line, never truncated, at least 64 pt wide. In a row it keeps its width while the title beside
-/// it shrinks (higher layout priority).
+/// it shrinks (higher layout priority). `mark` draws a provider's mark in place of `symbol`; `tone` colours the words on
+/// that tone's wash ("In use"); `compact` is the smaller chip of a row's line or a picture ("Ready on 2 machines");
+/// `trailing` adds a small symbol after the words (a picker's chevron); `swaps` makes new words swap in place.
 public struct CoreChip: View {
     let text: String
     let symbol: String?
+    let mark: String?
+    let tone: Tone?
+    let compact: Bool
+    let trailing: String?
+    let swaps: Bool
     @Environment(\.corePalette) private var palette
-    public init(_ text: String, symbol: String? = nil) {
+    public init(
+        _ text: String, symbol: String? = nil, mark: String? = nil, tone: Tone? = nil, compact: Bool = false,
+        trailing: String? = nil, swaps: Bool = false
+    ) {
         self.text = text
         self.symbol = symbol
+        self.mark = mark
+        self.tone = tone
+        self.compact = compact
+        self.trailing = trailing
+        self.swaps = swaps
     }
     public var body: some View {
+        let size = compact ? MacTextSize.micro : MacTextSize.meta
         HStack(spacing: Space.s1) {
-            if let symbol {
-                Image(systemName: symbol).coreFont(size: MacTextSize.meta - 1).accessibilityHidden(true)
+            if let mark, AgentMark.has(mark) {
+                AgentMark(mark).frame(width: size, height: size)
+            } else if let symbol {
+                Image(systemName: symbol).coreFont(size: size - 1).accessibilityHidden(true)
             }
-            Text(text).coreFont(size: MacTextSize.meta, weight: .medium).lineLimit(1)
+            Group {
+                if swaps { CoreSwapText(text) } else { Text(verbatim: text).lineLimit(1) }
+            }
+            .coreFont(size: size, weight: compact ? .semibold : .medium)
+            if let trailing {
+                Image(systemName: trailing).coreFont(size: size - Space.half, weight: .semibold).opacity(0.7)
+                    .accessibilityHidden(true)
+            }
         }
-        .foregroundStyle(palette.text)
-        .padding(.horizontal, Space.s2)
-        .frame(minWidth: Space.s8 * 2, minHeight: MacSize.chip)
-        .background(GlassInk.well, in: coreShape(Radius.chip))
+        .foregroundStyle(tone.map { palette.tone($0) } ?? (compact ? GlassInk.secondary : palette.text))
+        .padding(.horizontal, compact ? Space.s1h : Space.s2)
+        .frame(minWidth: compact ? nil : Space.s8 * 2, minHeight: MacSize.chip)
+        .background(tone.map { palette.tone($0).opacity(0.14) } ?? GlassInk.well, in: coreShape(Radius.chip))
         .fixedSize()
         .layoutPriority(2)
     }
@@ -115,25 +140,35 @@ public struct IconTile<Trigger: Equatable>: View {
     let hue: Hue
     let size: CGFloat
     let bounce: Trigger
+    let mark: String?
     @Environment(\.corePalette) private var palette
-    public init(_ symbol: String, hue: Hue, size: CGFloat = 32, bounce: Trigger) {
+    /// `mark`: a provider's mark (`AgentMark`) drawn in place of `symbol` when it has one.
+    public init(_ symbol: String, hue: Hue, size: CGFloat = 32, mark: String? = nil, bounce: Trigger) {
         self.symbol = symbol
         self.hue = hue
         self.size = size
+        self.mark = mark
         self.bounce = bounce
     }
     public var body: some View {
-        // Flat (Ahmed, 2026-11-15: less colour, less glow): the glyph in its hue on a quiet well, no gradient, no edge.
-        Image(systemName: symbol).coreFont(size: size * 0.46, weight: .semibold).foregroundStyle(palette.ink(hue))
-            .coreBounce(bounce)
-            .frame(width: size, height: size)
-            .background(GlassInk.well, in: coreShape(size > 40 ? Radius.cardMac : Radius.control))
-            .accessibilityHidden(true)
+        if let mark, AgentMark.has(mark) {
+            CoreMarkTile(mark, size: size)
+        } else {
+            // Flat (Ahmed, 2026-11-15: less colour, less glow): the glyph in its hue on a quiet well, no gradient, no edge.
+            Image(systemName: symbol).coreFont(size: size * CoreMarkTile.glyph, weight: .semibold)
+                .foregroundStyle(palette.ink(hue))
+                .coreBounce(bounce)
+                .frame(width: size, height: size)
+                .background(GlassInk.well, in: coreShape(size > 40 ? Radius.cardMac : Radius.control))
+                .accessibilityHidden(true)
+        }
     }
 }
 
 extension IconTile where Trigger == Int {
-    public init(_ symbol: String, hue: Hue, size: CGFloat = 32) { self.init(symbol, hue: hue, size: size, bounce: 0) }
+    public init(_ symbol: String, hue: Hue, size: CGFloat = 32, mark: String? = nil) {
+        self.init(symbol, hue: hue, size: size, mark: mark, bounce: 0)
+    }
 }
 
 /// A state's small square in its colour, for a list row or a line of text; pair it with words, the colour alone never

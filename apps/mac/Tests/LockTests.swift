@@ -104,6 +104,14 @@ struct LockTests {
         #expect(!lock.hasSensor)
         #expect(auth.reads == 0)
     }
+
+    @Test func touchIDOffInSettingsMeansPasswordOnly() async {
+        let (lock, auth) = make()
+        scratch.defaults.set(false, forKey: Prefs.useTouchID.key)
+        await lock.listen()
+        #expect(!lock.hasSensor)
+        #expect(auth.reads == 0)
+    }
 }
 
 /// A sensor that answers from a script, and one password.

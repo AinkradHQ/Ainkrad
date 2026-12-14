@@ -34,10 +34,11 @@ extension SessionsModel {
         let name = branch ?? session.branch ?? session.suggestedBranch
         pushing = id
         defer { pushing = nil }
+        let body = Operations.OpenSessionPullRequest.Input.Body.JsonPayload(repo: repo, branch: name)
+            .withSettings(defaults)
         await send { core throws(CoreError) in
             let session = try await core.call {
-                try await $0.openSessionPullRequest(path: .init(id: id), body: .json(.init(repo: repo, branch: name)))
-                    .ok.body.json
+                try await $0.openSessionPullRequest(path: .init(id: id), body: .json(body)).ok.body.json
             }
             self.stores.sessions.upsert(session)
             if update {

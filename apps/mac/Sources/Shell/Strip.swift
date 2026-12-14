@@ -21,6 +21,15 @@ struct Strip: Equatable, Sendable {
     static let stackLimit = 2
 
     private(set) var columns: [Column] = []
+
+    /// The same windows in the same order, placed as if each had just been opened, focus kept (Settings → Advanced →
+    /// Reset Window Layout).
+    func reset() -> Strip {
+        var fresh = Strip()
+        for app in columns.flatMap(\.apps) { fresh.open(app) }
+        fresh.focus(focused)
+        return fresh
+    }
     /// The focused window; nil is the desktop.
     private(set) var focused: Route?
     /// Full screen (⌘F): the window filling the screen. While set, every window on that screen takes turns.
