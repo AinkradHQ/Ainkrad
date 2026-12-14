@@ -21,6 +21,8 @@ struct Machine {
     /// Every output byte seen per terminal, checked to arrive in order.
     seen: std::collections::HashMap<TerminalId, Vec<u8>>,
     exits: std::collections::HashMap<TerminalId, Exit>,
+    /// The last `term.line` text and title per terminal.
+    lines: std::collections::HashMap<TerminalId, (Option<String>, Option<String>)>,
     _dir: tempfile::TempDir,
 }
 
@@ -34,6 +36,7 @@ impl Machine {
             up,
             seen: Default::default(),
             exits: Default::default(),
+            lines: Default::default(),
             _dir: dir,
         }
     }
@@ -74,6 +77,11 @@ impl Machine {
             );
             assert!(output.data.len() <= FLUSH_AT, "no frame above FLUSH_AT");
             seen.extend_from_slice(&output.data);
+        }
+        if let Up::TermLine(line) = &frame {
+            let seen = self.lines.entry(line.term_id.clone()).or_default();
+            seen.0 = line.text.clone().or(seen.0.take());
+            seen.1 = line.title.clone().or(seen.1.take());
         }
         if let Up::TermExit(exit) = &frame {
             self.exits.insert(exit.term_id.clone(), exit.clone());
@@ -265,4 +273,22 @@ async fn a_folder_that_isnt_there_fails_to_open_and_the_cap_holds() {
     for term in &open {
         machine.until_exit(term).await;
     }
+}
+
+#[tokio::test]
+async fn the_title_and_the_last_line_reach_core_before_the_exit() {
+    let mut machine = Machine::new();
+    let term = machine.open(Folder::Home);
+    machine.type_line(&term, "title vim notes.md");
+    while machine.lines.get(&term).and_then(|l| l.1.as_deref()) != Some("vim notes.md") {
+        machine.next().await;
+    }
+    machine.type_line(&term, "fail about to fail");
+    let exit = machine.until_exit(&term).await;
+    assert_eq!(exit.code, Some(1));
+    assert_eq!(
+        machine.lines[&term].0.as_deref(),
+        Some("about to fail"),
+        "said before term.exit"
+    );
 }

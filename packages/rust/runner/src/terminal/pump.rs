@@ -3,12 +3,13 @@
 //! [`FLUSH_AT`] is waiting; the last plain line goes at most every [`LINE_EVERY`].
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use ainkrad_protocol::ids::TerminalId;
 use ainkrad_protocol::link::Up;
-use ainkrad_protocol::link::term::{Exit, FLUSH_AT, FLUSH_EVERY, Output, Replay};
+use ainkrad_protocol::link::term::{self, Exit, FLUSH_AT, FLUSH_EVERY, Output, Replay};
+use regex::Regex;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep_until, timeout};
 
@@ -20,6 +21,8 @@ const LINE_EVERY: Duration = Duration::from_millis(500);
 const DRAIN_WITHIN: Duration = Duration::from_millis(250);
 /// The longest last line sent.
 const LINE_CHARS: usize = 200;
+/// The longest title sent.
+const TITLE_CHARS: usize = 100;
 
 /// What the reader thread and the pump share.
 #[derive(Default)]
@@ -167,29 +170,67 @@ impl Sender {
     /// Sends the last line if it changed, unless one went less than [`LINE_EVERY`] ago (then
     /// it waits for its turn), or at once when `now`.
     async fn send_line(&mut self, now: bool) {
-        if let Some(text) = self.line.take(now) {
-            let frame = Up::TermLine {
+        if let Some((text, title)) = self.line.take(now) {
+            let frame = Up::TermLine(term::Line {
                 term_id: self.term_id.clone(),
                 text,
-            };
+                title,
+            });
             let _ = self.up.send(frame).await;
         }
     }
 }
 
-/// The last plain line, throttled.
+/// The last plain line and the title the shell set, throttled together.
 #[derive(Default)]
 struct Line {
     /// The end of the plain text seen so far.
     tail: String,
+    /// An OSC sequence cut off at the end of the last chunk.
+    osc: String,
+    title: Option<String>,
     said: Option<String>,
+    said_title: Option<String>,
     said_at: Option<Instant>,
 }
 
+/// A title set with OSC 0 or 2, ended by BEL or ST.
+#[allow(
+    clippy::expect_used,
+    reason = "a constant pattern; the pump's tests compile it"
+)]
+static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)").expect("a valid pattern")
+});
+
 impl Line {
     fn saw(&mut self, data: &[u8]) {
+        let text = String::from_utf8_lossy(data);
+        let raw = std::mem::take(&mut self.osc) + &text;
+        let mut parsed = 0;
+        for found in TITLE.captures_iter(&raw) {
+            let title: String = found[1]
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(TITLE_CHARS)
+                .collect();
+            let title = title.trim();
+            if !title.is_empty() {
+                self.title = Some(title.to_owned());
+            }
+            parsed = found.get(0).map_or(parsed, |m| m.end());
+        }
+        // An OSC still open at the end waits for the next chunk, out of the plain text too.
+        let mut shown = raw.len();
+        if let Some(open) = raw[parsed..].rfind("\x1b]")
+            && !raw[parsed + open + 2..].contains(['\x07', '\x1b'])
+            && raw.len() - parsed - open < 1024
+        {
+            shown = parsed + open;
+            self.osc = raw[shown..].to_owned();
+        }
         self.tail
-            .push_str(&crate::logins::pty::plain(&String::from_utf8_lossy(data)));
+            .push_str(&crate::logins::pty::plain(&raw[..shown]));
         if self.tail.len() > 4096 {
             let cut = self.tail.len() - 1024;
             let cut = (cut..self.tail.len())
@@ -205,28 +246,43 @@ impl Line {
             .lines()
             .rev()
             .map(str::trim)
-            .find(|l| !l.is_empty())?;
+            // bash says `logout` as a login shell exits: the line before it is the one to keep.
+            .find(|l| !l.is_empty() && *l != "logout")?;
         Some(line.chars().take(LINE_CHARS).collect())
     }
 
-    fn changed(&self) -> bool {
-        self.current().is_some() && self.current() != self.said
+    /// The line and the title, each only when it changed since it was last said.
+    fn changes(&self) -> (Option<String>, Option<String>) {
+        let line = self
+            .current()
+            .filter(|line| Some(line) != self.said.as_ref());
+        let title = self
+            .title
+            .clone()
+            .filter(|title| Some(title) != self.said_title.as_ref());
+        (line, title)
     }
 
-    /// When a changed line may go, if one is waiting.
+    fn changed(&self) -> bool {
+        self.changes() != (None, None)
+    }
+
+    /// When a change may go, if one is waiting.
     fn due(&self) -> Option<Instant> {
         self.changed()
             .then(|| self.said_at.map_or_else(Instant::now, |at| at + LINE_EVERY))
     }
 
-    fn take(&mut self, now: bool) -> Option<String> {
+    fn take(&mut self, now: bool) -> Option<(Option<String>, Option<String>)> {
         let ready = now || self.said_at.is_none_or(|at| at.elapsed() >= LINE_EVERY);
         if !ready || !self.changed() {
             return None;
         }
-        self.said = self.current();
+        let (line, title) = self.changes();
+        self.said = line.clone().or(self.said.take());
+        self.said_title = title.clone().or(self.said_title.take());
         self.said_at = Some(Instant::now());
-        self.said.clone()
+        Some((line, title))
     }
 }
 
@@ -238,11 +294,29 @@ mod tests {
     fn the_last_line_is_plain_and_said_once() {
         let mut line = Line::default();
         line.saw(b"\x1b[32mcargo build\x1b[0m\r\n   Compiling core\r\n\r\n");
-        assert_eq!(line.take(true).as_deref(), Some("Compiling core"));
+        assert_eq!(line.take(true), Some((Some("Compiling core".into()), None)));
         assert_eq!(line.take(true), None, "unchanged");
         line.saw(b"Finished");
         assert_eq!(line.take(false), None, "too soon");
         assert!(line.due().is_some());
-        assert_eq!(line.take(true).as_deref(), Some("Finished"));
+        assert_eq!(line.take(true), Some((Some("Finished".into()), None)));
+    }
+
+    #[test]
+    fn the_shell_title_is_read_from_osc_even_when_split() {
+        let mut line = Line::default();
+        line.saw(b"\x1b]0;ahmed@box: ~/harbor\x07$ ");
+        assert_eq!(
+            line.take(true),
+            Some((Some("$".into()), Some("ahmed@box: ~/harbor".into())))
+        );
+        // Cut between two chunks, ended by ST; an icon-only title (OSC 1) is not one.
+        line.saw(b"\x1b]1;icon\x07\x1b]2;vim no");
+        line.saw(b"tes.md\x1b\\");
+        assert_eq!(line.take(true), Some((None, Some("vim notes.md".into()))));
+        line.saw(b"\r\nabout to fail\r\nlogout\r\n");
+        assert_eq!(line.take(true), Some((Some("about to fail".into()), None)));
+        line.saw(b"\x1b]2;\x07");
+        assert_eq!(line.take(true), None, "an empty title keeps the last one");
     }
 }

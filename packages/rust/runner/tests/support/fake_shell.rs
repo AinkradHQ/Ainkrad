@@ -9,6 +9,8 @@
 //! | `env <NAME>` | `env:<NAME>=<value>` or `env:<NAME> unset` |
 //! | `pwd` | `pwd:<folder>` |
 //! | `flood <n>` | `n` × `x`, then `flooded` |
+//! | `title <text>` | sets the terminal's title (OSC 2) |
+//! | `fail <text>` | `<text>`, then exits with 1 |
 //! | `hang` | nothing; waits until signalled |
 //! | `exit <code>` | nothing; exits with `code` |
 //!
@@ -39,6 +41,12 @@ fn main() {
                 let n: usize = arg.parse().unwrap();
                 out.write_all(&vec![b'x'; n]).unwrap();
                 writeln!(out, "\nflooded").unwrap();
+            }
+            "title" => write!(out, "\x1b]2;{arg}\x07").unwrap(),
+            "fail" => {
+                writeln!(out, "{arg}").unwrap();
+                out.flush().unwrap();
+                std::process::exit(1);
             }
             "hang" => loop {
                 std::thread::park();
