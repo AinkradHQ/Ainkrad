@@ -1,0 +1,171 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import SwiftUI
+
+/// Where a terminal's shell started: the machine's home folder, one repo of a project, or an AI Session's worktree.
+enum TerminalFolder: Equatable, Hashable, Sendable {
+    case home
+    case project(id: String, name: String, repo: String?)
+    case session(id: String, title: String, repo: String?)
+
+    /// "~", "Harbor app / harbor-web", "AI Session: Fix the login redirect".
+    var label: String {
+        switch self {
+        case .home: "~"
+        case .project(_, let name, let repo): repo.map { "\(name) / \($0)" } ?? name
+        case .session(_, let title, _): "AI Session: \(title)"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .home: "house"
+        case .project: Route.projects.symbol
+        case .session: Route.sessions.symbol
+        }
+    }
+
+    var sessionID: String? {
+        if case .session(let id, _, _) = self { return id }
+        return nil
+    }
+}
+
+/// A terminal's state as Core keeps it.
+enum TerminalState: Equatable, Sendable {
+    case running
+    case ended(TerminalExit)
+    /// Its machine lost the link; the terminal comes back if the machine reconnects without restarting.
+    case machineOffline
+
+    var isRunning: Bool { self == .running }
+    var isEnded: Bool { if case .ended = self { true } else { false } }
+}
+
+/// One terminal, as every list shows it (the `terminals` table, plus its last plain line).
+struct TerminalItem: Identifiable, Equatable, Sendable {
+    let id: String
+    var machineID: String
+    var title: String
+    var folder: TerminalFolder
+    var branch: String?
+    var state: TerminalState
+    /// The last line it printed, without colours: the list's live strip.
+    var lastLine: String
+    /// Why it couldn't start, for a person.
+    var error: String?
+    var startedAt: Date
+    var changedAt: Date
+}
+
+/// A machine as the terminals list groups by it.
+struct TerminalMachine: Identifiable, Equatable, Sendable {
+    let id: String
+    var name: String
+    var online: Bool
+    var isMac: Bool
+    var lastSeen: Date?
+
+    var symbol: String { isMac ? "laptopcomputer" : "server.rack" }
+
+    init(_ runner: Runner) {
+        id = runner.id
+        name = runner.name
+        online = runner.online
+        isMac = runner.platform.hasPrefix("macos")
+        lastSeen = runner.lastSeenAt
+    }
+
+    init(id: String, name: String, online: Bool, isMac: Bool, lastSeen: Date? = nil) {
+        self.id = id
+        self.name = name
+        self.online = online
+        self.isMac = isMac
+        self.lastSeen = lastSeen
+    }
+}
+
+/// How a state looks in a row, the rail and the header: a square (never a circle) and words, always both.
+struct TerminalLook: Equatable {
+    enum Tone: Equatable { case live, quiet, amber, bell, offline }
+    let tone: Tone
+    let word: String
+
+    var color: Color {
+        switch tone {
+        case .live, .bell: GlassInk.live
+        case .quiet, .offline: GlassInk.tertiary
+        case .amber: GlassInk.amber
+        }
+    }
+
+    /// The words' colour: amber and a bell stand out, the rest stay quiet.
+    var ink: Color {
+        switch tone {
+        case .amber: GlassInk.amberInk
+        case .bell: GlassInk.primary
+        default: GlassInk.secondary
+        }
+    }
+
+    static func of(_ t: TerminalItem, bell: Date? = nil, paused: Bool = false, now: Date = .now) -> TerminalLook {
+        if let bell { return TerminalLook(tone: .bell, word: "Bell rang · \(RelativeAge.ago(bell, now: now))") }
+        switch t.state {
+        case .running where paused: return TerminalLook(tone: .amber, word: "Paused")
+        case .running: return TerminalLook(tone: .live, word: "Running")
+        case .ended(let how): return ended(how)
+        case .machineOffline: return TerminalLook(tone: .offline, word: "Machine offline")
+        }
+    }
+}
+
+extension TerminalLook {
+    /// "Ended · exit 0", an exit other than 0 or a signal in amber, "Ended · machine restarted".
+    static func ended(_ how: TerminalExit) -> TerminalLook {
+        if let signal = how.signal { return TerminalLook(tone: .amber, word: "Ended · signal \(signal)") }
+        if let code = how.code { return TerminalLook(tone: code == 0 ? .quiet : .amber, word: "Ended · exit \(code)") }
+        switch how.reason {
+        case "machine_restarted": return TerminalLook(tone: .quiet, word: "Ended · machine restarted")
+        case "idle": return TerminalLook(tone: .quiet, word: "Ended · idle")
+        case "failed": return TerminalLook(tone: .amber, word: "Couldn't start")
+        default: return TerminalLook(tone: .quiet, word: "Ended")
+        }
+    }
+}
+
+/// The list's rules: groups by machine, finding, and the header's counts.
+enum TerminalList {
+    struct Group: Identifiable, Equatable {
+        let machine: TerminalMachine
+        let terminals: [TerminalItem]
+        var id: String { machine.id }
+    }
+
+    /// Terminals grouped under their machines, in the machines' order, oldest first inside each (so ⌘1…⌘9 stay put).
+    /// Only matches of `query` (name, last line, folder or machine); a machine with none is left out.
+    static func groups(_ terminals: [TerminalItem], machines: [TerminalMachine], query: String = "") -> [Group] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return machines.compactMap { machine in
+            let own = terminals.filter { t in
+                t.machineID == machine.id
+                    && (q.isEmpty
+                        || [t.title, t.lastLine, t.folder.label, machine.name].joined(separator: " ").lowercased()
+                            .contains(q))
+            }
+            return own.isEmpty ? nil : Group(machine: machine, terminals: own.sorted { $0.startedAt < $1.startedAt })
+        }
+    }
+
+    /// Every terminal in list order: what ↑ ↓, ⌘1…⌘9 and ⌃Tab walk.
+    static func order(_ groups: [Group]) -> [TerminalItem] { groups.flatMap(\.terminals) }
+
+    /// "7 terminals · 6 running · 3 of 3 machines online", or what the app is for while there are none.
+    static func summary(_ terminals: [TerminalItem], machines: [TerminalMachine]) -> String {
+        guard !terminals.isEmpty else { return "A shell on any of your machines" }
+        let running = terminals.count { $0.state.isRunning }
+        let noun = terminals.count == 1 ? "terminal" : "terminals"
+        return "\(terminals.count) \(noun) · \(running) running · \(machines.count { $0.online }) of \(machines.count) "
+            + "machines online"
+    }
+}

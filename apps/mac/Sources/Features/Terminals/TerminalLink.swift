@@ -1,0 +1,203 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import Observation
+
+/// One screen's link to one terminal: the attachment, the surface, and every rule between them. Size goes before
+/// replay; a resize waits for 450 ms of quiet; the last device to type sets the size, so while another did this screen
+/// shows the terminal at that size ("Sized by another device") until you type; a reconnect that carried on says
+/// "Resumed. Nothing was lost." The views only read it.
+@MainActor @Observable
+final class TerminalLink {
+    enum State: Equatable {
+        case attaching, attached, reconnecting
+        case ended(TerminalExit)
+        case gone
+    }
+
+    /// What lies over the screen for a moment.
+    enum Note: Equatable {
+        /// A reconnect carried on from where it stood: this many bytes caught up.
+        case resumed(bytes: Int)
+    }
+
+    let id: String
+    let surface: any TerminalEngine
+    private(set) var state = State.attaching
+    /// Another device typed last: the terminal keeps its size, shown inside this screen.
+    private(set) var letterbox: (cols: Int, rows: Int)?
+    private(set) var note: Note?
+    /// Core closed the link because the machine went offline (it reconnects when the machine is back).
+    private(set) var machineOffline = false
+
+    @ObservationIgnored var onBell: () -> Void = {}
+    @ObservationIgnored private let attachment: TerminalAttachment
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    /// Output that arrived before the screen had its size: drawn once it has one (or after `layoutWait`).
+    @ObservationIgnored private var held: [(Data, Bool)] = []
+    @ObservationIgnored private var sizing: Task<Void, Never>?
+    @ObservationIgnored private var settle: Task<Void, Never>?
+    @ObservationIgnored private var noteTimer: Task<Void, Never>?
+    @ObservationIgnored private var sentSize: (cols: Int, rows: Int)?
+    /// After a resumed attach: history bytes caught up, until the first live output shows the note.
+    @ObservationIgnored private var catchingUp: Int?
+    /// How long the first layout is waited for before history is drawn at whatever size the screen has.
+    @ObservationIgnored var layoutWait: Duration = .milliseconds(500)
+
+    /// How long a resize waits for quiet, and how long the note stays.
+    static let settleTime: Duration = .milliseconds(450)
+    static let noteTime: Duration = .seconds(2.6)
+
+    init(
+        id: String, open: @escaping TerminalAttachment.Opener, engine: any TerminalEngine = TerminalEngines.make(),
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        self.id = id
+        self.sleep = sleep
+        surface = engine
+        attachment = TerminalAttachment(open: open, sleep: sleep)
+        attachment.onEvent = { [weak self] in self?.handle($0) }
+        surface.onInput = { [weak self] in self?.typed($0) }
+        surface.onFit = { [weak self] in self?.fit($0, $1) }
+        surface.onBell = { [weak self] in self?.onBell() }
+    }
+
+    func start() { attachment.start() }
+
+    /// Closes the link here; the terminal keeps running.
+    func detach() {
+        attachment.detach()
+        sizing?.cancel()
+        settle?.cancel()
+        noteTimer?.cancel()
+    }
+
+    /// "Try Now" while reconnecting.
+    func retry() { attachment.retryNow() }
+
+    /// "Take It Back": this screen sets the size again, as typing would.
+    func takeBack() {
+        guard letterbox != nil else { return }
+        letterbox = nil
+        surface.layoutMode(.fill)
+        surface.layoutNow()
+        sendSize(force: true)
+        attachment.claim()
+    }
+
+    /// Typed or pasted bytes (also from the Running command menu's ⌃C and ⌃Z).
+    func send(_ bytes: Data) { typed(bytes) }
+
+    // MARK: Events
+
+    func handle(_ event: TerminalEvent) {
+        switch event {
+        case .attached(let resumed):
+            state = .attached
+            machineOffline = false
+            catchingUp = resumed ? 0 : nil
+            sizeFirst()
+        case .output(let data, let history):
+            if catchingUp != nil, history { catchingUp? += data.count }
+            if !history, let bytes = catchingUp {
+                catchingUp = nil
+                show(.resumed(bytes: bytes))
+            }
+            draw(data, history: history)
+        case .reset:
+            // The ring moved on: the screen starts over, and nothing claims "nothing was lost".
+            catchingUp = nil
+            held.removeAll()
+            surface.reset()
+        case .size(let cols, let rows, let mine):
+            showSize(cols: cols, rows: rows, other: !mine)
+        case .reconnecting(_, let offline):
+            state = .reconnecting
+            if offline { machineOffline = true }
+        case .exited(let how):
+            state = .ended(how)
+        case .gone:
+            state = .gone
+        }
+    }
+
+    private func showSize(cols: Int, rows: Int, other: Bool) {
+        if other, cols > 0, rows > 0 {
+            letterbox = (cols, rows)
+            surface.layoutMode(.letterbox(cols: cols, rows: rows))
+        } else if letterbox != nil {
+            letterbox = nil
+            surface.layoutMode(.fill)
+        }
+    }
+
+    /// History must land in an emulator that already has the screen's size, and Core must know that size before the
+    /// shell redraws: output waits until the well is laid out and the size is sent (at most `layoutWait`).
+    private func sizeFirst() {
+        sizing?.cancel()
+        let deadline = ContinuousClock.now + layoutWait
+        sizing = Task { [weak self] in
+            while let self, !self.surface.isLaidOut, ContinuousClock.now < deadline, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.surface.layoutNow()
+            self.sendSize(force: true)
+            self.sizing = nil
+            self.flush()
+        }
+    }
+
+    private func draw(_ data: Data, history: Bool) {
+        guard sizing == nil else {
+            held.append((data, history))
+            return
+        }
+        surface.feed(data, history: history)
+    }
+
+    private func flush() {
+        let pending = held
+        held.removeAll()
+        for (data, history) in pending { surface.feed(data, history: history) }
+    }
+
+    private func show(_ note: Note) {
+        self.note = note
+        noteTimer?.cancel()
+        noteTimer = Task { [weak self, sleep] in
+            try? await sleep(Self.noteTime)
+            guard !Task.isCancelled else { return }
+            self?.note = nil
+        }
+    }
+
+    // MARK: Typing and size
+
+    private func typed(_ bytes: Data) {
+        guard state == .attached else { return }
+        // Typing here takes the size back: this screen fills its well and Core applies its size (the last typist).
+        if letterbox != nil { takeBack() }
+        attachment.send(bytes)
+    }
+
+    /// A well animating open, closed or into a split resizes every frame, and each resize makes the shell redraw its
+    /// prompt: the size goes once it has settled.
+    private func fit(_ cols: Int, _ rows: Int) {
+        guard cols > 0, rows > 0 else { return }
+        settle?.cancel()
+        settle = Task { [weak self, sleep] in
+            try? await sleep(Self.settleTime)
+            guard !Task.isCancelled else { return }
+            self?.sendSize(force: false)
+        }
+    }
+
+    private func sendSize(force: Bool) {
+        guard state == .attached, letterbox == nil else { return }
+        let size = surface.size
+        guard size.cols > 0, size.rows > 0, force || sentSize.map({ $0 != size }) ?? true else { return }
+        sentSize = size
+        attachment.resize(cols: size.cols, rows: size.rows)
+    }
+}

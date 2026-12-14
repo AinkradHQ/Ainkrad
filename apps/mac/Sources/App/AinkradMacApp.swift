@@ -11,6 +11,7 @@ struct AinkradMacApp: App {
     @State private var sessions: SessionsModel
     @State private var projects: ProjectsModel
     @State private var machines: MachinesModel
+    @State private var terminals: TerminalsModel
     @State private var settingsModel: SettingsModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
@@ -85,10 +86,25 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { machines.preview() }
         #endif
+        let terminals = TerminalsModel(stores: account.stores) { [account] in account.connection }
+        terminals.showToast = { [shell] toast in shell.toast = toast }
+        terminals.inFront = { [shell] in NSApp.isActive && shell.takesKeys(.terminals) }
+        terminals.showApp = { [shell] in shell.go(.terminals) }
+        terminals.showMachine = { [shell, machines] id in
+            machines.open = id
+            shell.go(.machines)
+        }
+        shell.newTerminal = { [terminals] advanced in
+            if advanced { terminals.showSheet() } else { terminals.quickOpen() }
+        }
+        #if DEBUG
+        if CommandLine.arguments.contains("-shellPreview") { terminals.preview() }
+        #endif
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
-        account.stores.onEvent = { [projects, machines, settingsModel] event in
+        account.stores.onEvent = { [projects, machines, terminals, settingsModel] event in
             projects.heard(event)
             machines.heard(event)
+            terminals.heard(event)
             settingsModel.heard(event)
             AppLog.note(event)
         }
@@ -98,14 +114,21 @@ struct AinkradMacApp: App {
         alerts.isShowing = { [shell, sessions] id in
             NSApp.isActive && shell.route == .sessions && shell.stripInFront && sessions.selection == id
         }
+        alerts.openTerminal = { [shell, terminals] id in
+            terminals.open(id, fromList: false)
+            shell.go(.terminals)
+        }
+        terminals.notifyBell = { [alerts] item, machine in alerts.terminalBell(item, machine: machine) }
         alerts.start()
         #if DEBUG
         DebugSnapshot.listen(
-            shell, projects: projects, sessions: sessions, machines: machines, settings: settingsModel)
+            shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals,
+            settings: settingsModel)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
+        _terminals = State(initialValue: terminals)
         _settingsModel = State(initialValue: settingsModel)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
@@ -124,6 +147,7 @@ struct AinkradMacApp: App {
                     .environment(sessions)
                     .environment(projects)
                     .environment(machines)
+                    .environment(terminals)
                     .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
@@ -161,6 +185,9 @@ struct ShellCommands: Commands {
             Divider()
             item(.newProject)
             item(.addMachine)
+            Divider()
+            item(.newTerminal)
+            item(.newTerminalAdvanced)
         }
         // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
         CommandGroup(replacing: .saveItem) { item(.closeWindow) }

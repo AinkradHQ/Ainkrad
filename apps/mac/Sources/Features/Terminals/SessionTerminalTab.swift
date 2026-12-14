@@ -1,0 +1,68 @@
+import AinkradKit
+import AinkradUI
+import SwiftUI
+
+/// An AI Session's side panel, Terminal tab: a shell in the session's own worktree on its machine. Pop Out moves it to
+/// Terminals (it keeps running); the Focus button pops it out straight into Focus.
+struct SessionTerminalTab: View {
+    let session: Session
+    @Environment(TerminalsModel.self) private var model
+
+    var body: some View {
+        let machine = model.machine(session.runnerId)
+        VStack(alignment: .leading, spacing: Space.s2) {
+            if let item = model.sessionTerminal(session) {
+                HStack(spacing: Space.s2) {
+                    TerminalStateWord(look: model.look(item)).fixedSize()
+                    CoreChip(
+                        [machine?.name, item.folder.repo, session.branch].compactMap { $0 }.joined(separator: " · "),
+                        symbol: machine?.symbol ?? "server.rack", compact: true
+                    )
+                    .help(item.folder.label)
+                    Spacer(minLength: 0)
+                    Button {
+                        model.popOut(item.id, focus: false)
+                    } label: {
+                        Label("Pop Out", systemImage: "arrow.up.forward.square")
+                    }
+                    .buttonStyle(CoreButtonStyle(size: .small))
+                    .help("Move this terminal to the Terminals app")
+                    CoreIconButton(
+                        symbol: "arrow.up.left.and.arrow.down.right", label: "Pop out into Focus in Terminals (⇧⌘F)"
+                    ) {
+                        model.popOut(item.id, focus: true)
+                    }
+                }
+                .padding(.horizontal, Space.s1)
+                TerminalWell(item: item, place: .panel)
+                Text(
+                    "Opens in this AI Session’s folder on \(machine?.name ?? "its machine"). Pop Out keeps it running in Terminals."
+                )
+                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                .padding(.horizontal, Space.s1)
+            } else if machine?.online == false {
+                CoreStateCard(
+                    symbol: "wifi.slash", title: "\(machine?.name ?? "Its machine") is offline",
+                    line: "The terminal opens in this AI Session’s folder once the machine is back."
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                CoreStateCard(
+                    symbol: Route.terminals.symbol, title: "Opening a terminal…",
+                    line: "A shell in this AI Session’s folder on \(machine?.name ?? "its machine")."
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+}
+
+extension TerminalFolder {
+    var repo: String? {
+        switch self {
+        case .home: nil
+        case .project(_, _, let repo), .session(_, _, let repo): repo
+        }
+    }
+}

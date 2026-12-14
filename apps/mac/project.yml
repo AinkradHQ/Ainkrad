@@ -12,6 +12,11 @@ packages:
     path: ../../packages/swift/ui
   AinkradKit:
     path: ../../packages/swift/kit
+  # The terminal engine: Ahmed's fork of SwiftTerm, `ainkrad-no-reflow` (no reflow, resize debounce) plus
+  # `fix/metal-optional` (its shader ships as source, so a build needs no Metal Toolchain), pinned to that commit.
+  SwiftTerm:
+    url: https://github.com/AhmedMElhalaby/SwiftTerm
+    revision: 041be9ddde2ed2c781e3737962002169de7631d8
 targets:
   AinkradMac:
     type: application
@@ -29,6 +34,7 @@ targets:
     dependencies:
       - package: AinkradUI
       - package: AinkradKit
+      - package: SwiftTerm
     # Merged with the generated Info.plist: `ainkrad://pair?core=…&code=…` opens the app with Setup filled in.
     info:
       path: Resources/Info.plist

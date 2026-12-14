@@ -1,0 +1,233 @@
+#if canImport(SwiftTerm)
+import AinkradUI
+import AppKit
+import SwiftTerm
+import SwiftUI
+
+/// The SwiftTerm view for one terminal, and the only place that touches it. The emulator draws into AppKit views while
+/// it parses, so output is fed on the main actor (SwiftTerm's note that `feed` may run elsewhere doesn't hold: it
+/// crashed on a cursor view in the old app).
+@MainActor
+final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
+    let container = SurfaceContainer()
+    var view: NSView { container }
+    private let term: TerminalView
+    private var style: TerminalStyle?
+    /// Typed or pasted bytes (a dropped or pasted file arrives as its escaped path).
+    var onInput: ((Data) -> Void)?
+    /// The screen now fits this many columns and rows (only while it fills its well).
+    var onFit: ((_ cols: Int, _ rows: Int) -> Void)?
+    var onBell: (() -> Void)?
+
+    /// True while history is drawn: the emulator's answers to old questions in it (a device-attributes query sent long
+    /// ago) are dropped, or they would land in the shell as typed text ("0u65;4;1;2;6;…c").
+    private(set) var replaying = false
+
+    override init() {
+        term = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        super.init()
+        term.terminalDelegate = self
+        term.optionAsMetaKey = true
+        container.addSubview(term)
+        container.term = term
+        container.surface = self
+        container.wantsLayer = true
+        container.layer?.cornerRadius = Radius.cardMac
+        container.layer?.masksToBounds = true
+    }
+
+    /// Theme, font and cursor from Settings → Terminals; every open terminal follows a change at once.
+    func apply(_ style: TerminalStyle) {
+        guard style != self.style else { return }
+        self.style = style
+        let colors = style.colors
+        term.font = style.font.font(CGFloat(style.size))
+        term.nativeBackgroundColor = TerminalColors.ns(colors.background)
+        term.nativeForegroundColor = TerminalColors.ns(colors.text)
+        term.caretColor = TerminalColors.ns(colors.cursor)
+        term.installColors(
+            colors.ansi.map {
+                SwiftTerm.Color(
+                    red: UInt16($0 >> 16 & 0xFF) * 257, green: UInt16($0 >> 8 & 0xFF) * 257,
+                    blue: UInt16($0 & 0xFF) * 257)
+            })
+        let shape: CursorStyle =
+            switch (style.cursor, style.blink) {
+            case (.block, true): .blinkBlock
+            case (.block, false): .steadyBlock
+            case (.bar, true): .blinkBar
+            case (.bar, false): .steadyBar
+            case (.underline, true): .blinkUnderline
+            case (.underline, false): .steadyUnderline
+            }
+        term.getTerminal().setCursorStyle(shape)
+        container.colors = colors
+        container.needsLayout = true
+    }
+
+    // MARK: Output
+
+    /// Draws `data`. `history` is output written before this attach: drawn without answering what it asks.
+    func feed(_ data: Data, history: Bool) {
+        replaying = history
+        defer { replaying = false }
+        term.feed(byteArray: [UInt8](data)[...])
+    }
+
+    /// Clears the screen and scrollback (a ring replay follows).
+    func reset() { feed(Data("\u{1b}c".utf8), history: true) }
+
+    /// The last of the screen and scrollback as text: for VoiceOver.
+    func visibleText(limit: Int = 4096) -> String {
+        String(decoding: term.getTerminal().getBufferAsData().suffix(limit), as: UTF8.self)
+    }
+
+    // MARK: Size
+
+    var isLaidOut: Bool { container.bounds.width > 0 && container.bounds.height > 0 }
+    var size: (cols: Int, rows: Int) { (term.getTerminal().cols, term.getTerminal().rows) }
+
+    /// Fill the well (this screen sizes the terminal), or show it at another device's size inside it.
+    func layoutMode(_ mode: TerminalLayoutMode) {
+        if case .letterbox(let cols, let rows) = mode, size != (cols, rows) { term.resize(cols: cols, rows: rows) }
+        container.mode = mode
+        container.needsLayout = true
+    }
+
+    func layoutNow() { container.layoutSubtreeIfNeeded() }
+
+    func focus() { container.window?.makeFirstResponder(term) }
+
+    var isFocused: Bool { container.window?.firstResponder === term }
+
+    var fullScreenProgram: Bool { term.getTerminal().isCurrentBufferAlternate }
+
+    // MARK: TerminalViewDelegate (called on the main thread)
+
+    nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        MainActor.assumeIsolated { if container.mode == .fill { onFit?(newCols, newRows) } }
+    }
+    nonisolated func setTerminalTitle(source: TerminalView, title: String) {}
+    nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        let bytes = Data(data)
+        MainActor.assumeIsolated { if !replaying { onInput?(bytes) } }
+    }
+    nonisolated func scrolled(source: TerminalView, position: Double) {
+        MainActor.assumeIsolated { container.showThumb() }
+    }
+    nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        MainActor.assumeIsolated { _ = NSWorkspace.shared.open(url) }
+    }
+    nonisolated func bell(source: TerminalView) {
+        MainActor.assumeIsolated { if !replaying { onBell?() } }
+    }
+    /// OSC 52: the program copies to the clipboard.
+    nonisolated func clipboardCopy(source: TerminalView, content: Data) {
+        MainActor.assumeIsolated {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(String(decoding: content, as: UTF8.self), forType: .string)
+        }
+    }
+    nonisolated func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+    nonisolated func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+/// Lays the terminal out in its well: filling it with an even margin, or at another device's size in the corner
+/// ("Sized by another device"), on a darker, striped well. Flipped, so the top-left is the origin.
+final class SurfaceContainer: NSView {
+    var mode = TerminalLayoutMode.fill
+    var colors: TerminalColors?
+    weak var term: TerminalView?
+    weak var surface: TerminalSurface?
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+
+    /// The terminal's own grey scroller is hidden and its strip pushed past the right edge, so the screen has the same
+    /// margin on every side; a thin thumb stands in for it while the output scrolls.
+    private let thumb = CALayer()
+    private var fade: DispatchWorkItem?
+    /// The mockup's well: 12 pt above and below, 16 at the sides.
+    private let inset = NSEdgeInsets(top: Space.s3, left: Space.s4, bottom: Space.s3, right: Space.s4)
+
+    override func layout() {
+        super.layout()
+        guard let term, let colors else { return }
+        let strip = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        for case let scroller as NSScroller in term.subviews { scroller.isHidden = true }
+        let background = TerminalColors.ns(colors.background)
+        switch mode {
+        case .fill:
+            layer?.backgroundColor = background.cgColor
+            term.frame = CGRect(
+                x: inset.left, y: inset.top, width: bounds.width - inset.left - inset.right + strip,
+                height: bounds.height - inset.top - inset.bottom)
+            term.layer?.cornerRadius = 0
+        case .letterbox:
+            layer?.backgroundColor = Self.stripes(on: background).cgColor
+            let want = term.getOptimalFrameSize().size
+            term.frame = CGRect(
+                x: Space.s2, y: Space.s2, width: min(want.width, bounds.width - Space.s4),
+                height: min(want.height, bounds.height - Space.s4))
+            term.wantsLayer = true
+            term.layer?.cornerRadius = Radius.control
+            term.layer?.masksToBounds = true
+        }
+        placeThumb()
+    }
+
+    /// The letterbox's well: the background a step darker, with faint diagonal stripes (the mockup's `.ov-letterbox`).
+    private static func stripes(on background: NSColor) -> NSColor {
+        let dark = background.blended(withFraction: 0.4, of: .black) ?? background
+        let light = background.brightnessComponent > 0.5
+        let image = NSImage(size: NSSize(width: Space.s3, height: Space.s3), flipped: false) { rect in
+            dark.setFill()
+            rect.fill()
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: 0, y: 0))
+            line.line(to: NSPoint(x: rect.width, y: rect.height))
+            line.lineWidth = Space.s1h
+            (light ? NSColor.black.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.035)).setStroke()
+            line.stroke()
+            return true
+        }
+        return NSColor(patternImage: image)
+    }
+
+    private func placeThumb() {
+        guard let term, let layer else { return }
+        if thumb.superlayer == nil {
+            thumb.backgroundColor = NSColor.white.withAlphaComponent(0.42).cgColor
+            thumb.cornerRadius = Space.half
+            thumb.opacity = 0
+            layer.addSublayer(thumb)
+        }
+        let height = max(Space.s6, bounds.height * max(0.05, min(1, term.scrollThumbsize)))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        thumb.frame = CGRect(
+            x: bounds.width - Space.s2, y: (bounds.height - height) * CGFloat(term.scrollPosition), width: Space.s1,
+            height: height)
+        CATransaction.commit()
+        thumb.isHidden = !term.canScroll
+    }
+
+    func showThumb() {
+        placeThumb()
+        thumb.opacity = 1
+        fade?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.thumb.opacity = 0 }
+        fade = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.tick, execute: work)
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    override func accessibilityLabel() -> String? { "Terminal screen" }
+    override func accessibilityValue() -> Any? {
+        let text: String? = MainActor.assumeIsolated { surface?.visibleText() }
+        return text
+    }
+}
+#endif

@@ -94,7 +94,9 @@ enum Launcher {
     /// Extra words that find a command.
     private static let keywords: [ShellShortcut: [String]] = [
         .newSession: ["start", "agent", "run"], .newSessionAdvanced: ["start", "agent", "options"],
-        .addMachine: ["runner", "join", "install"], .newProject: ["repository", "repo", "create"],
+        .addMachine: ["runner", "join", "install"],
+        .newTerminal: ["shell", "console", "zsh", "bash"], .newTerminalAdvanced: ["shell", "console", "folder"],
+        .newProject: ["repository", "repo", "create"],
         .keyboardShortcuts: ["keys", "help"], .showNotifications: ["bell", "asks", "questions"],
         .fullScreen: ["zoom", "maximize"], .overview: ["all", "screens", "mission"],
         .cycleWidth: ["resize", "size"], .stackWindow: ["split", "vertical"], .unstackWindow: ["split", "column"],

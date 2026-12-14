@@ -15,11 +15,13 @@ import AppKit
 /// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
 ///   them; `settings:login:<agent>` and `settings:github` open the login sheets; `settings:scroll:<card>` scrolls to a
 ///   card (`agents`, `github`, `reset`, `unlock`…).
+/// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<name>` (opens it; `terminal:` back to
+///   the list), `focus:` (Focus on or off).
 /// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
-        settings: SettingsModel
+        terminals: TerminalsModel, settings: SettingsModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -62,6 +64,23 @@ enum DebugSnapshot {
                         shell.settings.open(page)
                         if !shell.settingsOpen { shell.go(.settings) }
                     }
+                case "terminals":
+                    terminals.back()
+                    shell.go(.terminals)
+                    if value == "new" { terminals.showSheet() }
+                case "terminal":
+                    if let item = terminals.items.first(where: { $0.title == value }) {
+                        terminals.open(item.id, fromList: false)
+                    } else {
+                        terminals.back()
+                    }
+                    shell.go(.terminals)
+                case "focus":
+                    if terminals.openID == nil, let first = terminals.order.first {
+                        terminals.open(first.id, fromList: false)
+                    }
+                    terminals.toggleFocus()
+                    shell.go(.terminals)
                 case "theme":
                     if let theme = AppTheme(rawValue: value) {
                         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)

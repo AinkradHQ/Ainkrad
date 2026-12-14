@@ -3,7 +3,7 @@ import SwiftUI
 /// Every screen the shell can show. Features link to each other only through this enum: a feature folder never
 /// imports another feature's types.
 enum Route: String, CaseIterable, Hashable, Sendable {
-    case home, sessions, projects, machines, settings
+    case home, sessions, projects, machines, terminals, settings
 
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .sessions: "AI Sessions"
         case .projects: "Projects"
         case .machines: "Machines"
+        case .terminals: "Terminals"
         case .settings: "Settings"
         }
     }
@@ -21,6 +22,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .sessions: "display"
         case .projects: "square.grid.2x2"
         case .machines: "rectangle.split.1x2"
+        case .terminals: "terminal"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -32,6 +34,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .sessions: .goSessions
         case .projects: .goProjects
         case .machines: .goMachines
+        case .terminals: .goTerminals
         case .settings: .settings
         }
     }
@@ -49,6 +52,9 @@ enum ShellAction: Hashable, Sendable {
     case newSessionAdvanced
     case addMachine
     case newProject
+    /// ⌘T: a terminal at once; ⌥⌘T: the sheet.
+    case newTerminal
+    case newTerminalAdvanced
     /// Answer an open question: allow once, or reject.
     case answer(id: String, allow: Bool)
     /// Open one AI Session in its window.

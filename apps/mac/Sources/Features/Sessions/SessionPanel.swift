@@ -29,18 +29,24 @@ struct SessionPanel: View {
                 Spacer(minLength: 0)
                 CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
             }
-            ScrollView {
-                Group {
-                    switch tab {
-                    case .changes: ChangesTab(session: session, edits: timeline?.edits ?? [])
-                    case .plan: PlanTab(plan: timeline?.plan ?? [])
-                    case .files: FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id))
-                    case .usage: UsageTab(session: session, timeline: timeline)
+            if tab == .terminal {
+                // A terminal scrolls itself.
+                SessionTerminalTab(session: session)
+            } else {
+                ScrollView {
+                    Group {
+                        switch tab {
+                        case .changes: ChangesTab(session: session, edits: timeline?.edits ?? [])
+                        case .plan: PlanTab(plan: timeline?.plan ?? [])
+                        case .files: FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id))
+                        case .usage: UsageTab(session: session, timeline: timeline)
+                        case .terminal: EmptyView()
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollIndicators(.automatic)
             }
-            .scrollIndicators(.automatic)
         }
         .padding(Space.s3)
         .frame(maxHeight: .infinity, alignment: .top)

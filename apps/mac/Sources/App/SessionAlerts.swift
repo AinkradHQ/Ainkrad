@@ -129,6 +129,18 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// A terminal you aren't looking at rang its bell. Clicking it opens that terminal.
+    func terminalBell(_ item: TerminalItem, machine: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "\(item.title) rang its bell"
+        content.body = [machine, item.lastLine].filter { !$0.isEmpty }.joined(separator: " · ")
+        content.userInfo = ["terminal": item.id]
+        deliver(UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil))
+    }
+
+    /// Opens one terminal in Terminals; set by the app.
+    var openTerminal: @MainActor (String) -> Void = { _ in }
+
     /// Asks macOS for permission to notify, if it was never asked. Call it right after the person starts a session.
     static func askOnce() {
         Task {
@@ -148,7 +160,15 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        guard let id = response.notification.request.content.userInfo["session"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        if let terminal = info["terminal"] as? String {
+            await MainActor.run {
+                NSApp.activate(ignoringOtherApps: true)
+                openTerminal(terminal)
+            }
+            return
+        }
+        guard let id = info["session"] as? String else { return }
         await MainActor.run {
             NSApp.activate(ignoringOtherApps: true)
             shell.perform(.openSession(id: id))
