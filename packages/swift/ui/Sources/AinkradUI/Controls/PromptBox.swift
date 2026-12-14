@@ -5,14 +5,32 @@ private let editorInset: CGFloat = 5
 /// The tallest the text gets, about eight lines, before it scrolls.
 private let maxTextHeight: CGFloat = Space.s8 * 6
 
+/// Which keys send what is written in a `CorePromptBox`: Return (⇧Return makes a new line), or ⌘Return (Return makes a
+/// new line).
+public enum CoreSendKey: String, Sendable, CaseIterable {
+    case `return`, commandReturn
+
+    /// The keys as a keycap shows them.
+    public var keys: String { self == .return ? "↩" : "⌘↩" }
+
+    /// Whether a Return pressed with `modifiers` sends.
+    public func sends(_ modifiers: EventModifiers) -> Bool {
+        switch self {
+        case .return: !modifiers.contains(.shift)
+        case .commandReturn: modifiers.contains(.command)
+        }
+    }
+}
+
 /// Where a person writes to an agent: several lines of text over a row of tools, with the send button at the right end.
-/// Return sends, ⇧Return makes a new line. The send button dims while there is nothing to send. One field surface holds
+/// Return sends and ⇧Return makes a new line, or ⌘Return sends (`sendKey`). The send button dims while there is nothing to send. One field surface holds
 /// it all, so the tools read as part of the box.
 public struct CorePromptBox<Tools: View, Trailing: View>: View {
     let placeholder: String
     @Binding var text: String
     let minHeight: CGFloat
     let busy: Bool
+    let sendKey: CoreSendKey
     let focus: FocusState<Bool>.Binding?
     let send: () -> Void
     let tools: Tools
@@ -22,17 +40,20 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
     /// - Parameters:
     ///   - minHeight: the text's height while empty; it grows with the text to about eight lines, then scrolls.
     ///   - busy: sending; the button breathes and ignores a second press.
+    ///   - sendKey: Return or ⌘Return sends.
     ///   - tools: pickers at the bottom left (agent, mode).
     ///   - trailing: anything before the send button (Stop, "More options…").
     public init(
         _ placeholder: String, text: Binding<String>, minHeight: CGFloat = Space.s8, busy: Bool = false,
-        focus: FocusState<Bool>.Binding? = nil, send: @escaping () -> Void, @ViewBuilder tools: () -> Tools,
+        sendKey: CoreSendKey = .return, focus: FocusState<Bool>.Binding? = nil, send: @escaping () -> Void,
+        @ViewBuilder tools: () -> Tools,
         @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) {
         self.placeholder = placeholder
         self._text = text
         self.minHeight = minHeight
         self.busy = busy
+        self.sendKey = sendKey
         self.focus = focus
         self.send = send
         self.tools = tools()
@@ -68,7 +89,7 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
             )
             .focusEffectDisabled()
             .onKeyPress(.return, phases: .down) { press in
-                guard !press.modifiers.contains(.shift) else { return .ignored }
+                guard sendKey.sends(press.modifiers) else { return .ignored }
                 submit()
                 return .handled
             }
@@ -85,7 +106,7 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
         }
         .buttonStyle(CoreButtonStyle(empty ? .secondary : .prominent, size: .medium, busy: busy))
         .disabled(empty)
-        .help("Send (Return)")
+        .help(sendKey == .return ? "Send (Return)" : "Send (⌘Return)")
         .accessibilityLabel("Send")
     }
 

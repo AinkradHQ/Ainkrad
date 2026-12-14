@@ -117,3 +117,21 @@ struct LiveStoreTests {
         return try Event(json: try JSONSerialization.data(withJSONObject: envelope))
     }
 }
+
+/// Agent accounts: by agent, then priority; an edit made here reorders at once until Core answers.
+@MainActor
+struct LoginStoreTests {
+    @Test func accountsSortByAgentThenPriority() {
+        let store = LiveStore(.logins)
+        store.load([login("b", "codex", 1), login("c", "claude", 2), login("a", "claude", 1)])
+        #expect(store.records.map(\.id) == ["a", "c", "b"])
+        store.edit("c") { $0.priority = 0 }
+        #expect(store.records.map(\.id) == ["c", "a", "b"])
+    }
+
+    private func login(_ id: String, _ agent: String, _ priority: Int) -> Login {
+        Login(
+            id: id, agent: agent, label: id, priority: priority, state: .ready, kind: .subscription, version: 1,
+            updatedAt: Date(timeIntervalSince1970: 0), updatedBy: "dev")
+    }
+}

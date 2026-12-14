@@ -23,12 +23,15 @@ public struct CoreSelect<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [CoreSelectOption<Value>]
     let error: String?
+    let spoken: String?
     @State private var open = false
     @Environment(\.corePalette) private var palette
 
     public init(
-        _ label: String?, selection: Binding<Value>, options: [CoreSelectOption<Value>], error: String? = nil
+        _ label: String?, selection: Binding<Value>, options: [CoreSelectOption<Value>], error: String? = nil,
+        accessibilityLabel spoken: String? = nil
     ) {
+        self.spoken = spoken
         self.label = label
         self._selection = selection
         self.options = options
@@ -38,7 +41,8 @@ public struct CoreSelect<Value: Hashable>: View {
     public var body: some View {
         CoreFormField(label: label, error: error) {
             CoreDropdown(items: items, isPresented: $open) { field }
-                .accessibilityLabel(label ?? "Choose")
+                // A select whose label sits in its row (no label above it) names itself for VoiceOver.
+                .accessibilityLabel(spoken ?? label ?? "Choose")
                 .accessibilityValue(current?.title ?? "")
         }
     }

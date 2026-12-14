@@ -104,6 +104,7 @@ public struct SessionTimeline: Equatable, Sendable {
         case .turnEnd(let end): append(.turnEnd(end), seq: row.seq, at: row.at)
         case .state(let state, let error): append(.state(state, error: error), seq: row.seq, at: row.at)
         case .gap(let range): append(.gap(range), seq: row.seq, at: row.at)
+        case .note(let text): append(.note(text), seq: row.seq, at: row.at)
         case .acp(.other), .unknown: break
         }
     }

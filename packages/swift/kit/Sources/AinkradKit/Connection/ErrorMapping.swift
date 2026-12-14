@@ -39,6 +39,7 @@ extension CoreError {
         case "invalid": self = .invalid(message: error.message, fields: error.fields ?? [:])
         case "rate_limited": self = .rateLimited(message: error.message)
         case "runner_offline": self = .runnerOffline(message: error.message)
+        case "runner_timeout": self = .runnerTimeout(message: error.message)
         // `bad_request` means this build sent a malformed body: nothing the user can act on.
         default: self = .unexpected(status: status)
         }

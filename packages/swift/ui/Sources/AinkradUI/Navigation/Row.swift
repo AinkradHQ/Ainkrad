@@ -165,25 +165,6 @@ extension RadioRow where Trailing == EmptyView {
     }
 }
 
-/// A settings row: icon and name at the left, the choices filling the rest (Terminals and Agents Defaults).
-public struct SettingRow<Content: View>: View {
-    let title: String
-    let symbol: String
-    let content: Content
-    public init(_ title: String, symbol: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.symbol = symbol
-        self.content = content()
-    }
-    public var body: some View {
-        HStack(spacing: Space.s3) {
-            Label(title, systemImage: symbol).coreFont(size: MacTextSize.body, weight: .semibold)
-                .frame(width: 96, alignment: .leading)
-            content
-        }
-    }
-}
-
 /// A fact on one line: an icon, the name, and the value at the right (monospaced for identifiers). Without a symbol it
 /// is the quiet fact of a panel's list: small type, the name in the tertiary ink, the value selectable.
 public struct InfoRow<Trailing: View>: View {

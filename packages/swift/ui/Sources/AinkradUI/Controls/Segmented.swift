@@ -12,23 +12,44 @@ public struct CoreSegment<ID: Hashable & Sendable>: Identifiable, Sendable {
 }
 
 /// Segmented control. One tab stop; Left/Right (and Up/Down) move the selection, Home/End jump. States: selected, hover,
-/// focus, disabled.
+/// focus, disabled. `small` is a value choice at a setting row's right (Settings: Mode, Send with, Asks first | Allowed,
+/// Map | List): one joined track, the picked option on a quiet fill, never the accent.
 public struct CoreSegmented<ID: Hashable & Sendable>: View {
     let segments: [CoreSegment<ID>]
     @Binding var selection: ID
     let label: String
     /// Stretch to the container's width, the segments sharing it equally.
     let fill: Bool
+    let small: Bool
     @Namespace private var lens
 
-    public init(_ label: String, segments: [CoreSegment<ID>], selection: Binding<ID>, fill: Bool = false) {
+    public init(
+        _ label: String, segments: [CoreSegment<ID>], selection: Binding<ID>, fill: Bool = false, small: Bool = false
+    ) {
         self.label = label
         self.fill = fill
+        self.small = small
         self.segments = segments
         self._selection = selection
     }
 
     public var body: some View {
+        if small { track } else { tiles }
+    }
+
+    /// The joined track: the options in one well, the picked one's fill gliding between them.
+    private var track: some View {
+        HStack(spacing: Space.half) {
+            ForEach(segments) { seg in
+                TrackSegment(segment: seg, selected: seg.id == selection, lens: lens) { selection = seg.id }
+            }
+        }
+        .padding(Space.half)
+        .background(GlassInk.well, in: coreShape(Radius.control + Space.half))
+        .coreSelectionGroup(label, ids: segments.map(\.id), selection: $selection, keys: [.horizontal, .vertical])
+    }
+
+    private var tiles: some View {
         // Each option is its own glass tile (the section-action look); the picked one lights in the accent and the light glides.
         HStack(spacing: Space.s2) {
             ForEach(segments) { seg in
@@ -36,6 +57,36 @@ public struct CoreSegmented<ID: Hashable & Sendable>: View {
             }
         }
         .coreSelectionGroup(label, ids: segments.map(\.id), selection: $selection, keys: [.horizontal, .vertical])
+    }
+}
+
+/// One option of the joined track: its words, a quiet fill when picked. VoiceOver reads it as a button that is
+/// selected or not, inside the group named by the control's label.
+private struct TrackSegment<ID: Hashable & Sendable>: View {
+    let segment: CoreSegment<ID>
+    let selected: Bool
+    let lens: Namespace.ID
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(segment.title).coreFont(size: MacTextSize.detail, weight: .semibold).lineLimit(1)
+                .padding(.horizontal, Space.s2h)
+                .frame(minHeight: Space.s6)
+        }
+        .buttonStyle(
+            CoreControlStyle { label, state in
+                label
+                    .foregroundStyle(GlassInk.primary.opacity(selected || state.hover ? 1 : 0.7))
+                    .background { if !selected && state.hover { coreShape(Radius.control).fill(GlassInk.well) } }
+                    .background { GlideHighlight(GlassInk.wellHover, selected: selected, id: "track", in: lens) }
+                    .contentShape(coreShape(Radius.control))
+                    .corePress(state.pressed, shade: 0)
+                    .coreFocusLift(selected && state.focused, radius: Radius.control)
+            }
+        )
+        .focusable(false)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

@@ -165,6 +165,17 @@ struct SessionTimelineTests {
         #expect(unknown.stopReason == nil && unknown.usage == nil)
     }
 
+    /// Core's quiet lines are kept, and a turn that ended in an error keeps the agent's words.
+    @Test func notesAndTurnErrorsAreKept() throws {
+        let timeline = SessionTimeline(rows: [
+            try row(1, "note", #"{"text":"first@x hit its usage limit. Switched to second@x."}"#),
+            try row(2, "turn_end", #"{"stop_reason":"error","error":"Usage limit reached"}"#),
+        ])
+        #expect(timeline.items.first?.content == .note("first@x hit its usage limit. Switched to second@x."))
+        guard case .turnEnd(let end) = timeline.items.last?.content else { throw Unexpected(timeline.items[1].content) }
+        #expect(end.stopReason == .error && end.error == "Usage limit reached")
+    }
+
     @Test func rowsThisBuildCantReadAreSkipped() throws {
         let timeline = SessionTimeline(rows: [
             try row(1, "summary", #"{"text":"Done"}"#),
@@ -219,6 +230,7 @@ extension SessionTimeline.Item {
         case .turnEnd: "turnEnd"
         case .state: "state"
         case .gap: "gap"
+        case .note: "note"
         }
     }
 }

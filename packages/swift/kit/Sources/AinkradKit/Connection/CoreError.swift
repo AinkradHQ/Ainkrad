@@ -19,6 +19,8 @@ public enum CoreError: Error, Equatable, Sendable {
     case rateLimited(message: String)
     /// The session's machine isn't connected (503).
     case runnerOffline(message: String)
+    /// The machine is connected but didn't answer in time (504).
+    case runnerTimeout(message: String)
     /// Any other failure: a status or body this build doesn't expect. A bug on one side.
     case unexpected(status: Int?)
 }

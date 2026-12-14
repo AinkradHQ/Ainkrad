@@ -10,6 +10,7 @@ let package = Package(
     targets: [
         .target(
             name: "AinkradUI",
+            exclude: ["Marks/README.md"],
             resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

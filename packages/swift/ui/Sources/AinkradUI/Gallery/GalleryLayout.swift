@@ -183,7 +183,7 @@ extension AinkradGallery {
         }
         GSpec("SettingRow, InfoRow", "A setting with its control, and a fact with its value.") {
             VStack(spacing: Space.s2) {
-                SettingRow("Notify me", symbol: "bell") { CoreSwitch(isOn: $switchOn) }
+                CoreSettingLine("Notify me", symbol: "bell") { CoreSwitch(isOn: $switchOn) }
                 InfoRow("server.rack", "Runner", "linux-01")
                 InfoRow("number", "Fingerprint", "SHA256:9f2c…", mono: true)
             }

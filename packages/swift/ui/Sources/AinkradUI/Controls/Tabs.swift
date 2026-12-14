@@ -15,7 +15,7 @@ public struct CoreTab<ID: Hashable & Sendable>: Identifiable, Sendable {
 }
 
 /// Top tabs of a pane: text tabs in a rounded track, the selection glides between them. One tab stop; Left/Right move,
-/// Home/End jump. Reduce Motion: the selection jumps and fades in place.
+/// Home/End jump. Reduce Motion: the selection jumps and fades in place. Value choices use `CoreSegmented(small:)`.
 public struct CoreTabs<ID: Hashable & Sendable>: View {
     let tabs: [CoreTab<ID>]
     @Binding var selection: ID

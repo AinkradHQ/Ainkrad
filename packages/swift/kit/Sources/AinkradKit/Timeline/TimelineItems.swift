@@ -29,6 +29,8 @@ extension SessionTimeline {
         case state(Components.Schemas.SessionState, error: String?)
         /// The machine dropped these rows, so the thread has a hole here.
         case gap(ClosedRange<Int>)
+        /// A quiet line from Core, like "first@x hit its usage limit. Switched to second@x."
+        case note(String)
     }
 
     /// Streamed text: assistant output or thinking.
@@ -232,16 +234,19 @@ extension SessionTimeline {
         public let stopReason: StopReason?
         /// Tokens the turn used, when the agent reports them.
         public let usage: Usage?
+        /// Why the turn ended badly (stop reason `error`): the agent's own words.
+        public let error: String?
 
         public init(from decoder: any Decoder) throws {
             let end = try decoder.container(keyedBy: CodingKeys.self)
             stopReason = try? end.decode(StopReason.self, forKey: .stopReason)
             usage = try? end.decodeIfPresent(Usage.self, forKey: .usage)
+            error = try? end.decodeIfPresent(String.self, forKey: .error)
         }
 
         private enum CodingKeys: String, CodingKey {
             case stopReason = "stop_reason"
-            case usage
+            case usage, error
         }
     }
 
@@ -250,7 +255,7 @@ extension SessionTimeline {
         case endTurn = "end_turn"
         case maxTokens = "max_tokens"
         case maxTurnRequests = "max_turn_requests"
-        case refusal, cancelled
+        case refusal, cancelled, error
     }
 
     /// ACP `Usage` of one turn, as the agent reported it.
