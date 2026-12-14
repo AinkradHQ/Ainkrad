@@ -56,7 +56,10 @@ pub struct Terminal {
     pub id: String,
     pub runner_id: String,
     pub folder: Json<api::TerminalFolder>,
+    /// The folder's label, then the title its shell sets, until a person renames it.
     pub title: String,
+    /// A person named it: shell titles no longer change it.
+    pub renamed: bool,
     pub state: TermState,
     pub reason: Option<EndReason>,
     pub exit_code: Option<i32>,

@@ -111,6 +111,7 @@ async fn opening_checks_the_machine_folder_and_cap(app: Application) {
             runner_id: runner_id.clone(),
             folder: laravel::db::Json(ainkrad_protocol::api::TerminalFolder::Home),
             title: "Home".to_owned(),
+            renamed: false,
             state: app::models::TermState::Running,
         })
         .await
@@ -176,4 +177,59 @@ async fn idle_unwatched_terminals_are_warned_closed_then_removed(app: Applicatio
         .json()
         .to_string();
     assert!(events.contains("terminal.deleted"));
+}
+
+#[laravel::test]
+async fn shell_titles_name_a_terminal_until_renamed_and_its_last_line_outlives_it(
+    app: Application,
+) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (_terminals, _machine) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    let id = open(&app, &token, &runner_id).await;
+    let mut viewer = Viewer::attach(&core, &token, &id, None).await;
+    viewer.until_seen("live").await;
+
+    // The shell's title (OSC 2) replaces the folder's label, as terminal.updated.
+    viewer
+        .type_line("printf '\\033]2;%s\\007' harbor-web")
+        .await;
+    until("the shell's title", async || {
+        terminal(&app, &token, &id).await["title"] == "harbor-web"
+    })
+    .await;
+    let events = app
+        .get("/api/events")
+        .token(&token)
+        .await
+        .json()
+        .to_string();
+    assert!(events.contains("\"title\":\"harbor-web\""), "{events}");
+
+    // A person's name wins over every later shell title.
+    app.patch(format!("/api/terminals/{id}"))
+        .token(&token)
+        .json(json!({ "title": "Mine" }))
+        .await
+        .assert_ok();
+    // The machine says its last line and title before the exit, so the exit settles both: a
+    // later shell title is ignored, and the last line stays on its row after it ends.
+    viewer
+        .type_line("printf '\\033]2;%s\\007' ignored; echo about to fail; exit 1")
+        .await;
+    viewer.until_seen("exit").await;
+    let ended = terminal(&app, &token, &id).await;
+    assert_eq!(
+        (&ended["state"], &ended["exit_code"]),
+        (&json!("ended"), &json!(1))
+    );
+    assert_eq!(ended["last_line"], "about to fail");
+    assert_eq!(ended["title"], "Mine");
+    let listed = app.get("/api/terminals").token(&token).await.json();
+    assert_eq!(listed[0]["last_line"], "about to fail");
 }

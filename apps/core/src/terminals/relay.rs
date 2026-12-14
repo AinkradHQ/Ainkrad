@@ -23,6 +23,8 @@ const QUEUE: usize = 64;
 /// Every live terminal Core knows, by id.
 pub struct Relay {
     terms: Mutex<HashMap<String, Live>>,
+    /// The last line of each ended terminal, until it is removed, so its row still shows it.
+    ended_lines: Mutex<HashMap<String, String>>,
     next: AtomicU64,
     lines: broadcast::Sender<TerminalLine>,
 }
@@ -31,6 +33,7 @@ pub struct Relay {
 async fn relay() -> laravel::Result<Relay> {
     Ok(Relay {
         terms: Mutex::new(HashMap::new()),
+        ended_lines: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
         lines: broadcast::channel(256).0,
     })
@@ -224,7 +227,19 @@ impl Relay {
     }
 
     pub fn last_line(&self, id: &str) -> Option<String> {
-        self.lock().get(id).and_then(|live| live.last_line.clone())
+        let live = self.lock().get(id).and_then(|live| live.last_line.clone());
+        live.or_else(|| self.ended_lines().get(id).cloned())
+    }
+
+    fn ended_lines(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.ended_lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The terminal was removed: its last line goes too.
+    pub fn forget(&self, id: &str) {
+        self.ended_lines().remove(id);
     }
 
     /// Every line held now, and the changes from here on.
@@ -245,7 +260,11 @@ impl Relay {
 
     /// The terminal ended: viewers get `exit` and it stops being relayed.
     pub fn ended(&self, id: &str, exit: AttachEvent) {
-        if let Some(live) = self.lock().remove(id) {
+        let live = self.lock().remove(id);
+        if let Some(live) = live {
+            if let Some(line) = &live.last_line {
+                self.ended_lines().insert(id.to_owned(), line.clone());
+            }
             for viewer in live.viewers.values() {
                 let _ = viewer.queue.try_send(Out::End(exit.clone()));
             }

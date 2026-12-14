@@ -97,6 +97,7 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
             runner_id: new.runner_id.clone(),
             folder: Json(new.folder.clone()),
             title: new.title.clone().unwrap_or_else(|| title.clone()),
+            renamed: new.title.is_some(),
             state: TermState::Running,
         })
         .await?;
@@ -186,7 +187,11 @@ async fn resolve(new: &NewTerminal) -> laravel::Result<(Folder, String)> {
 
 pub async fn rename(terminal: &mut Terminal, title: String) -> laravel::Result<()> {
     db::transaction(async |_| {
-        update!(terminal { title }).await?;
+        update!(terminal {
+            title,
+            renamed: true
+        })
+        .await?;
         event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
         Ok(())
     })
@@ -220,8 +225,25 @@ pub async fn end(terminal: &mut Terminal, reason: EndReason) -> laravel::Result<
     Ok(())
 }
 
+/// The title the terminal's shell set becomes its title, unless a person renamed it.
+async fn retitle(id: &str, title: String) -> laravel::Result<()> {
+    let Some(mut terminal) = Terminal::find(id).await? else {
+        return Ok(());
+    };
+    if terminal.renamed || terminal.state == TermState::Ended || terminal.title == title {
+        return Ok(());
+    }
+    db::transaction(async |_| {
+        update!(terminal { title }).await?;
+        event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
+        Ok(())
+    })
+    .await
+}
+
 /// Removes an ended terminal.
 pub async fn remove(terminal: Terminal) -> laravel::Result<()> {
+    services().await?.1.forget(&terminal.id);
     db::transaction(async |_| {
         let id = serde_json::json!({ "id": terminal.id });
         let at = terminal.id.clone();
@@ -403,9 +425,15 @@ pub async fn relay_frame(hub: &Hub, runner: &str, frame: Up) -> laravel::Result<
             relay.replay(r.term_id.as_str(), r.viewer, r.offset, r.data.into());
             return Ok(());
         }
-        Up::TermLine { term_id, text } => {
-            let known = relay.line(term_id.as_str(), text);
-            (term_id, known)
+        Up::TermLine(line) => {
+            if let Some(text) = line.text {
+                relay.line(line.term_id.as_str(), text);
+            }
+            if let Some(title) = line.title {
+                retitle(line.term_id.as_str(), title).await?;
+            }
+            let known = relay.is_live(line.term_id.as_str());
+            (line.term_id, known)
         }
         _ => return Ok(()),
     };
