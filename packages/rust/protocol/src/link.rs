@@ -90,14 +90,9 @@ pub enum Up {
     /// A terminal ended, or couldn't start.
     #[serde(rename = "term.exit")]
     TermExit(term::Exit),
-    /// A terminal's last printed line, without colours; throttled. Never stored.
+    /// A terminal's last printed line and the title its shell set; throttled.
     #[serde(rename = "term.line")]
-    TermLine {
-        /// The terminal.
-        term_id: TerminalId,
-        /// The line.
-        text: String,
-    },
+    TermLine(term::Line),
     /// The answer to [`Down::Ping`].
     #[serde(rename = "pong")]
     Pong,

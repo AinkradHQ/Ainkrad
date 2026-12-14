@@ -129,6 +129,20 @@ pub struct Attach {
     pub after: Option<u64>,
 }
 
+/// What changed in a terminal's list row, at most twice a second. The line is never stored;
+/// the title becomes the terminal's title unless a person renamed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Line {
+    /// The terminal.
+    pub term_id: TerminalId,
+    /// Its last non-empty printed line, without colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The title its shell or program set (OSC 0 or 2), without control characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
 /// The terminal ended, or never started.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exit {
