@@ -13,6 +13,7 @@ ainkrad-redact = { path = "../redact" }
 base64.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
+portable-pty.workspace = true
 regex.workspace = true
 rustix.workspace = true
 rustls.workspace = true
@@ -30,6 +31,13 @@ ureq.workspace = true
 [[bin]]
 name = "fake-agent"
 path = "tests/support/fake_agent.rs"
+test = false
+doc = false
+
+# The tests' scripted shell (`CARGO_BIN_EXE_fake-shell`).
+[[bin]]
+name = "fake-shell"
+path = "tests/support/fake_shell.rs"
 test = false
 doc = false
 

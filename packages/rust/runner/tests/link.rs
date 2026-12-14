@@ -69,6 +69,7 @@ fn hello() -> Up {
         agents: vec![],
         sessions: vec![],
         slots: Some(4),
+        terminals: vec![],
     }
 }
 

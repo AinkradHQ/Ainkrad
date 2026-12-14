@@ -22,7 +22,7 @@ use regex::Regex;
 use crate::state::{AgentConfig, LoginConfig, State};
 use crate::{Error, Result};
 
-mod pty;
+pub(crate) mod pty;
 use pty::run_on_pty;
 
 /// What a session starts its agent with.

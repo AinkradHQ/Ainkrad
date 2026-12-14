@@ -174,7 +174,7 @@ fn first_url(text: &str) -> Option<String> {
 }
 
 /// What a terminal shows of `text`.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     ESCAPES.replace_all(text, "").into_owned()
 }
 

@@ -1,0 +1,52 @@
+//! A scripted shell for the terminal tests: run as `fake-shell -l`, it reads one command per
+//! line from its terminal and answers in a shape the tests can wait for. The terminal echoes
+//! what is typed, so every answer differs from its command:
+//!
+//! | command | prints |
+//! |---|---|
+//! | `say <text>` | `said:<text>` |
+//! | `size` | `size:<cols>x<rows>` |
+//! | `env <NAME>` | `env:<NAME>=<value>` or `env:<NAME> unset` |
+//! | `pwd` | `pwd:<folder>` |
+//! | `flood <n>` | `n` × `x`, then `flooded` |
+//! | `hang` | nothing; waits until signalled |
+//! | `exit <code>` | nothing; exits with `code` |
+//!
+//! Each answer ends with the prompt `$ `.
+#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+
+use std::io::{BufRead, Write};
+
+fn main() {
+    let mut out = std::io::stdout();
+    write!(out, "$ ").unwrap();
+    out.flush().unwrap();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { return };
+        let (command, arg) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+        match command {
+            "say" => writeln!(out, "said:{arg}").unwrap(),
+            "size" => {
+                let size = rustix::termios::tcgetwinsize(std::io::stdin()).unwrap();
+                writeln!(out, "size:{}x{}", size.ws_col, size.ws_row).unwrap();
+            }
+            "env" => match std::env::var(arg) {
+                Ok(value) => writeln!(out, "env:{arg}={value}").unwrap(),
+                Err(_) => writeln!(out, "env:{arg} unset").unwrap(),
+            },
+            "pwd" => writeln!(out, "pwd:{}", std::env::current_dir().unwrap().display()).unwrap(),
+            "flood" => {
+                let n: usize = arg.parse().unwrap();
+                out.write_all(&vec![b'x'; n]).unwrap();
+                writeln!(out, "\nflooded").unwrap();
+            }
+            "hang" => loop {
+                std::thread::park();
+            },
+            "exit" => std::process::exit(arg.parse().unwrap_or(0)),
+            _ => {}
+        }
+        write!(out, "$ ").unwrap();
+        out.flush().unwrap();
+    }
+}

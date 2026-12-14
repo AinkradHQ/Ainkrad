@@ -14,6 +14,7 @@ use crate::join::platform;
 use crate::link::{self, Backoff, Stopped};
 use crate::session::Sessions;
 use crate::state::State;
+use crate::terminal::Terminals;
 use crate::{Error, Result};
 
 /// Runs the machine until it is stopped or removed from Core.
@@ -57,6 +58,8 @@ pub fn run(state: &State) -> Result<()> {
         ));
         let sessions = Sessions::new(state.dir(), config, &credentials.token, to_core.clone());
         let outbox = sessions.outbox();
+        let terminals = Terminals::new(state.dir(), Terminals::login_shell(), to_core.clone());
+        let running = terminals.clone();
         let said = Arc::clone(&slots);
         let hello = Arc::new(move || Up::Hello {
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -64,11 +67,13 @@ pub fn run(state: &State) -> Result<()> {
             agents: ready.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             sessions: outbox.marks(),
             slots: Some(said.load(Ordering::SeqCst)),
+            terminals: running.marks(),
         });
         let again = Arc::clone(&hello);
         let frames = Frames {
             state: state.clone(),
             sessions,
+            terminals: terminals.clone(),
             to_core,
             slots,
         };
@@ -78,6 +83,8 @@ pub fn run(state: &State) -> Result<()> {
             _ = tokio::signal::ctrl_c() => Stopped::Shutdown,
             _ = terminate.recv() => Stopped::Shutdown,
         };
+        // Terminals end with the machine: nothing is left running behind it.
+        terminals.end_all();
         match stopped {
             Stopped::Shutdown => Ok(()),
             Stopped::Revoked => Err(Error::Revoked {
@@ -92,6 +99,7 @@ pub fn run(state: &State) -> Result<()> {
 struct Frames {
     state: State,
     sessions: Sessions,
+    terminals: Terminals,
     to_core: mpsc::Sender<Up>,
     /// What `hello` says.
     slots: Arc<AtomicU32>,
@@ -101,13 +109,16 @@ impl Frames {
     /// Takes every frame until the link's side closes; `hello` is said again when it changes.
     async fn take(mut self, mut from_core: mpsc::Receiver<Down>, hello: impl Fn() -> Up) {
         while let Some(frame) = from_core.recv().await {
-            // Frames can carry logins and tokens: log the type only.
-            tracing::info!(frame = frame_type(&frame), "frame from Core");
+            // Frames can carry logins and tokens: log the type only. Keystrokes aren't logged.
+            if !matches!(frame, Down::TermInput(_)) {
+                tracing::info!(frame = frame_type(&frame), "frame from Core");
+            }
             match frame {
                 Down::RunnerSlots { req, slots } => {
                     let reply = self.set_slots(req, slots, &hello).await;
                     let _ = self.to_core.send(reply).await;
                 }
+                frame if frame.is_term() => self.terminals.handle(frame),
                 frame => self.sessions.handle(frame),
             }
         }
@@ -159,6 +170,12 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionFiles { .. } => "session.files",
         Down::SessionRewind { .. } => "session.rewind",
         Down::RunnerSlots { .. } => "runner.slots",
+        Down::TermOpen(_) => "term.open",
+        Down::TermInput(_) => "term.input",
+        Down::TermResize(_) => "term.resize",
+        Down::TermSignal { .. } => "term.signal",
+        Down::TermClose { .. } => "term.close",
+        Down::TermAttach(_) => "term.attach",
         Down::Ping => "ping",
         Down::Unknown => "unknown",
     }
@@ -183,6 +200,7 @@ mod tests {
         let frames = Frames {
             state: state.clone(),
             sessions: Sessions::new(state.dir(), config, "ak_run_secret", to_core.clone()),
+            terminals: Terminals::new(state.dir(), "/bin/sh".into(), to_core.clone()),
             to_core,
             slots: Arc::clone(&slots),
         };
@@ -194,6 +212,7 @@ mod tests {
             agents: vec![],
             sessions: vec![],
             slots: Some(said.load(Ordering::SeqCst)),
+            terminals: vec![],
         }));
 
         down.send(Down::RunnerSlots { req: 7, slots: 6 })
