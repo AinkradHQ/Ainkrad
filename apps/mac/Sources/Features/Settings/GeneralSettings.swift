@@ -159,14 +159,15 @@ private struct StartupSection: View {
             CorePreviewSplit {
                 SwitchLine(
                     title: "Open Ainkrad at login", sub: "It opens in the background, ready when you are.",
-                    isOn: Binding(get: { atLogin }, set: set))
+                    isOn: Binding(get: { atLogin }, set: { set($0) }))
             } preview: {
                 StartupPreview(on: atLogin)
             }
         }
     }
 
-    /// Registers the app as a login item with macOS, or takes it off; the switch shows what macOS says after.
+    /// Registers the app as a login item with macOS, or takes it off; the switch shows what macOS says after. Called
+    /// from a closure, not passed as the setter: Swift 6.3 (Xcode 26) crashes reabstracting a method reference here.
     private func set(_ on: Bool) {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
