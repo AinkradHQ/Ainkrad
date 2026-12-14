@@ -11,16 +11,22 @@ public actor CoreConnection {
 
     public let endpoint: CoreEndpoint
     private let client: Client
+    /// The device token, for the one request the generated client can't make: a terminal's attach socket.
+    let token: String
 
     /// `transport` is for tests; the app uses `URLSession`, which streams response bodies, as
     /// the event stream needs.
     public init(endpoint: CoreEndpoint, token: String, transport: any ClientTransport = URLSessionTransport()) {
         self.init(
-            endpoint: endpoint, middlewares: [BearerAuthentication(token: token), ErrorMapping()], transport: transport)
+            endpoint: endpoint, token: token, middlewares: [BearerAuthentication(token: token), ErrorMapping()],
+            transport: transport)
     }
 
-    private init(endpoint: CoreEndpoint, middlewares: [any ClientMiddleware], transport: any ClientTransport) {
+    private init(
+        endpoint: CoreEndpoint, token: String, middlewares: [any ClientMiddleware], transport: any ClientTransport
+    ) {
         self.endpoint = endpoint
+        self.token = token
         client = Client(
             serverURL: endpoint.apiURL,
             configuration: Configuration(dateTranscoder: RFC3339()),
@@ -46,7 +52,7 @@ public actor CoreConnection {
         transport: any ClientTransport = URLSessionTransport()
     ) async throws(CoreError) -> Pairing {
         // No token yet: claiming is open, and the health check never needs one.
-        let core = CoreConnection(endpoint: endpoint, middlewares: [ErrorMapping()], transport: transport)
+        let core = CoreConnection(endpoint: endpoint, token: "", middlewares: [ErrorMapping()], transport: transport)
         let health = try await core.connect()
         let paired = try await core.call {
             try await $0.claimPairing(body: .json(.init(code: code, name: name, kind: .app, platform: platform)))

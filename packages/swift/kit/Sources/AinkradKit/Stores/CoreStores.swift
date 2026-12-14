@@ -98,6 +98,9 @@ public final class CoreStores {
     public let runners = LiveStore(.runners)
     public let logins = LiveStore(.logins)
     public let github = LiveStore(.github)
+    public let terminals = LiveStore(.terminals)
+    /// Each terminal's last printed line, live.
+    public let terminalLines = TerminalLines()
     /// The threads of the sessions opened so far.
     public let histories = SessionHistories()
     /// Whether the live link to Core is up: nil before it first tries, false while it retries.
@@ -109,7 +112,7 @@ public final class CoreStores {
     public init() {}
 
     /// The stores, one per kind of record, for loading each on its own.
-    enum Part: CaseIterable, Sendable { case sessions, projects, runners, logins, github }
+    enum Part: CaseIterable, Sendable { case sessions, projects, runners, logins, github, terminals }
 
     /// Loads every store from REST, side by side; the first failure is thrown (the others still load).
     public func reload(using connection: CoreConnection) async throws(CoreError) {
@@ -128,6 +131,9 @@ public final class CoreStores {
                     case .runners: try await runners.reload(using: connection)
                     case .logins: try await logins.reload(using: connection)
                     case .github: try await github.reload(using: connection)
+                    case .terminals:
+                        try await terminals.reload(using: connection)
+                        terminalLines.seed(terminals.records)
                     }
                     return (part, nil)
                 } catch {
@@ -150,6 +156,7 @@ public final class CoreStores {
         runners.apply(event)
         logins.apply(event)
         github.apply(event)
+        terminals.apply(event)
         if event.kind == "github.login_failed" { github.refused(event) }
         histories.apply(event)
         onEvent?(event)
@@ -164,6 +171,9 @@ public final class CoreStores {
         // that record changes again; close it with a "newest seq" from Core to resume the stream from, if it shows.
         let first = Task { await self.load(Part.allCases, using: connection).map(\.part) }
         defer { first.cancel() }
+        // The last lines have their own stream (they're never in the event log).
+        let lines = Task { await terminalLines.follow(connection) }
+        defer { lines.cancel() }
         // nil while the first load runs; then the stores still to load (after a failure or a `.resync`). Only those are
         // asked again at the next event, so one that fails doesn't reload the others every time.
         var pending: [Part]?

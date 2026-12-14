@@ -1,0 +1,185 @@
+import Foundation
+import Testing
+
+@testable import AinkradKit
+
+/// The attach socket resumes by offset, keeps Core's replay apart from live output, reconnects, and paces input.
+@MainActor
+struct TerminalAttachmentTests {
+    @Test func theCursorDropsWhatWasDrawn() {
+        var cursor = TerminalCursor()
+        #expect(cursor.take(offset: 0, bytes: Data("abcdef".utf8)) == Data("abcdef".utf8) && cursor.next == 6)
+        // A resend that overlaps loses its old head; one wholly drawn gives nothing.
+        #expect(cursor.take(offset: 4, bytes: Data("efgh".utf8)) == Data("gh".utf8) && cursor.next == 8)
+        #expect(cursor.take(offset: 2, bytes: Data("cd".utf8)).isEmpty)
+        cursor.reset(to: 20)
+        #expect(cursor.take(offset: 20, bytes: Data("xy".utf8)) == Data("xy".utf8) && cursor.next == 22)
+    }
+
+    @Test func theReplayIsHistoryAndAReconnectCarriesOnAfterTheLastByte() async throws {
+        let first = ScriptedSocket([size(80, 24, mine: true), output(0, "abc"), live(3), output(3, "de")])
+        let second = ScriptedSocket([
+            size(80, 24, mine: true), output(3, "defg"), live(7), output(7, "hi"), exit(#""reason":"exited","code":1"#),
+        ])
+        let opener = Opener([first, second])
+        let attachment = TerminalAttachment(open: opener.open, sleep: { _ in })
+        var events: [TerminalEvent] = []
+        attachment.onEvent = { events.append($0) }
+        attachment.start()
+        try await until { events.last == .exited(TerminalExit(reason: "exited", code: 1)) }
+        #expect(await opener.afters == [0, 5])
+        // Waits are random within the backoff: only that one came matters here.
+        let seen = events.map {
+            if case .reconnecting = $0 { TerminalEvent.reconnecting(wait: .zero, machineOffline: false) } else { $0 }
+        }
+        #expect(
+            seen == [
+                .attached(resumed: false), .size(cols: 80, rows: 24, mine: true),
+                .output(Data("abc".utf8), history: true), .output(Data("de".utf8), history: false),
+                .reconnecting(wait: .zero, machineOffline: false),
+                .attached(resumed: true), .size(cols: 80, rows: 24, mine: true),
+                .output(Data("fg".utf8), history: true),
+                .output(Data("hi".utf8), history: false),
+                .exited(TerminalExit(reason: "exited", code: 1)),
+            ])
+    }
+
+    @Test func aResetClearsAnOfflineMachineIsSaidAndAGoneTerminalStopsTrying() async throws {
+        let socket = ScriptedSocket([size(100, 30, mine: false), reset(10), output(10, "xy")], closeCode: 4002)
+        let opener = Opener([socket], thenGone: true)
+        let attachment = TerminalAttachment(open: opener.open, sleep: { _ in })
+        var events: [TerminalEvent] = []
+        attachment.onEvent = { events.append($0) }
+        attachment.start()
+        try await until { events.last == .gone }
+        #expect(events.contains(.reset) && events.contains(.size(cols: 100, rows: 30, mine: false)))
+        #expect(events.contains { if case .reconnecting(_, true) = $0 { true } else { false } })
+        #expect(await opener.afters == [0, 12])
+    }
+
+    @Test func aRefusedAttachForAnOfflineMachineIsSaidAndRetried() async throws {
+        let opener = Opener([ScriptedSocket([size(80, 24, mine: true)])], refuseFirst: TerminalMachineOffline())
+        let attachment = TerminalAttachment(open: opener.open, sleep: { _ in })
+        var events: [TerminalEvent] = []
+        attachment.onEvent = { events.append($0) }
+        attachment.start()
+        try await until { events.contains(.size(cols: 80, rows: 24, mine: true)) }
+        #expect(events.first.map { if case .reconnecting(_, true) = $0 { true } else { false } } == true)
+        attachment.detach()
+    }
+
+    @Test func aBigPasteIsCutIntoFramesAndTheSizeGoesAsText() async throws {
+        let socket = ScriptedSocket([], holdOpen: true)
+        let attachment = TerminalAttachment(open: Opener([socket]).open, sleep: { _ in })
+        var attached = false
+        attachment.onEvent = { if case .attached = $0 { attached = true } }
+        attachment.start()
+        try await until { attached }
+        attachment.send(Data(repeating: 65, count: 70 * 1024))
+        attachment.resize(cols: 100, rows: 30)
+        attachment.claim()
+        try await until { await socket.sent.count == 5 }
+        let sent = await socket.sent
+        let sizes = sent.prefix(3).map { if case .binary(let d) = $0 { d.count } else { -1 } }
+        #expect(sizes.allSatisfy { $0 > 0 && $0 <= TerminalAttachment.frameLimit } && sizes.reduce(0, +) == 70 * 1024)
+        #expect(sent[3] == .text(#"{"t":"resize","cols":100,"rows":30}"#) && sent[4] == .text(#"{"t":"claim"}"#))
+        attachment.detach()
+    }
+
+    @Test func framesDecodeAsCoreSendsThem() {
+        #expect(
+            TerminalWire.decode(.binary(Data([0, 0, 0, 0, 0, 0, 1, 2]) + Data("hi".utf8)))
+                == .output(offset: 258, bytes: Data("hi".utf8)))
+        #expect(TerminalWire.decode(.binary(Data([1, 2]))) == nil)
+        #expect(
+            TerminalWire.decode(.text(#"{"t":"exit","reason":"exited","signal":"KILL"}"#))
+                == .exit(TerminalExit(reason: "exited", signal: "KILL")))
+        #expect(
+            TerminalWire.decode(.text(#"{"t":"exit","reason":"machine_restarted"}"#))
+                == .exit(TerminalExit(reason: "machine_restarted")))
+        #expect(TerminalWire.decode(.text(#"{"t":"live","offset":9}"#)) == .live(offset: 9))
+        #expect(TerminalWire.decode(.text(#"{"t":"something_new"}"#)) == nil)
+    }
+
+    // MARK: Frames
+
+    private func output(_ offset: UInt64, _ text: String) -> Step {
+        .message(
+            .binary(Data((0..<8).reversed().map { UInt8(truncatingIfNeeded: offset >> ($0 * 8)) }) + Data(text.utf8)))
+    }
+    private func size(_ cols: Int, _ rows: Int, mine: Bool) -> Step {
+        .message(.text(#"{"t":"size","cols":\#(cols),"rows":\#(rows),"mine":\#(mine)}"#))
+    }
+    private func live(_ offset: UInt64) -> Step { .message(.text(#"{"t":"live","offset":\#(offset)}"#)) }
+    private func reset(_ offset: UInt64) -> Step { .message(.text(#"{"t":"reset","offset":\#(offset)}"#)) }
+    private func exit(_ fields: String) -> Step { .message(.text(#"{"t":"exit",\#(fields)}"#)) }
+
+    private func until(_ done: @MainActor () async -> Bool) async throws {
+        for _ in 0..<1000 {
+            if await done() { return }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        Issue.record("timed out")
+    }
+}
+
+/// A scripted message.
+enum Step: Sendable {
+    case message(TerminalMessage)
+}
+
+/// Hands out sockets in turn and remembers each `after`; past the last, refuses (or says the terminal is gone).
+private actor Opener {
+    private var sockets: [ScriptedSocket]
+    private let thenGone: Bool
+    private var refuseFirst: (any Error)?
+    private(set) var afters: [UInt64] = []
+
+    init(_ sockets: [ScriptedSocket], thenGone: Bool = false, refuseFirst: (any Error)? = nil) {
+        self.sockets = sockets
+        self.thenGone = thenGone
+        self.refuseFirst = refuseFirst
+    }
+
+    nonisolated var open: TerminalAttachment.Opener { { after in try await self.next(after) } }
+
+    private func next(_ after: UInt64) throws -> any TerminalSocket {
+        afters.append(after)
+        if let refusal = refuseFirst {
+            refuseFirst = nil
+            throw refusal
+        }
+        guard !sockets.isEmpty else { throw thenGone ? TerminalGone() as any Error : URLError(.cannotConnectToHost) }
+        return sockets.removeFirst()
+    }
+}
+
+/// Delivers its steps, then closes with `closeCode` (or waits until closed).
+private actor ScriptedSocket: TerminalSocket {
+    private var steps: [Step]
+    private let holdOpen: Bool
+    private var closed = false
+    private let code: Int
+    private(set) var sent: [TerminalMessage] = []
+
+    init(_ steps: [Step], holdOpen: Bool = false, closeCode: Int = 1006) {
+        self.steps = steps
+        self.holdOpen = holdOpen
+        code = closeCode
+    }
+
+    var closeCode: Int { code }
+
+    func send(_ message: TerminalMessage) { sent.append(message) }
+
+    func receive() async throws -> TerminalMessage {
+        while true {
+            while steps.isEmpty, holdOpen, !closed { try await Task.sleep(for: .milliseconds(2)) }
+            guard !steps.isEmpty, !closed else { throw URLError(.networkConnectionLost) }
+            if case .message(let message) = steps.removeFirst() { return message }
+        }
+    }
+
+    nonisolated func close() { Task { await shut() } }
+    private func shut() { closed = true }
+}
