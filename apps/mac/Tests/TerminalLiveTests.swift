@@ -1,0 +1,128 @@
+import AinkradKit
+import AppKit
+import Foundation
+import Network
+import SwiftUI
+import Testing
+
+@testable import AinkradMac
+
+/// The live path end to end, short of Core: a real model and well in a window, attached through the real opener to a
+/// local WebSocket server that sends what Core sends. The screen the window shows must hold the replay.
+@MainActor
+struct TerminalLiveTests {
+    /// Sized here, and sized by another device (letterboxed), as in the live walk.
+    @Test(arguments: [true, false])
+    func theScreenInTheWindowShowsTheReplayAndLiveOutput(mine: Bool) async throws {
+        let server = try FrameServer(frames: [
+            .text(#"{"t":"size","cols":120,"rows":34,"mine":\#(mine)}"#),
+            .binary(Data(repeating: 0, count: 8) + Data("REPLAYED LINE\r\n".utf8)),
+            .text(#"{"t":"live","offset":15}"#),
+            .binary(Data([0, 0, 0, 0, 0, 0, 0, 15]) + Data("LIVE PROMPT $ ".utf8)),
+        ])
+        let port = try await server.start()
+        let scratch = Scratch()
+        let stores = CoreStores()
+        let now = Date.now
+        stores.runners.load([
+            Runner(
+                id: "m1", name: "lab-box", platform: "linux-x86_64", online: true, agents: [], version: "1",
+                lastSeenAt: now)
+        ])
+        stores.terminals.load([
+            Terminal(
+                id: "trm_1", runnerId: "m1", folder: .init(kind: .home), title: "zsh", state: .running, createdAt: now,
+                updatedAt: now)
+        ])
+        let core = CoreConnection(endpoint: try CoreEndpoint("http://127.0.0.1:\(port)"), token: "test")
+        let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { core }
+        let item = try #require(model.item("trm_1"))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        // A window made in code frees itself on close by default; ARC then released it a second time (a crash).
+        window.isReleasedWhenClosed = false
+        let shell = ShellModel(defaults: scratch.defaults)
+        func host(_ id: String) -> some View {
+            TerminalWell(item: item).id(id).environment(model).environment(shell).frame(width: 900, height: 600)
+        }
+        let hosting = NSHostingView(rootView: AnyView(host("a")))
+        window.contentView = hosting
+        defer {
+            model.link("trm_1")?.detach()
+            window.close()
+            server.stop()
+        }
+        let link = try #require(model.link("trm_1"))
+        let surface = try #require(link.surface as? TerminalSurface)
+        for _ in 0..<500 where !surface.visibleText().contains("LIVE PROMPT") {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // The screen in the window is the one fed, and it holds both.
+        #expect(surface.view.window === window)
+        #expect(surface.visibleText().contains("REPLAYED LINE"))
+        #expect(surface.visibleText().contains("LIVE PROMPT"))
+        #expect(link.stats.held == 0 && !link.stats.sizing && link.stats.fed == link.stats.received)
+        // SwiftUI rebuilds the screen: the view it shows is still the one fed.
+        hosting.rootView = AnyView(host("b"))
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(surface.view.window === window && surface.view.superview != nil)
+        #expect(surface.view.frame.width > 0 && surface.visibleText().contains("LIVE PROMPT"))
+    }
+}
+
+/// A one-connection WebSocket server that sends its frames, then stays quiet (no automatic pong, as Core).
+final class FrameServer: @unchecked Sendable {
+    // @unchecked: every stored property is a `let`; the listener's handlers run on `queue`.
+    private let listener: NWListener
+    private let frames: [TerminalMessage]
+    private let queue = DispatchQueue(label: "frame-server")
+
+    init(frames: [TerminalMessage]) throws {
+        let ws = NWProtocolWebSocket.Options()
+        ws.autoReplyPing = false
+        let parameters = NWParameters.tcp
+        parameters.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
+        listener = try NWListener(using: parameters, on: .any)
+        self.frames = frames
+    }
+
+    func start() async throws -> UInt16 {
+        listener.newConnectionHandler = { [self] connection in
+            connection.start(queue: queue)
+            receive(connection)
+            send(frames, on: connection)
+        }
+        return try await withCheckedThrowingContinuation { done in
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready: done.resume(returning: listener.port?.rawValue ?? 0)
+                case .failed(let error): done.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() { listener.cancel() }
+
+    private func receive(_ connection: NWConnection) {
+        connection.receiveMessage { [self] _, _, _, error in if error == nil { receive(connection) } }
+    }
+
+    private func send(_ frames: [TerminalMessage], on connection: NWConnection) {
+        guard let frame = frames.first else { return }
+        let (data, opcode): (Data, NWProtocolWebSocket.Opcode) =
+            switch frame {
+            case .binary(let data): (data, .binary)
+            case .text(let text): (Data(text.utf8), .text)
+            }
+        let context = NWConnection.ContentContext(
+            identifier: "frame", metadata: [NWProtocolWebSocket.Metadata(opcode: opcode)])
+        connection.send(
+            content: data, contentContext: context, isComplete: true,
+            completion: .contentProcessed { [self] _ in send(Array(frames.dropFirst()), on: connection) })
+    }
+}

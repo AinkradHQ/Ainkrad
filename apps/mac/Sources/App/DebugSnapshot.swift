@@ -16,7 +16,8 @@ import AppKit
 ///   them; `settings:login:<agent>` and `settings:github` open the login sheets; `settings:scroll:<card>` scrolls to a
 ///   card (`agents`, `github`, `reset`, `unlock`…).
 /// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
-///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off).
+///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off), `termstat:` (every terminal
+///   screen's state as JSON in `$TMPDIR/ainkrad-termstat.json`).
 /// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
     @MainActor static func listen(
@@ -87,6 +88,7 @@ enum DebugSnapshot {
                     }
                     terminals.toggleFocus()
                     shell.go(.terminals)
+                case "termstat": termstat(terminals)
                 case "theme":
                     if let theme = AppTheme(rawValue: value) {
                         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
@@ -111,6 +113,56 @@ enum DebugSnapshot {
         }
     }
 
+    /// `termstat:`: every terminal screen's link, its engine and where its view is, every terminal view in every
+    /// window, and the windows, as JSON in `$TMPDIR/ainkrad-termstat.json`.
+    @MainActor private static func termstat(_ terminals: TerminalsModel) {
+        let links: [[String: Any]] = terminals.allLinks.map { place, link in
+            var entry: [String: Any] = [
+                "id": link.id, "place": "\(place)", "state": "\(link.state)", "received": link.stats.received,
+                "fed": link.stats.fed, "held": link.stats.held, "sizing": link.stats.sizing,
+                "letterbox": link.letterbox.map { "\($0.cols)x\($0.rows)" } ?? "none",
+                "machineOffline": link.machineOffline, "note": "\(String(describing: link.note))",
+                "attempts": link.attachAttempts, "lastError": link.attachError ?? "", "nextOffset": link.nextOffset,
+                "view": "\(ObjectIdentifier(link.surface.view).hashValue)",
+                "viewWindow": link.surface.view.window?.windowNumber ?? -1,
+                "viewFrame": NSStringFromRect(link.surface.view.frame),
+                "viewInWindow": link.surface.view.convert(link.surface.view.bounds, to: nil).debugDescription,
+                "viewHidden": link.surface.view.isHiddenOrHasHiddenAncestor,
+                "viewSuperviews": sequence(first: link.surface.view, next: \.superview).dropFirst().prefix(4)
+                    .map { "\(type(of: $0))" },
+                "item": terminals.item(link.id).map { "\($0.state)" } ?? "missing",
+            ]
+            if let surface = link.surface as? TerminalSurface { entry["engine"] = surface.probe }
+            return entry
+        }
+        let screens: [[String: Any]] = NSApp.windows.flatMap { window in
+            (window.contentView?.superview).map { views(in: $0) }.map {
+                $0.compactMap { $0 as? SurfaceContainer }.map { screen in
+                    [
+                        "view": "\(ObjectIdentifier(screen).hashValue)", "window": window.windowNumber,
+                        "frame": NSStringFromRect(screen.convert(screen.bounds, to: nil)),
+                        "hidden": screen.isHiddenOrHasHiddenAncestor,
+                    ] as [String: Any]
+                }
+            } ?? []
+        }
+        let windows: [[String: Any]] = NSApp.windows.map {
+            [
+                "number": $0.windowNumber, "class": "\(type(of: $0))", "visible": $0.isVisible, "key": $0.isKeyWindow,
+                "main": $0.isMainWindow, "frame": NSStringFromRect($0.frame),
+                "content": $0.contentView.map { "\(type(of: $0))" } ?? "",
+            ]
+        }
+        let all: [String: Any] = [
+            "openID": terminals.openID ?? "", "splitID": terminals.splitID ?? "", "links": links, "screens": screens,
+            "windows": windows,
+        ]
+        let url = FileManager.default.temporaryDirectory.appending(path: "ainkrad-termstat.json")
+        if let data = try? JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url)
+        }
+    }
+
     /// Terminal screens are AppKit views inside SwiftUI's layers, which `cacheDisplay` leaves out: each is drawn on top
     /// where it sits.
     @MainActor private static func drawTerminals(in root: NSView, onto rep: NSBitmapImageRep) {
@@ -131,7 +183,9 @@ enum DebugSnapshot {
     }
 
     @MainActor private static func write(to path: String) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.height > 300 }),
+        // The main window: the largest one on screen (full screen and sheets bring others).
+        let shown = NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 && $0.attachedSheet !== $0 }
+        guard let window = shown.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
             let view = window.contentView?.superview ?? window.contentView,
             let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return }

@@ -176,6 +176,11 @@ final class TerminalsModel {
         return link
     }
 
+    /// Every screen's link, by place (the debug `termstat:` probe).
+    var allLinks: [(place: TerminalPlace, link: TerminalLink)] {
+        links.flatMap { place, byID in byID.values.map { (place, $0) } }
+    }
+
     /// Closes a screen's link here; the terminal keeps running.
     func drop(_ id: String, from place: TerminalPlace = .app) {
         links[place]?[id]?.detach()

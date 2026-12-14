@@ -65,14 +65,35 @@ final class NoEngine: TerminalEngine {
 }
 
 /// One terminal's screen in SwiftUI. The style comes from Settings; the engine is owned by its `TerminalLink`.
+/// SwiftUI gets a holder of its own each time it makes this view, and the engine's view moves into the newest holder:
+/// handing it the engine's view itself let a rebuilt screen's old host take that view away from the new one, which then
+/// showed nothing.
 struct TerminalScreen: NSViewRepresentable {
     let engine: any TerminalEngine
     let style: TerminalStyle
 
     func makeNSView(context: Context) -> NSView {
         engine.apply(style)
-        return engine.view
+        let holder = NSView()
+        adopt(into: holder)
+        return holder
     }
 
-    func updateNSView(_ view: NSView, context: Context) { engine.apply(style) }
+    func updateNSView(_ holder: NSView, context: Context) {
+        engine.apply(style)
+        if engine.view.superview !== holder { adopt(into: holder) }
+    }
+
+    static func dismantleNSView(_ holder: NSView, coordinator: ()) {
+        // Only what it still holds: the engine's view may have moved to a newer holder.
+        for view in holder.subviews { view.removeFromSuperview() }
+    }
+
+    private func adopt(into holder: NSView) {
+        let view = engine.view
+        view.removeFromSuperview()
+        view.frame = holder.bounds
+        view.autoresizingMask = [.width, .height]
+        holder.addSubview(view)
+    }
 }

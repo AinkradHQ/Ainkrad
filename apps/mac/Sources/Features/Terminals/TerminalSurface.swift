@@ -102,6 +102,21 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
 
     var fullScreenProgram: Bool { term.getTerminal().isCurrentBufferAlternate }
 
+    #if DEBUG
+    /// What the emulator holds and where its view is (the debug `termstat:` probe).
+    var probe: [String: Any] {
+        let t = term.getTerminal()
+        let text = visibleText(limit: 2000).trimmingCharacters(in: .whitespacesAndNewlines)
+        return [
+            "termView": "\(ObjectIdentifier(term).hashValue)", "termFrame": NSStringFromRect(term.frame),
+            "termWindow": term.window?.windowNumber ?? -1, "termHidden": term.isHiddenOrHasHiddenAncestor,
+            "cols": t.cols, "rows": t.rows, "cursor": [t.getCursorLocation().x, t.getCursorLocation().y],
+            "textLength": text.count, "textTail": String(text.suffix(120)), "mode": "\(container.mode)",
+            "fullScreenProgram": fullScreenProgram, "replaying": replaying,
+        ]
+    }
+    #endif
+
     // MARK: TerminalViewDelegate (called on the main thread)
 
     nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {

@@ -41,6 +41,17 @@ final class TerminalLink {
     @ObservationIgnored private var sentSize: (cols: Int, rows: Int)?
     /// After a resumed attach: history bytes caught up, until the first live output shows the note.
     @ObservationIgnored private var catchingUp: Int?
+    /// Output bytes that arrived, and that reached the engine (the debug `termstat:` probe and tests).
+    @ObservationIgnored private(set) var received = 0
+    @ObservationIgnored private(set) var fed = 0
+
+    struct Stats: Equatable {
+        var received, fed, held: Int
+        var sizing: Bool
+    }
+
+    var stats: Stats { Stats(received: received, fed: fed, held: held.count, sizing: sizing != nil) }
+
     /// How long the first layout is waited for before history is drawn at whatever size the screen has.
     @ObservationIgnored var layoutWait: Duration = .milliseconds(500)
 
@@ -63,6 +74,11 @@ final class TerminalLink {
     }
 
     func start() { attachment.start() }
+
+    /// Tries to open the socket so far, and why the last failed (the debug `termstat:` probe).
+    var attachAttempts: Int { attachment.attempts }
+    var attachError: String? { attachment.lastError }
+    var nextOffset: UInt64 { attachment.cursor.next }
 
     /// Closes the link here; the terminal keeps running.
     func detach() {
@@ -98,6 +114,7 @@ final class TerminalLink {
             catchingUp = resumed ? 0 : nil
             sizeFirst()
         case .output(let data, let history):
+            received += data.count
             if catchingUp != nil, history { catchingUp? += data.count }
             if !history, let bytes = catchingUp {
                 catchingUp = nil
@@ -110,6 +127,9 @@ final class TerminalLink {
             held.removeAll()
             surface.reset()
         case .size(let cols, let rows, let mine):
+            // Before showing another device's size, Core learns this screen's (it applies once that device leaves or
+            // this one types or takes it back).
+            if !mine, letterbox == nil, sentSize == nil, surface.isLaidOut { sendSize(force: true) }
             showSize(cols: cols, rows: rows, other: !mine)
         case .reconnecting(_, let offline):
             state = .reconnecting
@@ -153,13 +173,17 @@ final class TerminalLink {
             held.append((data, history))
             return
         }
+        fed += data.count
         surface.feed(data, history: history)
     }
 
     private func flush() {
         let pending = held
         held.removeAll()
-        for (data, history) in pending { surface.feed(data, history: history) }
+        for (data, history) in pending {
+            fed += data.count
+            surface.feed(data, history: history)
+        }
     }
 
     private func show(_ note: Note) {
