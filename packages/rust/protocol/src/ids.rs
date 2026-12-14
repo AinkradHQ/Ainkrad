@@ -85,6 +85,10 @@ id!(
     /// An app, a laptop or a machine: `dev_…`. A machine is a device of kind `runner`.
     DeviceId, "dev"
 );
+id!(
+    /// A terminal on a machine: `trm_…`.
+    TerminalId, "trm"
+);
 
 #[cfg(test)]
 mod tests {

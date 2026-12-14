@@ -1,6 +1,6 @@
 //! The machine link (contracts §Runner link): JSON text frames over `GET /api/runner/link`,
 //! `{"t": "<type>", ...}`. [`Up`] goes machine → Core, [`Down`] goes Core → machine.
-//! Terminal frames (`term.*`) arrive in M3.
+//! Terminal frames (`term.*`, in [`term`]) carry their bytes as binary frames.
 //!
 //! A frame type this build does not know parses as `Unknown` and the receiver skips it, so a
 //! newer peer never breaks the link. Frames are never relayed, so unlike the REST types they
@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{AgentInfo, RepoBranches, SessionState, SessionUpdateRow};
-use crate::ids::{DeviceId, LoginId, SessionId};
+use crate::ids::{DeviceId, LoginId, SessionId, TerminalId};
+
+pub mod term;
 
 /// How long Core waits for a machine's reply to a request; the machine answers within it.
 pub const REPLY_WITHIN: Duration = Duration::from_secs(10);
@@ -39,6 +41,9 @@ pub enum Up {
         /// How many sessions it runs at once (`max_sessions`); older machines leave it out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slots: Option<u32>,
+        /// The terminals it runs; Core ends the ones it doesn't list (machine restarted).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        terminals: Vec<term::Mark>,
     },
     /// New history rows: batches of up to 64, or every 100 ms.
     #[serde(rename = "session.events")]
@@ -75,6 +80,23 @@ pub enum Up {
         /// What went wrong, for the cases Core tells the person apart; older machines leave it out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<ReplyError>,
+    },
+    /// Terminal bytes; a binary frame, never JSON.
+    #[serde(skip)]
+    TermOutput(term::Output),
+    /// The answer to [`Down::TermAttach`]; a binary frame, never JSON.
+    #[serde(skip)]
+    TermReplay(term::Replay),
+    /// A terminal ended, or couldn't start.
+    #[serde(rename = "term.exit")]
+    TermExit(term::Exit),
+    /// A terminal's last printed line, without colours; throttled. Never stored.
+    #[serde(rename = "term.line")]
+    TermLine {
+        /// The terminal.
+        term_id: TerminalId,
+        /// The line.
+        text: String,
     },
     /// The answer to [`Down::Ping`].
     #[serde(rename = "pong")]
@@ -320,6 +342,32 @@ pub enum Down {
         /// 1 to 16.
         slots: u32,
     },
+    /// Open a terminal.
+    #[serde(rename = "term.open")]
+    TermOpen(term::Open),
+    /// Typed bytes; a binary frame, never JSON.
+    #[serde(skip)]
+    TermInput(term::Input),
+    /// Resize a terminal.
+    #[serde(rename = "term.resize")]
+    TermResize(term::Resize),
+    /// Signal a terminal's foreground process group.
+    #[serde(rename = "term.signal")]
+    TermSignal {
+        /// The terminal.
+        term_id: TerminalId,
+        /// One of the allowed signals.
+        signal: term::Signal,
+    },
+    /// End a terminal: its process group is killed.
+    #[serde(rename = "term.close")]
+    TermClose {
+        /// The terminal.
+        term_id: TerminalId,
+    },
+    /// A viewer attached: answer with a [`term::Replay`] for it.
+    #[serde(rename = "term.attach")]
+    TermAttach(term::Attach),
     /// Are you there? Answered by [`Up::Pong`].
     #[serde(rename = "ping")]
     Ping,

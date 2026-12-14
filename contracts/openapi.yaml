@@ -5,9 +5,10 @@ info:
   description: |
     The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
     for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
-    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`); events use their integer `seq`. Times are RFC 3339
+    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`); events use their integer `seq`. Times are RFC 3339
     UTC. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
-    `packages/rust/protocol/src/link.rs`, not here.
+    `packages/rust/protocol/src/link.rs`, not here; the terminal attach socket's frames are described
+    on `/terminals/{id}/attach`.
 servers:
   - url: http://127.0.0.1:7420/api
 security:
@@ -20,6 +21,7 @@ tags:
   - name: Logins
   - name: GitHub
   - name: Sessions
+  - name: Terminals
   - name: Events
 
 paths:
@@ -1168,6 +1170,182 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
+  /terminals:
+    get:
+      operationId: listTerminals
+      tags: [Terminals]
+      summary: Every terminal, newest first, with its live last line
+      description: |
+        Running ones, ones whose machine is offline, and ended ones (Core removes an ended terminal an hour
+        after it ended). `last_line` is only in these answers and in `GET /terminals/lines`: no output is
+        ever stored, so the `terminal.*` events never carry it.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Terminal" } }
+              example:
+                - { id: "trm_01JF92…", runner_id: "dev_01JF90…", folder: { kind: home }, title: "Home", state: running, last_line: "~ %", created_at: "2026-12-14T10:00:00Z", updated_at: "2026-12-14T10:00:00Z" }
+                - { id: "trm_01JF93…", runner_id: "dev_01JF90…", folder: { kind: session, id: "ses_01JF91…" }, title: "Fix the login redirect", state: ended, reason: exited, exit_code: 0, created_at: "2026-12-14T09:00:00Z", updated_at: "2026-12-14T09:30:00Z", ended_at: "2026-12-14T09:30:00Z" }
+    post:
+      operationId: createTerminal
+      tags: [Terminals]
+      summary: Open a terminal on a machine
+      description: |
+        A login shell (`$SHELL -l`) on a new pseudo-terminal on the machine, in its own process group, with
+        an allow-listed environment. A machine runs at most 32 (409 past that). Terminals end when their
+        machine restarts. Attach with `GET /terminals/{id}/attach`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runner_id, folder, cols, rows]
+              properties:
+                runner_id: { type: string }
+                folder: { $ref: "#/components/schemas/TerminalFolder" }
+                cols: { type: integer, minimum: 1, maximum: 1000 }
+                rows: { type: integer, minimum: 1, maximum: 1000 }
+                title: { type: string, maxLength: 100, description: "Home, the project and repo, or the session's title when left out" }
+      responses:
+        "201":
+          description: Opened
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+              example: { id: "trm_01JF92…", runner_id: "dev_01JF90…", folder: { kind: project, id: "prj_01JF8Z…", repo: demo }, title: "demo", state: running, created_at: "2026-12-14T10:00:00Z", updated_at: "2026-12-14T10:00:00Z" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /terminals/lines:
+    get:
+      operationId: streamTerminalLines
+      tags: [Terminals]
+      summary: |
+        Live last lines as Server-Sent Events: `event: terminal.line`, `data: TerminalLine`. It starts with
+        every line Core holds, then each change (at most two a second per terminal). Lines are never stored:
+        no ids, no resume.
+      responses:
+        "200":
+          description: The stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: "event: terminal.line\ndata: {\"id\":\"trm_01JF92…\",\"text\":\"Compiling core v0.1.0\"}\n\n"
+
+  /terminals/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getTerminal
+      tags: [Terminals]
+      summary: One terminal
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateTerminal
+      tags: [Terminals]
+      summary: Rename a terminal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteTerminal
+      tags: [Terminals]
+      summary: End a terminal; on an ended one, remove it
+      description: |
+        A running (or machine-offline) terminal ends at once (`reason: ended`, `terminal.exited`) and its
+        machine kills its process group (now, or when it is back). An ended one is removed
+        (`terminal.deleted`, 204).
+      responses:
+        "200":
+          description: Ended
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /terminals/{id}/signal:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: signalTerminal
+      tags: [Terminals]
+      summary: "Running command…: Stop (INT), Pause (TSTP), Resume (CONT) or Force quit (KILL)"
+      description: Sent to the terminal's foreground process group; only these four are allowed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signal]
+              properties:
+                signal: { type: string, enum: [INT, TSTP, CONT, KILL] }
+      responses:
+        "204": { description: Sent }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /terminals/{id}/attach:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: attachTerminal
+      tags: [Terminals]
+      summary: Attach to a terminal (WebSocket, binary both ways)
+      description: |
+        Upgrade to a WebSocket (token in `Authorization`). Frames:
+
+        - **Binary, Core → app:** 8 bytes of big-endian absolute offset, then the output bytes that start
+          there. Offsets count every byte the terminal printed since it opened; keep the end of the last
+          frame and send it as `after` when you attach again.
+        - **Binary, app → Core:** typed bytes; at most 64 KiB a frame (bigger closes with 1009), paced to
+          256 KiB/s. An empty frame is ignored.
+        - **Text, Core → app (JSON):** `{"t":"size","cols","rows","mine"}` on attach and whenever the size
+          changes (`mine: false` → "Sized by another device"); `{"t":"reset","offset"}` when `after` is no
+          longer held: clear the screen, the whole ring (1 MB) follows from `offset`; `{"t":"live","offset"}`
+          when the replay is over (`offset` = its end, where live output starts; sent even when nothing was
+          replayed); `{"t":"exit","reason","code"?,"signal"?}` when it ends, then close 1000.
+        - **Text, app → Core (JSON):** `{"t":"resize","cols","rows"}`, and `{"t":"claim"}` ("Take it back":
+          this socket sets the size from now on, with its last resize). The last socket that typed or
+          claimed sets the size: a resize from another socket waits until it types or claims.
+
+        Every attach goes in this order: `size` → `reset` (only when `after` is gone) → replayed bytes
+        (history, from `after` or the whole ring when left out) → `live` → live bytes. Replayed bytes must
+        never answer terminal queries; live ones may.
+        Close codes: 4001 this socket fell behind (attach again with `after`), 4002 the machine went offline
+        (attach again when it is back).
+      parameters:
+        - { name: after, in: query, description: "The offset you hold output up to", schema: { type: integer, minimum: 0 } }
+      responses:
+        "101": { description: Switching to the WebSocket }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
   /events:
     get:
       operationId: listEvents
@@ -1581,10 +1759,43 @@ components:
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
             login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
-            no other account of the agent is ready). Clients skip kinds they don't know.
+            no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
+            Terminal, never with last_line), terminal.deleted (data: {id}). Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }
 
+    TerminalFolder:
+      type: object
+      required: [kind]
+      description: "Where a terminal opens. home; project {id, repo?} (a checkout of that repo, the first when left out, made on the machine beside the sessions' worktrees); session {id, repo?} (its worktree; the session must run on that machine). Clients skip kinds they don't know."
+      properties:
+        kind: { type: string, enum: [home, project, session] }
+        id: { type: string, description: "The project or session" }
+        repo: { type: string, description: "One of its repos, by name" }
+    Terminal:
+      type: object
+      required: [id, runner_id, folder, title, state, created_at, updated_at]
+      properties:
+        id: { type: string, example: "trm_01JF92…" }
+        runner_id: { type: string }
+        folder: { $ref: "#/components/schemas/TerminalFolder" }
+        title: { type: string }
+        state: { type: string, enum: [running, machine_offline, ended], description: "machine_offline: its machine's link is down; it comes back running, or ends with reason machine_restarted" }
+        last_line: { type: string, description: "The last line it printed, without colours. REST only: never in events, never stored" }
+        reason: { type: string, enum: [exited, ended, idle, machine_restarted, failed], description: "Why it ended" }
+        exit_code: { type: integer }
+        signal: { type: string, example: KILL }
+        error: { type: string, description: "Why it couldn't start" }
+        closes_at: { type: string, format: date-time, description: "Unwatched and idle for 24 h: it closes at this time (an hour later) unless someone attaches or types" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+    TerminalLine:
+      type: object
+      required: [id, text]
+      properties:
+        id: { type: string }
+        text: { type: string }
   examples:
     Project:
       value:

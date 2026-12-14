@@ -15,9 +15,11 @@ use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 mod logins;
 mod project_page;
 mod session;
+mod terminal;
 pub use logins::*;
 pub use project_page::*;
 pub use session::*;
+pub use terminal::*;
 
 /// `GET /api/health`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
