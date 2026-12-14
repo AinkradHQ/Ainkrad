@@ -108,6 +108,9 @@ pub(super) fn run_on_pty(
     let status = child
         .wait()
         .map_err(|e| Error::Login(format!("`{program}` failed: {e}")))?;
+    // A stop signal ended it: the reading above stops as soon as the agent dies, which can be
+    // before the watcher's own exit, so this path exits as the signal says too.
+    Signals::exit_if_stopped(folder);
     text.push_str(&plain(&String::from_utf8_lossy(&raw)));
     finished(login, program, status, &text, folder)
 }
@@ -193,6 +196,9 @@ struct Signals {
     int: tokio::signal::unix::Signal,
 }
 
+/// The exit code of the stop signal that arrived (0: none yet).
+static STOPPED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
 /// Disarms the watch when dropped: the login is over.
 struct Armed(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
@@ -238,6 +244,8 @@ impl Signals {
                     _ = int.recv() => 130,
                 }
             });
+            // Recorded first, so the login's own path exits with this code if it gets there first.
+            STOPPED.store(code, std::sync::atomic::Ordering::SeqCst);
             if watching.load(std::sync::atomic::Ordering::SeqCst) {
                 stop(pid);
                 let _ = fs::remove_dir_all(&scratch);
@@ -245,6 +253,15 @@ impl Signals {
             std::process::exit(code);
         });
         Armed(armed)
+    }
+
+    /// Exits as the stop signal says when one arrived, after removing `scratch`.
+    fn exit_if_stopped(scratch: &Path) {
+        let code = STOPPED.load(std::sync::atomic::Ordering::SeqCst);
+        if code != 0 {
+            let _ = fs::remove_dir_all(scratch);
+            std::process::exit(code);
+        }
     }
 }
 
