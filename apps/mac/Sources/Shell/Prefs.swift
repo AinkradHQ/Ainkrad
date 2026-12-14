@@ -130,7 +130,7 @@ enum Prefs {
     // MARK: Terminals
 
     static let terminalTheme = Pref(key: "mac.terminals.theme", initial: TerminalTheme.graphite)
-    static let terminalFont = Pref(key: "mac.terminals.font", initial: TerminalFont.sfMono)
+    static let terminalFont = Pref(key: "mac.terminals.font", initial: TerminalFont.meslo)
     static let terminalSize = Pref(key: "mac.terminals.size", initial: 12)
     static let terminalCursor = Pref(key: "mac.terminals.cursor", initial: CursorShape.block)
     static let terminalBlink = Pref(key: "mac.terminals.blink", initial: true)

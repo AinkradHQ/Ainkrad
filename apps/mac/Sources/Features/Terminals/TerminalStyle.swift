@@ -67,21 +67,55 @@ struct TerminalColors: Sendable {
     static func color(_ hex: UInt32) -> Color { Color(nsColor: ns(hex)) }
 }
 
-/// Fonts on every Mac: nothing to download or bundle.
+/// Terminal fonts: MesloLGS NF, bundled (it has the Nerd Font glyphs powerline prompts use), then SF Mono and Menlo,
+/// which every Mac has. Nothing is downloaded.
 enum TerminalFont: String, CaseIterable, Sendable {
-    case sfMono, menlo
+    case meslo, sfMono, menlo
 
-    var title: String { self == .sfMono ? "SF Mono" : "Menlo" }
-
-    func font(_ size: CGFloat) -> NSFont {
+    var title: String {
         switch self {
-        case .sfMono: .monospacedSystemFont(ofSize: size, weight: .regular)
-        case .menlo: NSFont(name: "Menlo", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+        case .meslo: "MesloLGS NF"
+        case .sfMono: "SF Mono"
+        case .menlo: "Menlo"
         }
     }
 
-    func swiftUI(_ size: CGFloat) -> Font {
-        self == .sfMono ? .system(size: size, design: .monospaced) : .custom("Menlo", size: size)
+    @MainActor func font(_ size: CGFloat) -> NSFont {
+        let system = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        switch self {
+        case .meslo:
+            BundledFonts.register()
+            return NSFont(name: BundledFonts.meslo, size: size) ?? system
+        case .sfMono: return system
+        case .menlo: return NSFont(name: "Menlo", size: size) ?? system
+        }
+    }
+
+    @MainActor func swiftUI(_ size: CGFloat) -> Font {
+        switch self {
+        case .meslo:
+            BundledFonts.register()
+            return .custom(BundledFonts.meslo, size: size)
+        case .sfMono: return .system(size: size, design: .monospaced)
+        case .menlo: return .custom("Menlo", size: size)
+        }
+    }
+}
+
+/// The fonts inside the app (`Resources/Fonts`, licence beside them), registered for this process only, so nothing is
+/// installed on the Mac.
+@MainActor
+enum BundledFonts {
+    /// MesloLGS NF Regular's PostScript name; its bold and italic faces come with it.
+    static let meslo = "MesloLGS-NF-Regular"
+    private static var registered = false
+
+    static func register(from bundle: Bundle = .main) {
+        guard !registered else { return }
+        registered = true
+        for url in bundle.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? [] {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
     }
 }
 
@@ -95,7 +129,7 @@ enum CursorShape: String, CaseIterable, Sendable {
 /// Everything a terminal draws with, read once from Settings and handed to each screen.
 struct TerminalStyle: Equatable {
     var theme = TerminalTheme.graphite
-    var font = TerminalFont.sfMono
+    var font = TerminalFont.meslo
     var size = 12
     var cursor = CursorShape.block
     /// Blink, unless Reduce Motion is on.

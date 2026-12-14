@@ -72,6 +72,65 @@ struct TerminalLiveTests {
     }
 }
 
+extension TerminalLiveTests {
+    @Test func theBundledNerdFontRegistersAndResolvesByName() throws {
+        BundledFonts.register()
+        let regular = try #require(NSFont(name: BundledFonts.meslo, size: 12))
+        #expect(regular.familyName == "MesloLGS NF")
+        let bold = NSFontManager.shared.convert(regular, toHaveTrait: .boldFontMask)
+        #expect(bold.fontName == "MesloLGS-NF-Bold")
+        // A powerline glyph (U+E0B0) is in it.
+        var glyph = CGGlyph(0)
+        var unit = UniChar(0xE0B0)
+        #expect(CTFontGetGlyphsForCharacters(regular as CTFont, &unit, &glyph, 1) && glyph != 0)
+        #expect(TerminalFont.meslo.font(12).fontName == BundledFonts.meslo && TerminalFont.allCases.first == .meslo)
+    }
+
+    @Test func anEndedTerminalOpensToTheEndedBar() throws {
+        let scratch = Scratch()
+        let stores = CoreStores()
+        let now = Date.now
+        stores.runners.load([
+            Runner(
+                id: "m1", name: "lab-box", platform: "linux-x86_64", online: true, agents: [], version: "1",
+                lastSeenAt: now)
+        ])
+        stores.terminals.load([
+            Terminal(
+                id: "trm_9", runnerId: "m1", folder: .init(kind: .home), title: "exit 1", state: .ended,
+                reason: .exited,
+                exitCode: 1, createdAt: now, updatedAt: now)
+        ])
+        let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
+        let item = try #require(model.item("trm_9"))
+        #expect(Cover(item: item, link: nil) == .ended(TerminalExit(reason: "exited", code: 1)))
+        let hosting = NSHostingView(
+            rootView: TerminalWell(item: item).environment(model).environment(ShellModel(defaults: scratch.defaults))
+                .frame(width: 900, height: 600))
+        hosting.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
+        hosting.layoutSubtreeIfNeeded()
+        let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        let well = TerminalColors.ns(TerminalTheme.graphite.colors.background).usingColorSpace(.sRGB)!
+        // The bar sits along the bottom: there, many pixels aren't the well's colour; in the middle, none are.
+        func notWell(_ ys: StrideTo<Int>) -> Int {
+            var count = 0
+            for y in ys {
+                for x in stride(from: 0, to: rep.pixelsWide, by: 4) {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if abs(c.redComponent - well.redComponent) + abs(c.greenComponent - well.greenComponent) > 0.08 {
+                        count += 1
+                    }
+                }
+            }
+            return count
+        }
+        let h = rep.pixelsHigh
+        #expect(notWell(stride(from: h - h / 8, to: h - 8, by: 4)) > 200)
+        #expect(notWell(stride(from: h / 3, to: h / 2, by: 8)) < 20)
+    }
+}
+
 /// A one-connection WebSocket server that sends its frames, then stays quiet (no automatic pong, as Core).
 final class FrameServer: @unchecked Sendable {
     // @unchecked: every stored property is a `let`; the listener's handlers run on `queue`.

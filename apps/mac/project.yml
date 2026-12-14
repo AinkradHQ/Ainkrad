@@ -31,6 +31,10 @@ targets:
         type: file
         buildPhase: resources
       - path: Resources/Assets.xcassets
+      # The terminal font: MesloLGS NF (Apache 2.0, licence beside it), registered for this process only, so it has
+      # Nerd Font glyphs without anything installed on the Mac.
+      - path: Resources/Fonts
+        buildPhase: resources
     dependencies:
       - package: AinkradUI
       - package: AinkradKit
