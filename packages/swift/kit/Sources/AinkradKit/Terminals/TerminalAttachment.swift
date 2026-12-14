@@ -72,6 +72,9 @@ public final class TerminalAttachment {
     /// Every event, on the main actor.
     public var onEvent: (TerminalEvent) -> Void = { _ in }
     public private(set) var cursor = TerminalCursor()
+    /// How many times it tried to open the socket, and why the last try or link failed: for diagnosis.
+    public private(set) var attempts = 0
+    public private(set) var lastError: String?
 
     private let open: Opener
     private let sleep: @Sendable (Duration) async throws -> Void
@@ -154,6 +157,7 @@ public final class TerminalAttachment {
         var failures = 0
         while !finished, !Task.isCancelled {
             var offline = false
+            attempts += 1
             do {
                 let socket = try await open(cursor.next)
                 guard !finished, generation == self.generation else {
@@ -173,16 +177,21 @@ public final class TerminalAttachment {
                         if finished { return }
                     }
                 } catch {
-                    offline = await socket.closeCode == TerminalWire.closeOffline
+                    let code = await socket.closeCode
+                    offline = code == TerminalWire.closeOffline
+                    lastError = "closed \(code): \(error)"
                 }
             } catch is TerminalMachineOffline {
                 offline = true
+                lastError = "refused: machine offline"
             } catch is TerminalGone {
+                lastError = "refused: gone"
                 finished = true
                 onEvent(.gone)
                 return
             } catch {
                 // Refused or unreachable: try again after the backoff.
+                lastError = "open: \(error)"
             }
             socket?.close()
             socket = nil

@@ -34,6 +34,67 @@ struct TerminalSocketTests {
     }
 }
 
+extension TerminalSocketTests {
+    /// Core refuses the upgrade for an ended terminal (409) and an offline machine (503).
+    @Test func aRefusedUpgradeIsGoneOrOffline() async throws {
+        for (status, gone) in [(409, true), (503, false)] {
+            let server = try RefusingServer(status: status)
+            let port = try await server.start()
+            let core = CoreConnection(endpoint: try CoreEndpoint("http://127.0.0.1:\(port)"), token: "test")
+            let attachment = TerminalAttachment(
+                open: core.terminalOpener("trm_1"), sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+            var events: [TerminalEvent] = []
+            attachment.onEvent = { events.append($0) }
+            attachment.start()
+            for _ in 0..<1000 where events.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+            if gone {
+                #expect(events == [.gone], "\(status): \(attachment.lastError ?? "")")
+            } else {
+                #expect(
+                    events.first.map { if case .reconnecting(_, true) = $0 { true } else { false } } == true,
+                    "\(status): \(attachment.lastError ?? "")")
+            }
+            attachment.detach()
+            server.stop()
+        }
+    }
+}
+
+/// Answers every connection with a plain HTTP status instead of upgrading.
+private final class RefusingServer: @unchecked Sendable {
+    // @unchecked: every stored property is a `let`; the listener's handlers run on `queue`.
+    private let listener: NWListener
+    private let status: Int
+    private let queue = DispatchQueue(label: "refusing-server")
+
+    init(status: Int) throws {
+        listener = try NWListener(using: .tcp, on: .any)
+        self.status = status
+    }
+
+    func start() async throws -> UInt16 {
+        let reply = Data("HTTP/1.1 \(status) Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+        listener.newConnectionHandler = { [queue] connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+                connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        return try await withCheckedThrowingContinuation { done in
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready: done.resume(returning: listener.port?.rawValue ?? 0)
+                case .failed(let error): done.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() { listener.cancel() }
+}
+
 /// A one-connection WebSocket server that sends its frames and then stays quiet: no automatic pong.
 private final class QuietServer: @unchecked Sendable {
     // @unchecked: every stored property is a `let`; the listener's handlers run on `queue`.
