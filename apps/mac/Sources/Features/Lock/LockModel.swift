@@ -65,6 +65,9 @@ final class LockModel {
 
     var locked: Bool { state != .open }
 
+    /// Settings → Lock → Use Touch ID: off, the lock screen asks for the Mac password only.
+    var useTouchID: Bool { Prefs.useTouchID.read(defaults) }
+
     var when: LockWhen {
         get { defaults.string(forKey: LockWhen.key).flatMap(LockWhen.init) ?? .macLocks }
         set { defaults.set(newValue.rawValue, forKey: LockWhen.key) }
@@ -91,7 +94,7 @@ final class LockModel {
     /// and Ainkrad is in front.
     func listen() async {
         guard !previewing else { return }
-        hasSensor = auth.hasSensor()
+        hasSensor = auth.hasSensor() && useTouchID
         var pause = retryPause
         defer { if state == .locked { reader = nil } }
         while state == .locked, hasSensor, problem != .touchIDOff, !Task.isCancelled {
@@ -123,7 +126,7 @@ final class LockModel {
                 reader = nil
                 try? await Task.sleep(for: pause)
                 pause = min(pause * 2, .seconds(5))
-                hasSensor = auth.hasSensor()
+                hasSensor = auth.hasSensor() && useTouchID
             case .stopped:
                 return
             }

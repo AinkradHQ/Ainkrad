@@ -14,6 +14,8 @@ struct SessionComposer: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
     @FocusState private var focused: Bool
+    /// Settings → AI Sessions → Send with.
+    @AppStorage(Prefs.sendKey) private var sendKey: CoreSendKey
 
     var body: some View {
         @Bindable var model = model
@@ -42,7 +44,7 @@ struct SessionComposer: View {
                 text: $model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
             CorePromptBox(
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
-                busy: model.sending, focus: $focused, send: { Task { await model.sendReply() } }
+                busy: model.sending, sendKey: sendKey, focus: $focused, send: { Task { await model.sendReply() } }
             ) {
                 CoreToolLabel(symbol: "sparkle", title: model.agentName(session))
                 CoreIconButton(symbol: "paperclip", label: "Attach images") { model.attach(pickImages()) }
@@ -187,6 +189,8 @@ private struct ComposerFooter: View {
     let session: Session
     let usage: SessionTimeline.ContextUsage?
     @Environment(SessionsModel.self) private var model
+    /// Settings → AI Sessions → Show tokens and cost.
+    @AppStorage(Prefs.showUsage) private var showUsage: Bool
     @Environment(\.corePalette) private var palette
 
     var body: some View {
@@ -211,7 +215,7 @@ private struct ComposerFooter: View {
                 .foregroundStyle(full ? palette.tone(.caution) : GlassInk.tertiary)
                 .help("\(usage.used.formatted()) of \(usage.size.formatted()) tokens of context used")
             }
-            if let cost = session.usage.costUsd ?? usage?.cost, cost > 0 {
+            if showUsage, let cost = session.usage.costUsd ?? usage?.cost, cost > 0 {
                 Text(cost.formatted(.currency(code: "USD"))).foregroundStyle(GlassInk.tertiary)
                     .help("What this AI Session has cost so far")
             }

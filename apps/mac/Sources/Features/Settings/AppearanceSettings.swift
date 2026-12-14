@@ -44,16 +44,22 @@ private struct LookTab: View {
         @Bindable var textSize = textSize
         VStack(spacing: Space.s4) {
             GlassSection(
-                "Theme", sub: "Night or day for every window.", symbol: "circle.lefthalf.filled", hue: .accent, index: 0
+                "Night or day", sub: "Every window, the strip and the menus", symbol: "circle.lefthalf.filled",
+                hue: .accent, index: 0
             ) {
                 Text(caption).coreFont(size: MacTextSize.meta, weight: .semibold).foregroundStyle(GlassInk.secondary)
             } content: {
-                HStack(alignment: .top, spacing: Space.s3) {
-                    ForEach([AppTheme.night, .day, .system], id: \.self) { choice in
-                        ThemeTile(choice: choice, selected: theme == choice) {
-                            withAnimation(Motion.out(Motion.ui)) { theme = choice }
+                // The mockup's live mini desktop beside the choices: it re-themes and takes the accent at once.
+                CorePreviewSplit {
+                    HStack(alignment: .top, spacing: Space.s3) {
+                        ForEach([AppTheme.night, .day, .system], id: \.self) { choice in
+                            ThemeTile(choice: choice, selected: theme == choice) {
+                                withAnimation(Motion.out(Motion.ui)) { theme = choice }
+                            }
                         }
                     }
+                } preview: {
+                    MiniDesktop(theme: shownTheme, accent: accent.accent.fill)
                 }
             }
             GlassSection(
@@ -92,6 +98,15 @@ private struct LookTab: View {
             }
             AlwaysFullScreenSection(index: 4)
             SettingsPlaceSection(index: 5)
+        }
+    }
+
+    /// The theme the mini desktop shows: the one picked, or the Mac's.
+    private var shownTheme: CoreTheme {
+        switch theme {
+        case .night: .night
+        case .day: .day
+        case .system: scheme == .dark ? .night : .day
         }
     }
 

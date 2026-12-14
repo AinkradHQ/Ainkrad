@@ -3,8 +3,9 @@ import AppKit
 import Foundation
 import UserNotifications
 
-/// macOS notifications for AI Sessions while Ainkrad is in the background: one when a session starts asking, one when
-/// it finishes a turn. Clicking one opens that session. Permission is asked once, in front, right after you start your
+/// macOS notifications, in the background and in front (as banners): an AI Session starts asking, finishes a turn or stops; a
+/// machine goes offline, or an agent on it logs out. Each kind can be turned off in Settings (General → Notifications,
+/// Machines → Alerts). Clicking a session's opens that session. Permission is asked once, in front, right after you start your
 /// first AI Session: the moment it's clear why Ainkrad would want to tell you something.
 @MainActor
 final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
@@ -12,10 +13,18 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     private let stores: CoreStores
     /// Each session's state when last seen; nil until the first load, so old asks don't all ring at launch.
     private var seen: [String: Components.Schemas.SessionState]?
+    /// Each machine as last seen: online, and its agents that were ready; nil until the first load.
+    private var seenRunners: [String: RunnerLook]?
+    private let defaults: UserDefaults
 
-    init(shell: ShellModel, stores: CoreStores) {
+    /// Whether a session is on screen now: Ainkrad in front, AI Sessions in front, that session open. Its banner would
+    /// only repeat what the person sees.
+    var isShowing: @MainActor (String) -> Bool = { _ in false }
+
+    init(shell: ShellModel, stores: CoreStores, defaults: UserDefaults = .standard) {
         self.shell = shell
         self.stores = stores
+        self.defaults = defaults
         super.init()
         UNUserNotificationCenter.current().delegate = self
     }
@@ -24,6 +33,7 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     func start() {
         withObservationTracking {
             check()
+            checkRunners()
         } onChange: { [weak self] in
             Task { @MainActor in self?.start() }
         }
@@ -33,17 +43,70 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         guard stores.sessions.loaded else { return }
         let sessions = stores.sessions.records
         defer { seen = Dictionary(sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { $1 }) }
-        guard let seen, !NSApp.isActive else { return }
-        for session in sessions where seen[session.id] != session.state {
+        guard let seen else { return }
+        for session in sessions where seen[session.id] != session.state && !isShowing(session.id) {
             switch session.state {
-            case .asking:
+            case .asking where Prefs.Alert.needsYou.isOn(defaults):
                 post(session, title: "\(session.title) needs you", body: session.askSummary ?? "It asks you something.")
-            case .waiting where seen[session.id] == .working:
+            case .waiting where seen[session.id] == .working && Prefs.Alert.finished.isOn(defaults):
                 post(session, title: "\(session.title) is ready", body: "It finished. Reply or review its changes.")
-            case .failed:
+            case .failed where Prefs.Alert.failed.isOn(defaults):
                 post(session, title: "\(session.title) stopped", body: PlainError.sentence(session.error))
             default: continue
             }
+        }
+    }
+
+    /// What a machine alert compares: whether it was online, and which agents were ready.
+    struct RunnerLook: Equatable {
+        let online: Bool
+        let ready: Set<String>
+    }
+
+    /// The machine alerts due between two looks at the machines: one went offline, or an agent on an online machine
+    /// stopped being ready (Core reports no login state, so any ready → not ready counts). Ids of machines seen for the
+    /// first time are skipped.
+    static func machineAlerts(
+        before: [String: RunnerLook], now runners: [Runner], offline: Bool, loggedOut: Bool
+    ) -> [(id: String, title: String, body: String)] {
+        var alerts: [(id: String, title: String, body: String)] = []
+        for runner in runners {
+            guard let was = before[runner.id] else { continue }
+            if offline, was.online, !runner.online {
+                alerts.append((runner.id, "\(runner.name) went offline", "Its AI Sessions wait until it's back."))
+            }
+            guard loggedOut, runner.online else { continue }
+            for agent in runner.agents where was.ready.contains(agent.id) && !agent.ready {
+                alerts.append(
+                    (
+                        "\(runner.id)-\(agent.id)", "\(agent.name) logged out",
+                        "On \(runner.name). It uses its own login now."
+                    ))
+            }
+        }
+        return alerts
+    }
+
+    private func checkRunners() {
+        guard stores.runners.loaded else { return }
+        let runners = stores.runners.records
+        defer {
+            seenRunners = Dictionary(
+                runners.map { ($0.id, RunnerLook(online: $0.online, ready: Set($0.agents.filter(\.ready).map(\.id)))) },
+                uniquingKeysWith: { $1 })
+        }
+        guard let seenRunners else { return }
+        let alerts = Self.machineAlerts(
+            before: seenRunners, now: runners, offline: Prefs.Alert.machineOffline.isOn(defaults),
+            loggedOut: Prefs.Alert.agentLoggedOut.isOn(defaults))
+        for alert in alerts {
+            let content = UNMutableNotificationContent()
+            content.title = alert.title
+            content.body = alert.body
+            deliver(
+                UNNotificationRequest(
+                    identifier: "machine-\(alert.id)-\(Date.now.timeIntervalSince1970)", content: content, trigger: nil)
+            )
         }
     }
 
@@ -52,8 +115,12 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         content.title = title
         content.body = body
         content.userInfo = ["session": session.id]
-        let request = UNNotificationRequest(
-            identifier: "\(session.id)-\(session.state.rawValue)", content: content, trigger: nil)
+        deliver(
+            UNNotificationRequest(identifier: "\(session.id)-\(session.state.rawValue)", content: content, trigger: nil)
+        )
+    }
+
+    private func deliver(_ request: UNNotificationRequest) {
         Task {
             let center = UNUserNotificationCenter.current()
             // Never ask from the background: a prompt out of nowhere gets denied.
@@ -69,6 +136,13 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
             guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
             _ = try? await center.requestAuthorization(options: [.alert, .sound])
         }
+    }
+
+    /// In front too: a banner, as when Ainkrad is in the background.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(

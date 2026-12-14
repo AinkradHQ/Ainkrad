@@ -7,6 +7,8 @@ import SwiftUI
 struct SessionStart: View {
     @Environment(SessionsModel.self) private var model
     @FocusState private var typing: Bool
+    /// Settings → AI Sessions → Send with.
+    @AppStorage(Prefs.sendKey) private var sendKey: CoreSendKey
 
     /// The widest the start screen's column, and an open session's conversation, get.
     static let width: CGFloat = 720
@@ -48,9 +50,11 @@ struct SessionStart: View {
                         }
                         CorePromptBox(
                             "Describe the task…", text: $model.draft.text, minHeight: Self.boxHeight,
-                            busy: model.sending, focus: $typing, send: { Task { await model.start() } }
+                            busy: model.sending, sendKey: sendKey, focus: $typing,
+                            send: { Task { await model.start() } }
                         ) {
                             AgentPicker()
+                            AccountPicker()
                             ModePicker()
                             ModelPicker()
                         }
@@ -123,11 +127,41 @@ private struct AgentPicker: View {
         let agents = model.draft.agents(in: stores)
         let current = model.draft.agent(in: stores)
         let name = agents.first(where: { $0.id == current })?.name ?? "No agent ready"
-        CoreQuietPicker(symbol: "sparkle", title: name, help: "Pick the agent") {
+        CoreQuietPicker(symbol: "sparkle", mark: current, title: name, help: "Pick the agent") {
             agents.map { agent in
                 CoreDropdownItem(agent.name, id: agent.id, checked: agent.id == current) {
                     model.draft.agent = agent.id
                 }
+            }
+        }
+    }
+}
+
+/// Which of the agent's accounts it runs on: Auto (the first ready one, switching when one hits its limit) or one
+/// pinned. Hidden while Core holds no account for the agent.
+private struct AccountPicker: View {
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        let stores = model.stores
+        let accounts = model.draft.accounts(in: stores)
+        if !accounts.isEmpty {
+            let pinned = model.draft.loginID(in: stores)
+            CoreQuietPicker(
+                symbol: "person.crop.circle", title: model.draft.accountTitle(in: stores),
+                help: "Pick the account it runs on"
+            ) {
+                [
+                    CoreDropdownItem("Auto (by priority)", id: "auto", checked: pinned == nil) {
+                        model.draft.account = ""
+                    }
+                ]
+                    + accounts.map { login in
+                        CoreDropdownItem(
+                            login.label, id: login.id, checked: login.id == pinned,
+                            note: login.state == .ready ? nil : login.state == .limited ? "Limit reached" : "Expired"
+                        ) { model.draft.account = login.id }
+                    }
             }
         }
     }

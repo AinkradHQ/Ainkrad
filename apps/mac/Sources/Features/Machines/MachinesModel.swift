@@ -11,6 +11,8 @@ import SwiftUI
 final class MachinesModel {
     let stores: CoreStores
     private let connection: @MainActor () -> CoreConnection?
+    /// The paired Core now, for the model's extensions.
+    var connectionNow: CoreConnection? { connection() }
 
     var query = ""
     /// The machine or device the map's panel shows; nil hides it.
@@ -22,7 +24,6 @@ final class MachinesModel {
     /// Add Machine, while its sheet is open.
     var join: JoinFlow?
     /// The agent whose Log In sheet is open.
-    var loggingIn: Components.Schemas.AgentInfo?
     /// The machine Rename… or Remove Machine… asks about.
     var renaming: Runner?
     var removing: Runner?

@@ -151,7 +151,7 @@ extension ProjectsModel {
 
     /// Why an AI Session can't start in the project now, or nil when it can.
     func startBlocker(_ project: Project) -> String? {
-        let draft = SessionDraft(project: project.id)
+        let draft = SessionDraft(project: project.id, preset: .stored(defaults))
         guard let runner = draft.runner(in: stores) else { return "Add a machine first: AI Sessions run on one." }
         guard runner.online else { return "\(runner.name) is offline. AI Sessions can start once it's back." }
         guard draft.agent(in: stores) != nil else { return "\(runner.name) has no agent ready. Set one up there." }
@@ -164,14 +164,16 @@ extension ProjectsModel {
     @discardableResult
     func start(_ prompt: String, focus: StartFocus, in project: Project, toast: Bool = true) async -> Session? {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let draft = SessionDraft(project: project.id)
+        let draft = SessionDraft(project: project.id, preset: .stored(defaults))
         guard !text.isEmpty, !starting, let core, let agent = draft.agent(in: stores) else { return nil }
         starting = true
         defer { starting = false }
         let body = focus.body(project: project.id, agent: agent, runner: draft.runner(in: stores)?.id, prompt: text)
+            .withSettings(defaults).withDefaults(of: draft, in: stores)
         do {
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             stores.sessions.upsert(session)
+            SessionAlerts.askOnce()
             if self.open == project.id {
                 page.section = .overview
                 highlight(session.id)

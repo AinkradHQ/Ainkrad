@@ -17,6 +17,8 @@ struct MachinesScreen: View {
     /// Machines' own Esc closer (ahead of the shell's, which leaves full screen): cancels a rename, closes the panel,
     /// clears the search. Off while the search field has the cursor: its own Esc clears it first.
     @State private var escape: Int?
+    /// Settings → Machines → Open Machines as: the map, or the list (the tree the map becomes when narrow).
+    @AppStorage(Prefs.machinesView) private var layout: MachinesView
 
     var body: some View {
         // "last seen 2 min ago" and the like tick once a minute.
@@ -69,7 +71,6 @@ struct MachinesScreen: View {
         .onChange(of: model.stores.runners.records.map(\.id)) { model.dropStale() }
         .onChange(of: shell.addMachineRequest, initial: true) { model.answerAddMachine(shell.addMachineRequest) }
         .sheet(isPresented: shown(\.join)) { AddMachineSheet() }
-        .sheet(isPresented: shown(\.loggingIn)) { if let agent = model.loggingIn { AgentLoginSheet(agent: agent) } }
         .sheet(isPresented: shown(\.removing)) { if let runner = model.removing { removeConfirm(runner) } }
         .sheet(isPresented: shown(\.revoking)) { if let device = model.revoking { revokeConfirm(device) } }
     }
@@ -108,7 +109,7 @@ struct MachinesScreen: View {
     private func overview(_ size: CGSize) -> some View {
         let width = size.width
         let inner = width - Space.s6 * 2
-        let narrow = width < MachinesLayout.wide
+        let narrow = width < MachinesLayout.wide || layout == .list
         let side = !narrow && model.selected != nil
         return ScrollView {
             VStack(alignment: .leading, spacing: Space.s5) {

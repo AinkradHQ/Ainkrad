@@ -13,20 +13,23 @@ struct KeyboardSettings: View {
 
     var body: some View {
         VStack(spacing: Space.s4) {
-            HStack(spacing: Space.s3) {
-                Text("Click a shortcut, then press the new keys. Esc cancels, ⌫ removes it.")
-                    .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
-                Spacer(minLength: Space.s3)
-                Button("Restore Defaults") {
-                    stop()
-                    problem = nil
-                    store.resetAll()
-                }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
-                .disabled(!store.anyChanged)
-            }
+            SettingsFoot(
+                symbol: "info.circle", text: "Click a shortcut, then press the new keys. Esc cancels, ⌫ removes it."
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(Array(ShellShortcut.Group.allCases.enumerated()), id: \.offset) { index, group in
                 GlassSection(group.title, sub: group.sub, symbol: group.symbol, hue: .accent, index: index) {
+                    // The mockup's small plain Restore Defaults, in the first card's header.
+                    if index == 0 {
+                        Button("Restore Defaults") {
+                            stop()
+                            problem = nil
+                            store.resetAll()
+                        }
+                        .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                        .disabled(!store.anyChanged)
+                    }
+                } content: {
                     VStack(spacing: 0) {
                         ForEach(ShellShortcut.allCases.filter { $0.group == group }, id: \.self) { row($0) }
                     }

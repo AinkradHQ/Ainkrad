@@ -17,6 +17,10 @@ final class SessionsModel {
         didSet {
             UserDefaults.standard.set(selection, forKey: Self.selectionKey)
             listOver = false
+            // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
+            if oldValue != selection, !Prefs.keepDraft.read(defaults) {
+                if let oldValue { replies[oldValue] = nil } else { draft.text = "" }
+            }
         }
     }
     var query = ""
@@ -63,10 +67,17 @@ final class SessionsModel {
     /// The shell's last New AI Session request this window answered.
     private var answeredNewSession = 0
 
-    init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
+    /// Where Settings' session defaults are read (Settings → AI Sessions); tests pass their own.
+    @ObservationIgnored let defaults: UserDefaults
+
+    init(
+        stores: CoreStores, defaults: UserDefaults = .standard, connection: @escaping @MainActor () -> CoreConnection?
+    ) {
         self.stores = stores
+        self.defaults = defaults
         self.connection = connection
         selection = UserDefaults.standard.string(forKey: Self.selectionKey)
+        draft.preset = .stored(defaults)
         watchQueue()
     }
 
@@ -77,6 +88,8 @@ final class SessionsModel {
     /// Shows the start screen with the cursor in its box: New AI Session.
     func startNew() {
         selection = nil
+        draft.preset = .stored(defaults)
+        draft.account = nil
         problem = nil
         sidebarHidden = false
         focusRequest += 1
@@ -102,16 +115,13 @@ final class SessionsModel {
         }
         let mode = draft.startMode(in: stores)
         let model = draft.startModel(in: stores)
+        let login = draft.loginID(in: stores)
         let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = Operations.CreateSession.Input.Body.JsonPayload(
+            projectId: project.id, agent: agent, prompt: prompt, runnerId: runner, branch: nil, mode: mode, model: model
+        ).withSettings(defaults).pinned(to: login)
         await send { core throws(CoreError) in
-            let session = try await core.call {
-                try await $0.createSession(
-                    body: .json(
-                        .init(
-                            projectId: project.id, agent: agent, prompt: prompt, runnerId: runner, branch: nil,
-                            mode: mode, model: model))
-                ).created.body.json
-            }
+            let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(session)
             self.noteSent(prompt, to: session.id)
             self.selection = session.id
@@ -306,15 +316,17 @@ final class SessionsModel {
             await sendReply()
             return
         }
+        let body = Operations.CreateSession.Input.Body.JsonPayload(
+            projectId: session.projectId, agent: session.agent, prompt: text, runnerId: session.runnerId, branch: nil,
+            mode: nil, model: nil
+        )
+        .withSettings(defaults)
+        .withDefaults(
+            of: SessionDraft(
+                project: session.projectId, runner: session.runnerId, agent: session.agent, preset: .stored(defaults)),
+            in: stores)
         await send { core throws(CoreError) in
-            let again = try await core.call {
-                try await $0.createSession(
-                    body: .json(
-                        .init(
-                            projectId: session.projectId, agent: session.agent, prompt: text,
-                            runnerId: session.runnerId, branch: nil, mode: nil, model: nil))
-                ).created.body.json
-            }
+            let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(again)
             self.noteSent(text, to: again.id)
             self.selection = again.id

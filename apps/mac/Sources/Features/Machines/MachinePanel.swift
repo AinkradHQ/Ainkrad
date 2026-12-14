@@ -167,6 +167,12 @@ struct AgentRow: View {
     }
     var place = Place.panel
     @Environment(MachinesModel.self) private var model
+    @Environment(SettingsModel.self) private var settings
+
+    /// Log In… opens Settings on Logins with the agent's login sheet: one login flow for the whole app.
+    private func logIn() {
+        settings.showLogin(LoginAgent.named(agent.id))
+    }
 
     var body: some View {
         HStack(spacing: Space.s2h) {
@@ -178,7 +184,7 @@ struct AgentRow: View {
             }
             Spacer(minLength: Space.s2)
             if !agent.ready {
-                Button("Log In…") { model.loggingIn = agent }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                Button("Log In…") { logIn() }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
                     .help("Log in to \(agent.name) so every machine can use it")
             }
         }

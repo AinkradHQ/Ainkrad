@@ -1,0 +1,307 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import SwiftUI
+
+/// One preference this Mac keeps: its key and the value it has until set. The one place both are written; views bind
+/// with `@AppStorage(pref)`, models read it from the defaults they were given (`read`), so tests pass their own.
+struct Pref<Value: Sendable>: Sendable {
+    let key: String
+    let initial: Value
+}
+
+extension Pref where Value == Bool {
+    func read(_ defaults: UserDefaults) -> Bool { defaults.object(forKey: key) as? Bool ?? initial }
+}
+
+extension Pref where Value == Int {
+    func read(_ defaults: UserDefaults) -> Int { defaults.object(forKey: key) as? Int ?? initial }
+}
+
+extension Pref where Value == String {
+    func read(_ defaults: UserDefaults) -> String { defaults.string(forKey: key) ?? initial }
+}
+
+extension Pref where Value: RawRepresentable, Value.RawValue == String {
+    func read(_ defaults: UserDefaults) -> Value { defaults.string(forKey: key).flatMap(Value.init) ?? initial }
+}
+
+extension AppStorage {
+    init(_ pref: Pref<Value>) where Value == Bool { self.init(wrappedValue: pref.initial, pref.key) }
+    init(_ pref: Pref<Value>) where Value == Int { self.init(wrappedValue: pref.initial, pref.key) }
+    init(_ pref: Pref<Value>) where Value == String { self.init(wrappedValue: pref.initial, pref.key) }
+    init(_ pref: Pref<Value>) where Value: RawRepresentable, Value.RawValue == String {
+        self.init(wrappedValue: pref.initial, pref.key)
+    }
+}
+
+/// What Settings keep on this Mac (Ahmed, 2026-12-14, the plan's "Where each setting lives"), each as a `Pref`, and the
+/// small rules that read them where they apply.
+enum Prefs {
+    // MARK: General
+
+    /// Notifications and machine alerts: one switch per kind.
+    enum Alert: String, CaseIterable, Sendable {
+        case needsYou, finished, failed, machineOffline, agentLoggedOut
+
+        /// Every kind starts on, except an agent logging out (the mockup's seed).
+        var pref: Pref<Bool> { Pref(key: "mac.alerts.\(rawValue)", initial: self != .agentLoggedOut) }
+        func isOn(_ defaults: UserDefaults) -> Bool { pref.read(defaults) }
+    }
+
+    /// Check for updates automatically: kept for Sparkle, which reads it from the first release (E4).
+    static let autoUpdate = Pref(key: "mac.updates.auto", initial: true)
+
+    // MARK: AI Sessions
+
+    static let agent = Pref(key: "mac.sessions.agent", initial: "claude")
+    static let model = Pref(key: "mac.sessions.model", initial: ModelChoice.standard)
+    static let mode = Pref(key: "mac.sessions.mode", initial: ModeChoice.manual)
+    /// A machine by id; "" is any free machine.
+    static let sessionMachine = Pref(key: "mac.sessions.machine", initial: "")
+    static let sendKey = Pref(key: "mac.sessions.send", initial: CoreSendKey.return)
+    static let keepDraft = Pref(key: "mac.sessions.keepDraft", initial: true)
+    static let showUsage = Pref(key: "mac.sessions.showUsage", initial: true)
+    /// An agent's account for new sessions: "" is Auto, else a login id (contracts C6, `login_id`).
+    static func account(_ agent: String) -> Pref<String> { Pref(key: "mac.sessions.account.\(agent)", initial: "") }
+    /// An agent's own model and mode for new sessions, by its id, when its machines report them; "" is its default.
+    static func agentModel(_ agent: String) -> Pref<String> {
+        Pref(key: "mac.sessions.agentModel.\(agent)", initial: "")
+    }
+    static func agentMode(_ agent: String) -> Pref<String> { Pref(key: "mac.sessions.agentMode.\(agent)", initial: "") }
+
+    // MARK: Projects
+
+    static let projectMachine = Pref(key: "mac.projects.machine", initial: "")
+    static let baseBranch = Pref(key: "mac.projects.base", initial: "main")
+    static let branchPrefix = Pref(key: "mac.projects.prefix", initial: "")
+    static let prDraft = Pref(key: "mac.projects.prDraft", initial: true)
+    /// Who is asked to review, as typed ("@team, alice").
+    static let reviewers = Pref(key: "mac.projects.reviewers", initial: "")
+    static let staleDays = Pref(key: "mac.projects.staleDays", initial: 30)
+    static let offerCleanup = Pref(key: "mac.projects.offerCleanup", initial: true)
+    /// The GitHub owners New Project shows, comma-separated; "" shows every owner.
+    static let owners = Pref(key: "mac.projects.owners", initial: "")
+
+    /// At most this many reviewers go with a pull request (contracts C4).
+    static let mostReviewers = 15
+    static let staleRange = 1...90
+
+    /// The branch prefix to send, or nil for none (Core then names branches the way the repo does). One Core would
+    /// refuse (contracts C3) is never sent: Settings say why under the field.
+    static func branchPrefix(_ defaults: UserDefaults) -> String? {
+        let prefix = branchPrefix.read(defaults).trimmingCharacters(in: .whitespaces)
+        return prefix.isEmpty || prefixProblem(prefix) != nil ? nil : prefix
+    }
+
+    /// Why a branch prefix can't start a git branch name, or nil when it can. The same rules as Core's
+    /// `branch_prefix_ok` (`apps/core/src/sessions.rs`): at most 40 characters (before trimming, as Core counts), and
+    /// with an `x` after it, no space, control or `~^:?*[\`, no `..`, `@{`, `//` or `.lock/`, no part starting with `.`,
+    /// not starting with `-` or `/`.
+    static func prefixProblem(_ typed: String) -> String? {
+        let prefix = typed.trimmingCharacters(in: .whitespaces)
+        guard !prefix.isEmpty else { return nil }
+        if typed.count > 40 { return "Keep it to 40 characters." }
+        let name = prefix + "x"
+        let refused =
+            name.hasPrefix("-") || name.hasPrefix("/")
+            || name.unicodeScalars.contains {
+                $0.value < 0x20 || $0.value == 0x7F || " ~^:?*[\\".unicodeScalars.contains($0)
+            }
+            || ["..", "@{", "//", ".lock/"].contains { name.contains($0) }
+            || name.split(separator: "/", omittingEmptySubsequences: false).contains { $0.hasPrefix(".") }
+        return refused ? "Use a name git accepts for a branch, like ainkrad/." : nil
+    }
+
+    static func staleDays(_ defaults: UserDefaults) -> Int { clampedStale(staleDays.read(defaults)) }
+
+    /// Stale days held to the range Settings offer.
+    static func clampedStale(_ days: Int) -> Int { min(max(days, staleRange.lowerBound), staleRange.upperBound) }
+
+    // MARK: Machines
+
+    /// Machines' first view: the map, or the list.
+    static let machinesView = Pref(key: "mac.machines.view", initial: MachinesView.map)
+    /// How many AI Sessions a machine may run at once (contracts C5).
+    static let slotRange = 1...16
+    /// Steps on the slots stepper in a row send one change, this long after the last.
+    static let slotsSettle: Duration = .milliseconds(400)
+
+    // MARK: Lock
+
+    /// Use Touch ID on the lock screen.
+    static let useTouchID = Pref(key: "mac.lock.useTouchID", initial: true)
+
+    // MARK: Moving on
+
+    /// Moves preferences an earlier build kept under another key or shape. Run once at launch, before any view.
+    static func migrate(_ defaults: UserDefaults) {
+        if let old = defaults.object(forKey: "lockUseTouchID") as? Bool {
+            if defaults.object(forKey: useTouchID.key) == nil { defaults.set(old, forKey: useTouchID.key) }
+            defaults.removeObject(forKey: "lockUseTouchID")
+        }
+        // The owners were a list; they are words now, like the reviewers.
+        if let list = defaults.stringArray(forKey: owners.key) {
+            defaults.set(list.joined(separator: ", "), forKey: owners.key)
+        }
+    }
+}
+
+/// What a new AI Session starts with, as Settings → AI Sessions keeps it. Every choice is optional: an empty preset
+/// changes nothing, so each start falls back as before.
+struct SessionPreset: Equatable, Sendable {
+    var agent: String?
+    var model: ModelChoice = .standard
+    var mode: ModeChoice = .manual
+    /// A machine by id; nil is any free machine.
+    var machine: String?
+    /// The account pinned for each agent (a login id); an agent missing here is Auto: the first ready account.
+    var pinned: [String: String] = [:]
+    /// Each agent's own model and mode, picked from what its machines report; they come before the generic choices.
+    var models: [String: String] = [:]
+    var modes: [String: String] = [:]
+
+    static func stored(_ defaults: UserDefaults = .standard) -> SessionPreset {
+        let all = defaults.dictionaryRepresentation()
+        func byAgent(_ prefix: String) -> [String: String] {
+            Dictionary(
+                all.compactMap { key, value -> (String, String)? in
+                    guard key.hasPrefix(prefix), let id = value as? String, !id.isEmpty else { return nil }
+                    return (String(key.dropFirst(prefix.count)), id)
+                }, uniquingKeysWith: { $1 })
+        }
+        let machine = Prefs.sessionMachine.read(defaults)
+        return SessionPreset(
+            agent: Prefs.agent.read(defaults), model: Prefs.model.read(defaults), mode: Prefs.mode.read(defaults),
+            machine: machine.isEmpty ? nil : machine, pinned: byAgent(Prefs.account("").key),
+            models: byAgent(Prefs.agentModel("").key), modes: byAgent(Prefs.agentMode("").key))
+    }
+}
+
+/// Settings' model choice, read against what an agent offers: its default, a fast one, or its most capable one.
+enum ModelChoice: String, CaseIterable, Sendable {
+    case standard, fast, best
+
+    var title: String {
+        switch self {
+        case .standard: "Default"
+        case .fast: "Fast"
+        case .best: "Most capable"
+        }
+    }
+
+    /// The agent's model this choice means, by its id; nil keeps the agent's default.
+    func pick(in models: [Components.Schemas.Choice]) -> String? {
+        let words: [String] =
+            switch self {
+            case .standard: []
+            case .fast: ["haiku", "mini", "flash", "fast", "lite"]
+            case .best: ["opus", "max", "pro", "best", "high"]
+            }
+        // Whole words only ("gemini-2.5-flash" is fast for its "flash", never for the "mini" inside "gemini").
+        return models.first { !Set(Self.tokens($0.id)).isDisjoint(with: words) }?.id
+    }
+
+    /// A model id's words, split on - . _ / and spaces, lowercased.
+    static func tokens(_ id: String) -> [String] {
+        id.lowercased().split { "-._/ ".contains($0) }.map(String.init)
+    }
+}
+
+/// Settings' mode choice, read against the modes an agent offers: asks before each edit, edits on its own, or plans first.
+enum ModeChoice: String, CaseIterable, Sendable {
+    case manual, auto, plan
+
+    var title: String {
+        switch self {
+        case .manual: "Manual"
+        case .auto: "Auto edits"
+        case .plan: "Plan"
+        }
+    }
+
+    /// The agent's mode this choice means, by its id; nil keeps the agent's own first mode (asks first).
+    func pick(in modes: [Components.Schemas.Choice]) -> String? {
+        let ids = modes.map { ($0.id, $0.id.lowercased()) }
+        switch self {
+        case .manual: return nil
+        case .plan: return ids.first { $0.1.contains("plan") }?.0
+        case .auto:
+            return ids.first { $0.1.contains("accept") || $0.1.contains("auto") || $0.1.contains("edit") }?.0
+        }
+    }
+}
+
+/// What a new AI Session may do without asking (Settings → AI Sessions → Permissions): each lane asks first, or is
+/// allowed. Core answers an ask of an allowed kind at once (contracts C2: `allow` on `POST /sessions`).
+enum PermissionLane: String, CaseIterable, Sendable {
+    case read, edit, execute
+
+    var title: String {
+        switch self {
+        case .read: "Read files"
+        case .edit: "Edit files"
+        case .execute: "Run commands"
+        }
+    }
+
+    /// Reading starts allowed; editing and running ask first.
+    var pref: Pref<Bool> { Pref(key: "mac.sessions.allow.\(rawValue)", initial: self == .read) }
+    func isAllowed(_ defaults: UserDefaults) -> Bool { pref.read(defaults) }
+
+    /// The lanes allowed, as `allow` sends them, in a fixed order.
+    static func allowList(_ defaults: UserDefaults) -> [String] {
+        allCases.filter { $0.isAllowed(defaults) }.map(\.rawValue)
+    }
+}
+
+/// GitHub owners New Project shows (Settings → Projects): an empty list shows every owner.
+enum OwnerFilter {
+    static func owners(_ defaults: UserDefaults) -> [String] { parse(Prefs.owners.read(defaults)) }
+
+    /// The owners as kept ("river-dev, harbor-labs"), each once.
+    static func parse(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text.split { $0 == "," || $0.isWhitespace }.map(String.init)
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    /// The owners as kept.
+    static func text(_ owners: [String]) -> String { owners.joined(separator: ", ") }
+
+    /// An owner as typed: "@river-dev", "github.com/river-dev" or "river-dev" are the same one; nil when it isn't one.
+    static func clean(_ typed: String) -> String? {
+        var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["https://", "http://", "www.", "github.com/", "@"] where text.lowercased().hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count))
+        }
+        while text.hasSuffix("/") { text.removeLast() }
+        let ok = !text.isEmpty && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        return ok ? text : nil
+    }
+
+    /// The repos whose owner is one of `owners` (any case); every repo when the list is empty.
+    static func filter<Repo>(_ repos: [Repo], owners: [String], fullName: (Repo) -> String) -> [Repo] {
+        guard !owners.isEmpty else { return repos }
+        let wanted = Set(owners.map { $0.lowercased() })
+        return repos.filter { wanted.contains(fullName($0).split(separator: "/").first.map { $0.lowercased() } ?? "") }
+    }
+}
+
+/// Reviewers as typed in Settings → Projects ("@team, alice"): GitHub logins or `org/team`, without the @.
+enum Reviewers {
+    static func stored(_ defaults: UserDefaults) -> [String] {
+        Array(parse(Prefs.reviewers.read(defaults)).prefix(Prefs.mostReviewers))
+    }
+
+    static func parse(_ text: String) -> [String] {
+        text.split { $0 == "," || $0.isWhitespace }
+            .map { $0.hasPrefix("@") ? String($0.dropFirst()) : String($0) }
+            .filter { !$0.isEmpty }
+    }
+}
+
+/// Machines' first view.
+enum MachinesView: String, CaseIterable, Sendable {
+    case map, list
+}

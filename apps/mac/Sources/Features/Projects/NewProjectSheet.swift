@@ -71,6 +71,10 @@ private struct RepoPicker: View {
     @FocusState private var focused: Bool
     /// The row the arrow keys are on; nil until one is pressed, and again after typing.
     @State private var cursor: Int?
+    /// Settings → Projects → Owners in New Project, observed while the sheet is open.
+    @AppStorage(Prefs.owners) private var ownersText: String
+
+    private var owners: [String] { OwnerFilter.parse(ownersText) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
@@ -93,7 +97,7 @@ private struct RepoPicker: View {
     /// The rows the keys move through: the search's hits, in order.
     private var rows: [GitHubRepo] {
         guard case .search = draft.reading else { return [] }
-        return model.hits(draft)
+        return model.hits(draft, owners: owners)
     }
 
     private func move(_ by: Int) -> KeyPress.Result {
@@ -173,7 +177,7 @@ private struct RepoPicker: View {
                 }
             }
         case (.search(let text), .loaded(let all)):
-            let hits = model.hits(draft)
+            let hits = model.hits(draft, owners: owners)
             ScrollViewReader { scroller in
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.s1 / 2) {

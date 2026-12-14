@@ -3,11 +3,14 @@ import Observation
 
 /// The headings Settings' pages sit under, in list order.
 enum SettingsGroup: CaseIterable, Sendable {
-    case general
+    case general, apps, accounts, advanced
 
     var title: String {
         switch self {
         case .general: "General"
+        case .apps: "Apps"
+        case .accounts: "Accounts"
+        case .advanced: "Advanced"
         }
     }
 }
@@ -21,37 +24,52 @@ enum SettingsTab: String, Sendable {
 
 /// One Settings page: where it is listed, what it is called, and its tabs (none for most).
 enum SettingsPage: String, CaseIterable, Sendable {
-    case appearance, keyboard, lock
+    case general, appearance, keyboard, lock, sessions, projects, machines, logins, advanced
 
     var group: SettingsGroup {
         switch self {
-        case .appearance, .keyboard, .lock: .general
+        case .general, .appearance, .keyboard, .lock: .general
+        case .sessions, .projects, .machines: .apps
+        case .logins: .accounts
+        case .advanced: .advanced
         }
     }
 
-    var title: String { rawValue.capitalized }
+    var title: String { self == .sessions ? "AI Sessions" : rawValue.capitalized }
 
     /// The line under the page's title.
     var subtitle: String {
         switch self {
+        case .general: "This Core, startup, notifications and updates"
         case .appearance: "Night, day, accent, wallpaper and the window"
         case .keyboard: "Every shortcut, in one place"
         case .lock: "Touch ID before Ainkrad shows anything"
+        case .sessions: "How new AI Sessions start and look"
+        case .projects: "Defaults for new projects, pull requests and branches"
+        case .machines: "Slots, alerts and this Mac"
+        case .logins: "One login for every machine"
+        case .advanced: "The command line, logs and resets"
         }
     }
 
     var symbol: String {
         switch self {
+        case .general: "gearshape"
         case .appearance: "circle.lefthalf.filled"
         case .keyboard: "keyboard"
         case .lock: "lock"
+        case .sessions: Route.sessions.symbol
+        case .projects: Route.projects.symbol
+        case .machines: Route.machines.symbol
+        case .logins: "key"
+        case .advanced: "slider.horizontal.3"
         }
     }
 
     var tabs: [SettingsTab] {
         switch self {
         case .appearance: [.look, .wallpaper]
-        case .keyboard, .lock: []
+        default: []
         }
     }
 
@@ -63,6 +81,8 @@ enum SettingsPage: String, CaseIterable, Sendable {
 @MainActor @Observable
 final class SettingsNavigator {
     private(set) var page: SettingsPage
+    /// A card to scroll to (`settingsCard`), for the debug walk; cleared once scrolled.
+    var scrollTarget: String?
     private var chosenTabs: [SettingsPage: SettingsTab]
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -73,7 +93,7 @@ final class SettingsNavigator {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        page = defaults.string(forKey: Key.page).flatMap(SettingsPage.init) ?? .appearance
+        page = defaults.string(forKey: Key.page).flatMap(SettingsPage.init) ?? .general
         chosenTabs = [:]
         for page in SettingsPage.allCases {
             // A stored tab the page no longer has is ignored, so the page falls back to its first.

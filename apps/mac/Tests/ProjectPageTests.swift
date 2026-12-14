@@ -28,7 +28,7 @@ struct ProjectPageTests {
                     ], prBranches: ["reviewed"]),
                 repo("web", branches: [("try/webgl", 41, false), ("develop", 70, false)], defaultBranch: "develop"),
             ], fetchedAt: now)
-        let stale = StaleBranch.all(facts, project: atlas(webDefault: "develop"), now: now)
+        let stale = StaleBranch.all(facts, project: atlas(webDefault: "develop"), now: now, after: 30)
         #expect(stale.map(\.id) == ["api/old/idea", "web/try/webgl"])
         #expect(stale.map(\.days) == [45, 41])
         #expect(StaleBranch.all(nil, project: atlas(), now: now).isEmpty)
@@ -55,7 +55,9 @@ struct ProjectPageTests {
             session("c", .failed, hoursAgo: 24 * 9),
             session("d", .working, hoursAgo: 2),
         ]
-        let health = ProjectHealth(project: atlas(), sessions: sessions, facts: facts, now: now, calendar: utc)
+        let health = ProjectHealth(
+            project: atlas(), sessions: sessions, facts: facts, now: now, calendar: utc, staleAfter: 30,
+            offerCleanup: true)
         #expect(health.items.map(\.id) == ["fetch:web", "ask:a", "pr:api#7", "stale", "failed:b"])
         #expect(health.headline == "5 things want a look")
         #expect(health.repos.map(\.text) == ["0 commits this month · 2 open pull requests", "Can't fetch"])

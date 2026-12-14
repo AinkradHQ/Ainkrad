@@ -55,6 +55,17 @@ struct PendingMessage: Equatable {
 }
 
 extension Session {
+    /// What it has used, as a row says it: "12.4k tokens · $0.18"; nil before it used any.
+    var usageLine: String? {
+        let tokens = usage.input + usage.output
+        guard tokens > 0 else { return nil }
+        let count =
+            tokens >= 1000
+            ? "\((Double(tokens) / 1000).formatted(.number.precision(.fractionLength(1))))k" : "\(tokens)"
+        let cost = usage.costUsd.map { " · " + $0.formatted(.currency(code: "USD")) } ?? ""
+        return "\(count) tokens\(cost)"
+    }
+
     /// Core takes a new message now: it waits for one, or was interrupted.
     var takesPrompt: Bool { state == .waiting || state == .interrupted }
     /// Its branch can go up as a pull request: the agent isn't in the middle of a step.

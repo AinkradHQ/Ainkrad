@@ -17,6 +17,8 @@ struct SessionRow: View {
     let action: () -> Void
     @State private var hover = false
     @Environment(\.corePalette) private var palette
+    /// Settings → AI Sessions → Show tokens and cost.
+    @AppStorage(Prefs.showUsage) private var showUsage: Bool
 
     /// How far below the title's baseline the square's bottom sits, so it reads centred on the title.
     private nonisolated static let dotDrop: CGFloat = 1
@@ -62,7 +64,8 @@ struct SessionRow: View {
                 + Text(" · " + (session.askSummary ?? "Asks you something")).foregroundStyle(GlassInk.secondary))
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                Text("\(lastAction ?? session.state.label) · \(Self.ago(session.updatedAt, now: context.date))")
+                let usage = showUsage ? session.usageLine.map { " · \($0)" } ?? "" : ""
+                Text("\(lastAction ?? session.state.label) · \(Self.ago(session.updatedAt, now: context.date))\(usage)")
                     .foregroundStyle(GlassInk.secondary)
             }
         }
@@ -70,22 +73,6 @@ struct SessionRow: View {
 
     /// "now", "4 min", "3 h", "Yesterday", "3 days", then the date: short, because the row is narrow.
     nonisolated static func ago(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
-        let seconds = max(0, now.timeIntervalSince(date))
-        switch seconds {
-        case ..<60: return "now"
-        case ..<3600: return "\(Int(seconds / 60)) min"
-        case ..<(3600 * 12): return "\(Int(seconds / 3600)) h"
-        default:
-            let days =
-                calendar.dateComponents(
-                    [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)
-                ).day ?? 0
-            switch days {
-            case 0: return "\(Int(seconds / 3600)) h"
-            case 1: return "Yesterday"
-            case 2..<7: return "\(days) days"
-            default: return date.formatted(.dateTime.day().month(.abbreviated))
-            }
-        }
+        RelativeAge.short(date, now: now, calendar: calendar)
     }
 }

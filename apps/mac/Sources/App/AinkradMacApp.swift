@@ -11,6 +11,7 @@ struct AinkradMacApp: App {
     @State private var sessions: SessionsModel
     @State private var projects: ProjectsModel
     @State private var machines: MachinesModel
+    @State private var settingsModel: SettingsModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
@@ -22,6 +23,13 @@ struct AinkradMacApp: App {
 
     init() {
         let shell = ShellModel()
+        // A login's settings file a crash or quit left behind holds this Mac's token: it goes first.
+        CLILoginProcess.sweepLeftovers()
+        // And when Ainkrad quits, whatever is still running.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in CLILoginProcess.sweepLeftovers() }
+        Prefs.migrate(.standard)
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") {
             shell.fillPreview()
@@ -77,20 +85,28 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { machines.preview() }
         #endif
-        account.stores.onEvent = { [projects, machines] event in
+        let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
+        account.stores.onEvent = { [projects, machines, settingsModel] event in
             projects.heard(event)
             machines.heard(event)
+            settingsModel.heard(event)
+            AppLog.note(event)
         }
         feed = ShellFeed(shell: shell, stores: account.stores)
         feed.start()
         alerts = SessionAlerts(shell: shell, stores: account.stores)
+        alerts.isShowing = { [shell, sessions] id in
+            NSApp.isActive && shell.route == .sessions && shell.stripInFront && sessions.selection == id
+        }
         alerts.start()
         #if DEBUG
-        DebugSnapshot.listen(shell, projects: projects, sessions: sessions, machines: machines)
+        DebugSnapshot.listen(
+            shell, projects: projects, sessions: sessions, machines: machines, settings: settingsModel)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
+        _settingsModel = State(initialValue: settingsModel)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -108,6 +124,7 @@ struct AinkradMacApp: App {
                     .environment(sessions)
                     .environment(projects)
                     .environment(machines)
+                    .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     .onAppear { theme.apply() }

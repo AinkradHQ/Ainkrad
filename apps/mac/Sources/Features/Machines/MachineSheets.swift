@@ -150,25 +150,3 @@ struct CutConfirm<Target: View>: View {
         }
     }
 }
-
-/// Log In… for an agent that isn't ready: the CLI command that logs in, with Copy. Core keeps the login for every
-/// machine. (Logging in from the app itself comes with E3-7.)
-struct AgentLoginSheet: View {
-    let agent: Components.Schemas.AgentInfo
-    @Environment(MachinesModel.self) private var model
-
-    var body: some View {
-        CoreSheet(
-            "Log In to \(agent.name)", symbol: "key",
-            subtitle: "Run it on any computer with the Ainkrad CLI. Core keeps the login for every machine."
-        ) {
-            CoreCommand("ainkrad login \(agent.id)", oneLine: true)
-        } footer: {
-            CoreDialogFooter(cancel: nil, primary: CoreAction("Done", key: .primary) { model.loggingIn = nil })
-        }
-        // Esc closes it too: there is nothing to cancel.
-        .background {
-            Button("Close") { model.loggingIn = nil }.keyboardShortcut(.cancelAction).coreHiddenShortcuts(active: true)
-        }
-    }
-}
