@@ -19,6 +19,8 @@ Commands:
   login        Add an account, for every machine: claude, codex, opencode (their own login runs here), or github (a device code). Sessions use an agent's accounts in order, moving on at a limit
   logout       Delete an account from Core; with none left, machines fall back to their own login
   logins       Which accounts Core holds, in the order sessions try them (never their values)
+  terminals    List terminals, with each one's machine, state and last line
+  terminal     Open, attach to or end a terminal on a machine
   machine      This computer as a machine that runs AI sessions for a Core
   machines     List machines, online or not, with the agents ready on each
   devices      List the apps and computers connected to Core
@@ -55,6 +57,21 @@ Commands:
   add    Add a project on one or more repos, or none
   facts  What GitHub says about each repo: languages, commits this month, open pull requests
   help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print JSON instead of text (lists and show commands)
+  -h, --help  Print help
+
+== terminal
+Open, attach to or end a terminal on a machine
+
+Usage: ainkrad terminal [OPTIONS] <COMMAND>
+
+Commands:
+  open    Open a terminal and attach to it here: in the machine's home folder, a project's repo or an AI Session's folder. Ctrl-] detaches; the terminal keeps running
+  attach  Attach to a running terminal here; it replays what it printed first. Ctrl-] detaches
+  end     End a terminal: its processes are killed. On an ended one, remove it from the list
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
       --json  Print JSON instead of text (lists and show commands)

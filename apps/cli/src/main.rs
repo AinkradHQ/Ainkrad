@@ -18,8 +18,8 @@ use ainkrad_protocol::api::DeviceKind;
 use ainkrad_runner::Error;
 use clap::{CommandFactory, Parser};
 
-use crate::cli::{Cli, Command, DeviceCommand, Machine, ProjectCommand};
-use crate::commands::{account, debug, devices, logins, machine, projects, sessions};
+use crate::cli::{Cli, Command, DeviceCommand, Machine, ProjectCommand, TerminalCommand};
+use crate::commands::{account, debug, devices, logins, machine, projects, sessions, terminals};
 
 fn main() -> ExitCode {
     let Err(error) = run(Cli::parse()) else {
@@ -79,6 +79,24 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::Devices => devices::list(json),
         Command::Device(DeviceCommand::Add) => devices::add(DeviceKind::App, json),
         Command::Device(DeviceCommand::Remove { name }) => devices::remove(DeviceKind::App, &name),
+        Command::Terminals => terminals::list(json),
+        Command::Terminal(TerminalCommand::Open {
+            machine,
+            project,
+            repo,
+            session,
+            size,
+        }) => terminals::open(
+            terminals::Where {
+                machine: machine.as_deref(),
+                project: project.as_deref(),
+                repo: repo.as_deref(),
+                session: session.as_deref(),
+            },
+            size,
+        ),
+        Command::Terminal(TerminalCommand::Attach { id, size }) => terminals::attach(&id, size),
+        Command::Terminal(TerminalCommand::End { id }) => terminals::end(&id),
         Command::Machines => machine::list(json),
         Command::Machine(command) => match command {
             Machine::Add => devices::add(DeviceKind::Runner, json),

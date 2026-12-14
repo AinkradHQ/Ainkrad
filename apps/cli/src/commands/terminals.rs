@@ -1,0 +1,320 @@
+//! Terminals: `terminals`, and `terminal open|attach|end`. Attaching takes over this terminal
+//! (raw mode) until the shell exits or Ctrl-] detaches; with stdin piped, its bytes are typed
+//! and the command stays attached until the shell exits.
+
+use std::io::{IsTerminal, Write};
+
+use ainkrad_protocol::api::{
+    AttachEvent, Runner, Session, Terminal, TerminalState, read_output_frame,
+};
+use ainkrad_runner::{Error, Result};
+use futures_util::{SinkExt, StreamExt};
+use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+use serde_json::json;
+use tokio::io::AsyncReadExt;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::{Connector, connect_async_tls_with_config};
+
+use crate::connection::Connection;
+use crate::lookup::{machine_id, machine_name, project_id};
+use crate::output::{show, table};
+
+/// Ctrl-]: detach, leaving the terminal running.
+const DETACH: u8 = 0x1d;
+
+/// Where `terminal open` starts.
+pub struct Where<'a> {
+    pub machine: Option<&'a str>,
+    pub project: Option<&'a str>,
+    pub repo: Option<&'a str>,
+    pub session: Option<&'a str>,
+}
+
+/// `ainkrad terminals`.
+pub fn list(json: bool) -> Result<()> {
+    let connection = Connection::load()?;
+    let terminals: Vec<Terminal> = connection.get("/api/terminals")?;
+    let machines: Vec<Runner> = connection.get("/api/runners")?;
+    show(json, &terminals, |terminals| {
+        if terminals.is_empty() {
+            return vec!["No terminals. Open one: ainkrad terminal open".into()];
+        }
+        let rows = terminals.iter().map(|t| {
+            vec![
+                t.id.to_string(),
+                t.title.clone(),
+                machine_name(&machines, Some(t.runner_id.to_string())),
+                state(t),
+                t.last_line.clone().unwrap_or_default(),
+            ]
+        });
+        table(&["ID", "TITLE", "MACHINE", "STATE", "LAST LINE"], rows)
+    });
+    Ok(())
+}
+
+fn state(terminal: &Terminal) -> String {
+    match (&terminal.state, terminal.exit_code, &terminal.signal) {
+        (TerminalState::Running, ..) => "running".into(),
+        (TerminalState::MachineOffline, ..) => "machine offline".into(),
+        (_, Some(code), _) => format!("ended ({code})"),
+        (_, _, Some(signal)) => format!("ended ({signal})"),
+        _ => "ended".into(),
+    }
+}
+
+/// `ainkrad terminal open [-m] [-p [--repo]] [-s] [--size]`: opens one and attaches here.
+pub fn open(at: Where<'_>, size: Option<(u16, u16)>) -> Result<()> {
+    let connection = Connection::load()?;
+    let folder = match (at.project, at.session) {
+        (Some(_), Some(_)) => {
+            return Err(Error::Cli("Pick a project or a session, not both.".into()));
+        }
+        (Some(project), None) => {
+            json!({ "kind": "project", "id": project_id(&connection, Some(project))?, "repo": at.repo })
+        }
+        (None, Some(session)) => json!({ "kind": "session", "id": session, "repo": at.repo }),
+        (None, None) => json!({ "kind": "home" }),
+    };
+    let runner_id = match (at.machine, at.session) {
+        (Some(machine), _) => machine_id(&connection, machine)?,
+        (None, Some(session)) => {
+            let session: Session = connection.get(&format!("/api/sessions/{session}"))?;
+            session.runner_id.to_string()
+        }
+        (None, None) => only_machine(&connection)?,
+    };
+    let (cols, rows) = size.or_else(screen).unwrap_or((80, 24));
+    let body = json!({ "runner_id": runner_id, "folder": folder, "cols": cols, "rows": rows });
+    let terminal: Terminal = connection.send("POST", "/api/terminals", Some(&body))?;
+    eprintln!(
+        "Opened {} ({}). Ctrl-] detaches.",
+        terminal.title, terminal.id
+    );
+    attach_to(&connection, terminal.id.as_str(), size)
+}
+
+fn only_machine(connection: &Connection) -> Result<String> {
+    let machines: Vec<Runner> = connection.get("/api/runners")?;
+    let online: Vec<&Runner> = machines.iter().filter(|m| m.online).collect();
+    match online.as_slice() {
+        [only] => Ok(only.id.to_string()),
+        [] => Err(Error::Cli(
+            "No machine is online. See: ainkrad machines".into(),
+        )),
+        many => {
+            let names: Vec<&str> = many.iter().map(|m| m.name.as_str()).collect();
+            Err(Error::Cli(format!(
+                "Pick a machine with -m: {}",
+                names.join(", ")
+            )))
+        }
+    }
+}
+
+/// `ainkrad terminal attach <id> [--size]`.
+pub fn attach(id: &str, size: Option<(u16, u16)>) -> Result<()> {
+    let connection = Connection::load()?;
+    eprintln!("Attached to {id}. Ctrl-] detaches.");
+    attach_to(&connection, id, size)
+}
+
+/// `ainkrad terminal end <id>`.
+pub fn end(id: &str) -> Result<()> {
+    let connection = Connection::load()?;
+    connection.request("DELETE", &format!("/api/terminals/{id}"), None)?;
+    println!("Ended {id}.");
+    Ok(())
+}
+
+/// This terminal's size, when stdout is one.
+fn screen() -> Option<(u16, u16)> {
+    let size = tcgetwinsize(std::io::stdout()).ok()?;
+    (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
+}
+
+fn attach_to(connection: &Connection, id: &str, size: Option<(u16, u16)>) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Error::Cli(e.to_string()))?;
+    let tty = std::io::stdin().is_terminal();
+    let _raw = tty.then(Raw::new).flatten();
+    let ended = runtime.block_on(relay(connection, id, size, tty));
+    // Not a plain drop: a read of stdin still pending would hold it until the next key.
+    runtime.shutdown_background();
+    drop(_raw);
+    match ended? {
+        Ended::Detached => eprintln!("\r\nDetached. Attach again: ainkrad terminal attach {id}"),
+        Ended::Exit(AttachEvent::Exit {
+            reason,
+            code,
+            signal,
+        }) => {
+            let how = match (code, signal) {
+                (Some(code), _) => format!("exit code {code}"),
+                (_, Some(signal)) => format!("signal {signal}"),
+                _ => serde_json::to_string(&reason)
+                    .unwrap_or_default()
+                    .replace('"', ""),
+            };
+            eprintln!("\r\nThe terminal ended ({how}).");
+        }
+        Ended::Exit(_) => eprintln!("\r\nThe terminal ended."),
+    }
+    Ok(())
+}
+
+enum Ended {
+    Detached,
+    Exit(AttachEvent),
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Keeps the socket up (reattaching from the offset held if Core drops a slow viewer) and
+/// relays both ways.
+async fn relay(
+    connection: &Connection,
+    id: &str,
+    size: Option<(u16, u16)>,
+    tty: bool,
+) -> Result<Ended> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut resized = signal(SignalKind::window_change()).map_err(|e| Error::Cli(e.to_string()))?;
+    let mut stdin = tokio::io::stdin();
+    let (mut typing, mut chunk) = (true, vec![0u8; 16 * 1024]);
+    let mut after: Option<u64> = None;
+    let mut out = std::io::stdout();
+    loop {
+        let mut socket = connect(connection, id, after).await?;
+        if let Some((cols, rows)) = size.or_else(|| tty.then(screen).flatten()) {
+            send_resize(&mut socket, cols, rows).await?;
+        }
+        loop {
+            tokio::select! {
+                frame = socket.next() => match frame {
+                    Some(Ok(Message::Binary(frame))) => {
+                        let Some((offset, data)) = read_output_frame(&frame) else { continue };
+                        let _ = out.write_all(data).and_then(|()| out.flush());
+                        after = Some(offset + data.len() as u64);
+                    }
+                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<AttachEvent>(&text) {
+                        Ok(AttachEvent::Reset { offset }) => {
+                            if tty {
+                                let _ = out.write_all(b"\x1b[H\x1b[2J");
+                            }
+                            after = Some(offset);
+                        }
+                        Ok(exit @ AttachEvent::Exit { .. }) => return Ok(Ended::Exit(exit)),
+                        _ => {}
+                    },
+                    Some(Ok(Message::Close(Some(close)))) if u16::from(close.code) == ainkrad_protocol::api::CLOSE_BEHIND => break,
+                    Some(Ok(Message::Close(close))) => {
+                        if close.as_ref().is_some_and(|c| c.code == CloseCode::Normal) {
+                            return Ok(Ended::Exit(AttachEvent::Unknown));
+                        }
+                        let why = close.map(|c| c.reason.to_string()).unwrap_or_default();
+                        return Err(Error::Cli(format!("Core closed the terminal: {why}")));
+                    }
+                    None | Some(Err(_)) => return Err(Error::Cli("The connection to Core broke.".into())),
+                    Some(Ok(_)) => {}
+                },
+                read = stdin.read(&mut chunk), if typing => match read {
+                    Ok(0) | Err(_) => typing = false,
+                    Ok(n) => {
+                        let typed = &chunk[..n];
+                        if tty && typed.contains(&DETACH) {
+                            let _ = socket.close(None).await;
+                            return Ok(Ended::Detached);
+                        }
+                        socket.send(Message::binary(typed.to_vec())).await.map_err(broke)?;
+                    }
+                },
+                _ = resized.recv(), if tty => {
+                    if let Some((cols, rows)) = screen() {
+                        send_resize(&mut socket, cols, rows).await?;
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn send_resize(socket: &mut Socket, cols: u16, rows: u16) -> Result<()> {
+    let resize = json!({ "t": "resize", "cols": cols, "rows": rows }).to_string();
+    socket.send(Message::text(resize)).await.map_err(broke)
+}
+
+fn broke(error: tungstenite::Error) -> Error {
+    Error::Cli(format!("The connection to Core broke: {error}"))
+}
+
+async fn connect(connection: &Connection, id: &str, after: Option<u64>) -> Result<Socket> {
+    let base = connection.core_url.replacen("http", "ws", 1);
+    let query = after.map(|a| format!("?after={a}")).unwrap_or_default();
+    let url = format!("{base}/api/terminals/{id}/attach{query}");
+    let cli = |e: &dyn std::fmt::Display| Error::Cli(e.to_string());
+    let mut request = url.into_client_request().map_err(|e| cli(&e))?;
+    let bearer = format!("Bearer {}", connection.token)
+        .parse()
+        .map_err(|e| cli(&e))?;
+    request.headers_mut().insert("authorization", bearer);
+    let tls = ainkrad_runner::link::tls().map_err(|e| cli(&e))?;
+    match connect_async_tls_with_config(request, None, false, Some(Connector::Rustls(tls))).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::Error::Http(response)) => Err(Error::Cli(match response.status().as_u16() {
+            404 => format!("No terminal {id}. See: ainkrad terminals"),
+            409 => "This terminal has ended.".into(),
+            503 => "Its machine isn't connected.".into(),
+            401 => "This computer was removed from Core. Connect again: ainkrad connect <url> --code XXXX-XXXX".into(),
+            status => format!("Core refused the terminal ({status})."),
+        })),
+        Err(error) => Err(Error::Unreachable {
+            url: connection.core_url.clone(),
+            reason: error.to_string(),
+        }),
+    }
+}
+
+/// Raw mode while attached: every key goes to the remote shell. Restored on drop.
+struct Raw(Termios);
+
+impl Raw {
+    fn new() -> Option<Self> {
+        let stdin = std::io::stdin();
+        let saved = tcgetattr(&stdin).ok()?;
+        let mut raw = saved.clone();
+        raw.make_raw();
+        tcsetattr(&stdin, OptionalActions::Now, &raw).ok()?;
+        Some(Self(saved))
+    }
+}
+
+impl Drop for Raw {
+    fn drop(&mut self) {
+        let _ = tcsetattr(std::io::stdin(), OptionalActions::Now, &self.0);
+    }
+}
+
+/// `--size 100x30`.
+pub fn parse_size(text: &str) -> std::result::Result<(u16, u16), String> {
+    let parsed = text
+        .split_once(['x', 'X'])
+        .and_then(|(c, r)| Some((c.parse::<u16>().ok()?, r.parse::<u16>().ok()?)))
+        .filter(|&(c, r)| (1..=1000).contains(&c) && (1..=1000).contains(&r));
+    parsed.ok_or_else(|| "use COLSxROWS, like 100x30".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sizes_read_as_cols_by_rows() {
+        assert_eq!(super::parse_size("100x30"), Ok((100, 30)));
+        assert!(super::parse_size("0x30").is_err());
+        assert!(super::parse_size("wide").is_err());
+    }
+}

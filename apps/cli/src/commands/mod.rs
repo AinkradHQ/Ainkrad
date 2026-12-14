@@ -8,3 +8,4 @@ pub mod logins;
 pub mod machine;
 pub mod projects;
 pub mod sessions;
+pub mod terminals;
