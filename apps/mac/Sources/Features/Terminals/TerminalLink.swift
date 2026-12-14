@@ -44,6 +44,8 @@ final class TerminalLink {
     /// Output bytes that arrived, and that reached the engine (the debug `termstat:` probe and tests).
     @ObservationIgnored private(set) var received = 0
     @ObservationIgnored private(set) var fed = 0
+    /// The last ten sizes sent Core, with the path that sent each ("172x58 fit").
+    @ObservationIgnored private(set) var sentSizes: [String] = []
 
     struct Stats: Equatable {
         var received, fed, held: Int
@@ -97,7 +99,7 @@ final class TerminalLink {
         letterbox = nil
         surface.layoutMode(.fill)
         surface.layoutNow()
-        sendSize(force: true)
+        sendSize(force: true, why: "take back")
         attachment.claim()
     }
 
@@ -129,7 +131,7 @@ final class TerminalLink {
         case .size(let cols, let rows, let mine):
             // Before showing another device's size, Core learns this screen's (it applies once that device leaves or
             // this one types or takes it back).
-            if !mine, letterbox == nil, sentSize == nil, surface.isLaidOut { sendSize(force: true) }
+            if !mine, letterbox == nil, sentSize == nil { sendSize(force: true, why: "before letterbox") }
             showSize(cols: cols, rows: rows, other: !mine)
         case .reconnecting(_, let offline):
             state = .reconnecting
@@ -152,17 +154,21 @@ final class TerminalLink {
     }
 
     /// History must land in an emulator that already has the screen's size, and Core must know that size before the
-    /// shell redraws: output waits until the well is laid out and the size is sent (at most `layoutWait`).
+    /// shell redraws: output waits until the well has a real frame and the size is sent (at most `layoutWait`). Past
+    /// the wait, history is drawn but no size goes: a window in the background isn't laid out yet, and its zero-width
+    /// well read as 2 columns, which Core applied and zsh redrew at. The first real fit sends it instead.
     private func sizeFirst() {
         sizing?.cancel()
         let deadline = ContinuousClock.now + layoutWait
         sizing = Task { [weak self] in
-            while let self, !self.surface.isLaidOut, ContinuousClock.now < deadline, !Task.isCancelled {
+            while let self, !self.surface.hasRealFrame, ContinuousClock.now < deadline, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(20))
             }
             guard let self, !Task.isCancelled else { return }
-            self.surface.layoutNow()
-            self.sendSize(force: true)
+            if self.surface.hasRealFrame {
+                self.surface.layoutNow()
+                self.sendSize(force: true, why: "attach")
+            }
             self.sizing = nil
             self.flush()
         }
@@ -213,15 +219,23 @@ final class TerminalLink {
         settle = Task { [weak self, sleep] in
             try? await sleep(Self.settleTime)
             guard !Task.isCancelled else { return }
-            self?.sendSize(force: false)
+            self?.sendSize(force: false, why: "fit")
         }
     }
 
-    private func sendSize(force: Bool) {
-        guard state == .attached, letterbox == nil else { return }
+    /// The fewest columns and rows a size Core gets may have: anything less comes from a frame that isn't real.
+    static let leastCols = 20
+    static let leastRows = 5
+
+    /// Sends this screen's size, only from a real frame; `why` names the path, for the probe.
+    private func sendSize(force: Bool, why: String) {
+        guard state == .attached, letterbox == nil, surface.hasRealFrame else { return }
         let size = surface.size
-        guard size.cols > 0, size.rows > 0, force || sentSize.map({ $0 != size }) ?? true else { return }
+        guard size.cols >= Self.leastCols, size.rows >= Self.leastRows,
+            force || sentSize.map({ $0 != size }) ?? true
+        else { return }
         sentSize = size
+        sentSizes = Array((sentSizes + ["\(size.cols)x\(size.rows) \(why)"]).suffix(10))
         attachment.resize(cols: size.cols, rows: size.rows)
     }
 }

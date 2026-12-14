@@ -19,6 +19,9 @@ protocol TerminalEngine: AnyObject {
     var onFit: ((_ cols: Int, _ rows: Int) -> Void)? { get set }
     var onBell: (() -> Void)? { get set }
     var isLaidOut: Bool { get }
+    /// The screen sits in a window at a real size (not zero, not mid-creation, not hidden): only then is `size` one to
+    /// send Core. SwiftTerm clamps any narrower frame to 2 columns, and a shell redrawn at that width stays wrapped.
+    var hasRealFrame: Bool { get }
     var size: (cols: Int, rows: Int) { get }
     var isFocused: Bool { get }
     /// A full-screen program (htop, vim) is on the alternate screen: it needs Esc.
@@ -53,6 +56,7 @@ final class NoEngine: TerminalEngine {
     var onFit: ((Int, Int) -> Void)?
     var onBell: (() -> Void)?
     var isLaidOut: Bool { view.bounds.width > 0 }
+    var hasRealFrame: Bool { false }
     var size: (cols: Int, rows: Int) { (0, 0) }
     var isFocused: Bool { false }
     var fullScreenProgram: Bool { false }
