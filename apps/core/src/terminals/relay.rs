@@ -1,0 +1,332 @@
+//! The live side of terminals, in memory only: who is attached to each, the size in use, and
+//! the last line. Output passes through here on its way to viewers and is never kept.
+//!
+//! Each viewer has a bounded queue. One that falls behind is dropped (its socket closes with
+//! 4001) and attaches again with `?after=`; the others never wait for it. A viewer stays
+//! pending until the machine's replay for it arrives, and Core tracks the offset each viewer
+//! holds, so its stream is always whole: `size`, then (`reset`,) replay, `live`, live bytes.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use ainkrad_protocol::api::{AttachEvent, TerminalLine};
+use axum::body::Bytes;
+use laravel::container::singleton;
+use tokio::sync::{broadcast, mpsc};
+use tokio::time::Instant;
+
+/// Frames a viewer may have waiting before it is dropped.
+const QUEUE: usize = 64;
+
+/// Every live terminal Core knows, by id.
+pub struct Relay {
+    terms: Mutex<HashMap<String, Live>>,
+    next: AtomicU64,
+    lines: broadcast::Sender<TerminalLine>,
+}
+
+#[singleton]
+async fn relay() -> laravel::Result<Relay> {
+    Ok(Relay {
+        terms: Mutex::new(HashMap::new()),
+        next: AtomicU64::new(1),
+        lines: broadcast::channel(256).0,
+    })
+}
+
+/// What a viewer's socket sends next.
+pub enum Out {
+    /// Output from `offset`.
+    Data(u64, Bytes),
+    /// `reset` or `live`.
+    Event(AttachEvent),
+    /// The size in use, and which viewer set it.
+    Size {
+        cols: u16,
+        rows: u16,
+        by: Option<u64>,
+    },
+    /// `exit`, then a normal close.
+    End(AttachEvent),
+    /// Close with this code and reason.
+    Gone(u16, &'static str),
+}
+
+struct Live {
+    runner: String,
+    size: (u16, u16),
+    /// The viewer that typed or claimed last.
+    sizer: Option<u64>,
+    viewers: HashMap<u64, Viewer>,
+    last_line: Option<String>,
+    /// The last output, input or attach.
+    active: Instant,
+    /// Idle and told it closes.
+    warned: bool,
+}
+
+struct Viewer {
+    queue: mpsc::Sender<Out>,
+    /// The offset it holds up to; `None` until its replay arrives.
+    next: Option<u64>,
+    after: Option<u64>,
+    size: Option<(u16, u16)>,
+}
+
+/// One terminal's activity, for the idle sweep.
+pub struct Activity {
+    pub id: String,
+    pub watched: bool,
+    pub idle_for: Duration,
+    pub warned: bool,
+}
+
+impl Relay {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
+        self.terms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts relaying a terminal on `runner`, or takes the machine's size for one relayed.
+    pub fn track(&self, id: &str, runner: &str, size: (u16, u16)) {
+        let mut terms = self.lock();
+        let live = terms.entry(id.to_owned()).or_insert_with(|| Live {
+            runner: runner.to_owned(),
+            size,
+            sizer: None,
+            viewers: HashMap::new(),
+            last_line: None,
+            active: Instant::now(),
+            warned: false,
+        });
+        live.size = size;
+    }
+
+    pub fn is_live(&self, id: &str) -> bool {
+        self.lock().contains_key(id)
+    }
+
+    /// Adds a pending viewer holding output up to `after`; its queue starts with the size.
+    pub fn join(&self, id: &str, after: Option<u64>) -> Option<(u64, mpsc::Receiver<Out>)> {
+        let mut terms = self.lock();
+        let live = terms.get_mut(id)?;
+        let viewer = self.next.fetch_add(1, Ordering::Relaxed);
+        let (queue, receiver) = mpsc::channel(QUEUE);
+        let (cols, rows) = live.size;
+        let _ = queue.try_send(Out::Size {
+            cols,
+            rows,
+            by: live.sizer,
+        });
+        live.viewers.insert(
+            viewer,
+            Viewer {
+                queue,
+                next: None,
+                after,
+                size: None,
+            },
+        );
+        live.active = Instant::now();
+        Some((viewer, receiver))
+    }
+
+    pub fn leave(&self, id: &str, viewer: u64) {
+        if let Some(live) = self.lock().get_mut(id) {
+            live.viewers.remove(&viewer);
+            live.active = Instant::now();
+        }
+    }
+
+    /// Live output; `false` for a terminal Core doesn't relay.
+    pub fn output(&self, id: &str, offset: u64, data: Bytes) -> bool {
+        let mut terms = self.lock();
+        let Some(live) = terms.get_mut(id) else {
+            return false;
+        };
+        live.active = Instant::now();
+        live.viewers
+            .retain(|_, viewer| viewer.deliver(offset, data.clone()));
+        true
+    }
+
+    /// The machine's replay for `viewer`: then it is live.
+    pub fn replay(&self, id: &str, viewer: u64, offset: u64, data: Bytes) {
+        let mut terms = self.lock();
+        let Some(live) = terms.get_mut(id) else {
+            return;
+        };
+        let Some(v) = live.viewers.get_mut(&viewer).filter(|v| v.next.is_none()) else {
+            return;
+        };
+        let end = offset + data.len() as u64;
+        let mut sent = true;
+        if v.after.is_some_and(|after| after != offset) {
+            sent &= v
+                .queue
+                .try_send(Out::Event(AttachEvent::Reset { offset }))
+                .is_ok();
+        }
+        if !data.is_empty() {
+            sent &= v.queue.try_send(Out::Data(offset, data)).is_ok();
+        }
+        sent &= v
+            .queue
+            .try_send(Out::Event(AttachEvent::Live { offset: end }))
+            .is_ok();
+        v.next = Some(end);
+        if !sent {
+            live.viewers.remove(&viewer);
+        }
+    }
+
+    /// `viewer` typed: it sets the size from now on. Returns the size to apply, if it changed.
+    pub fn typed(&self, id: &str, viewer: u64) -> Option<(u16, u16)> {
+        let mut terms = self.lock();
+        let live = terms.get_mut(id)?;
+        live.active = Instant::now();
+        if live.sizer == Some(viewer) {
+            return None;
+        }
+        live.claim(viewer)
+    }
+
+    /// `viewer` claims the size ("Take it back").
+    pub fn claim(&self, id: &str, viewer: u64) -> Option<(u16, u16)> {
+        self.lock().get_mut(id)?.claim(viewer)
+    }
+
+    /// `viewer`'s screen size. It applies when `viewer` sets the size, or no attached viewer does.
+    pub fn resize(&self, id: &str, viewer: u64, size: (u16, u16)) -> Option<(u16, u16)> {
+        let mut terms = self.lock();
+        let live = terms.get_mut(id)?;
+        live.viewers.get_mut(&viewer)?.size = Some(size);
+        let sizer_here = live.sizer.is_some_and(|s| live.viewers.contains_key(&s));
+        (live.sizer == Some(viewer) || !sizer_here)
+            .then(|| live.claim(viewer))
+            .flatten()
+    }
+
+    pub fn line(&self, id: &str, text: String) -> bool {
+        let mut terms = self.lock();
+        let Some(live) = terms.get_mut(id) else {
+            return false;
+        };
+        live.last_line = Some(text.clone());
+        let _ = self.lines.send(TerminalLine {
+            id: id.to_owned().into(),
+            text,
+        });
+        true
+    }
+
+    pub fn last_line(&self, id: &str) -> Option<String> {
+        self.lock().get(id).and_then(|live| live.last_line.clone())
+    }
+
+    /// Every line held now, and the changes from here on.
+    pub fn lines(&self) -> (Vec<TerminalLine>, broadcast::Receiver<TerminalLine>) {
+        let terms = self.lock();
+        let now = terms
+            .iter()
+            .filter_map(|(id, live)| {
+                let text = live.last_line.clone()?;
+                Some(TerminalLine {
+                    id: id.clone().into(),
+                    text,
+                })
+            })
+            .collect();
+        (now, self.lines.subscribe())
+    }
+
+    /// The terminal ended: viewers get `exit` and it stops being relayed.
+    pub fn ended(&self, id: &str, exit: AttachEvent) {
+        if let Some(live) = self.lock().remove(id) {
+            for viewer in live.viewers.values() {
+                let _ = viewer.queue.try_send(Out::End(exit.clone()));
+            }
+        }
+    }
+
+    /// The machine's link dropped: its viewers are closed (4002); its terminals stay relayed.
+    pub fn offline(&self, runner: &str) {
+        for live in self.lock().values_mut().filter(|l| l.runner == runner) {
+            for viewer in live.viewers.values() {
+                let _ = viewer.queue.try_send(Out::Gone(
+                    ainkrad_protocol::api::CLOSE_OFFLINE,
+                    "The machine went offline.",
+                ));
+            }
+            live.viewers.clear();
+            live.sizer = None;
+        }
+    }
+
+    pub fn activity(&self) -> Vec<Activity> {
+        self.lock()
+            .iter()
+            .map(|(id, live)| Activity {
+                id: id.clone(),
+                watched: !live.viewers.is_empty(),
+                idle_for: live.active.elapsed(),
+                warned: live.warned,
+            })
+            .collect()
+    }
+
+    pub fn set_warned(&self, id: &str, warned: bool) {
+        if let Some(live) = self.lock().get_mut(id) {
+            live.warned = warned;
+        }
+    }
+}
+
+impl Live {
+    fn claim(&mut self, viewer: u64) -> Option<(u16, u16)> {
+        self.sizer = Some(viewer);
+        let wanted = self.viewers.get(&viewer).and_then(|v| v.size);
+        let changed = wanted.filter(|&size| size != self.size);
+        if let Some(size) = changed {
+            self.size = size;
+        }
+        let (cols, rows) = self.size;
+        let by = self.sizer;
+        self.viewers
+            .retain(|_, v| v.queue.try_send(Out::Size { cols, rows, by }).is_ok());
+        changed
+    }
+}
+
+impl Viewer {
+    /// Sends the part of live output this viewer doesn't hold yet; `false` when its queue is
+    /// full (it fell behind) or its socket is gone.
+    fn deliver(&mut self, offset: u64, data: Bytes) -> bool {
+        let Some(next) = self.next else {
+            return true; // pending: its replay covers this
+        };
+        let end = offset + data.len() as u64;
+        if end <= next {
+            return true;
+        }
+        let out = if offset > next {
+            // Bytes went missing on the way (the machine dropped some): start over there.
+            if self
+                .queue
+                .try_send(Out::Event(AttachEvent::Reset { offset }))
+                .is_err()
+            {
+                return false;
+            }
+            Out::Data(offset, data)
+        } else {
+            let skip = usize::try_from(next - offset).unwrap_or(usize::MAX);
+            Out::Data(next, data.slice(skip..))
+        };
+        self.next = Some(end);
+        self.queue.try_send(out).is_ok()
+    }
+}

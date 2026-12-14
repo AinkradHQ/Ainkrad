@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
     devices, events, github, health, link, logins, me, pair, project_page, project_repos, projects,
-    runners, session_actions, session_history, sessions,
+    runners, session_actions, session_history, sessions, terminals,
 };
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
@@ -93,6 +93,16 @@ pub fn routes(route: &mut Router) {
             route.post("/sessions/{session}/mode", session_actions::mode);
             route.post("/sessions/{session}/config", session_actions::config);
             route.post("/sessions/{session}/end", session_actions::end);
+            route.get("/terminals", terminals::index);
+            route.post("/terminals", terminals::store);
+            route.get("/terminals/lines", terminals::lines);
+            route.get("/terminals/{terminal}", terminals::show);
+            route.patch("/terminals/{terminal}", terminals::update);
+            route.delete("/terminals/{terminal}", terminals::destroy);
+            route.post("/terminals/{terminal}/signal", terminals::signal);
+            route
+                .get("/terminals/{terminal}/attach", terminals::attach)
+                .middleware(Timeout::none());
         });
 
     route

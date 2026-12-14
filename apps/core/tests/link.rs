@@ -61,6 +61,7 @@ fn hello() -> Up {
         }],
         sessions: vec![],
         slots: Some(3),
+        terminals: vec![],
     }
 }
 
@@ -306,6 +307,7 @@ async fn slots_change_through_the_link_and_come_back_in_its_hello(app: Applicati
                 agents,
                 sessions,
                 slots: Some(6),
+                terminals: vec![],
             };
             let reply = Up::Reply {
                 req,

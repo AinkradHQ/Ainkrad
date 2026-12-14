@@ -1,0 +1,179 @@
+//! Terminals over their life: a machine going offline and restarting, the checks when one
+//! opens, the per-machine cap, and the idle sweep.
+#![allow(clippy::unwrap_used)]
+
+use ainkrad_protocol::api::CLOSE_OFFLINE;
+use laravel::testing::prelude::*;
+use serde_json::Value;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+#[path = "support/terminals.rs"]
+mod support;
+use support::*;
+
+#[laravel::test]
+async fn a_machine_offline_then_restarted_ends_its_terminals(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (terminals, machine_task) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    let id = open(&app, &token, &runner_id).await;
+    let mut viewer = Viewer::attach(&core, &token, &id, None).await;
+    viewer.until_seen("live").await;
+
+    // The link drops: viewers close with 4002, the terminal shows machine_offline.
+    machine_task.abort();
+    assert_eq!(viewer.until_closed().await, CLOSE_OFFLINE);
+    until("machine_offline", async || {
+        terminal(&app, &token, &id).await["state"] == "machine_offline"
+    })
+    .await;
+    let url = format!(
+        "{}/api/terminals/{id}/attach",
+        core.replacen("http", "ws", 1)
+    );
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    match tokio_tungstenite::connect_async(request).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), 503)
+        }
+        other => panic!("attached while the machine is offline: {other:?}"),
+    }
+    terminals.end_all();
+
+    // The machine comes back without it: it ended because the machine restarted.
+    let (_fresh, _machine) = machine(&core, &runner_id, &runner_token);
+    until("machine_restarted", async || {
+        terminal(&app, &token, &id).await["reason"] == "machine_restarted"
+    })
+    .await;
+    assert_eq!(terminal(&app, &token, &id).await["state"], "ended");
+}
+
+#[laravel::test]
+async fn opening_checks_the_machine_folder_and_cap(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let home = json!({ "kind": "home" });
+    let post = |body: Value| app.post("/api/terminals").token(&token).json(body);
+    post(json!({ "runner_id": runner_id, "folder": home, "cols": 80, "rows": 24 }))
+        .await
+        .assert_status(503);
+
+    let core = serve(&app).await;
+    let (_terminals, _machine) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    post(json!({ "runner_id": runner_id, "folder": home, "cols": 0, "rows": 24 }))
+        .await
+        .assert_status(422);
+    let project = json!({ "kind": "project", "id": "prj_01JF8Z5Q7K3M9N2P4R6T8V0W1X" });
+    post(json!({ "runner_id": runner_id, "folder": project, "cols": 80, "rows": 24 }))
+        .await
+        .assert_status(422);
+    post(
+        json!({ "runner_id": runner_id, "folder": { "kind": "session" }, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .assert_status(422);
+
+    // Ending a running one: ended at once, the machine kills it.
+    let id = open(&app, &token, &runner_id).await;
+    let ended = app
+        .delete(format!("/api/terminals/{id}"))
+        .token(&token)
+        .await;
+    ended.assert_ok();
+    assert_eq!(
+        (
+            ended.json()["state"].clone(),
+            ended.json()["reason"].clone()
+        ),
+        (json!("ended"), json!("ended"))
+    );
+    until("the machine closed it", async || {
+        _terminals.marks().is_empty()
+    })
+    .await;
+
+    for _ in 0..ainkrad_protocol::link::term::MAX_PER_MACHINE {
+        laravel::model::create!(app::models::Terminal {
+            id: ainkrad_protocol::ids::TerminalId::generate().to_string(),
+            runner_id: runner_id.clone(),
+            folder: laravel::db::Json(ainkrad_protocol::api::TerminalFolder::Home),
+            title: "Home".to_owned(),
+            state: app::models::TermState::Running,
+        })
+        .await
+        .unwrap();
+    }
+    post(json!({ "runner_id": runner_id, "folder": home, "cols": 80, "rows": 24 }))
+        .await
+        .assert_status(409);
+}
+
+#[laravel::test]
+async fn idle_unwatched_terminals_are_warned_closed_then_removed(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (terminals, _machine) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    let id = open(&app, &token, &runner_id).await;
+    until("it runs", async || !terminals.marks().is_empty()).await;
+
+    let idle = app::terminals::Limits {
+        ended_kept: 3600,
+        idle_after: 0,
+        warn_for: 3600,
+    };
+    app::terminals::sweep_with(idle).await.unwrap();
+    let warned = terminal(&app, &token, &id).await;
+    assert!(
+        warned["closes_at"].is_string() && warned["state"] == "running",
+        "{warned}"
+    );
+
+    // Its warning runs out.
+    let mut row = app::models::Terminal::find(&id).await.unwrap().unwrap();
+    let past = Some(laravel::now().timestamp() - 1.seconds());
+    laravel::model::update!(row { closes_at: past })
+        .await
+        .unwrap();
+    app::terminals::sweep_with(idle).await.unwrap();
+    assert_eq!(terminal(&app, &token, &id).await["reason"], "idle");
+    until("the machine closed it", async || {
+        terminals.marks().is_empty()
+    })
+    .await;
+
+    app::terminals::sweep_with(app::terminals::Limits {
+        ended_kept: 0,
+        ..idle
+    })
+    .await
+    .unwrap();
+    app.get(format!("/api/terminals/{id}"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    let events = app
+        .get("/api/events")
+        .token(&token)
+        .await
+        .json()
+        .to_string();
+    assert!(events.contains("terminal.deleted"));
+}

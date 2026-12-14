@@ -8,4 +8,5 @@ use laravel::schedule::{self, Schedule};
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
     schedule.call(crate::event_log::prune).hourly();
+    schedule.call(crate::terminals::sweep).every_minute();
 }

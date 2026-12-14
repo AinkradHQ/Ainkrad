@@ -83,6 +83,12 @@ impl Hub {
         }
     }
 
+    /// Sends a frame now if the link's queue has room; for callers inside the link's own loop.
+    pub fn try_send(&self, runner: &str, frame: Down) -> bool {
+        let frames = self.lock().get(runner).map(|link| link.frames.clone());
+        frames.is_some_and(|frames| frames.try_send(frame).is_ok())
+    }
+
     /// Sends the frame `make` builds with a fresh `req`, and waits for the machine's reply.
     pub async fn request(
         &self,
@@ -188,10 +194,21 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
         Ok(hub) => hub,
         Err(error) => return tracing::error!(%error, "no hub"),
     };
-    let marks = match &hello {
-        Up::Hello { sessions, .. } => sessions.clone(),
-        _ => Vec::new(),
+    let (marks, terminals) = match &hello {
+        Up::Hello {
+            sessions,
+            terminals,
+            ..
+        } => (sessions.clone(), terminals.clone()),
+        _ => (Vec::new(), Vec::new()),
     };
+    // Before the link opens, so no terminal opened meanwhile is taken for one the machine lost.
+    let closes = crate::terminals::on_hello(&device.id, &terminals)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(runner = %device.id, %error, "couldn't match the machine's terminals");
+            Vec::new()
+        });
     let (link, mut frames) = hub.open(&device.id);
     let mut device = device;
     if let Err(error) = online(&mut device, hello).await {
@@ -215,6 +232,7 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
     let mut why = "the machine closed it";
     if send(&mut socket, &welcome).await.is_ok()
         && send_all(&mut socket, &ends).await
+        && send_all(&mut socket, &closes).await
         && send_starts(&mut socket, &device.id).await
     {
         why = relay(&mut socket, &mut frames, &hub, &device.id).await;
@@ -222,10 +240,13 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
     let _ = socket.send(Message::Close(None)).await;
     tracing::info!(runner = %device.id, why, "link ended");
 
-    if hub.close(&device.id, link)
-        && let Err(error) = offline(device).await
-    {
-        tracing::error!(%error, "couldn't mark the machine offline");
+    if hub.close(&device.id, link) {
+        if let Err(error) = crate::terminals::offline(&device.id).await {
+            tracing::error!(%error, "couldn't mark the machine's terminals offline");
+        }
+        if let Err(error) = offline(device).await {
+            tracing::error!(%error, "couldn't mark the machine offline");
+        }
     }
 }
 
@@ -288,6 +309,12 @@ async fn relay(
                             }
                         }
                         Err(error) => tracing::warn!(%error, "skipped a frame that isn't the protocol"),
+                    },
+                    Some(Ok(Message::Binary(bytes))) => match Up::from_binary(&bytes) {
+                        Some(up) => {
+                            take(up, hub, runner).await;
+                        }
+                        None => tracing::warn!("skipped a binary frame that isn't the protocol"),
                     },
                     Some(Ok(Message::Close(_))) | None => return "the machine closed it",
                     Some(Ok(_)) => {}
@@ -363,6 +390,10 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         },
+        Up::TermExit(exit) => crate::terminals::exited(runner, exit).await,
+        frame @ (Up::TermOutput(_) | Up::TermReplay(_) | Up::TermLine { .. }) => {
+            crate::terminals::relay_frame(hub, runner, frame).await
+        }
         Up::Pong | Up::Unknown => Ok(()),
     };
     if let Err(error) = result {
@@ -372,6 +403,9 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
 }
 
 async fn send(socket: &mut WebSocket, frame: &Down) -> Result<(), axum::Error> {
+    if let Some(bytes) = frame.to_binary() {
+        return socket.send(Message::binary(bytes)).await;
+    }
     let text = serde_json::to_string(frame).map_err(axum::Error::new)?;
     socket.send(Message::text(text)).await
 }

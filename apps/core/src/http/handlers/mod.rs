@@ -14,3 +14,4 @@ pub mod runners;
 pub mod session_actions;
 pub mod session_history;
 pub mod sessions;
+pub mod terminals;

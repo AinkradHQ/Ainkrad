@@ -27,6 +27,7 @@ pub mod session_machine;
 pub mod session_state;
 pub mod session_updates;
 pub mod sessions;
+pub mod terminals;
 pub mod testing;
 
 pub use app::{configure, create};
