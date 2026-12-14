@@ -1,6 +1,6 @@
 # Provider marks
 
-`Resources/Marks.xcassets` holds each provider's mark as a template vector, copied unchanged from the approved Settings
+`Resources/Marks/` holds each provider's mark as a vector PDF (drawn as a template image), converted with rsvg-convert from the SVGs copied unchanged from the approved Settings
 mockup (`Designs/rebuild/settings/assets/logos/`). They are drawn in the ink colour, never in brand colours; each
 brand's own guidelines still apply to their use.
 

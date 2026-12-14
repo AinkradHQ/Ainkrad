@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A provider's mark (Claude, OpenAI for Codex, Gemini, OpenCode, GitHub), drawn in the ink colour like a symbol: the
-/// vector files in `Marks.xcassets` are template images (licences in `Marks/README.md`). An id without a mark falls back
+/// vector PDFs in `Resources/Marks` are drawn as template images (licences in `Marks/README.md`). Plain files rather than
+/// an asset catalog: SwiftPM only copies a catalog on some toolchains (Xcode 26), so the marks wouldn't load in tests. An id without a mark falls back
 /// to `fallback`, an SF Symbol.
 public struct AgentMark: View {
     let id: String
@@ -18,13 +19,34 @@ public struct AgentMark: View {
         self.fallback = fallback
     }
 
+    /// The mark's vector image, as a template, loaded once per mark (macOS; iOS falls back to `fallback` for now).
+    @MainActor static func image(_ id: String) -> Image? {
+        #if os(macOS)
+        guard let name = assets[id] else { return nil }
+        if let cached = cache[name] { return Image(nsImage: cached) }
+        guard
+            let url = Bundle.module.url(forResource: name, withExtension: "pdf", subdirectory: "Marks")
+                ?? Bundle.module.url(forResource: name, withExtension: "pdf"),
+            let loaded = NSImage(contentsOf: url)
+        else { return nil }
+        loaded.isTemplate = true
+        cache[name] = loaded
+        return Image(nsImage: loaded)
+        #else
+        return nil
+        #endif
+    }
+
+    #if os(macOS)
+    @MainActor private static var cache: [String: NSImage] = [:]
+    #endif
+
     /// Whether `id` has a mark of its own.
     public static func has(_ id: String) -> Bool { assets[id] != nil }
 
     public var body: some View {
-        if let name = Self.assets[id] {
-            Image(name, bundle: .module).renderingMode(.template).resizable().scaledToFit()
-                .accessibilityHidden(true)
+        if let image = Self.image(id) {
+            image.renderingMode(.template).resizable().scaledToFit().accessibilityHidden(true)
         } else {
             Image(systemName: fallback).resizable().scaledToFit().accessibilityHidden(true)
         }

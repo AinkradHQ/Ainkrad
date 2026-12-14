@@ -69,7 +69,7 @@ struct ControlTests {
     @Test func providerMarksAreBundled() {
         for id in ["claude", "codex", "gemini", "opencode", "github"] {
             #expect(AgentMark.has(id))
-            #expect(Bundle.module.image(forResource: AgentMark.assets[id] ?? "") != nil)
+            #expect(AgentMark.image(id) != nil)
         }
         #expect(!AgentMark.has("someone-else"))
     }
