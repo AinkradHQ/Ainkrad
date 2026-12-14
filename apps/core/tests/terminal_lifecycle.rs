@@ -233,3 +233,36 @@ async fn shell_titles_name_a_terminal_until_renamed_and_its_last_line_outlives_i
     let listed = app.get("/api/terminals").token(&token).await.json();
     assert_eq!(listed[0]["last_line"], "about to fail");
 }
+
+#[laravel::test]
+async fn when_the_sizing_viewer_leaves_the_newest_one_left_takes_over(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (_terminals, _machine) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    let id = open(&app, &token, &runner_id).await;
+
+    // A types, so its 100x30 is in use; B attaches at 90x20 and is letterboxed.
+    let mut a = Viewer::attach(&core, &token, &id, None).await;
+    a.until_seen("live").await;
+    a.resize(100, 30).await;
+    a.type_line("stty size").await;
+    a.until_output("30 100").await;
+    let mut b = Viewer::attach(&core, &token, &id, None).await;
+    b.until_seen("live").await;
+    b.starts_in_order();
+    b.resize(90, 20).await;
+
+    // A leaves: B sets the size now, with its own, and the shell sees it.
+    a.ws.close(None).await.unwrap();
+    let mine = json!({ "t": "size", "cols": 90, "rows": 20, "mine": true });
+    while !b.texts.contains(&mine) {
+        b.step().await;
+    }
+    b.type_line("stty size").await;
+    b.until_output("20 90").await;
+}

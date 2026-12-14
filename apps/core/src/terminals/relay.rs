@@ -76,6 +76,8 @@ struct Viewer {
     next: Option<u64>,
     after: Option<u64>,
     size: Option<(u16, u16)>,
+    /// The size changed while it waited for its replay: it hears the new one after `live`.
+    missed_size: bool,
 }
 
 /// One terminal's activity, for the idle sweep.
@@ -131,17 +133,27 @@ impl Relay {
                 next: None,
                 after,
                 size: None,
+                missed_size: false,
             },
         );
         live.active = Instant::now();
         Some((viewer, receiver))
     }
 
-    pub fn leave(&self, id: &str, viewer: u64) {
-        if let Some(live) = self.lock().get_mut(id) {
-            live.viewers.remove(&viewer);
-            live.active = Instant::now();
+    /// `viewer` left. When it set the size, the newest viewer still attached takes over
+    /// (preferring one that sent its size); returns the size to apply, if it changed.
+    pub fn leave(&self, id: &str, viewer: u64) -> Option<(u16, u16)> {
+        let mut terms = self.lock();
+        let live = terms.get_mut(id)?;
+        live.viewers.remove(&viewer);
+        live.active = Instant::now();
+        if live.sizer != Some(viewer) {
+            return None;
         }
+        let sized = live.viewers.iter().filter(|(_, v)| v.size.is_some());
+        let next =
+            (sized.map(|(id, _)| *id).max()).or_else(|| live.viewers.keys().max().copied())?;
+        live.claim(next)
     }
 
     /// Live output; `false` for a terminal Core doesn't relay.
@@ -162,6 +174,7 @@ impl Relay {
         let Some(live) = terms.get_mut(id) else {
             return;
         };
+        let ((cols, rows), by) = (live.size, live.sizer);
         let Some(v) = live.viewers.get_mut(&viewer).filter(|v| v.next.is_none()) else {
             return;
         };
@@ -180,6 +193,9 @@ impl Relay {
             .queue
             .try_send(Out::Event(AttachEvent::Live { offset: end }))
             .is_ok();
+        if std::mem::take(&mut v.missed_size) {
+            sent &= v.queue.try_send(Out::Size { cols, rows, by }).is_ok();
+        }
         v.next = Some(end);
         if !sent {
             live.viewers.remove(&viewer);
@@ -312,10 +328,15 @@ impl Live {
         if let Some(size) = changed {
             self.size = size;
         }
-        let (cols, rows) = self.size;
-        let by = self.sizer;
-        self.viewers
-            .retain(|_, v| v.queue.try_send(Out::Size { cols, rows, by }).is_ok());
+        let ((cols, rows), by) = (self.size, self.sizer);
+        // A viewer still waiting for its replay hears it after `live`, so that order holds.
+        self.viewers.retain(|_, v| {
+            if v.next.is_none() {
+                v.missed_size = true;
+                return true;
+            }
+            v.queue.try_send(Out::Size { cols, rows, by }).is_ok()
+        });
         changed
     }
 }

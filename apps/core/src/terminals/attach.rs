@@ -115,7 +115,9 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
             },
         }
     }
-    relay.leave(&id, viewer);
+    if let Some(size) = relay.leave(&id, viewer) {
+        hub.send(&runner, resize(&id, size)).await;
+    }
 }
 
 fn resize(id: &str, (cols, rows): (u16, u16)) -> Down {
