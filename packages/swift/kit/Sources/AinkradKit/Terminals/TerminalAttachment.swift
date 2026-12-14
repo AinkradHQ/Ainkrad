@@ -265,8 +265,10 @@ extension CoreConnection {
 }
 
 /// `URLSessionWebSocketTask` as a `TerminalSocket`.
-private final class WebSocket: TerminalSocket {
-    let task: URLSessionWebSocketTask
+private actor WebSocket: TerminalSocket {
+    nonisolated let task: URLSessionWebSocketTask
+    /// The first frame, read to prove the upgrade, handed out by the first `receive`.
+    private var first: TerminalMessage?
 
     init(_ task: URLSessionWebSocketTask) {
         self.task = task
@@ -274,12 +276,12 @@ private final class WebSocket: TerminalSocket {
         task.resume()
     }
 
-    /// Waits for the upgrade by pinging once. Refused: 404 unknown and 409 ended are for good, 503 is an offline machine.
+    /// Waits for the upgrade by reading Core's first frame (always `size`). Not a ping: Core answers one only when it
+    /// next writes, so a quiet terminal never would (the screen then stood at a bare cursor). Refused: 404 unknown and
+    /// 409 ended are for good, 503 is an offline machine.
     func opened() async throws {
         do {
-            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-                task.sendPing { error in error.map { done.resume(throwing: $0) } ?? done.resume() }
-            }
+            first = Self.message(try await task.receive())
         } catch {
             switch (task.response as? HTTPURLResponse)?.statusCode {
             case 404, 409: throw TerminalGone()
@@ -297,7 +299,15 @@ private final class WebSocket: TerminalSocket {
     }
 
     func receive() async throws -> TerminalMessage {
-        switch try await task.receive() {
+        if let first {
+            self.first = nil
+            return first
+        }
+        return Self.message(try await task.receive())
+    }
+
+    private static func message(_ message: URLSessionWebSocketTask.Message) -> TerminalMessage {
+        switch message {
         case .data(let data): .binary(data)
         case .string(let text): .text(text)
         @unknown default: .text("")
@@ -306,5 +316,5 @@ private final class WebSocket: TerminalSocket {
 
     var closeCode: Int { task.closeCode.rawValue }
 
-    func close() { task.cancel(with: .normalClosure, reason: nil) }
+    nonisolated func close() { task.cancel(with: .normalClosure, reason: nil) }
 }
