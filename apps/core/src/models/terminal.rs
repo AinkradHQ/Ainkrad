@@ -54,8 +54,8 @@ impl EndReason {
 #[derive(Default)]
 pub struct Live {
     pub last_line: Option<String>,
+    /// Its shell's title, already left out for a renamed terminal ([`crate::terminals::Relay::title`]).
     pub title: Option<String>,
-    pub path: Option<String>,
 }
 
 /// A terminal on a machine: metadata only, never its output.
@@ -83,7 +83,7 @@ pub struct Terminal {
 
 impl Terminal {
     /// The terminal as the API shows it, with what Core holds only in memory: its last line, the
-    /// title its shell set (over a label, never over a rename) and its folder if not stored yet.
+    /// title its shell set (over a label, never over a rename).
     /// `online` corrects a row still `running` whose machine isn't linked (after Core restarts).
     pub fn to_api(&self, online: bool, live: Live) -> api::Terminal {
         let state = match self.state {
@@ -91,12 +91,12 @@ impl Terminal {
             TermState::Running | TermState::MachineOffline => api::TerminalState::MachineOffline,
             TermState::Ended => api::TerminalState::Ended,
         };
-        let shell_title = live.title.filter(|_| !self.renamed);
         api::Terminal {
             id: self.id.clone().into(),
             runner_id: self.runner_id.clone().into(),
             folder: self.folder.0.clone(),
-            title: shell_title.unwrap_or_else(|| self.title.clone()),
+            // The relay already left out a renamed terminal's shell title.
+            title: live.title.unwrap_or_else(|| self.title.clone()),
             state,
             last_line: live.last_line,
             reason: self.reason.map(Into::into),
@@ -107,7 +107,7 @@ impl Terminal {
             created_at: self.created_at,
             updated_at: self.updated_at,
             ended_at: self.ended_at,
-            path: self.path.clone().or(live.path),
+            path: self.path.clone(),
         }
     }
 

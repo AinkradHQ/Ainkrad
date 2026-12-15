@@ -155,3 +155,43 @@ async fn a_terminal_relays_resizes_replays_and_exits(app: Application) {
         .await
         .assert_status(404);
 }
+
+#[laravel::test]
+async fn a_terminal_that_cant_start_ends_as_failed_not_running(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (_terminals, _machine) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    // A session on this machine whose folder was never made there: the machine says so at
+    // once, maybe before Core is done answering the POST.
+    let project = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "demo" }))
+        .await
+        .json();
+    let session = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": project["id"], "agent": "claude", "prompt": "hi", "runner_id": runner_id }))
+        .await
+        .json();
+    let body = json!({ "runner_id": runner_id, "folder": { "kind": "session", "id": session["id"] }, "cols": 80, "rows": 24 });
+    let created = app.post("/api/terminals").token(&token).json(body).await;
+    created.assert_status(201);
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    until("it ended", async || {
+        terminal(&app, &token, &id).await["state"] == "ended"
+    })
+    .await;
+    let ended = terminal(&app, &token, &id).await;
+    assert_eq!(ended["reason"], "failed");
+    assert!(
+        ended["error"].as_str().unwrap().contains("no folder"),
+        "{ended}"
+    );
+}

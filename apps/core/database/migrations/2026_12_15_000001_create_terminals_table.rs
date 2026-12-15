@@ -7,6 +7,8 @@ use laravel::db::AnyTransaction;
 /// titles. On a database that ran them it starts the table over and drops the terminal events
 /// that carried those titles; a terminal still running is closed by its machine's next hello.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    // The drop and the event delete below only matter on a database that ran the pre-merge
+    // migrations; on a new one they change nothing.
     tx.schema().drop_if_exists("terminals").await?;
     tx.schema()
         .create("terminals", |table| {

@@ -1,11 +1,11 @@
-use ainkrad_protocol::api::{self, TerminalFolder};
+use ainkrad_protocol::api::{self, MAX_CELLS, TerminalFolder};
 use ainkrad_protocol::ids::{ProjectId, SessionId};
 use ainkrad_protocol::link::term::Signal;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::response::{IntoResponse, Response};
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
-use laravel::validation::invalid;
+use laravel::validation::{Rule, Rules, ValidatesRequest, invalid};
 use tokio::sync::{broadcast, oneshot};
 
 use crate::http::errors::problem;
@@ -14,19 +14,34 @@ use crate::models::{Device, EndReason, Kind, TermState, Terminal};
 use crate::terminals::{self, NewTerminal, Relay, attach};
 
 #[laravel::input]
-#[validate(authenticated)]
 pub struct Open {
     #[validate(required, exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     runner_id: String,
     folder: FolderInput,
-    #[validate(required, min_value(1), max_value(1000))]
+    /// 1 to [`MAX_CELLS`] (see `rules`).
+    #[validate(required, min_value(1))]
     cols: u16,
-    #[validate(required, min_value(1), max_value(1000))]
+    #[validate(required, min_value(1))]
     rows: u16,
     #[validate(max_length(100))]
     title: Option<String>,
 }
 
+/// The size limit comes from the protocol's [`MAX_CELLS`]: `#[validate]` takes only literals.
+impl ValidatesRequest for Open {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        request.authenticated().await
+    }
+
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(rules
+            .field("cols", [Rule::max_value(MAX_CELLS)])
+            .field("rows", [Rule::max_value(MAX_CELLS)]))
+    }
+}
+
+/// Local twins of the protocol's folder kinds and signals: validation needs the framework's
+/// `Enum` derive, and the protocol crate doesn't depend on the framework.
 #[laravel::input]
 pub struct FolderInput {
     #[validate(required)]

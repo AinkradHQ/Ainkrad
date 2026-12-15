@@ -23,9 +23,8 @@ const QUEUE: usize = 64;
 /// Every live terminal Core knows, by id.
 pub struct Relay {
     terms: Mutex<HashMap<String, Live>>,
-    /// What outlives a terminal's relaying until its row is removed: its last line, so an ended
-    /// row still shows it, and its folder.
-    kept: Mutex<HashMap<String, Kept>>,
+    /// The last line of each ended terminal, until its row is removed, so the row still shows it.
+    kept: Mutex<HashMap<String, String>>,
     next: AtomicU64,
     lines: broadcast::Sender<TerminalLine>,
 }
@@ -56,13 +55,6 @@ pub enum Out {
     End(AttachEvent),
     /// Close with this code and reason.
     Gone(u16, &'static str),
-}
-
-/// See [`Relay::kept`].
-#[derive(Default)]
-struct Kept {
-    line: Option<String>,
-    path: Option<String>,
 }
 
 struct Live {
@@ -270,23 +262,15 @@ impl Relay {
 
     pub fn last_line(&self, id: &str) -> Option<String> {
         let live = self.lock().get(id).and_then(|live| live.last_line.clone());
-        live.or_else(|| self.kept().get(id).and_then(|k| k.line.clone()))
+        live.or_else(|| self.kept().get(id).cloned())
     }
 
-    /// The title its shell set, unless it was renamed.
+    /// The title its shell set, unless it was renamed. The one place that rule lives.
     pub fn title(&self, id: &str) -> Option<String> {
         self.lock().get(id).and_then(Live::shell_title)
     }
 
-    pub fn path(&self, id: &str) -> Option<String> {
-        self.kept().get(id).and_then(|k| k.path.clone())
-    }
-
-    pub fn set_path(&self, id: &str, path: String) {
-        self.kept().entry(id.to_owned()).or_default().path = Some(path);
-    }
-
-    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<String, Kept>> {
+    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
         self.kept
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -312,7 +296,7 @@ impl Relay {
         let live = self.lock().remove(id);
         if let Some(live) = live {
             if let Some(line) = &live.last_line {
-                self.kept().entry(id.to_owned()).or_default().line = Some(line.clone());
+                self.kept().insert(id.to_owned(), line.clone());
             }
             for viewer in live.viewers.values() {
                 let _ = viewer.queue.try_send(Out::End(exit.clone()));

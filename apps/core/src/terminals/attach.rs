@@ -95,7 +95,8 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
                         continue;
                     }
                     if data.len() > MAX_INPUT_FRAME {
-                        close(&mut socket, TOO_BIG, "Input frames hold 64 KiB at most.").await;
+                        let said = format!("Input frames hold {} KiB at most.", MAX_INPUT_FRAME / 1024);
+                        close(&mut socket, TOO_BIG, &said).await;
                         break;
                     }
                     match pace.wait(data.len()) {

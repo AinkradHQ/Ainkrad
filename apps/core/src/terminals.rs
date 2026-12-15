@@ -75,7 +75,6 @@ fn live(relay: &Relay, id: &str) -> LiveTerminal {
     LiveTerminal {
         last_line: relay.last_line(id),
         title: relay.title(id),
-        path: relay.path(id),
     }
 }
 
@@ -86,9 +85,8 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         return Err(problem(503, "That machine isn't connected."));
     }
     let (folder, label) = resolve(&new).await?;
-    let id = String::from(TerminalId::generate());
-    // One transaction: the cap is counted under the machine's row lock, and a machine that
-    // drops before it hears `term.open` leaves nothing behind (503).
+    // The cap is counted under the machine's row lock. The row commits before the machine
+    // hears `term.open`, so anything it says back (opened, a fast "couldn't start") finds it.
     let mut terminal = db::transaction(async |_| {
         db::table("devices")
             .filter(db::col("id").eq(&new.runner_id))
@@ -105,7 +103,7 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         // A title given here is a label (a restart keeps the old one); only a rename locks
         // the shell's title out.
         let terminal = create!(Terminal {
-            id: id.clone(),
+            id: String::from(TerminalId::generate()),
             runner_id: new.runner_id.clone(),
             folder: Json(new.folder.clone()),
             title: new.title.clone().unwrap_or_else(|| label.clone()),
@@ -114,23 +112,20 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         })
         .await?;
         event_log::append("terminal.created", &terminal.id, terminal.to_event()).await?;
-        relay.track(&id, &new.runner_id, (new.cols, new.rows), false);
-        let frame = Down::TermOpen(term::Open {
-            term_id: id.clone().into(),
-            folder: folder.clone(),
-            cols: new.cols,
-            rows: new.rows,
-        });
-        if !hub.send(&new.runner_id, frame).await {
-            relay.ended(&id, AttachEvent::Unknown);
-            return Err(problem(503, "That machine isn't connected."));
-        }
         Ok(terminal)
     })
     .await?;
-    // Its folder may have come back before this row was committed.
-    if let Some(path) = relay.path(&id) {
-        update!(terminal { path: Some(path) }).await?;
+    relay.track(&terminal.id, &new.runner_id, (new.cols, new.rows), false);
+    let frame = Down::TermOpen(term::Open {
+        term_id: terminal.id.clone().into(),
+        folder,
+        cols: new.cols,
+        rows: new.rows,
+    });
+    if !hub.send(&new.runner_id, frame).await {
+        let error = Some("The machine went offline before it could open it.".to_owned());
+        finish(&mut terminal, EndReason::Failed, None, None, error).await?;
+        return Err(problem(503, "That machine isn't connected."));
     }
     Ok(terminal)
 }
@@ -241,10 +236,9 @@ pub async fn end(terminal: &mut Terminal, reason: EndReason) -> laravel::Result<
     Ok(())
 }
 
-/// A machine opened a terminal in `path`: kept for `GET /terminals` (a path, not output).
+/// A machine opened a terminal in `path`: stored, it's a path, not output.
 pub async fn opened(runner: &str, opened: term::Opened) -> laravel::Result<()> {
     let id = opened.term_id.as_str();
-    services().await?.1.set_path(id, opened.path.clone());
     let found = Terminal::query()
         .filter(Terminal::id.eq(id) & Terminal::runner_id.eq(runner))
         .first()
