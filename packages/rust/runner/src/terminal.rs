@@ -226,6 +226,10 @@ impl Term {
 
 /// Whenever a terminal goes (its shell exited, or the runner is unwinding), whatever it left
 /// running goes too.
+///
+/// A runner killed outright (SIGKILL) gets no chance: its shells see the hangup of their
+/// closed terminal, but a `nohup` job survives. Linux's parent-death signal would cover it,
+/// but it is set in the child between fork and exec (`pre_exec`), which needs `unsafe`.
 impl Drop for Term {
     fn drop(&mut self) {
         session::kill(self.pid);

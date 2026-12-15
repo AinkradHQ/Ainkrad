@@ -110,8 +110,12 @@ impl Frames {
     async fn take(mut self, mut from_core: mpsc::Receiver<Down>, hello: impl Fn() -> Up) {
         while let Some(frame) = from_core.recv().await {
             // Frames can carry logins and tokens: log the type only. Keystrokes aren't logged.
-            if !matches!(frame, Down::TermInput(_)) {
-                tracing::info!(frame = frame_type(&frame), "frame from Core");
+            match frame {
+                Down::TermInput(_) => {}
+                Down::TermResize(_) | Down::TermAttach(_) => {
+                    tracing::debug!(frame = frame_type(&frame), "frame from Core");
+                }
+                _ => tracing::info!(frame = frame_type(&frame), "frame from Core"),
             }
             match frame {
                 Down::RunnerSlots { req, slots } => {

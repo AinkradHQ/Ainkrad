@@ -305,10 +305,10 @@ mod tests {
     #[test]
     fn the_shell_title_is_read_from_osc_even_when_split() {
         let mut line = Line::default();
-        line.saw(b"\x1b]0;ahmed@box: ~/harbor\x07$ ");
+        line.saw(b"\x1b]0;user@host: ~/harbor\x07$ ");
         assert_eq!(
             line.take(true),
-            Some((Some("$".into()), Some("ahmed@box: ~/harbor".into())))
+            Some((Some("$".into()), Some("user@host: ~/harbor".into())))
         );
         // Cut between two chunks, ended by ST; an icon-only title (OSC 1) is not one.
         line.saw(b"\x1b]1;icon\x07\x1b]2;vim no");
