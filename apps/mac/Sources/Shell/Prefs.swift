@@ -144,7 +144,7 @@ enum Prefs {
     static let railHidden = Pref(key: "mac.terminals.railHidden", initial: false)
     /// The machine ⌘T opens on: the last one used, by id.
     static let terminalMachine = Pref(key: "mac.terminals.machine", initial: "")
-    static let terminalSizes = 10...16
+    static let terminalSizes = 9...32
 
     /// What every terminal draws with now.
     static func terminalStyle(_ defaults: UserDefaults, reduceMotion: Bool) -> TerminalStyle {
