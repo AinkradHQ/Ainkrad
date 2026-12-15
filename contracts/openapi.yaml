@@ -1208,7 +1208,7 @@ paths:
                 folder: { $ref: "#/components/schemas/TerminalFolder" }
                 cols: { type: integer, minimum: 1, maximum: 1000 }
                 rows: { type: integer, minimum: 1, maximum: 1000 }
-                title: { type: string, maxLength: 100, description: "Home, the project and repo, or the session's title when left out" }
+                title: { type: string, maxLength: 100, description: "Its label; Home, the project and repo, or the session's title when left out. Not a rename: the shell's title still shows over it (Restart passes the old name here)" }
       responses:
         "201":
           description: Opened
@@ -1225,16 +1225,16 @@ paths:
       operationId: streamTerminalLines
       tags: [Terminals]
       summary: |
-        Live last lines as Server-Sent Events: `event: terminal.line`, `data: TerminalLine`. It starts with
-        every line Core holds, then each change (at most two a second per terminal). Lines are never stored:
-        no ids, no resume.
+        Live rows as Server-Sent Events: `event: terminal.line`, `data: TerminalLine` (the last line and, for
+        an unrenamed terminal, its shell's title). It starts with every row Core holds, then each change (at
+        most two a second per terminal). Never stored: no ids, no resume.
       responses:
         "200":
           description: The stream
           content:
             text/event-stream:
               schema: { type: string }
-              example: "event: terminal.line\ndata: {\"id\":\"trm_01JF92…\",\"text\":\"Compiling core v0.1.0\"}\n\n"
+              example: "event: terminal.line\ndata: {\"id\":\"trm_01JF92…\",\"text\":\"Compiling core v0.1.0\",\"title\":\"cargo build\"}\n\n"
 
   /terminals/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -1328,16 +1328,22 @@ paths:
           changes (`mine: false` → "Sized by another device"); `{"t":"reset","offset"}` when `after` is no
           longer held: clear the screen, the whole ring (1 MB) follows from `offset`; `{"t":"live","offset"}`
           when the replay is over (`offset` = its end, where live output starts; sent even when nothing was
-          replayed); `{"t":"exit","reason","code"?,"signal"?}` when it ends, then close 1000.
+          replayed); `{"t":"exit","reason","code"?,"signal"?,"error"?}` when it ends (`error`: why it couldn't start, for
+          `failed`), then close 1000.
         - **Text, app → Core (JSON):** `{"t":"resize","cols","rows"}`, and `{"t":"claim"}` ("Take it back":
           this socket sets the size from now on, with its last resize). The last socket that typed or
-          claimed sets the size: a resize from another socket waits until it types or claims.
+          claimed sets the size: a resize from another socket waits until it types or claims. A socket that
+          attaches while no attached socket sets the size sets it (`mine: true`), and when the sizing socket
+          leaves, the newest one left takes over. Every input byte counts as typing, so only the socket
+          whose last `size` said `mine: true` answers terminal queries (DA, DSR); the others send nothing
+          on their own. Attaching counts as use: it resets the idle clock and clears `closes_at`.
 
         Every attach goes in this order: `size` → `reset` (only when `after` is gone) → replayed bytes
         (history, from `after` or the whole ring when left out) → `live` → live bytes. Replayed bytes must
         never answer terminal queries; live ones may.
-        Close codes: 4001 this socket fell behind (attach again with `after`), 4002 the machine went offline
-        (attach again when it is back).
+        Close codes: 1000 the terminal ended (after `exit`, or at once when it ended as you attached), 1009
+        an input frame over 64 KiB, 4001 this socket fell behind (attach again with `after`), 4002 the
+        machine went offline (attach again when it is back).
       parameters:
         - { name: after, in: query, description: "The offset you hold output up to", schema: { type: integer, minimum: 0 } }
       responses:
@@ -1760,7 +1766,7 @@ components:
             login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
-            Terminal, never with last_line), terminal.deleted (data: {id}). Clients skip kinds they don't know.
+            Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}). Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }
 
@@ -1770,8 +1776,8 @@ components:
       description: "Where a terminal opens. home; project {id, repo?} (a checkout of that repo, the first when left out, made on the machine beside the sessions' worktrees); session {id, repo?} (its worktree; the session must run on that machine). Clients skip kinds they don't know."
       properties:
         kind: { type: string, enum: [home, project, session] }
-        id: { type: string, description: "The project or session" }
-        repo: { type: string, description: "One of its repos, by name" }
+        id: { type: string, maxLength: 64, description: "The project or session (required for those kinds)" }
+        repo: { type: string, maxLength: 100, description: "One of its repos, by name" }
     Terminal:
       type: object
       required: [id, runner_id, folder, title, state, created_at, updated_at]
@@ -1779,7 +1785,7 @@ components:
         id: { type: string, example: "trm_01JF92…" }
         runner_id: { type: string }
         folder: { $ref: "#/components/schemas/TerminalFolder" }
-        title: { type: string }
+        title: { type: string, description: "The folder's label (Home, the project and repo, or the session's title) or the name a person gave it; never a shell's title. GET /terminals shows the live shell title here instead for a terminal no one renamed; events never do" }
         state: { type: string, enum: [running, machine_offline, ended], description: "machine_offline: its machine's link is down; it comes back running, or ends with reason machine_restarted" }
         last_line: { type: string, description: "The last line it printed, without colours. REST only: never in events, never stored" }
         reason: { type: string, enum: [exited, ended, idle, machine_restarted, failed], description: "Why it ended" }
@@ -1790,12 +1796,15 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
+        path: { type: string, description: "Its folder on the machine, absolute, once the machine opened it (Copy Folder Path)" }
     TerminalLine:
       type: object
-      required: [id, text]
+      required: [id]
+      description: "A row's live state: each event carries both current values, never stored."
       properties:
         id: { type: string }
-        text: { type: string }
+        text: { type: string, description: "Its last non-empty printed line, escapes stripped; absent until it printed one" }
+        title: { type: string, description: "The title its shell set (OSC 0/2), only for a terminal no one renamed: show it over Terminal.title. Absent when none" }
   examples:
     Project:
       value:

@@ -100,7 +100,9 @@ pub struct Terminal {
     pub runner_id: DeviceId,
     /// Where it opened.
     pub folder: TerminalFolder,
-    /// Shown in lists; renamed with `PATCH`.
+    /// Its name: the folder's label (Home, the project and repo, or the session's title), or
+    /// the one a person gave it. Show the live shell title from `GET /terminals/lines` or
+    /// `GET /terminals` over a label, never over a rename.
     pub title: String,
     /// Running, machine offline or ended.
     pub state: TerminalState,
@@ -130,6 +132,9 @@ pub struct Terminal {
     /// When it ended; Core removes it an hour later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Timestamp>,
+    /// Its folder on the machine, once the machine opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// One line of `GET /api/terminals/lines` (SSE `terminal.line`).
@@ -137,8 +142,13 @@ pub struct Terminal {
 pub struct TerminalLine {
     /// The terminal.
     pub id: TerminalId,
-    /// Its last printed line, without colours.
-    pub text: String,
+    /// Its last non-empty printed line, without colours or escapes, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The title its shell set (OSC 0 or 2) for an unrenamed terminal, when it set one: show it
+    /// in place of `title`. Never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A text frame from Core on the attach socket.
@@ -176,6 +186,9 @@ pub enum AttachEvent {
         /// The signal that killed the shell.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signal: Option<String>,
+        /// Why it couldn't start, for `failed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// A frame this build does not know.
     #[serde(other)]

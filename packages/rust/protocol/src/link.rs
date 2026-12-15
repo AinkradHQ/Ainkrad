@@ -90,6 +90,9 @@ pub enum Up {
     /// A terminal ended, or couldn't start.
     #[serde(rename = "term.exit")]
     TermExit(term::Exit),
+    /// A terminal opened, in this folder.
+    #[serde(rename = "term.opened")]
+    TermOpened(term::Opened),
     /// A terminal's last printed line and the title its shell set; throttled.
     #[serde(rename = "term.line")]
     TermLine(term::Line),

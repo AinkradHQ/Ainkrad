@@ -27,6 +27,12 @@ pub const FLUSH_AT: usize = 32 * 1024;
 /// The most terminals one machine runs at once.
 pub const MAX_PER_MACHINE: usize = 32;
 
+/// What a person reads when a machine is at [`MAX_PER_MACHINE`], from Core or the machine.
+#[must_use]
+pub fn too_many() -> String {
+    format!("This machine has {MAX_PER_MACHINE} terminals open: end one first.")
+}
+
 const OUTPUT: u8 = 1;
 const REPLAY: u8 = 2;
 const INPUT: u8 = 3;
@@ -141,6 +147,15 @@ pub struct Line {
     /// The title its shell or program set (OSC 0 or 2), without control characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+}
+
+/// The terminal's shell started, in `path`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    /// The terminal.
+    pub term_id: TerminalId,
+    /// Its folder on the machine, absolute.
+    pub path: String,
 }
 
 /// The terminal ended, or never started.
