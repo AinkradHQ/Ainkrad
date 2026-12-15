@@ -5,7 +5,7 @@
 use std::io::{IsTerminal, Write};
 
 use ainkrad_protocol::api::{
-    AttachEvent, Runner, Session, Terminal, TerminalState, read_output_frame,
+    AttachEvent, EndReason, Runner, Session, Terminal, TerminalState, read_output_frame,
 };
 use ainkrad_runner::{Error, Result};
 use futures_util::{SinkExt, StreamExt};
@@ -89,11 +89,10 @@ pub fn open(at: Where<'_>, size: Option<(u16, u16)>) -> Result<()> {
     let (cols, rows) = size.or_else(screen).unwrap_or((80, 24));
     let body = json!({ "runner_id": runner_id, "folder": folder, "cols": cols, "rows": rows });
     let terminal: Terminal = connection.send("POST", "/api/terminals", Some(&body))?;
-    eprintln!(
-        "Opened {} ({}). Ctrl-] detaches.",
-        terminal.title, terminal.id
-    );
-    attach_to(&connection, terminal.id.as_str(), size)
+    let machines: Vec<Runner> = connection.get("/api/runners").unwrap_or_default();
+    let machine = machine_name(&machines, Some(terminal.runner_id.to_string()));
+    eprintln!("Opened {} ({machine}). Ctrl-] detaches.", terminal.id);
+    attach_to(&connection, terminal.id.as_str(), size, None)
 }
 
 fn only_machine(connection: &Connection) -> Result<String> {
@@ -117,16 +116,24 @@ fn only_machine(connection: &Connection) -> Result<String> {
 /// `ainkrad terminal attach <id> [--size]`.
 pub fn attach(id: &str, size: Option<(u16, u16)>) -> Result<()> {
     let connection = Connection::load()?;
-    eprintln!("Attached to {id}. Ctrl-] detaches.");
-    attach_to(&connection, id, size)
+    // Said once Core let it attach, not before.
+    let hello = format!("Attached to {id}. Ctrl-] detaches.");
+    attach_to(&connection, id, size, Some(hello))
 }
 
 /// `ainkrad terminal end <id>`.
 pub fn end(id: &str) -> Result<()> {
     let connection = Connection::load()?;
-    connection.request("DELETE", &format!("/api/terminals/{id}"), None)?;
-    println!("Ended {id}.");
-    Ok(())
+    match connection.request("DELETE", &format!("/api/terminals/{id}"), None) {
+        Err(Error::Core(said)) if said.starts_with("Not found") => Err(Error::Cli(format!(
+            "No terminal {id}. See: ainkrad terminals"
+        ))),
+        other => {
+            other?;
+            println!("Ended {id}.");
+            Ok(())
+        }
+    }
 }
 
 /// This terminal's size, when stdout is one.
@@ -135,36 +142,53 @@ fn screen() -> Option<(u16, u16)> {
     (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
 }
 
-fn attach_to(connection: &Connection, id: &str, size: Option<(u16, u16)>) -> Result<()> {
+fn attach_to(
+    connection: &Connection,
+    id: &str,
+    size: Option<(u16, u16)>,
+    hello: Option<String>,
+) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| Error::Cli(e.to_string()))?;
     let tty = std::io::stdin().is_terminal();
     let _raw = tty.then(Raw::new).flatten();
-    let ended = runtime.block_on(relay(connection, id, size, tty));
+    let ended = runtime.block_on(relay(connection, id, size, tty, hello));
     // Not a plain drop: a read of stdin still pending would hold it until the next key.
     runtime.shutdown_background();
     drop(_raw);
     match ended? {
         Ended::Detached => eprintln!("\r\nDetached. Attach again: ainkrad terminal attach {id}"),
-        Ended::Exit(AttachEvent::Exit {
-            reason,
-            code,
-            signal,
-        }) => {
-            let how = match (code, signal) {
-                (Some(code), _) => format!("exit code {code}"),
-                (_, Some(signal)) => format!("signal {signal}"),
-                _ => serde_json::to_string(&reason)
-                    .unwrap_or_default()
-                    .replace('"', ""),
-            };
-            eprintln!("\r\nThe terminal ended ({how}).");
-        }
-        Ended::Exit(_) => eprintln!("\r\nThe terminal ended."),
+        Ended::Exit(exit) => eprintln!("\r\n{}", ended_how(&exit)),
     }
     Ok(())
+}
+
+/// How a terminal ended, in one sentence. This command never ends one itself (Ctrl-]
+/// detaches), so an `ended` reason came from somewhere else.
+fn ended_how(exit: &AttachEvent) -> String {
+    let AttachEvent::Exit {
+        reason,
+        code,
+        signal,
+        error,
+    } = exit
+    else {
+        return "The terminal ended.".into();
+    };
+    match (reason, code, signal) {
+        (EndReason::Failed, ..) => format!(
+            "The terminal couldn't start: {}",
+            error.as_deref().unwrap_or("its machine didn't say why.")
+        ),
+        (EndReason::Ended, ..) => "The terminal was ended from another device.".into(),
+        (EndReason::Idle, ..) => "The terminal closed after a day unwatched and idle.".into(),
+        (EndReason::MachineRestarted, ..) => "The terminal ended: its machine restarted.".into(),
+        (_, Some(code), _) => format!("The terminal ended (exit code {code})."),
+        (_, _, Some(signal)) => format!("The terminal ended (signal {signal})."),
+        _ => "The terminal ended.".into(),
+    }
 }
 
 enum Ended {
@@ -182,6 +206,7 @@ async fn relay(
     id: &str,
     size: Option<(u16, u16)>,
     tty: bool,
+    mut hello: Option<String>,
 ) -> Result<Ended> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut resized = signal(SignalKind::window_change()).map_err(|e| Error::Cli(e.to_string()))?;
@@ -191,6 +216,9 @@ async fn relay(
     let mut out = std::io::stdout();
     loop {
         let mut socket = connect(connection, id, after).await?;
+        if let Some(hello) = hello.take() {
+            eprintln!("{hello}");
+        }
         if let Some((cols, rows)) = size.or_else(|| tty.then(screen).flatten()) {
             send_resize(&mut socket, cols, rows).await?;
         }
@@ -311,6 +339,44 @@ pub fn parse_size(text: &str) -> std::result::Result<(u16, u16), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn endings_read_as_sentences() {
+        use ainkrad_protocol::api::{AttachEvent, EndReason};
+        let exit = |reason, code, error: Option<&str>| AttachEvent::Exit {
+            reason,
+            code,
+            signal: None,
+            error: error.map(Into::into),
+        };
+        assert_eq!(
+            super::ended_how(&exit(EndReason::Exited, Some(3), None)),
+            "The terminal ended (exit code 3)."
+        );
+        assert_eq!(
+            super::ended_how(&exit(EndReason::Ended, None, None)),
+            "The terminal was ended from another device."
+        );
+        assert_eq!(
+            super::ended_how(&exit(
+                EndReason::Failed,
+                None,
+                Some("This AI Session has no folder on this machine.")
+            )),
+            "The terminal couldn't start: This AI Session has no folder on this machine."
+        );
+    }
+
+    #[test]
+    fn a_project_and_a_session_reach_the_command_own_check() {
+        use clap::Parser;
+        let parsed =
+            crate::cli::Cli::try_parse_from(["ainkrad", "terminal", "open", "-p", "x", "-s", "y"]);
+        assert!(
+            parsed.is_ok(),
+            "clap no longer refuses it; `open` says it in its own words"
+        );
+    }
+
     #[test]
     fn sizes_read_as_cols_by_rows() {
         assert_eq!(super::parse_size("100x30"), Ok((100, 30)));

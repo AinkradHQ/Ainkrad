@@ -243,7 +243,7 @@ pub enum TerminalCommand {
         #[arg(short, long)]
         machine: Option<String>,
         /// Open in a checkout of this project's repo.
-        #[arg(short, long, conflicts_with = "session")]
+        #[arg(short, long)]
         project: Option<String>,
         /// Which of its repos (or of the session's), by name; the first if left out.
         #[arg(long)]
