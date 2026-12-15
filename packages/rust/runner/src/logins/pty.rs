@@ -131,14 +131,22 @@ static CODE_PROMPT: LazyLock<Regex> =
 static URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https://[^\s"'<>]+"#).expect("a valid pattern"));
 
-/// Colours, cursor moves and carriage returns: what a terminal draws but doesn't show as text.
+/// What a terminal draws but doesn't show as text: CSI (colours, cursor moves), OSC (titles,
+/// links), DCS/SOS/PM/APC strings, every other escape (keypad `ESC =`, charsets `ESC ( B`), and
+/// control characters other than newline and tab.
 #[allow(
     clippy::expect_used,
     reason = "a constant pattern; the login tests compile it"
 )]
 static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b[@-_]|\r")
-        .expect("a valid pattern")
+    Regex::new(concat!(
+        r"\x1b\[[0-?]*[ -/]*[@-~]",
+        r"|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?",
+        r"|\x1b[PX^_][^\x1b]*(\x1b\\)?",
+        r"|\x1b[ -/]*[0-~]",
+        r"|[\x00-\x08\x0b-\x1a\x1c-\x1f\x7f]",
+    ))
+    .expect("a valid pattern")
 });
 
 /// A whole escape at the start of the text, to tell one cut off at the end of a chunk.
@@ -280,5 +288,9 @@ mod tests {
         assert_eq!(shown_part(b"link \x1b]8;;https://x\x07"), 20);
         // Joined back, a split escape still strips.
         assert_eq!(plain("Paste \x1b[1mcode\x1b[0m:"), "Paste code:");
+        // Keypad mode, charsets, a DCS string and stray controls (a powerlevel10k prompt).
+        assert_eq!(plain("╰─ ─╯\x1b="), "╰─ ─╯");
+        assert_eq!(plain("\x1b(Bok\x1b)0\x0f\x07"), "ok");
+        assert_eq!(plain("a\x1bP1$r0m\x1b\\b\r\n\tc"), "ab\n\tc");
     }
 }

@@ -1,6 +1,7 @@
 //! Terminals: one login shell per terminal, on its own pseudo-terminal, inside this process.
-//! Each shell leads its own session and process group, sees only an allow-listed environment,
-//! and is killed when the machine stops ([`Terminals::end_all`]); nothing outlives the runner.
+//! Each shell leads its own session and process group and sees only an allow-listed
+//! environment. Ending a terminal ends its whole session ([`session`]): on End, when the shell
+//! exits, when the machine stops ([`Terminals::end_all`]) and when the runner unwinds (`Drop`).
 //!
 //! Per terminal: a reader thread fills a 1 MB ring ([`ring`]), a writer thread types the input,
 //! a waiter thread reaps the shell, and one task ([`pump`]) puts its frames on the link. No
@@ -11,10 +12,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, mpsc as sync_mpsc};
+use std::time::Duration;
 
 use ainkrad_protocol::api::EndReason;
 use ainkrad_protocol::ids::{ProjectId, SessionId, TerminalId};
-use ainkrad_protocol::link::term::{Exit, Folder, MAX_PER_MACHINE, Mark, Open, Signal};
+use ainkrad_protocol::link::term::{
+    self, Exit, Folder, MAX_PER_MACHINE, Mark, Open, Opened, Signal,
+};
 use ainkrad_protocol::link::{Down, Up};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rustix::process::{Pid, WaitOptions, kill_process_group, waitpid};
@@ -24,6 +28,7 @@ use crate::workspace::Workspace;
 
 mod pump;
 mod ring;
+mod session;
 
 use pump::{Cmd, Shared};
 
@@ -53,11 +58,19 @@ struct Inner {
     /// The machine's state folder, for the worktrees.
     dir: PathBuf,
     shell: PathBuf,
+    /// Making its folder (a project's clone) may take this long.
+    open_within: Duration,
 }
+
+/// How long a terminal's folder may take to make, a project's clone included.
+const OPEN_WITHIN: Duration = Duration::from_secs(180);
 
 enum Slot {
     /// Its folder is being made (a project's checkout may clone): frames for it wait here.
-    Opening(Vec<Down>),
+    Opening {
+        size: (u16, u16),
+        waiting: Vec<Down>,
+    },
     Open(Term),
 }
 
@@ -82,8 +95,18 @@ impl Terminals {
                 up,
                 dir: dir.to_owned(),
                 shell,
+                open_within: OPEN_WITHIN,
             }),
         }
+    }
+
+    /// Fails an open whose folder isn't made within `within` (180 s otherwise).
+    #[must_use]
+    pub fn opening_within(mut self, within: Duration) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.open_within = within;
+        }
+        self
     }
 
     /// The machine user's shell: `$SHELL`, else `/bin/sh`.
@@ -91,18 +114,21 @@ impl Terminals {
         std::env::var_os("SHELL").map_or_else(|| "/bin/sh".into(), PathBuf::from)
     }
 
-    /// The terminals running now, for `hello`.
+    /// The terminals running or opening now, for `hello`.
     pub fn marks(&self) -> Vec<Mark> {
         let open = self.inner.lock();
         let mut marks: Vec<Mark> = open
             .iter()
-            .filter_map(|(id, slot)| match slot {
-                Slot::Open(term) => Some(Mark {
+            .map(|(id, slot)| {
+                let (cols, rows) = match slot {
+                    Slot::Open(term) => term.size,
+                    Slot::Opening { size, .. } => *size,
+                };
+                Mark {
                     id: id.clone(),
-                    cols: term.size.0,
-                    rows: term.size.1,
-                }),
-                Slot::Opening(_) => None,
+                    cols,
+                    rows,
+                }
             })
             .collect();
         marks.sort_by(|a, b| a.id.cmp(&b.id));
@@ -117,7 +143,7 @@ impl Terminals {
             };
             match self.inner.lock().get_mut(term_id) {
                 Some(Slot::Open(term)) => term.apply(frame),
-                Some(Slot::Opening(waiting)) if waiting.len() < WAITING_FRAMES => {
+                Some(Slot::Opening { waiting, .. }) if waiting.len() < WAITING_FRAMES => {
                     waiting.push(frame)
                 }
                 _ => {}
@@ -129,19 +155,27 @@ impl Terminals {
             if terms.contains_key(&open.term_id) {
                 return;
             }
-            terms.insert(open.term_id.clone(), Slot::Opening(Vec::new()));
+            let opening = Slot::Opening {
+                size: (open.cols.max(1), open.rows.max(1)),
+                waiting: Vec::new(),
+            };
+            terms.insert(open.term_id.clone(), opening);
         }
         let inner = Arc::clone(&self.inner);
         tokio::spawn(async move { inner.open(open).await });
     }
 
-    /// Kills every terminal's processes; the machine is stopping.
+    /// Ends every terminal's session; the machine is stopping. Blocks for the hangup's grace.
     pub fn end_all(&self) {
-        for slot in self.inner.lock().values() {
-            if let Slot::Open(term) = slot {
-                term.kill();
-            }
-        }
+        let shells: Vec<Pid> = (self.inner.lock().values())
+            .filter_map(|slot| match slot {
+                Slot::Open(term) => Some(term.pid),
+                Slot::Opening { .. } => None,
+            })
+            .collect();
+        shells.iter().for_each(|&sid| session::hang_up(sid));
+        std::thread::sleep(session::GRACE);
+        shells.iter().for_each(|&sid| session::kill(sid));
     }
 }
 
@@ -175,7 +209,10 @@ impl Term {
                     .unwrap_or(self.pid);
                 let _ = kill_process_group(group, signal_of(signal));
             }
-            Down::TermClose { .. } => self.kill(),
+            Down::TermClose { .. } => {
+                let sid = self.pid;
+                std::thread::spawn(move || session::end(sid));
+            }
             Down::TermAttach(attach) => {
                 let _ = self.cmds.send(Cmd::Attach {
                     viewer: attach.viewer,
@@ -185,13 +222,13 @@ impl Term {
             _ => {}
         }
     }
+}
 
-    /// Kills the running command's group and the shell's.
-    fn kill(&self) {
-        if let Some(group) = self.master.process_group_leader().and_then(Pid::from_raw) {
-            let _ = kill_process_group(group, rustix::process::Signal::KILL);
-        }
-        let _ = kill_process_group(self.pid, rustix::process::Signal::KILL);
+/// Whenever a terminal goes (its shell exited, or the runner is unwinding), whatever it left
+/// running goes too.
+impl Drop for Term {
+    fn drop(&mut self) {
+        session::kill(self.pid);
     }
 }
 
@@ -202,28 +239,45 @@ impl Inner {
 
     async fn open(self: Arc<Self>, open: Open) {
         let (dir, folder) = (self.dir.clone(), open.folder.clone());
-        let folder = tokio::task::spawn_blocking(move || resolve(&dir, &folder))
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-        let started = folder.and_then(|cwd| self.spawn(&open, &cwd));
-        if let Err(error) = started {
-            self.lock().remove(&open.term_id);
-            tracing::warn!(terminal = %open.term_id, %error, "couldn't open a terminal");
-            let exit = Exit {
-                term_id: open.term_id,
-                reason: EndReason::Failed,
-                code: None,
-                signal: None,
-                error: Some(error),
-            };
-            let _ = self.up.send(Up::TermExit(exit)).await;
+        let resolving = tokio::task::spawn_blocking(move || resolve(&dir, &folder));
+        // ponytail: a clone past the limit keeps running in its thread; its worktree is reused next time.
+        let folder = match tokio::time::timeout(self.open_within, resolving).await {
+            Ok(done) => done.unwrap_or_else(|e| Err(e.to_string())),
+            Err(_) => Err(format!(
+                "Its folder took longer than {} s to make (a slow clone?).",
+                self.open_within.as_secs()
+            )),
+        };
+        let started = folder.and_then(|cwd| self.spawn(&open, &cwd).map(|()| cwd));
+        match started {
+            Ok(cwd) => {
+                let opened = Opened {
+                    term_id: open.term_id,
+                    path: cwd.display().to_string(),
+                };
+                let _ = self.up.send(Up::TermOpened(opened)).await;
+            }
+            Err(error) => self.failed(open.term_id, error).await,
         }
+    }
+
+    async fn failed(&self, term_id: TerminalId, error: String) {
+        self.lock().remove(&term_id);
+        tracing::warn!(terminal = %term_id, %error, "couldn't open a terminal");
+        let exit = Exit {
+            term_id,
+            reason: EndReason::Failed,
+            code: None,
+            signal: None,
+            error: Some(error),
+        };
+        let _ = self.up.send(Up::TermExit(exit)).await;
     }
 
     /// Starts the shell and its threads, and registers the terminal.
     fn spawn(self: &Arc<Self>, open: &Open, cwd: &Path) -> Result<(), String> {
         let mut terms = self.lock();
-        if !matches!(terms.get(&open.term_id), Some(Slot::Opening(_))) {
+        if !matches!(terms.get(&open.term_id), Some(Slot::Opening { .. })) {
             return Ok(());
         }
         if terms
@@ -232,9 +286,7 @@ impl Inner {
             .count()
             >= MAX_PER_MACHINE
         {
-            return Err(format!(
-                "This machine runs {MAX_PER_MACHINE} terminals already: end one first."
-            ));
+            return Err(term::too_many());
         }
         let (cols, rows) = (open.cols.max(1), open.rows.max(1));
         let pty = native_pty_system()
@@ -289,7 +341,9 @@ impl Inner {
         let term_id = open.term_id.clone();
         tokio::spawn(async move {
             pump::pump(term_id.clone(), shared, cmds_rx, me.up.clone()).await;
-            me.lock().remove(&term_id);
+            // Dropped outside the lock: ending its session can take a moment.
+            let gone = me.lock().remove(&term_id);
+            drop(gone);
         });
         let mut term = Term {
             master: pty.master,
@@ -301,7 +355,7 @@ impl Inner {
         let slot = terms
             .get_mut(&open.term_id)
             .ok_or("The terminal went away.")?;
-        if let Slot::Opening(waiting) = slot {
+        if let Slot::Opening { waiting, .. } = slot {
             for frame in std::mem::take(waiting) {
                 term.apply(frame);
             }

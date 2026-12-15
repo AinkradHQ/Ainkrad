@@ -2,111 +2,14 @@
 //! the frame that proves it, never for time.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
-use std::time::Duration;
-
 use ainkrad_protocol::api::EndReason;
 use ainkrad_protocol::ids::{SessionId, TerminalId};
-use ainkrad_protocol::link::term::{
-    Attach, Exit, FLUSH_AT, Folder, Input, MAX_PER_MACHINE, Open, Resize, Signal,
-};
+use ainkrad_protocol::link::term::{Attach, Folder, MAX_PER_MACHINE, Resize, Signal};
 use ainkrad_protocol::link::{Down, Up};
-use ainkrad_runner::terminal::Terminals;
-use tokio::sync::mpsc;
-use tokio::time::timeout;
 
-struct Machine {
-    terminals: Terminals,
-    up: mpsc::Receiver<Up>,
-    /// Every output byte seen per terminal, checked to arrive in order.
-    seen: std::collections::HashMap<TerminalId, Vec<u8>>,
-    exits: std::collections::HashMap<TerminalId, Exit>,
-    /// The last `term.line` text and title per terminal.
-    lines: std::collections::HashMap<TerminalId, (Option<String>, Option<String>)>,
-    _dir: tempfile::TempDir,
-}
-
-impl Machine {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let (to_core, up) = mpsc::channel(64);
-        let shell = env!("CARGO_BIN_EXE_fake-shell").into();
-        Self {
-            terminals: Terminals::new(dir.path(), shell, to_core),
-            up,
-            seen: Default::default(),
-            exits: Default::default(),
-            lines: Default::default(),
-            _dir: dir,
-        }
-    }
-
-    fn dir(&self) -> &Path {
-        self._dir.path()
-    }
-
-    fn open(&self, folder: Folder) -> TerminalId {
-        let term_id = TerminalId::generate();
-        self.terminals.handle(Down::TermOpen(Open {
-            term_id: term_id.clone(),
-            folder,
-            cols: 80,
-            rows: 24,
-        }));
-        term_id
-    }
-
-    fn type_line(&self, term_id: &TerminalId, line: &str) {
-        self.terminals.handle(Down::TermInput(Input {
-            term_id: term_id.clone(),
-            data: format!("{line}\n").into_bytes(),
-        }));
-    }
-
-    async fn next(&mut self) -> Up {
-        let frame = timeout(Duration::from_secs(10), self.up.recv())
-            .await
-            .expect("a frame within 10 s")
-            .expect("the channel is open");
-        if let Up::TermOutput(output) = &frame {
-            let seen = self.seen.entry(output.term_id.clone()).or_default();
-            assert_eq!(
-                output.offset,
-                seen.len() as u64,
-                "output arrives in order, no gaps"
-            );
-            assert!(output.data.len() <= FLUSH_AT, "no frame above FLUSH_AT");
-            seen.extend_from_slice(&output.data);
-        }
-        if let Up::TermLine(line) = &frame {
-            let seen = self.lines.entry(line.term_id.clone()).or_default();
-            seen.0 = line.text.clone().or(seen.0.take());
-            seen.1 = line.title.clone().or(seen.1.take());
-        }
-        if let Up::TermExit(exit) = &frame {
-            self.exits.insert(exit.term_id.clone(), exit.clone());
-        }
-        frame
-    }
-
-    /// Takes frames until `term_id`'s output holds `needle`.
-    async fn until_output(&mut self, term_id: &TerminalId, needle: &str) {
-        while !String::from_utf8_lossy(self.seen.get(term_id).map_or(&[][..], |s| s))
-            .contains(needle)
-        {
-            self.next().await;
-        }
-    }
-
-    async fn until_exit(&mut self, term_id: &TerminalId) -> Exit {
-        loop {
-            if let Some(exit) = self.exits.get(term_id) {
-                return exit.clone();
-            }
-            self.next().await;
-        }
-    }
-}
+#[path = "support/machine.rs"]
+mod machine;
+use machine::Machine;
 
 #[tokio::test]
 async fn a_terminal_runs_a_shell_resizes_and_exits() {
@@ -206,8 +109,9 @@ async fn a_flood_arrives_whole_in_frames_of_32_kib_at_most() {
     machine.terminals.handle(Down::TermClose {
         term_id: term.clone(),
     });
+    // End hangs the shell up first.
     let exit = machine.until_exit(&term).await;
-    assert_eq!(exit.signal.as_deref(), Some("KILL"));
+    assert_eq!(exit.signal.as_deref(), Some("HUP"));
 }
 
 #[tokio::test]
@@ -237,7 +141,7 @@ async fn stopping_the_machine_kills_every_terminal() {
     for term in [first, second] {
         assert_eq!(
             machine.until_exit(&term).await.signal.as_deref(),
-            Some("KILL")
+            Some("HUP")
         );
     }
     assert!(machine.terminals.marks().is_empty());
