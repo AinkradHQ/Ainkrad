@@ -261,11 +261,11 @@ pass "$tid ended with exit code 3; its shell is gone"
 exec 3> "$T/one.in"
 until_ 30 grep -qE 'trm_[0-9A-Z]+' "$T/three.err" || fail "terminal open printed: $(cat "$T/three.err")"
 tid2="$(grep -oE 'trm_[0-9A-Z]+' "$T/three.err" | head -1)"
-printf 'sleep 4242\n' >&3
+printf 'sleep 4243 & nohup sleep 4244 >/dev/null 2>&1 & sleep 4242\n' >&3
 # The [p] keeps pgrep from matching its own command line.
 until_ 30 pgrep -f "slee[p] 4242" || fail "sleep didn't start in $tid2"
 kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
-until_ 10 bash -c '! pgrep -f "slee[p] 4242"' || fail "the machine left 'sleep 4242' running"
+until_ 10 bash -c '! pgrep -f "slee[p] 424[234]"' || fail "the machine left a sleep running: $(pgrep -fl 'slee[p] 424')"
 exec 3>&-
 start_machine
 until_ 30 ended_as "$tid2" machine_restarted || fail "not ended as machine_restarted: $("$A" terminals --json)"
