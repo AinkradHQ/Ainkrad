@@ -5,7 +5,7 @@
 use std::io::{IsTerminal, Write};
 
 use ainkrad_protocol::api::{
-    AttachEvent, EndReason, Runner, Session, Terminal, TerminalState, read_output_frame,
+    AttachEvent, EndReason, MAX_CELLS, Runner, Session, Terminal, TerminalState, read_output_frame,
 };
 use ainkrad_runner::{Error, Result};
 use futures_util::{SinkExt, StreamExt};
@@ -333,7 +333,7 @@ pub fn parse_size(text: &str) -> std::result::Result<(u16, u16), String> {
     let parsed = text
         .split_once(['x', 'X'])
         .and_then(|(c, r)| Some((c.parse::<u16>().ok()?, r.parse::<u16>().ok()?)))
-        .filter(|&(c, r)| (1..=1000).contains(&c) && (1..=1000).contains(&r));
+        .filter(|&(c, r)| (1..=MAX_CELLS).contains(&c) && (1..=MAX_CELLS).contains(&r));
     parsed.ok_or_else(|| "use COLSxROWS, like 100x30".into())
 }
 
