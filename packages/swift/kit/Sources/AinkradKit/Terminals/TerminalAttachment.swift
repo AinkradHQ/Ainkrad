@@ -84,6 +84,10 @@ public final class TerminalAttachment {
     private var socket: (any TerminalSocket)?
     private var loop: Task<Void, Never>?
     private var writer: Task<Void, Never>?
+    /// Bumped for each writer and each reconnect: a writer whose token is old stops.
+    private var writerToken = 0
+    /// Loops running now (tests wait for a replaced one to finish).
+    private(set) var loops = 0
     private var outbox: [TerminalMessage] = []
     private var finished = false
     private var attachedOnce = false
@@ -95,6 +99,8 @@ public final class TerminalAttachment {
     /// The largest input frame sent (Core takes up to 64 KiB), and how much input goes per second (its cap is 256 KiB).
     static let frameLimit = 32 * 1024
     static let perSecond = 160 * 1024
+    /// The widest or tallest terminal Core takes, in cells (contracts: `MAX_CELLS`).
+    static let mostCells = 1000
 
     public init(
         open: @escaping Opener,
@@ -150,11 +156,13 @@ public final class TerminalAttachment {
     /// This screen's size. Core applies it at once when this socket typed last, else when it next types.
     public func resize(cols: Int, rows: Int) {
         guard socket != nil, cols > 0, rows > 0 else { return }
-        outbox.append(TerminalWire.resize(cols: min(cols, 1000), rows: min(rows, 1000)))
+        outbox.append(TerminalWire.resize(cols: min(cols, Self.mostCells), rows: min(rows, Self.mostCells)))
         drain()
     }
 
     private func run() async {
+        loops += 1
+        defer { loops -= 1 }
         let generation = generation
         var failures = 0
         while !finished, !Task.isCancelled {
@@ -204,6 +212,7 @@ public final class TerminalAttachment {
             socket = nil
             writer?.cancel()
             writer = nil
+            writerToken += 1
             outbox.removeAll()
             guard !finished, !Task.isCancelled else { return }
             // A link that held for `stableFor` was healthy: the next try starts fast. A flapping one backs off.
@@ -236,13 +245,16 @@ public final class TerminalAttachment {
         }
     }
 
-    /// Sends what is queued, at most `perSecond` bytes in any one second.
+    /// Sends what is queued, at most `perSecond` bytes in any one second. One writer at a time: a writer a reconnect
+    /// replaced stops at its next step and leaves the new one alone (it neither sends nor clears `writer`).
     private func drain() {
         guard writer == nil else { return }
+        writerToken += 1
+        let token = writerToken
         writer = Task {
             var windowStart = ContinuousClock.now
             var spent = 0
-            while !outbox.isEmpty, let socket, !Task.isCancelled {
+            while token == writerToken, !outbox.isEmpty, let socket, !Task.isCancelled {
                 let message = outbox.removeFirst()
                 let size = if case .binary(let data) = message { data.count } else { 0 }
                 if ContinuousClock.now - windowStart >= .seconds(1) {
@@ -255,9 +267,10 @@ public final class TerminalAttachment {
                     spent = 0
                 }
                 spent += size
+                guard token == writerToken else { return }
                 do { try await socket.send(message) } catch { socket.close() }
             }
-            writer = nil
+            if token == writerToken { writer = nil }
         }
     }
 }

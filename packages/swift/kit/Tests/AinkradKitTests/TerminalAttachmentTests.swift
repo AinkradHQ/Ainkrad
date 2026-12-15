@@ -88,7 +88,8 @@ struct TerminalAttachmentTests {
         try await until { events.contains { if case .reconnecting = $0 { true } else { false } } }
         attachment.retryNow()
         try await until { events.contains(.size(cols: 80, rows: 24, mine: true)) }
-        try await Task.sleep(for: .milliseconds(30))
+        // The replaced loop has run to its end: only the new one is left, and its socket is still open.
+        try await until { attachment.loops == 1 }
         #expect(await !fresh.isClosed)
         attachment.detach()
 
@@ -101,6 +102,38 @@ struct TerminalAttachmentTests {
         try await until { waits.count >= 4 }
         flaps.detach()
         #expect(waits[3] > waits[0] && waits[3] >= .seconds(2))
+    }
+
+    @Test func aReconnectMidPasteSendsTheNextBytesInOrderOnTheNewSocketWithOneWriter() async throws {
+        // Pacing and backoff waits hold until the gate opens: the paste stops mid-way, the link drops, Try Now
+        // reconnects, then new typing goes while the old writer is still parked.
+        let gate = Gate()
+        let first = ScriptedSocket([size(80, 24, mine: true)], holdOpen: true)
+        let second = ScriptedSocket([size(80, 24, mine: true)], holdOpen: true)
+        let opener = Opener([first, second])
+        let attachment = TerminalAttachment(open: opener.open, sleep: { _ in await gate.wait() })
+        var sizes = 0
+        var dropped = false
+        attachment.onEvent = {
+            if case .size = $0 { sizes += 1 }
+            if case .reconnecting = $0 { dropped = true }
+        }
+        attachment.start()
+        try await until { sizes == 1 }
+        attachment.send(Data(repeating: 65, count: 200 * 1024))
+        // 160 KiB go, then the writer waits for the next second.
+        try await until { await first.sent.count == 5 }
+        await first.drop()
+        try await until { dropped }
+        attachment.retryNow()
+        try await until { sizes == 2 }
+        for byte in ["1", "2", "3"] { attachment.send(Data(byte.utf8)) }
+        try await until { await second.sent.count == 3 }
+        await gate.open()
+        try await until { attachment.loops == 1 }
+        #expect(await second.sent == ["1", "2", "3"].map { .binary(Data($0.utf8)) })
+        #expect(await first.sent.count == 5)
+        attachment.detach()
     }
 
     @Test func aBigPasteIsCutIntoFramesAndTheSizeGoesAsText() async throws {
@@ -161,6 +194,23 @@ struct TerminalAttachmentTests {
     }
 }
 
+/// Holds every wait until opened, whatever is cancelled meanwhile.
+private actor Gate {
+    private var opened = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !opened else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        opened = true
+        for waiter in waiting { waiter.resume() }
+        waiting.removeAll()
+    }
+}
+
 /// A scripted message.
 enum Step: Sendable {
     case message(TerminalMessage)
@@ -208,6 +258,9 @@ private actor ScriptedSocket: TerminalSocket {
 
     var closeCode: Int { code }
     var isClosed: Bool { closed }
+
+    /// The link drops from Core's side.
+    func drop() { closed = true }
 
     func send(_ message: TerminalMessage) { sent.append(message) }
 

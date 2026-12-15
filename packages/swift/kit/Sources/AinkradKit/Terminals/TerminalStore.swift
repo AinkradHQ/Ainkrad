@@ -46,9 +46,15 @@ public final class TerminalLines {
         if lines[id] != text { lines[id] = text }
     }
 
+    /// Hears each new last line, after it is kept (Terminals follows a job's suspended line with it).
+    @ObservationIgnored public var onLine: (@MainActor (_ id: String, _ text: String) -> Void)?
+
     /// One event: both current values; one left out has none (an absent title went back to the given name).
     public func apply(_ line: Components.Schemas.TerminalLine) {
-        if let text = line.text { set(line.id, text) }
+        if let text = line.text {
+            set(line.id, text)
+            onLine?(line.id, text)
+        }
         if titles[line.id] != line.title { titles[line.id] = line.title }
     }
 
