@@ -13,8 +13,9 @@ enum TerminalLayoutMode: Equatable {
 protocol TerminalEngine: AnyObject {
     /// What the well hosts.
     var view: NSView { get }
-    /// Typed or pasted bytes, and the emulator's answers to what the output asks. Never called for history.
-    var onInput: ((Data) -> Void)? { get set }
+    /// Bytes for the shell, never for history: `typed` is a person's (keys, paste, a drop, the mouse); otherwise it's
+    /// the emulator answering what live output asked (a device query), which must not take the size.
+    var onInput: ((_ bytes: Data, _ typed: Bool) -> Void)? { get set }
     /// The screen now fits this many columns and rows (only while it fills its well).
     var onFit: ((_ cols: Int, _ rows: Int) -> Void)? { get set }
     var onBell: (() -> Void)? { get set }
@@ -52,7 +53,7 @@ enum TerminalEngines {
 @MainActor
 final class NoEngine: TerminalEngine {
     let view = NSView()
-    var onInput: ((Data) -> Void)?
+    var onInput: ((Data, Bool) -> Void)?
     var onFit: ((Int, Int) -> Void)?
     var onBell: (() -> Void)?
     var isLaidOut: Bool { view.bounds.width > 0 }

@@ -5,9 +5,11 @@ import Foundation
 extension TerminalsModel {
     // MARK: An AI Session's Terminal tab
 
-    /// The running terminal in an AI Session's folder; the first time the tab shows without one, it is made.
+    /// The AI Session's terminal: its running one, else the last that ended (its Ended bar offers Restart). The first
+    /// time the tab shows with none at all, one is made.
     func sessionTerminal(_ session: Session) -> TerminalItem? {
-        let found = items.first { $0.folder.sessionID == session.id && !$0.state.isEnded }
+        let own = items.filter { $0.folder.sessionID == session.id }
+        let found = own.first { !$0.state.isEnded } ?? own.max { $0.startedAt < $1.startedAt }
         if found == nil, loaded, !askedPanel.contains(session.id), machine(session.runnerId)?.online == true {
             askedPanel.insert(session.id)
             createForPanel(session)
@@ -15,8 +17,13 @@ extension TerminalsModel {
         return found
     }
 
+    /// A terminal in the AI Session's worktree, in its first repo, sized for the panel.
     func createForPanel(_ session: Session) {
-        guard let core = core() else { return }
+        guard let core = connected() else {
+            askedPanel.remove(session.id)
+            return
+        }
+        let size = TerminalMetrics.panelSize
         Task {
             do throws(CoreError) {
                 let made = try await core.call {
@@ -24,21 +31,33 @@ extension TerminalsModel {
                         body: .json(
                             .init(
                                 runnerId: session.runnerId,
-                                folder: .init(kind: .session, id: session.id), cols: 80, rows: 24, title: session.title)
+                                folder: .init(kind: .session, id: session.id, repo: session.repoNames.first),
+                                cols: size.cols, rows: size.rows, title: session.title)
                         )
                     ).created.body.json
                 }
                 stores.terminals.upsert(made)
             } catch {
                 askedPanel.remove(session.id)
-                showToast(ToastItem("Unable to open the AI Session's terminal. \(error.line)", kind: .error))
+                showToast(ToastItem("Unable to open the AI Session’s terminal. \(error.line)", kind: .error))
             }
         }
     }
 
-    /// Pop Out: the terminal moves to Terminals (in Focus when asked); it keeps running in the AI Session's folder.
+    /// Restart from the panel: a new terminal in the same folder; the panel picks it up, Terminals doesn't open it.
+    func restartInPanel(_ id: String) {
+        guard let t = stores.terminals[id] else { return }
+        create(on: t.runnerId, folder: t.folder, title: t.title, opens: false) { [weak self] _ in
+            self?.drop(id, from: .panel)
+            self?.remove(id, undo: false)
+        }
+    }
+
+    /// Pop Out: the terminal moves to Terminals (in Focus when asked); it keeps running in the AI Session's folder,
+    /// and the panel doesn't take it back.
     func popOut(_ id: String, focus inFocus: Bool) {
         drop(id, from: .panel)
+        poppedOut.insert(id)
         open(id, fromList: false)
         if inFocus, !focus { setFocus(true) }
         showApp()

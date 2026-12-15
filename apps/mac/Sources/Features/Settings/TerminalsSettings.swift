@@ -93,8 +93,12 @@ struct TerminalsSettings: View {
         }
     }
 
-    /// About how many columns a full-width terminal fits at `size` points (a monospaced cell is about 0.6 em wide).
-    static func columns(_ size: Int) -> Int { Int((1060 / (Double(size) * 0.6)).rounded()) }
+    /// The width a full-width terminal's text gets in a window at the design size, and a monospaced cell's width in em.
+    static let fullWidth = 1060.0
+    static let cellEm = 0.6
+
+    /// About how many columns a full-width terminal fits at `size` points.
+    static func columns(_ size: Int) -> Int { Int((fullWidth / (Double(size) * cellEm)).rounded()) }
 }
 
 /// One palette: its strip of sample words and its name.

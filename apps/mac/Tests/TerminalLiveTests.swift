@@ -133,10 +133,15 @@ extension TerminalLiveTests {
 
 /// A one-connection WebSocket server that sends its frames, then stays quiet (no automatic pong, as Core).
 final class FrameServer: @unchecked Sendable {
-    // @unchecked: every stored property is a `let`; the listener's handlers run on `queue`.
+    // @unchecked: the stored properties are `let`s; what the app sent is kept behind `lock`.
     private let listener: NWListener
     private let frames: [TerminalMessage]
     private let queue = DispatchQueue(label: "frame-server")
+    private let lock = NSLock()
+    private var got: [TerminalMessage] = []
+
+    /// What the app sent, in order.
+    var received: [TerminalMessage] { lock.withLock { got } }
 
     init(frames: [TerminalMessage]) throws {
         let ws = NWProtocolWebSocket.Options()
@@ -168,7 +173,20 @@ final class FrameServer: @unchecked Sendable {
     func stop() { listener.cancel() }
 
     private func receive(_ connection: NWConnection) {
-        connection.receiveMessage { [self] _, _, _, error in if error == nil { receive(connection) } }
+        connection.receiveMessage { [self] data, context, _, error in
+            let ws =
+                context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if let data, let ws {
+                let message: TerminalMessage? =
+                    switch ws.opcode {
+                    case .binary: .binary(data)
+                    case .text: .text(String(decoding: data, as: UTF8.self))
+                    default: nil
+                    }
+                if let message { lock.withLock { got.append(message) } }
+            }
+            if error == nil { receive(connection) }
+        }
     }
 
     private func send(_ frames: [TerminalMessage], on connection: NWConnection) {

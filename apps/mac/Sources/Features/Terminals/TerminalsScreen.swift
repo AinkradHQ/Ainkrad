@@ -20,8 +20,9 @@ enum TerminalWidth: Equatable {
 struct TerminalsScreen: View {
     @Environment(TerminalsModel.self) private var model
     @Environment(ShellModel.self) private var shell
-    @Environment(\.accessibilityReduceMotion) private var reduce
     @FocusState private var findFocused: Bool
+    /// The screen holds keyboard focus when it shows, so ↑ ↓ ↩ reach the list at once.
+    @FocusState private var focusedHere: Bool
 
     var body: some View {
         @Bindable var model = model
@@ -38,10 +39,14 @@ struct TerminalsScreen: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .overlay { if model.focus, model.openID != nil { TerminalFocusLayer(width: width) } }
+            .onChange(of: width == .narrow, initial: true) { _, narrow in model.narrow = narrow }
         }
         .coreAnimation(Motion.out(Motion.ui), value: model.openID == nil)
         .focusable()
         .focusEffectDisabled()
+        .focused($focusedHere)
+        .onAppear { if model.openID == nil { focusedHere = true } }
+        .onChange(of: model.openID == nil) { _, list in if list { focusedHere = true } }
         .onKeyPress(.upArrow) { listKey { model.move(-1) } }
         .onKeyPress(.downArrow) { listKey { model.move(1) } }
         .onKeyPress(.return) { listKey { if let id = model.selection { model.open(id) } } }
@@ -71,8 +76,6 @@ struct TerminalsScreen: View {
         return .handled
     }
 
-    private var editing: Bool { NSApp.keyWindow?.firstResponder is NSText }
-
     /// Window-scoped shortcuts as hidden buttons: they act only while this window is the focused one.
     private var keys: some View {
         let open = model.openID != nil
@@ -85,6 +88,7 @@ struct TerminalsScreen: View {
             Group {
                 Button("Back to All Terminals") { model.back() }.keyboardShortcut("[", modifiers: .command)
                 Button("Split in Two") { model.toggleSplit() }.keyboardShortcut("d", modifiers: .command)
+                    .disabled(model.narrow)
                 Button("Focus") { model.toggleFocus() }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Hide the Sidebar") { model.toggleRail() }.keyboardShortcut(
                     "s", modifiers: [.command, .control])
@@ -92,9 +96,13 @@ struct TerminalsScreen: View {
                 Button("Previous Terminal") { model.cycle(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
             }
             .disabled(!open)
-            Button("End…") { if let id = open ? model.current?.id : model.selection { model.askEnd(id) } }
-                .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(editing)
+            Button("End…") {
+                // Read when pressed: in a text field (rename, Find) ⌘⌫ deletes text, never a terminal.
+                guard model.renaming == nil, !(NSApp.keyWindow?.firstResponder is NSText) else { return }
+                if let id = open ? model.current?.id : model.selection { model.askEnd(id) }
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(model.renaming != nil)
             ForEach(1..<10) { n in
                 Button("Terminal \(n)") { model.jump(n) }
                     .keyboardShortcut(KeyEquivalent(Character(String(n))), modifiers: .command)

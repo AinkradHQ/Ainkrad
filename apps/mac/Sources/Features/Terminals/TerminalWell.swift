@@ -28,19 +28,27 @@ struct TerminalWell: View {
 
     var body: some View {
         let link = model.link(item.id, in: place)
-        let cover = Cover(item: item, link: link)
+        let cover = Cover(item: item, link: link, machineOnline: model.machine(item.machineID)?.online ?? true)
         ZStack {
             if let link {
                 TerminalScreen(engine: link.surface, style: style)
-                    .opacity(cover.dims ?? (dimmed ? 0.62 : 1))
+                    .opacity(cover.dims ?? (dimmed ? TerminalMetrics.otherPane : 1))
                     .onAppear { if place == .app, model.paneID == item.id { link.surface.focus() } }
                     .onChange(of: model.paneID) { _, id in if id == item.id { link.surface.focus() } }
             } else {
                 TerminalColors.color(style.colors.background)
             }
             overlay(cover, link: link)
+            if let closes = item.closesAt, cover == .none {
+                IdleNote(closes: closes) { model.keepOpen(item.id) }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, Space.s3)
+                    .transition(.opacity)
+            }
         }
         .background(TerminalColors.color(style.colors.background), in: coreShape(Radius.cardMac))
+        // The bell on the screen you're looking at: one soft wash, never a loop.
+        .bellFlash(model.flashes[item.id], radius: Radius.cardMac)
         .clipShape(coreShape(Radius.cardMac))
         .coreAnimation(Motion.out(Motion.ui), value: cover)
         .accessibilityElement(children: .contain)
@@ -101,13 +109,13 @@ struct TerminalWell: View {
                     how, machine: machine?.name, error: item.error, outputShown: (link?.stats.fed ?? 0) > 0),
                 last: (link?.stats.fed ?? 0) > 0 || item.lastLine.isEmpty ? nil : item.lastLine
             ) {
+                Button {
+                    if place == .app { model.restart(item.id) } else { model.restartInPanel(item.id) }
+                } label: {
+                    Label("Restart in Same Folder", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.creating))
                 if place == .app {
-                    Button {
-                        model.restart(item.id)
-                    } label: {
-                        Label("Restart in Same Folder", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(CoreButtonStyle(.prominent, size: .small))
                     Button("Close") { model.remove(item.id, undo: true) }.buttonStyle(CoreButtonStyle(size: .small))
                 }
             }
@@ -139,12 +147,16 @@ enum Cover: Equatable {
     case offline
     case ended(TerminalExit)
 
-    @MainActor init(item: TerminalItem, link: TerminalLink?) {
+    /// `machineOnline`: what Machines says. A refused attach right after Core restarts reads as an offline machine
+    /// while its machine is linking again; it is Reconnecting until Machines agrees the machine is offline.
+    @MainActor init(item: TerminalItem, link: TerminalLink?, machineOnline: Bool = false) {
         if case .ended(let how) = item.state {
             self = .ended(how)
         } else if case .ended(let how) = link?.state {
             self = .ended(how)
-        } else if item.state == .machineOffline || link?.machineOffline == true && link?.state == .reconnecting {
+        } else if item.state == .machineOffline
+            || link?.machineOffline == true && link?.state == .reconnecting && !machineOnline
+        {
             self = .offline
         } else if link?.state == .gone {
             self = .ended(TerminalExit(reason: "ended"))
@@ -162,8 +174,8 @@ enum Cover: Equatable {
     /// How much the output under it dims, or nil when it doesn't.
     var dims: Double? {
         switch self {
-        case .reconnecting, .offline: 0.3
-        case .ended: 0.62
+        case .reconnecting, .offline: TerminalMetrics.dimCovered
+        case .ended: TerminalMetrics.dimEnded
         default: nil
         }
     }
@@ -227,6 +239,27 @@ private struct OverlayBar<Actions: View>: View {
         .padding(Space.s3)
         .frame(maxHeight: .infinity, alignment: .bottom)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// An idle terminal Core will close: when, and Keep Open (T-10).
+private struct IdleNote: View {
+    let closes: Date
+    let keep: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            Image(systemName: "clock").foregroundStyle(GlassInk.amber)
+            TimelineView(.everyMinute) { context in
+                Text(TerminalIdle.words(closes, now: context.date)).foregroundStyle(GlassInk.primary)
+            }
+            Button("Keep Open", action: keep).buttonStyle(CoreButtonStyle(size: .small))
+        }
+        .coreFont(size: MacTextSize.detail)
+        .padding(.horizontal, Space.s3)
+        .frame(height: MacSize.controlLg)
+        .coreFrame(radius: Radius.control)
+        .accessibilityElement(children: .combine)
     }
 }
 

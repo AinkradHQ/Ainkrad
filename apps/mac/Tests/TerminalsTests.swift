@@ -157,7 +157,7 @@ struct TerminalsTests {
         #expect(link.note == .resumed(bytes: 4))
         // After a reset the ring starts over: the next live output claims nothing.
         link.handle(.attached(resumed: true))
-        link.handle(.reset)
+        link.handle(.reset(offset: 100))
         link.handle(.output(Data("x".utf8), history: true))
         link.handle(.output(Data("y".utf8), history: false))
         #expect(link.note == .resumed(bytes: 4))
@@ -309,7 +309,7 @@ struct TerminalsTests {
 @MainActor
 private final class Engine: TerminalEngine {
     let view = NSView()
-    var onInput: ((Data) -> Void)?
+    var onInput: ((Data, Bool) -> Void)?
     var onFit: ((Int, Int) -> Void)?
     var onBell: (() -> Void)?
     var isLaidOut: Bool { true }
@@ -324,7 +324,7 @@ private final class Engine: TerminalEngine {
     func feed(_ data: Data, history: Bool) {
         fed.append((data, history))
         // A real surface drops the answer while it draws history (`TerminalSurface.replaying`).
-        if !history, data == Data("\u{1b}[c".utf8) { onInput?(Data("ANSWER".utf8)) }
+        if !history, data == Data("\u{1b}[c".utf8) { onInput?(Data("ANSWER".utf8), false) }
     }
     func reset() {}
     func layoutMode(_ mode: TerminalLayoutMode) { self.mode = mode }

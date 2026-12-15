@@ -129,13 +129,26 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// A terminal you aren't looking at rang its bell. Clicking it opens that terminal.
-    func terminalBell(_ item: TerminalItem, machine: String) {
+    /// A terminal you aren't looking at rang its bell: "harbor-web rang · ✓ 54 tests passed" (Ahmed, 2026-12-15).
+    /// Clicking it opens that terminal. Permission is asked at the first bell, the moment it's clear why.
+    func terminalBell(_ item: TerminalItem) {
         let content = UNMutableNotificationContent()
-        content.title = "\(item.title) rang its bell"
-        content.body = [machine, item.lastLine].filter { !$0.isEmpty }.joined(separator: " · ")
+        content.title = Self.bellWords(item)
         content.userInfo = ["terminal": item.id]
-        deliver(UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil))
+        let request = UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil)
+        Task {
+            let center = UNUserNotificationCenter.current()
+            if await center.notificationSettings().authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            }
+            guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+            try? await center.add(request)
+        }
+    }
+
+    /// The name, and the last line when there is one.
+    static func bellWords(_ item: TerminalItem) -> String {
+        item.lastLine.isEmpty ? "\(item.title) rang" : "\(item.title) rang · \(item.lastLine)"
     }
 
     /// Opens one terminal in Terminals; set by the app.

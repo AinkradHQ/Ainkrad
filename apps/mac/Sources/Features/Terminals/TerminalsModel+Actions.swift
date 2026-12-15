@@ -1,0 +1,214 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+
+extension TerminalsModel {
+    // MARK: Making terminals
+
+    /// Core, or a toast saying it isn't there: nothing a person asks for fails silently.
+    func connected() -> CoreConnection? {
+        guard let core = core() else {
+            showToast(ToastItem("Not connected to Core. Check the Core icon in the top bar.", kind: .warn))
+            return nil
+        }
+        return core
+    }
+
+    /// ⌘T: a terminal in the home folder of the last machine, at once.
+    func quickOpen(on machineID: String? = nil) {
+        guard let machine = machineID.flatMap(self.machine) ?? quickMachine, machine.online else {
+            showToast(ToastItem("No machine is online to open a terminal on", kind: .info))
+            return
+        }
+        create(on: machine.id, folder: Components.Schemas.TerminalFolder(kind: .home))
+    }
+
+    /// ⌥⌘T: the sheet, starting on the last machine.
+    func showSheet() {
+        draft = NewTerminalDraft(machine: quickMachine?.id ?? machines.first?.id ?? "")
+    }
+
+    /// Opens a new terminal (and shows it, unless `opens` is false); `made` runs once it exists. The machine becomes "Last used" only then.
+    func create(
+        on machineID: String, folder: Components.Schemas.TerminalFolder, title: String? = nil, opens: Bool = true,
+        made: (@MainActor (String) -> Void)? = nil
+    ) {
+        guard !creating, let core = connected() else { return }
+        creating = true
+        Task {
+            defer { creating = false }
+            do throws(CoreError) {
+                let size = TerminalMetrics.openSize
+                let terminal = try await core.call {
+                    try await $0.createTerminal(
+                        body: .json(
+                            .init(runnerId: machineID, folder: folder, cols: size.cols, rows: size.rows, title: title))
+                    ).created.body.json
+                }
+                stores.terminals.upsert(terminal)
+                defaults.set(machineID, forKey: Prefs.terminalMachine.key)
+                draft = nil
+                if opens { open(terminal.id, fromList: true) }
+                made?(terminal.id)
+            } catch {
+                showToast(ToastItem("Unable to open a terminal. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// "Restart in Same Folder": a new terminal where the ended one was; the old one closes only once the new one
+    /// exists.
+    func restart(_ id: String) {
+        guard let t = stores.terminals[id] else { return }
+        create(on: t.runnerId, folder: t.folder, title: t.title) { [weak self] _ in self?.remove(id, undo: false) }
+    }
+
+    // MARK: Acting on one
+
+    func rename(_ id: String, to title: String) {
+        renaming = nil
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, stores.terminals[id]?.title != title, let core = connected() else { return }
+        stores.terminals.edit(id) { $0.title = title }
+        Task {
+            do throws(CoreError) {
+                let renamed = try await core.call {
+                    try await $0.updateTerminal(path: .init(id: id), body: .json(.init(title: title))).ok.body.json
+                }
+                stores.terminals.upsert(renamed)
+            } catch {
+                showToast(ToastItem("Unable to rename the terminal. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// The Running command menu. Pause types ⌃Z and Resume types `fg` into the shell, as a person would (a stop
+    /// signal from outside leaves the shell holding the terminal, so the job never resumed); Stop and Force Quit go
+    /// as signals to the foreground process group.
+    func signal(_ id: String, _ signal: TerminalSignal) {
+        switch signal {
+        case .pause, .resume:
+            guard let link = link(id) else { return }
+            link.send(Data((signal == .pause ? "\u{1A}" : "fg\r").utf8))
+        case .stop, .forceQuit:
+            guard let core = connected() else { return }
+            Task {
+                do throws(CoreError) {
+                    _ = try await core.call {
+                        try await $0.signalTerminal(path: .init(id: id), body: .json(.init(signal: signal.payload)))
+                            .noContent
+                    }
+                } catch {
+                    showToast(ToastItem("Unable to send \(signal.title). \(error.line)", kind: .error))
+                }
+            }
+        }
+    }
+
+    /// End…: asks first unless Settings say not to.
+    func askEnd(_ id: String) {
+        guard item(id)?.state.isEnded == false else { return remove(id, undo: true) }
+        if Prefs.confirmEnd.read(defaults) { confirming = id } else { end(id) }
+    }
+
+    /// Ends the shell and everything in it. "Don't ask again" turns the confirm off. The view closes once Core
+    /// ended it; a failure leaves it as it was.
+    func end(_ id: String, dontAsk: Bool = false) {
+        confirming = nil
+        if dontAsk { defaults.set(false, forKey: Prefs.confirmEnd.key) }
+        guard let t = item(id), let core = connected() else { return }
+        Task {
+            do throws(CoreError) {
+                _ = try await core.call { try await $0.deleteTerminal(path: .init(id: id)) }
+                closeView(id)
+                drop(id)
+                drop(id, from: .panel)
+                showToast(ToastItem("Ended “\(t.title)”"))
+            } catch {
+                showToast(ToastItem("Unable to end the terminal. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// Close (an ended one): it leaves the list, with Undo while the toast shows; Core forgets it after that.
+    /// ponytail: the delete waits the toast's lifetime, as Settings' log-outs do; a toast held open by hovering
+    /// outlives it. Tie it to the toast's dismissal if AinkradUI's toast grows a callback.
+    func remove(_ id: String, undo: Bool) {
+        guard let record = stores.terminals[id], let core = connected() else { return }
+        closeView(id)
+        drop(id)
+        stores.terminals.remove(id)
+        let delete = Task { [core] in
+            if undo { try? await Task.sleep(for: .seconds(ToastItem("", action: .undo({})).lifetime)) }
+            guard !Task.isCancelled else { return }
+            _ = try? await core.call { try await $0.deleteTerminal(path: .init(id: id)) }
+        }
+        guard undo else { return }
+        showToast(
+            ToastItem(
+                "Closed “\(record.title)”",
+                action: .undo { [weak self] in
+                    delete.cancel()
+                    self?.stores.terminals.upsertAfterUndo(record)
+                }))
+    }
+
+    /// Detach: closes it here, keeps it running on its machine.
+    func detach(_ id: String? = nil) {
+        guard let t = item(id ?? current?.id) else { return }
+        closeView(t.id)
+        drop(t.id)
+        let machine = machine(t.machineID)?.name ?? "its machine"
+        showToast(
+            ToastItem(
+                "Detached “\(t.title)”. It keeps running on \(machine).",
+                action: .undo { [weak self] in self?.open(t.id, fromList: false) }))
+    }
+
+    /// ponytail: copies the folder's name until Core reports the folder's path (lane R adds `path`).
+    func copyFolderPath(_ id: String) {
+        guard let t = item(id) else { return }
+        CoreClipboard.copy(t.folder.label)
+        showToast(ToastItem("Copied \(t.folder.label)"))
+    }
+
+    /// Keep Open: an idle terminal Core would close is used once (an attach counts), so it stays.
+    func keepOpen(_ id: String) {
+        guard let core = connected() else { return }
+        let touch = TerminalAttachment(open: core.terminalOpener(id))
+        touch.onEvent = { [weak touch] event in
+            switch event {
+            case .live, .exited, .gone: touch?.detach()
+            default: break
+            }
+        }
+        touch.start()
+        showToast(ToastItem("Kept open"))
+    }
+
+    // MARK: The bell
+
+    /// A terminal rang. The one you're looking at flashes; another is marked in the list and the rail, gets a quiet
+    /// toast in Focus (and nothing more), else a notification when Settings ask for one.
+    func rang(_ id: String, in place: TerminalPlace = .app) {
+        guard let t = item(id) else { return }
+        flashes[id] = .now
+        let looking =
+            place == .panel
+            ? panelInFront(id) : inFront() && (id == openID || id == splitID)
+        guard !looking else { return }
+        bells[id] = .now
+        if focus, inFront() {
+            let machine = machine(t.machineID)?.name ?? ""
+            focusToast = FocusToast(id: id, title: "\(t.title) rang its bell", line: "\(machine) · \(t.lastLine)")
+            toastTimer?.cancel()
+            toastTimer = Task { [weak self] in
+                try? await Task.sleep(for: TerminalMetrics.toastTime)
+                guard !Task.isCancelled else { return }
+                self?.focusToast = nil
+            }
+            return
+        }
+        if Prefs.terminalBell.read(defaults) { notifyBell(t, "") }
+    }
+}

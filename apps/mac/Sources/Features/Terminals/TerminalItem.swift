@@ -55,6 +55,8 @@ struct TerminalItem: Identifiable, Equatable, Sendable {
     var lastLine: String
     /// Why it couldn't start, for a person.
     var error: String?
+    /// Idle and unwatched: Core closes it at this time unless someone uses it.
+    var closesAt: Date? = nil
     var startedAt: Date
     var changedAt: Date
 }
@@ -109,7 +111,14 @@ struct TerminalLook: Equatable {
         }
     }
 
-    static func of(_ t: TerminalItem, bell: Date? = nil, paused: Bool = false, now: Date = .now) -> TerminalLook {
+    /// What a shell prints when a job stops (⌃Z): zsh's "zsh: suspended  ping …", bash's "[1]+  Stopped  ping".
+    static func showsPaused(_ line: String) -> Bool {
+        line.range(of: #"\bsuspended\b|^\[\d+\][+-]?\s+Stopped\b"#, options: .regularExpression) != nil
+    }
+
+    static func of(_ t: TerminalItem, bell: Date? = nil, paused: Bool? = nil, now: Date = .now) -> TerminalLook {
+        // Paused is what the screen shows, unless the caller knows better.
+        let paused = paused ?? showsPaused(t.lastLine)
         if let bell { return TerminalLook(tone: .bell, word: "Bell rang · \(RelativeAge.ago(bell, now: now))") }
         switch t.state {
         case .running where paused: return TerminalLook(tone: .amber, word: "Paused")
@@ -158,6 +167,12 @@ enum TerminalList {
         }
     }
 
+    /// "studio-mac, lab-box or build-box": the machines a shell can open on.
+    static func either(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " or " + (names.last ?? "")
+    }
+
     /// Every terminal in list order: what ↑ ↓, ⌘1…⌘9 and ⌃Tab walk.
     static func order(_ groups: [Group]) -> [TerminalItem] { groups.flatMap(\.terminals) }
 
@@ -168,5 +183,14 @@ enum TerminalList {
         let noun = terminals.count == 1 ? "terminal" : "terminals"
         return "\(terminals.count) \(noun) · \(running) running · \(machines.count { $0.online }) of \(machines.count) "
             + "machines online"
+    }
+}
+
+/// Core closes an idle, unwatched terminal at `closes_at` unless someone uses it.
+enum TerminalIdle {
+    /// "Closes in 1 h unless you use it", "Closes in 12 min unless you use it".
+    static func words(_ closes: Date, now: Date) -> String {
+        let minutes = max(1, Int(closes.timeIntervalSince(now) / 60))
+        return "Closes in \(minutes >= 60 ? "\(minutes / 60) h" : "\(minutes) min") unless you use it"
     }
 }

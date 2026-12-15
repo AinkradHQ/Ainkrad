@@ -13,8 +13,9 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     var view: NSView { container }
     private let term: TerminalView
     private var style: TerminalStyle?
-    /// Typed or pasted bytes (a dropped or pasted file arrives as its escaped path).
-    var onInput: ((Data) -> Void)?
+    /// Bytes for the shell (a dropped or pasted file arrives as its escaped path); `typed` false for the emulator's
+    /// answers to live output.
+    var onInput: ((Data, Bool) -> Void)?
     /// The screen now fits this many columns and rows (only while it fills its well).
     var onFit: ((_ cols: Int, _ rows: Int) -> Void)?
     var onBell: (() -> Void)?
@@ -22,12 +23,19 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     /// True while history is drawn: the emulator's answers to old questions in it (a device-attributes query sent long
     /// ago) are dropped, or they would land in the shell as typed text ("0u65;4;1;2;6;…c").
     private(set) var replaying = false
+    /// True while any output is drawn: whatever the emulator sends meanwhile is its answer, not typing.
+    private var feeding = false
 
     override init() {
         term = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         super.init()
         term.terminalDelegate = self
         term.optionAsMetaKey = true
+        // OSC 52 (a program copies to the clipboard): SwiftTerm's Mac view never passes it on, so it's handled here,
+        // and only from live output (each reattach replays history).
+        term.getTerminal().registerOscHandler(code: 52) { [weak self] data in
+            MainActor.assumeIsolated { self?.copy(osc52: data) }
+        }
         container.addSubview(term)
         container.term = term
         container.surface = self
@@ -70,7 +78,11 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     /// Draws `data`. `history` is output written before this attach: drawn without answering what it asks.
     func feed(_ data: Data, history: Bool) {
         replaying = history
-        defer { replaying = false }
+        feeding = true
+        defer {
+            replaying = false
+            feeding = false
+        }
         term.feed(byteArray: [UInt8](data)[...])
     }
 
@@ -120,7 +132,8 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
             "termView": "\(ObjectIdentifier(term).hashValue)", "termFrame": NSStringFromRect(term.frame),
             "termWindow": term.window?.windowNumber ?? -1, "termHidden": term.isHiddenOrHasHiddenAncestor,
             "cols": t.cols, "rows": t.rows, "cursor": [t.getCursorLocation().x, t.getCursorLocation().y],
-            "textLength": text.count, "textTail": String(text.suffix(120)), "mode": "\(container.mode)",
+            // Never the screen's text: only how much there is.
+            "textLength": text.count, "mode": "\(container.mode)",
             "fullScreenProgram": fullScreenProgram, "replaying": replaying,
         ]
     }
@@ -135,7 +148,7 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
         let bytes = Data(data)
-        MainActor.assumeIsolated { if !replaying { onInput?(bytes) } }
+        MainActor.assumeIsolated { if !replaying { onInput?(bytes, !feeding) } }
     }
     nonisolated func scrolled(source: TerminalView, position: Double) {
         MainActor.assumeIsolated { container.showThumb() }
@@ -147,13 +160,17 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     nonisolated func bell(source: TerminalView) {
         MainActor.assumeIsolated { if !replaying { onBell?() } }
     }
-    /// OSC 52: the program copies to the clipboard.
-    nonisolated func clipboardCopy(source: TerminalView, content: Data) {
-        MainActor.assumeIsolated {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(String(decoding: content, as: UTF8.self), forType: .string)
-        }
+    /// OSC 52 as `c;<base64>`: the program copies to the clipboard; never from replayed history.
+    private func copy(osc52 data: ArraySlice<UInt8>) {
+        guard !replaying, data.count >= 2, data[data.startIndex] == UInt8(ascii: "c"),
+            data[data.startIndex + 1] == UInt8(ascii: ";"),
+            let content = Data(base64Encoded: Data(data.dropFirst(2)))
+        else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(String(decoding: content, as: UTF8.self), forType: .string)
     }
+
+    nonisolated func clipboardCopy(source: TerminalView, content: Data) {}
     nonisolated func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
     nonisolated func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 }
@@ -171,6 +188,8 @@ final class SurfaceContainer: NSView {
     /// The terminal's own grey scroller is hidden and its strip pushed past the right edge, so the screen has the same
     /// margin on every side; a thin thumb stands in for it while the output scrolls.
     private let thumb = CALayer()
+    /// The thumb's least share of the height.
+    private static let thumbLeast = 0.05
     private var fade: DispatchWorkItem?
     /// The mockup's well: 12 pt above and below, 16 at the sides.
     private let inset = NSEdgeInsets(top: Space.s3, left: Space.s4, bottom: Space.s3, right: Space.s4)
@@ -203,8 +222,8 @@ final class SurfaceContainer: NSView {
 
     /// The letterbox's well: the background a step darker, with faint diagonal stripes (the mockup's `.ov-letterbox`).
     private static func stripes(on background: NSColor) -> NSColor {
-        let dark = background.blended(withFraction: 0.4, of: .black) ?? background
-        let light = background.brightnessComponent > 0.5
+        let dark = background.blended(withFraction: TerminalMetrics.letterboxDarken, of: .black) ?? background
+        let light = background.brightnessComponent > 0.5  // a light theme (Paper)
         let image = NSImage(size: NSSize(width: Space.s3, height: Space.s3), flipped: false) { rect in
             dark.setFill()
             rect.fill()
@@ -212,7 +231,9 @@ final class SurfaceContainer: NSView {
             line.move(to: NSPoint(x: 0, y: 0))
             line.line(to: NSPoint(x: rect.width, y: rect.height))
             line.lineWidth = Space.s1h
-            (light ? NSColor.black.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.035)).setStroke()
+            (light
+                ? NSColor.black.withAlphaComponent(TerminalMetrics.stripeOnLight)
+                : NSColor.white.withAlphaComponent(TerminalMetrics.stripeOnDark)).setStroke()
             line.stroke()
             return true
         }
@@ -222,12 +243,13 @@ final class SurfaceContainer: NSView {
     private func placeThumb() {
         guard let term, let layer else { return }
         if thumb.superlayer == nil {
-            thumb.backgroundColor = NSColor.white.withAlphaComponent(0.42).cgColor
             thumb.cornerRadius = Space.half
             thumb.opacity = 0
             layer.addSublayer(thumb)
         }
-        let height = max(Space.s6, bounds.height * max(0.05, min(1, term.scrollThumbsize)))
+        // The theme's dim ink, so it reads on Paper as on the dark themes.
+        thumb.backgroundColor = colors.map { TerminalColors.ns($0.dim).cgColor }
+        let height = max(Space.s6, bounds.height * max(Self.thumbLeast, min(1, term.scrollThumbsize)))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         thumb.frame = CGRect(

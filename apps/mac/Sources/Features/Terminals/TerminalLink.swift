@@ -5,8 +5,8 @@ import Observation
 
 /// One screen's link to one terminal: the attachment, the surface, and every rule between them. Size goes before
 /// replay; a resize waits for 450 ms of quiet; the last device to type sets the size, so while another did this screen
-/// shows the terminal at that size ("Sized by another device") until you type; a reconnect that carried on says
-/// "Resumed. Nothing was lost." The views only read it.
+/// shows the terminal at that size ("Sized by another device") until you type; an attach that carried on from a known
+/// offset (a reconnect, a reopen, an app restart) says "Resumed. Nothing was lost." The views only read it.
 @MainActor @Observable
 final class TerminalLink {
     enum State: Equatable {
@@ -31,6 +31,8 @@ final class TerminalLink {
     private(set) var machineOffline = false
 
     @ObservationIgnored var onBell: () -> Void = {}
+    /// Where the screen stands in the output, to keep for the next screen of this terminal (an app restart too).
+    @ObservationIgnored var onOffset: (UInt64) -> Void = { _ in }
     @ObservationIgnored private let attachment: TerminalAttachment
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     /// Output that arrived before the screen had its size: drawn once it has one (or after `layoutWait`).
@@ -39,8 +41,11 @@ final class TerminalLink {
     @ObservationIgnored private var settle: Task<Void, Never>?
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
     @ObservationIgnored private var sentSize: (cols: Int, rows: Int)?
-    /// After a resumed attach: history bytes caught up, until the first live output shows the note.
-    @ObservationIgnored private var catchingUp: Int?
+    /// The offset an attach resumes from (a reconnect's last byte, or the one kept from an earlier screen); cleared
+    /// when the ring no longer holds it. At `live`, the note says how much caught up.
+    @ObservationIgnored private var resumeFrom: UInt64?
+    /// Kept from an earlier screen of this terminal, for its first attach.
+    @ObservationIgnored private var knownOffset: UInt64?
     /// Output bytes that arrived, and that reached the engine (the debug `termstat:` probe and tests).
     @ObservationIgnored private(set) var received = 0
     @ObservationIgnored private(set) var fed = 0
@@ -55,22 +60,26 @@ final class TerminalLink {
     var stats: Stats { Stats(received: received, fed: fed, held: held.count, sizing: sizing != nil) }
 
     /// How long the first layout is waited for before history is drawn at whatever size the screen has.
-    @ObservationIgnored var layoutWait: Duration = .milliseconds(500)
+    @ObservationIgnored var layoutWait = TerminalMetrics.layoutWait
 
     /// How long a resize waits for quiet, and how long the note stays.
-    static let settleTime: Duration = .milliseconds(450)
-    static let noteTime: Duration = .seconds(2.6)
+    static let settleTime = TerminalMetrics.settleTime
+    static let noteTime = TerminalMetrics.noteTime
 
     init(
         id: String, open: @escaping TerminalAttachment.Opener, engine: any TerminalEngine = TerminalEngines.make(),
+        knownOffset: UInt64? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.id = id
+        self.knownOffset = knownOffset
         self.sleep = sleep
         surface = engine
         attachment = TerminalAttachment(open: open, sleep: sleep)
         attachment.onEvent = { [weak self] in self?.handle($0) }
-        surface.onInput = { [weak self] in self?.typed($0) }
+        surface.onInput = { [weak self] bytes, typed in
+            if typed { self?.typed(bytes) } else { self?.answer(bytes) }
+        }
         surface.onFit = { [weak self] in self?.fit($0, $1) }
         surface.onBell = { [weak self] in self?.onBell() }
     }
@@ -84,6 +93,7 @@ final class TerminalLink {
 
     /// Closes the link here; the terminal keeps running.
     func detach() {
+        if attachment.cursor.next > 0 { onOffset(attachment.cursor.next) }
         attachment.detach()
         sizing?.cancel()
         settle?.cancel()
@@ -113,21 +123,23 @@ final class TerminalLink {
         case .attached(let resumed):
             state = .attached
             machineOffline = false
-            catchingUp = resumed ? 0 : nil
+            // A new socket may get a stale "sized by another device": this screen's size goes again.
+            sentSize = nil
+            resumeFrom = resumed ? attachment.cursor.next : knownOffset
+            knownOffset = nil
             sizeFirst()
         case .output(let data, let history):
             received += data.count
-            if catchingUp != nil, history { catchingUp? += data.count }
-            if !history, let bytes = catchingUp {
-                catchingUp = nil
-                show(.resumed(bytes: bytes))
-            }
             draw(data, history: history)
-        case .reset:
-            // The ring moved on: the screen starts over, and nothing claims "nothing was lost".
-            catchingUp = nil
+        case .reset(let offset):
+            // The ring moved on: the screen starts over; past where this screen stood, something was lost.
+            if let from = resumeFrom, offset > from { resumeFrom = nil }
             held.removeAll()
             surface.reset()
+        case .live(let offset):
+            if let from = resumeFrom { show(.resumed(bytes: Int(offset - min(from, offset)))) }
+            resumeFrom = nil
+            onOffset(offset)
         case .size(let cols, let rows, let mine):
             // Before showing another device's size, Core learns this screen's (it applies once that device leaves or
             // this one types or takes it back).
@@ -162,7 +174,7 @@ final class TerminalLink {
         let deadline = ContinuousClock.now + layoutWait
         sizing = Task { [weak self] in
             while let self, !self.surface.hasRealFrame, ContinuousClock.now < deadline, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(20))
+                try? await Task.sleep(for: TerminalMetrics.layoutPoll)
             }
             guard let self, !Task.isCancelled else { return }
             if self.surface.hasRealFrame {
@@ -203,6 +215,13 @@ final class TerminalLink {
     }
 
     // MARK: Typing and size
+
+    /// The emulator answering live output: only the screen that sets the size answers (another device's screen
+    /// would answer twice), and an answer never takes the size.
+    private func answer(_ bytes: Data) {
+        guard state == .attached, letterbox == nil else { return }
+        attachment.send(bytes)
+    }
 
     private func typed(_ bytes: Data) {
         guard state == .attached else { return }

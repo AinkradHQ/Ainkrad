@@ -40,7 +40,8 @@ struct TerminalRail: View {
                 Text("\(order.count)").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                 Spacer(minLength: 0)
                 CoreIconButton(
-                    symbol: "plus", label: "New terminal on \(model.quickMachine?.name ?? "a machine") (⌘T)"
+                    symbol: "plus",
+                    label: "New terminal on \(model.quickMachine?.name ?? "a machine")\(Keys.of(.newTerminal))"
                 ) { model.quickOpen() }
             }
             ScrollView {
@@ -102,8 +103,8 @@ private struct RailRow: View {
             .contentShape(coreShape(Radius.control))
         }
         .buttonStyle(CoreQuietPressStyle(hoverFill: !on))
-        .opacity(offline || item.state == .machineOffline ? 0.5 : 1)
-        .bellFlash(model.bells[item.id])
+        .opacity(offline || item.state == .machineOffline ? TerminalMetrics.offlineRow : 1)
+        .bellFlash(model.flashes[item.id])
         .help("\(item.title) · \(item.folder.label)")
         .coreContextMenu { TerminalMenus.row(item, model: model) }
         .accessibilityElement(children: .combine)
@@ -124,7 +125,7 @@ private struct TerminalIsland: View {
                     .transition(.opacity)
             }
             if let open = model.item(model.openID) {
-                if let split = model.item(model.splitID) {
+                if let split = model.item(model.splitID), !model.narrow {
                     HStack(spacing: model.focus ? Space.s1h : Space.s2) {
                         TerminalPane(item: open)
                         TerminalPane(item: split)
@@ -188,7 +189,7 @@ struct TerminalHeader: View {
                 if running {
                     CoreDropdown(items: TerminalMenus.command(item, model: model)) {
                         HStack(spacing: Space.s2) {
-                            if model.paused.contains(item.id) {
+                            if model.look(item).word == "Paused" {
                                 Image(systemName: "pause.fill").foregroundStyle(GlassInk.amber)
                             } else {
                                 StatusDot(color: GlassInk.live)
@@ -259,6 +260,7 @@ struct TerminalHeader: View {
                 .help("Double-click to rename")
                 .onTapGesture(count: 2) { model.renaming = item.id }
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityAction(named: "Rename") { model.renaming = item.id }
         }
     }
 
@@ -267,7 +269,7 @@ struct TerminalHeader: View {
         return HStack(spacing: Space.s3) {
             Label(machine?.name ?? "Machine", systemImage: machine?.symbol ?? "server.rack")
             Label(item.folder.label, systemImage: item.folder.symbol)
-            if let branch = item.branch, width == .wide {
+            if let branch = item.branch, width != .narrow {
                 Label(branch, systemImage: "arrow.triangle.branch")
             }
         }
@@ -311,14 +313,9 @@ private struct TerminalPane: View {
             Text(item.title).fontWeight(.semibold).foregroundStyle(on ? GlassInk.primary : GlassInk.secondary)
             Text("\(machine) · \(item.folder.label)").foregroundStyle(GlassInk.tertiary).lineLimit(1)
             Spacer(minLength: 0)
-            Button {
+            CoreIconButton(symbol: "xmark", label: "Close this pane (the terminal keeps running)") {
                 model.closePane(item.id)
-            } label: {
-                Image(systemName: "xmark").coreFont(size: MacTextSize.meta, weight: .medium)
-                    .frame(width: MacSize.controlSm, height: MacSize.controlSm)
             }
-            .buttonStyle(CoreQuietPressStyle(hoverFill: true))
-            .help("Close this pane (the terminal keeps running)")
         }
         .coreFont(size: MacTextSize.detail)
         .padding(.leading, Space.s2)

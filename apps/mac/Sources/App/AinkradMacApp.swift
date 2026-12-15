@@ -118,7 +118,15 @@ struct AinkradMacApp: App {
             terminals.open(id, fromList: false)
             shell.go(.terminals)
         }
-        terminals.notifyBell = { [alerts] item, machine in alerts.terminalBell(item, machine: machine) }
+        terminals.notifyBell = { [alerts] item, _ in alerts.terminalBell(item) }
+        terminals.panelInFront = { [shell, sessions, terminals] id in
+            NSApp.isActive && shell.takesKeys(.sessions) && sessions.panel == .terminal
+                && terminals.item(id)?.folder.sessionID == sessions.selection
+        }
+        // Before Ainkrad quits, every terminal screen keeps where it stood ("Resumed" after a restart).
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [terminals] _ in MainActor.assumeIsolated { terminals.keepOffsets() } }
         alerts.start()
         #if DEBUG
         DebugSnapshot.listen(

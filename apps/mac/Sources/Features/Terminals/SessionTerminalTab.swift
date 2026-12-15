@@ -11,26 +11,39 @@ struct SessionTerminalTab: View {
     var body: some View {
         let machine = model.machine(session.runnerId)
         VStack(alignment: .leading, spacing: Space.s2) {
-            if let item = model.sessionTerminal(session) {
+            if let item = model.sessionTerminal(session), model.poppedOut.contains(item.id), item.state.isRunning {
+                // Popped out: it runs in Terminals now, and the panel doesn't take it back.
+                CoreStateCard(
+                    symbol: "arrow.up.forward.square", title: "In Terminals now",
+                    line: "This AI Session’s terminal moved to Terminals. It keeps running in the AI Session’s folder.",
+                    primary: CoreAction("Show in Terminals") { model.popOut(item.id, focus: false) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let item = model.sessionTerminal(session) {
+                let repo =
+                    item.folder.repo ?? session.repoNames.first
+                    ?? model.stores.projects[session.projectId]?.repos?.first?.name
                 HStack(spacing: Space.s2) {
                     TerminalStateWord(look: model.look(item)).fixedSize()
                     CoreChip(
-                        [machine?.name, item.folder.repo, session.branch].compactMap { $0 }.joined(separator: " · "),
+                        [machine?.name, repo, session.branch].compactMap { $0 }.joined(separator: " · "),
                         symbol: machine?.symbol ?? "server.rack", compact: true
                     )
                     .help(item.folder.label)
                     Spacer(minLength: 0)
-                    Button {
-                        model.popOut(item.id, focus: false)
-                    } label: {
-                        Label("Pop Out", systemImage: "arrow.up.forward.square")
-                    }
-                    .buttonStyle(CoreButtonStyle(size: .small))
-                    .help("Move this terminal to the Terminals app")
-                    CoreIconButton(
-                        symbol: "arrow.up.left.and.arrow.down.right", label: "Pop out into Focus in Terminals (⇧⌘F)"
-                    ) {
-                        model.popOut(item.id, focus: true)
+                    if item.state.isRunning {
+                        Button {
+                            model.popOut(item.id, focus: false)
+                        } label: {
+                            Label("Pop Out", systemImage: "arrow.up.forward.square")
+                        }
+                        .buttonStyle(CoreButtonStyle(size: .small))
+                        .help("Move this terminal to the Terminals app")
+                        CoreIconButton(
+                            symbol: "arrow.up.left.and.arrow.down.right", label: "Pop out into Focus in Terminals (⇧⌘F)"
+                        ) {
+                            model.popOut(item.id, focus: true)
+                        }
                     }
                 }
                 .padding(.horizontal, Space.s1)

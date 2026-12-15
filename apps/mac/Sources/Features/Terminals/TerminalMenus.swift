@@ -13,10 +13,14 @@ enum TerminalMenus {
                 model.renaming = t.id
             },
             CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) },
-            done
-                ? CoreDropdownItem("Close", symbol: "xmark") { model.remove(t.id, undo: true) }
-                : CoreDropdownItem("End…", symbol: "trash", destructive: true, note: "⌘⌫") { model.askEnd(t.id) },
         ]
+            + (t.closesAt != nil && !done
+                ? [CoreDropdownItem("Keep Open", symbol: "clock") { model.keepOpen(t.id) }] : [])
+            + [
+                done
+                    ? CoreDropdownItem("Close", symbol: "xmark") { model.remove(t.id, undo: true) }
+                    : CoreDropdownItem("End…", symbol: "trash", destructive: true, note: "⌘⌫") { model.askEnd(t.id) }
+            ]
     }
 
     /// The header's •••.
@@ -31,7 +35,7 @@ enum TerminalMenus {
                 model.railHidden || model.focus ? "Show Sidebar" : "Hide Sidebar", symbol: "sidebar.left", note: "⌃⌘S"
             ) { model.toggleRail() },
         ]
-        if !done {
+        if !done, !model.narrow {
             items.append(
                 CoreDropdownItem(
                     model.splitID == nil ? "Split in Two" : "Close the Split", symbol: "rectangle.split.2x1",
@@ -51,7 +55,7 @@ enum TerminalMenus {
 
     /// Running command…: signals to whatever runs in the foreground.
     static func command(_ t: TerminalItem, model: TerminalsModel) -> [CoreDropdownItem] {
-        let paused = model.paused.contains(t.id)
+        let paused = model.look(t).word == "Paused"
         return [
             CoreDropdownItem("Stop", symbol: TerminalSignal.stop.symbol, note: "Like ⌃C") { model.signal(t.id, .stop) },
             paused
@@ -75,4 +79,10 @@ enum TerminalMenus {
             ) { model.show(t.id) }
         }
     }
+}
+
+/// A rebindable shortcut in a help text: " (⌘T)", or nothing when the person removed it.
+@MainActor
+enum Keys {
+    static func of(_ command: ShellShortcut) -> String { command.keys.isEmpty ? "" : " (\(command.keys))" }
 }

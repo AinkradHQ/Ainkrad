@@ -56,7 +56,7 @@ struct NewTerminalSheet: View {
                         model.draft?.machine = m.id
                         model.draft?.step = .folder
                     } trailing: {
-                        if m.id == model.quickMachine?.id { CoreChip("Last used", compact: true) }
+                        if m.id == Prefs.terminalMachine.read(model.defaults) { CoreChip("Last used", compact: true) }
                         Text(m.online ? "\(running) running" : "Can’t open now")
                             .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                     }
@@ -162,7 +162,7 @@ struct NewTerminalSheet: View {
             Spacer(minLength: Space.s3)
             Button("Cancel") { model.draft = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
             Button("Continue") { model.draft?.step = .folder }
-                .buttonStyle(CoreButtonStyle(.prominent)).coreShortcut(.primary)
+                .buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.primary)
                 .disabled(model.machine(draft.machine)?.online != true)
         } else {
             Button("Back") { model.draft?.step = .machine }.buttonStyle(CoreButtonStyle(.secondary))
