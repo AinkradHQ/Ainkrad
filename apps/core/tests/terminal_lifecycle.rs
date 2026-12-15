@@ -266,3 +266,56 @@ async fn when_the_sizing_viewer_leaves_the_newest_one_left_takes_over(app: Appli
     b.type_line("stty size").await;
     b.until_output("20 90").await;
 }
+
+/// A raw `GET` to a streaming route, left open once its 200 head arrived.
+async fn stream(core: &str, token: &str, path: &str) -> tokio::net::TcpStream {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let host = core.trim_start_matches("http://");
+    let mut socket = tokio::net::TcpStream::connect(host).await.unwrap();
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\r\n");
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0u8; 1];
+        socket.read_exact(&mut byte).await.unwrap();
+        head.push(byte[0]);
+    }
+    assert!(
+        head.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&head)
+    );
+    socket
+}
+
+#[laravel::test]
+async fn long_lived_streams_hold_no_database_connection(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (_terminals, _machine) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    let id = open(&app, &token, &runner_id).await;
+
+    // Three times the pool's default of 10, of each kind of long-lived stream.
+    let mut open_streams = Vec::new();
+    let mut viewers = Vec::new();
+    for _ in 0..30 {
+        open_streams.push(stream(&core, &token, "/api/events/stream").await);
+        open_streams.push(stream(&core, &token, "/api/terminals/lines").await);
+        let mut viewer = Viewer::attach(&core, &token, &id, None).await;
+        viewer.until_seen("live").await;
+        viewers.push(viewer);
+    }
+    // Requests that need the database still answer at once.
+    let answered = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        app.get("/api/devices").token(&token).await.assert_ok();
+        app.get("/api/terminals").token(&token).await.assert_ok();
+    })
+    .await;
+    assert!(answered.is_ok(), "a request waited for a pooled connection");
+}
