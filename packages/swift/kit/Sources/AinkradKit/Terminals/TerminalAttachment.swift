@@ -28,8 +28,10 @@ public enum TerminalEvent: Equatable, Sendable {
     /// Bytes to draw. `history`: Core's replay of what was printed before this attach, so the emulator must not
     /// answer the questions in it.
     case output(Data, history: Bool)
-    /// Clear the screen: the ring moved past where this one stood, and all of it follows.
-    case reset
+    /// Clear the screen: the ring moved past where this one stood, and all of it follows from `offset`.
+    case reset(offset: UInt64)
+    /// The replay is over; output from `offset` on is live.
+    case live(offset: UInt64)
     /// `mine` false: another device typed last, and the terminal keeps its size.
     case size(cols: Int, rows: Int, mine: Bool)
     /// The link dropped; the next try starts after `wait`. `machineOffline`: Core said the machine went away (4002).
@@ -158,6 +160,7 @@ public final class TerminalAttachment {
         while !finished, !Task.isCancelled {
             var offline = false
             attempts += 1
+            var opened: ContinuousClock.Instant?
             do {
                 let socket = try await open(cursor.next)
                 guard !finished, generation == self.generation else {
@@ -165,14 +168,14 @@ public final class TerminalAttachment {
                     return
                 }
                 self.socket = socket
+                opened = .now
                 replaying = true
                 onEvent(.attached(resumed: attachedOnce))
                 attachedOnce = true
-                failures = 0
                 do {
                     while true {
                         let message = try await socket.receive()
-                        guard !finished else { return }
+                        guard !finished, generation == self.generation else { return }
                         handle(message)
                         if finished { return }
                     }
@@ -185,6 +188,8 @@ public final class TerminalAttachment {
                 offline = true
                 lastError = "refused: machine offline"
             } catch is TerminalGone {
+                // A loop "Try Now" replaced has nothing more to say.
+                guard generation == self.generation else { return }
                 lastError = "refused: gone"
                 finished = true
                 onEvent(.gone)
@@ -193,12 +198,16 @@ public final class TerminalAttachment {
                 // Refused or unreachable: try again after the backoff.
                 lastError = "open: \(error)"
             }
+            // A loop "Try Now" replaced leaves the new connection alone.
+            guard generation == self.generation else { return }
             socket?.close()
             socket = nil
             writer?.cancel()
             writer = nil
             outbox.removeAll()
             guard !finished, !Task.isCancelled else { return }
+            // A link that held for `stableFor` was healthy: the next try starts fast. A flapping one backs off.
+            if let opened, ContinuousClock.now - opened >= backoff.stableFor { failures = 0 }
             let wait = backoff.wait(afterFailures: failures)
             failures += 1
             onEvent(.reconnecting(wait: wait, machineOffline: offline))
@@ -214,9 +223,10 @@ public final class TerminalAttachment {
             if !fresh.isEmpty { onEvent(.output(fresh, history: replaying)) }
         case .reset(let offset):
             cursor.reset(to: offset)
-            onEvent(.reset)
-        case .live:
+            onEvent(.reset(offset: offset))
+        case .live(let offset):
             replaying = false
+            onEvent(.live(offset: offset))
         case .size(let cols, let rows, let mine):
             onEvent(.size(cols: cols, rows: rows, mine: mine))
         case .exit(let how):

@@ -35,10 +35,10 @@ struct TerminalAttachmentTests {
         #expect(
             seen == [
                 .attached(resumed: false), .size(cols: 80, rows: 24, mine: true),
-                .output(Data("abc".utf8), history: true), .output(Data("de".utf8), history: false),
+                .output(Data("abc".utf8), history: true), .live(offset: 3), .output(Data("de".utf8), history: false),
                 .reconnecting(wait: .zero, machineOffline: false),
                 .attached(resumed: true), .size(cols: 80, rows: 24, mine: true),
-                .output(Data("fg".utf8), history: true),
+                .output(Data("fg".utf8), history: true), .live(offset: 7),
                 .output(Data("hi".utf8), history: false),
                 .exited(TerminalExit(reason: "exited", code: 1)),
             ])
@@ -52,7 +52,7 @@ struct TerminalAttachmentTests {
         attachment.onEvent = { events.append($0) }
         attachment.start()
         try await until { events.last == .gone }
-        #expect(events.contains(.reset) && events.contains(.size(cols: 100, rows: 30, mine: false)))
+        #expect(events.contains(.reset(offset: 10)) && events.contains(.size(cols: 100, rows: 30, mine: false)))
         #expect(events.contains { if case .reconnecting(_, true) = $0 { true } else { false } })
         #expect(await opener.afters == [0, 12])
     }
@@ -66,6 +66,32 @@ struct TerminalAttachmentTests {
         try await until { events.contains(.size(cols: 80, rows: 24, mine: true)) }
         #expect(events.first.map { if case .reconnecting(_, true) = $0 { true } else { false } } == true)
         attachment.detach()
+    }
+
+    @Test func tryNowKeepsTheFreshConnectionAndAFlappingLinkBacksOff() async throws {
+        // Unreachable once, then a socket that stays open: Try Now during the wait must not have it closed.
+        let fresh = ScriptedSocket([size(80, 24, mine: true)], holdOpen: true)
+        let opener = Opener([fresh], refuseFirst: URLError(.cannotConnectToHost))
+        let attachment = TerminalAttachment(open: opener.open, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        var events: [TerminalEvent] = []
+        attachment.onEvent = { events.append($0) }
+        attachment.start()
+        try await until { events.contains { if case .reconnecting = $0 { true } else { false } } }
+        attachment.retryNow()
+        try await until { events.contains(.size(cols: 80, rows: 24, mine: true)) }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await !fresh.isClosed)
+        attachment.detach()
+
+        // Every socket drops at once: the waits grow instead of starting over.
+        let flapping = Opener((0..<4).map { _ in ScriptedSocket([size(80, 24, mine: true)]) })
+        let flaps = TerminalAttachment(open: flapping.open, sleep: { _ in })
+        var waits: [Duration] = []
+        flaps.onEvent = { if case .reconnecting(let wait, _) = $0 { waits.append(wait) } }
+        flaps.start()
+        try await until { waits.count >= 4 }
+        flaps.detach()
+        #expect(waits[3] > waits[0] && waits[3] >= .seconds(2))
     }
 
     @Test func aBigPasteIsCutIntoFramesAndTheSizeGoesAsText() async throws {
@@ -169,6 +195,7 @@ private actor ScriptedSocket: TerminalSocket {
     }
 
     var closeCode: Int { code }
+    var isClosed: Bool { closed }
 
     func send(_ message: TerminalMessage) { sent.append(message) }
 

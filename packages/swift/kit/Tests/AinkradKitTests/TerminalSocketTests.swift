@@ -27,7 +27,8 @@ struct TerminalSocketTests {
         #expect(
             events == [
                 .attached(resumed: false), .size(cols: 120, rows: 34, mine: false),
-                .output(Data("hello\r\n".utf8), history: true), .output(Data("$ ".utf8), history: false),
+                .output(Data("hello\r\n".utf8), history: true), .live(offset: 7),
+                .output(Data("$ ".utf8), history: false),
             ])
         attachment.detach()
         server.stop()
