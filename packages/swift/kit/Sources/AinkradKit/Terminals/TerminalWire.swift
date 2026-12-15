@@ -16,7 +16,7 @@ public enum TerminalFrame: Equatable, Sendable {
     case reset(offset: UInt64)
     /// `{"t":"live","offset"}`: the replay is over (sent even when nothing was replayed); what follows is live.
     case live(offset: UInt64)
-    /// `{"t":"exit","reason","code"?,"signal"?}`: the terminal ended; Core closes the socket after it.
+    /// `{"t":"exit","reason","code"?,"signal"?,"error"?}`: the terminal ended; Core closes the socket after it.
     case exit(TerminalExit)
 }
 
@@ -26,11 +26,14 @@ public struct TerminalExit: Equatable, Sendable {
     public let reason: String
     public let code: Int?
     public let signal: String?
+    /// Why it couldn't start, for a person (reason `failed`).
+    public let error: String?
 
-    public init(reason: String, code: Int? = nil, signal: String? = nil) {
+    public init(reason: String, code: Int? = nil, signal: String? = nil, error: String? = nil) {
         self.reason = reason
         self.code = code
         self.signal = signal
+        self.error = error
     }
 }
 
@@ -57,7 +60,9 @@ enum TerminalWire {
             case "reset": return event.offset.map { .reset(offset: $0) }
             case "live": return event.offset.map { .live(offset: $0) }
             case "exit":
-                return .exit(TerminalExit(reason: event.reason ?? "ended", code: event.code, signal: event.signal))
+                return .exit(
+                    TerminalExit(
+                        reason: event.reason ?? "ended", code: event.code, signal: event.signal, error: event.error))
             default: return nil  // a frame this build doesn't know
             }
         }
@@ -79,5 +84,6 @@ enum TerminalWire {
         let reason: String?
         let code: Int?
         let signal: String?
+        let error: String?
     }
 }

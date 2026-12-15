@@ -68,6 +68,15 @@ struct TerminalAttachmentTests {
         attachment.detach()
     }
 
+    @Test func theLinesStreamCarriesTheShellTitleOverTheGivenOne() {
+        let lines = TerminalLines()
+        lines.apply(.init(id: "t", text: "ok", title: "vim notes.md"))
+        #expect(lines["t"] == "ok" && lines.title("t") == "vim notes.md")
+        // Both values in every event: no title means back to the given name; no text keeps the last line.
+        lines.apply(.init(id: "t", text: nil, title: nil))
+        #expect(lines["t"] == "ok" && lines.title("t") == nil)
+    }
+
     @Test func tryNowKeepsTheFreshConnectionAndAFlappingLinkBacksOff() async throws {
         // Unreachable once, then a socket that stays open: Try Now during the wait must not have it closed.
         let fresh = ScriptedSocket([size(80, 24, mine: true)], holdOpen: true)
@@ -124,6 +133,9 @@ struct TerminalAttachmentTests {
             TerminalWire.decode(.text(#"{"t":"exit","reason":"machine_restarted"}"#))
                 == .exit(TerminalExit(reason: "machine_restarted")))
         #expect(TerminalWire.decode(.text(#"{"t":"live","offset":9}"#)) == .live(offset: 9))
+        #expect(
+            TerminalWire.decode(.text(#"{"t":"exit","reason":"failed","error":"No such folder: ~/gone"}"#))
+                == .exit(TerminalExit(reason: "failed", error: "No such folder: ~/gone")))
         #expect(TerminalWire.decode(.text(#"{"t":"something_new"}"#)) == nil)
     }
 

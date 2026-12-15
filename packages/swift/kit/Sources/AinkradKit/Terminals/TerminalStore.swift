@@ -20,15 +20,20 @@ extension LiveStore.Rules where Record == Terminal {
     }
 }
 
-/// Each terminal's last printed line, live (`GET /terminals/lines`): the list's strips. Lines are never stored on Core,
-/// so this holds what the stream said last, and the REST answers' `last_line` until it speaks.
+/// Each terminal's live state (`GET /terminals/lines`): its last printed line (the list's strips) and the title its
+/// shell set, shown over a title no one gave. Neither is ever stored on Core, so this holds what the stream said last,
+/// and the REST answers' `last_line` until it speaks.
 @MainActor @Observable
 public final class TerminalLines {
     public private(set) var lines: [String: String] = [:]
+    public private(set) var titles: [String: String] = [:]
 
     public init() {}
 
     public subscript(id: String) -> String? { lines[id] }
+
+    /// The title the shell set, for a terminal no one renamed.
+    public func title(_ id: String) -> String? { titles[id] }
 
     /// Takes `last_line` from a REST answer for terminals the stream hasn't spoken about yet.
     public func seed(_ terminals: [Terminal]) {
@@ -39,6 +44,12 @@ public final class TerminalLines {
 
     public func set(_ id: String, _ text: String) {
         if lines[id] != text { lines[id] = text }
+    }
+
+    /// One event: both current values; one left out has none (an absent title went back to the given name).
+    public func apply(_ line: Components.Schemas.TerminalLine) {
+        if let text = line.text { set(line.id, text) }
+        if titles[line.id] != line.title { titles[line.id] = line.title }
     }
 
     /// Follows the stream until cancelled, reconnecting with backoff; each connect starts with every line Core holds.
@@ -54,7 +65,7 @@ public final class TerminalLines {
                         let line = try? CoreJSON.decoder().decode(
                             Components.Schemas.TerminalLine.self, from: Data(data.utf8))
                     else { continue }
-                    set(line.id, line.text)
+                    apply(line)
                 }
             } catch let error as CoreError where error == .unauthenticated {
                 return
