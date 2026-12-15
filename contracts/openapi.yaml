@@ -1785,7 +1785,7 @@ components:
         id: { type: string, example: "trm_01JF92…" }
         runner_id: { type: string }
         folder: { $ref: "#/components/schemas/TerminalFolder" }
-        title: { type: string, description: "The folder's label (Home, the project and repo, or the session's title) or the name a person gave it; never a shell's title. GET /terminals shows the live shell title here instead for a terminal no one renamed; events never do" }
+        title: { type: string, description: "The name to show. Core stores only the folder's label (Home, the project and repo, or the session's title) or a person's rename, and events carry that. GET /terminals and GET /terminals/{id} put the shell's live title here instead while a terminal no one renamed has one" }
         state: { type: string, enum: [running, machine_offline, ended], description: "machine_offline: its machine's link is down; it comes back running, or ends with reason machine_restarted" }
         last_line: { type: string, description: "The last line it printed, without colours. REST only: never in events, never stored" }
         reason: { type: string, enum: [exited, ended, idle, machine_restarted, failed], description: "Why it ended" }
