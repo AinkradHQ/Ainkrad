@@ -50,6 +50,15 @@ struct TerminalsScreen: View {
         .onKeyPress(.upArrow) { listKey { model.move(-1) } }
         .onKeyPress(.downArrow) { listKey { model.move(1) } }
         .onKeyPress(.return) { listKey { if let id = model.selection { model.open(id) } } }
+        // ⌘⌫ ends the highlighted or open terminal from the list or the rail; never a menu shortcut, which would fire in
+        // a text field too (there ⌘⌫ deletes to the start of the line). The terminal well handles its own (the surface).
+        .onKeyPress(.delete, phases: .down) { press in
+            guard press.modifiers == .command, focused,
+                let id = model.endTarget(firstResponder: NSApp.keyWindow?.firstResponder)
+            else { return .ignored }
+            model.askEnd(id)
+            return .handled
+        }
         .coreEscape(active: focused && model.focus && model.openID != nil) {
             // Esc leaves Focus, except inside a full-screen program (htop, vim), which needs it: ⇧⌘F works there.
             guard !(model.current.flatMap { model.link($0.id) }?.surface.fullScreenProgram ?? false) else {
@@ -96,13 +105,6 @@ struct TerminalsScreen: View {
                 Button("Previous Terminal") { model.cycle(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
             }
             .disabled(!open)
-            Button("End…") {
-                // Read when pressed: in a text field (rename, Find) ⌘⌫ deletes text, never a terminal.
-                guard model.renaming == nil, !(NSApp.keyWindow?.firstResponder is NSText) else { return }
-                if let id = open ? model.current?.id : model.selection { model.askEnd(id) }
-            }
-            .keyboardShortcut(.delete, modifiers: .command)
-            .disabled(model.renaming != nil)
             ForEach(1..<10) { n in
                 Button("Terminal \(n)") { model.jump(n) }
                     .keyboardShortcut(KeyEquivalent(Character(String(n))), modifiers: .command)

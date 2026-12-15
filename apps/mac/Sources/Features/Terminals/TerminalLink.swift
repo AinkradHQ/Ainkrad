@@ -95,6 +95,7 @@ final class TerminalLink {
     func detach() {
         if attachment.cursor.next > 0 { onOffset(attachment.cursor.next) }
         attachment.detach()
+        surface.stop()
         sizing?.cancel()
         settle?.cancel()
         noteTimer?.cancel()

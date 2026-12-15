@@ -278,6 +278,20 @@ struct TerminalAuditTests {
         link.detach()
     }
 
+    // MARK: T-18: ⌘⌫ only outside text
+
+    @Test func commandDeleteEndsNothingWhileATextFieldHasTheKeys() {
+        let (model, scratch) = model()
+        _ = scratch
+        model.selection = "b"
+        #expect(model.endTarget(firstResponder: nil) == "b")
+        #expect(model.endTarget(firstResponder: NSTextView()) == nil)
+        model.open("a", fromList: false)
+        #expect(model.endTarget(firstResponder: NSView()) == "a")
+        model.renaming = "a"
+        #expect(model.endTarget(firstResponder: NSView()) == nil)
+    }
+
     // MARK: T-38, T-44, T-47: words and the probe
 
     @Test func wordsFollowTheShortcutsAndTheProbeKeepsNoScreenText() {
@@ -298,6 +312,7 @@ private final class Engine: TerminalEngine {
     var onInput: ((Data, Bool) -> Void)?
     var onFit: ((Int, Int) -> Void)?
     var onBell: (() -> Void)?
+    var onEnd: (() -> Void)?
     var isLaidOut: Bool { true }
     var hasRealFrame: Bool { true }
     var size: (cols: Int, rows: Int) { (100, 30) }

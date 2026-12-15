@@ -19,6 +19,9 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     /// The screen now fits this many columns and rows (only while it fills its well).
     var onFit: ((_ cols: Int, _ rows: Int) -> Void)?
     var onBell: (() -> Void)?
+    var onEnd: (() -> Void)?
+    /// Watches for ⌘⌫ while this terminal is the first responder (SwiftTerm's key handling can't be overridden).
+    private var endKeys: Any?
 
     /// True while history is drawn: the emulator's answers to old questions in it (a device-attributes query sent long
     /// ago) are dropped, or they would land in the shell as typed text ("0u65;4;1;2;6;…c").
@@ -39,6 +42,9 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
         container.addSubview(term)
         container.term = term
         container.surface = self
+        endKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.endKey(event) ?? false } ? nil : event
+        }
         container.wantsLayer = true
         container.layer?.cornerRadius = Radius.cardMac
         container.layer?.masksToBounds = true
@@ -71,6 +77,21 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
         term.getTerminal().setCursorStyle(shape)
         container.colors = colors
         container.needsLayout = true
+    }
+
+    /// ⌘⌫ with this terminal as the first responder: End…; anything else goes on as it was.
+    private func endKey(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 51, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+            event.window?.firstResponder === term, let onEnd
+        else { return false }
+        onEnd()
+        return true
+    }
+
+    /// Stops watching the keys; the screen is going away.
+    func stop() {
+        if let endKeys { NSEvent.removeMonitor(endKeys) }
+        endKeys = nil
     }
 
     // MARK: Output

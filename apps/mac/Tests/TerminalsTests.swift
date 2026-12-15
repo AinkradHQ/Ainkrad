@@ -312,6 +312,7 @@ private final class Engine: TerminalEngine {
     var onInput: ((Data, Bool) -> Void)?
     var onFit: ((Int, Int) -> Void)?
     var onBell: (() -> Void)?
+    var onEnd: (() -> Void)?
     var isLaidOut: Bool { true }
     var hasRealFrame = true
     var size: (cols: Int, rows: Int) = (100, 30)

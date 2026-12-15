@@ -19,6 +19,8 @@ protocol TerminalEngine: AnyObject {
     /// The screen now fits this many columns and rows (only while it fills its well).
     var onFit: ((_ cols: Int, _ rows: Int) -> Void)? { get set }
     var onBell: (() -> Void)? { get set }
+    /// ⌘⌫ while the terminal itself has the keys: End… (a shell never gets ⌘ keys).
+    var onEnd: (() -> Void)? { get set }
     var isLaidOut: Bool { get }
     /// The screen sits in a window at a real size (not zero, not mid-creation, not hidden): only then is `size` one to
     /// send Core. SwiftTerm clamps any narrower frame to 2 columns, and a shell redrawn at that width stays wrapped.
@@ -36,6 +38,12 @@ protocol TerminalEngine: AnyObject {
     /// Lays out now, so `size` is the well's.
     func layoutNow()
     func focus()
+    /// The screen is going away: stop watching the keys.
+    func stop()
+}
+
+extension TerminalEngine {
+    func stop() {}
 }
 
 enum TerminalEngines {
@@ -56,6 +64,7 @@ final class NoEngine: TerminalEngine {
     var onInput: ((Data, Bool) -> Void)?
     var onFit: ((Int, Int) -> Void)?
     var onBell: (() -> Void)?
+    var onEnd: (() -> Void)?
     var isLaidOut: Bool { view.bounds.width > 0 }
     var hasRealFrame: Bool { false }
     var size: (cols: Int, rows: Int) { (0, 0) }

@@ -178,6 +178,7 @@ final class TerminalsModel {
         let link = TerminalLink(id: id, open: core.terminalOpener(id), knownOffset: offset(id))
         link.onBell = { [weak self] in self?.rang(id, in: place) }
         link.onOffset = { [weak self] in self?.keep(offset: $0, for: id) }
+        link.surface.onEnd = { [weak self] in self?.askEnd(id) }
         links[place, default: [:]][id] = link
         link.start()
         return link
