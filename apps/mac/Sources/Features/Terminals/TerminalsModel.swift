@@ -97,6 +97,10 @@ final class TerminalsModel {
     var creating = false
     /// The window is 640 wide or so: no split.
     var narrow = false { didSet { if narrow, splitID != nil { toggleSplit() } } }
+    /// Pause: ⌃Z sent from here, and then the shell's job-control line came. Only then does the menu offer Resume
+    /// (which types `fg`), so it never types into vim or a REPL.
+    enum Pause: Equatable { case sent, paused }
+    var pauses: [String: Pause] = [:]
     /// Terminals popped out of an AI Session's panel: the panel doesn't take them back.
     var poppedOut: Set<String> = []
 
@@ -111,6 +115,7 @@ final class TerminalsModel {
         self.defaults = defaults
         self.core = core
         railHidden = Prefs.railHidden.read(defaults)
+        stores.terminalLines.onLine = { [weak self] id, text in self?.heardLine(id, text) }
     }
 
     // MARK: What shows
@@ -140,7 +145,18 @@ final class TerminalsModel {
         return online.first { $0.id == Prefs.terminalMachine.read(defaults) } ?? online.first
     }
 
-    func look(_ t: TerminalItem) -> TerminalLook { TerminalLook.of(t, bell: bells[t.id]) }
+    func look(_ t: TerminalItem) -> TerminalLook { TerminalLook.of(t, bell: bells[t.id], paused: isPaused(t.id)) }
+
+    func isPaused(_ id: String) -> Bool { pauses[id] == .paused && item(id)?.state.isRunning == true }
+
+    /// A terminal's new last line: after ⌃Z, the job-control line pauses it; any other line after that resumes it.
+    func heardLine(_ id: String, _ text: String) {
+        switch pauses[id] {
+        case .sent where TerminalLook.isJobStopped(text): pauses[id] = .paused
+        case .paused where !TerminalLook.isJobStopped(text): pauses[id] = nil
+        default: break
+        }
+    }
 
     /// A Core terminal as the lists show it; a folder kind this build doesn't know is skipped.
     private func item(_ t: Terminal) -> TerminalItem? {
@@ -197,15 +213,27 @@ final class TerminalsModel {
 
     // MARK: Offsets
 
-    /// Where the last screen of a terminal stood in its output: kept across app restarts, so the next screen can say
-    /// "Resumed. Nothing was lost."
-    private func offsetKey(_ id: String) -> String { "mac.terminals.offset.\(id)" }
+    /// Where the last screen of each terminal stood in its output, by id, in one dictionary: kept across app restarts,
+    /// so the next screen can say "Resumed. Nothing was lost." Ids Core no longer lists are pruned at each write.
+    private static let offsetsKey = "mac.terminals.offsets"
 
-    func offset(_ id: String) -> UInt64? {
-        (defaults.object(forKey: offsetKey(id)) as? NSNumber).map(\.uint64Value)
+    private var offsets: [String: UInt64] {
+        get { (defaults.dictionary(forKey: Self.offsetsKey) as? [String: NSNumber])?.mapValues(\.uint64Value) ?? [:] }
+        set { defaults.set(newValue.mapValues { NSNumber(value: $0) }, forKey: Self.offsetsKey) }
     }
 
-    func keep(offset: UInt64, for id: String) { defaults.set(NSNumber(value: offset), forKey: offsetKey(id)) }
+    func offset(_ id: String) -> UInt64? { offsets[id] }
+
+    func keep(offset: UInt64, for id: String) {
+        var kept = offsets
+        kept[id] = offset
+        // Only terminals Core lists keep theirs (once the list has loaded).
+        if loaded {
+            let listed = Set(stores.terminals.records.map(\.id))
+            kept = kept.filter { listed.contains($0.key) || $0.key == id }
+        }
+        offsets = kept
+    }
 
     /// Before Ainkrad quits: every screen keeps where it stood.
     func keepOffsets() {
@@ -214,9 +242,10 @@ final class TerminalsModel {
 
     /// Core's events: a deleted terminal's screens go, and its kept offset.
     func heard(_ event: Event) {
+        if event.kind == "terminal.exited" { pauses[event.subject] = nil }
         guard event.kind == "terminal.deleted" else { return }
         for place in [TerminalPlace.app, .panel] { drop(event.subject, from: place) }
-        defaults.removeObject(forKey: offsetKey(event.subject))
+        offsets[event.subject] = nil
         if openID == event.subject || splitID == event.subject { closeView(event.subject) }
     }
 

@@ -39,17 +39,26 @@ struct TerminalAuditTests {
 
     // MARK: T-3, T-35, T-37: Pause and Resume, read from the screen
 
-    @Test func pausedIsWhatTheScreenShows() {
-        #expect(TerminalLook.showsPaused("zsh: suspended  ping example.com"))
-        #expect(TerminalLook.showsPaused("[1]+  Stopped                 ping example.com"))
-        #expect(!TerminalLook.showsPaused("64 bytes from 93.184.216.34: icmp_seq=3"))
-        let paused = TerminalItem(
-            id: "a", machineID: "m1", title: "a", folder: .home, branch: nil, state: .running,
-            lastLine: "zsh: suspended  ping", error: nil, startedAt: now, changedAt: now)
-        #expect(TerminalLook.of(paused).word == "Paused")
-        var resumed = paused
-        resumed.lastLine = "64 bytes from …"
-        #expect(TerminalLook.of(resumed).word == "Running")
+    @Test func pausedOnlyAfterThisAppSentControlZAndTheShellSaidSo() {
+        #expect(TerminalLook.isJobStopped("zsh: suspended  ping example.com"))
+        #expect(TerminalLook.isJobStopped("[1]+  Stopped                 ping example.com"))
+        #expect(!TerminalLook.isJobStopped("Your account suspended until Monday"))
+        let (model, scratch) = model()
+        _ = scratch
+        // Output that only mentions "suspended": no Resume.
+        model.stores.terminalLines.apply(.init(id: "a", text: "Your account suspended until Monday"))
+        #expect(!model.isPaused("a"))
+        // ⌃Z from here, then the shell's line: Paused, Resume offered, even while a bell shows.
+        model.pauses["a"] = .sent
+        model.stores.terminalLines.apply(.init(id: "a", text: "zsh: suspended  ping example.com"))
+        #expect(model.isPaused("a") && model.look(model.item("a")!).word == "Paused")
+        model.rang("a")
+        #expect(model.look(model.item("a")!).word == "Paused")
+        #expect(TerminalMenus.command(model.item("a")!, model: model).contains { $0.title == "Resume" })
+        // The next other line: running again.
+        model.stores.terminalLines.apply(.init(id: "a", text: "64 bytes from 93.184.216.34"))
+        #expect(!model.isPaused("a"))
+        #expect(TerminalMenus.command(model.item("a")!, model: model).contains { $0.title == "Pause" })
     }
 
     @Test func pauseTypesControlZAndResumeTypesFg() async throws {
@@ -63,6 +72,7 @@ struct TerminalAuditTests {
         let link = try #require(model.link("a"))
         for _ in 0..<300 where link.state != .attached { try await Task.sleep(for: .milliseconds(10)) }
         model.signal("a", .pause)
+        model.stores.terminalLines.apply(.init(id: "a", text: "zsh: suspended  ping example.com"))
         model.signal("a", .resume)
         for _ in 0..<300 where server.received.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(server.received.contains(.binary(Data("\u{1A}".utf8))))
@@ -130,18 +140,17 @@ struct TerminalAuditTests {
         link.layoutWait = .zero
         link.start()
         for _ in 0..<300 where link.letterbox == nil { try await Task.sleep(for: .milliseconds(5)) }
+        // An answer while another device sizes: dropped. Then typing: the size comes back, and bytes go in order,
+        // so had the answer gone it would come first.
         engine.onInput?(Data("\u{1b}[?1;2c".utf8), false)
-        try await Task.sleep(for: .milliseconds(30))
-        // Only its size went (as text); no answer bytes.
-        let answered = await socket.sent.filter { if case .binary = $0 { true } else { false } }
-        #expect(link.letterbox != nil && answered.isEmpty)
-        // Typing takes the size back; then this screen sizes, and its answers go.
         engine.onInput?(Data("l".utf8), true)
+        try await until { await socket.sent.contains(.binary(Data("l".utf8))) }
+        let typed = await socket.sent.filter { if case .binary = $0 { true } else { false } }
+        #expect(link.letterbox == nil && typed == [.binary(Data("l".utf8))])
+        // Now this screen sizes, and its answers go.
         engine.onInput?(Data("\u{1b}[?1;2c".utf8), false)
-        for _ in 0..<300 where (await socket.sent).count < 3 { try await Task.sleep(for: .milliseconds(5)) }
-        let sent = await socket.sent
-        #expect(link.letterbox == nil)
-        #expect(sent.contains(.text(#"{"t":"claim"}"#)) && sent.contains(.binary(Data("\u{1b}[?1;2c".utf8))))
+        try await until { await socket.sent.contains(.binary(Data("\u{1b}[?1;2c".utf8))) }
+        #expect(await socket.sent.contains(.text(#"{"t":"claim"}"#)))
         link.detach()
     }
 
@@ -302,6 +311,14 @@ struct TerminalAuditTests {
         surface.feed(Data("secret".utf8), history: false)
         #expect(surface.probe["textTail"] == nil && surface.probe["textLength"] as? Int == 6)
         #endif
+    }
+
+    private func until(_ done: @MainActor () async -> Bool) async throws {
+        for _ in 0..<1000 {
+            if await done() { return }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        Issue.record("timed out")
     }
 }
 

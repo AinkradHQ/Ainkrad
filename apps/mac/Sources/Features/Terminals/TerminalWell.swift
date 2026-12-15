@@ -18,6 +18,8 @@ struct TerminalWell: View {
     @AppStorage(Prefs.terminalSize) private var size: Int
     @AppStorage(Prefs.terminalCursor) private var cursor: CursorShape
     @AppStorage(Prefs.terminalBlink) private var blink: Bool
+    /// Its screen's link: asked for when the well appears, never while drawing.
+    @State private var link: TerminalLink?
 
     private var style: TerminalStyle {
         TerminalStyle(
@@ -27,7 +29,6 @@ struct TerminalWell: View {
     }
 
     var body: some View {
-        let link = model.link(item.id, in: place)
         let cover = Cover(item: item, link: link, machineOnline: model.machine(item.machineID)?.online ?? true)
         ZStack {
             if let link {
@@ -53,6 +54,7 @@ struct TerminalWell: View {
         .coreAnimation(Motion.out(Motion.ui), value: cover)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Terminal \(item.title)")
+        .task(id: item.id) { link = model.link(item.id, in: place) }
     }
 
     @ViewBuilder private func overlay(_ cover: Cover, link: TerminalLink?) -> some View {
@@ -203,7 +205,7 @@ private struct OverlayCard<Actions: View>: View {
             actions
         }
         .padding(Space.s4)
-        .frame(maxWidth: Space.s8 * 16 + Space.s2)
+        .frame(maxWidth: TerminalMetrics.overlayCard)
         .coreFrame(radius: Radius.cardMac)
         .accessibilityElement(children: .combine)
     }

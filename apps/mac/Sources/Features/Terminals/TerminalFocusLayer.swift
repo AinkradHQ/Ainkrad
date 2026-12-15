@@ -69,7 +69,7 @@ struct TerminalFocusLayer: View {
             }
             .coreFont(size: MacTextSize.detail)
             .padding(.horizontal, Space.s3h)
-            .frame(height: Space.s8 + Space.s1)
+            .frame(height: TerminalMetrics.focusHint)
             .coreFrame(radius: Radius.control)
         }
         .buttonStyle(CoreQuietPressStyle())
@@ -91,7 +91,7 @@ struct TerminalFocusLayer: View {
             }
             .padding(.vertical, Space.s2h)
             .padding(.horizontal, Space.s3h)
-            .frame(maxWidth: Space.s8 * 11 + Space.s2, alignment: .leading)
+            .frame(maxWidth: TerminalMetrics.focusToast, alignment: .leading)
             .coreFrame(radius: Radius.cardMac)
         }
         .buttonStyle(CoreQuietPressStyle())

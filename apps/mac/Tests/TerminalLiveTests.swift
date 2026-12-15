@@ -66,7 +66,7 @@ struct TerminalLiveTests {
         // SwiftUI rebuilds the screen: the view it shows is still the one fed.
         hosting.rootView = AnyView(host("b"))
         hosting.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<300 where surface.view.window !== window { try await Task.sleep(for: .milliseconds(5)) }
         #expect(surface.view.window === window && surface.view.superview != nil)
         #expect(surface.view.frame.width > 0 && surface.visibleText().contains("LIVE PROMPT"))
     }

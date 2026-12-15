@@ -303,7 +303,7 @@ private struct TerminalRow: View {
             .frame(width: TerminalMetrics.name, alignment: .leading)
             LastLineStrip(text: item.lastLine, look: look, style: style)
             stateWords(look).frame(width: TerminalMetrics.stateMedium, alignment: .leading)
-            age.frame(width: Space.s8 + Space.s2, alignment: .trailing)
+            age.frame(width: TerminalMetrics.ageMedium, alignment: .trailing)
         }
         .frame(height: TerminalMetrics.rowMedium)
     }

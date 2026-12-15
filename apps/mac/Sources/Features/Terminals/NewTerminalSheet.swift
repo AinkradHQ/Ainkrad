@@ -38,6 +38,13 @@ struct NewTerminalSheet: View {
         }
     }
 
+    /// Changes the draft through a copy: writing `model.draft?.x = …` in place crashed twice (exclusivity).
+    private func edit(_ change: (inout NewTerminalDraft) -> Void) {
+        guard var draft = model.draft else { return }
+        change(&draft)
+        model.draft = draft
+    }
+
     // MARK: Step 1
 
     private func machines(_ draft: NewTerminalDraft) -> some View {
@@ -53,8 +60,10 @@ struct NewTerminalSheet: View {
                             : "Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")",
                         symbol: m.symbol, selected: draft.machine == m.id
                     ) {
-                        model.draft?.machine = m.id
-                        model.draft?.step = .folder
+                        edit {
+                            $0.machine = m.id
+                            $0.step = .folder
+                        }
                     } trailing: {
                         if m.id == Prefs.terminalMachine.read(model.defaults) { CoreChip("Last used", compact: true) }
                         Text(m.online ? "\(running) running" : "Can’t open now")
@@ -82,8 +91,10 @@ struct NewTerminalSheet: View {
                 selection: Binding(
                     get: { draft.kind },
                     set: { kind in
-                        model.draft?.kind = kind
-                        model.draft?.pick = nil
+                        edit {
+                            $0.kind = kind
+                            $0.pick = nil
+                        }
                     }))
             switch draft.kind {
             case .home:
@@ -102,7 +113,7 @@ struct NewTerminalSheet: View {
                         ForEach(picks, id: \.id) { pick in
                             RadioRow(
                                 pick.title, subtitle: pick.detail, selected: (draft.pick ?? picks.first?.id) == pick.id
-                            ) { model.draft?.pick = pick.id }
+                            ) { edit { $0.pick = pick.id } }
                         }
                     }
                     if draft.kind == .session {
@@ -161,11 +172,11 @@ struct NewTerminalSheet: View {
                 .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
             Spacer(minLength: Space.s3)
             Button("Cancel") { model.draft = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
-            Button("Continue") { model.draft?.step = .folder }
+            Button("Continue") { edit { $0.step = .folder } }
                 .buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.primary)
                 .disabled(model.machine(draft.machine)?.online != true)
         } else {
-            Button("Back") { model.draft?.step = .machine }.buttonStyle(CoreButtonStyle(.secondary))
+            Button("Back") { edit { $0.step = .machine } }.buttonStyle(CoreButtonStyle(.secondary))
             Spacer(minLength: Space.s3)
             Button("Cancel") { model.draft = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
             Button("Open Terminal") { open(draft) }

@@ -113,17 +113,16 @@ struct TerminalLook: Equatable {
         }
     }
 
-    /// What a shell prints when a job stops (⌃Z): zsh's "zsh: suspended  ping …", bash's "[1]+  Stopped  ping".
-    static func showsPaused(_ line: String) -> Bool {
-        line.range(of: #"\bsuspended\b|^\[\d+\][+-]?\s+Stopped\b"#, options: .regularExpression) != nil
+    /// The line a shell prints at the start of a line when a job stops: zsh's "zsh: suspended  ping …", bash's
+    /// "[1]+  Stopped  ping". Not "account suspended" in a program's output.
+    static func isJobStopped(_ line: String) -> Bool {
+        line.range(of: #"^(zsh: suspended\b|\[\d+\][+-]?\s+Stopped\b)"#, options: .regularExpression) != nil
     }
 
-    static func of(_ t: TerminalItem, bell: Date? = nil, paused: Bool? = nil, now: Date = .now) -> TerminalLook {
-        // Paused is what the screen shows, unless the caller knows better.
-        let paused = paused ?? showsPaused(t.lastLine)
+    static func of(_ t: TerminalItem, bell: Date? = nil, paused: Bool = false, now: Date = .now) -> TerminalLook {
+        if t.state.isRunning, paused { return TerminalLook(tone: .amber, word: "Paused") }
         if let bell { return TerminalLook(tone: .bell, word: "Bell rang · \(RelativeAge.ago(bell, now: now))") }
         switch t.state {
-        case .running where paused: return TerminalLook(tone: .amber, word: "Paused")
         case .running: return TerminalLook(tone: .live, word: "Running")
         case .ended(let how): return ended(how)
         case .machineOffline: return TerminalLook(tone: .offline, word: "Machine offline")

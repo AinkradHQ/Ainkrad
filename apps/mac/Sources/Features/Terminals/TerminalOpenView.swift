@@ -189,7 +189,7 @@ struct TerminalHeader: View {
                 if running {
                     CoreDropdown(items: TerminalMenus.command(item, model: model)) {
                         HStack(spacing: Space.s2) {
-                            if model.look(item).word == "Paused" {
+                            if model.isPaused(item.id) {
                                 Image(systemName: "pause.fill").foregroundStyle(GlassInk.amber)
                             } else {
                                 StatusDot(color: GlassInk.live)
@@ -242,7 +242,7 @@ struct TerminalHeader: View {
                 .textFieldStyle(.plain)
                 .coreFont(size: MacTextSize.title, weight: .semibold)
                 .padding(.horizontal, Space.s2)
-                .frame(width: Space.s8 * 9 - Space.s2, height: MacSize.controlMd)
+                .frame(width: TerminalMetrics.renameField, height: MacSize.controlMd)
                 .coreFieldSurface(focused: naming)
                 .focused($naming)
                 .onSubmit { model.rename(item.id, to: newName) }

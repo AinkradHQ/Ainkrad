@@ -119,13 +119,10 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
 
     var isLaidOut: Bool { container.bounds.width > 0 && container.bounds.height > 0 }
 
-    /// The smallest well whose size goes to Core.
-    static let realWidth: CGFloat = Space.s8 * 6 + Space.s2
-    static let realHeight: CGFloat = Space.s8 * 3 + Space.s1
-
     var hasRealFrame: Bool {
-        container.window != nil && !container.isHiddenOrHasHiddenAncestor && container.bounds.width >= Self.realWidth
-            && container.bounds.height >= Self.realHeight
+        container.window != nil && !container.isHiddenOrHasHiddenAncestor
+            && container.bounds.width >= TerminalMetrics.realWidth
+            && container.bounds.height >= TerminalMetrics.realHeight
     }
     var size: (cols: Int, rows: Int) { (term.getTerminal().cols, term.getTerminal().rows) }
 

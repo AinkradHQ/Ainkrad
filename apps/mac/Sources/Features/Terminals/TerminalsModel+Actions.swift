@@ -88,9 +88,15 @@ extension TerminalsModel {
     /// as signals to the foreground process group.
     func signal(_ id: String, _ signal: TerminalSignal) {
         switch signal {
-        case .pause, .resume:
+        case .pause:
             guard let link = link(id) else { return }
-            link.send(Data((signal == .pause ? "\u{1A}" : "fg\r").utf8))
+            pauses[id] = .sent
+            link.send(Data("\u{1A}".utf8))
+        case .resume:
+            // Only a job this app paused, with the shell at its prompt: `fg` goes nowhere else.
+            guard isPaused(id), let link = link(id) else { return }
+            pauses[id] = nil
+            link.send(Data("fg\r".utf8))
         case .stop, .forceQuit:
             guard let core = connected() else { return }
             Task {

@@ -49,6 +49,8 @@ final class TerminalLink {
     /// Output bytes that arrived, and that reached the engine (the debug `termstat:` probe and tests).
     @ObservationIgnored private(set) var received = 0
     @ObservationIgnored private(set) var fed = 0
+    /// Settles that ran to their end (tests wait on it instead of a clock).
+    @ObservationIgnored private(set) var settles = 0
     /// The last ten sizes sent Core, with the path that sent each ("172x58 fit").
     @ObservationIgnored private(set) var sentSizes: [String] = []
 
@@ -240,6 +242,7 @@ final class TerminalLink {
             try? await sleep(Self.settleTime)
             guard !Task.isCancelled else { return }
             self?.sendSize(force: false, why: "fit")
+            self?.settles += 1
         }
     }
 

@@ -188,31 +188,30 @@ struct TerminalsTests {
         let engine = Engine()
         engine.hasRealFrame = false
         engine.size = (2, 40)
-        // Every wait (the settle too) passes at once, a little later.
-        let link = TerminalLink(
-            id: "t", open: { _ in socket }, engine: engine, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
-        link.layoutWait = .milliseconds(30)
+        // Every wait passes at once; each step waits on the settle having run, never on a clock.
+        let link = TerminalLink(id: "t", open: { _ in socket }, engine: engine, sleep: { _ in })
+        link.layoutWait = .zero
         link.start()
         try await until { link.state == .attached && !link.stats.sizing }
-        // Past the layout wait with no real frame: history may draw, but no size goes.
+        // No real frame: history may draw, but no size goes.
         engine.onFit?(2, 40)
-        try await Task.sleep(for: .milliseconds(40))
-        #expect(await socket.texts.isEmpty && link.sentSizes.isEmpty)
+        try await until { link.settles == 1 }
+        #expect(link.sentSizes.isEmpty)
         // A real frame mid-animation: only the size it settles on goes, never a squeezed one.
         engine.hasRealFrame = true
         for (cols, rows) in [(3, 2), (60, 20), (120, 40), (172, 58)] {
             engine.size = (cols, rows)
             engine.onFit?(cols, rows)
         }
-        try await until { await !socket.texts.isEmpty }
-        try await Task.sleep(for: .milliseconds(40))
-        #expect(await socket.texts == [#"{"t":"resize","cols":172,"rows":58}"#])
+        try await until { link.settles == 2 }
         #expect(link.sentSizes == ["172x58 fit"])
+        try await until { await socket.texts.count == 1 }
+        #expect(await socket.texts == [#"{"t":"resize","cols":172,"rows":58}"#])
         // A size under the floor from a real frame still goes nowhere.
         engine.size = (12, 3)
         engine.onFit?(12, 3)
-        try await Task.sleep(for: .milliseconds(40))
-        #expect(await socket.texts.count == 1)
+        try await until { link.settles == 3 }
+        #expect(link.sentSizes == ["172x58 fit"])
         link.detach()
     }
 

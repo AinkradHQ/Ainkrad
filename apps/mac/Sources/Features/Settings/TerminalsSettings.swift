@@ -93,12 +93,10 @@ struct TerminalsSettings: View {
         }
     }
 
-    /// The width a full-width terminal's text gets in a window at the design size, and a monospaced cell's width in em.
-    static let fullWidth = 1060.0
-    static let cellEm = 0.6
-
     /// About how many columns a full-width terminal fits at `size` points.
-    static func columns(_ size: Int) -> Int { Int((fullWidth / (Double(size) * cellEm)).rounded()) }
+    static func columns(_ size: Int) -> Int {
+        Int((TerminalMetrics.fullWidth / (Double(size) * TerminalMetrics.cellEm)).rounded())
+    }
 }
 
 /// One palette: its strip of sample words and its name.
@@ -172,10 +170,12 @@ private struct MiniTerminal: View {
     @ViewBuilder private func cursor(_ hex: UInt32, size: CGFloat) -> some View {
         let color = TerminalColors.color(hex)
         switch style.cursor {
-        case .block: color.frame(width: size * 0.62, height: size * 1.3)
-        case .bar: color.frame(width: Space.half, height: size * 1.3)
+        case .block:
+            color.frame(width: size * TerminalMetrics.cursorWidthEm, height: size * TerminalMetrics.cursorHeightEm)
+        case .bar: color.frame(width: Space.half, height: size * TerminalMetrics.cursorHeightEm)
         case .underline:
-            color.frame(width: size * 0.62, height: Space.half).frame(height: size * 1.3, alignment: .bottom)
+            color.frame(width: size * TerminalMetrics.cursorWidthEm, height: Space.half)
+                .frame(height: size * TerminalMetrics.cursorHeightEm, alignment: .bottom)
         }
     }
 }

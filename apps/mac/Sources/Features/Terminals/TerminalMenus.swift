@@ -57,7 +57,7 @@ enum TerminalMenus {
 
     /// Running command…: signals to whatever runs in the foreground.
     static func command(_ t: TerminalItem, model: TerminalsModel) -> [CoreDropdownItem] {
-        let paused = model.look(t).word == "Paused"
+        let paused = model.isPaused(t.id)
         return [
             CoreDropdownItem("Stop", symbol: TerminalSignal.stop.symbol, note: "Like ⌃C") { model.signal(t.id, .stop) },
             paused
