@@ -127,7 +127,8 @@ extension TerminalLook {
         if let code = how.code { return TerminalLook(tone: code == 0 ? .quiet : .amber, word: "Ended · exit \(code)") }
         switch how.reason {
         case "machine_restarted": return TerminalLook(tone: .quiet, word: "Ended · machine restarted")
-        case "idle": return TerminalLook(tone: .quiet, word: "Ended · idle")
+        case "idle": return TerminalLook(tone: .quiet, word: "Ended · closed after a day unused")
+        case "ended": return TerminalLook(tone: .quiet, word: "Ended from another device")
         case "failed": return TerminalLook(tone: .amber, word: "Couldn't start")
         default: return TerminalLook(tone: .quiet, word: "Ended")
         }

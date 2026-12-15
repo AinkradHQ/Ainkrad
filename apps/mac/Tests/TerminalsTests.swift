@@ -62,7 +62,16 @@ struct TerminalsTests {
         #expect(ended(TerminalExit(reason: "exited", code: 1)) == TerminalLook(tone: .amber, word: "Ended · exit 1"))
         #expect(ended(TerminalExit(reason: "exited", signal: "KILL")).word == "Ended · signal KILL")
         #expect(ended(TerminalExit(reason: "machine_restarted")).word == "Ended · machine restarted")
-        #expect(ended(TerminalExit(reason: "failed")).tone == .amber)
+        #expect(ended(TerminalExit(reason: "failed")) == TerminalLook(tone: .amber, word: "Couldn't start"))
+        #expect(ended(TerminalExit(reason: "idle")).word == "Ended · closed after a day unused")
+        #expect(ended(TerminalExit(reason: "ended")).word == "Ended from another device")
+        #expect(
+            TerminalWell.endedLine(
+                TerminalExit(reason: "exited", code: 1), machine: nil, error: nil, outputShown: false)
+                == "The shell is gone. Restart in the same folder, or close it.")
+        #expect(
+            TerminalWell.endedLine(TerminalExit(reason: "exited", code: 0), machine: nil, error: nil, outputShown: true)
+                == "The output above stays until you close it.")
         #expect(TerminalLook.of(item("a", "m1", "x", state: .machineOffline)).word == "Machine offline")
         #expect(
             TerminalFolder.session(id: "s", title: "Fix the login redirect", repo: nil).label

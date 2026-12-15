@@ -97,7 +97,9 @@ struct TerminalWell: View {
             OverlayBar(
                 symbol: look.tone == .amber ? "exclamationmark.triangle" : Route.terminals.symbol,
                 hue: look.tone == .amber ? .amber : .slate, title: look.word, amber: look.tone == .amber,
-                line: Self.endedLine(how, machine: machine?.name, error: item.error)
+                line: Self.endedLine(
+                    how, machine: machine?.name, error: item.error, outputShown: (link?.stats.fed ?? 0) > 0),
+                last: (link?.stats.fed ?? 0) > 0 || item.lastLine.isEmpty ? nil : item.lastLine
             ) {
                 if place == .app {
                     Button {
@@ -113,18 +115,17 @@ struct TerminalWell: View {
         }
     }
 
-    /// The Ended bar's line.
-    static func endedLine(_ how: TerminalExit, machine: String?, error: String?) -> String {
-        let stays = "The output stays here to read."
-        if let signal = how.signal { return "The shell was stopped with \(signal). \(stays)" }
-        if let code = how.code {
-            return code == 0 ? "The shell exited normally. \(stays)" : "The shell exited with \(code). \(stays)"
-        }
+    /// The Ended bar's line: what is next. Core keeps no output, so it promises only what is on screen already.
+    static func endedLine(_ how: TerminalExit, machine: String?, error: String?, outputShown: Bool) -> String {
+        let next =
+            outputShown
+            ? "The output above stays until you close it."
+            : "The shell is gone. Restart in the same folder, or close it."
         switch how.reason {
-        case "machine_restarted": return "\(machine ?? "Its machine") restarted, and its terminals ended with it."
-        case "idle": return "It closed after a day unwatched and idle. \(stays)"
-        case "failed": return error ?? "It couldn't start on the machine."
-        default: return "It was ended. \(stays)"
+        case "machine_restarted":
+            return "\(machine ?? "Its machine") restarted, and its terminals ended with it. \(next)"
+        case "failed": return error ?? "It couldn't start on the machine. Restart in the same folder, or close it."
+        default: return next
         }
     }
 }
@@ -202,6 +203,8 @@ private struct OverlayBar<Actions: View>: View {
     let title: String
     let amber: Bool
     let line: String
+    /// The terminal's last printed line, when the screen has nothing to show.
+    var last: String? = nil
     @ViewBuilder let actions: Actions
 
     var body: some View {
@@ -211,6 +214,10 @@ private struct OverlayBar<Actions: View>: View {
                 Text(title).coreFont(size: MacTextSize.body, weight: .semibold)
                     .foregroundStyle(amber ? GlassInk.amberInk : GlassInk.primary)
                 Text(line).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary).lineLimit(2)
+                if let last {
+                    Text(last).font(.system(size: MacTextSize.meta, design: .monospaced))
+                        .foregroundStyle(GlassInk.tertiary).lineLimit(1).truncationMode(.middle).help(last)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             actions
