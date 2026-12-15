@@ -18,7 +18,7 @@ use laravel::validation::invalid;
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
-use crate::models::{EndReason, Project, Session, TermState, Terminal};
+use crate::models::{EndReason, LiveTerminal, Project, Session, TermState, Terminal};
 
 pub mod attach;
 pub mod relay;
@@ -61,17 +61,22 @@ pub async fn list() -> laravel::Result<Vec<api::Terminal>> {
     let (hub, relay) = services().await?;
     Ok(terminals
         .iter()
-        .map(|t| t.to_api(hub.online(&t.runner_id), relay.last_line(&t.id)))
+        .map(|t| t.to_api(hub.online(&t.runner_id), live(&relay, &t.id)))
         .collect())
 }
 
 /// One terminal as the API shows it.
 pub async fn show(terminal: &Terminal) -> laravel::Result<api::Terminal> {
     let (hub, relay) = services().await?;
-    Ok(terminal.to_api(
-        hub.online(&terminal.runner_id),
-        relay.last_line(&terminal.id),
-    ))
+    Ok(terminal.to_api(hub.online(&terminal.runner_id), live(&relay, &terminal.id)))
+}
+
+fn live(relay: &Relay, id: &str) -> LiveTerminal {
+    LiveTerminal {
+        last_line: relay.last_line(id),
+        title: relay.title(id),
+        path: relay.path(id),
+    }
 }
 
 /// Opens a terminal on a linked machine.
@@ -80,42 +85,52 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
     if !hub.online(&new.runner_id) {
         return Err(problem(503, "That machine isn't connected."));
     }
-    let (folder, title) = resolve(&new).await?;
-    let open = Terminal::query()
-        .filter(Terminal::runner_id.eq(&new.runner_id) & Terminal::state.ne(TermState::Ended))
-        .count()
-        .await?;
-    if open >= MAX_PER_MACHINE as u64 {
-        return Err(problem(
-            409,
-            format!("This machine has {MAX_PER_MACHINE} terminals open: end one first."),
-        ));
-    }
-    let terminal = db::transaction(async |_| {
+    let (folder, label) = resolve(&new).await?;
+    let id = String::from(TerminalId::generate());
+    // One transaction: the cap is counted under the machine's row lock, and a machine that
+    // drops before it hears `term.open` leaves nothing behind (503).
+    let mut terminal = db::transaction(async |_| {
+        db::table("devices")
+            .filter(db::col("id").eq(&new.runner_id))
+            .lock_for_update()
+            .value::<String>("id")
+            .await?;
+        let open = Terminal::query()
+            .filter(Terminal::runner_id.eq(&new.runner_id) & Terminal::state.ne(TermState::Ended))
+            .count()
+            .await?;
+        if open >= MAX_PER_MACHINE as u64 {
+            return Err(problem(409, term::too_many()));
+        }
+        // A title given here is a label (a restart keeps the old one); only a rename locks
+        // the shell's title out.
         let terminal = create!(Terminal {
-            id: String::from(TerminalId::generate()),
+            id: id.clone(),
             runner_id: new.runner_id.clone(),
             folder: Json(new.folder.clone()),
-            title: new.title.clone().unwrap_or_else(|| title.clone()),
-            renamed: new.title.is_some(),
+            title: new.title.clone().unwrap_or_else(|| label.clone()),
+            renamed: false,
             state: TermState::Running,
         })
         .await?;
         event_log::append("terminal.created", &terminal.id, terminal.to_event()).await?;
+        relay.track(&id, &new.runner_id, (new.cols, new.rows), false);
+        let frame = Down::TermOpen(term::Open {
+            term_id: id.clone().into(),
+            folder: folder.clone(),
+            cols: new.cols,
+            rows: new.rows,
+        });
+        if !hub.send(&new.runner_id, frame).await {
+            relay.ended(&id, AttachEvent::Unknown);
+            return Err(problem(503, "That machine isn't connected."));
+        }
         Ok(terminal)
     })
     .await?;
-    relay.track(&terminal.id, &terminal.runner_id, (new.cols, new.rows));
-    let frame = Down::TermOpen(term::Open {
-        term_id: terminal.id.clone().into(),
-        folder,
-        cols: new.cols,
-        rows: new.rows,
-    });
-    let mut terminal = terminal;
-    if !hub.send(&terminal.runner_id, frame).await {
-        let error = Some("The machine went offline.".to_owned());
-        finish(&mut terminal, EndReason::Failed, None, None, error).await?;
+    // Its folder may have come back before this row was committed.
+    if let Some(path) = relay.path(&id) {
+        update!(terminal { path: Some(path) }).await?;
     }
     Ok(terminal)
 }
@@ -192,6 +207,7 @@ pub async fn rename(terminal: &mut Terminal, title: String) -> laravel::Result<(
             renamed: true
         })
         .await?;
+        services().await?.1.renamed(&terminal.id);
         event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
         Ok(())
     })
@@ -225,16 +241,36 @@ pub async fn end(terminal: &mut Terminal, reason: EndReason) -> laravel::Result<
     Ok(())
 }
 
-/// The title the terminal's shell set becomes its title, unless a person renamed it.
-async fn retitle(id: &str, title: String) -> laravel::Result<()> {
-    let Some(mut terminal) = Terminal::find(id).await? else {
+/// A machine opened a terminal in `path`: kept for `GET /terminals` (a path, not output).
+pub async fn opened(runner: &str, opened: term::Opened) -> laravel::Result<()> {
+    let id = opened.term_id.as_str();
+    services().await?.1.set_path(id, opened.path.clone());
+    let found = Terminal::query()
+        .filter(Terminal::id.eq(id) & Terminal::runner_id.eq(runner))
+        .first()
+        .await?;
+    let Some(mut terminal) = found else {
         return Ok(());
     };
-    if terminal.renamed || terminal.state == TermState::Ended || terminal.title == title {
+    db::transaction(async |_| {
+        update!(terminal {
+            path: Some(opened.path.clone())
+        })
+        .await?;
+        event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Someone attached: an idle warning is over, at once and for every client.
+pub async fn touch(terminal: &mut Terminal) -> laravel::Result<()> {
+    services().await?.1.set_warned(&terminal.id, false);
+    if terminal.closes_at.is_none() {
         return Ok(());
     }
     db::transaction(async |_| {
-        update!(terminal { title }).await?;
+        update!(terminal { closes_at: None }).await?;
         event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
         Ok(())
     })
@@ -282,6 +318,7 @@ async fn finish(
         reason: reason.into(),
         code: exit_code,
         signal,
+        error,
     };
     relay.ended(&terminal.id, exit);
     Ok(())
@@ -318,7 +355,7 @@ pub async fn on_hello(runner: &str, marks: &[term::Mark]) -> laravel::Result<Vec
     for mut row in rows.iter().cloned() {
         match marks.iter().find(|m| m.id.as_str() == row.id) {
             Some(mark) => {
-                relay.track(&row.id, runner, (mark.cols, mark.rows));
+                relay.track(&row.id, runner, (mark.cols, mark.rows), row.renamed);
                 if row.state != TermState::Running {
                     set_state(&mut row, TermState::Running).await?;
                 }
@@ -425,14 +462,9 @@ pub async fn relay_frame(hub: &Hub, runner: &str, frame: Up) -> laravel::Result<
             relay.replay(r.term_id.as_str(), r.viewer, r.offset, r.data.into());
             return Ok(());
         }
+        // A shell's title lives in memory like its last line: it can hold a typed command.
         Up::TermLine(line) => {
-            if let Some(text) = line.text {
-                relay.line(line.term_id.as_str(), text);
-            }
-            if let Some(title) = line.title {
-                retitle(line.term_id.as_str(), title).await?;
-            }
-            let known = relay.is_live(line.term_id.as_str());
+            let known = relay.status(line.term_id.as_str(), line.text, line.title);
             (line.term_id, known)
         }
         _ => return Ok(()),

@@ -3,8 +3,10 @@
 #![allow(clippy::unwrap_used)]
 
 use ainkrad_protocol::api::CLOSE_OFFLINE;
+use futures_util::SinkExt;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 #[path = "support/terminals.rs"]
@@ -66,6 +68,18 @@ async fn opening_checks_the_machine_folder_and_cap(app: Application) {
     post(json!({ "runner_id": runner_id, "folder": home, "cols": 80, "rows": 24 }))
         .await
         .assert_status(503);
+    // Refused, nothing half-made: no row, no event.
+    app.get("/api/terminals")
+        .token(&token)
+        .await
+        .assert_json_count(0);
+    let events = app
+        .get("/api/events")
+        .token(&token)
+        .await
+        .json()
+        .to_string();
+    assert!(!events.contains("terminal."), "{events}");
 
     let core = serve(&app).await;
     let (_terminals, _machine) = machine(&core, &runner_id, &runner_token);
@@ -117,9 +131,14 @@ async fn opening_checks_the_machine_folder_and_cap(app: Application) {
         .await
         .unwrap();
     }
-    post(json!({ "runner_id": runner_id, "folder": home, "cols": 80, "rows": 24 }))
-        .await
-        .assert_status(409);
+    let refused =
+        post(json!({ "runner_id": runner_id, "folder": home, "cols": 80, "rows": 24 })).await;
+    refused.assert_status(409);
+    assert_eq!(
+        refused.json()["error"]["message"],
+        ainkrad_protocol::link::term::too_many(),
+        "the same sentence as the machine's"
+    );
 }
 
 #[laravel::test]
@@ -146,6 +165,17 @@ async fn idle_unwatched_terminals_are_warned_closed_then_removed(app: Applicatio
         warned["closes_at"].is_string() && warned["state"] == "running",
         "{warned}"
     );
+
+    // Attaching counts as use: the warning is gone at once ("Keep Open").
+    let mut viewer = Viewer::attach(&core, &token, &id, None).await;
+    viewer.until_seen("live").await;
+    assert!(terminal(&app, &token, &id).await["closes_at"].is_null());
+    viewer.ws.close(None).await.unwrap();
+    until("the viewer left", async || {
+        app::terminals::sweep_with(idle).await.unwrap();
+        terminal(&app, &token, &id).await["closes_at"].is_string()
+    })
+    .await;
 
     // Its warning runs out.
     let mut row = app::models::Terminal::find(&id).await.unwrap().unwrap();
@@ -180,9 +210,7 @@ async fn idle_unwatched_terminals_are_warned_closed_then_removed(app: Applicatio
 }
 
 #[laravel::test]
-async fn shell_titles_name_a_terminal_until_renamed_and_its_last_line_outlives_it(
-    app: Application,
-) {
+async fn shell_titles_show_until_renamed_and_are_never_stored(app: Application) {
     let (token, _) = paired(&app, app::models::Kind::App).await;
     let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
     let core = serve(&app).await;
@@ -195,30 +223,39 @@ async fn shell_titles_name_a_terminal_until_renamed_and_its_last_line_outlives_i
     let mut viewer = Viewer::attach(&core, &token, &id, None).await;
     viewer.until_seen("live").await;
 
-    // The shell's title (OSC 2) replaces the folder's label, as terminal.updated.
+    // The shell's title (OSC 2, often the command typed) shows over the folder's label…
     viewer
-        .type_line("printf '\\033]2;%s\\007' harbor-web")
+        .type_line("printf '\\033]2;%s\\007' 'mysql -psecret'")
         .await;
     until("the shell's title", async || {
-        terminal(&app, &token, &id).await["title"] == "harbor-web"
+        terminal(&app, &token, &id).await["title"] == "mysql -psecret"
     })
     .await;
+    // …and lives in memory only: the row keeps the label, no event carries it.
+    let row = app::models::Terminal::find(&id).await.unwrap().unwrap();
+    assert_eq!(row.title, "Home");
     let events = app
         .get("/api/events")
         .token(&token)
         .await
         .json()
         .to_string();
-    assert!(events.contains("\"title\":\"harbor-web\""), "{events}");
+    assert!(
+        !events.contains("mysql"),
+        "a shell title reached the event log"
+    );
+    assert!(
+        events.contains("\"title\":\"Home\""),
+        "events carry the stored title"
+    );
 
-    // A person's name wins over every later shell title.
+    // A person's name wins over every shell title.
     app.patch(format!("/api/terminals/{id}"))
         .token(&token)
         .json(json!({ "title": "Mine" }))
         .await
         .assert_ok();
-    // The machine says its last line and title before the exit, so the exit settles both: a
-    // later shell title is ignored, and the last line stays on its row after it ends.
+    // The machine says its last line and title before the exit, so the exit settles both.
     viewer
         .type_line("printf '\\033]2;%s\\007' ignored; echo about to fail; exit 1")
         .await;
@@ -228,10 +265,18 @@ async fn shell_titles_name_a_terminal_until_renamed_and_its_last_line_outlives_i
         (&ended["state"], &ended["exit_code"]),
         (&json!("ended"), &json!(1))
     );
-    assert_eq!(ended["last_line"], "about to fail");
     assert_eq!(ended["title"], "Mine");
+    // The last line it printed stays on its row after it ends.
+    assert_eq!(ended["last_line"], "about to fail");
     let listed = app.get("/api/terminals").token(&token).await.json();
     assert_eq!(listed[0]["last_line"], "about to fail");
+    let events = app
+        .get("/api/events")
+        .token(&token)
+        .await
+        .json()
+        .to_string();
+    assert!(!events.contains("ignored") && !events.contains("about to fail"));
 }
 
 #[laravel::test]
@@ -318,4 +363,122 @@ async fn long_lived_streams_hold_no_database_connection(app: Application) {
     })
     .await;
     assert!(answered.is_ok(), "a request waited for a pooled connection");
+}
+
+fn served() -> Application {
+    app::serving(
+        app::testing::configure(),
+        std::time::Duration::from_millis(100),
+    )
+    .create()
+}
+
+#[laravel::test(app = served)]
+async fn core_runs_its_cleanup_by_itself(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (_, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    // Ended two hours ago: the cleanup removes it, unprompted.
+    let two_hours_ago = laravel::now().timestamp() - 7200.seconds();
+    let row = laravel::model::create!(app::models::Terminal {
+        id: ainkrad_protocol::ids::TerminalId::generate().to_string(),
+        runner_id: runner_id.clone(),
+        folder: laravel::db::Json(ainkrad_protocol::api::TerminalFolder::Home),
+        title: "Home".to_owned(),
+        renamed: false,
+        state: app::models::TermState::Ended,
+        ended_at: Some(two_hours_ago),
+    })
+    .await
+    .unwrap();
+    until("the cleanup removed it", async || {
+        app.get(format!("/api/terminals/{}", row.id))
+            .token(&token)
+            .await
+            .status()
+            == 404
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn a_failed_open_says_why_on_the_attach_socket(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (_terminals, _machine) = machine_with(
+        &core,
+        &runner_id,
+        &runner_token,
+        std::time::Duration::from_millis(800),
+    );
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    // A repo server that accepts and never answers: the clone hangs past the limit.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/stuck.git", listener.local_addr().unwrap());
+    let held = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let holder = std::sync::Arc::clone(&held);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            holder.lock().unwrap().push(stream);
+        }
+    });
+    let project = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "stuck", "repo_url": url }))
+        .await
+        .json();
+    let body = json!({ "runner_id": runner_id, "folder": { "kind": "project", "id": project["id"] }, "cols": 80, "rows": 24 });
+    let created = app
+        .post("/api/terminals")
+        .token(&token)
+        .json(body)
+        .await
+        .json();
+    let id = created["id"].as_str().unwrap();
+
+    let mut viewer = Viewer::attach(&core, &token, id, None).await;
+    let exit = viewer.until_seen("exit").await;
+    assert_eq!(exit["reason"], "failed");
+    assert!(
+        exit["error"].as_str().unwrap().contains("took longer"),
+        "{exit}"
+    );
+    assert_eq!(viewer.until_closed().await, 1000);
+    held.lock().unwrap().clear();
+}
+
+#[laravel::test]
+async fn a_big_paste_echoed_back_keeps_its_viewer(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner_id) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    let (_terminals, _machine) = machine(&core, &runner_id, &runner_token);
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    let id = open(&app, &token, &runner_id).await;
+    let mut viewer = Viewer::attach(&core, &token, &id, None).await;
+    viewer.until_seen("live").await;
+    // Output floods in while a big paste is held back by the input cap: the viewer must keep
+    // draining its queue meanwhile, or it falls behind and is dropped.
+    viewer
+        .type_line("sleep 1; head -c 4000000 /dev/zero | tr '\\0' y; echo flood-$((2+2))")
+        .await;
+    for _ in 0..16 {
+        viewer
+            .ws
+            .send(Message::binary(vec![b'x'; 64 * 1024]))
+            .await
+            .unwrap();
+    }
+    viewer.until_output("flood-4").await;
+    let after = b"\x03stty sane; echo paste-$((1+1))\n".to_vec();
+    viewer.ws.send(Message::binary(after)).await.unwrap();
+    viewer.until_output("paste-2").await;
+    assert!(viewer.closed.is_none(), "dropped while pasting");
 }

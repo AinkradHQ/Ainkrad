@@ -29,7 +29,8 @@ async fn a_terminal_relays_resizes_replays_and_exits(app: Application) {
     first.starts_in_order();
     assert_eq!(
         first.texts[0],
-        json!({ "t": "size", "cols": 80, "rows": 24, "mine": false })
+        json!({ "t": "size", "cols": 80, "rows": 24, "mine": true }),
+        "a lone viewer sets the size"
     );
     first.resize(100, 30).await;
     first.type_line("printf 'said:%s\\n' one").await;
@@ -99,6 +100,11 @@ async fn a_terminal_relays_resizes_replays_and_exits(app: Application) {
     assert_eq!(resumed.until_closed().await, 1009);
 
     assert_eq!(terminal(&app, &token, &id).await["state"], "running");
+    // Its folder, as the machine opened it.
+    assert_eq!(
+        terminal(&app, &token, &id).await["path"],
+        std::env::var("HOME").unwrap()
+    );
     app.post(format!("/api/terminals/{id}/signal"))
         .token(&token)
         .json(json!({ "signal": "TERM" }))

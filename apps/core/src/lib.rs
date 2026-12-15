@@ -2,6 +2,7 @@
 //! routes session work to machines.
 
 mod app;
+pub mod background;
 pub mod config;
 mod console;
 pub mod discovery;
@@ -30,4 +31,4 @@ pub mod sessions;
 pub mod terminals;
 pub mod testing;
 
-pub use app::{configure, create};
+pub use app::{configure, create, serving};

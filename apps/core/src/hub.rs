@@ -391,6 +391,7 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
             Err(error) => Err(error),
         },
         Up::TermExit(exit) => crate::terminals::exited(runner, exit).await,
+        Up::TermOpened(opened) => crate::terminals::opened(runner, opened).await,
         frame @ (Up::TermOutput(_) | Up::TermReplay(_) | Up::TermLine { .. }) => {
             crate::terminals::relay_frame(hub, runner, frame).await
         }

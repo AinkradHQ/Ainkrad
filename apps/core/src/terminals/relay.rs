@@ -23,8 +23,9 @@ const QUEUE: usize = 64;
 /// Every live terminal Core knows, by id.
 pub struct Relay {
     terms: Mutex<HashMap<String, Live>>,
-    /// The last line of each ended terminal, until it is removed, so its row still shows it.
-    ended_lines: Mutex<HashMap<String, String>>,
+    /// What outlives a terminal's relaying until its row is removed: its last line, so an ended
+    /// row still shows it, and its folder.
+    kept: Mutex<HashMap<String, Kept>>,
     next: AtomicU64,
     lines: broadcast::Sender<TerminalLine>,
 }
@@ -33,7 +34,7 @@ pub struct Relay {
 async fn relay() -> laravel::Result<Relay> {
     Ok(Relay {
         terms: Mutex::new(HashMap::new()),
-        ended_lines: Mutex::new(HashMap::new()),
+        kept: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
         lines: broadcast::channel(256).0,
     })
@@ -57,8 +58,19 @@ pub enum Out {
     Gone(u16, &'static str),
 }
 
+/// See [`Relay::kept`].
+#[derive(Default)]
+struct Kept {
+    line: Option<String>,
+    path: Option<String>,
+}
+
 struct Live {
     runner: String,
+    /// A person named it: its shell's title is never shown over the name.
+    renamed: bool,
+    /// The title its shell set; never stored.
+    title: Option<String>,
     size: (u16, u16),
     /// The viewer that typed or claimed last.
     sizer: Option<u64>,
@@ -96,10 +108,12 @@ impl Relay {
     }
 
     /// Starts relaying a terminal on `runner`, or takes the machine's size for one relayed.
-    pub fn track(&self, id: &str, runner: &str, size: (u16, u16)) {
+    pub fn track(&self, id: &str, runner: &str, size: (u16, u16), renamed: bool) {
         let mut terms = self.lock();
         let live = terms.entry(id.to_owned()).or_insert_with(|| Live {
             runner: runner.to_owned(),
+            renamed,
+            title: None,
             size,
             sizer: None,
             viewers: HashMap::new(),
@@ -120,6 +134,10 @@ impl Relay {
         let live = terms.get_mut(id)?;
         let viewer = self.next.fetch_add(1, Ordering::Relaxed);
         let (queue, receiver) = mpsc::channel(QUEUE);
+        // Nobody attached sets the size: this viewer does, so it isn't letterboxed by no one.
+        if !live.sizer.is_some_and(|s| live.viewers.contains_key(&s)) {
+            live.sizer = Some(viewer);
+        }
         let (cols, rows) = live.size;
         let _ = queue.try_send(Out::Size {
             cols,
@@ -229,47 +247,62 @@ impl Relay {
             .flatten()
     }
 
-    pub fn line(&self, id: &str, text: String) -> bool {
+    /// A new last line or shell title, either kept until the next; says the row's state to
+    /// `GET /terminals/lines`. `false` for a terminal Core doesn't relay.
+    pub fn status(&self, id: &str, text: Option<String>, title: Option<String>) -> bool {
         let mut terms = self.lock();
         let Some(live) = terms.get_mut(id) else {
             return false;
         };
-        live.last_line = Some(text.clone());
-        let _ = self.lines.send(TerminalLine {
-            id: id.to_owned().into(),
-            text,
-        });
+        live.last_line = text.or(live.last_line.take());
+        live.title = title.or(live.title.take());
+        let _ = self.lines.send(live.line(id));
         true
+    }
+
+    /// A person renamed it: its shell's title is no longer shown.
+    pub fn renamed(&self, id: &str) {
+        if let Some(live) = self.lock().get_mut(id) {
+            live.renamed = true;
+            let _ = self.lines.send(live.line(id));
+        }
     }
 
     pub fn last_line(&self, id: &str) -> Option<String> {
         let live = self.lock().get(id).and_then(|live| live.last_line.clone());
-        live.or_else(|| self.ended_lines().get(id).cloned())
+        live.or_else(|| self.kept().get(id).and_then(|k| k.line.clone()))
     }
 
-    fn ended_lines(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.ended_lines
+    /// The title its shell set, unless it was renamed.
+    pub fn title(&self, id: &str) -> Option<String> {
+        self.lock().get(id).and_then(Live::shell_title)
+    }
+
+    pub fn path(&self, id: &str) -> Option<String> {
+        self.kept().get(id).and_then(|k| k.path.clone())
+    }
+
+    pub fn set_path(&self, id: &str, path: String) {
+        self.kept().entry(id.to_owned()).or_default().path = Some(path);
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<String, Kept>> {
+        self.kept
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The terminal was removed: its last line goes too.
+    /// The terminal was removed: what was kept for it goes too.
     pub fn forget(&self, id: &str) {
-        self.ended_lines().remove(id);
+        self.kept().remove(id);
     }
 
-    /// Every line held now, and the changes from here on.
+    /// Every row's line and title now, and the changes from here on.
     pub fn lines(&self) -> (Vec<TerminalLine>, broadcast::Receiver<TerminalLine>) {
         let terms = self.lock();
-        let now = terms
-            .iter()
-            .filter_map(|(id, live)| {
-                let text = live.last_line.clone()?;
-                Some(TerminalLine {
-                    id: id.clone().into(),
-                    text,
-                })
-            })
+        let now = (terms.iter())
+            .map(|(id, live)| live.line(id))
+            .filter(|line| line.text.is_some() || line.title.is_some())
             .collect();
         (now, self.lines.subscribe())
     }
@@ -279,7 +312,7 @@ impl Relay {
         let live = self.lock().remove(id);
         if let Some(live) = live {
             if let Some(line) = &live.last_line {
-                self.ended_lines().insert(id.to_owned(), line.clone());
+                self.kept().entry(id.to_owned()).or_default().line = Some(line.clone());
             }
             for viewer in live.viewers.values() {
                 let _ = viewer.queue.try_send(Out::End(exit.clone()));
@@ -321,6 +354,18 @@ impl Relay {
 }
 
 impl Live {
+    fn shell_title(&self) -> Option<String> {
+        self.title.clone().filter(|_| !self.renamed)
+    }
+
+    fn line(&self, id: &str) -> TerminalLine {
+        TerminalLine {
+            id: id.to_owned().into(),
+            text: self.last_line.clone(),
+            title: self.shell_title(),
+        }
+    }
+
     fn claim(&mut self, viewer: u64) -> Option<(u16, u16)> {
         self.sizer = Some(viewer);
         let wanted = self.viewers.get(&viewer).and_then(|v| v.size);

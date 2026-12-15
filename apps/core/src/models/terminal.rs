@@ -50,16 +50,26 @@ impl EndReason {
     }
 }
 
+/// What Core holds about a terminal only in memory, merged into its API shape.
+#[derive(Default)]
+pub struct Live {
+    pub last_line: Option<String>,
+    pub title: Option<String>,
+    pub path: Option<String>,
+}
+
 /// A terminal on a machine: metadata only, never its output.
 #[model]
 pub struct Terminal {
     pub id: String,
     pub runner_id: String,
     pub folder: Json<api::TerminalFolder>,
-    /// The folder's label, then the title its shell sets, until a person renames it.
+    /// The folder's label, or the name a person gave it. Never a title its shell set.
     pub title: String,
-    /// A person named it: shell titles no longer change it.
+    /// A person named it: its shell's title is no longer shown over the name.
     pub renamed: bool,
+    /// Its folder on the machine, once open.
+    pub path: Option<String>,
     pub state: TermState,
     pub reason: Option<EndReason>,
     pub exit_code: Option<i32>,
@@ -72,21 +82,23 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// The terminal as the API shows it. `online` corrects a row still `running` whose machine
-    /// isn't linked (after Core restarts); `last_line` only ever comes from memory.
-    pub fn to_api(&self, online: bool, last_line: Option<String>) -> api::Terminal {
+    /// The terminal as the API shows it, with what Core holds only in memory: its last line, the
+    /// title its shell set (over a label, never over a rename) and its folder if not stored yet.
+    /// `online` corrects a row still `running` whose machine isn't linked (after Core restarts).
+    pub fn to_api(&self, online: bool, live: Live) -> api::Terminal {
         let state = match self.state {
             TermState::Running if online => api::TerminalState::Running,
             TermState::Running | TermState::MachineOffline => api::TerminalState::MachineOffline,
             TermState::Ended => api::TerminalState::Ended,
         };
+        let shell_title = live.title.filter(|_| !self.renamed);
         api::Terminal {
             id: self.id.clone().into(),
             runner_id: self.runner_id.clone().into(),
             folder: self.folder.0.clone(),
-            title: self.title.clone(),
+            title: shell_title.unwrap_or_else(|| self.title.clone()),
             state,
-            last_line,
+            last_line: live.last_line,
             reason: self.reason.map(Into::into),
             exit_code: self.exit_code,
             signal: self.signal.clone(),
@@ -95,11 +107,12 @@ impl Terminal {
             created_at: self.created_at,
             updated_at: self.updated_at,
             ended_at: self.ended_at,
+            path: self.path.clone().or(live.path),
         }
     }
 
     /// As events carry it: as stored, without a last line.
     pub fn to_event(&self) -> api::Terminal {
-        self.to_api(self.state == TermState::Running, None)
+        self.to_api(self.state == TermState::Running, Live::default())
     }
 }

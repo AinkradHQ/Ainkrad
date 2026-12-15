@@ -57,6 +57,16 @@ pub fn machine(
     runner_id: &str,
     token: &str,
 ) -> (Terminals, tokio::task::JoinHandle<()>) {
+    machine_with(core_url, runner_id, token, Duration::from_secs(180))
+}
+
+/// As [`machine`], failing an open whose folder takes longer than `open_within`.
+pub fn machine_with(
+    core_url: &str,
+    runner_id: &str,
+    token: &str,
+    open_within: Duration,
+) -> (Terminals, tokio::task::JoinHandle<()>) {
     let credentials = Credentials {
         core_url: core_url.into(),
         device_id: runner_id.to_owned().into(),
@@ -65,7 +75,8 @@ pub fn machine(
     };
     let (down, mut from_core) = mpsc::channel::<ainkrad_protocol::link::Down>(64);
     let (to_core, up) = mpsc::channel(256);
-    let terminals = Terminals::new(&std::env::temp_dir(), "/bin/sh".into(), to_core);
+    let terminals = Terminals::new(&std::env::temp_dir(), "/bin/sh".into(), to_core)
+        .opening_within(open_within);
     let (marks, handles) = (terminals.clone(), terminals.clone());
     let task = laravel::task::spawn(async move {
         let frames = laravel::task::spawn(async move {

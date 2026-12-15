@@ -179,7 +179,7 @@ pub async fn lines() -> laravel::Result<EventStream> {
 /// `GET /api/terminals/{terminal}/attach?after=`: a viewer, as a WebSocket. The task is spawned
 /// inside the request so it keeps the application's context, as the machine link does.
 pub async fn attach(
-    terminal: Terminal,
+    mut terminal: Terminal,
     Query(offset): Query<Offset>,
     upgrade: WebSocketUpgrade,
 ) -> laravel::Result<Response> {
@@ -191,6 +191,7 @@ pub async fn attach(
     if !hub.online(&terminal.runner_id) || !relay.is_live(&terminal.id) {
         return Err(problem(503, "That machine isn't connected."));
     }
+    terminals::touch(&mut terminal).await?;
     let (socket_tx, socket_rx) = oneshot::channel();
     let (id, runner, after) = (terminal.id, terminal.runner_id, offset.after);
     laravel::task::spawn(async move {

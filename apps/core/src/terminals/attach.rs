@@ -11,7 +11,7 @@ use ainkrad_protocol::api::{
 use ainkrad_protocol::link::Down;
 use ainkrad_protocol::link::term::{Attach, Input, Resize};
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep_until};
 
 use super::relay::Out;
 use crate::hub::Hub;
@@ -48,8 +48,17 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
         return;
     }
     let mut pace = Pace::new();
+    // Input waiting for its turn under the rate cap. Meanwhile output keeps flowing (a big paste
+    // echoes back), and the socket isn't read, so a fast sender is held back by TCP.
+    let mut held: Option<(Instant, axum::body::Bytes)> = None;
     loop {
+        let due = held.as_ref().map(|(at, _)| *at);
         tokio::select! {
+            () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                if let Some((_, data)) = held.take() {
+                    type_in(&hub, &relay, &id, &runner, viewer, data.to_vec()).await;
+                }
+            }
             out = queue.recv() => {
                 let sent = match out {
                     Some(Out::Data(offset, data)) => {
@@ -80,7 +89,7 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
                     break;
                 }
             }
-            frame = socket.recv() => match frame {
+            frame = socket.recv(), if held.is_none() => match frame {
                 Some(Ok(Message::Binary(data))) => {
                     if data.is_empty() {
                         continue;
@@ -89,12 +98,10 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
                         close(&mut socket, TOO_BIG, "Input frames hold 64 KiB at most.").await;
                         break;
                     }
-                    sleep(pace.wait(data.len())).await;
-                    if let Some(size) = relay.typed(&id, viewer) {
-                        hub.send(&runner, resize(&id, size)).await;
+                    match pace.wait(data.len()) {
+                        Duration::ZERO => type_in(&hub, &relay, &id, &runner, viewer, data.to_vec()).await,
+                        wait => held = Some((Instant::now() + wait, data)),
                     }
-                    let input = Down::TermInput(Input { term_id: id.clone().into(), data: data.to_vec() });
-                    hub.send(&runner, input).await;
                 }
                 Some(Ok(Message::Text(frame))) => {
                     let size = match serde_json::from_str::<AttachControl>(&frame) {
@@ -118,6 +125,18 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
     if let Some(size) = relay.leave(&id, viewer) {
         hub.send(&runner, resize(&id, size)).await;
     }
+}
+
+/// Typed bytes go to the machine; typing makes this viewer set the size.
+async fn type_in(hub: &Hub, relay: &Relay, id: &str, runner: &str, viewer: u64, data: Vec<u8>) {
+    if let Some(size) = relay.typed(id, viewer) {
+        hub.send(runner, resize(id, size)).await;
+    }
+    let input = Down::TermInput(Input {
+        term_id: id.to_owned().into(),
+        data,
+    });
+    hub.send(runner, input).await;
 }
 
 fn resize(id: &str, (cols, rows): (u16, u16)) -> Down {
