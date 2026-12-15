@@ -165,11 +165,11 @@ extension TerminalsModel {
                 action: .undo { [weak self] in self?.open(t.id, fromList: false) }))
     }
 
-    /// ponytail: copies the folder's name until Core reports the folder's path (lane R adds `path`).
+    /// Copies the folder's absolute path on its machine (offered only once the machine reported it).
     func copyFolderPath(_ id: String) {
-        guard let t = item(id) else { return }
-        CoreClipboard.copy(t.folder.label)
-        showToast(ToastItem("Copied \(t.folder.label)"))
+        guard let path = item(id)?.path else { return }
+        CoreClipboard.copy(path)
+        showToast(ToastItem("Copied \(path)"))
     }
 
     /// Keep Open: an idle terminal Core would close is used once (an attach counts), so it stays.

@@ -42,7 +42,9 @@ enum TerminalMenus {
                     note: "⌘D"
                 ) { model.toggleSplit() })
         }
-        items.append(CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) })
+        if t.path != nil {
+            items.append(CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) })
+        }
         if t.state.isEnded {
             items.append(CoreDropdownItem("Close", symbol: "xmark") { model.remove(t.id, undo: true) })
         } else {

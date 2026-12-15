@@ -57,6 +57,8 @@ struct TerminalItem: Identifiable, Equatable, Sendable {
     var error: String?
     /// Idle and unwatched: Core closes it at this time unless someone uses it.
     var closesAt: Date? = nil
+    /// Its folder on the machine, absolute, once the machine opened it.
+    var path: String? = nil
     var startedAt: Date
     var changedAt: Date
 }

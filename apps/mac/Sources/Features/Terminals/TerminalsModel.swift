@@ -162,10 +162,11 @@ final class TerminalsModel {
             }
         let branch: String? =
             if case .session(let id, _, _) = folder { stores.sessions[id]?.branch } else { nil }
+        // The title its shell set (live, for a terminal no one renamed) shows over the stored label.
         return TerminalItem(
-            id: t.id, machineID: t.runnerId, title: t.title, folder: folder, branch: branch, state: state,
-            lastLine: stores.terminalLines[t.id] ?? t.lastLine ?? "", error: t.error, closesAt: t.closesAt,
-            startedAt: t.createdAt, changedAt: t.updatedAt)
+            id: t.id, machineID: t.runnerId, title: stores.terminalLines.title(t.id) ?? t.title, folder: folder,
+            branch: branch, state: state, lastLine: stores.terminalLines[t.id] ?? t.lastLine ?? "", error: t.error,
+            closesAt: t.closesAt, path: t.path, startedAt: t.createdAt, changedAt: t.updatedAt)
     }
 
     // MARK: Links

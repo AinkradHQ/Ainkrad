@@ -145,6 +145,27 @@ struct TerminalAuditTests {
         link.detach()
     }
 
+    // MARK: T-2, T-8: the shell's title, the folder's path
+
+    @Test func theShellsTitleShowsOverTheLabelAndThePathIsCopied() {
+        var withPath = terminal("a", age: 30)
+        withPath.path = "/home/dev/harbor-web"
+        let (model, scratch) = model(terminals: [withPath, terminal("b", age: 20)])
+        _ = scratch
+        model.stores.terminalLines.apply(.init(id: "a", text: "ok", title: "vim notes.md"))
+        #expect(model.item("a")?.title == "vim notes.md" && model.item("b")?.title == "b")
+        model.stores.terminalLines.apply(.init(id: "a", text: "ok", title: nil))
+        #expect(model.item("a")?.title == "a")
+        func copies(_ id: String) -> Bool {
+            TerminalMenus.more(model.item(id)!, model: model).contains { $0.title == "Copy Folder Path" }
+        }
+        #expect(copies("a") && !copies("b"))
+        #expect(
+            TerminalWell.endedLine(
+                TerminalExit(reason: "failed", error: "No such folder: ~/gone"), machine: nil,
+                error: "No such folder: ~/gone", outputShown: false) == "No such folder: ~/gone")
+    }
+
     // MARK: T-10: the idle warning
 
     @Test func anIdleTerminalSaysWhenItCloses() {

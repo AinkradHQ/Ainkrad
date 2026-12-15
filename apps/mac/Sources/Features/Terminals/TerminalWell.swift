@@ -106,7 +106,8 @@ struct TerminalWell: View {
                 symbol: look.tone == .amber ? "exclamationmark.triangle" : Route.terminals.symbol,
                 hue: look.tone == .amber ? .amber : .slate, title: look.word, amber: look.tone == .amber,
                 line: Self.endedLine(
-                    how, machine: machine?.name, error: item.error, outputShown: (link?.stats.fed ?? 0) > 0),
+                    how, machine: machine?.name, error: how.error ?? item.error, outputShown: (link?.stats.fed ?? 0) > 0
+                ),
                 last: (link?.stats.fed ?? 0) > 0 || item.lastLine.isEmpty ? nil : item.lastLine
             ) {
                 Button {
