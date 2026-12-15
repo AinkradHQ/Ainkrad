@@ -1,4 +1,5 @@
 #if DEBUG
+import AinkradUI
 import AppKit
 import SwiftUI
 
@@ -226,13 +227,23 @@ enum DebugSnapshot {
         [view] + view.subviews.flatMap { views(in: $0) }
     }
 
-    @MainActor private static func write(to path: String) {
+    /// Writes the snapshot; a window busy redrawing (right after a theme change) gets a few more tries.
+    @MainActor private static func write(to path: String, tries: Int = 5) {
         // The main window: the largest one on screen (full screen and sheets bring others).
-        let shown = NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 && $0.attachedSheet !== $0 }
+        let shown = NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 }
         guard let window = shown.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
             let view = window.contentView?.superview ?? window.contentView,
+            view.bounds.width > 0,
             let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-        else { return }
+        else {
+            if tries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.ui) {
+                    MainActor.assumeIsolated { write(to: path, tries: tries - 1) }
+                }
+            }
+            return
+        }
+        view.layoutSubtreeIfNeeded()
         view.cacheDisplay(in: view.bounds, to: rep)
         drawTerminals(in: view, onto: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))

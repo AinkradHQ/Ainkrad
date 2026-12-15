@@ -18,8 +18,11 @@ struct TerminalWell: View {
     @AppStorage(Prefs.terminalSize) private var size: Int
     @AppStorage(Prefs.terminalCursor) private var cursor: CursorShape
     @AppStorage(Prefs.terminalBlink) private var blink: Bool
-    /// Its screen's link: asked for when the well appears, never while drawing.
-    @State private var link: TerminalLink?
+    /// Its screen's link: asked for when the well appears (or shows another terminal), never while drawing.
+    @State private var held: TerminalLink?
+
+    /// Only this terminal's own link: a well reused for another terminal never shows the last one's screen.
+    private var link: TerminalLink? { held?.id == item.id ? held : nil }
 
     private var style: TerminalStyle {
         TerminalStyle(
@@ -54,7 +57,7 @@ struct TerminalWell: View {
         .coreAnimation(Motion.out(Motion.ui), value: cover)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Terminal \(item.title)")
-        .task(id: item.id) { link = model.link(item.id, in: place) }
+        .task(id: item.id) { held = model.link(item.id, in: place) }
     }
 
     @ViewBuilder private func overlay(_ cover: Cover, link: TerminalLink?) -> some View {

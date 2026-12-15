@@ -103,8 +103,10 @@ struct TerminalScreen: NSViewRepresentable {
         for view in holder.subviews { view.removeFromSuperview() }
     }
 
+    /// The holder shows exactly one screen, this engine's: another terminal's view that was here goes.
     private func adopt(into holder: NSView) {
         let view = engine.view
+        for other in holder.subviews where other !== view { other.removeFromSuperview() }
         view.removeFromSuperview()
         view.frame = holder.bounds
         view.autoresizingMask = [.width, .height]

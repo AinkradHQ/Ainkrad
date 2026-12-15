@@ -2,6 +2,7 @@ import AinkradKit
 import AppKit
 import Foundation
 import Network
+import Observation
 import SwiftUI
 import Testing
 
@@ -73,6 +74,62 @@ struct TerminalLiveTests {
 }
 
 extension TerminalLiveTests {
+    /// One well, switched from a running terminal with output to an ended one never attached here (the rail, ⌘N,
+    /// list → open and a split pane all reuse the well): the ended one's screen is its own, empty.
+    @Test func aWellSwitchedToAnotherTerminalShowsOnlyThatTerminalsScreen() async throws {
+        let server = try FrameServer(frames: [
+            .text(#"{"t":"size","cols":80,"rows":24,"mine":true}"#), .text(#"{"t":"live","offset":0}"#),
+            .binary(Data(repeating: 0, count: 8) + Data("hello from A".utf8)),
+        ])
+        let port = try await server.start()
+        let scratch = Scratch()
+        let stores = CoreStores()
+        let now = Date.now
+        stores.runners.load([
+            Runner(
+                id: "m1", name: "lab-box", platform: "linux-x86_64", online: true, agents: [], version: "1",
+                lastSeenAt: now)
+        ])
+        stores.terminals.load([
+            Terminal(
+                id: "A", runnerId: "m1", folder: .init(kind: .home), title: "A", state: .running, createdAt: now,
+                updatedAt: now),
+            Terminal(
+                id: "B", runnerId: "m1", folder: .init(kind: .home), title: "B", state: .ended, reason: .exited,
+                exitCode: 1, createdAt: now, updatedAt: now),
+        ])
+        let core = CoreConnection(endpoint: try CoreEndpoint("http://127.0.0.1:\(port)"), token: "test")
+        let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { core }
+        let shown = Shown(model.item("A")!)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(
+            rootView: SwitchedWell(shown: shown).environment(model)
+                .environment(ShellModel(defaults: scratch.defaults)).frame(width: 900, height: 600))
+        defer {
+            model.allLinks.forEach { $0.link.detach() }
+            window.close()
+            server.stop()
+        }
+        let a = try #require(model.link("A")?.surface as? TerminalSurface)
+        for _ in 0..<500 where !a.visibleText().contains("hello from A") { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(a.view.window === window)
+
+        shown.item = model.item("B")!
+        var b: TerminalSurface?
+        for _ in 0..<500 {
+            b = model.allLinks.first { $0.link.id == "B" }?.link.surface as? TerminalSurface
+            if b?.view.window === window { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let screen = try #require(b)
+        #expect(screen.view.window === window && a.view.window == nil)
+        #expect(!screen.visibleText().contains("hello from A"))
+        #expect(screen.view.superview?.subviews.count == 1)
+    }
+
     @Test func theBundledNerdFontRegistersAndResolvesByName() throws {
         BundledFonts.register()
         let regular = try #require(NSFont(name: BundledFonts.meslo, size: 12))
@@ -129,6 +186,19 @@ extension TerminalLiveTests {
         #expect(notWell(stride(from: h - h / 8, to: h - 8, by: 4)) > 200)
         #expect(notWell(stride(from: h / 3, to: h / 2, by: 8)) < 20)
     }
+}
+
+/// The terminal a reused well shows.
+@MainActor @Observable
+private final class Shown {
+    var item: TerminalItem
+    init(_ item: TerminalItem) { self.item = item }
+}
+
+/// One well whose terminal changes, as the open view's does.
+private struct SwitchedWell: View {
+    let shown: Shown
+    var body: some View { TerminalWell(item: shown.item) }
 }
 
 /// A one-connection WebSocket server that sends its frames, then stays quiet (no automatic pong, as Core).
