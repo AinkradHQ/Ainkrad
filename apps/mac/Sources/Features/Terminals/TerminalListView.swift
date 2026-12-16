@@ -82,17 +82,21 @@ struct TerminalListView: View {
                     }
                 }
             }
-            if width != .narrow { keyHints }
         }
         .padding(Space.s2)
         .coreAnimation(Motion.out(Motion.ui), value: TerminalList.order(groups).map(\.id))
-        return ScrollViewReader { proxy in
-            ViewThatFits(in: .vertical) {
-                rows
-                ScrollView { rows }.scrollIndicators(.never)
+        // The rows scroll once they're taller than the window; the key hints stay pinned under them, as the
+        // launcher's footer does.
+        return VStack(alignment: .leading, spacing: 0) {
+            ScrollViewReader { proxy in
+                ViewThatFits(in: .vertical) {
+                    rows
+                    ScrollView { rows }.scrollIndicators(.never)
+                }
+                // ↑ ↓ keep the highlighted row in view.
+                .onChange(of: model.selection) { _, id in if let id { proxy.scrollTo(id) } }
             }
-            // ↑ ↓ keep the highlighted row in view.
-            .onChange(of: model.selection) { _, id in if let id { proxy.scrollTo(id) } }
+            if width != .narrow { keyHints }
         }
     }
 
@@ -106,8 +110,10 @@ struct TerminalListView: View {
         }
         .coreFont(size: MacTextSize.detail)
         .foregroundStyle(GlassInk.tertiary)
-        .padding(.horizontal, Space.s2)
-        .padding(.top, Space.s3)
+        .padding(.horizontal, Space.s4)
+        .padding(.top, Space.s2)
+        .padding(.bottom, Space.s3)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func hint(_ keys: [String], _ words: String) -> some View {

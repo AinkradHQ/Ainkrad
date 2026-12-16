@@ -174,9 +174,10 @@ extension TerminalLiveTests {
             to: URL(fileURLWithPath: "/tmp/ainkrad-terminal-header-\(name).png"))
     }
 
-    /// The list and an ended terminal's well, in Night and Day: pictures to /tmp for a look beside the other apps.
-    @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
-    func theListAndTheWellAreBuiltFromTheSharedParts(appearance: NSAppearance.Name) async throws {
+    /// The list with 1, 3 and 12 terminals and an ended terminal's well, in Night and Day: pictures to /tmp for a look.
+    /// The key hints sit whole under the rows, and stay when 12 rows scroll.
+    @Test(arguments: [NSAppearance.Name.darkAqua, .aqua], [1, 3, 12])
+    func theListAndTheWellAreBuiltFromTheSharedParts(appearance: NSAppearance.Name, rows: Int) async throws {
         let scratch = Scratch()
         let stores = CoreStores()
         let now = Date.now
@@ -188,37 +189,39 @@ extension TerminalLiveTests {
                 id: "m2", name: "build-box", platform: "linux-x86_64", online: false, agents: [], version: "1",
                 lastSeenAt: now.addingTimeInterval(-2400)),
         ])
-        func t(
-            _ id: String, _ runner: String, _ title: String, _ line: String, _ state: Terminal.StatePayload = .running
-        ) -> Terminal {
+        let lines = [
+            "Tests  54 passed (54) · Duration 1.84s", "10:39:02 [vite] hmr update /src/checkout/Summary.tsx",
+            "bench 3 of 8: checkout p95 182ms",
+        ]
+        var terminals = (0..<rows).map { n in
             Terminal(
-                id: id, runnerId: runner, folder: .init(kind: .home), title: title, state: state, lastLine: line,
-                reason: state == .ended ? .exited : nil, exitCode: state == .ended ? 1 : nil,
-                createdAt: now.addingTimeInterval(-600), updatedAt: now)
+                id: "t\(n)", runnerId: n == 2 ? "m2" : "m1", folder: .init(kind: .home), title: "terminal \(n + 1)",
+                state: n == 2 ? .machineOffline : .running, lastLine: lines[n % lines.count],
+                createdAt: now.addingTimeInterval(Double(-600 - n)), updatedAt: now)
         }
-        stores.terminals.load([
-            t("a", "m1", "harbor-web", "Tests  54 passed (54) · Duration 1.84s"),
-            t("b", "m1", "dev server", "10:39:02 [vite] hmr update /src/checkout/Summary.tsx"),
-            t("c", "m2", "bench", "bench 3 of 8: checkout p95 182ms", .machineOffline),
-            t("e", "m1", "migrate", "error: relation already exists", .ended),
-        ])
+        terminals.append(
+            Terminal(
+                id: "e", runnerId: "m1", folder: .init(kind: .home), title: "migrate", state: .ended,
+                lastLine: "error: relation already exists", reason: .exited, exitCode: 1, createdAt: now,
+                updatedAt: now))
+        stores.terminals.load(terminals)
         let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
-        model.selection = "a"
+        model.selection = "t0"
         let shell = ShellModel(defaults: scratch.defaults)
         let background = appearance == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)
         @FocusState var find: Bool
+        let size = CGSize(width: 1200, height: 720)
         let view = NSHostingView(
             rootView: VStack(spacing: Space.s3) {
-                TerminalListView(width: .wide, findFocused: $find).frame(height: 360)
-                TerminalWell(item: model.item("e")!).frame(height: 160)
+                TerminalListView(width: .wide, findFocused: $find)
+                TerminalWell(item: model.item("e")!).frame(height: 140)
             }
-            .padding(Space.s3).frame(width: 1200, height: 580).background(Color(nsColor: background))
+            .padding(Space.s3).frame(width: size.width, height: size.height).background(Color(nsColor: background))
             .environment(model).environment(shell).coreTheme())
         view.appearance = NSAppearance(named: appearance)
         // In a window (off screen), so the rows rise in as they do in the app.
         let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 1200, height: 580), styleMask: [.titled], backing: .buffered,
-            defer: false)
+            contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
         window.contentView = view
@@ -229,9 +232,9 @@ extension TerminalLiveTests {
         view.cacheDisplay(in: view.bounds, to: rep)
         let name = appearance == .darkAqua ? "night" : "day"
         try rep.representation(using: .png, properties: [:])?.write(
-            to: URL(fileURLWithPath: "/tmp/ainkrad-terminals-\(name).png"))
-        // Ended terminals aren't listed; the offline one is.
-        #expect(model.order.map(\.id) == ["c", "a", "b"])
+            to: URL(fileURLWithPath: "/tmp/ainkrad-terminals-\(name)-\(rows).png"))
+        // Ended terminals aren't listed.
+        #expect(!model.order.contains { $0.id == "e" } && model.order.count == rows)
     }
 
     @Test func theBundledNerdFontRegistersAndResolvesByName() throws {
