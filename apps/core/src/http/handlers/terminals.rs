@@ -23,7 +23,7 @@ pub struct Open {
     cols: u16,
     #[validate(required, min_value(1))]
     rows: u16,
-    #[validate(max_length(100))]
+    #[validate(max_length(100), not_regex(r"[\x00-\x1f\x7f]").message("A name can't hold control characters."))]
     title: Option<String>,
 }
 
@@ -63,7 +63,7 @@ pub enum FolderKind {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Rename {
-    #[validate(required, max_length(100))]
+    #[validate(required, max_length(100), not_regex(r"[\x00-\x1f\x7f]").message("A name can't hold control characters."))]
     title: String,
 }
 

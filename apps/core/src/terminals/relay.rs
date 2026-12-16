@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use ainkrad_protocol::api::{AttachEvent, TerminalLine};
+use ainkrad_protocol::link::term;
 use axum::body::Bytes;
 use laravel::container::singleton;
 use tokio::sync::{broadcast, mpsc};
@@ -63,6 +64,8 @@ struct Live {
     renamed: bool,
     /// The title its shell set; never stored.
     title: Option<String>,
+    /// A job is stopped and the shell has the terminal back; never stored.
+    paused: bool,
     size: (u16, u16),
     /// The viewer that typed or claimed last.
     sizer: Option<u64>,
@@ -100,20 +103,24 @@ impl Relay {
     }
 
     /// Starts relaying a terminal on `runner`, or takes the machine's size for one relayed.
-    pub fn track(&self, id: &str, runner: &str, size: (u16, u16), renamed: bool) {
+    /// `warned`: the row holds an idle warning (`closes_at`), so the sweep clears it once the
+    /// terminal is busy again, even after Core restarted and forgot it warned.
+    pub fn track(&self, id: &str, runner: &str, size: (u16, u16), renamed: bool, warned: bool) {
         let mut terms = self.lock();
         let live = terms.entry(id.to_owned()).or_insert_with(|| Live {
             runner: runner.to_owned(),
             renamed,
             title: None,
+            paused: false,
             size,
             sizer: None,
             viewers: HashMap::new(),
             last_line: None,
             active: Instant::now(),
-            warned: false,
+            warned,
         });
         live.size = size;
+        live.warned |= warned;
     }
 
     pub fn is_live(&self, id: &str) -> bool {
@@ -241,13 +248,14 @@ impl Relay {
 
     /// A new last line or shell title, either kept until the next; says the row's state to
     /// `GET /terminals/lines`. `false` for a terminal Core doesn't relay.
-    pub fn status(&self, id: &str, text: Option<String>, title: Option<String>) -> bool {
+    pub fn status(&self, id: &str, line: term::Line) -> bool {
         let mut terms = self.lock();
         let Some(live) = terms.get_mut(id) else {
             return false;
         };
-        live.last_line = text.or(live.last_line.take());
-        live.title = title.or(live.title.take());
+        live.last_line = line.text.or(live.last_line.take());
+        live.title = line.title.or(live.title.take());
+        live.paused = line.paused.unwrap_or(live.paused);
         let _ = self.lines.send(live.line(id));
         true
     }
@@ -263,6 +271,10 @@ impl Relay {
     pub fn last_line(&self, id: &str) -> Option<String> {
         let live = self.lock().get(id).and_then(|live| live.last_line.clone());
         live.or_else(|| self.kept().get(id).cloned())
+    }
+
+    pub fn paused(&self, id: &str) -> bool {
+        self.lock().get(id).is_some_and(|live| live.paused)
     }
 
     /// The title its shell set, unless it was renamed. The one place that rule lives.
@@ -347,6 +359,7 @@ impl Live {
             id: id.to_owned().into(),
             text: self.last_line.clone(),
             title: self.shell_title(),
+            paused: self.paused,
         }
     }
 

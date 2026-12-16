@@ -22,6 +22,7 @@ pub enum EndReason {
     Ended,
     Idle,
     MachineRestarted,
+    MachineRemoved,
     Failed,
 }
 
@@ -32,6 +33,7 @@ impl From<EndReason> for api::EndReason {
             EndReason::Ended => Self::Ended,
             EndReason::Idle => Self::Idle,
             EndReason::MachineRestarted => Self::MachineRestarted,
+            EndReason::MachineRemoved => Self::MachineRemoved,
             EndReason::Failed => Self::Failed,
         }
     }
@@ -44,6 +46,7 @@ impl EndReason {
             api::EndReason::Ended => Self::Ended,
             api::EndReason::Idle => Self::Idle,
             api::EndReason::MachineRestarted => Self::MachineRestarted,
+            api::EndReason::MachineRemoved => Self::MachineRemoved,
             api::EndReason::Failed => Self::Failed,
             api::EndReason::Exited | api::EndReason::Unknown(_) => Self::Exited,
         }
@@ -56,6 +59,7 @@ pub struct Live {
     pub last_line: Option<String>,
     /// Its shell's title, already left out for a renamed terminal ([`crate::terminals::Relay::title`]).
     pub title: Option<String>,
+    pub paused: bool,
 }
 
 /// A terminal on a machine: metadata only, never its output.
@@ -108,6 +112,7 @@ impl Terminal {
             updated_at: self.updated_at,
             ended_at: self.ended_at,
             path: self.path.clone(),
+            paused: live.paused,
         }
     }
 

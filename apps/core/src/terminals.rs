@@ -12,7 +12,6 @@ use ainkrad_protocol::link::term::{self, Folder, MAX_PER_MACHINE};
 use ainkrad_protocol::link::{Down, Up};
 use laravel::db::{self, Json};
 use laravel::model::{create, update};
-use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::event_log;
@@ -21,30 +20,12 @@ use crate::hub::Hub;
 use crate::models::{EndReason, LiveTerminal, Project, Session, TermState, Terminal};
 
 pub mod attach;
+mod cleanup;
 pub mod relay;
 
+pub use cleanup::{Limits, sweep, sweep_with, touch};
+
 pub use relay::Relay;
-
-/// How long things wait, in seconds; the sweep's tests shorten them.
-#[derive(Clone, Copy)]
-pub struct Limits {
-    /// An ended terminal is removed this long after it ended.
-    pub ended_kept: i64,
-    /// Unwatched and idle this long, a terminal is warned…
-    pub idle_after: i64,
-    /// …and closed this long after the warning.
-    pub warn_for: i64,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            ended_kept: 3600,
-            idle_after: 24 * 3600,
-            warn_for: 3600,
-        }
-    }
-}
 
 /// A terminal to open, as checked by its handler.
 pub struct NewTerminal {
@@ -75,6 +56,7 @@ fn live(relay: &Relay, id: &str) -> LiveTerminal {
     LiveTerminal {
         last_line: relay.last_line(id),
         title: relay.title(id),
+        paused: relay.paused(id),
     }
 }
 
@@ -87,7 +69,7 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
     let (folder, label) = resolve(&new).await?;
     // The cap is counted under the machine's row lock. The row commits before the machine
     // hears `term.open`, so anything it says back (opened, a fast "couldn't start") finds it.
-    let mut terminal = db::transaction(async |_| {
+    let terminal = db::transaction(async |_| {
         db::table("devices")
             .filter(db::col("id").eq(&new.runner_id))
             .lock_for_update()
@@ -115,7 +97,13 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         Ok(terminal)
     })
     .await?;
-    relay.track(&terminal.id, &new.runner_id, (new.cols, new.rows), false);
+    relay.track(
+        &terminal.id,
+        &new.runner_id,
+        (new.cols, new.rows),
+        false,
+        false,
+    );
     let frame = Down::TermOpen(term::Open {
         term_id: terminal.id.clone().into(),
         folder,
@@ -123,8 +111,10 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         rows: new.rows,
     });
     if !hub.send(&new.runner_id, frame).await {
-        let error = Some("The machine went offline before it could open it.".to_owned());
-        finish(&mut terminal, EndReason::Failed, None, None, error).await?;
+        // The machine went offline in between: take the row back (`terminal.deleted` follows
+        // the `terminal.created` clients saw), so nothing half-made is left.
+        relay.ended(&terminal.id, AttachEvent::Unknown);
+        remove(terminal).await?;
         return Err(problem(503, "That machine isn't connected."));
     }
     Ok(terminal)
@@ -257,20 +247,6 @@ pub async fn opened(runner: &str, opened: term::Opened) -> laravel::Result<()> {
     .await
 }
 
-/// Someone attached: an idle warning is over, at once and for every client.
-pub async fn touch(terminal: &mut Terminal) -> laravel::Result<()> {
-    services().await?.1.set_warned(&terminal.id, false);
-    if terminal.closes_at.is_none() {
-        return Ok(());
-    }
-    db::transaction(async |_| {
-        update!(terminal { closes_at: None }).await?;
-        event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
-        Ok(())
-    })
-    .await
-}
-
 /// Removes an ended terminal.
 pub async fn remove(terminal: Terminal) -> laravel::Result<()> {
     services().await?.1.forget(&terminal.id);
@@ -329,6 +305,24 @@ pub async fn exited(runner: &str, exit: term::Exit) -> laravel::Result<()> {
             let reason = EndReason::from_api(&exit.reason);
             finish(&mut terminal, reason, exit.code, exit.signal, exit.error).await
         }
+        // The shell exited while the link was down, and the hello before this exit (sent
+        // first on the new link) ended it as restarted: the real exit replaces that.
+        Some(mut terminal) if terminal.reason == Some(EndReason::MachineRestarted) => {
+            let reason = Some(EndReason::from_api(&exit.reason));
+            let (exit_code, signal, error) = (exit.code, exit.signal, exit.error);
+            db::transaction(async |_| {
+                update!(terminal {
+                    reason,
+                    exit_code,
+                    signal,
+                    error
+                })
+                .await?;
+                event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
+                Ok(())
+            })
+            .await
+        }
         _ => {
             services()
                 .await?
@@ -349,7 +343,8 @@ pub async fn on_hello(runner: &str, marks: &[term::Mark]) -> laravel::Result<Vec
     for mut row in rows.iter().cloned() {
         match marks.iter().find(|m| m.id.as_str() == row.id) {
             Some(mark) => {
-                relay.track(&row.id, runner, (mark.cols, mark.rows), row.renamed);
+                let warned = row.closes_at.is_some();
+                relay.track(&row.id, runner, (mark.cols, mark.rows), row.renamed, warned);
                 if row.state != TermState::Running {
                     set_state(&mut row, TermState::Running).await?;
                 }
@@ -366,6 +361,18 @@ pub async fn on_hello(runner: &str, marks: &[term::Mark]) -> laravel::Result<Vec
         .collect())
 }
 
+/// A machine was removed from Core: its terminals end now (it can't link to say otherwise).
+pub async fn machine_removed(runner: &str) -> laravel::Result<()> {
+    let rows = Terminal::query()
+        .filter(Terminal::runner_id.eq(runner) & Terminal::state.ne(TermState::Ended))
+        .get()
+        .await?;
+    for mut row in rows {
+        finish(&mut row, EndReason::MachineRemoved, None, None, None).await?;
+    }
+    Ok(())
+}
+
 /// A machine's link dropped.
 pub async fn offline(runner: &str) -> laravel::Result<()> {
     services().await?.1.offline(runner);
@@ -379,68 +386,24 @@ pub async fn offline(runner: &str) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Moves a terminal between running and machine offline, unless something else changed its
+/// state since it was read (it ended meanwhile, say): checked under the row's lock.
 async fn set_state(terminal: &mut Terminal, state: TermState) -> laravel::Result<()> {
+    let read = terminal.state;
     db::transaction(async |_| {
+        let now = Terminal::query()
+            .filter(Terminal::id.eq(&terminal.id))
+            .lock_for_update()
+            .first()
+            .await?;
+        if now.is_none_or(|row| row.state != read) {
+            return Ok(());
+        }
         update!(terminal { state }).await?;
         event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
         Ok(())
     })
     .await
-}
-
-/// Every minute: removes old ended terminals, and warns, then closes, idle unwatched ones.
-pub async fn sweep() -> laravel::Result<()> {
-    sweep_with(Limits::default()).await
-}
-
-pub async fn sweep_with(limits: Limits) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-    let old = Terminal::query()
-        .filter(
-            Terminal::state.eq(TermState::Ended)
-                & Terminal::ended_at.le(now - limits.ended_kept.seconds()),
-        )
-        .get()
-        .await?;
-    for terminal in old {
-        remove(terminal).await?;
-    }
-    let (hub, relay) = services().await?;
-    for activity in relay.activity() {
-        let busy = activity.watched || activity.idle_for.as_secs() < limits.idle_after as u64;
-        // Only two cases change anything: idle and not yet warned, or warned and busy again.
-        if busy != activity.warned {
-            continue;
-        }
-        let Some(mut terminal) = Terminal::find(&activity.id).await? else {
-            continue;
-        };
-        if terminal.state == TermState::Ended {
-            continue;
-        }
-        let closes_at = (!busy).then(|| now + limits.warn_for.seconds());
-        db::transaction(async |_| {
-            update!(terminal { closes_at }).await?;
-            event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
-            Ok(())
-        })
-        .await?;
-        relay.set_warned(&activity.id, !busy);
-    }
-    let due = Terminal::query()
-        .filter(Terminal::state.ne(TermState::Ended) & Terminal::closes_at.le(now))
-        .get()
-        .await?;
-    for mut terminal in due {
-        let watched = relay
-            .activity()
-            .iter()
-            .any(|a| a.id == terminal.id && a.watched);
-        if !watched && hub.online(&terminal.runner_id) {
-            end(&mut terminal, EndReason::Idle).await?;
-        }
-    }
-    Ok(())
 }
 
 /// Terminal bytes and lines from a machine, to their viewers; a terminal Core doesn't relay is
@@ -458,8 +421,8 @@ pub async fn relay_frame(hub: &Hub, runner: &str, frame: Up) -> laravel::Result<
         }
         // A shell's title lives in memory like its last line: it can hold a typed command.
         Up::TermLine(line) => {
-            let known = relay.status(line.term_id.as_str(), line.text, line.title);
-            (line.term_id, known)
+            let id = line.term_id.clone();
+            (id.clone(), relay.status(id.as_str(), line))
         }
         _ => return Ok(()),
     };
@@ -470,7 +433,7 @@ pub async fn relay_frame(hub: &Hub, runner: &str, frame: Up) -> laravel::Result<
     Ok(())
 }
 
-async fn services() -> laravel::Result<(
+pub(crate) async fn services() -> laravel::Result<(
     impl std::ops::Deref<Target = Hub>,
     impl std::ops::Deref<Target = Relay>,
 )> {
