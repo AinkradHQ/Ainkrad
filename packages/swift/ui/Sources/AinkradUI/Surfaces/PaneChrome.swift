@@ -35,7 +35,9 @@ private struct PaneFrame<Content: View>: View {
     var body: some View {
         // One structure whatever the content asks for: a branch here would rebuild the content (and tear down a
         // terminal's AppKit view) when its preference arrives.
-        content.coreFrame(radius: Radius.pane, fill: ask != .own)
+        // The same rim as an island (the rail beside it), so both outer surfaces read alike; gone with the fill when
+        // the content draws its own (Focus), by opacity so the content is never rebuilt.
+        content.coreFrame(radius: Radius.pane, fill: ask != .own).coreRim(Radius.pane, shown: ask != .own)
             .onPreferenceChange(PaneLookKey.self) { ask = $0 }
     }
 }

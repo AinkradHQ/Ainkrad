@@ -58,12 +58,17 @@ extension View {
     /// An outer surface that sits straight on the wallpaper with others beside it (Ahmed, 2026-12-12, the Projects
     /// mockup's `.glass`): the frame plus a thin light rim that sets it off from the wallpaper and its neighbours.
     public func coreIsland(radius: CGFloat = Radius.pane) -> some View {
-        modifier(FrameModifier(radius: radius, fill: true))
-            .overlay {
-                coreShape(radius)
-                    .strokeBorder(GlassInk.adaptive(.white.opacity(0.12), day: .white.opacity(0.75)), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
+        modifier(FrameModifier(radius: radius, fill: true)).coreRim(radius)
+    }
+
+    /// The island's thin light rim on its own, for a surface that builds its frame another way (a pane).
+    func coreRim(_ radius: CGFloat, shown: Bool = true) -> some View {
+        overlay {
+            coreShape(radius)
+                .strokeBorder(GlassInk.adaptive(.white.opacity(0.12), day: .white.opacity(0.75)), lineWidth: 1)
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(false)
+        }
     }
 
     /// The frame without its background, for content that draws its own (the terminal screen). Same structure as
