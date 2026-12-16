@@ -56,9 +56,11 @@ struct TerminalListView: View {
                     .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary).lineLimit(1)
             }
         } actions: {
-            CoreSearchField("Find a terminal", text: $model.query, keys: "⌥⌘F", focus: findFocused)
-                .frame(width: TerminalMetrics.find)
-                .help("Find a terminal by name, folder, machine or output (⌥⌘F)")
+            CoreSearchField(
+                "Find a terminal", text: $model.query, keys: "⌥⌘F", focus: findFocused, height: MacSize.controlLg
+            )
+            .frame(width: TerminalMetrics.find)
+            .help("Find a terminal by name, folder, machine or output (⌥⌘F)")
             NewTerminalButton()
         }
     }
@@ -165,12 +167,17 @@ struct NewTerminalButton: View {
 
     var body: some View {
         HStack(spacing: Space.s1) {
-            AppActionTile(
-                title: "New Terminal", symbol: "plus", key: ShellShortcut.newTerminal.keys, hue: .accent,
-                help: "Open a terminal on \(model.quickMachine?.name ?? "a machine") in its home folder"
-                    + Keys.of(.newTerminal)
-            ) { model.quickOpen() }
-            .disabled(model.creating)
+            // The same button as Machines' "Add Machine…": prominent, large, its key in a keycap.
+            Button {
+                model.quickOpen()
+            } label: {
+                Label("New Terminal", systemImage: "plus")
+            }
+            .buttonStyle(CoreButtonStyle(.prominent, size: .large, busy: model.creating))
+            .environment(\.coreKeycap, ShellShortcut.newTerminal.keys)
+            .help(
+                "Open a terminal on \(model.quickMachine?.name ?? "a machine") in its home folder"
+                    + Keys.of(.newTerminal))
             CoreDropdown(items: menu) { CoreIconLabel("chevron.down") }
                 .help("More ways to open a terminal")
                 .accessibilityLabel("More ways to open a terminal")
