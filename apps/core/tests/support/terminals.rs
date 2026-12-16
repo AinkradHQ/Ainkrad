@@ -152,7 +152,15 @@ impl Viewer {
         String::from_utf8_lossy(&self.out).into_owned()
     }
 
+    /// Takes the next frame. Fails at once on a closed socket (a loop waiting for a frame that
+    /// can no longer come would spin), and after 10 s without one.
     pub async fn step(&mut self) {
+        assert!(
+            self.closed.is_none(),
+            "the socket closed ({:?}); seen: {:?}",
+            self.closed,
+            self.seen
+        );
         let frame = timeout(Duration::from_secs(10), self.ws.next())
             .await
             .expect("a frame in 10 s");
@@ -187,8 +195,21 @@ impl Viewer {
         }
     }
 
+    /// Takes frames until the output holds `needle`; fails after 30 s. Each frame's new bytes
+    /// are searched once, not the whole output again: floods run to megabytes.
     pub async fn until_output(&mut self, needle: &str) {
-        while !self.text().contains(needle) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let mut searched: usize = 0;
+        loop {
+            let from = searched.saturating_sub(needle.len());
+            if String::from_utf8_lossy(&self.out[from.min(self.out.len())..]).contains(needle) {
+                return;
+            }
+            searched = self.out.len();
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no {needle:?} within 30 s"
+            );
             assert!(
                 self.closed.is_none(),
                 "closed while waiting for {needle:?}: {}",

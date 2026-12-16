@@ -465,10 +465,10 @@ async fn a_big_paste_echoed_back_keeps_its_viewer(app: Application) {
     let mut viewer = Viewer::attach(&core, &token, &id, None).await;
     viewer.until_seen("live").await;
     // Output floods in while a big paste is held back by the input cap: the viewer must keep
-    // draining its queue meanwhile, or it falls behind and is dropped.
-    viewer
-        .type_line("sleep 1; head -c 4000000 /dev/zero | tr '\\0' y; echo flood-$((2+2))")
-        .await;
+    // draining its queue meanwhile, or it falls behind and is dropped. `cat` swallows the paste
+    // (raw, no echo), so no shell has to edit a 1 MiB line; a background job floods the screen.
+    let flood = "stty -icanon -echo; (sleep 1; head -c 4000000 /dev/zero | tr '\\0' y; echo; echo flood-$((2+2))) & cat >/dev/null";
+    viewer.type_line(flood).await;
     for _ in 0..16 {
         viewer
             .ws
