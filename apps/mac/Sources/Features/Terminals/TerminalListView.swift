@@ -12,7 +12,7 @@ struct TerminalListView: View {
 
     var body: some View {
         @Bindable var model = model
-        VStack(alignment: .leading, spacing: Space.s4) {
+        VStack(alignment: .leading, spacing: Space.s5) {
             header
             if !model.loaded {
                 // Before the first load nobody knows yet: no rows, no key bar, no empty state.
@@ -34,7 +34,7 @@ struct TerminalListView: View {
                 list.frame(maxWidth: .infinity).coreIsland().frame(maxHeight: .infinity, alignment: .top)
             }
         }
-        .padding(Space.s4)
+        .padding(Space.s6)
         .onAppear { shown = true }
         .onChange(of: model.query) {
             // The highlight stays on a row that still shows.
@@ -45,22 +45,15 @@ struct TerminalListView: View {
 
     // MARK: Header
 
-    /// The app header every app uses: the title and its counts at the left; Find and New Terminal at the right, under
-    /// it when the window is narrow.
+    /// The header Projects and Machines use: the title and its counts, Find, and New Terminal.
     private var header: some View {
         @Bindable var model = model
-        return AppHeader {
-            VStack(alignment: .leading, spacing: Space.s1) {
-                Text("Terminals").coreFont(size: MacTextSize.greeting, weight: .bold).accessibilityAddTraits(.isHeader)
-                Text(TerminalList.summary(model.listed, machines: model.machines))
-                    .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary).lineLimit(1)
-            }
-        } actions: {
+        return CoreGalleryHeader("Terminals", subtitle: TerminalList.summary(model.listed, machines: model.machines)) {
             CoreSearchField(
                 "Find a terminal", text: $model.query, keys: "⌥⌘F", focus: findFocused, height: MacSize.controlLg
             )
-            .frame(width: TerminalMetrics.find)
             .help("Find a terminal by name, folder, machine or output (⌥⌘F)")
+        } action: {
             NewTerminalButton()
         }
     }

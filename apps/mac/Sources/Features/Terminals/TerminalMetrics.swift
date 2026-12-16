@@ -17,8 +17,7 @@ enum TerminalMetrics {
     /// A row's height, wide and two-line.
     static let row: CGFloat = 44
     static let rowMedium: CGFloat = 52
-    /// The Find field, the rail (and under 1100), the empty state's little terminal, the rename field.
-    static let find: CGFloat = 260
+    /// The rail (and under 1100), the empty state's little terminal, the rename field.
     static let rail: CGFloat = 288
     static let railMedium: CGFloat = 240
     static let emptyTerm: CGFloat = 320
