@@ -226,7 +226,7 @@ kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
 export SHELL=/bin/sh
 start_machine
 # terminal <id> <field>: one field of a terminal, None when it has none.
-terminal() { "$A" terminals --json | py "[t for t in d if t['id'] == '$1'][0].get('$2')"; }
+terminal() { "$A" terminals --all --json | py "[t for t in d if t['id'] == '$1'][0].get('$2')"; }
 ended_as() { [ "$(terminal "$1" reason)" = "$2" ]; }
 mkfifo "$T/one.in" "$T/two.in"
 "$A" terminal open -m e2e-machine --size 80x24 < "$T/one.in" > "$T/one.out" 2> "$T/one.err" & term_pids="$!"
@@ -236,7 +236,7 @@ tid="$(grep -oE 'trm_[0-9A-Z]+' "$T/one.err" | head -1)"
 printf "printf 'e2e:%%s:%%s\\n' hello \$\$\n" >&3
 until_ 30 grep -qE 'e2e:hello:[0-9]+' "$T/one.out" || fail "no echo: $(cat "$T/one.out")"
 shell_pid="$(grep -oE 'e2e:hello:[0-9]+' "$T/one.out" | head -1 | cut -d: -f3)"
-[ "$(terminal "$tid" state)" = running ] || fail "not running: $("$A" terminals --json)"
+[ "$(terminal "$tid" state)" = running ] || fail "not running: $("$A" terminals --all --json)"
 pass "$tid echoes (its shell is pid $shell_pid)"
 
 # A second attach replays the ring; once it types, its size is the one in use.
@@ -252,7 +252,7 @@ printf 'exit 3\n' >&4
 exec 3>&- 4>&-
 for pid in $term_pids; do done_with "$pid"; done; term_pids=""
 grep -q "exit code 3" "$T/one.err" || fail "open didn't say how it ended: $(cat "$T/one.err")"
-[ "$(terminal "$tid" exit_code)" = 3 ] || fail "not ended with 3: $("$A" terminals --json)"
+[ "$(terminal "$tid" exit_code)" = 3 ] || fail "not ended with 3: $("$A" terminals --all --json)"
 kill -0 "$shell_pid" 2>/dev/null && fail "the shell $shell_pid is still running"
 pass "$tid ended with exit code 3; its shell is gone"
 
@@ -268,7 +268,7 @@ kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
 until_ 10 bash -c '! pgrep -f "slee[p] 424[234]"' || fail "the machine left a sleep running: $(pgrep -fl 'slee[p] 424')"
 exec 3>&-
 start_machine
-until_ 30 ended_as "$tid2" machine_restarted || fail "not ended as machine_restarted: $("$A" terminals --json)"
+until_ 30 ended_as "$tid2" machine_restarted || fail "not ended as machine_restarted: $("$A" terminals --all --json)"
 done_with "$term_pids"; term_pids=""
 "$A" terminal end "$tid" >/dev/null || fail "couldn't remove $tid"
 pass "the machine's stop killed $tid2, which ended as machine_restarted"
