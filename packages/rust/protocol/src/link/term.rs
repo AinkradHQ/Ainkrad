@@ -147,6 +147,9 @@ pub struct Line {
     /// The title its shell or program set (OSC 0 or 2), without control characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Whether a job is stopped with the shell holding the terminal; sent when it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
 }
 
 /// The terminal's shell started, in `path`.

@@ -1276,7 +1276,8 @@ paths:
       summary: End a terminal; on an ended one, remove it
       description: |
         A running (or machine-offline) terminal ends at once (`reason: ended`, `terminal.exited`) and its
-        machine kills its process group (now, or when it is back). An ended one is removed
+        machine ends its whole session (now, or when it is back): it hangs up the shell, then kills every
+        process the terminal started, background and `nohup` jobs included. An ended one is removed
         (`terminal.deleted`, 204).
       responses:
         "200":
@@ -1292,8 +1293,11 @@ paths:
     post:
       operationId: signalTerminal
       tags: [Terminals]
-      summary: "Running command…: Stop (INT), Pause (TSTP), Resume (CONT) or Force quit (KILL)"
-      description: Sent to the terminal's foreground process group; only these four are allowed.
+      summary: "Running command…: Stop (INT), Pause (TSTP), Continue (CONT) or Force quit (KILL)"
+      description: |
+        Sent to the terminal's foreground process group; only these four are allowed. After TSTP the shell
+        takes the terminal back, so CONT reaches the shell, not the stopped job: to resume a paused job, type
+        `fg` (`paused` on the terminal says when there is one).
       requestBody:
         required: true
         content:
@@ -1788,7 +1792,7 @@ components:
         title: { type: string, description: "The name to show. Core stores only the folder's label (Home, the project and repo, or the session's title) or a person's rename, and events carry that. GET /terminals and GET /terminals/{id} put the shell's live title here instead while a terminal no one renamed has one" }
         state: { type: string, enum: [running, machine_offline, ended], description: "machine_offline: its machine's link is down; it comes back running, or ends with reason machine_restarted" }
         last_line: { type: string, description: "The last line it printed, without colours. REST only: never in events, never stored" }
-        reason: { type: string, enum: [exited, ended, idle, machine_restarted, failed], description: "Why it ended" }
+        reason: { type: string, enum: [exited, ended, idle, machine_restarted, machine_removed, failed], description: "Why it ended. machine_removed: its machine was removed from Core" }
         exit_code: { type: integer }
         signal: { type: string, example: KILL }
         error: { type: string, description: "Why it couldn't start" }
@@ -1797,6 +1801,7 @@ components:
         updated_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
         path: { type: string, description: "Its folder on the machine, absolute, once the machine opened it (Copy Folder Path)" }
+        paused: { type: boolean, default: false, description: "As TerminalLine.paused: only in GET answers (left out when false), never stored or in events" }
     TerminalLine:
       type: object
       required: [id]
@@ -1805,6 +1810,7 @@ components:
         id: { type: string }
         text: { type: string, description: "Its last non-empty printed line, escapes stripped; absent until it printed one" }
         title: { type: string, description: "The title its shell set (OSC 0/2), only for a terminal no one renamed: show it over Terminal.title. Absent when none" }
+        paused: { type: boolean, default: false, description: "A job of its shell is stopped (⌃Z) and the shell has the terminal back: show Paused and offer Resume (type `fg`). Sent whenever it changes; never stored" }
   examples:
     Project:
       value:

@@ -84,6 +84,8 @@ pub enum EndReason {
     Idle,
     /// Its machine restarted, which ends every terminal on it.
     MachineRestarted,
+    /// Its machine was removed from Core.
+    MachineRemoved,
     /// It couldn't start: see `error`.
     Failed,
     /// A reason this build does not know, kept as sent.
@@ -135,6 +137,10 @@ pub struct Terminal {
     /// Its folder on the machine, once the machine opened it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// A job is stopped and the shell has the terminal back (see [`TerminalLine::paused`]).
+    /// Only in REST answers, never stored or in events.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// One line of `GET /api/terminals/lines` (SSE `terminal.line`).
@@ -149,6 +155,10 @@ pub struct TerminalLine {
     /// in place of `title`. Never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// A job of its shell is stopped (⌃Z) and the shell has the terminal back: show Paused and
+    /// offer Resume. Never stored.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// A text frame from Core on the attach socket.
@@ -199,8 +209,8 @@ pub enum AttachEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum AttachControl {
-    /// This screen's size. It applies at once when this socket typed last (or no attached
-    /// socket typed yet); otherwise when it next types.
+    /// This screen's size. It applies at once when this socket sets the size (it typed or
+    /// claimed last, or no attached socket sets it); otherwise when it next types or claims.
     Resize {
         /// Columns, 1 to [`MAX_CELLS`].
         cols: u16,
