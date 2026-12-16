@@ -143,18 +143,7 @@ struct TerminalListView: View {
                 symbol: Route.terminals.symbol, title: "No terminals yet",
                 line:
                     "Open a shell on \(machines). It keeps running when you close Ainkrad, until the machine restarts.")
-            HStack(spacing: Space.s2) {
-                Button("Choose Machine and Folder…") { model.showSheet() }
-                    .buttonStyle(CoreButtonStyle(.secondary))
-                    .environment(\.coreKeycap, ShellShortcut.newTerminalAdvanced.keys)
-                Button {
-                    model.quickOpen()
-                } label: {
-                    Label("New Terminal", systemImage: "plus")
-                }
-                .buttonStyle(CoreButtonStyle(.prominent, busy: model.creating))
-                .environment(\.coreKeycap, ShellShortcut.newTerminal.keys)
-            }
+            // No buttons here: the header's New Terminal button (and its menu) is right above.
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
