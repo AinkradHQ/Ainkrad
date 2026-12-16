@@ -59,7 +59,7 @@ final class TerminalsModel {
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Posts a bell notification (Settings decide whether); set by the app.
-    @ObservationIgnored var notifyBell: (TerminalItem, String) -> Void = { _, _ in }
+    @ObservationIgnored var notifyBell: (TerminalItem) -> Void = { _ in }
     /// Whether the Terminals app is in front and Ainkrad is active; set by the app.
     @ObservationIgnored var inFront: () -> Bool = { false }
     /// Opens a machine in Machines; set by the app.
@@ -71,9 +71,9 @@ final class TerminalsModel {
     @ObservationIgnored var panelInFront: (String) -> Bool = { _ in false }
 
     /// The open terminal; nil shows the list.
-    var openID: String?
+    var openID: String? { didSet { if openID != oldValue { restLinks() } } }
     /// The second pane of a split (⌘D).
-    var splitID: String?
+    var splitID: String? { didSet { if splitID != oldValue { restLinks() } } }
     /// In a split, the pane the header and keys act on.
     var paneID: String?
     /// The list's highlighted row.
@@ -97,25 +97,21 @@ final class TerminalsModel {
     var creating = false
     /// The window is 640 wide or so: no split.
     var narrow = false { didSet { if narrow, splitID != nil { toggleSplit() } } }
-    /// Pause: ⌃Z sent from here, and then the shell's job-control line came. Only then does the menu offer Resume
-    /// (which types `fg`), so it never types into vim or a REPL.
-    enum Pause: Equatable { case sent, paused }
-    var pauses: [String: Pause] = [:]
     /// Terminals popped out of an AI Session's panel: the panel doesn't take them back.
     var poppedOut: Set<String> = []
 
     @ObservationIgnored private var links: [TerminalPlace: [String: TerminalLink]] = [:]
     @ObservationIgnored private var hintTimer: Task<Void, Never>?
     @ObservationIgnored var toastTimer: Task<Void, Never>?
-    /// AI Sessions whose Terminal tab already asked for a terminal.
+    /// AI Sessions whose Terminal tab already asked for a terminal, and those whose terminal is being made.
     @ObservationIgnored var askedPanel: Set<String> = []
+    @ObservationIgnored var makingPanel: Set<String> = []
 
     init(stores: CoreStores, defaults: UserDefaults = .standard, core: @escaping () -> CoreConnection?) {
         self.stores = stores
         self.defaults = defaults
         self.core = core
         railHidden = Prefs.railHidden.read(defaults)
-        stores.terminalLines.onLine = { [weak self] id, text in self?.heardLine(id, text) }
     }
 
     // MARK: What shows
@@ -152,16 +148,12 @@ final class TerminalsModel {
 
     func look(_ t: TerminalItem) -> TerminalLook { TerminalLook.of(t, bell: bells[t.id], paused: isPaused(t.id)) }
 
-    func isPaused(_ id: String) -> Bool { pauses[id] == .paused && item(id)?.state.isRunning == true }
+    /// A job of its shell is stopped (⌃Z, from the menu or typed) and the shell has the terminal back: the machine
+    /// reads it from job control. Only then does the menu offer Resume, which types `fg`.
+    func isPaused(_ id: String) -> Bool { stores.terminalLines.isPaused(id) && item(id)?.state.isRunning == true }
 
-    /// A terminal's new last line: after ⌃Z, the job-control line pauses it; any other line after that resumes it.
-    func heardLine(_ id: String, _ text: String) {
-        switch pauses[id] {
-        case .sent where TerminalLook.isJobStopped(text): pauses[id] = .paused
-        case .paused where !TerminalLook.isJobStopped(text): pauses[id] = nil
-        default: break
-        }
-    }
+    /// The menu bar can split now: a running terminal in front, and room for two.
+    var canSplit: Bool { !narrow && current?.state.isRunning == true }
 
     /// A Core terminal as the lists show it; a folder kind this build doesn't know is skipped.
     private func item(_ t: Terminal) -> TerminalItem? {
@@ -198,6 +190,10 @@ final class TerminalsModel {
         guard let core = core(), place == .app || !poppedOut.contains(id) else { return nil }
         let link = TerminalLink(id: id, open: core.terminalOpener(id), knownOffset: offset(id))
         link.onBell = { [weak self] in self?.rang(id, in: place) }
+        link.onUnsent = { [weak self] in
+            self?.showToast(
+                ToastItem("Not sent: the terminal is reconnecting. Type again once it’s back.", kind: .warn))
+        }
         link.onOffset = { [weak self] in self?.keep(offset: $0, for: id) }
         link.surface.onEnd = { [weak self] in self?.askEnd(id) }
         links[place, default: [:]][id] = link
@@ -211,6 +207,21 @@ final class TerminalsModel {
     /// Every screen's link, by place (the debug `termstat:` probe).
     var allLinks: [(place: TerminalPlace, link: TerminalLink)] {
         links.flatMap { place, byID in byID.values.map { (place, $0) } }
+    }
+
+    /// Only screens in view keep their socket: the rest close it and keep their screen, so Core sees them unwatched
+    /// (and can close them when idle); back in view they carry on. An ended one's link goes.
+    private func restLinks() {
+        let shown = Set([openID, splitID].compactMap { $0 })
+        for (id, link) in links[.app] ?? [:] {
+            if shown.contains(id) {
+                link.wake()
+            } else if link.state.isOver {
+                drop(id)
+            } else {
+                link.rest()
+            }
+        }
     }
 
     /// Closes a screen's link here; the terminal keeps running.
@@ -250,11 +261,18 @@ final class TerminalsModel {
 
     /// Core's events: a deleted terminal's screens go, and its kept offset.
     func heard(_ event: Event) {
-        if event.kind == "terminal.exited" { pauses[event.subject] = nil }
         guard event.kind == "terminal.deleted" else { return }
         for place in [TerminalPlace.app, .panel] { drop(event.subject, from: place) }
         offsets[event.subject] = nil
         if openID == event.subject || splitID == event.subject { closeView(event.subject) }
+        // An AI Session whose terminal went (closed, or swept) may ask for a new one when its tab shows again.
+        askedPanel = askedPanel.filter { id in makingPanel.contains(id) || items.contains { $0.folder.sessionID == id }
+        }
+    }
+
+    /// Ainkrad came to the front: what you're looking at isn't "rang" any more.
+    func cameToFront() {
+        for id in [openID, splitID].compactMap({ $0 }) { bells[id] = nil }
     }
 
     // MARK: Opening
@@ -315,11 +333,14 @@ final class TerminalsModel {
         if focus { setFocus(false) }
     }
 
-    /// ⌘D: a second pane beside the open one (the next running terminal), or closes the split. None at 640.
+    /// ⌘D: a second pane beside the open one (the next running terminal), or closes the split, keeping the pane that
+    /// has focus. None at 640.
     func toggleSplit() {
         if splitID != nil {
+            let kept = paneID ?? openID
             splitID = nil
-            paneID = openID
+            openID = kept
+            paneID = kept
             return
         }
         guard !narrow else { return }
@@ -351,7 +372,9 @@ final class TerminalsModel {
 
     // MARK: Hide the rail, Focus
 
+    /// ⌃⌘S. At 640 there is no rail: nothing to hide (it would only flip the saved choice).
     func toggleRail() {
+        if narrow, !focus { return }
         if focus {
             setFocus(false)
             railHidden = false
@@ -369,7 +392,7 @@ final class TerminalsModel {
         focusHint = on
         guard on else { return }
         hintTimer = Task { [weak self] in
-            try? await Task.sleep(for: TerminalMetrics.hintTime)
+            try? await Task.sleep(for: .seconds(Motion.note))
             guard !Task.isCancelled else { return }
             self?.focusHint = false
         }

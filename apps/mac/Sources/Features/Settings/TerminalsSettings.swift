@@ -90,7 +90,10 @@ struct TerminalsSettings: View {
                         title: "Confirm before End", sub: "Asks before it stops what is running", isOn: $confirmEnd)
                     SwitchLine(
                         title: "Notify when a bell rings", sub: "A banner when a terminal you are not looking at rings",
-                        isOn: $bell)
+                        isOn: $bell
+                    )
+                    // Turning it on is the moment it's clear why: macOS asks then, never from the background.
+                    .onChange(of: bell) { _, on in if on { SessionAlerts.askOnce() } }
                 }
             }
         }

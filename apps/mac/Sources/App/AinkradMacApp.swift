@@ -123,7 +123,11 @@ struct AinkradMacApp: App {
             terminals.open(id, fromList: false)
             shell.go(.terminals)
         }
-        terminals.notifyBell = { [alerts] item, _ in alerts.terminalBell(item) }
+        terminals.notifyBell = { [alerts] item in alerts.terminalBell(item) }
+        // Back in front: the terminal on screen is seen, so its "Bell rang" goes.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [terminals] _ in MainActor.assumeIsolated { terminals.cameToFront() } }
         terminals.panelInFront = { [shell, sessions, terminals] id in
             NSApp.isActive && shell.takesKeys(.sessions) && sessions.panel == .terminal
                 && terminals.item(id)?.folder.sessionID == sessions.selection
@@ -179,7 +183,9 @@ struct AinkradMacApp: App {
         .commands {
             ShellCommands(
                 shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
-                terminalOpen: shell.takesKeys(.terminals) && terminals.openID != nil)
+                terminalOpen: shell.takesKeys(.terminals) && terminals.openID != nil,
+                terminalMenu: TerminalMenuState(
+                    terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil))
         }
     }
 }
@@ -196,6 +202,7 @@ struct ShellCommands: Commands {
     let terminals: TerminalsModel
     /// Terminals is in front with a terminal open: the Terminal menu acts, and ⌘W detaches.
     let terminalOpen: Bool
+    let terminalMenu: TerminalMenuState
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
@@ -228,9 +235,10 @@ struct ShellCommands: Commands {
         // The open terminal's actions, so their keys can be found (the header's icons say them too). ⌘W (Detach)
         // is File's Close item; ⌘⌫ (End…) stays off the menu, so it never takes the key from a text field.
         CommandMenu("Terminal") {
-            Button("Split in Two") { terminals.toggleSplit() }.keyboardShortcut("d", modifiers: .command)
-                .disabled(!terminalOpen)
-            Button("Focus") { terminals.toggleFocus() }.keyboardShortcut("f", modifiers: [.command, .shift])
+            Button(terminalMenu.splitTitle) { terminals.toggleSplit() }.keyboardShortcut("d", modifiers: .command)
+                .disabled(!terminalMenu.splitEnabled)
+            Button(terminalMenu.focusTitle) { terminals.toggleFocus() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!terminalOpen)
             Divider()
             Button("Next Terminal") { terminals.cycle(1) }.keyboardShortcut(.tab, modifiers: .control)

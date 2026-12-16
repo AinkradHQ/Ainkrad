@@ -275,7 +275,7 @@ struct TerminalsTests {
         let (model, scratch) = model()
         _ = scratch
         var notified: [String] = []
-        model.notifyBell = { item, _ in notified.append(item.id) }
+        model.notifyBell = { item in notified.append(item.id) }
         model.inFront = { true }
         model.open("a", fromList: false)
         model.rang("a")

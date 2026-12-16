@@ -24,7 +24,9 @@ extension TerminalsModel {
             return
         }
         let size = TerminalMetrics.panelSize
+        makingPanel.insert(session.id)
         Task {
+            defer { makingPanel.remove(session.id) }
             do throws(CoreError) {
                 let made = try await core.call {
                     try await $0.createTerminal(

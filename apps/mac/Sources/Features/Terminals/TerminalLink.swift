@@ -13,6 +13,14 @@ final class TerminalLink {
         case attaching, attached, reconnecting
         case ended(TerminalExit)
         case gone
+
+        /// Ended or gone: nothing more comes.
+        var isOver: Bool {
+            switch self {
+            case .ended, .gone: true
+            default: false
+            }
+        }
     }
 
     /// What lies over the screen for a moment.
@@ -31,6 +39,11 @@ final class TerminalLink {
     private(set) var machineOffline = false
 
     @ObservationIgnored var onBell: () -> Void = {}
+    /// Typing while the link is down goes nowhere: said once per outage.
+    @ObservationIgnored var onUnsent: () -> Void = {}
+    @ObservationIgnored private var saidUnsent = false
+    /// Out of view: the socket is closed, the screen and where it stood are kept.
+    @ObservationIgnored private(set) var resting = false
     /// Where the screen stands in the output, to keep for the next screen of this terminal (an app restart too).
     @ObservationIgnored var onOffset: (UInt64) -> Void = { _ in }
     @ObservationIgnored private let attachment: TerminalAttachment
@@ -66,7 +79,7 @@ final class TerminalLink {
 
     /// How long a resize waits for quiet, and how long the note stays.
     static let settleTime = TerminalMetrics.settleTime
-    static let noteTime = TerminalMetrics.noteTime
+    static let noteTime = Duration.seconds(Motion.note)
 
     init(
         id: String, open: @escaping TerminalAttachment.Opener, engine: any TerminalEngine = TerminalEngines.make(),
@@ -103,6 +116,26 @@ final class TerminalLink {
         noteTimer?.cancel()
     }
 
+    /// Out of view: closes the socket (Core no longer counts this screen as watching) and keeps the screen.
+    func rest() {
+        guard !resting, !state.isOver else { return }
+        resting = true
+        if attachment.cursor.next > 0 { onOffset(attachment.cursor.next) }
+        attachment.rest()
+        sizing?.cancel()
+        sizing = nil
+        settle?.cancel()
+        settle = nil
+        state = .attaching
+    }
+
+    /// Back in view: carries on from where the screen stood.
+    func wake() {
+        guard resting else { return }
+        resting = false
+        attachment.start()
+    }
+
     /// "Try Now" while reconnecting.
     func retry() { attachment.retryNow() }
 
@@ -126,6 +159,7 @@ final class TerminalLink {
         case .attached(let resumed):
             state = .attached
             machineOffline = false
+            saidUnsent = false
             // A new socket may get a stale "sized by another device": this screen's size goes again.
             sentSize = nil
             resumeFrom = resumed ? attachment.cursor.next : knownOffset
@@ -153,6 +187,8 @@ final class TerminalLink {
             if offline { machineOffline = true }
         case .exited(let how):
             state = .ended(how)
+            // Nobody sizes an ended terminal: its screen fills the well again.
+            showSize(cols: 0, rows: 0, other: false)
         case .gone:
             state = .gone
         }
@@ -180,7 +216,8 @@ final class TerminalLink {
                 try? await Task.sleep(for: TerminalMetrics.layoutPoll)
             }
             guard let self, !Task.isCancelled else { return }
-            if self.surface.hasRealFrame {
+            // A well still animating in (a split's second pane) fits again soon: its settle sends the size, once.
+            if self.surface.hasRealFrame, self.settle == nil {
                 self.surface.layoutNow()
                 self.sendSize(force: true, why: "attach")
             }
@@ -227,7 +264,13 @@ final class TerminalLink {
     }
 
     private func typed(_ bytes: Data) {
-        guard state == .attached else { return }
+        guard state == .attached else {
+            if !saidUnsent, !state.isOver {
+                saidUnsent = true
+                onUnsent()
+            }
+            return
+        }
         // Typing here takes the size back: this screen fills its well and Core applies its size (the last typist).
         if letterbox != nil { takeBack() }
         attachment.send(bytes)
@@ -241,6 +284,7 @@ final class TerminalLink {
         settle = Task { [weak self, sleep] in
             try? await sleep(Self.settleTime)
             guard !Task.isCancelled else { return }
+            self?.settle = nil
             self?.sendSize(force: false, why: "fit")
             self?.settles += 1
         }

@@ -4,17 +4,24 @@ import Foundation
 /// The glass menus of a terminal: a row's right-click, the header's •••, the Running command menu and the switcher.
 @MainActor
 enum TerminalMenus {
+    /// A row's right-click, in the list or the rail. From the rail (a terminal already open) Open and Rename show it in
+    /// place, as a click does: Settings' Start in Focus and Hide the rail apply only when opening from the list.
     static func row(_ t: TerminalItem, model: TerminalsModel) -> [CoreDropdownItem] {
         let done = t.state.isEnded
+        let onScreen = t.id == model.openID || t.id == model.splitID
+        func show() { if model.openID == nil { model.open(t.id) } else { model.show(t.id) } }
         return [
-            CoreDropdownItem("Open", symbol: "arrow.up.right") { model.open(t.id) },
+            CoreDropdownItem("Open", symbol: "arrow.up.right") { show() },
             CoreDropdownItem("Rename…", symbol: "pencil") {
-                model.open(t.id, fromList: false)
+                if model.openID == nil { model.open(t.id, fromList: false) } else { model.show(t.id) }
                 model.renaming = t.id
             },
-            CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) },
         ]
-            + (t.closesAt != nil && !done
+            // Only once the machine reported the folder (as •••), so it never does nothing.
+            + (t.path != nil
+                ? [CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) }] : [])
+            // An idle one only: on screen, it is already in use.
+            + (t.closesAt != nil && !done && !onScreen
                 ? [CoreDropdownItem("Keep Open", symbol: "clock") { model.keepOpen(t.id) }] : [])
             + [
                 done
@@ -31,10 +38,15 @@ enum TerminalMenus {
             CoreDropdownItem(
                 model.focus ? "Leave Focus" : "Enter Focus", symbol: "arrow.up.left.and.arrow.down.right", note: "⇧⌘F"
             ) { model.toggleFocus() },
-            CoreDropdownItem(
-                model.railHidden || model.focus ? "Show Sidebar" : "Hide Sidebar", symbol: "sidebar.left", note: "⌃⌘S"
-            ) { model.toggleRail() },
         ]
+        // At 640 there is no rail to hide (Focus still offers it back).
+        if !model.narrow || model.focus {
+            items.append(
+                CoreDropdownItem(
+                    model.railHidden || model.focus ? "Show Sidebar" : "Hide Sidebar", symbol: "sidebar.left",
+                    note: "⌃⌘S"
+                ) { model.toggleRail() })
+        }
         if !done, !model.narrow {
             items.append(
                 CoreDropdownItem(
@@ -83,6 +95,26 @@ enum TerminalMenus {
             ) { model.show(t.id) }
         }
     }
+}
+
+/// The menu bar's Terminal menu as the App passes it in: SwiftUI menus update only from what the App gives them.
+struct TerminalMenuState: Equatable {
+    var open = false
+    var split = false
+    var focus = false
+    var canSplit = false
+
+    @MainActor init(_ model: TerminalsModel, open: Bool) {
+        self.open = open
+        split = model.splitID != nil
+        focus = model.focus
+        canSplit = model.canSplit
+    }
+
+    var splitTitle: String { split ? "Close the Split" : "Split in Two" }
+    /// Closing a split always works; a new one needs a running terminal and room for two.
+    var splitEnabled: Bool { open && (split || canSplit) }
+    var focusTitle: String { focus ? "Leave Focus" : "Focus" }
 }
 
 /// A rebindable shortcut in a help text: " (⌘T)", or nothing when the person removed it.

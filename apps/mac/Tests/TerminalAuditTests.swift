@@ -37,25 +37,22 @@ struct TerminalAuditTests {
             createdAt: now.addingTimeInterval(-age), updatedAt: now)
     }
 
-    // MARK: T-3, T-35, T-37: Pause and Resume, read from the screen
+    // MARK: T-3, T-35, T-37, U-1: Pause and Resume, from the machine's job control
 
-    @Test func pausedOnlyAfterThisAppSentControlZAndTheShellSaidSo() {
-        #expect(TerminalLook.isJobStopped("zsh: suspended  ping example.com"))
-        #expect(TerminalLook.isJobStopped("[1]+  Stopped                 ping example.com"))
-        #expect(!TerminalLook.isJobStopped("Your account suspended until Monday"))
+    @Test func pausedComesFromTheMachineAndOutranksABell() {
         let (model, scratch) = model()
         _ = scratch
         // Output that only mentions "suspended": no Resume.
-        model.stores.terminalLines.apply(.init(id: "a", text: "Your account suspended until Monday"))
-        #expect(!model.isPaused("a"))
-        // ⌃Z from here, then the shell's line: Paused, Resume offered, even while a bell shows.
-        model.pauses["a"] = .sent
         model.stores.terminalLines.apply(.init(id: "a", text: "zsh: suspended  ping example.com"))
+        #expect(!model.isPaused("a"))
+        // The machine says a job is stopped, with the prompt as the last line (any ⌃Z, not only this app's):
+        // Paused, Resume offered, even while a bell shows.
+        model.stores.terminalLines.apply(.init(id: "a", text: "╰─ ─╯", paused: true))
         #expect(model.isPaused("a") && model.look(model.item("a")!).word == "Paused")
         model.rang("a")
         #expect(model.look(model.item("a")!).word == "Paused")
         #expect(TerminalMenus.command(model.item("a")!, model: model).contains { $0.title == "Resume" })
-        // The next other line: running again.
+        // The next event without it: running again.
         model.stores.terminalLines.apply(.init(id: "a", text: "64 bytes from 93.184.216.34"))
         #expect(!model.isPaused("a"))
         #expect(TerminalMenus.command(model.item("a")!, model: model).contains { $0.title == "Pause" })
@@ -72,7 +69,7 @@ struct TerminalAuditTests {
         let link = try #require(model.link("a"))
         for _ in 0..<300 where link.state != .attached { try await Task.sleep(for: .milliseconds(10)) }
         model.signal("a", .pause)
-        model.stores.terminalLines.apply(.init(id: "a", text: "zsh: suspended  ping example.com"))
+        model.stores.terminalLines.apply(.init(id: "a", text: "zsh: suspended  ping example.com", paused: true))
         model.signal("a", .resume)
         for _ in 0..<300 where server.received.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(server.received.contains(.binary(Data("\u{1A}".utf8))))
@@ -189,7 +186,7 @@ struct TerminalAuditTests {
         let (model, scratch) = model()
         _ = scratch
         var notified: [String] = []
-        model.notifyBell = { item, _ in notified.append(item.id) }
+        model.notifyBell = { item in notified.append(item.id) }
         model.inFront = { true }
         model.open("a", fromList: false)
         model.rang("a")
@@ -311,7 +308,7 @@ struct TerminalAuditTests {
         #expect(model.order.map(\.id) == ["a", "b"] && model.groups.first?.terminals.count == 2)
         #expect(
             TerminalList.summary(model.listed, machines: model.machines)
-                == "2 terminals · 2 running · 1 of 1 machines online")
+                == "2 terminals · 2 running · 1 of 1 machine online")
         model.query = "e"
         #expect(!model.groups.flatMap(\.terminals).contains { $0.id == "e" })
         model.query = ""

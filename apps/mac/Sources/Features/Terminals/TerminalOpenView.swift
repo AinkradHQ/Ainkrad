@@ -21,8 +21,9 @@ struct TerminalOpenView: View {
             TerminalIsland(width: width)
         }
         .padding(model.focus ? Space.s1h : Space.s4)
-        .coreAnimation(Motion.out(Motion.ui), value: showsRail)
-        .coreAnimation(Motion.out(Motion.ui), value: model.focus)
+        // A layout change: under Reduce Motion it shows at once.
+        .coreLayoutAnimation(Motion.out(Motion.ui), value: showsRail)
+        .coreLayoutAnimation(Motion.out(Motion.ui), value: model.focus)
     }
 }
 
@@ -55,7 +56,7 @@ struct TerminalRail: View {
                         }
                     }
                 }
-                .coreAnimation(Motion.out(Motion.ui), value: order.map(\.id))
+                .coreLayoutAnimation(Motion.out(Motion.ui), value: order.map(\.id))
             }
             .scrollIndicators(.never)
         }
@@ -73,7 +74,10 @@ private struct RailRow: View {
 
     var body: some View {
         let look = model.look(item)
-        let on = item.id == model.openID || item.id == model.splitID
+        // The pane with the keys is selected; in a split, the other pane's row shows the quieter hover fill.
+        let on = item.id == model.current?.id
+        let other = !on && (item.id == model.openID || item.id == model.splitID)
+        let bell = look.tone == .bell
         Button {
             model.show(item.id)
         } label: {
@@ -81,7 +85,7 @@ private struct RailRow: View {
                 HStack(spacing: Space.s2) {
                     StatusDot(color: look.color)
                     Text(item.title).coreFont(
-                        size: MacTextSize.body, weight: on || look.tone == .bell ? .semibold : .medium
+                        size: MacTextSize.body, weight: on || bell ? .semibold : .medium
                     )
                     .foregroundStyle(GlassInk.primary).lineLimit(1)
                     Spacer(minLength: 0)
@@ -90,21 +94,24 @@ private struct RailRow: View {
                             .foregroundStyle(GlassInk.tertiary)
                     }
                 }
-                CoreSwapText(item.lastLine.isEmpty ? " " : item.lastLine)
-                    .font(.system(size: MacTextSize.meta, design: .monospaced))
-                    .foregroundStyle(look.tone == .amber ? GlassInk.amberInk : GlassInk.tertiary)
+                // A bell says so here, as in the list ("Bell rang · 2 min ago"); otherwise the last line.
+                CoreSwapText(bell ? look.word : item.lastLine.isEmpty ? " " : item.lastLine)
+                    .font(.system(size: MacTextSize.meta, weight: bell ? .semibold : .regular, design: .monospaced))
+                    .foregroundStyle(bell ? look.ink : look.tone == .amber ? GlassInk.amberInk : GlassInk.tertiary)
                     .padding(.leading, Space.s6)
             }
             .padding(.horizontal, Space.s3)
             .padding(.vertical, Space.s2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { CoreSelectionFill(selected: on, hover: hover, id: "terminals.rail", glide: glide) }
+            .background {
+                CoreSelectionFill(selected: on, hover: hover || other, id: "terminals.rail", glide: glide)
+            }
             .contentShape(coreShape(Radius.control))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .animation(Motion.out(Motion.hover), value: hover)
-        .opacity(offline || item.state == .machineOffline ? TerminalMetrics.offlineRow : 1)
+        .opacity(offline || item.state == .machineOffline ? Fade.faded : 1)
         .coreFlash(model.flashes[item.id])
         .help("\(item.title) · \(item.folder.label)")
         .coreContextMenu { TerminalMenus.row(item, model: model) }
@@ -182,15 +189,25 @@ struct TerminalHeader: View {
                 Text(word).coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(look.ink)
                     .lineLimit(1).fixedSize()
             }
-            Text(place).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-                .lineLimit(1).truncationMode(.middle).help(place)
-                .layoutPriority(-1)
+            // Where it runs, only as much as fits whole: all of it, else the folder, else nothing (the name and
+            // the actions come first, at 640 and 900 too).
+            ViewThatFits(in: .horizontal) {
+                placeText(place)
+                placeText(item.folder.label)
+                Color.clear.frame(width: 0, height: 0)
+            }
+            .layoutPriority(-1)
             Spacer(minLength: Space.s2)
             actions
         }
         .frame(height: TerminalMetrics.header)
         .padding(.leading, width == .narrow ? 0 : Space.s1)
         .padding(.bottom, Space.s2)
+    }
+
+    private func placeText(_ text: String) -> some View {
+        Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary).lineLimit(1).fixedSize()
+            .help(place)
     }
 
     /// The words beside the name: none for a plain running terminal.

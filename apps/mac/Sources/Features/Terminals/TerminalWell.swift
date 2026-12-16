@@ -36,7 +36,7 @@ struct TerminalWell: View {
         ZStack {
             if let link {
                 TerminalScreen(engine: link.surface, style: style)
-                    .opacity(cover.dims ?? (dimmed ? TerminalMetrics.otherPane : 1))
+                    .opacity(cover.dims ?? (dimmed ? Fade.behind : 1))
                     .onAppear { if place == .app, model.paneID == item.id { link.surface.focus() } }
                     .onChange(of: model.paneID) { _, id in if id == item.id { link.surface.focus() } }
             } else {
@@ -197,8 +197,8 @@ enum Cover: Equatable {
     /// How much the output under it dims, or nil when it doesn't.
     var dims: Double? {
         switch self {
-        case .reconnecting, .offline: TerminalMetrics.dimCovered
-        case .ended: TerminalMetrics.dimEnded
+        case .reconnecting, .offline: Fade.covered
+        case .ended: Fade.behind
         default: nil
         }
     }

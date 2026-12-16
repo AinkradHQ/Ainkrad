@@ -66,10 +66,14 @@ extension TerminalsModel {
 
     // MARK: Acting on one
 
+    /// A new name. Unchanged from what shows (the shell's own title included) changes nothing, so it never pins a shell
+    /// title; a refusal puts the old name back.
     func rename(_ id: String, to title: String) {
         renaming = nil
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, stores.terminals[id]?.title != title, let core = connected() else { return }
+        guard !title.isEmpty, item(id)?.title != title, let old = stores.terminals[id]?.title,
+            let core = connected()
+        else { return }
         stores.terminals.edit(id) { $0.title = title }
         Task {
             do throws(CoreError) {
@@ -78,6 +82,7 @@ extension TerminalsModel {
                 }
                 stores.terminals.upsert(renamed)
             } catch {
+                stores.terminals.edit(id) { $0.title = old }
                 showToast(ToastItem("Unable to rename the terminal. \(error.line)", kind: .error))
             }
         }
@@ -90,12 +95,10 @@ extension TerminalsModel {
         switch signal {
         case .pause:
             guard let link = link(id) else { return }
-            pauses[id] = .sent
             link.send(Data("\u{1A}".utf8))
         case .resume:
-            // Only a job this app paused, with the shell at its prompt: `fg` goes nowhere else.
+            // Only while a job is stopped and the shell has the terminal back: `fg` goes nowhere else.
             guard isPaused(id), let link = link(id) else { return }
-            pauses[id] = nil
             link.send(Data("fg\r".utf8))
         case .stop, .forceQuit:
             guard let core = connected() else { return }
@@ -144,7 +147,8 @@ extension TerminalsModel {
         }
     }
 
-    /// Close (an ended one): it leaves the list, with Undo while the toast shows; Core forgets it after that.
+    /// Close (an ended one): it leaves the list, with Undo while the toast shows; Core forgets it after that. Undo
+    /// opens it again, under its Ended bar, so you see what came back. A refused delete brings it back and says so.
     /// ponytail: the delete waits the toast's lifetime, as Settings' log-outs do; a toast held open by hovering
     /// outlives it. Tie it to the toast's dismissal if AinkradUI's toast grows a callback.
     func remove(_ id: String, undo: Bool) {
@@ -152,10 +156,15 @@ extension TerminalsModel {
         closeView(id)
         drop(id)
         stores.terminals.remove(id)
-        let delete = Task { [core] in
+        let delete = Task { [weak self, core] in
             if undo { try? await Task.sleep(for: .seconds(ToastItem("", action: .undo({})).lifetime)) }
             guard !Task.isCancelled else { return }
-            _ = try? await core.call { try await $0.deleteTerminal(path: .init(id: id)) }
+            do throws(CoreError) {
+                _ = try await core.call { try await $0.deleteTerminal(path: .init(id: id)) }
+            } catch {
+                self?.stores.terminals.upsertAfterUndo(record)
+                self?.showToast(ToastItem("Unable to close “\(record.title)”. \(error.line)", kind: .error))
+            }
         }
         guard undo else { return }
         showToast(
@@ -164,12 +173,14 @@ extension TerminalsModel {
                 action: .undo { [weak self] in
                     delete.cancel()
                     self?.stores.terminals.upsertAfterUndo(record)
+                    self?.open(id, fromList: false)
                 }))
     }
 
-    /// Detach: closes it here, keeps it running on its machine.
+    /// Detach: closes it here, keeps it running on its machine. An ended one has nothing running: it closes.
     func detach(_ id: String? = nil) {
         guard let t = item(id ?? current?.id) else { return }
+        if t.state.isEnded { return remove(t.id, undo: true) }
         closeView(t.id)
         drop(t.id)
         let machine = machine(t.machineID)?.name ?? "its machine"
@@ -186,18 +197,32 @@ extension TerminalsModel {
         showToast(ToastItem("Copied \(path)"))
     }
 
-    /// Keep Open: an idle terminal Core would close is used once (an attach counts), so it stays.
+    /// Keep Open: an idle terminal Core would close is used once (an attach counts), so it stays. It says so once the
+    /// attach went through, and says why when it couldn't (no retrying behind your back).
+    /// ponytail: the attach replays the terminal's output (up to Core's ring) only to touch it; a touch endpoint on
+    /// Core would skip that.
     func keepOpen(_ id: String) {
         guard let core = connected() else { return }
         let touch = TerminalAttachment(open: core.terminalOpener(id))
-        touch.onEvent = { [weak touch] event in
+        touch.onEvent = { [weak self, weak touch] event in
             switch event {
-            case .live, .exited, .gone: touch?.detach()
+            case .live:
+                touch?.detach()
+                self?.showToast(ToastItem("Kept open"))
+            case .exited, .gone:
+                touch?.detach()
+                self?.showToast(ToastItem("Unable to keep it open: it has ended.", kind: .warn))
+            case .reconnecting(_, let offline):
+                touch?.detach()
+                self?.showToast(
+                    ToastItem(
+                        offline
+                            ? "Unable to keep it open: its machine is offline."
+                            : "Unable to keep it open. Check the Core icon in the top bar.", kind: .error))
             default: break
             }
         }
         touch.start()
-        showToast(ToastItem("Kept open"))
     }
 
     // MARK: The bell
@@ -205,7 +230,7 @@ extension TerminalsModel {
     /// A terminal rang. The one you're looking at flashes; another is marked in the list and the rail, gets a quiet
     /// toast in Focus (and nothing more), else a notification when Settings ask for one.
     func rang(_ id: String, in place: TerminalPlace = .app) {
-        guard let t = item(id) else { return }
+        guard let t = item(id), !t.state.isEnded else { return }
         flashes[id] = .now
         let looking =
             place == .panel
@@ -217,12 +242,12 @@ extension TerminalsModel {
             focusToast = FocusToast(id: id, title: "\(t.title) rang its bell", line: "\(machine) · \(t.lastLine)")
             toastTimer?.cancel()
             toastTimer = Task { [weak self] in
-                try? await Task.sleep(for: TerminalMetrics.toastTime)
+                try? await Task.sleep(for: .seconds(Motion.toast))
                 guard !Task.isCancelled else { return }
                 self?.focusToast = nil
             }
             return
         }
-        if Prefs.terminalBell.read(defaults) { notifyBell(t, "") }
+        if Prefs.terminalBell.read(defaults) { notifyBell(t) }
     }
 }

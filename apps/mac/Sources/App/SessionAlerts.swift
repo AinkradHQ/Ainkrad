@@ -120,30 +120,29 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         )
     }
 
-    private func deliver(_ request: UNNotificationRequest) {
+    /// Posts it if notifications are allowed. `asking` (only while Ainkrad is in front) asks first if never asked;
+    /// never from the background: a prompt out of nowhere gets denied.
+    private func deliver(_ request: UNNotificationRequest, asking: Bool = false) {
         Task {
             let center = UNUserNotificationCenter.current()
-            // Never ask from the background: a prompt out of nowhere gets denied.
+            if asking, await center.notificationSettings().authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            }
             guard await center.notificationSettings().authorizationStatus == .authorized else { return }
             try? await center.add(request)
         }
     }
 
     /// A terminal you aren't looking at rang its bell: "harbor-web rang · ✓ 54 tests passed" (Ahmed, 2026-12-15).
-    /// Clicking it opens that terminal. Permission is asked at the first bell, the moment it's clear why.
+    /// Clicking it opens that terminal. Permission is asked when the Notify switch turns on, or at a bell while Ainkrad is
+    /// in front: never from the background.
     func terminalBell(_ item: TerminalItem) {
         let content = UNMutableNotificationContent()
         content.title = Self.bellWords(item)
         content.userInfo = ["terminal": item.id]
-        let request = UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil)
-        Task {
-            let center = UNUserNotificationCenter.current()
-            if await center.notificationSettings().authorizationStatus == .notDetermined {
-                _ = try? await center.requestAuthorization(options: [.alert, .sound])
-            }
-            guard await center.notificationSettings().authorizationStatus == .authorized else { return }
-            try? await center.add(request)
-        }
+        deliver(
+            UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil),
+            asking: NSApp.isActive)
     }
 
     /// The name, and the last line when there is one.

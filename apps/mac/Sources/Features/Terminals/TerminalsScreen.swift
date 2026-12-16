@@ -47,6 +47,8 @@ struct TerminalsScreen: View {
         .focused($focusedHere)
         .onAppear { if model.openID == nil { focusedHere = true } }
         .onChange(of: model.openID == nil) { _, list in if list { focusedHere = true } }
+        // Terminals came in front: the terminal on screen is seen, so its "Bell rang" goes.
+        .onChange(of: focused, initial: true) { _, now in if now { model.cameToFront() } }
         .onKeyPress(.upArrow) { listKey { model.move(-1) } }
         .onKeyPress(.downArrow) { listKey { model.move(1) } }
         .onKeyPress(.return) { listKey { if let id = model.selection { model.open(id) } } }

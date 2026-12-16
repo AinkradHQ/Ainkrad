@@ -13,6 +13,13 @@ struct NewTerminalDraft: Identifiable, Equatable {
     var kind = Kind.home
     /// The project repo (`project id / repo name`) or AI Session picked.
     var pick: String?
+
+    /// Step 1's choice: another machine drops the last one's folder pick (no row would look picked, but Open used it).
+    mutating func choose(machine id: String) {
+        if machine != id { pick = nil }
+        machine = id
+        step = .folder
+    }
 }
 
 /// New Terminal… (⌥⌘T): a machine, then its home folder, a project's repo or an AI Session's worktree. ⌘T skips all of
@@ -60,10 +67,7 @@ struct NewTerminalSheet: View {
                             : "Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")",
                         symbol: m.symbol, selected: draft.machine == m.id
                     ) {
-                        edit {
-                            $0.machine = m.id
-                            $0.step = .folder
-                        }
+                        edit { $0.choose(machine: m.id) }
                     } trailing: {
                         if m.id == Prefs.terminalMachine.read(model.defaults) { CoreChip("Last used", compact: true) }
                         Text(m.online ? "\(running) running" : "Can’t open now")
@@ -112,8 +116,10 @@ struct NewTerminalSheet: View {
                     VStack(spacing: Space.half) {
                         ForEach(picks, id: \.id) { pick in
                             RadioRow(
-                                pick.title, subtitle: pick.detail, selected: (draft.pick ?? picks.first?.id) == pick.id
+                                pick.title, subtitle: pick.detail,
+                                selected: pick.ready && (draft.pick ?? picks.first { $0.ready }?.id) == pick.id
                             ) { edit { $0.pick = pick.id } }
+                            .disabled(!pick.ready)
                         }
                     }
                     if draft.kind == .session {
@@ -126,7 +132,9 @@ struct NewTerminalSheet: View {
     }
 
     /// The folders of a kind on the draft's machine.
-    private func choices(_ draft: NewTerminalDraft) -> [Choice] {
+    private func choices(_ draft: NewTerminalDraft) -> [Choice] { Self.choices(draft, model: model) }
+
+    static func choices(_ draft: NewTerminalDraft, model: TerminalsModel) -> [Choice] {
         switch draft.kind {
         case .home: return []
         case .project:
@@ -134,9 +142,10 @@ struct NewTerminalSheet: View {
                 let repos = (project.repos ?? []).sorted { $0.position < $1.position }
                 guard !repos.isEmpty else {
                     return [
+                        // Core can't open a project with no repo yet: shown, but not offered.
                         Choice(
-                            id: project.id, title: project.name, detail: "Checked out on the machine",
-                            folder: .init(kind: .project, id: project.id))
+                            id: project.id, title: project.name, detail: "No repo yet: open it in the home folder",
+                            folder: .init(kind: .project, id: project.id), ready: false)
                     ]
                 }
                 return repos.map { repo in
@@ -157,19 +166,29 @@ struct NewTerminalSheet: View {
         }
     }
 
-    private struct Choice {
+    struct Choice {
         let id: String
         let title: String
         let detail: String
         let folder: Components.Schemas.TerminalFolder
+        var ready = true
     }
 
     // MARK: Footer
 
     @ViewBuilder private func footer(_ draft: NewTerminalDraft) -> some View {
         if draft.step == .machine {
-            Text("⌘T opens one right away on \(model.quickMachine?.name ?? "the last machine").")
-                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            Group {
+                let keys = ShellShortcut.newTerminal.keys
+                let name = Text(model.quickMachine?.name ?? "the last machine").fontWeight(.medium)
+                // The machine's name whole on one line: a hyphen is no place to wrap it.
+                if keys.isEmpty {
+                    Text("New Terminal opens one right away on \(name).")
+                } else {
+                    Text("\(keys) opens one right away on \(name).")
+                }
+            }
+            .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary).lineLimit(1)
             Spacer(minLength: Space.s3)
             Button("Cancel") { model.draft = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
             Button("Continue") { edit { $0.step = .folder } }
@@ -181,13 +200,13 @@ struct NewTerminalSheet: View {
             Button("Cancel") { model.draft = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
             Button("Open Terminal") { open(draft) }
                 .buttonStyle(CoreButtonStyle(.prominent, busy: model.creating)).coreShortcut(.primary)
-                .disabled(draft.kind != .home && choices(draft).isEmpty)
+                .disabled(draft.kind != .home && !choices(draft).contains { $0.ready })
         }
     }
 
     private func open(_ draft: NewTerminalDraft) {
         let picks = choices(draft)
-        let pick = picks.first { $0.id == draft.pick } ?? picks.first
+        let pick = picks.first { $0.id == draft.pick && $0.ready } ?? picks.first { $0.ready }
         switch draft.kind {
         case .home: model.create(on: draft.machine, folder: .init(kind: .home))
         case .project, .session:

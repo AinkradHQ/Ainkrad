@@ -16,7 +16,7 @@ struct TerminalFocusLayer: View {
 
     /// How thick the edge that reveals is, and how long a reveal stays after the pointer leaves.
     private static let edge = Space.s2
-    private static let linger = TerminalMetrics.linger
+    private static let linger = Duration.seconds(Motion.linger)
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -45,11 +45,11 @@ struct TerminalFocusLayer: View {
                     .transition(.opacity.combined(with: .offset(x: coreMove(reduce, -Space.s3))))
             }
             if model.focusHint {
-                hint.frame(maxWidth: .infinity).padding(.top, Space.s4 + Space.half)
+                hint.frame(maxWidth: .infinity).padding(.top, Space.s4)
                     .transition(.opacity.combined(with: .offset(y: coreMove(reduce, -Space.s1h))))
             }
             if let toast = model.focusToast {
-                bellToast(toast).frame(maxWidth: .infinity, alignment: .trailing).padding(Space.s4 + Space.half)
+                bellToast(toast).frame(maxWidth: .infinity, alignment: .trailing).padding(Space.s4)
                     .transition(.opacity.combined(with: .offset(y: coreMove(reduce, -Space.s1h))))
             }
         }

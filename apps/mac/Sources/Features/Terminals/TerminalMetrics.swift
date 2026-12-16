@@ -39,20 +39,7 @@ enum TerminalMetrics {
     static let cursorWidthEm = 0.62
     static let cursorHeightEm = 1.3
 
-    // Dims: an offline machine's rows, the output under Reconnecting and offline, under Ended, and a split's other
-    // pane; the bell's wash.
-    static let offlineRow = 0.5
-    /// An offline machine's last-line strip: dimmed a little, never so far that it stops reading.
-    static let offlineStrip = 0.8
-    static let dimCovered = 0.3
-    static let dimEnded = 0.62
-    static let otherPane = 0.62
-
-    // How long: the Focus hint, a Focus toast, a revealed edge after the pointer leaves, the Resumed note.
-    static let hintTime: Duration = .seconds(2.6)
-    static let toastTime: Duration = .seconds(4.2)
-    static let linger: Duration = .seconds(1.5)
-    static let noteTime: Duration = .seconds(2.6)
+    // Dims and how long things stay are AinkradUI's `Fade` and `Motion` tokens.
     // A resize waits for this much quiet; the first layout is waited for this long, looked at this often.
     static let settleTime: Duration = .milliseconds(450)
     static let layoutWait: Duration = .milliseconds(500)
@@ -62,6 +49,9 @@ enum TerminalMetrics {
     static let letterboxDarken = 0.4
     static let stripeOnDark = 0.035
     static let stripeOnLight = 0.05
+
+    /// The most text a program may copy to the clipboard (OSC 52), in bytes.
+    static let osc52Most = 256 * 1024
 
     /// The rows that rise in one after another when the list shows; the rest come with the last.
     static let riseCap = 8

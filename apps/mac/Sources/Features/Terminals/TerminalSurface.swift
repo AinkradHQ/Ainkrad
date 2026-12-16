@@ -178,9 +178,11 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     nonisolated func bell(source: TerminalView) {
         MainActor.assumeIsolated { if !replaying { onBell?() } }
     }
-    /// OSC 52 as `c;<base64>`: the program copies to the clipboard; never from replayed history.
+    /// OSC 52 as `c;<base64>`: the program copies to the clipboard, without asking (a design choice, as most
+    /// terminals do); never from replayed history, and never more than `osc52Most` of text.
     private func copy(osc52 data: ArraySlice<UInt8>) {
-        guard !replaying, data.count >= 2, data[data.startIndex] == UInt8(ascii: "c"),
+        guard !replaying, data.count >= 2, data.count <= TerminalMetrics.osc52Most * 4 / 3 + 4,
+            data[data.startIndex] == UInt8(ascii: "c"),
             data[data.startIndex + 1] == UInt8(ascii: ";"),
             let content = Data(base64Encoded: Data(data.dropFirst(2)))
         else { return }
@@ -227,9 +229,11 @@ final class SurfaceContainer: NSView {
             term.layer?.cornerRadius = 0
         case .letterbox:
             layer?.backgroundColor = Self.stripes(on: background).cgColor
+            // SwiftTerm pads the left as wide as the scroller, which its optimal size leaves out: add it (and a little
+            // slack under a cell for rounding), or the emulator fits two columns fewer than the size.
             let want = term.getOptimalFrameSize().size
             term.frame = CGRect(
-                x: Space.s2, y: Space.s2, width: min(want.width, bounds.width - Space.s4),
+                x: Space.s2, y: Space.s2, width: min(want.width, bounds.width - Space.s4) + strip + Space.half,
                 height: min(want.height, bounds.height - Space.s4))
             term.wantsLayer = true
             term.layer?.cornerRadius = Radius.control

@@ -122,20 +122,14 @@ struct TerminalLook: Equatable {
         }
     }
 
-    /// The line a shell prints at the start of a line when a job stops: zsh's "zsh: suspended  ping …", bash's
-    /// "[1]+  Stopped  ping". Not "account suspended" in a program's output.
-    static func isJobStopped(_ line: String) -> Bool {
-        line.range(of: #"^(zsh: suspended\b|\[\d+\][+-]?\s+Stopped\b)"#, options: .regularExpression) != nil
-    }
-
+    /// The state's words, most telling first: Ended, then Paused, then a bell, then Running or Machine offline. A bell
+    /// never hides that a terminal ended or is paused.
     static func of(_ t: TerminalItem, bell: Date? = nil, paused: Bool = false, now: Date = .now) -> TerminalLook {
+        if case .ended(let how) = t.state { return ended(how) }
         if t.state.isRunning, paused { return TerminalLook(tone: .amber, word: "Paused") }
         if let bell { return TerminalLook(tone: .bell, word: "Bell rang · \(RelativeAge.ago(bell, now: now))") }
-        switch t.state {
-        case .running: return TerminalLook(tone: .live, word: "Running")
-        case .ended(let how): return ended(how)
-        case .machineOffline: return TerminalLook(tone: .offline, word: "Machine offline")
-        }
+        return t.state.isRunning
+            ? TerminalLook(tone: .live, word: "Running") : TerminalLook(tone: .offline, word: "Machine offline")
     }
 }
 
@@ -146,6 +140,7 @@ extension TerminalLook {
         if let code = how.code { return TerminalLook(tone: code == 0 ? .quiet : .amber, word: "Ended · exit \(code)") }
         switch how.reason {
         case "machine_restarted": return TerminalLook(tone: .quiet, word: "Ended · machine restarted")
+        case "machine_removed": return TerminalLook(tone: .quiet, word: "Ended · machine removed")
         case "idle": return TerminalLook(tone: .quiet, word: "Ended · closed after a day unused")
         case "ended": return TerminalLook(tone: .quiet, word: "Ended from another device")
         case "failed": return TerminalLook(tone: .amber, word: "Couldn't start")
@@ -183,6 +178,18 @@ enum TerminalList {
         return names.dropLast().joined(separator: ", ") + " or " + (names.last ?? "")
     }
 
+    /// The empty list's line: it names only machines a shell can open on now.
+    static func emptyLine(_ machines: [TerminalMachine]) -> String {
+        let online = machines.filter(\.online).map(\.name)
+        let keeps = "It keeps running when you close Ainkrad, until the machine restarts."
+        if online.isEmpty {
+            return machines.isEmpty
+                ? "Add a machine in Machines to open a shell on it."
+                : "Your machines are offline. A shell opens on one once it’s back. \(keeps)"
+        }
+        return "Open a shell on \(either(online)). \(keeps)"
+    }
+
     /// Every terminal in list order: what ↑ ↓, ⌘1…⌘9 and ⌃Tab walk.
     static func order(_ groups: [Group]) -> [TerminalItem] { groups.flatMap(\.terminals) }
 
@@ -191,8 +198,9 @@ enum TerminalList {
         guard !terminals.isEmpty else { return "A shell on any of your machines" }
         let running = terminals.count { $0.state.isRunning }
         let noun = terminals.count == 1 ? "terminal" : "terminals"
+        let machineNoun = machines.count == 1 ? "machine" : "machines"
         return "\(terminals.count) \(noun) · \(running) running · \(machines.count { $0.online }) of \(machines.count) "
-            + "machines online"
+            + "\(machineNoun) online"
     }
 }
 

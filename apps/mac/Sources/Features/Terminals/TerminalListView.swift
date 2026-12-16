@@ -79,7 +79,7 @@ struct TerminalListView: View {
             }
         }
         .padding(Space.s2)
-        .coreAnimation(Motion.out(Motion.ui), value: TerminalList.order(groups).map(\.id))
+        .coreLayoutAnimation(Motion.out(Motion.ui), value: TerminalList.order(groups).map(\.id))
         // The rows scroll once they're taller than the window; the key hints stay pinned under them, as the
         // launcher's footer does.
         return VStack(alignment: .leading, spacing: 0) {
@@ -122,20 +122,21 @@ struct TerminalListView: View {
 
     private var empty: some View {
         let style = Prefs.terminalStyle(.standard, reduceMotion: true)
-        let names = model.machines.map(\.name)
-        let machines = names.isEmpty ? "any of your machines" : TerminalList.either(names)
+        let colors = style.colors
         return VStack(spacing: Space.s3) {
-            Text("~ ❯ █")
+            // The mockup's prompt: a blue ~, a green ❯ and the cursor, in the terminal's own colours.
+            (Text("~ ").foregroundStyle(TerminalColors.color(colors.blue))
+                + Text("❯ ").foregroundStyle(TerminalColors.color(colors.green))
+                + Text("█").foregroundStyle(TerminalColors.color(colors.cursor)))
                 .font(style.font.swiftUI(MacTextSize.body))
-                .foregroundStyle(TerminalColors.color(style.colors.text))
                 .padding(Space.s4)
                 .frame(width: TerminalMetrics.emptyTerm, alignment: .leading)
                 .background(TerminalColors.color(style.colors.background), in: coreShape(Radius.cardMac))
                 .accessibilityHidden(true)
+            // In the island already: no card of its own (the mockup).
             CoreStateCard(
                 symbol: Route.terminals.symbol, title: "No terminals yet",
-                line:
-                    "Open a shell on \(machines). It keeps running when you close Ainkrad, until the machine restarts.")
+                line: TerminalList.emptyLine(model.machines), framed: false)
             // No buttons here: the header's New Terminal button (and its menu) is right above.
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -181,20 +182,40 @@ struct NewTerminalButton: View {
 /// + for one more.
 struct GroupHead: View {
     let group: TerminalList.Group
-    /// The list's heading offers + for one more; the rail's doesn't (it has its own +).
+    /// The list's heading offers + for one more and says how many; the rail's (narrower) doesn't, and names only an
+    /// offline state.
     var adds = true
     @Environment(TerminalsModel.self) private var model
 
     var body: some View {
         let m = group.machine
+        let count = group.terminals.count
+        // The mockup's heading: the machine's icon, its name, its state as a square and a word, how many terminals.
         HStack(spacing: Space.s2) {
-            Text(m.name).coreFont(size: MacTextSize.detail, weight: .semibold).foregroundStyle(GlassInk.secondary)
-            if !m.online {
-                Text("Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")")
-                    .coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.tertiary)
+            Image(systemName: m.symbol).coreFont(size: MacTextSize.meta, weight: .medium)
+                .foregroundStyle(GlassInk.secondary)
+                .frame(width: MacSize.controlSm, height: MacSize.controlSm)
+                .background(GlassInk.well, in: coreShape(Radius.chip))
+                .accessibilityHidden(true)
+            Text(m.name).coreFont(size: MacTextSize.row, weight: .semibold).foregroundStyle(GlassInk.primary)
+                .lineLimit(1)
+            if adds || !m.online {
+                HStack(spacing: Space.s1) {
+                    StatusDot(color: m.online ? GlassInk.live : GlassInk.tertiary, size: StatusDot.small)
+                    Text(
+                        m.online
+                            ? "Online"
+                            : "Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")"
+                    )
+                    .coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(GlassInk.secondary)
+                }
+                .lineLimit(1)
+            }
+            if adds {
+                Text("\(count) \(count == 1 ? "terminal" : "terminals")").coreFont(size: MacTextSize.meta)
+                    .foregroundStyle(GlassInk.tertiary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            CountBadge(group.terminals.count, tone: .neutral, label: "terminals")
             if m.online, adds {
                 CoreIconButton(symbol: "plus", label: "Open a terminal on \(m.name) (home folder)") {
                     model.quickOpen(on: m.id)
@@ -290,17 +311,18 @@ private struct TerminalRow: View {
                 stateWords(look)
                 age
             }
-            strip(look, style).padding(.leading, Space.s4 + Space.s3)
+            // Under the name: past the square and its gap.
+            strip(look, style).padding(.leading, Space.s2 + Space.s3)
         }
         .padding(.vertical, Space.s2h)
     }
 
     /// An offline machine's row: its words fade; its last line keeps its colours, a little dimmed, so it still reads
     /// in Day as in Night.
-    private var fade: Double { offline ? TerminalMetrics.offlineRow : 1 }
+    private var fade: Double { offline ? Fade.faded : 1 }
 
     private func strip(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
-        LastLineStrip(text: item.lastLine, look: look, style: style).opacity(offline ? TerminalMetrics.offlineStrip : 1)
+        LastLineStrip(text: item.lastLine, look: look, style: style).opacity(offline ? Fade.muted : 1)
     }
 
     private var name: some View {
