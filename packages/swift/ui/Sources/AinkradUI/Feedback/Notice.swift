@@ -19,6 +19,8 @@ struct ToneGlyph: View {
 /// night and day, less colour; 2026-12-09: one look for every banner).
 struct BannerRow<Glyph: View, Detail: View, Action: View>: View {
     let title: String
+    /// Over other content (a terminal's text): the glass frame instead of the plain well, so the words read.
+    var floating = false
     @ViewBuilder let glyph: Glyph
     @ViewBuilder let detail: Detail
     @ViewBuilder let action: Action
@@ -35,7 +37,18 @@ struct BannerRow<Glyph: View, Detail: View, Action: View>: View {
             action
         }
         .padding(Space.s3)
-        .background(GlassInk.well, in: coreShape(Radius.cardMac))
+        .modifier(BannerBacking(floating: floating))
+    }
+}
+
+private struct BannerBacking: ViewModifier {
+    let floating: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if floating {
+            content.coreFrame(radius: Radius.cardMac)
+        } else {
+            content.background(GlassInk.well, in: coreShape(Radius.cardMac))
+        }
     }
 }
 
@@ -46,21 +59,25 @@ public struct CoreNotice<Action: View>: View {
     let title: String
     let text: String
     let tone: Tone
+    let floating: Bool
     let action: Action
     @Environment(\.corePalette) private var palette
 
+    /// `floating`: laid over other content (a terminal's text), on the glass frame instead of the plain well.
     public init(
-        symbol: String, title: String, text: String = "", tone: Tone = .neutral, @ViewBuilder action: () -> Action
+        symbol: String, title: String, text: String = "", tone: Tone = .neutral, floating: Bool = false,
+        @ViewBuilder action: () -> Action
     ) {
         self.symbol = symbol
         self.title = title
         self.text = text
         self.tone = tone
+        self.floating = floating
         self.action = action()
     }
 
     public var body: some View {
-        BannerRow(title: title) {
+        BannerRow(title: title, floating: floating) {
             ToneGlyph(symbol: symbol, ink: palette.tone(tone), size: ToneGlyph.banner)
         } detail: {
             if !text.isEmpty {
@@ -76,7 +93,7 @@ public struct CoreNotice<Action: View>: View {
 }
 
 extension CoreNotice where Action == EmptyView {
-    public init(symbol: String, title: String, text: String = "", tone: Tone = .neutral) {
-        self.init(symbol: symbol, title: title, text: text, tone: tone) { EmptyView() }
+    public init(symbol: String, title: String, text: String = "", tone: Tone = .neutral, floating: Bool = false) {
+        self.init(symbol: symbol, title: title, text: text, tone: tone, floating: floating) { EmptyView() }
     }
 }

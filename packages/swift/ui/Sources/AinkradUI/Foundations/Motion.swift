@@ -157,3 +157,31 @@ private struct Shake: ViewModifier {
         }
     }
 }
+
+extension View {
+    /// One soft wash of the live hue over the view, fading out over `Motion.flash`, each time `trigger` changes to a
+    /// new value (a terminal's bell); never a loop. Under Reduce Motion it is the same fade.
+    public func coreFlash<T: Equatable>(_ trigger: T?, radius: CGFloat = Radius.control) -> some View {
+        modifier(FlashOnce(trigger: trigger, radius: radius))
+    }
+}
+
+private struct FlashOnce<T: Equatable>: ViewModifier {
+    let trigger: T?
+    let radius: CGFloat
+    @State private var lit = false
+    /// How strong the wash is at its start.
+    private static var strength: Double { 0.22 }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                coreShape(radius).fill(GlassInk.live.opacity(lit ? Self.strength : 0)).allowsHitTesting(false)
+            }
+            .onChange(of: trigger) { _, new in
+                guard new != nil else { return }
+                lit = true
+                withAnimation(.easeOut(duration: Motion.flash)) { lit = false }
+            }
+    }
+}
