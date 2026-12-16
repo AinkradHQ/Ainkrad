@@ -131,10 +131,15 @@ final class TerminalsModel {
     var loaded: Bool { stores.terminals.loaded }
 
     /// The list's groups, found by `query`.
-    var groups: [TerminalList.Group] { TerminalList.groups(items, machines: machines, query: query) }
+    /// What the list, the rail, ⌘1…⌘9, Find and the counts show: no ended terminal (Ahmed, 2026-12-16), except one on
+    /// screen now (open, or a split pane), which stays with its Ended card until you leave it. Core still removes
+    /// ended rows an hour later.
+    var listed: [TerminalItem] { items.filter { !$0.state.isEnded || $0.id == openID || $0.id == splitID } }
+
+    var groups: [TerminalList.Group] { TerminalList.groups(listed, machines: machines, query: query) }
 
     /// Every terminal in list order, unfiltered: the rail, ⌘1…⌘9 and ⌃Tab.
-    var order: [TerminalItem] { TerminalList.order(TerminalList.groups(items, machines: machines)) }
+    var order: [TerminalItem] { TerminalList.order(TerminalList.groups(listed, machines: machines)) }
 
     /// The terminal the header and the keys act on: the focused pane of a split, else the open one.
     var current: TerminalItem? { item(splitID != nil ? paneID ?? openID : openID) }

@@ -301,6 +301,31 @@ struct TerminalAuditTests {
         #expect(model.endTarget(firstResponder: NSView()) == nil)
     }
 
+    // MARK: Ended terminals leave the list (Ahmed, 2026-12-16)
+
+    @Test func endedTerminalsLeaveTheListsUnlessOnScreen() {
+        let (model, scratch) = model(terminals: [
+            terminal("a", age: 30), terminal("b", age: 20), terminal("e", age: 10, state: .ended),
+        ])
+        _ = scratch
+        #expect(model.order.map(\.id) == ["a", "b"] && model.groups.first?.terminals.count == 2)
+        #expect(
+            TerminalList.summary(model.listed, machines: model.machines)
+                == "2 terminals · 2 running · 1 of 1 machines online")
+        model.query = "e"
+        #expect(!model.groups.flatMap(\.terminals).contains { $0.id == "e" })
+        model.query = ""
+        // Open, it stays (with its Ended card) and has its place in the rail; switched away, it's gone.
+        model.open("e", fromList: false)
+        #expect(model.order.contains { $0.id == "e" })
+        model.show("a")
+        #expect(model.order.map(\.id) == ["a", "b"])
+        // Only ended ones left: the list is empty.
+        let (ended, scratch2) = self.model(terminals: [terminal("x", age: 10, state: .ended)])
+        _ = scratch2
+        #expect(ended.listed.isEmpty && ended.groups.isEmpty)
+    }
+
     // MARK: ⌘W in Terminals
 
     @Test func commandWDetachesOnlyWhileATerminalIsOpenInTerminals() {

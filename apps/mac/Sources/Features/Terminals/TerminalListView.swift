@@ -18,7 +18,7 @@ struct TerminalListView: View {
                 Text("Loading terminals…").coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .coreIsland()
-            } else if model.items.isEmpty {
+            } else if model.listed.isEmpty {
                 empty.frame(maxWidth: .infinity, maxHeight: .infinity).coreIsland()
             } else if model.groups.isEmpty && !model.query.isEmpty {
                 CoreStateCard(
@@ -48,7 +48,7 @@ struct TerminalListView: View {
         @Bindable var model = model
         let title = VStack(alignment: .leading, spacing: Space.s1) {
             Text("Terminals").coreFont(size: MacTextSize.greeting, weight: .bold).accessibilityAddTraits(.isHeader)
-            Text(TerminalList.summary(model.items, machines: model.machines))
+            Text(TerminalList.summary(model.listed, machines: model.machines))
                 .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary).lineLimit(1)
         }
         let find = CoreSearchField("Find a terminal", text: $model.query, keys: "⌥⌘F", focus: findFocused)
@@ -89,6 +89,8 @@ struct TerminalListView: View {
                     ForEach(group.terminals) { t in
                         TerminalRow(item: t, width: width, offline: !group.machine.online)
                             .id(t.id)
+                            // One that ends leaves: it fades, and the rows close the gap.
+                            .transition(.opacity)
                             .coreRise(shown, min(index[t.id] ?? 0, TerminalMetrics.riseCap))
                     }
                 }
@@ -96,6 +98,7 @@ struct TerminalListView: View {
             if width != .narrow { keyHints }
         }
         .padding(Space.s2)
+        .coreAnimation(Motion.out(Motion.ui), value: TerminalList.order(groups).map(\.id))
         return ScrollViewReader { proxy in
             ViewThatFits(in: .vertical) {
                 rows

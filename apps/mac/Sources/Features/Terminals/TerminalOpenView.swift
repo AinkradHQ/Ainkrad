@@ -46,7 +46,7 @@ struct TerminalRail: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(TerminalList.groups(model.items, machines: model.machines)) { group in
+                    ForEach(TerminalList.groups(model.listed, machines: model.machines)) { group in
                         HStack(spacing: Space.s1) {
                             Text(group.machine.name).foregroundStyle(GlassInk.secondary).fontWeight(.semibold)
                             if !group.machine.online { Text("· offline").foregroundStyle(GlassInk.tertiary) }
@@ -57,9 +57,11 @@ struct TerminalRail: View {
                         .padding(.bottom, Space.s1)
                         ForEach(group.terminals) { t in
                             RailRow(item: t, number: numbers[t.id], offline: !group.machine.online)
+                                .transition(.opacity)
                         }
                     }
                 }
+                .coreAnimation(Motion.out(Motion.ui), value: order.map(\.id))
             }
             .scrollIndicators(.never)
         }
