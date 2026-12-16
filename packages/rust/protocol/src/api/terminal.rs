@@ -102,10 +102,13 @@ pub struct Terminal {
     pub runner_id: DeviceId,
     /// Where it opened.
     pub folder: TerminalFolder,
-    /// Its name: the folder's label (Home, the project and repo, or the session's title), or
-    /// the one a person gave it. Show the live shell title from `GET /terminals/lines` or
-    /// `GET /terminals` over a label, never over a rename.
+    /// Its name as stored: the folder's label (Home, the project and repo, or the session's
+    /// title), or the one a person gave it.
     pub title: String,
+    /// The title its shell set (OSC 0/2), for a terminal no one renamed: show it over `title`.
+    /// Only in REST answers (live in `GET /terminals/lines`); never stored or in events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_title: Option<String>,
     /// Running, machine offline or ended.
     pub state: TerminalState,
     /// The last line it printed, without colours; only in REST answers, live in
@@ -152,9 +155,9 @@ pub struct TerminalLine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// The title its shell set (OSC 0 or 2) for an unrenamed terminal, when it set one: show it
-    /// in place of `title`. Never stored.
+    /// over [`Terminal::title`]. Never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub shell_title: Option<String>,
     /// A job of its shell is stopped (⌃Z) and the shell has the terminal back: show Paused and
     /// offer Resume. Never stored.
     #[serde(default)]

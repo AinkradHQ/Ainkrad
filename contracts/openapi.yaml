@@ -1234,7 +1234,7 @@ paths:
           content:
             text/event-stream:
               schema: { type: string }
-              example: "event: terminal.line\ndata: {\"id\":\"trm_01JF92…\",\"text\":\"Compiling core v0.1.0\",\"title\":\"cargo build\"}\n\n"
+              example: "event: terminal.line\ndata: {\"id\":\"trm_01JF92…\",\"text\":\"Compiling core v0.1.0\",\"shell_title\":\"cargo build\",\"paused\":false}\n\n"
 
   /terminals/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -1789,7 +1789,8 @@ components:
         id: { type: string, example: "trm_01JF92…" }
         runner_id: { type: string }
         folder: { $ref: "#/components/schemas/TerminalFolder" }
-        title: { type: string, description: "The name to show. Core stores only the folder's label (Home, the project and repo, or the session's title) or a person's rename, and events carry that. GET /terminals and GET /terminals/{id} put the shell's live title here instead while a terminal no one renamed has one" }
+        title: { type: string, description: "Its name as stored: the folder's label (Home, the project and repo, or the session's title) or a person's rename. Events carry the same" }
+        shell_title: { type: string, description: "The title its shell set (OSC 0/2), for a terminal no one renamed: show it over title. Only in GET answers (live in GET /terminals/lines as TerminalLine.shell_title); never stored or in events" }
         state: { type: string, enum: [running, machine_offline, ended], description: "machine_offline: its machine's link is down; it comes back running, or ends with reason machine_restarted" }
         last_line: { type: string, description: "The last line it printed, without colours. REST only: never in events, never stored" }
         reason: { type: string, enum: [exited, ended, idle, machine_restarted, machine_removed, failed], description: "Why it ended. machine_removed: its machine was removed from Core" }
@@ -1809,7 +1810,7 @@ components:
       properties:
         id: { type: string }
         text: { type: string, description: "Its last non-empty printed line, escapes stripped; absent until it printed one" }
-        title: { type: string, description: "The title its shell set (OSC 0/2), only for a terminal no one renamed: show it over Terminal.title. Absent when none" }
+        shell_title: { type: string, description: "The title its shell set (OSC 0/2), only for a terminal no one renamed: show it over Terminal.title (the same value as Terminal.shell_title). Absent when none" }
         paused: { type: boolean, default: false, description: "A job of its shell is stopped (⌃Z) and the shell has the terminal back: show Paused and offer Resume (type `fg`). Sent whenever it changes; never stored" }
   examples:
     Project:
