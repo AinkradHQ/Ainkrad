@@ -88,8 +88,17 @@ pub fn open(at: Where<'_>, size: Option<(u16, u16)>) -> Result<()> {
     let runner_id = match (at.machine, at.session) {
         (Some(machine), _) => machine_id(&connection, machine)?,
         (None, Some(session)) => {
-            let session: Session = connection.get(&format!("/api/sessions/{session}"))?;
-            session.runner_id.to_string()
+            match connection.get::<Session>(&format!("/api/sessions/{session}")) {
+                Ok(found) => found.runner_id.to_string(),
+                Err(Error::Core(said))
+                    if said.starts_with("Not found") || said.contains("not found") =>
+                {
+                    return Err(Error::Cli(format!(
+                        "No AI Session {session}. See: ainkrad sessions"
+                    )));
+                }
+                Err(error) => return Err(error),
+            }
         }
         (None, None) => only_machine(&connection)?,
     };
@@ -131,15 +140,36 @@ pub fn attach(id: &str, size: Option<(u16, u16)>) -> Result<()> {
 /// `ainkrad terminal end <id>`.
 pub fn end(id: &str) -> Result<()> {
     let connection = Connection::load()?;
-    match connection.request("DELETE", &format!("/api/terminals/{id}"), None) {
-        Err(Error::Core(said)) if said.starts_with("Not found") => Err(Error::Cli(format!(
-            "No terminal {id}. See: ainkrad terminals"
-        ))),
-        other => {
-            other?;
-            println!("Ended {id}.");
-            Ok(())
-        }
+    let missing = || Error::Cli(format!("No terminal {id}. See: ainkrad terminals"));
+    let path = format!("/api/terminals/{id}");
+    let terminal: Terminal = match connection.get(&path) {
+        Err(Error::Core(said)) if said.contains("ot found") => return Err(missing()),
+        other => other?,
+    };
+    // On an ended terminal, End removes it from the list.
+    let ended = terminal.state == TerminalState::Ended;
+    connection.request("DELETE", &path, None)?;
+    println!("{}", end_said(ended, id));
+    Ok(())
+}
+
+/// What `end` did: ended a running terminal, or removed an ended one.
+fn end_said(was_ended: bool, id: &str) -> String {
+    if was_ended {
+        format!("Removed {id}.")
+    } else {
+        format!("Ended {id}.")
+    }
+}
+
+/// A terminal that ended as its exit frame would have said it, for one that ended before
+/// this command could attach.
+fn exit_of(terminal: &Terminal) -> AttachEvent {
+    AttachEvent::Exit {
+        reason: terminal.reason.clone().unwrap_or(EndReason::Ended),
+        code: terminal.exit_code,
+        signal: terminal.signal.clone(),
+        error: terminal.error.clone(),
     }
 }
 
@@ -192,6 +222,7 @@ fn ended_how(exit: &AttachEvent) -> String {
         (EndReason::Ended, ..) => "The terminal was ended from another device.".into(),
         (EndReason::Idle, ..) => "The terminal closed after a day unwatched and idle.".into(),
         (EndReason::MachineRestarted, ..) => "The terminal ended: its machine restarted.".into(),
+        (EndReason::MachineRemoved, ..) => "The terminal ended: its machine was removed.".into(),
         (_, Some(code), _) => format!("The terminal ended (exit code {code})."),
         (_, _, Some(signal)) => format!("The terminal ended (signal {signal})."),
         _ => "The terminal ended.".into(),
@@ -303,7 +334,11 @@ async fn connect(connection: &Connection, id: &str, after: Option<u64>) -> Resul
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::Error::Http(response)) => Err(Error::Cli(match response.status().as_u16() {
             404 => format!("No terminal {id}. See: ainkrad terminals"),
-            409 => "This terminal has ended.".into(),
+            // It ended (maybe it never started) before it could attach: say how.
+            409 => match connection.get::<Terminal>(&format!("/api/terminals/{id}")) {
+                Ok(terminal) => ended_how(&exit_of(&terminal)),
+                Err(_) => "This terminal has ended.".into(),
+            },
             503 => "Its machine isn't connected.".into(),
             401 => "This computer was removed from Core. Connect again: ainkrad connect <url> --code XXXX-XXXX".into(),
             status => format!("Core refused the terminal ({status})."),
@@ -372,6 +407,23 @@ mod tests {
         assert!(
             super::shown(vec![terminal("trm_2", "ended")], false).is_empty(),
             "none running: the empty line"
+        );
+    }
+
+    #[test]
+    fn end_says_what_it_did_and_a_failed_start_says_why() {
+        assert_eq!(super::end_said(false, "trm_1"), "Ended trm_1.");
+        assert_eq!(super::end_said(true, "trm_1"), "Removed trm_1.");
+        let failed: super::Terminal = serde_json::from_value(serde_json::json!({
+            "id": "trm_1", "runner_id": "dev_1", "folder": { "kind": "session", "id": "ses_1" },
+            "title": "Fix it", "state": "ended", "reason": "failed",
+            "error": "This AI Session has no folder on this machine.",
+            "created_at": "2026-12-16T10:00:00Z", "updated_at": "2026-12-16T10:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(
+            super::ended_how(&super::exit_of(&failed)),
+            "The terminal couldn't start: This AI Session has no folder on this machine."
         );
     }
 
