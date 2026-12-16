@@ -1,11 +1,17 @@
 //! Ending everything a terminal started. Its shell leads its own session (the pty crate calls
 //! `setsid`), and every process it starts stays in that session unless it calls `setsid`
 //! itself: background jobs, `nohup` and `( … &)` subshells included. So ending a terminal hangs
-//! up its shell, then kills every process whose session id is the shell's pid.
+//! up its shell, then kills every process whose session id is the shell's pid. Also here: how
+//! the shell ended, whether a job is paused, and the signals a person may send.
 
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, getsid, kill_process, kill_process_group};
+use ainkrad_protocol::api::EndReason;
+use ainkrad_protocol::ids::TerminalId;
+use ainkrad_protocol::link::term::{self, Exit};
+use rustix::process::{
+    Pid, Signal, WaitOptions, getsid, kill_process, kill_process_group, waitpid,
+};
 
 /// How long the shell has to hang up its jobs before everything left is killed.
 pub(super) const GRACE: Duration = Duration::from_millis(200);
@@ -115,4 +121,52 @@ fn processes() -> Vec<Process> {
             })
         })
         .collect()
+}
+
+/// The signal to send for one a person may send.
+pub(super) fn signal_of(signal: term::Signal) -> Signal {
+    use rustix::process::Signal as S;
+    match signal {
+        term::Signal::Int => S::INT,
+        term::Signal::Tstp => S::TSTP,
+        term::Signal::Cont => S::CONT,
+        term::Signal::Kill => S::KILL,
+    }
+}
+
+/// Waits for the shell and says how it ended.
+pub(super) fn reap(term_id: TerminalId, pid: Pid) -> Exit {
+    let status = loop {
+        match waitpid(Some(pid), WaitOptions::empty()) {
+            Err(rustix::io::Errno::INTR) => {}
+            Ok(Some((_, status))) => break Some(status),
+            _ => break None,
+        }
+    };
+    Exit {
+        term_id,
+        reason: EndReason::Exited,
+        code: status.and_then(|s| s.exit_status()),
+        signal: status.and_then(|s| s.terminating_signal()).map(signal_name),
+        error: None,
+    }
+}
+
+/// `KILL` for 9, and so on; `SIG<n>` for the rest.
+fn signal_name(number: i32) -> String {
+    use rustix::process::Signal as S;
+    let named = [
+        (S::HUP, "HUP"),
+        (S::INT, "INT"),
+        (S::QUIT, "QUIT"),
+        (S::ABORT, "ABRT"),
+        (S::KILL, "KILL"),
+        (S::SEGV, "SEGV"),
+        (S::PIPE, "PIPE"),
+        (S::TERM, "TERM"),
+    ];
+    named
+        .iter()
+        .find(|(s, _)| s.as_raw() == number)
+        .map_or_else(|| format!("SIG{number}"), |(_, name)| (*name).to_owned())
 }

@@ -15,22 +15,21 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc as sync_mpsc};
 use std::time::Duration;
 
 use ainkrad_protocol::api::EndReason;
-use ainkrad_protocol::ids::{ProjectId, SessionId, TerminalId};
-use ainkrad_protocol::link::term::{
-    self, Exit, Folder, MAX_PER_MACHINE, Mark, Open, Opened, Signal,
-};
+use ainkrad_protocol::ids::TerminalId;
+use ainkrad_protocol::link::term::{self, Exit, MAX_PER_MACHINE, Mark, Open, Opened};
 use ainkrad_protocol::link::{Down, Up};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use rustix::process::{Pid, WaitOptions, kill_process_group, waitpid};
+use rustix::process::{Pid, kill_process_group};
 use tokio::sync::mpsc;
 
-use crate::workspace::Workspace;
-
+mod folder;
 mod pump;
 mod ring;
 mod session;
 
+use folder::resolve;
 use pump::{Cmd, Shared};
+use session::{reap, signal_of};
 
 /// Variables a shell inherits from the machine; everything else (tokens included) stays out.
 const ALLOWED_ENV: &[&str] = &[
@@ -390,53 +389,6 @@ impl Inner {
     }
 }
 
-/// Where a terminal starts. Names from Core become path parts, so each is checked first. A
-/// project's clone or fetch that stalls for `within` gives up (and the git lock with it).
-fn resolve(dir: &Path, folder: &Folder, within: Duration) -> Result<PathBuf, String> {
-    let workspace = Workspace::at(dir);
-    match folder {
-        Folder::Home => std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .ok_or_else(|| "This machine has no home folder (HOME isn't set).".into()),
-        Folder::Session { id, repo } => {
-            let id = SessionId::parse(id.as_str()).ok_or("That isn't an AI Session id.")?;
-            let mut path = workspace.worktree(id.as_str());
-            if let Some(repo) = repo {
-                path.push(plain_name(repo)?);
-            }
-            if path.is_dir() {
-                Ok(path)
-            } else {
-                Err("This AI Session has no folder on this machine.".into())
-            }
-        }
-        Folder::Project {
-            id,
-            repo,
-            url,
-            base,
-        } => {
-            let id = ProjectId::parse(id.as_str()).ok_or("That isn't a project id.")?;
-            let key = format!("terminals/{id}/{}", plain_name(repo)?);
-            workspace
-                .prepare_project(&key, url, base, within)
-                .map_err(|e| e.to_string())
-        }
-    }
-}
-
-/// A repo name as one folder name.
-fn plain_name(name: &str) -> Result<&str, String> {
-    let ok = !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    ok.then_some(name)
-        .ok_or_else(|| format!("`{name}` can't name a repo's folder."))
-}
-
 fn pty_error(error: impl std::fmt::Display) -> String {
     format!("Couldn't open a terminal: {error}")
 }
@@ -448,51 +400,4 @@ fn size(cols: u16, rows: u16) -> PtySize {
         pixel_width: 0,
         pixel_height: 0,
     }
-}
-
-fn signal_of(signal: Signal) -> rustix::process::Signal {
-    use rustix::process::Signal as S;
-    match signal {
-        Signal::Int => S::INT,
-        Signal::Tstp => S::TSTP,
-        Signal::Cont => S::CONT,
-        Signal::Kill => S::KILL,
-    }
-}
-
-/// Waits for the shell and says how it ended.
-fn reap(term_id: TerminalId, pid: Pid) -> Exit {
-    let status = loop {
-        match waitpid(Some(pid), WaitOptions::empty()) {
-            Err(rustix::io::Errno::INTR) => {}
-            Ok(Some((_, status))) => break Some(status),
-            _ => break None,
-        }
-    };
-    Exit {
-        term_id,
-        reason: EndReason::Exited,
-        code: status.and_then(|s| s.exit_status()),
-        signal: status.and_then(|s| s.terminating_signal()).map(signal_name),
-        error: None,
-    }
-}
-
-/// `KILL` for 9, and so on; `SIG<n>` for the rest.
-fn signal_name(number: i32) -> String {
-    use rustix::process::Signal as S;
-    let named = [
-        (S::HUP, "HUP"),
-        (S::INT, "INT"),
-        (S::QUIT, "QUIT"),
-        (S::ABORT, "ABRT"),
-        (S::KILL, "KILL"),
-        (S::SEGV, "SEGV"),
-        (S::PIPE, "PIPE"),
-        (S::TERM, "TERM"),
-    ];
-    named
-        .iter()
-        .find(|(s, _)| s.as_raw() == number)
-        .map_or_else(|| format!("SIG{number}"), |(_, name)| (*name).to_owned())
 }

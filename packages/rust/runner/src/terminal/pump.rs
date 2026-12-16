@@ -261,8 +261,7 @@ impl Line {
             shown = parsed + open;
             self.osc = raw[shown..].to_owned();
         }
-        self.tail
-            .push_str(&crate::logins::pty::plain(&raw[..shown]));
+        self.tail.push_str(&crate::text::plain(&raw[..shown]));
         if self.tail.len() > 4096 {
             let cut = self.tail.len() - 1024;
             let cut = (cut..self.tail.len())

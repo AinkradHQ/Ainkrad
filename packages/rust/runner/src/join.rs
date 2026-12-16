@@ -140,7 +140,7 @@ pub fn leave(state: &State) -> Result<String> {
         None::<&()>,
     ) {
         // Core already removed it (401): there is nothing left to tell it.
-        Ok(_) | Err(Error::Core(_) | Error::Unauthenticated(_)) => {}
+        Ok(_) | Err(Error::Core(_) | Error::NotFound(_) | Error::Unauthenticated(_)) => {}
         // Unreachable: keep the token, so a later `leave` can still remove it from Core.
         Err(error) => return Err(error),
     }
@@ -284,6 +284,9 @@ impl Core {
             Ok(error) if error.error.code == ErrorCode::Unauthenticated => Err(
                 Error::Unauthenticated(format!("Core said: {}", error.error.message)),
             ),
+            Ok(error) if error.error.code == ErrorCode::NotFound => {
+                Err(Error::NotFound(error.error.message))
+            }
             Ok(error) => Err(Error::Core(error.error.message)),
             Err(_) => Err(unreachable(format!(
                 "{path} answered {status}; is this a Core?"
