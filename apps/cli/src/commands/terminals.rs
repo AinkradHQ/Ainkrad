@@ -21,6 +21,8 @@ use crate::connection::Connection;
 use crate::lookup::{machine_id, machine_name, project_id};
 use crate::output::{show, table};
 
+/// The size a terminal opens at when this isn't one and no `--size` is given.
+const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// Ctrl-]: detach, leaving the terminal running.
 const DETACH: u8 = 0x1d;
 
@@ -90,9 +92,7 @@ pub fn open(at: Where<'_>, size: Option<(u16, u16)>) -> Result<()> {
         (None, Some(session)) => {
             match connection.get::<Session>(&format!("/api/sessions/{session}")) {
                 Ok(found) => found.runner_id.to_string(),
-                Err(Error::Core(said))
-                    if said.starts_with("Not found") || said.contains("not found") =>
-                {
+                Err(Error::NotFound(_)) => {
                     return Err(Error::Cli(format!(
                         "No AI Session {session}. See: ainkrad sessions"
                     )));
@@ -102,7 +102,7 @@ pub fn open(at: Where<'_>, size: Option<(u16, u16)>) -> Result<()> {
         }
         (None, None) => only_machine(&connection)?,
     };
-    let (cols, rows) = size.or_else(screen).unwrap_or((80, 24));
+    let (cols, rows) = size.or_else(screen).unwrap_or(DEFAULT_SIZE);
     let body = json!({ "runner_id": runner_id, "folder": folder, "cols": cols, "rows": rows });
     let terminal: Terminal = connection.send("POST", "/api/terminals", Some(&body))?;
     let machines: Vec<Runner> = connection.get("/api/runners").unwrap_or_default();
@@ -143,7 +143,7 @@ pub fn end(id: &str) -> Result<()> {
     let missing = || Error::Cli(format!("No terminal {id}. See: ainkrad terminals"));
     let path = format!("/api/terminals/{id}");
     let terminal: Terminal = match connection.get(&path) {
-        Err(Error::Core(said)) if said.contains("ot found") => return Err(missing()),
+        Err(Error::NotFound(_)) => return Err(missing()),
         other => other?,
     };
     // On an ended terminal, End removes it from the list.
