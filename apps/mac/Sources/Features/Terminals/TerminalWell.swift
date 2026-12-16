@@ -44,15 +44,23 @@ struct TerminalWell: View {
             }
             overlay(cover, link: link)
             if let closes = item.closesAt, cover == .none {
-                IdleNote(closes: closes) { model.keepOpen(item.id) }
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .padding(.top, Space.s3)
-                    .transition(.opacity)
+                TimelineView(.everyMinute) { context in
+                    CoreNotice(
+                        symbol: "clock", title: TerminalIdle.words(closes, now: context.date), tone: .caution,
+                        floating: true
+                    ) {
+                        Button("Keep Open") { model.keepOpen(item.id) }
+                            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    }
+                }
+                .padding(Space.s3)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
             }
         }
         .background(TerminalColors.color(style.colors.background), in: coreShape(Radius.cardMac))
         // The bell on the screen you're looking at: one soft wash, never a loop.
-        .bellFlash(model.flashes[item.id], radius: Radius.cardMac)
+        .coreFlash(model.flashes[item.id], radius: Radius.cardMac)
         .clipShape(coreShape(Radius.cardMac))
         .coreAnimation(Motion.out(Motion.ui), value: cover)
         .accessibilityElement(children: .contain)
@@ -60,60 +68,67 @@ struct TerminalWell: View {
         .task(id: item.id) { held = model.link(item.id, in: place) }
     }
 
+    /// What lies over the screen, as the notices every app uses (`CoreNotice`), on glass so they read over the text:
+    /// a passing note at the top, what needs an answer in the middle, the Ended bar along the bottom.
     @ViewBuilder private func overlay(_ cover: Cover, link: TerminalLink?) -> some View {
         let machine = model.machine(item.machineID)
         switch cover {
         case .none: EmptyView()
         case .resumed(let bytes):
-            OverlayPill(
-                title: "Resumed. Nothing was lost.",
-                detail: bytes > 0
-                    ? "\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) caught up" : nil
+            CoreNotice(
+                symbol: "checkmark.circle", title: "Resumed. Nothing was lost.",
+                text: bytes > 0
+                    ? "\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) caught up" : "",
+                tone: .positive, floating: true
             )
+            .fixedSize()
+            .padding(Space.s3)
             .frame(maxHeight: .infinity, alignment: .top)
-            .padding(.top, Space.s3)
             .transition(.opacity)
         case .reconnecting:
-            OverlayCard(
-                symbol: "arrow.clockwise", hue: .slate, busy: true,
-                title: "Reconnecting to \(machine?.name ?? "the machine")…",
-                line: "It keeps running on the machine. Output catches up when the link is back."
+            CoreNotice(
+                symbol: "arrow.triangle.2.circlepath", title: "Reconnecting to \(machine?.name ?? "the machine")…",
+                text: "It keeps running on the machine. Output catches up when the link is back.", tone: .caution,
+                floating: true
             ) {
-                Button("Try Now") { link?.retry() }.buttonStyle(CoreButtonStyle(size: .small))
+                Button("Try Now") { link?.retry() }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }
+            .frame(maxWidth: TerminalMetrics.overlayCard)
             .padding(Space.s6)
             .transition(.opacity)
         case .letterbox(let cols, let rows):
-            OverlayBar(
-                symbol: "rectangle.on.rectangle", hue: .slate, title: "Sized by another device", amber: false,
-                line: "Another device typed last, so the terminal is \(cols)×\(rows). Type here to take it back."
+            CoreNotice(
+                symbol: "rectangle.on.rectangle", title: "Sized by another device",
+                text: "Another device typed last, so the terminal is \(cols)×\(rows). Type here to take it back.",
+                floating: true
             ) {
-                Button("Take It Back") { link?.takeBack() }.buttonStyle(CoreButtonStyle(size: .small))
+                Button("Take It Back") { link?.takeBack() }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }
+            .padding(Space.s3)
+            .frame(maxHeight: .infinity, alignment: .bottom)
             .transition(.opacity)
         case .offline:
-            OverlayCard(
-                symbol: "wifi.slash", hue: .amber, busy: false, title: "\(machine?.name ?? "The machine") is offline",
-                line:
-                    "Last seen \(machine?.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "just now"). The terminal comes "
-                    + "back as it was if the machine reconnects without restarting."
+            CoreNotice(
+                symbol: "wifi.slash", title: "\(machine?.name ?? "The machine") is offline",
+                text:
+                    "Last seen \(machine?.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "just now"). The terminal "
+                    + "comes back as it was if the machine reconnects without restarting.",
+                tone: .caution, floating: true
             ) {
-                Button("Show in Machines") {
-                    model.showMachine(item.machineID)
-                }
-                .buttonStyle(CoreButtonStyle(size: .small))
+                Button("Show in Machines") { model.showMachine(item.machineID) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
             }
+            .frame(maxWidth: TerminalMetrics.overlayCard)
             .padding(Space.s6)
             .transition(.opacity)
         case .ended(let how):
             let look = TerminalLook.ended(how)
-            OverlayBar(
-                symbol: look.tone == .amber ? "exclamationmark.triangle" : Route.terminals.symbol,
-                hue: look.tone == .amber ? .amber : .slate, title: look.word, amber: look.tone == .amber,
-                line: Self.endedLine(
-                    how, machine: machine?.name, error: how.error ?? item.error, outputShown: (link?.stats.fed ?? 0) > 0
-                ),
-                last: (link?.stats.fed ?? 0) > 0 || item.lastLine.isEmpty ? nil : item.lastLine
+            let shown = (link?.stats.fed ?? 0) > 0
+            let line = Self.endedLine(how, machine: machine?.name, error: how.error ?? item.error, outputShown: shown)
+            let last = shown || item.lastLine.isEmpty ? "" : "\nLast line: \(item.lastLine)"
+            CoreNotice(
+                symbol: look.tone == .amber ? "exclamationmark.triangle" : Route.terminals.symbol, title: look.word,
+                text: line + last, tone: look.tone == .amber ? .caution : .neutral, floating: true
             ) {
                 Button {
                     if place == .app { model.restart(item.id) } else { model.restartInPanel(item.id) }
@@ -125,6 +140,8 @@ struct TerminalWell: View {
                     Button("Close") { model.remove(item.id, undo: true) }.buttonStyle(CoreButtonStyle(size: .small))
                 }
             }
+            .padding(Space.s3)
+            .frame(maxHeight: .infinity, alignment: .bottom)
             .transition(.opacity)
         }
     }
@@ -184,106 +201,5 @@ enum Cover: Equatable {
         case .ended: TerminalMetrics.dimEnded
         default: nil
         }
-    }
-}
-
-/// A glass card in the middle of the well (Reconnecting, Machine offline).
-private struct OverlayCard<Actions: View>: View {
-    let symbol: String
-    let hue: Hue
-    let busy: Bool
-    let title: String
-    let line: String
-    @ViewBuilder let actions: Actions
-
-    var body: some View {
-        HStack(spacing: Space.s3) {
-            IconTile(symbol, hue: hue, size: MacSize.controlMd).corePulse(busy)
-            VStack(alignment: .leading, spacing: Space.half) {
-                Text(title).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
-                Text(line).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            actions
-        }
-        .padding(Space.s4)
-        .frame(maxWidth: TerminalMetrics.overlayCard)
-        .coreFrame(radius: Radius.cardMac)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A glass bar along the bottom of the well (Sized by another device, Ended).
-private struct OverlayBar<Actions: View>: View {
-    let symbol: String
-    let hue: Hue
-    let title: String
-    let amber: Bool
-    let line: String
-    /// The terminal's last printed line, when the screen has nothing to show.
-    var last: String? = nil
-    @ViewBuilder let actions: Actions
-
-    var body: some View {
-        HStack(spacing: Space.s3) {
-            IconTile(symbol, hue: hue, size: MacSize.controlMd)
-            VStack(alignment: .leading, spacing: Space.half) {
-                Text(title).coreFont(size: MacTextSize.body, weight: .semibold)
-                    .foregroundStyle(amber ? GlassInk.amberInk : GlassInk.primary)
-                Text(line).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary).lineLimit(2)
-                if let last {
-                    Text(last).font(.system(size: MacTextSize.meta, design: .monospaced))
-                        .foregroundStyle(GlassInk.tertiary).lineLimit(1).truncationMode(.middle).help(last)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            actions
-        }
-        .padding(Space.s3)
-        .coreFrame(radius: Radius.cardMac)
-        .padding(Space.s3)
-        .frame(maxHeight: .infinity, alignment: .bottom)
-        .accessibilityElement(children: .contain)
-    }
-}
-
-/// An idle terminal Core will close: when, and Keep Open (T-10).
-private struct IdleNote: View {
-    let closes: Date
-    let keep: () -> Void
-
-    var body: some View {
-        HStack(spacing: Space.s2) {
-            Image(systemName: "clock").foregroundStyle(GlassInk.amber)
-            TimelineView(.everyMinute) { context in
-                Text(TerminalIdle.words(closes, now: context.date)).foregroundStyle(GlassInk.primary)
-            }
-            Button("Keep Open", action: keep).buttonStyle(CoreButtonStyle(size: .small))
-        }
-        .coreFont(size: MacTextSize.detail)
-        .padding(.horizontal, Space.s3)
-        .frame(height: MacSize.controlLg)
-        .coreFrame(radius: Radius.control)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A small glass pill at the top of the well (Resumed).
-private struct OverlayPill: View {
-    let title: String
-    let detail: String?
-
-    var body: some View {
-        HStack(spacing: Space.s2) {
-            Image(systemName: "checkmark").foregroundStyle(GlassInk.secondary)
-            Text(title).fontWeight(.semibold).foregroundStyle(GlassInk.primary)
-            if let detail { Text(detail).foregroundStyle(GlassInk.tertiary) }
-        }
-        .coreFont(size: MacTextSize.detail)
-        .padding(.horizontal, Space.s3)
-        .frame(height: MacSize.controlLg)
-        .coreFrame(radius: Radius.control)
-        .accessibilityElement(children: .combine)
     }
 }

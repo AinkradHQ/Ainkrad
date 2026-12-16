@@ -29,6 +29,7 @@ struct TerminalOpenView: View {
 /// The rail: every terminal still grouped by machine, with its last line, its bell and ⌘1…⌘9.
 struct TerminalRail: View {
     @Environment(TerminalsModel.self) private var model
+    @Namespace private var glide
 
     var body: some View {
         let order = model.order
@@ -47,16 +48,9 @@ struct TerminalRail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(TerminalList.groups(model.listed, machines: model.machines)) { group in
-                        HStack(spacing: Space.s1) {
-                            Text(group.machine.name).foregroundStyle(GlassInk.secondary).fontWeight(.semibold)
-                            if !group.machine.online { Text("· offline").foregroundStyle(GlassInk.tertiary) }
-                        }
-                        .coreFont(size: MacTextSize.detail)
-                        .padding(.horizontal, Space.s2)
-                        .padding(.top, Space.s3)
-                        .padding(.bottom, Space.s1)
+                        GroupHead(group: group, adds: false).padding(.top, Space.s2)
                         ForEach(group.terminals) { t in
-                            RailRow(item: t, number: numbers[t.id], offline: !group.machine.online)
+                            RailRow(item: t, number: numbers[t.id], offline: !group.machine.online, glide: glide)
                                 .transition(.opacity)
                         }
                     }
@@ -73,7 +67,9 @@ private struct RailRow: View {
     let item: TerminalItem
     let number: Int?
     let offline: Bool
+    let glide: Namespace.ID
     @Environment(TerminalsModel.self) private var model
+    @State private var hover = false
 
     var body: some View {
         let look = model.look(item)
@@ -83,7 +79,7 @@ private struct RailRow: View {
         } label: {
             VStack(alignment: .leading, spacing: Space.half) {
                 HStack(spacing: Space.s2) {
-                    TerminalSquare(look: look)
+                    StatusDot(color: look.color)
                     Text(item.title).coreFont(
                         size: MacTextSize.body, weight: on || look.tone == .bell ? .semibold : .medium
                     )
@@ -99,14 +95,17 @@ private struct RailRow: View {
                     .foregroundStyle(look.tone == .amber ? GlassInk.amberInk : GlassInk.tertiary)
                     .padding(.leading, Space.s6)
             }
-            .padding(Space.s2)
+            .padding(.horizontal, Space.s3)
+            .padding(.vertical, Space.s2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(on ? GlassInk.selection : .clear, in: coreShape(Radius.control))
+            .background { CoreSelectionFill(selected: on, hover: hover, id: "terminals.rail", glide: glide) }
             .contentShape(coreShape(Radius.control))
         }
-        .buttonStyle(CoreQuietPressStyle(hoverFill: !on))
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(Motion.out(Motion.hover), value: hover)
         .opacity(offline || item.state == .machineOffline ? TerminalMetrics.offlineRow : 1)
-        .bellFlash(model.flashes[item.id])
+        .coreFlash(model.flashes[item.id])
         .help("\(item.title) · \(item.folder.label)")
         .coreContextMenu { TerminalMenus.row(item, model: model) }
         .accessibilityElement(children: .combine)
@@ -115,12 +114,18 @@ private struct RailRow: View {
     }
 }
 
-/// The terminal's island: its header, then its well, or two panes side by side.
+/// The terminal's pane: its header, then its well, or two panes side by side.
 private struct TerminalIsland: View {
     let width: TerminalWidth
     @Environment(TerminalsModel.self) private var model
 
     var body: some View {
+        CorePaneChrome(title: title, sub: model.current?.folder.label) {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let current = model.current, !model.focus {
                 TerminalHeader(item: current, width: width)
@@ -141,16 +146,12 @@ private struct TerminalIsland: View {
         .padding(.bottom, model.focus ? 0 : Space.s3)
         .padding(.top, model.focus ? 0 : Space.s2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(IslandUnlessFocus(focus: model.focus))
+        // The pane every app's pane is; one structure in and out of Focus (a branch would rebuild the terminal's
+        // AppKit view), so Focus only drops the pane's fill.
+        .preference(key: PaneLookKey.self, value: model.focus ? .own : .inherit)
     }
-}
 
-/// Glass around the terminal, except in Focus, where only the terminal shows.
-private struct IslandUnlessFocus: ViewModifier {
-    let focus: Bool
-    func body(content: Content) -> some View {
-        if focus { content } else { content.coreIsland() }
-    }
+    private var title: String { model.current?.title ?? "Terminal" }
 }
 
 /// The header, one quiet line (Ahmed, 2026-12-16: minimal, icons and keys): the sidebar toggle, the state's square,
@@ -175,7 +176,7 @@ struct TerminalHeader: View {
                     selected: !(model.railHidden || model.focus)
                 ) { model.toggleRail() }
             }
-            TerminalSquare(look: look)
+            StatusDot(color: look.color)
             name
             if let word = stateWord(look) {
                 Text(word).coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(look.ink)
@@ -299,7 +300,7 @@ private struct TerminalPane: View {
     private func head(on: Bool) -> some View {
         let machine = model.machine(item.machineID)?.name ?? ""
         return HStack(spacing: Space.s2) {
-            TerminalSquare(look: model.look(item))
+            StatusDot(color: model.look(item).color)
             Text(item.title).fontWeight(.semibold).foregroundStyle(on ? GlassInk.primary : GlassInk.secondary)
             Text("\(machine) · \(item.folder.label)").foregroundStyle(GlassInk.tertiary).lineLimit(1)
             Spacer(minLength: 0)

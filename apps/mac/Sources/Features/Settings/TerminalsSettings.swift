@@ -24,11 +24,14 @@ struct TerminalsSettings: View {
                 hue: .accent, index: 0
             ) {
                 CorePreviewSplit {
-                    LazyVGrid(
-                        columns: [GridItem(.flexible(), spacing: Space.s2), GridItem(.flexible())], spacing: Space.s2
-                    ) {
+                    VStack(spacing: Space.half) {
                         ForEach(TerminalTheme.allCases, id: \.self) { option in
-                            ThemeTile(theme: option, font: font, selected: theme == option) { theme = option }
+                            RadioRow(option.title, selected: theme == option) {
+                                theme = option
+                            } trailing: {
+                                sample(option)
+                            }
+                            .accessibilityLabel("\(option.title) theme")
                         }
                     }
                 } preview: {
@@ -93,46 +96,22 @@ struct TerminalsSettings: View {
         }
     }
 
+    /// A palette's colours on its own background: the trailing sample of its row.
+    private func sample(_ option: TerminalTheme) -> some View {
+        let c = option.colors
+        return Text(
+            "\(Text("❯ ").foregroundStyle(TerminalColors.color(c.green)))\(Text("ls ").foregroundStyle(TerminalColors.color(c.blue)))\(Text("src ").foregroundStyle(TerminalColors.color(c.yellow)))\(Text("err").foregroundStyle(TerminalColors.color(c.red)))"
+        )
+        .font(font.swiftUI(MacTextSize.detail))
+        .padding(.horizontal, Space.s2)
+        .frame(height: MacSize.controlSm)
+        .background(TerminalColors.color(c.background), in: coreShape(Radius.chip))
+        .accessibilityHidden(true)
+    }
+
     /// About how many columns a full-width terminal fits at `size` points.
     static func columns(_ size: Int) -> Int {
         Int((TerminalMetrics.fullWidth / (Double(size) * TerminalMetrics.cellEm)).rounded())
-    }
-}
-
-/// One palette: its strip of sample words and its name.
-private struct ThemeTile: View {
-    let theme: TerminalTheme
-    let font: TerminalFont
-    let selected: Bool
-    let pick: () -> Void
-
-    var body: some View {
-        let c = theme.colors
-        Button(action: pick) {
-            VStack(alignment: .leading, spacing: Space.s2) {
-                HStack(spacing: Space.s1h) {
-                    Text("❯").foregroundStyle(TerminalColors.color(c.green))
-                    Text("ls").foregroundStyle(TerminalColors.color(c.blue))
-                    Text("src").foregroundStyle(TerminalColors.color(c.yellow))
-                    Text("err").foregroundStyle(TerminalColors.color(c.red))
-                }
-                .font(font.swiftUI(MacTextSize.detail))
-                .padding(.horizontal, Space.s2h)
-                .frame(maxWidth: .infinity, minHeight: MacSize.controlLg, alignment: .leading)
-                .background(TerminalColors.color(c.background), in: coreShape(Radius.chip))
-                Text(theme.title).coreFont(size: MacTextSize.detail, weight: selected ? .semibold : .medium)
-                    .foregroundStyle(selected ? GlassInk.primary : GlassInk.secondary)
-            }
-            .padding(Space.s2)
-            .background(selected ? GlassInk.selection : GlassInk.well, in: coreShape(Radius.control))
-            .overlay {
-                coreShape(Radius.control).strokeBorder(GlassInk.secondary, lineWidth: Space.half).opacity(
-                    selected ? 1 : 0)
-            }
-        }
-        .buttonStyle(CoreQuietPressStyle())
-        .accessibilityLabel("\(theme.title) theme")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

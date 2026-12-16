@@ -8,6 +8,7 @@ struct TerminalListView: View {
     @Environment(TerminalsModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @State private var shown = false
+    @Namespace private var glide
 
     var body: some View {
         @Bindable var model = model
@@ -44,36 +45,22 @@ struct TerminalListView: View {
 
     // MARK: Header
 
+    /// The app header every app uses: the title and its counts at the left; Find and New Terminal at the right, under
+    /// it when the window is narrow.
     private var header: some View {
         @Bindable var model = model
-        let title = VStack(alignment: .leading, spacing: Space.s1) {
-            Text("Terminals").coreFont(size: MacTextSize.greeting, weight: .bold).accessibilityAddTraits(.isHeader)
-            Text(TerminalList.summary(model.listed, machines: model.machines))
-                .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary).lineLimit(1)
-        }
-        let find = CoreSearchField("Find a terminal", text: $model.query, keys: "⌥⌘F", focus: findFocused)
-            .help("Find a terminal by name, folder, machine or output (⌥⌘F)")
-        return Group {
-            if width == .narrow {
-                // At 640 Find takes its own row, beside New Terminal.
-                VStack(alignment: .leading, spacing: Space.s3) {
-                    title
-                    HStack(spacing: Space.s3) {
-                        find.frame(maxWidth: .infinity)
-                        NewTerminalButton()
-                    }
-                }
-            } else {
-                HStack(spacing: Space.s3) {
-                    title.layoutPriority(1)
-                    Spacer(minLength: Space.s3)
-                    find.frame(maxWidth: TerminalMetrics.find)
-                    NewTerminalButton()
-                }
+        return AppHeader {
+            VStack(alignment: .leading, spacing: Space.s1) {
+                Text("Terminals").coreFont(size: MacTextSize.greeting, weight: .bold).accessibilityAddTraits(.isHeader)
+                Text(TerminalList.summary(model.listed, machines: model.machines))
+                    .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary).lineLimit(1)
             }
+        } actions: {
+            CoreSearchField("Find a terminal", text: $model.query, keys: "⌥⌘F", focus: findFocused)
+                .frame(width: TerminalMetrics.find)
+                .help("Find a terminal by name, folder, machine or output (⌥⌘F)")
+            NewTerminalButton()
         }
-        .padding(.horizontal, Space.s2)
-        .padding(.top, Space.s3)
     }
 
     // MARK: List
@@ -87,7 +74,7 @@ struct TerminalListView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     GroupHead(group: group)
                     ForEach(group.terminals) { t in
-                        TerminalRow(item: t, width: width, offline: !group.machine.online)
+                        TerminalRow(item: t, width: width, offline: !group.machine.online, glide: glide)
                             .id(t.id)
                             // One that ends leaves: it fades, and the rows close the gap.
                             .transition(.opacity)
@@ -165,30 +152,22 @@ struct TerminalListView: View {
     }
 }
 
-/// "New Terminal ⌘T" and its menu: at once on the last machine, the sheet, or Terminals settings.
+/// "New Terminal" (⌘T) and its menu: the header's action tile, and the ways to open one.
 struct NewTerminalButton: View {
     @Environment(TerminalsModel.self) private var model
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        HStack(spacing: Space.half) {
-            Button {
-                model.quickOpen()
-            } label: {
-                Label("New Terminal", systemImage: "plus")
-            }
-            // A quiet well, as the mockup's header button; the one accent action is the sheet's Open Terminal.
-            .buttonStyle(CoreButtonStyle(.secondary, busy: model.creating))
-            .environment(\.coreKeycap, ShellShortcut.newTerminal.keys)
-            .help(
-                "Open a terminal on \(model.quickMachine?.name ?? "a machine") in its home folder\(Keys.of(.newTerminal))"
-            )
-            CoreDropdown(items: menu) {
-                Image(systemName: "chevron.down").coreFont(size: MacTextSize.meta, weight: .semibold)
-                    .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                    .background(GlassInk.well, in: coreShape(Radius.control))
-            }
-            .help("More ways to open a terminal")
+        HStack(spacing: Space.s1) {
+            AppActionTile(
+                title: "New Terminal", symbol: "plus", key: ShellShortcut.newTerminal.keys, hue: .accent,
+                help: "Open a terminal on \(model.quickMachine?.name ?? "a machine") in its home folder"
+                    + Keys.of(.newTerminal)
+            ) { model.quickOpen() }
+            .disabled(model.creating)
+            CoreDropdown(items: menu) { CoreIconLabel("chevron.down") }
+                .help("More ways to open a terminal")
+                .accessibilityLabel("More ways to open a terminal")
         }
         .fixedSize()
     }
@@ -210,36 +189,34 @@ struct NewTerminalButton: View {
     }
 }
 
-/// A machine's heading: its name, online or when it was last seen, how many terminals, and + for one more.
-private struct GroupHead: View {
+/// A machine's heading, as AI Sessions heads its groups: the name, offline and when it was last seen, the count, and
+/// + for one more.
+struct GroupHead: View {
     let group: TerminalList.Group
+    /// The list's heading offers + for one more; the rail's doesn't (it has its own +).
+    var adds = true
     @Environment(TerminalsModel.self) private var model
 
     var body: some View {
         let m = group.machine
         HStack(spacing: Space.s2) {
-            IconTile(m.symbol, hue: .accent, size: Space.s6)
-            Text(m.name).coreFont(size: MacTextSize.title, weight: .semibold)
-            HStack(spacing: Space.s1h) {
-                StatusDot(color: m.online ? GlassInk.secondary : GlassInk.tertiary)
-                Text(
-                    m.online
-                        ? "Online"
-                        : "Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")")
+            Text(m.name).coreFont(size: MacTextSize.detail, weight: .semibold).foregroundStyle(GlassInk.secondary)
+            if !m.online {
+                Text("Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")")
+                    .coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.tertiary)
             }
-            .coreFont(size: MacTextSize.detail)
-            .foregroundStyle(GlassInk.secondary)
-            Text("\(group.terminals.count) \(group.terminals.count == 1 ? "terminal" : "terminals")")
-                .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
             Spacer(minLength: 0)
-            if m.online {
+            CountBadge(group.terminals.count, tone: .neutral, label: "terminals")
+            if m.online, adds {
                 CoreIconButton(symbol: "plus", label: "Open a terminal on \(m.name) (home folder)") {
                     model.quickOpen(on: m.id)
                 }
             }
         }
-        .frame(height: TerminalMetrics.row)
-        .padding(.horizontal, Space.s2)
+        .padding(.horizontal, Space.s3)
+        .frame(height: MacSize.controlMd)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -248,7 +225,9 @@ private struct TerminalRow: View {
     let item: TerminalItem
     let width: TerminalWidth
     let offline: Bool
+    let glide: Namespace.ID
     @Environment(TerminalsModel.self) private var model
+    @State private var hover = false
     @AppStorage(Prefs.terminalTheme) private var theme: TerminalTheme
     @AppStorage(Prefs.terminalFont) private var font: TerminalFont
 
@@ -265,16 +244,20 @@ private struct TerminalRow: View {
                 case .narrow: narrow(look, style)
                 }
             }
-            .padding(.horizontal, Space.s2)
+            .padding(.horizontal, Space.s3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                model.selection == item.id ? GlassInk.selection : .clear, in: coreShape(Radius.control)
-            )
+            // Every list selects alike: the selection glides between rows, the hover is the quiet well.
+            .background {
+                CoreSelectionFill(
+                    selected: model.selection == item.id, hover: hover, id: "terminals.selection", glide: glide)
+            }
             .contentShape(coreShape(Radius.control))
         }
-        .buttonStyle(CoreQuietPressStyle(hoverFill: model.selection != item.id))
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(Motion.out(Motion.hover), value: hover)
         .opacity(offline ? TerminalMetrics.offlineRow : 1)
-        .bellFlash(model.flashes[item.id])
+        .coreFlash(model.flashes[item.id])
         .coreContextMenu { TerminalMenus.row(item, model: model) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.title), \(item.folder.label), \(look.word)")
@@ -283,7 +266,7 @@ private struct TerminalRow: View {
 
     private func wide(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
         HStack(spacing: Space.s3) {
-            TerminalSquare(look: look)
+            StatusDot(color: look.color)
             name.frame(minWidth: TerminalMetrics.nameMin, maxWidth: TerminalMetrics.name, alignment: .leading)
             CoreChip(item.folder.label, symbol: item.folder.symbol, compact: true)
                 .frame(minWidth: TerminalMetrics.folderMin, maxWidth: TerminalMetrics.folder, alignment: .leading)
@@ -297,7 +280,7 @@ private struct TerminalRow: View {
 
     private func medium(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
         HStack(spacing: Space.s3) {
-            TerminalSquare(look: look)
+            StatusDot(color: look.color)
             VStack(alignment: .leading, spacing: Space.half) {
                 name
                 Label(item.folder.label, systemImage: item.folder.symbol).labelStyle(.titleAndIcon)
@@ -314,7 +297,7 @@ private struct TerminalRow: View {
     private func narrow(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
         VStack(alignment: .leading, spacing: Space.s1h) {
             HStack(spacing: Space.s3) {
-                TerminalSquare(look: look)
+                StatusDot(color: look.color)
                 name
                 Spacer(minLength: Space.s2)
                 stateWords(look)
@@ -352,31 +335,5 @@ private struct TerminalRow: View {
             Text(RelativeAge.short(item.startedAt, now: context.date)).coreFont(size: MacTextSize.meta)
                 .monospacedDigit().foregroundStyle(GlassInk.tertiary).lineLimit(1)
         }
-    }
-}
-
-extension View {
-    /// The bell: one soft wash over the row when it rings, fading out; never a loop.
-    func bellFlash(_ rang: Date?, radius: CGFloat = Radius.control) -> some View {
-        modifier(BellFlash(rang: rang, radius: radius))
-    }
-}
-
-private struct BellFlash: ViewModifier {
-    let rang: Date?
-    let radius: CGFloat
-    @State private var lit = false
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                coreShape(radius).fill(GlassInk.live.opacity(lit ? TerminalMetrics.bellWash : 0)).allowsHitTesting(
-                    false)
-            }
-            .onChange(of: rang) { _, new in
-                guard new != nil else { return }
-                lit = true
-                withAnimation(.easeOut(duration: Motion.flash)) { lit = false }
-            }
     }
 }

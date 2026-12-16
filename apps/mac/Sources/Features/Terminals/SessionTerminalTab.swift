@@ -24,7 +24,7 @@ struct SessionTerminalTab: View {
                     item.folder.repo ?? session.repoNames.first
                     ?? model.stores.projects[session.projectId]?.repos?.first?.name
                 HStack(spacing: Space.s2) {
-                    TerminalStateWord(look: model.look(item)).fixedSize()
+                    StateBadge(model.look(item).word, tone: model.look(item).badgeTone)
                     CoreChip(
                         [machine?.name, repo, session.branch].compactMap { $0 }.joined(separator: " · "),
                         symbol: machine?.symbol ?? "server.rack", compact: true

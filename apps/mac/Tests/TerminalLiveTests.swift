@@ -174,6 +174,66 @@ extension TerminalLiveTests {
             to: URL(fileURLWithPath: "/tmp/ainkrad-terminal-header-\(name).png"))
     }
 
+    /// The list and an ended terminal's well, in Night and Day: pictures to /tmp for a look beside the other apps.
+    @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
+    func theListAndTheWellAreBuiltFromTheSharedParts(appearance: NSAppearance.Name) async throws {
+        let scratch = Scratch()
+        let stores = CoreStores()
+        let now = Date.now
+        stores.runners.load([
+            Runner(
+                id: "m1", name: "studio-mac", platform: "macos-arm64", online: true, agents: [], version: "1",
+                lastSeenAt: now),
+            Runner(
+                id: "m2", name: "build-box", platform: "linux-x86_64", online: false, agents: [], version: "1",
+                lastSeenAt: now.addingTimeInterval(-2400)),
+        ])
+        func t(
+            _ id: String, _ runner: String, _ title: String, _ line: String, _ state: Terminal.StatePayload = .running
+        ) -> Terminal {
+            Terminal(
+                id: id, runnerId: runner, folder: .init(kind: .home), title: title, state: state, lastLine: line,
+                reason: state == .ended ? .exited : nil, exitCode: state == .ended ? 1 : nil,
+                createdAt: now.addingTimeInterval(-600), updatedAt: now)
+        }
+        stores.terminals.load([
+            t("a", "m1", "harbor-web", "Tests  54 passed (54) · Duration 1.84s"),
+            t("b", "m1", "dev server", "10:39:02 [vite] hmr update /src/checkout/Summary.tsx"),
+            t("c", "m2", "bench", "bench 3 of 8: checkout p95 182ms", .machineOffline),
+            t("e", "m1", "migrate", "error: relation already exists", .ended),
+        ])
+        let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
+        model.selection = "a"
+        let shell = ShellModel(defaults: scratch.defaults)
+        let background = appearance == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)
+        @FocusState var find: Bool
+        let view = NSHostingView(
+            rootView: VStack(spacing: Space.s3) {
+                TerminalListView(width: .wide, findFocused: $find).frame(height: 360)
+                TerminalWell(item: model.item("e")!).frame(height: 160)
+            }
+            .padding(Space.s3).frame(width: 1200, height: 580).background(Color(nsColor: background))
+            .environment(model).environment(shell).coreTheme())
+        view.appearance = NSAppearance(named: appearance)
+        // In a window (off screen), so the rows rise in as they do in the app.
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 1200, height: 580), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = view
+        defer { window.close() }
+        try await Task.sleep(for: .seconds(1))
+        view.layoutSubtreeIfNeeded()
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let name = appearance == .darkAqua ? "night" : "day"
+        try rep.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: "/tmp/ainkrad-terminals-\(name).png"))
+        // Ended terminals aren't listed; the offline one is.
+        #expect(model.order.map(\.id) == ["c", "a", "b"])
+    }
+
     @Test func theBundledNerdFontRegistersAndResolvesByName() throws {
         BundledFonts.register()
         let regular = try #require(NSFont(name: BundledFonts.meslo, size: 12))

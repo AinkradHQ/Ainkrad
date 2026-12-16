@@ -109,37 +109,6 @@ struct TerminalsScreen: View {
     }
 }
 
-/// A terminal's state as its square and words, always both.
-struct TerminalStateWord: View {
-    let look: TerminalLook
-
-    var body: some View {
-        HStack(spacing: Space.s1h) {
-            TerminalSquare(look: look)
-            Text(look.word).foregroundStyle(look.ink).lineLimit(1)
-        }
-        .coreFont(size: MacTextSize.detail, weight: look.tone == .bell ? .semibold : .regular)
-    }
-}
-
-/// The state's square (never a circle), or the bell. A new bell pops once, never loops.
-struct TerminalSquare: View {
-    let look: TerminalLook
-
-    var body: some View {
-        Group {
-            if look.tone == .bell {
-                Image(systemName: "bell.fill").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.live)
-                    .coreBounce(look.word)
-            } else {
-                StatusDot(color: look.color)
-            }
-        }
-        .frame(width: Space.s4)
-        .accessibilityHidden(true)
-    }
-}
-
 /// The dark strip with a terminal's last line: the list's identity. A new line slides up in; Reduce Motion fades.
 struct LastLineStrip: View {
     let text: String

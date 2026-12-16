@@ -46,7 +46,6 @@ enum TerminalMetrics {
     static let dimCovered = 0.3
     static let dimEnded = 0.62
     static let otherPane = 0.62
-    static let bellWash = 0.22
 
     // How long: the Focus hint, a Focus toast, a revealed edge after the pointer leaves, the Resumed note.
     static let hintTime: Duration = .seconds(2.6)

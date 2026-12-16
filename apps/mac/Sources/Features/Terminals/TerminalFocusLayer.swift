@@ -58,45 +58,25 @@ struct TerminalFocusLayer: View {
         .coreAnimation(Motion.out(Motion.ui), value: model.focusToast)
     }
 
+    /// The entry hint, as the app's toast.
     private var hint: some View {
-        Button {
-            model.setFocus(false)
-        } label: {
-            HStack(spacing: Space.s2) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                Text("Focus").fontWeight(.semibold).foregroundStyle(GlassInk.primary)
-                Text("⇧⌘F or Esc to leave").foregroundStyle(GlassInk.secondary)
-            }
-            .coreFont(size: MacTextSize.detail)
-            .padding(.horizontal, Space.s3h)
-            .frame(height: TerminalMetrics.focusHint)
-            .coreFrame(radius: Radius.control)
-        }
-        .buttonStyle(CoreQuietPressStyle())
-        .help("Leave Focus (⇧⌘F)")
+        CoreToast(
+            ToastItem(
+                "Focus: ⇧⌘F or Esc to leave", kind: .info,
+                action: .custom("Leave") { [model] in model.setFocus(false) })
+        ) { model.focusHint = false }
+        .fixedSize()
     }
 
+    /// A bell in Focus, as the app's toast: the terminal's name and last line, and Show.
     private func bellToast(_ toast: FocusToast) -> some View {
-        Button {
-            model.show(toast.id)
-            model.focusToast = nil
-        } label: {
-            HStack(spacing: Space.s2h) {
-                Image(systemName: "bell.fill").foregroundStyle(GlassInk.live)
-                VStack(alignment: .leading, spacing: Space.half) {
-                    Text(toast.title).coreFont(size: MacTextSize.detail, weight: .semibold)
-                        .foregroundStyle(GlassInk.primary)
-                    Text(toast.line).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
-                }
-            }
-            .padding(.vertical, Space.s2h)
-            .padding(.horizontal, Space.s3h)
-            .frame(maxWidth: TerminalMetrics.focusToast, alignment: .leading)
-            .coreFrame(radius: Radius.cardMac)
-        }
-        .buttonStyle(CoreQuietPressStyle())
-        .accessibilityLabel("\(toast.title). \(toast.line)")
-        .accessibilityHint("Shows the terminal")
+        CoreToast(
+            ToastItem(
+                "\(toast.title) · \(toast.line)", kind: .info,
+                action: .custom("Show") { [model] in model.show(toast.id) })
+        ) { model.focusToast = nil }
+        .frame(maxWidth: TerminalMetrics.focusToast)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The pointer is at an edge: its panel shows (or stays) while it's there.

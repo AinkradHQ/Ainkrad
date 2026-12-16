@@ -104,6 +104,15 @@ struct TerminalLook: Equatable {
         }
     }
 
+    /// The tone `StateBadge` and `StatusDot` take, as the other apps show state.
+    var badgeTone: AinkradUI.Tone {
+        switch tone {
+        case .live, .bell: .accent
+        case .amber: .caution
+        case .quiet, .offline: .neutral
+        }
+    }
+
     /// The words' colour: amber and a bell stand out, the rest stay quiet.
     var ink: Color {
         switch tone {

@@ -197,8 +197,8 @@ struct NewTerminalSheet: View {
     }
 }
 
-/// End…: what it stops, with "Don't ask again". Return alone never ends anything: ⌘⏎ does, as in every dialog that
-/// removes something.
+/// End…: what it stops, with "Don't ask again", as the app's dialogs are built. Return alone never ends anything: ⌘⏎
+/// does, as in every dialog that removes something.
 struct EndTerminalSheet: View {
     let item: TerminalItem
     @Environment(TerminalsModel.self) private var model
@@ -206,17 +206,15 @@ struct EndTerminalSheet: View {
 
     var body: some View {
         let machine = model.machine(item.machineID)?.name ?? "its machine"
-        CoreSheet("End “\(item.title)”?", symbol: "exclamationmark.triangle", hue: .amber) {
-            VStack(alignment: .leading, spacing: Space.s3) {
-                Text("This stops what runs in it and closes the shell on \(machine). Its output goes with it.")
-                    .fixedSize(horizontal: false, vertical: true)
-                CoreCheckbox(
-                    "Don’t ask again", detail: "You can turn it back on in Settings → Terminals.", isOn: $dontAsk)
-            }
-        } footer: {
-            Button("Cancel") { model.confirming = nil }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
-            Button("End Terminal") { model.end(item.id, dontAsk: dontAsk) }
-                .buttonStyle(CoreButtonStyle(.danger)).coreShortcut(.command)
+        CoreDialogPanel("End “\(item.title)”?", symbol: "exclamationmark.triangle", hue: .amber) {
+            Text("This stops what runs in it and closes the shell on \(machine). Its output goes with it.")
+                .fixedSize(horizontal: false, vertical: true)
+            CoreCheckbox("Don’t ask again", detail: "You can turn it back on in Settings → Terminals.", isOn: $dontAsk)
+            CoreDialogFooter(
+                cancel: CoreAction("Cancel", key: .cancel) { model.confirming = nil },
+                primary: CoreAction("End Terminal", key: .command) { model.end(item.id, dontAsk: dontAsk) },
+                danger: true)
         }
+        .presentationBackground(.clear)
     }
 }
