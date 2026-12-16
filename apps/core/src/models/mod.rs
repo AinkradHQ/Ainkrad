@@ -15,4 +15,4 @@ pub use pair_code::PairCode;
 pub use project::Project;
 pub use project_repo::ProjectRepo;
 pub use session::{Session, SessionRepo, State};
-pub use terminal::{EndReason, Live as LiveTerminal, TermState, Terminal};
+pub use terminal::{EndReason, TermState, Terminal, Unstored};

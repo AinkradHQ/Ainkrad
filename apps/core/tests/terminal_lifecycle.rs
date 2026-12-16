@@ -223,14 +223,19 @@ async fn shell_titles_show_until_renamed_and_are_never_stored(app: Application) 
     let mut viewer = Viewer::attach(&core, &token, &id, None).await;
     viewer.until_seen("live").await;
 
-    // The shell's title (OSC 2, often the command typed) shows over the folder's label…
+    // The shell's title (OSC 2, often the command typed) comes beside the stored label…
     viewer
         .type_line("printf '\\033]2;%s\\007' 'mysql -psecret'")
         .await;
     until("the shell's title", async || {
-        terminal(&app, &token, &id).await["title"] == "mysql -psecret"
+        terminal(&app, &token, &id).await["shell_title"] == "mysql -psecret"
     })
     .await;
+    assert_eq!(
+        terminal(&app, &token, &id).await["title"],
+        "Home",
+        "title is the stored one"
+    );
     // …and lives in memory only: the row keeps the label, no event carries it.
     let row = app::models::Terminal::find(&id).await.unwrap().unwrap();
     assert_eq!(row.title, "Home");
@@ -266,6 +271,10 @@ async fn shell_titles_show_until_renamed_and_are_never_stored(app: Application) 
         (&json!("ended"), &json!(1))
     );
     assert_eq!(ended["title"], "Mine");
+    assert!(
+        ended.get("shell_title").is_none(),
+        "a rename hides the shell's title"
+    );
     // The last line it printed stays on its row after it ends.
     assert_eq!(ended["last_line"], "about to fail");
     let listed = app.get("/api/terminals").token(&token).await.json();

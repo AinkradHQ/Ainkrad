@@ -1,12 +1,10 @@
 //! Cleanup: ended terminals go an hour after they ended; a terminal unwatched and idle for a
 //! day is warned (`closes_at`), then closed an hour later. Any use clears a warning.
 
-use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
 
-use super::{end, remove, services};
-use crate::event_log;
+use super::{end, remove, save_and_announce, services};
 use crate::models::{EndReason, TermState, Terminal};
 
 /// How long things wait, in seconds; the sweep's tests shorten them.
@@ -36,10 +34,9 @@ pub async fn touch(terminal: &mut Terminal) -> laravel::Result<()> {
     if terminal.closes_at.is_none() {
         return Ok(());
     }
-    db::transaction(async |_| {
+    save_and_announce(terminal, async |terminal| {
         update!(terminal { closes_at: None }).await?;
-        event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
-        Ok(())
+        Ok(true)
     })
     .await
 }
@@ -75,10 +72,9 @@ pub async fn sweep_with(limits: Limits) -> laravel::Result<()> {
             continue;
         }
         let closes_at = (!busy).then(|| now + limits.warn_for.seconds());
-        db::transaction(async |_| {
+        save_and_announce(&mut terminal, async |terminal| {
             update!(terminal { closes_at }).await?;
-            event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
-            Ok(())
+            Ok(true)
         })
         .await?;
         relay.set_warned(&activity.id, !busy);
@@ -88,11 +84,7 @@ pub async fn sweep_with(limits: Limits) -> laravel::Result<()> {
         .get()
         .await?;
     for mut terminal in due {
-        let watched = relay
-            .activity()
-            .iter()
-            .any(|a| a.id == terminal.id && a.watched);
-        if !watched && hub.online(&terminal.runner_id) {
+        if !relay.watched(&terminal.id) && hub.online(&terminal.runner_id) {
             end(&mut terminal, EndReason::Idle).await?;
         }
     }

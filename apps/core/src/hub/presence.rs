@@ -1,0 +1,93 @@
+//! A machine's presence as Core stores it: online on `hello` (with what it reported), offline
+//! when its link ends, and its slots, set over the link.
+
+use ainkrad_protocol::link::{Down, Up};
+use laravel::db;
+use laravel::model::update;
+
+use super::{Hub, NoReply};
+use crate::event_log;
+use crate::http::errors::problem;
+use crate::models::Device;
+
+/// Asks the linked machine to run `slots` sessions at once. It says hello again with the count
+/// before it answers, so the machine comes back as stored from that hello.
+pub async fn set_slots(device: Device, slots: u32) -> laravel::Result<Device> {
+    let hub = laravel::resolve::<Hub>().await?;
+    let reply = hub
+        .request(&device.id, |req| Down::RunnerSlots { req, slots })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(504, "The machine didn't answer in time. Try again."),
+        })?;
+    if !reply.ok {
+        tracing::warn!(runner = %device.id, error = ?reply.error, "the machine couldn't change its slots");
+        return Err(problem(409, "The machine couldn't save its slots."));
+    }
+    Device::find(&device.id)
+        .await?
+        .ok_or_else(|| problem(404, "Machine not found."))
+}
+
+/// Stores what the machine reported and records `runner.online`.
+pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()> {
+    let Up::Hello {
+        version,
+        platform,
+        agents,
+        slots,
+        ..
+    } = hello
+    else {
+        unreachable!("first_frame returns only hello");
+    };
+    let agents = serde_json::to_value(agents).ok();
+    db::transaction(async |_| {
+        // Revoked between the upgrade and hello: its link must not come up.
+        let live =
+            Device::first_where(Device::id.eq(&device.id) & Device::revoked_at.is_null()).await?;
+        if live.is_none() {
+            return Err(laravel::Error::msg(
+                "the machine was revoked before it said hello",
+            ));
+        }
+        update!(device {
+            version: Some(version),
+            platform,
+            agents,
+            slots: slots.and_then(|n| i32::try_from(n).ok()),
+            last_seen_at: Some(laravel::now().timestamp())
+        })
+        .await?;
+        event_log::append("runner.online", &device.id, device.to_runner(true)).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Records when Core last heard from the machine, and `runner.offline`. A revoked machine says nothing: its
+/// `device.revoked` already took it off every list, and a late `runner.offline` would put it back. The row is locked
+/// first, so a revoke committing meanwhile is seen here; the event carries the row as it is now (a rename while linked).
+pub async fn offline(device: Device) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        let live: Option<String> = db::table("devices")
+            .filter(db::col("id").eq(&device.id) & db::col("revoked_at").is_null())
+            .lock_for_update()
+            .value("id")
+            .await?;
+        if live.is_none() {
+            return Ok(());
+        }
+        let Some(mut device) = Device::find(&device.id).await? else {
+            return Ok(());
+        };
+        update!(device {
+            last_seen_at: Some(laravel::now().timestamp())
+        })
+        .await?;
+        event_log::append("runner.offline", &device.id, device.to_runner(false)).await?;
+        Ok(())
+    })
+    .await
+}

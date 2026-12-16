@@ -53,9 +53,9 @@ impl EndReason {
     }
 }
 
-/// What Core holds about a terminal only in memory, merged into its API shape.
+/// What Core holds about a terminal but never stores, merged into its API shape.
 #[derive(Default)]
-pub struct Live {
+pub struct Unstored {
     pub last_line: Option<String>,
     /// Its shell's title, already left out for a renamed terminal ([`crate::terminals::Relay::title`]).
     pub title: Option<String>,
@@ -87,9 +87,9 @@ pub struct Terminal {
 
 impl Terminal {
     /// The terminal as the API shows it, with what Core holds only in memory: its last line, the
-    /// title its shell set (over a label, never over a rename).
+    /// title its shell set (for an unrenamed terminal) and whether a job is paused.
     /// `online` corrects a row still `running` whose machine isn't linked (after Core restarts).
-    pub fn to_api(&self, online: bool, live: Live) -> api::Terminal {
+    pub fn to_api(&self, online: bool, live: Unstored) -> api::Terminal {
         let state = match self.state {
             TermState::Running if online => api::TerminalState::Running,
             TermState::Running | TermState::MachineOffline => api::TerminalState::MachineOffline,
@@ -99,8 +99,9 @@ impl Terminal {
             id: self.id.clone().into(),
             runner_id: self.runner_id.clone().into(),
             folder: self.folder.0.clone(),
+            title: self.title.clone(),
             // The relay already left out a renamed terminal's shell title.
-            title: live.title.unwrap_or_else(|| self.title.clone()),
+            shell_title: live.title,
             state,
             last_line: live.last_line,
             reason: self.reason.map(Into::into),
@@ -118,6 +119,6 @@ impl Terminal {
 
     /// As events carry it: as stored, without a last line.
     pub fn to_event(&self) -> api::Terminal {
-        self.to_api(self.state == TermState::Running, Live::default())
+        self.to_api(self.state == TermState::Running, Unstored::default())
     }
 }

@@ -18,6 +18,8 @@ use laravel::container::singleton;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 
+/// Row changes a slow `GET /terminals/lines` reader may lag behind before it skips ahead.
+const LINES_BACKLOG: usize = 256;
 /// Frames a viewer may have waiting before it is dropped.
 const QUEUE: usize = 64;
 
@@ -36,7 +38,7 @@ async fn relay() -> laravel::Result<Relay> {
         terms: Mutex::new(HashMap::new()),
         kept: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
-        lines: broadcast::channel(256).0,
+        lines: broadcast::channel(LINES_BACKLOG).0,
     })
 }
 
@@ -298,7 +300,7 @@ impl Relay {
         let terms = self.lock();
         let now = (terms.iter())
             .map(|(id, live)| live.line(id))
-            .filter(|line| line.text.is_some() || line.title.is_some())
+            .filter(|line| line.text.is_some() || line.shell_title.is_some())
             .collect();
         (now, self.lines.subscribe())
     }
@@ -342,6 +344,13 @@ impl Relay {
             .collect()
     }
 
+    /// Whether a viewer is attached.
+    pub fn watched(&self, id: &str) -> bool {
+        self.lock()
+            .get(id)
+            .is_some_and(|live| !live.viewers.is_empty())
+    }
+
     pub fn set_warned(&self, id: &str, warned: bool) {
         if let Some(live) = self.lock().get_mut(id) {
             live.warned = warned;
@@ -358,7 +367,7 @@ impl Live {
         TerminalLine {
             id: id.to_owned().into(),
             text: self.last_line.clone(),
-            title: self.shell_title(),
+            shell_title: self.shell_title(),
             paused: self.paused,
         }
     }

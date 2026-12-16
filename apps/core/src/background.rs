@@ -1,6 +1,11 @@
 //! Core's own periodic work, started with the server (`app::serving`): the terminal sweep each
-//! tick (a minute) and event pruning every hour. Core is one process, so nothing has to run
-//! `schedule:work` beside it.
+//! tick (a minute) and event pruning every hour.
+//!
+//! It lives here rather than in the framework's schedule (`console/mod.rs`) because scheduled
+//! tasks only run under `schedule:work` or `schedule:run`, and nothing starts those beside
+//! Core: not `ak dev`, the e2e or a deploy. The event pruning was scheduled there and never ran
+//! for the same reason, so it moved here with the sweep. Core is one process; this needs no
+//! scheduler.
 
 use std::time::Duration;
 

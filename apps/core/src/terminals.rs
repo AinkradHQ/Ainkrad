@@ -17,7 +17,7 @@ use laravel::validation::invalid;
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
-use crate::models::{EndReason, LiveTerminal, Project, Session, TermState, Terminal};
+use crate::models::{EndReason, Project, Session, TermState, Terminal, Unstored};
 
 pub mod attach;
 mod cleanup;
@@ -52,8 +52,8 @@ pub async fn show(terminal: &Terminal) -> laravel::Result<api::Terminal> {
     Ok(terminal.to_api(hub.online(&terminal.runner_id), live(&relay, &terminal.id)))
 }
 
-fn live(relay: &Relay, id: &str) -> LiveTerminal {
-    LiveTerminal {
+fn live(relay: &Relay, id: &str) -> Unstored {
+    Unstored {
         last_line: relay.last_line(id),
         title: relay.title(id),
         paused: relay.paused(id),
@@ -186,14 +186,30 @@ async fn resolve(new: &NewTerminal) -> laravel::Result<(Folder, String)> {
 }
 
 pub async fn rename(terminal: &mut Terminal, title: String) -> laravel::Result<()> {
-    db::transaction(async |_| {
+    save_and_announce(terminal, async |terminal| {
         update!(terminal {
             title,
             renamed: true
         })
         .await?;
-        services().await?.1.renamed(&terminal.id);
-        event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
+        Ok(true)
+    })
+    .await?;
+    services().await?.1.renamed(&terminal.id);
+    Ok(())
+}
+
+/// Writes a change to `terminal` and says `terminal.updated`, in one transaction: the one way
+/// a terminal's row changes outside its start and end. `change` says whether it changed
+/// anything (a locked re-check may find there is nothing to do).
+pub(crate) async fn save_and_announce(
+    terminal: &mut Terminal,
+    change: impl AsyncFnOnce(&mut Terminal) -> laravel::Result<bool>,
+) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        if change(terminal).await? {
+            event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
+        }
         Ok(())
     })
     .await
@@ -236,13 +252,12 @@ pub async fn opened(runner: &str, opened: term::Opened) -> laravel::Result<()> {
     let Some(mut terminal) = found else {
         return Ok(());
     };
-    db::transaction(async |_| {
+    save_and_announce(&mut terminal, async |terminal| {
         update!(terminal {
-            path: Some(opened.path.clone())
+            path: Some(opened.path)
         })
         .await?;
-        event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
-        Ok(())
+        Ok(true)
     })
     .await
 }
@@ -310,7 +325,7 @@ pub async fn exited(runner: &str, exit: term::Exit) -> laravel::Result<()> {
         Some(mut terminal) if terminal.reason == Some(EndReason::MachineRestarted) => {
             let reason = Some(EndReason::from_api(&exit.reason));
             let (exit_code, signal, error) = (exit.code, exit.signal, exit.error);
-            db::transaction(async |_| {
+            save_and_announce(&mut terminal, async |terminal| {
                 update!(terminal {
                     reason,
                     exit_code,
@@ -318,8 +333,7 @@ pub async fn exited(runner: &str, exit: term::Exit) -> laravel::Result<()> {
                     error
                 })
                 .await?;
-                event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
-                Ok(())
+                Ok(true)
             })
             .await
         }
@@ -390,18 +404,17 @@ pub async fn offline(runner: &str) -> laravel::Result<()> {
 /// state since it was read (it ended meanwhile, say): checked under the row's lock.
 async fn set_state(terminal: &mut Terminal, state: TermState) -> laravel::Result<()> {
     let read = terminal.state;
-    db::transaction(async |_| {
+    save_and_announce(terminal, async |terminal| {
         let now = Terminal::query()
             .filter(Terminal::id.eq(&terminal.id))
             .lock_for_update()
             .first()
             .await?;
         if now.is_none_or(|row| row.state != read) {
-            return Ok(());
+            return Ok(false);
         }
         update!(terminal { state }).await?;
-        event_log::append("terminal.updated", &terminal.id, terminal.to_event()).await?;
-        Ok(())
+        Ok(true)
     })
     .await
 }
