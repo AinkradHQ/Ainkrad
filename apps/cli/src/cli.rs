@@ -141,9 +141,13 @@ pub enum Command {
     /// Add a project, or see its repos' facts.
     #[command(subcommand, display_order = 19)]
     Project(ProjectCommand),
-    /// List terminals, with each one's machine, state and last line.
+    /// List the terminals not ended, with each one's machine, state and last line; -a for all.
     #[command(display_order = 25)]
-    Terminals,
+    Terminals {
+        /// Also show ended ones (Core keeps them an hour).
+        #[arg(short, long)]
+        all: bool,
+    },
     /// Open, attach to or end a terminal on a machine.
     #[command(subcommand, display_order = 26)]
     Terminal(TerminalCommand),

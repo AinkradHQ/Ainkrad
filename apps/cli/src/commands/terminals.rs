@@ -33,9 +33,9 @@ pub struct Where<'a> {
 }
 
 /// `ainkrad terminals`.
-pub fn list(json: bool) -> Result<()> {
+pub fn list(all: bool, json: bool) -> Result<()> {
     let connection = Connection::load()?;
-    let terminals: Vec<Terminal> = connection.get("/api/terminals")?;
+    let terminals = shown(connection.get("/api/terminals")?, all);
     let machines: Vec<Runner> = connection.get("/api/runners")?;
     show(json, &terminals, |terminals| {
         if terminals.is_empty() {
@@ -53,6 +53,13 @@ pub fn list(json: bool) -> Result<()> {
         table(&["ID", "TITLE", "MACHINE", "STATE", "LAST LINE"], rows)
     });
     Ok(())
+}
+
+/// Ended terminals leave the list at once, as in the app; `--all` keeps them.
+fn shown(terminals: Vec<Terminal>, all: bool) -> Vec<Terminal> {
+    (terminals.into_iter())
+        .filter(|t| all || t.state != TerminalState::Ended)
+        .collect()
 }
 
 fn state(terminal: &Terminal) -> String {
@@ -339,6 +346,35 @@ pub fn parse_size(text: &str) -> std::result::Result<(u16, u16), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ended_terminals_show_only_with_all() {
+        let terminal = |id: &str, state: &str| -> super::Terminal {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "runner_id": "dev_1", "folder": { "kind": "home" }, "title": "Home",
+                "state": state, "created_at": "2026-12-16T10:00:00Z", "updated_at": "2026-12-16T10:00:00Z"
+            }))
+            .unwrap()
+        };
+        let all = || {
+            vec![
+                terminal("trm_1", "running"),
+                terminal("trm_2", "ended"),
+                terminal("trm_3", "machine_offline"),
+            ]
+        };
+        let ids = |list: Vec<super::Terminal>| {
+            list.into_iter()
+                .map(|t| t.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(super::shown(all(), false)), ["trm_1", "trm_3"]);
+        assert_eq!(ids(super::shown(all(), true)), ["trm_1", "trm_2", "trm_3"]);
+        assert!(
+            super::shown(vec![terminal("trm_2", "ended")], false).is_empty(),
+            "none running: the empty line"
+        );
+    }
+
     #[test]
     fn endings_read_as_sentences() {
         use ainkrad_protocol::api::{AttachEvent, EndReason};

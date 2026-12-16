@@ -79,7 +79,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::Devices => devices::list(json),
         Command::Device(DeviceCommand::Add) => devices::add(DeviceKind::App, json),
         Command::Device(DeviceCommand::Remove { name }) => devices::remove(DeviceKind::App, &name),
-        Command::Terminals => terminals::list(json),
+        Command::Terminals { all } => terminals::list(all, json),
         Command::Terminal(TerminalCommand::Open {
             machine,
             project,

@@ -19,7 +19,7 @@ Commands:
   login        Add an account, for every machine: claude, codex, opencode (their own login runs here), or github (a device code). Sessions use an agent's accounts in order, moving on at a limit
   logout       Delete an account from Core; with none left, machines fall back to their own login
   logins       Which accounts Core holds, in the order sessions try them (never their values)
-  terminals    List terminals, with each one's machine, state and last line
+  terminals    List the terminals not ended, with each one's machine, state and last line; -a for all
   terminal     Open, attach to or end a terminal on a machine
   machine      This computer as a machine that runs AI sessions for a Core
   machines     List machines, online or not, with the agents ready on each
