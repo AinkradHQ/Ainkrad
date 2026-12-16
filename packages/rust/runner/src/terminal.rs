@@ -243,7 +243,8 @@ impl Inner {
 
     async fn open(self: Arc<Self>, open: Open) {
         let (dir, folder) = (self.dir.clone(), open.folder.clone());
-        let resolving = tokio::task::spawn_blocking(move || resolve(&dir, &folder));
+        let within = self.open_within;
+        let resolving = tokio::task::spawn_blocking(move || resolve(&dir, &folder, within));
         // ponytail: a clone past the limit keeps running in its thread; its worktree is reused next time.
         let folder = match tokio::time::timeout(self.open_within, resolving).await {
             Ok(done) => done.unwrap_or_else(|e| Err(e.to_string())),
@@ -344,7 +345,7 @@ impl Inner {
         let me = Arc::clone(self);
         let term_id = open.term_id.clone();
         tokio::spawn(async move {
-            pump::pump(term_id.clone(), shared, cmds_rx, me.up.clone()).await;
+            pump::pump(term_id.clone(), shared, cmds_rx, me.up.clone(), pid).await;
             // Dropped outside the lock: ending its session can take a moment.
             let gone = me.lock().remove(&term_id);
             drop(gone);
@@ -389,8 +390,9 @@ impl Inner {
     }
 }
 
-/// Where a terminal starts. Names from Core become path parts, so each is checked first.
-fn resolve(dir: &Path, folder: &Folder) -> Result<PathBuf, String> {
+/// Where a terminal starts. Names from Core become path parts, so each is checked first. A
+/// project's clone or fetch that stalls for `within` gives up (and the git lock with it).
+fn resolve(dir: &Path, folder: &Folder, within: Duration) -> Result<PathBuf, String> {
     let workspace = Workspace::at(dir);
     match folder {
         Folder::Home => std::env::var_os("HOME")
@@ -417,7 +419,7 @@ fn resolve(dir: &Path, folder: &Folder) -> Result<PathBuf, String> {
             let id = ProjectId::parse(id.as_str()).ok_or("That isn't a project id.")?;
             let key = format!("terminals/{id}/{}", plain_name(repo)?);
             workspace
-                .prepare(&key, Some(url), None, base)
+                .prepare_project(&key, url, base, within)
                 .map_err(|e| e.to_string())
         }
     }

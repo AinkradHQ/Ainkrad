@@ -23,6 +23,7 @@ use crate::{Error, Result};
 mod branches;
 mod checkpoint;
 mod diff;
+mod project;
 mod trees;
 pub use branches::Pushed;
 use trees::{Tree, base_key};

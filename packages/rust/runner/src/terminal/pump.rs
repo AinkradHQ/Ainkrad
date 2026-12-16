@@ -10,6 +10,7 @@ use ainkrad_protocol::ids::TerminalId;
 use ainkrad_protocol::link::Up;
 use ainkrad_protocol::link::term::{self, Exit, FLUSH_AT, FLUSH_EVERY, Output, Replay};
 use regex::Regex;
+use rustix::process::Pid;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep_until, timeout};
 
@@ -21,6 +22,8 @@ const LINE_EVERY: Duration = Duration::from_millis(500);
 const DRAIN_WITHIN: Duration = Duration::from_millis(250);
 /// The longest last line sent.
 const LINE_CHARS: usize = 200;
+/// Whether a job is stopped is checked at most this often, after output.
+const PROBE_EVERY: Duration = Duration::from_millis(500);
 /// The longest title sent.
 const TITLE_CHARS: usize = 100;
 
@@ -61,16 +64,38 @@ pub(crate) async fn pump(
     shared: Arc<Shared>,
     mut cmds: mpsc::UnboundedReceiver<Cmd>,
     up: mpsc::Sender<Up>,
+    shell: Pid,
 ) {
     let mut out = Sender {
         term_id,
         up,
         sent: 0,
         line: Line::default(),
+        paused: false,
+        probe_at: None,
     };
     loop {
         let line_due = out.line.due();
+        let probe_at = out.probe_at;
         tokio::select! {
+            // ponytail: reads the process table (`ps` on macOS) at most twice a second while
+            // output flows; watch SIGCHLD-like events instead if that ever shows up in a profile.
+            () = sleep_until(probe_at.unwrap_or_else(Instant::now)), if probe_at.is_some() => {
+                out.probe_at = None;
+                let paused = tokio::task::spawn_blocking(move || super::session::paused(shell))
+                    .await
+                    .unwrap_or(false);
+                if paused != out.paused {
+                    out.paused = paused;
+                    let frame = Up::TermLine(term::Line {
+                        term_id: out.term_id.clone(),
+                        text: None,
+                        title: None,
+                        paused: Some(paused),
+                    });
+                    let _ = out.up.send(frame).await;
+                }
+            }
             () = shared.wake.notified() => {
                 coalesce(&shared, out.sent).await;
                 if !out.flush(&shared).await {
@@ -124,6 +149,10 @@ struct Sender {
     /// Output up to here is on the link.
     sent: u64,
     line: Line,
+    /// Whether Core was last told a job is stopped.
+    paused: bool,
+    /// When to check that again: output stopping or resuming a job came through.
+    probe_at: Option<Instant>,
 }
 
 impl Sender {
@@ -140,6 +169,8 @@ impl Sender {
                 return true;
             }
             self.sent = offset + data.len() as u64;
+            self.probe_at
+                .get_or_insert_with(|| Instant::now() + PROBE_EVERY);
             self.line.saw(&data);
             let frame = Up::TermOutput(Output {
                 term_id: self.term_id.clone(),
@@ -175,6 +206,7 @@ impl Sender {
                 term_id: self.term_id.clone(),
                 text,
                 title,
+                paused: None,
             });
             let _ = self.up.send(frame).await;
         }

@@ -157,3 +157,36 @@ async fn a_clone_that_hangs_fails_the_open_and_counts_while_opening() {
     // Hang up on git, so it doesn't outlive the test.
     held.lock().unwrap().clear();
 }
+
+#[tokio::test]
+async fn a_stopped_job_pauses_the_terminal_until_fg() {
+    let mut machine = sh();
+    let term = machine.open(Folder::Home);
+    machine.type_line(&term, "echo ready-$((1+1))");
+    machine.until_output(&term, "ready-2").await;
+    machine.type_line(&term, "sleep 47141");
+    for _ in 0..100 {
+        if sleeping(47141) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // ⌃Z: the shell stops the job, says so and prints its prompt again.
+    machine.terminals.handle(Down::TermSignal {
+        term_id: term.clone(),
+        signal: ainkrad_protocol::link::term::Signal::Tstp,
+    });
+    while machine.paused.get(&term) != Some(&true) {
+        machine.next().await;
+    }
+    // `fg` resumes it in front: no longer paused.
+    machine.type_line(&term, "fg");
+    while machine.paused.get(&term) != Some(&false) {
+        machine.next().await;
+    }
+    machine.terminals.handle(Down::TermClose {
+        term_id: term.clone(),
+    });
+    machine.until_exit(&term).await;
+    assert!(all_gone(&[47141]).await);
+}

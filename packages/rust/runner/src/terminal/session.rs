@@ -58,3 +58,61 @@ fn all_pids() -> Vec<Pid> {
     };
     listed.into_iter().filter_map(Pid::from_raw).collect()
 }
+
+/// Whether the terminal is paused: a job in session `sid` is stopped (⌃Z, TSTP) and the shell
+/// (`sid`) has the terminal back as its foreground group. Read from the system's process
+/// table, so it doesn't depend on what a shell prints when it stops a job.
+pub(super) fn paused(sid: Pid) -> bool {
+    let processes = processes();
+    let shell_in_front = processes
+        .iter()
+        .any(|p| p.pid == sid && p.foreground == Some(sid));
+    shell_in_front
+        && processes
+            .iter()
+            .any(|p| p.pid != sid && p.stopped && getsid(Some(p.pid)).is_ok_and(|s| s == sid))
+}
+
+struct Process {
+    pid: Pid,
+    /// State `T`: stopped by a signal.
+    stopped: bool,
+    /// The foreground process group of its controlling terminal.
+    foreground: Option<Pid>,
+}
+
+/// Every process with its state: `/proc/<pid>/stat` on Linux, `ps` elsewhere.
+fn processes() -> Vec<Process> {
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        return entries
+            .filter_map(|e| {
+                let pid = e.ok()?.file_name().to_str()?.parse::<i32>().ok()?;
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+                // After the command's `)`: state, ppid, pgrp, session, tty, tpgid.
+                let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+                Some(Process {
+                    pid: Pid::from_raw(pid)?,
+                    stopped: fields.first()?.starts_with('T'),
+                    foreground: fields.get(5)?.parse::<i32>().ok().and_then(Pid::from_raw),
+                })
+            })
+            .collect();
+    }
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,stat=,tpgid="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some(Process {
+                pid: Pid::from_raw(fields.next()?.parse().ok()?)?,
+                stopped: fields.next()?.starts_with('T'),
+                foreground: fields.next()?.parse::<i32>().ok().and_then(Pid::from_raw),
+            })
+        })
+        .collect()
+}
