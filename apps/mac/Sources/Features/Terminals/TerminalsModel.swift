@@ -200,6 +200,9 @@ final class TerminalsModel {
         return link
     }
 
+    /// A screen's link if it exists already; never starts one (a header reading its state).
+    func link(cached id: String, in place: TerminalPlace = .app) -> TerminalLink? { links[place]?[id] }
+
     /// Every screen's link, by place (the debug `termstat:` probe).
     var allLinks: [(place: TerminalPlace, link: TerminalLink)] {
         links.flatMap { place, byID in byID.values.map { (place, $0) } }

@@ -94,6 +94,11 @@ struct AinkradMacApp: App {
             machines.open = id
             shell.go(.machines)
         }
+        shell.detachTerminal = { [terminals] in
+            guard terminals.openID != nil else { return false }
+            terminals.detach()
+            return true
+        }
         shell.newTerminal = { [terminals] advanced in
             if advanced { terminals.showSheet() } else { terminals.quickOpen() }
         }
@@ -171,7 +176,11 @@ struct AinkradMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
-        .commands { ShellCommands(shell: shell, keys: keys, locked: shell.locked) }
+        .commands {
+            ShellCommands(
+                shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
+                terminalOpen: shell.takesKeys(.terminals) && terminals.openID != nil)
+        }
     }
 }
 
@@ -184,6 +193,9 @@ struct ShellCommands: Commands {
     @ObservedObject var keys: ShortcutStore
     /// No Core yet: every item shows, greyed out, until Setup is done.
     let locked: Bool
+    let terminals: TerminalsModel
+    /// Terminals is in front with a terminal open: the Terminal menu acts, and ⌘W detaches.
+    let terminalOpen: Bool
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
@@ -198,7 +210,7 @@ struct ShellCommands: Commands {
             item(.newTerminalAdvanced)
         }
         // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
-        CommandGroup(replacing: .saveItem) { item(.closeWindow) }
+        CommandGroup(replacing: .saveItem) { item(.closeWindow, title: terminalOpen ? "Detach Terminal" : nil) }
         CommandMenu("Go") {
             item(.goTo)
             Divider()
@@ -213,14 +225,30 @@ struct ShellCommands: Commands {
             Divider()
         }
         CommandGroup(replacing: .help) { item(.keyboardShortcuts) }
+        // The open terminal's actions, so their keys can be found (the header's icons say them too). ⌘W (Detach)
+        // is File's Close item; ⌘⌫ (End…) stays off the menu, so it never takes the key from a text field.
+        CommandMenu("Terminal") {
+            Button("Split in Two") { terminals.toggleSplit() }.keyboardShortcut("d", modifiers: .command)
+                .disabled(!terminalOpen)
+            Button("Focus") { terminals.toggleFocus() }.keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(!terminalOpen)
+            Divider()
+            Button("Next Terminal") { terminals.cycle(1) }.keyboardShortcut(.tab, modifiers: .control)
+                .disabled(!terminalOpen)
+            Button("Previous Terminal") { terminals.cycle(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                .disabled(!terminalOpen)
+            Divider()
+            Button("End Terminal…") { if let id = terminals.current?.id { terminals.askEnd(id) } }
+                .disabled(!terminalOpen)
+        }
     }
 
     @ViewBuilder private func items(_ group: ShellShortcut.Group, except: [ShellShortcut] = []) -> some View {
         ForEach(ShellShortcut.allCases.filter { $0.group == group && !except.contains($0) }, id: \.self) { item($0) }
     }
 
-    private func item(_ command: ShellShortcut) -> some View {
-        Button(command.title) { shell.run(command) }
+    private func item(_ command: ShellShortcut, title: String? = nil) -> some View {
+        Button(title ?? command.title) { shell.run(command) }
             .keyboardShortcut(command.outsideText ? nil : keys.combo(command)?.shortcut)
             .disabled(locked)
     }

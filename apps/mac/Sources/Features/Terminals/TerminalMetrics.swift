@@ -23,6 +23,8 @@ enum TerminalMetrics {
     static let railMedium: CGFloat = 240
     static let emptyTerm: CGFloat = 320
     static let renameField: CGFloat = 280
+    /// The open terminal's one-line header.
+    static let header: CGFloat = 40
     /// Focus's hint pill height, a Focus toast's widest, an overlay card's widest.
     static let focusHint: CGFloat = 36
     static let focusToast: CGFloat = 360

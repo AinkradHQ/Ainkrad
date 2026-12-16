@@ -46,9 +46,11 @@ enum TerminalMenus {
             items.append(CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) })
         }
         if t.state.isEnded {
+            items.append(
+                CoreDropdownItem("Restart in Same Folder", symbol: "arrow.clockwise") { model.restart(t.id) })
             items.append(CoreDropdownItem("Close", symbol: "xmark") { model.remove(t.id, undo: true) })
         } else {
-            items.append(CoreDropdownItem("Detach", symbol: "eject", note: "Keeps running") { model.detach(t.id) })
+            items.append(CoreDropdownItem("Detach", symbol: "eject", note: "⌘W") { model.detach(t.id) })
             items.append(
                 CoreDropdownItem("End…", symbol: "trash", destructive: true, note: "⌘⌫") { model.askEnd(t.id) })
         }

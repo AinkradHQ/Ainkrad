@@ -1,4 +1,5 @@
 import AinkradKit
+import AinkradUI
 import AppKit
 import Foundation
 import Network
@@ -128,6 +129,49 @@ extension TerminalLiveTests {
         #expect(screen.view.window === window && a.view.window == nil)
         #expect(!screen.visibleText().contains("hello from A"))
         #expect(screen.view.superview?.subviews.count == 1)
+    }
+
+    /// The open terminal's header is one line, in Night and Day; pictures of both go to /tmp for a look.
+    @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
+    func theHeaderIsOneQuietLine(appearance: NSAppearance.Name) throws {
+        let scratch = Scratch()
+        let stores = CoreStores()
+        let now = Date.now
+        stores.runners.load([
+            Runner(
+                id: "m1", name: "studio-mac", platform: "macos-arm64", online: true, agents: [], version: "1",
+                lastSeenAt: now)
+        ])
+        stores.terminals.load([
+            Terminal(
+                id: "A", runnerId: "m1", folder: .init(kind: .home), title: "dev@studio-mac:~", state: .running,
+                createdAt: now, updatedAt: now),
+            Terminal(
+                id: "B", runnerId: "m1", folder: .init(kind: .home), title: "migrate", state: .ended, reason: .exited,
+                exitCode: 1, createdAt: now, updatedAt: now),
+        ])
+        let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
+        let shell = ShellModel(defaults: scratch.defaults)
+        let background = appearance == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)
+        let view = NSHostingView(
+            rootView: VStack(spacing: 0) {
+                TerminalHeader(item: model.item("A")!, width: .wide)
+                TerminalHeader(item: model.item("B")!, width: .wide)
+                TerminalHeader(item: model.item("A")!, width: .narrow)
+            }
+            .padding(Space.s3).frame(width: 900).background(Color(nsColor: background))
+            .environment(model).environment(shell))
+        view.appearance = NSAppearance(named: appearance)
+        view.frame = CGRect(origin: .zero, size: view.fittingSize)
+        view.layoutSubtreeIfNeeded()
+        // Three one-line headers, each its height and its gap below, and the padding.
+        let oneLine = TerminalMetrics.header + Space.s2
+        #expect(view.fittingSize.height <= oneLine * 3 + Space.s3 * 2 + 1)
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let name = appearance == .darkAqua ? "night" : "day"
+        try rep.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: "/tmp/ainkrad-terminal-header-\(name).png"))
     }
 
     @Test func theBundledNerdFontRegistersAndResolvesByName() throws {

@@ -146,14 +146,20 @@ final class ShellModel {
         settingsOpen = true
     }
 
-    /// ⌘W: the Settings overlay first, else the focused window.
+    /// ⌘W: the Settings overlay first; in Terminals with a terminal open, detaches it (it keeps running, as closing a
+    /// tab does in Terminal.app); else the focused window.
     func closeFront() {
         if settingsOpen {
             settingsOpen = false
+        } else if route == .terminals, stripInFront, detachTerminal?() == true {
+            return
         } else if route != .home {
             close(route)
         }
     }
+
+    /// Detaches the open terminal, true when there was one; set by the app.
+    @ObservationIgnored var detachTerminal: (@MainActor () -> Bool)?
 
     func close(_ route: Route) { strip.close(route) }
 

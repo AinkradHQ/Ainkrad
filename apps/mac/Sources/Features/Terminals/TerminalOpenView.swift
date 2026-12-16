@@ -151,7 +151,9 @@ private struct IslandUnlessFocus: ViewModifier {
     }
 }
 
-/// The header: hide the sidebar, the name (double-click renames) and its state, where it runs, and its actions.
+/// The header, one quiet line (Ahmed, 2026-12-16: minimal, icons and keys): the sidebar toggle, the state's square,
+/// the name (double-click renames), a state word only when it isn't plain Running, where it runs; then icon-only
+/// actions, each with its key in its help: the running command, Focus, Split, Detach, End… and the rest under •••.
 struct TerminalHeader: View {
     let item: TerminalItem
     let width: TerminalWidth
@@ -160,10 +162,10 @@ struct TerminalHeader: View {
     @FocusState private var naming: Bool
 
     var body: some View {
-        let running = item.state.isRunning
-        HStack(spacing: Space.s3) {
+        let look = model.look(item)
+        HStack(spacing: Space.s2) {
             if width == .narrow {
-                CoreIconButton(symbol: "chevron.left", label: "All terminals (⌘[)") { model.back() }
+                CoreIconButton(symbol: "chevron.left", label: "Show all terminals (⌘[)") { model.back() }
             } else {
                 CoreIconButton(
                     symbol: "sidebar.left",
@@ -171,76 +173,77 @@ struct TerminalHeader: View {
                     selected: !(model.railHidden || model.focus)
                 ) { model.toggleRail() }
             }
-            VStack(alignment: .leading, spacing: Space.s1) {
-                HStack(spacing: Space.s3) {
-                    name
-                    if width != .narrow { TerminalStateWord(look: model.look(item)).fixedSize() }
-                }
-                facts
+            TerminalSquare(look: look)
+            name
+            if let word = stateWord(look) {
+                Text(word).coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(look.ink)
+                    .lineLimit(1).fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: Space.s1h) {
-                if width == .narrow {
-                    CoreDropdown(items: TerminalMenus.switcher(model: model)) {
-                        Image(systemName: "list.bullet").frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                    }
-                    .help("Switch terminal (⌃Tab)")
-                }
-                if running {
-                    CoreDropdown(items: TerminalMenus.command(item, model: model)) {
-                        HStack(spacing: Space.s2) {
-                            if model.isPaused(item.id) {
-                                Image(systemName: "pause.fill").foregroundStyle(GlassInk.amber)
-                            } else {
-                                StatusDot(color: GlassInk.live)
-                            }
-                            Text("Running command…")
-                            Image(systemName: "chevron.down").coreFont(size: MacTextSize.micro, weight: .semibold)
-                                .foregroundStyle(GlassInk.tertiary)
-                        }
-                        .coreFont(size: MacTextSize.body, weight: .medium)
-                        .padding(.horizontal, Space.s3)
-                        .frame(height: MacSize.controlMd)
-                        .background(GlassInk.well, in: coreShape(Radius.control))
-                    }
-                    .help("What runs in it now: Stop, Pause, Resume or Force Quit")
-                    CoreIconButton(
-                        symbol: "arrow.up.left.and.arrow.down.right", label: "Focus: only the terminal (⇧⌘F)",
-                        selected: model.focus
-                    ) { model.toggleFocus() }
-                    if width != .narrow {
-                        CoreIconButton(
-                            symbol: "rectangle.split.2x1",
-                            label: model.splitID == nil ? "Split in two (⌘D)" : "Close the split (⌘D)",
-                            selected: model.splitID != nil
-                        ) { model.toggleSplit() }
-                    }
-                    if width == .wide {
-                        Button("Detach") { model.detach(item.id) }
-                            .buttonStyle(CoreButtonStyle(.plain))
-                            .help("Close it here, keep it running on the machine")
-                    }
-                    Button("End…") { model.askEnd(item.id) }
-                        .buttonStyle(CoreButtonStyle(.quietDanger))
-                        .help("End the shell and everything running in it (⌘⌫)")
-                }
-                CoreDropdown(items: TerminalMenus.more(item, model: model)) {
-                    Image(systemName: "ellipsis").frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                }
-                .help("More")
-            }
-            .fixedSize()
+            Text(place).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                .lineLimit(1).truncationMode(.middle).help(place)
+                .layoutPriority(-1)
+            Spacer(minLength: Space.s2)
+            actions
         }
-        .padding(.leading, width == .narrow ? 0 : Space.s2)
-        .padding(.vertical, Space.s1)
+        .frame(height: TerminalMetrics.header)
+        .padding(.leading, width == .narrow ? 0 : Space.s1)
         .padding(.bottom, Space.s2)
+    }
+
+    /// The words beside the name: none for a plain running terminal.
+    private func stateWord(_ look: TerminalLook) -> String? {
+        if model.link(cached: item.id)?.state == .reconnecting { return "Reconnecting…" }
+        return look.tone == .live ? nil : look.word
+    }
+
+    /// "Ahmeds-MacBook-Pro · ~", with the branch when there is room.
+    private var place: String {
+        var parts = [model.machine(item.machineID)?.name ?? "Machine", item.folder.label]
+        if let branch = item.branch, width == .wide { parts.append(branch) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var actions: some View {
+        HStack(spacing: Space.s1) {
+            if width == .narrow {
+                CoreDropdown(items: TerminalMenus.switcher(model: model)) { CoreIconLabel("list.bullet") }
+                    .help("Switch terminal (⌃Tab)")
+                    .accessibilityLabel("Switch terminal")
+            }
+            if item.state.isRunning {
+                CoreDropdown(items: TerminalMenus.command(item, model: model)) {
+                    CoreIconLabel(model.isPaused(item.id) ? "play.circle" : "stop.circle")
+                }
+                .help("Stop, pause or force quit what runs in it (⌃C, ⌃Z)")
+                .accessibilityLabel("Running command")
+                CoreIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    label: model.focus ? "Leave Focus (⇧⌘F)" : "Focus on this terminal (⇧⌘F)", selected: model.focus
+                ) { model.toggleFocus() }
+                if width != .narrow {
+                    CoreIconButton(
+                        symbol: "rectangle.split.2x1",
+                        label: model.splitID == nil ? "Split this terminal (⌘D)" : "Close the split (⌘D)",
+                        selected: model.splitID != nil
+                    ) { model.toggleSplit() }
+                }
+                CoreIconButton(symbol: "eject", label: "Detach; it keeps running (⌘W)") { model.detach(item.id) }
+                CoreIconButton(symbol: "trash", label: "End this terminal… (⌘⌫)", destructive: true) {
+                    model.askEnd(item.id)
+                }
+            }
+            CoreDropdown(items: TerminalMenus.more(item, model: model)) { CoreIconLabel("ellipsis") }
+                .help("More")
+                .accessibilityLabel("More")
+        }
+        .fixedSize()
     }
 
     @ViewBuilder private var name: some View {
         if model.renaming == item.id {
             TextField("Terminal name", text: $newName)
                 .textFieldStyle(.plain)
-                .coreFont(size: MacTextSize.title, weight: .semibold)
+                .coreFont(size: MacTextSize.body, weight: .semibold)
                 .padding(.horizontal, Space.s2)
                 .frame(width: TerminalMetrics.renameField, height: MacSize.controlMd)
                 .coreFieldSurface(focused: naming)
@@ -256,27 +259,12 @@ struct TerminalHeader: View {
                 }
                 .accessibilityLabel("Terminal name")
         } else {
-            Text(item.title).coreFont(size: MacTextSize.title, weight: .semibold).lineLimit(1)
-                .help("Double-click to rename")
+            Text(item.title).coreFont(size: MacTextSize.body, weight: .semibold).lineLimit(1)
+                .help("\(item.title). Double-click to rename.")
                 .onTapGesture(count: 2) { model.renaming = item.id }
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityAction(named: "Rename") { model.renaming = item.id }
         }
-    }
-
-    private var facts: some View {
-        let machine = model.machine(item.machineID)
-        return HStack(spacing: Space.s3) {
-            Label(machine?.name ?? "Machine", systemImage: machine?.symbol ?? "server.rack")
-            Label(item.folder.label, systemImage: item.folder.symbol)
-            if let branch = item.branch, width != .narrow {
-                Label(branch, systemImage: "arrow.triangle.branch")
-            }
-        }
-        .labelStyle(.titleAndIcon)
-        .lineLimit(1)
-        .coreFont(size: MacTextSize.detail)
-        .foregroundStyle(GlassInk.secondary)
     }
 }
 
@@ -313,7 +301,7 @@ private struct TerminalPane: View {
             Text(item.title).fontWeight(.semibold).foregroundStyle(on ? GlassInk.primary : GlassInk.secondary)
             Text("\(machine) · \(item.folder.label)").foregroundStyle(GlassInk.tertiary).lineLimit(1)
             Spacer(minLength: 0)
-            CoreIconButton(symbol: "xmark", label: "Close this pane (the terminal keeps running)") {
+            CoreIconButton(symbol: "xmark", label: "Close this pane; it keeps running") {
                 model.closePane(item.id)
             }
         }

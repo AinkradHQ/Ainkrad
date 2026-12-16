@@ -96,13 +96,8 @@ struct TerminalsScreen: View {
             .keyboardShortcut("f", modifiers: [.command, .option])
             Group {
                 Button("Back to All Terminals") { model.back() }.keyboardShortcut("[", modifiers: .command)
-                Button("Split in Two") { model.toggleSplit() }.keyboardShortcut("d", modifiers: .command)
-                    .disabled(model.narrow)
-                Button("Focus") { model.toggleFocus() }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Hide the Sidebar") { model.toggleRail() }.keyboardShortcut(
                     "s", modifiers: [.command, .control])
-                Button("Next Terminal") { model.cycle(1) }.keyboardShortcut(.tab, modifiers: .control)
-                Button("Previous Terminal") { model.cycle(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
             }
             .disabled(!open)
             ForEach(1..<10) { n in

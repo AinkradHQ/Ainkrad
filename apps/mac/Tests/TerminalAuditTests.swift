@@ -301,6 +301,40 @@ struct TerminalAuditTests {
         #expect(model.endTarget(firstResponder: NSView()) == nil)
     }
 
+    // MARK: ⌘W in Terminals
+
+    @Test func commandWDetachesOnlyWhileATerminalIsOpenInTerminals() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        let (model, scratch) = model()
+        _ = scratch
+        var detached = 0
+        shell.detachTerminal = {
+            guard model.openID != nil else { return false }
+            detached += 1
+            model.detach()
+            return true
+        }
+        // A terminal open in Terminals: ⌘W detaches it; the window stays.
+        shell.go(.terminals)
+        model.open("a", fromList: false)
+        shell.run(.closeWindow)
+        #expect(detached == 1 && model.openID == nil && shell.strip.openApps.contains(.terminals))
+        // The list in Terminals: ⌘W closes the window, as everywhere.
+        shell.run(.closeWindow)
+        #expect(detached == 1 && !shell.strip.openApps.contains(.terminals))
+        // Another app in front, a terminal open behind it: ⌘W is that app's.
+        shell.go(.terminals)
+        model.open("a", fromList: false)
+        shell.go(.projects)
+        shell.run(.closeWindow)
+        #expect(detached == 1 && model.openID == "a" && !shell.strip.openApps.contains(.projects))
+        // Settings over Terminals: ⌘W closes Settings first.
+        shell.go(.terminals)
+        shell.settingsOpen = true
+        shell.run(.closeWindow)
+        #expect(detached == 1 && !shell.settingsOpen && model.openID == "a")
+    }
+
     // MARK: T-38, T-44, T-47: words and the probe
 
     @Test func wordsFollowTheShortcutsAndTheProbeKeepsNoScreenText() {
