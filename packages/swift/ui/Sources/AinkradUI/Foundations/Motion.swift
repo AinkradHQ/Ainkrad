@@ -159,10 +159,33 @@ private struct Shake: ViewModifier {
 }
 
 extension View {
-    /// One soft wash of the live hue over the view, fading out over `Motion.flash`, each time `trigger` changes to a
-    /// new value (a terminal's bell); never a loop. Under Reduce Motion it is the same fade.
+    /// A row that just changed: a soft wash behind it while `lit`, fading out over `Motion.flash` once it isn't (a
+    /// Settings row after an edit). Reduce Motion keeps the fade.
+    public func coreFlash(while lit: Bool, tint: Color = GlassInk.greenWash, radius: CGFloat = Radius.control)
+        -> some View
+    {
+        background {
+            FlashWash(lit: lit, tint: tint, radius: radius)
+        }
+    }
+
+    /// One soft wash of the live hue over the view each time `trigger` changes to a new value (a terminal's bell),
+    /// fading out over `Motion.flash`; never a loop. The same wash as `coreFlash(while:)`, laid over the view.
     public func coreFlash<T: Equatable>(_ trigger: T?, radius: CGFloat = Radius.control) -> some View {
         modifier(FlashOnce(trigger: trigger, radius: radius))
+    }
+}
+
+/// The one flash drawing: a tint in the view's shape that appears at once and fades out when it goes.
+private struct FlashWash: View {
+    let lit: Bool
+    let tint: Color
+    let radius: CGFloat
+
+    var body: some View {
+        coreShape(radius).fill(lit ? tint : .clear)
+            .animation(lit ? nil : .easeOut(duration: Motion.flash), value: lit)
+            .allowsHitTesting(false)
     }
 }
 
@@ -175,13 +198,15 @@ private struct FlashOnce<T: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay {
-                coreShape(radius).fill(GlassInk.live.opacity(lit ? Self.strength : 0)).allowsHitTesting(false)
-            }
+            .overlay { FlashWash(lit: lit, tint: GlassInk.live.opacity(Self.strength), radius: radius) }
             .onChange(of: trigger) { _, new in
                 guard new != nil else { return }
                 lit = true
-                withAnimation(.easeOut(duration: Motion.flash)) { lit = false }
+                // Lit for a beat, so the lit frame always draws, then it fades.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(Motion.press))
+                    lit = false
+                }
             }
     }
 }
