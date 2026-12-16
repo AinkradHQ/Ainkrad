@@ -256,7 +256,6 @@ private struct TerminalRow: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .animation(Motion.out(Motion.hover), value: hover)
-        .opacity(offline ? TerminalMetrics.offlineRow : 1)
         .coreFlash(model.flashes[item.id])
         .coreContextMenu { TerminalMenus.row(item, model: model) }
         .accessibilityElement(children: .combine)
@@ -266,12 +265,12 @@ private struct TerminalRow: View {
 
     private func wide(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
         HStack(spacing: Space.s3) {
-            StatusDot(color: look.color)
+            StatusDot(color: look.color).opacity(fade)
             name.frame(minWidth: TerminalMetrics.nameMin, maxWidth: TerminalMetrics.name, alignment: .leading)
             CoreChip(item.folder.label, symbol: item.folder.symbol, compact: true)
                 .frame(minWidth: TerminalMetrics.folderMin, maxWidth: TerminalMetrics.folder, alignment: .leading)
-                .help(item.folder.label)
-            LastLineStrip(text: item.lastLine, look: look, style: style)
+                .help(item.folder.label).opacity(fade)
+            strip(look, style)
             stateWords(look).frame(width: TerminalMetrics.state, alignment: .leading)
             age.frame(width: TerminalMetrics.age, alignment: .trailing)
         }
@@ -280,14 +279,14 @@ private struct TerminalRow: View {
 
     private func medium(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
         HStack(spacing: Space.s3) {
-            StatusDot(color: look.color)
+            StatusDot(color: look.color).opacity(fade)
             VStack(alignment: .leading, spacing: Space.half) {
                 name
-                Label(item.folder.label, systemImage: item.folder.symbol).labelStyle(.titleAndIcon)
+                Label(item.folder.label, systemImage: item.folder.symbol).labelStyle(.titleAndIcon).opacity(fade)
                     .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
             }
             .frame(width: TerminalMetrics.name, alignment: .leading)
-            LastLineStrip(text: item.lastLine, look: look, style: style)
+            strip(look, style)
             stateWords(look).frame(width: TerminalMetrics.stateMedium, alignment: .leading)
             age.frame(width: TerminalMetrics.ageMedium, alignment: .trailing)
         }
@@ -297,20 +296,28 @@ private struct TerminalRow: View {
     private func narrow(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
         VStack(alignment: .leading, spacing: Space.s1h) {
             HStack(spacing: Space.s3) {
-                StatusDot(color: look.color)
+                StatusDot(color: look.color).opacity(fade)
                 name
                 Spacer(minLength: Space.s2)
                 stateWords(look)
                 age
             }
-            LastLineStrip(text: item.lastLine, look: look, style: style).padding(.leading, Space.s4 + Space.s3)
+            strip(look, style).padding(.leading, Space.s4 + Space.s3)
         }
         .padding(.vertical, Space.s2h)
     }
 
+    /// An offline machine's row: its words fade; its last line keeps its colours, a little dimmed, so it still reads
+    /// in Day as in Night.
+    private var fade: Double { offline ? TerminalMetrics.offlineRow : 1 }
+
+    private func strip(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
+        LastLineStrip(text: item.lastLine, look: look, style: style).opacity(offline ? TerminalMetrics.offlineStrip : 1)
+    }
+
     private var name: some View {
         Text(item.title).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
-            .lineLimit(1).help(item.title)
+            .lineLimit(1).help(item.title).opacity(fade)
     }
 
     /// The state in words; an idle terminal Core will close says when instead (Keep Open is in its menu).
@@ -327,6 +334,7 @@ private struct TerminalRow: View {
         }
         .coreFont(size: MacTextSize.detail)
         .lineLimit(1)
+        .opacity(fade)
     }
 
     /// Its age, kept current while it shows.
@@ -335,5 +343,6 @@ private struct TerminalRow: View {
             Text(RelativeAge.short(item.startedAt, now: context.date)).coreFont(size: MacTextSize.meta)
                 .monospacedDigit().foregroundStyle(GlassInk.tertiary).lineLimit(1)
         }
+        .opacity(fade)
     }
 }

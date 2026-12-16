@@ -43,6 +43,8 @@ enum TerminalMetrics {
     // Dims: an offline machine's rows, the output under Reconnecting and offline, under Ended, and a split's other
     // pane; the bell's wash.
     static let offlineRow = 0.5
+    /// An offline machine's last-line strip: dimmed a little, never so far that it stops reading.
+    static let offlineStrip = 0.8
     static let dimCovered = 0.3
     static let dimEnded = 0.62
     static let otherPane = 0.62
