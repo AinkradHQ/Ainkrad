@@ -152,18 +152,24 @@ extension View {
     }
 }
 
-/// Square icon button: a glyph on a rounded rectangle that lights on hover and shows the focus look.
+/// Square icon button: a glyph on a rounded rectangle that lights on hover and shows the focus look. `destructive`
+/// (End, Delete) stays quiet until hovered, then turns red, so a row of icons reads calm.
 public struct CoreIconButton: View {
     let symbol: String
     let label: String
     let selected: Bool
+    let destructive: Bool
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
-    public init(symbol: String, label: String, selected: Bool = false, action: @escaping () -> Void) {
+    public init(
+        symbol: String, label: String, selected: Bool = false, destructive: Bool = false,
+        action: @escaping () -> Void
+    ) {
         self.symbol = symbol
         self.label = label
         self.selected = selected
+        self.destructive = destructive
         self.action = action
     }
 
@@ -176,8 +182,15 @@ public struct CoreIconButton: View {
         .buttonStyle(
             CoreControlStyle { label, state in
                 label.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
+                    // Only a destructive hover sets the ink; otherwise it inherits, as before.
+                    .foregroundStyle(
+                        destructive && state.hover
+                            ? AnyShapeStyle(GlassInk.redInk) : AnyShapeStyle(HierarchicalShapeStyle.primary)
+                    )
                     .background(
-                        selected ? GlassInk.selection : state.hover ? GlassInk.dimHover : .clear,
+                        selected
+                            ? GlassInk.selection
+                            : state.hover ? (destructive ? GlassInk.red.opacity(0.14) : GlassInk.dimHover) : .clear,
                         in: coreShape(Radius.control)
                     )
                     .contentShape(coreShape(Radius.control))
@@ -189,6 +202,27 @@ public struct CoreIconButton: View {
         .focusEffectDisabled()
         .help(label)
         .accessibilityLabel(label)
+    }
+}
+
+/// A `CoreIconButton`'s look for a control that isn't a plain button, like a `CoreDropdown`'s trigger: the same
+/// size, glyph and hover, so a row of icon controls reads as one.
+public struct CoreIconLabel: View {
+    let symbol: String
+    @State private var hover = false
+
+    public init(_ symbol: String) { self.symbol = symbol }
+
+    public var body: some View {
+        Image(systemName: symbol)
+            .coreFont(size: MacTextSize.body, weight: .medium)
+            .foregroundStyle(GlassInk.primary)
+            .frame(width: MacSize.controlMd, height: MacSize.controlMd)
+            .background(hover ? GlassInk.dimHover : .clear, in: coreShape(Radius.control))
+            .contentShape(coreShape(Radius.control))
+            .coreEnterBounce(hover)
+            .onHover { hover = $0 }
+            .animation(Motion.out(Motion.hover), value: hover)
     }
 }
 
