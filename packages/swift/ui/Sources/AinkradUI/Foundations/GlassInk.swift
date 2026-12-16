@@ -81,3 +81,19 @@ public enum GlassInk {
         #endif
     }
 }
+
+/// How far something steps back, as an opacity: an offline machine's faded words, a strip that must still read, output
+/// under a cover (reconnecting, offline), and output behind (an ended terminal's, a split's other pane).
+public enum Fade {
+    public static let faded = 0.5
+    public static let muted = 0.8
+    public static let covered = 0.3
+    public static let behind = 0.62
+}
+
+/// The one separator the house allows: `CoreSplitButton`'s line between its two sides (Ahmed's design, 2026-12-16).
+public enum Hairline {
+    public static let width: CGFloat = 1
+    /// In the button's own ink.
+    public static let opacity = 0.3
+}

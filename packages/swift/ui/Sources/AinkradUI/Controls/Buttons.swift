@@ -219,8 +219,9 @@ public struct CoreSplitButton: View {
                 .frame(minHeight: size.height)
                 .padding(.horizontal, size == .small ? Space.s1 : Space.s2)
                 .background { ButtonFill(kind: kind, radius: size.radius, hover: state.hover, segment: .menu) }
+                // The one separator line the house allows: it is in Ahmed's own design of this button (2026-12-16).
                 .overlay(alignment: .leading) {
-                    Rectangle().fill(ink.opacity(0.3)).frame(width: 1)
+                    Rectangle().fill(ink.opacity(Hairline.opacity)).frame(width: Hairline.width)
                         .padding(.vertical, size == .small ? Space.s1 : Space.s2)
                 }
                 .modifier(SegmentStates(state: state, radius: size.radius, segment: .menu))

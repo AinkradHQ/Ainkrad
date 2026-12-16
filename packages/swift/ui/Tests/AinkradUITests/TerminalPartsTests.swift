@@ -39,6 +39,24 @@ struct TerminalPartsTests {
         #expect(well == plainAgain && well != floating)
     }
 
+    /// U-31: a state card inside an island can leave out its well; every other stays as it was.
+    @Test func anUnframedStateCardDropsOnlyItsWell() throws {
+        let size = CGSize(width: 400, height: 200)
+        func card(_ framed: Bool? = nil) -> some View {
+            Group {
+                if let framed {
+                    CoreStateCard(symbol: "terminal", title: "No terminals yet", line: "Open a shell.", framed: framed)
+                } else {
+                    CoreStateCard(symbol: "terminal", title: "No terminals yet", line: "Open a shell.")
+                }
+            }
+        }
+        let plain = try png(card(), size: size)
+        let framed = try png(card(true), size: size)
+        let unframed = try png(card(false), size: size)
+        #expect(plain == framed && plain != unframed)
+    }
+
     @Test func aFlashWithNoTriggerDrawsNothing() throws {
         let size = CGSize(width: 60, height: 30)
         let bare = try png(Color.clear, size: size)

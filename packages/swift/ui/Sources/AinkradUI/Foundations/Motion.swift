@@ -11,6 +11,30 @@ extension Motion {
     }
 }
 
+extension Motion {
+    /// How long things stay: a passing hint or note, a quiet toast, a revealed edge after the pointer leaves.
+    public static let note: Double = 2.6
+    public static let toast: Double = 4.2
+    public static let linger: Double = 1.5
+}
+
+extension View {
+    /// Motion for a change of layout (a sidebar folding, padding, rows moving): under Reduce Motion nothing animates,
+    /// the new layout shows at once.
+    public func coreLayoutAnimation<V: Equatable>(_ animation: Animation, value: V) -> some View {
+        modifier(LayoutAnimationModifier(animation: animation, value: value))
+    }
+}
+
+private struct LayoutAnimationModifier<V: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    let animation: Animation
+    let value: V
+    func body(content: Content) -> some View {
+        content.animation(reduce ? nil : animation, value: value)
+    }
+}
+
 extension View {
     /// Motion with the Reduce Motion fallback: the animation becomes a 180 ms fade, never nil (motion spec). Movement the
     /// caller draws is dropped with `coreMove`.
