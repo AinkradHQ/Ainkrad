@@ -77,6 +77,38 @@ struct TerminalAttachmentTests {
         #expect(lines["t"] == "ok" && lines.title("t") == nil)
     }
 
+    /// U-13: a screen that left view closes its socket; back in view, it carries on from where it stood.
+    @Test func aRestedLinkCarriesOnFromWhereItStood() async throws {
+        let opener = Opener([
+            ScriptedSocket([size(80, 24, mine: true), output(0, "hello"), live(5)], holdOpen: true),
+            ScriptedSocket([size(80, 24, mine: true), live(5)], holdOpen: true),
+        ])
+        let attachment = TerminalAttachment(open: opener.open, sleep: { _ in })
+        var events: [TerminalEvent] = []
+        attachment.onEvent = { events.append($0) }
+        attachment.start()
+        try await until { events.contains(.live(offset: 5)) }
+        attachment.rest()
+        events.removeAll()
+        attachment.start()
+        try await until { events.contains(.live(offset: 5)) }
+        #expect(events.first == .attached(resumed: true))
+        #expect(await opener.afters == [0, 5])
+        attachment.detach()
+    }
+
+    /// U-1: Paused comes from the machine's job control, in every event; U-20: a new stream forgets what the last said.
+    @Test func pausedFollowsTheStreamAndANewStreamStartsClean() {
+        let lines = TerminalLines()
+        lines.apply(.init(id: "t", text: "╰─ ─╯", title: "vim", paused: true))
+        #expect(lines.isPaused("t"))
+        lines.apply(.init(id: "t", text: "64 bytes", title: "vim"))
+        #expect(!lines.isPaused("t"))
+        lines.apply(.init(id: "t", text: "x", title: "vim", paused: true))
+        lines.reset()
+        #expect(!lines.isPaused("t") && lines.title("t") == nil && lines["t"] == nil)
+    }
+
     @Test func tryNowKeepsTheFreshConnectionAndAFlappingLinkBacksOff() async throws {
         // Unreachable once, then a socket that stays open: Try Now during the wait must not have it closed.
         let fresh = ScriptedSocket([size(80, 24, mine: true)], holdOpen: true)

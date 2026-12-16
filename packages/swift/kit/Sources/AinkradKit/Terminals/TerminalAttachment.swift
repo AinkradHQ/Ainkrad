@@ -133,6 +133,17 @@ public final class TerminalAttachment {
         outbox.removeAll()
     }
 
+    /// Closes the socket but keeps where it stood: `start()` carries on from there, as a reconnect does. For a screen
+    /// that left view, so Core stops counting it as watched (and can close it when idle).
+    public func rest() {
+        guard !finished else { return }
+        generation += 1
+        detach()
+        loop = nil
+        writer = nil
+        finished = false
+    }
+
     /// Typed or pasted bytes; dropped while the link is down (nothing would read them).
     public func send(_ bytes: Data) {
         guard socket != nil else { return }

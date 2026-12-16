@@ -20,13 +20,15 @@ extension LiveStore.Rules where Record == Terminal {
     }
 }
 
-/// Each terminal's live state (`GET /terminals/lines`): its last printed line (the list's strips) and the title its
-/// shell set, shown over a title no one gave. Neither is ever stored on Core, so this holds what the stream said last,
-/// and the REST answers' `last_line` until it speaks.
+/// Each terminal's live state (`GET /terminals/lines`): its last printed line (the list's strips), the title its
+/// shell set (shown over a title no one gave), and whether a job of its shell is stopped. None is ever stored on Core,
+/// so this holds what the stream said last, and the REST answers' values until it speaks.
 @MainActor @Observable
 public final class TerminalLines {
     public private(set) var lines: [String: String] = [:]
     public private(set) var titles: [String: String] = [:]
+    /// Terminals with a stopped job (⌃Z) whose shell has the terminal back: the machine reads real job control.
+    public private(set) var paused: Set<String> = []
 
     public init() {}
 
@@ -35,27 +37,37 @@ public final class TerminalLines {
     /// The title the shell set, for a terminal no one renamed.
     public func title(_ id: String) -> String? { titles[id] }
 
-    /// Takes `last_line` from a REST answer for terminals the stream hasn't spoken about yet.
+    /// Whether a job of its shell is stopped.
+    public func isPaused(_ id: String) -> Bool { paused.contains(id) }
+
+    /// Takes `last_line` and `paused` from a REST answer for terminals the stream hasn't spoken about yet.
     public func seed(_ terminals: [Terminal]) {
         for terminal in terminals where lines[terminal.id] == nil {
             if let line = terminal.lastLine { lines[terminal.id] = line }
+            if terminal.paused == true { paused.insert(terminal.id) }
         }
+    }
+
+    /// A new stream: what the last one said may be stale (a Core restart forgets shell titles), and each connect
+    /// starts with every line Core holds, so the first burst fills it again.
+    public func reset() {
+        lines = [:]
+        titles = [:]
+        paused = []
     }
 
     public func set(_ id: String, _ text: String) {
         if lines[id] != text { lines[id] = text }
     }
 
-    /// Hears each new last line, after it is kept (Terminals follows a job's suspended line with it).
-    @ObservationIgnored public var onLine: (@MainActor (_ id: String, _ text: String) -> Void)?
-
-    /// One event: both current values; one left out has none (an absent title went back to the given name).
+    /// One event: every current value; one left out has none (an absent title went back to the given name).
     public func apply(_ line: Components.Schemas.TerminalLine) {
-        if let text = line.text {
-            set(line.id, text)
-            onLine?(line.id, text)
-        }
+        if let text = line.text { set(line.id, text) }
         if titles[line.id] != line.title { titles[line.id] = line.title }
+        let stopped = line.paused ?? false
+        if stopped != paused.contains(line.id) {
+            if stopped { paused.insert(line.id) } else { paused.remove(line.id) }
+        }
     }
 
     /// Follows the stream until cancelled, reconnecting with backoff; each connect starts with every line Core holds.
@@ -66,6 +78,7 @@ public final class TerminalLines {
             do {
                 let body = try await connection.call { try await $0.streamTerminalLines().ok.body.textEventStream }
                 failures = 0
+                reset()
                 for try await message in body.asDecodedServerSentEvents() {
                     guard let data = message.data,
                         let line = try? CoreJSON.decoder().decode(
