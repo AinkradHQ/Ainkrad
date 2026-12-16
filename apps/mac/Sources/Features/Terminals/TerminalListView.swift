@@ -166,23 +166,16 @@ struct NewTerminalButton: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        HStack(spacing: Space.s1) {
-            // The same button as Machines' "Add Machine…": prominent, large, its key in a keycap.
-            Button {
-                model.quickOpen()
-            } label: {
-                Label("New Terminal", systemImage: "plus")
-            }
-            .buttonStyle(CoreButtonStyle(.prominent, size: .large, busy: model.creating))
-            .environment(\.coreKeycap, ShellShortcut.newTerminal.keys)
-            .help(
-                "Open a terminal on \(model.quickMachine?.name ?? "a machine") in its home folder"
-                    + Keys.of(.newTerminal))
-            CoreDropdown(items: menu) { CoreIconLabel("chevron.down") }
-                .help("More ways to open a terminal")
-                .accessibilityLabel("More ways to open a terminal")
-        }
-        .fixedSize()
+        // The same button as Machines' "Add Machine…" (prominent, large, its key in a keycap), with the other ways to
+        // open one on its chevron side.
+        CoreSplitButton(
+            "New Terminal", symbol: "plus", kind: .prominent, size: .large, busy: model.creating, menu: menu,
+            menuLabel: "More ways to open a terminal"
+        ) { model.quickOpen() }
+        .environment(\.coreKeycap, ShellShortcut.newTerminal.keys)
+        .help(
+            "Open a terminal on \(model.quickMachine?.name ?? "a machine") in its home folder"
+                + Keys.of(.newTerminal))
     }
 
     private var menu: [CoreDropdownItem] {

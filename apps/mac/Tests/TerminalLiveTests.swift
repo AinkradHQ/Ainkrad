@@ -233,6 +233,14 @@ extension TerminalLiveTests {
         let name = appearance == .darkAqua ? "night" : "day"
         try rep.representation(using: .png, properties: [:])?.write(
             to: URL(fileURLWithPath: "/tmp/ainkrad-terminals-\(name)-\(rows).png"))
+        // The header alone: Find and the New Terminal split button.
+        if rows == 3,
+            let header = rep.cgImage?.cropping(
+                to: CGRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh / 6))
+        {
+            try NSBitmapImageRep(cgImage: header).representation(using: .png, properties: [:])?.write(
+                to: URL(fileURLWithPath: "/tmp/ainkrad-split-button-\(name).png"))
+        }
         // Ended terminals aren't listed.
         #expect(!model.order.contains { $0.id == "e" } && model.order.count == rows)
     }
