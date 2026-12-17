@@ -10,7 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use ainkrad_protocol::ids::TerminalId;
-use ainkrad_protocol::link::term::{EXEC_PROGRAMS, Exec, FILES, MAX_EXEC_FILE, MAX_EXEC_FILES};
+use ainkrad_protocol::link::term::{EXEC_PROGRAM, Exec, FILES, MAX_EXEC_FILE, MAX_EXEC_FILES};
 
 use super::folder::plain_name;
 
@@ -39,7 +39,7 @@ pub(super) fn prepare(
     term_id: &TerminalId,
     exec: &Exec,
 ) -> Result<(Files, Vec<String>), String> {
-    if !EXEC_PROGRAMS.contains(&exec.program.as_str()) {
+    if exec.program != EXEC_PROGRAM {
         return Err(format!("This machine doesn't run `{}`.", exec.program));
     }
     if exec.files.len() > MAX_EXEC_FILES {
@@ -47,14 +47,9 @@ pub(super) fn prepare(
     }
     let id = TerminalId::parse(term_id.as_str()).ok_or("That isn't a terminal id.")?;
     let root = dir.join(FOLDERS);
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&root)
-        .map_err(io)?;
     let folder = root.join(id.as_str());
-    DirBuilder::new().mode(0o700).create(&folder).map_err(io)?;
     // ssh pastes a config file's path into its jump command unquoted: only plain characters.
+    // Checked before anything is made, so a refusal leaves nothing behind.
     let path = folder.to_str().filter(|p| {
         p.chars()
             .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
@@ -65,12 +60,18 @@ pub(super) fn prepare(
             dir.display()
         ));
     };
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&root)
+        .map_err(io)?;
+    DirBuilder::new().mode(0o700).create(&folder).map_err(io)?;
     // From here on, a failure removes the folder.
     let files = Files(folder);
     for file in &exec.files {
         let name = plain_name(&file.name)?;
         // A file named like the program could run in its place from a `.` on PATH.
-        if EXEC_PROGRAMS.contains(&name) || file.content.len() > MAX_EXEC_FILE {
+        if name == EXEC_PROGRAM || file.content.len() > MAX_EXEC_FILE {
             return Err(format!("`{name}` can't be one of its files."));
         }
         OpenOptions::new()
@@ -159,6 +160,18 @@ mod tests {
         let spaced = dir.path().join("Application Support");
         let error = prepare(&spaced, &id, &exec("ssh", &[])).err().unwrap();
         assert!(error.contains("AINKRAD_MACHINE_DIR"), "{error}");
+        assert!(!spaced.exists(), "a refused folder isn't made");
+        // The most files an exec carries (a key behind 3 jump hosts with keys) are taken.
+        let most: Vec<(String, &str)> = (0..MAX_EXEC_FILES)
+            .map(|i| (format!("f{i}"), "x"))
+            .collect();
+        let most: Vec<(&str, &str)> = most.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        assert!(prepare(dir.path(), &TerminalId::generate(), &exec("ssh", &most)).is_ok());
+        let many: Vec<(String, &str)> = (0..=MAX_EXEC_FILES)
+            .map(|i| (format!("f{i}"), "x"))
+            .collect();
+        let many: Vec<(&str, &str)> = many.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        refused(exec("ssh", &many));
         sweep(dir.path());
         assert!(!dir.path().join(FOLDERS).exists());
     }
