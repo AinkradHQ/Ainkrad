@@ -342,7 +342,9 @@ for where in "$T/core.log" "$T/machine.log"; do
   grep -q "PRIVATE KEY" "$where" && fail "a private key is in $where"
 done
 docker exec ainkrad-pg pg_dump -U postgres "$db" | grep -q "PRIVATE KEY" && fail "a private key is in the database unencrypted"
-grep -q "127.0.0.1" "$T/known_hosts" || fail "ssh didn't keep this run's host keys in $T/known_hosts"
+# ssh-keygen -F finds hashed entries too (Ubuntu's ssh_config hashes known_hosts).
+ssh-keygen -F "[127.0.0.1]:$ssh_port" -f "$T/known_hosts" >/dev/null \
+  || fail "ssh didn't keep this run's host keys in $T/known_hosts"
 pass "inner logged in through box; no private key in the logs or the database"
 
 ok "e2e passed"
