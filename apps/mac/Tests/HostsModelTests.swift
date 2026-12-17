@@ -174,7 +174,7 @@ struct HostsModelTests: TerminalFixtures {
         model.showToast = { toast = $0 }
         model.deleteKey(
             SshKeyItem(
-                id: "k", name: "deploy", type: "ed25519", publicKey: "", fingerprint: "", createdAt: now, usedBy: 2))
+                id: "k", name: "deploy", type: "ed25519", publicKey: "", fingerprint: "", usedBy: 2))
         #expect(source.asked.isEmpty && toast?.message.contains("used by 2 hosts") == true)
     }
 
@@ -208,8 +208,8 @@ struct HostsModelTests: TerminalFixtures {
 
     @Test func anEditSendsEmptyToClearAndANewHostLeavesItOut() {
         let fields = HostFields(name: "web", hostname: "web.dev")
-        let edit = Components.Schemas.NewHost(fields, clearing: true)
-        let add = Components.Schemas.NewHost(fields, clearing: false)
+        let edit = Components.Schemas.EditHost(fields)
+        let add = Components.Schemas.NewHost(fields)
         #expect(edit.group == "" && edit.jumpHostId == "" && edit.notes == "")
         #expect(add.group == nil && add.jumpHostId == nil && add.auth?.kind == .agent)
     }
@@ -285,5 +285,106 @@ struct HostsModelTests: TerminalFixtures {
         #expect(
             CoreHostsSource.host(of: try event("session.updated", subject: "s", data: ["id": "s"]), shown: shown) == nil
         )
+    }
+
+    // MARK: Audit fixes (2026-12-17)
+
+    /// H-1: after a connect and back, ⌘⌫ on the shelf isn't taken by the terminal stage (it deletes the host there).
+    @Test func commandDeleteOnTheShelfNeverEndsALastTerminal() {
+        let (model, _, _) = model()
+        let own = model.terminals
+        own.stores.terminals.load([terminal("t1", age: 10)])
+        own.scope = TerminalScope(title: "Hosts", listEnds: false)
+        own.open("t1", fromList: false)
+        #expect(own.endTarget(firstResponder: nil) == "t1")
+        own.back()
+        #expect(own.selection == "t1" && own.endTarget(firstResponder: nil) == nil)
+        // Terminals' own list still ends its highlighted row.
+        own.scope = TerminalScope()
+        #expect(own.endTarget(firstResponder: nil) == "t1")
+    }
+
+    /// H-3: Add Host from anywhere opens the sheet once, also in a Hosts window that opens because of it.
+    @Test func addHostFromAnywhereOpensTheSheetOnce() {
+        let (model, _, _) = model()
+        model.answerAddHost(0)
+        #expect(model.draft == nil)
+        model.answerAddHost(1)
+        #expect(model.draft != nil)
+        model.draft = nil
+        model.answerAddHost(1)
+        #expect(model.draft == nil)
+    }
+
+    /// H-9: a jump host still in use is refused in words at once, never hidden for the Undo window.
+    @Test func aJumpHostInUseIsNotDeleted() {
+        var inner = hostItem("h4", "inner", group: "Lab")
+        inner.fields.jumpHostID = "h3"
+        let (model, source, _) = model(hosts: [hostItem("h3", "bastion", group: "Lab"), inner])
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.delete("h3")
+        #expect(model.hosts.count == 2 && source.asked.isEmpty)
+        #expect(toast?.message == "Unable to delete bastion: inner jumps through it. Change that first.")
+    }
+
+    /// H-13: a new host or a machine coming online has the shelf check again.
+    @Test func theShelfChecksAgainWhenHostsOrTheMachineChange() {
+        let (model, source, _) = model()
+        let before = model.checkKey
+        source.hosts.append(hostItem("h9", "new", group: "Lab"))
+        #expect(model.checkKey != before)
+    }
+
+    /// H-16: Install through a jump host that signs in with a stored key is refused in words.
+    @Test func installThroughAStoredKeyJumpIsRefused() {
+        var bastion = hostItem("h3", "bastion", group: "Lab")
+        bastion.fields.auth = .key(id: "k1")
+        var inner = hostItem("h4", "inner", group: "Lab")
+        inner.fields.jumpHostID = "h3"
+        let (model, _, _) = model(hosts: [bastion, inner])
+        var ran = false
+        model.runInTerminal = { _, _, _ in ran = true }
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        let key = SshKeyItem(id: "k2", name: "laptop", type: "ed25519", publicKey: "p", fingerprint: "f", usedBy: 0)
+        model.install(key, on: "h4")
+        #expect(!ran && toast?.kind == .warn)
+        model.install(key, on: "h3")
+        #expect(ran)
+    }
+
+    /// H-18: a missing ~/.ssh/config and an unreadable one say different things.
+    @Test func aMissingConfigAndAnUnreadableOneSayDifferentThings() throws {
+        let (model, _, scratch) = model()
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.startImport(reading: scratch.folder.appending(path: "config"))
+        #expect(toast?.message == "There is no ~/.ssh/config on this Mac to import from")
+        try FileManager.default.createDirectory(at: scratch.folder, withIntermediateDirectories: true)
+        model.startImport(reading: scratch.folder)
+        #expect(toast?.kind == .error && toast?.message.hasPrefix("Unable to read ~/.ssh/config.") == true)
+    }
+
+    /// H-20 and H-30: a failed load says so, and an imported key gets its toast.
+    @Test func failedSessionsAndImportedKeysSaySo() async {
+        let source = CoreHostsSource(stores: CoreStores()) { nil }
+        await source.loadSessions(of: "h1")
+        #expect(source.sessionsFailed(of: "h1"))
+        let (model, _, _) = model()
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        _ = await model.importKey(named: "laptop", privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----")
+        #expect(toast?.message == "Imported laptop")
+    }
+
+    /// H-4: a host Core keeps with no group sits on the "Hosts" shelf, not a blank one.
+    @Test func aHostWithNoGroupSitsOnTheHostsShelf() {
+        let host = CoreHost(
+            id: "a", name: "a", hostname: "a.dev", port: 22, auth: .init(kind: .agent), forwards: [], options: .init(),
+            projects: [], status: .behindJump, createdAt: now, updatedAt: now)
+        let item = HostItem(host)
+        #expect(item.group == HostDraft.defaultGroup && item.reach == .behindJump)
+        #expect(HostWords.reach(.behindJump).word == "Via jump host")
     }
 }

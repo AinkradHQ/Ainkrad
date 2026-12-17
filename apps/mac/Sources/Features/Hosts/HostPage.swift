@@ -75,7 +75,7 @@ struct HostPage: View {
         }
         .padding(width == .narrow ? Space.s4 : Space.s5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(MorphIsland(id: host.id, morph: morph))
+        .coreIsland(matching: host.id, in: morph)
     }
 
     @ViewBuilder private var chips: some View {
@@ -117,8 +117,11 @@ struct HostPage: View {
             CoreTabs("Host", tabs: [CoreTab(HostTab.overview, "Overview")], selection: $tab)
             Spacer(minLength: Space.s2)
             TimelineView(.everyMinute) { context in
-                Text("Last connected \(HostWords.lastConnected(host.lastConnectedAt, now: context.date).lowercased())")
-                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                Text(
+                    host.lastConnectedAt.map { "Last connected \(RelativeAge.ago($0, now: context.date).lowercased())" }
+                        ?? "Never connected"
+                )
+                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
             }
         }
         .padding(.horizontal, Space.s1)
@@ -141,21 +144,10 @@ struct HostPage: View {
             alignment: .leading, spacing: Space.s3
         ) {
             ForEach(all.indices, id: \.self) { i in
-                card(all[i].0, symbol: all[i].1) { all[i].2 }.coreRise(shown, i + 1)
+                // The page's islands are Projects' own (`CoreIsland`), with each card's glyph.
+                CoreIsland(all[i].0, symbol: all[i].1, fill: false) { all[i].2 }.coreRise(shown, i + 1)
             }
         }
-    }
-
-    /// One card: its heading and what it holds, on the shelf's glass.
-    private func card(_ title: String, symbol: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: Space.s2) {
-            Label(title, systemImage: symbol).coreFont(size: MacTextSize.body, weight: .semibold)
-                .labelStyle(.titleAndIcon)
-            content()
-        }
-        .padding(Space.s4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .coreIsland()
     }
 
     private var access: some View {
@@ -172,7 +164,7 @@ struct HostPage: View {
     private var forwards: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
             if host.fields.forwards.isEmpty {
-                Text("No port forwards.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                CoreIslandNote("No port forwards.")
             }
             ForEach(host.fields.forwards, id: \.self) { forward in
                 HStack(spacing: Space.s2) {
@@ -197,7 +189,7 @@ struct HostPage: View {
     private var projects: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             if host.fields.projects.isEmpty {
-                Text("In no project yet.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                CoreIslandNote("In no project yet.")
             } else {
                 CoreFlow(spacing: Space.s1h) {
                     ForEach(host.fields.projects, id: \.self) {
@@ -252,29 +244,5 @@ private struct HostNotes: View {
         }
         .onAppear { text = host.fields.notes }
         .onChange(of: text) { _, now in if now != host.fields.notes { model.saveNotes(host.id, now) } }
-    }
-}
-
-/// Projects as chips that toggle (a host belongs to any number): Add Host's Projects picker. A local view only to keep
-/// the sheet short; each chip is the shared `CoreChip`, lit in the accent when picked.
-struct ProjectPicker: View {
-    let picked: [String]
-    let toggle: (String) -> Void
-    @Environment(HostsModel.self) private var model
-
-    var body: some View {
-        CoreFlow(spacing: Space.s1h) {
-            ForEach(model.stores.projects.records) { project in
-                let on = picked.contains(project.id)
-                Button {
-                    toggle(project.id)
-                } label: {
-                    CoreChip(project.name, symbol: on ? "checkmark" : "plus", tone: on ? .accent : nil)
-                }
-                .buttonStyle(CoreQuietPressStyle())
-                .help(on ? "Take it out of \(project.name)" : "Add it to \(project.name)")
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
     }
 }

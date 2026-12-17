@@ -121,11 +121,11 @@ extension TerminalsModel {
         }
     }
 
-    /// What ⌘⌫ ends: the open terminal (the focused pane), or the list's highlighted one; nothing while a text field
-    /// (Find, rename, a sheet's field) has the keys, where ⌘⌫ edits text.
+    /// What ⌘⌫ ends: the open terminal (the focused pane), or the list's highlighted one where the list is terminals;
+    /// nothing while a text field (Find, rename, a sheet's field) has the keys, where ⌘⌫ edits text.
     func endTarget(firstResponder: NSResponder?) -> String? {
         guard !(firstResponder is NSText), renaming == nil else { return nil }
-        return openID != nil ? current?.id : selection
+        return openID != nil ? current?.id : scope.listEnds ? selection : nil
     }
 
     /// End…: asks first unless Settings say not to.

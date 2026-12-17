@@ -25,7 +25,7 @@ final class CoreHostsSource: HostsSource {
             let jumpers = all.filter { $0.jumpHostId.map(direct.contains) ?? false }.map(\.id)
             return SshKeyItem(
                 id: key.id, name: key.name, type: key._type.replacingOccurrences(of: "ssh-", with: ""),
-                publicKey: key.publicKey, fingerprint: key.fingerprint, createdAt: key.createdAt,
+                publicKey: key.publicKey, fingerprint: key.fingerprint,
                 usedBy: direct.union(jumpers).count)
         }
     }
@@ -38,14 +38,14 @@ final class CoreHostsSource: HostsSource {
     }
 
     func create(_ fields: HostFields) async throws(CoreError) -> HostItem {
-        let body = Components.Schemas.NewHost(fields, clearing: false)
+        let body = Components.Schemas.NewHost(fields)
         let host = try await connection().call { try await $0.createHost(body: .json(body)).created.body.json }
         stores.hosts.upsert(host)
         return HostItem(host)
     }
 
     func update(_ id: String, _ fields: HostFields) async throws(CoreError) -> HostItem {
-        let body = Components.Schemas.NewHost(fields, clearing: true)
+        let body = Components.Schemas.EditHost(fields)
         let host = try await connection().call {
             try await $0.updateHost(path: .init(id: id), body: .json(body)).ok.body.json
         }
@@ -60,7 +60,7 @@ final class CoreHostsSource: HostsSource {
 
     func importHosts(_ batch: [ImportItem]) async throws(CoreError) -> [HostItem] {
         let items = batch.map { item in
-            var host = Components.Schemas.NewHost(item.fields, clearing: false)
+            var host = Components.Schemas.NewHost(item.fields)
             host.jumpHost = item.jump
             return host
         }
@@ -92,16 +92,26 @@ final class CoreHostsSource: HostsSource {
     /// Each shown host's recent sessions, from Core's connection history (it outlives the terminals, which Core removes
     /// an hour after they end).
     private var connections: [String: [HostSession]] = [:]
+    private var failed: Set<String> = []
+
+    func sessionsFailed(of id: String) -> Bool { failed.contains(id) }
 
     func sessions(of id: String) -> [HostSession] { connections[id] ?? [] }
 
     func loadSessions(of id: String) async {
-        guard let core = core() else { return }
+        guard let core = core() else {
+            failed.insert(id)
+            return
+        }
         let rows = try? await core.call {
             try await $0.listHostConnections(path: .init(id: id), query: .init(limit: HostsLayout.recentSessions))
                 .ok.body.json
         }
-        guard let rows else { return }
+        guard let rows else {
+            failed.insert(id)
+            return
+        }
+        failed.remove(id)
         connections[id] = rows.map { row in
             HostSession(
                 id: row.terminalId, machineName: stores.runners[row.runnerId]?.name ?? "a machine",
@@ -143,7 +153,7 @@ final class CoreHostsSource: HostsSource {
         return keys.first { $0.id == key.id }
             ?? SshKeyItem(
                 id: key.id, name: key.name, type: key._type, publicKey: key.publicKey, fingerprint: key.fingerprint,
-                createdAt: key.createdAt, usedBy: 0)
+                usedBy: 0)
     }
 
     func deleteKey(_ id: String) async throws(CoreError) {
@@ -165,6 +175,7 @@ extension HostItem {
         let reach: HostReach =
             switch host.status {
             case .reachable: .reachable
+            case .behindJump: .behindJump
             case .offline: .offline
             case .unknown: .unknown
             }
@@ -177,7 +188,8 @@ extension HostItem {
         self.init(
             id: host.id,
             fields: HostFields(
-                name: host.name, group: host.group ?? "", user: host.user ?? "", hostname: host.hostname,
+                name: host.name, group: host.group.flatMap { $0.isEmpty ? nil : $0 } ?? HostDraft.defaultGroup,
+                user: host.user ?? "", hostname: host.hostname,
                 port: host.port, auth: auth, jumpHostID: host.jumpHostId,
                 forwards: host.forwards.map {
                     HostForward(localPort: $0.localPort, remoteHost: $0.remoteHost, remotePort: $0.remotePort)
@@ -189,30 +201,48 @@ extension HostItem {
     }
 }
 
+extension HostFields {
+    /// The parts Add Host and Edit Host send alike, as the contract writes them.
+    fileprivate var wireAuth: Components.Schemas.HostAuth {
+        switch auth {
+        case .agent: .init(kind: .agent)
+        case .password: .init(kind: .password)
+        case .key(let id): .init(kind: .key, keyId: id)
+        }
+    }
+
+    fileprivate var wireForwards: [Components.Schemas.Forward] {
+        forwards.map { .init(localPort: $0.localPort, remoteHost: $0.remoteHost, remotePort: $0.remotePort) }
+    }
+
+    fileprivate var wireOptions: Components.Schemas.SshOptions {
+        let option = { (name: String) in options.first { $0.name == name }?.value }
+        return .init(
+            connectTimeout: option("ConnectTimeout"), serverAliveInterval: option("ServerAliveInterval"),
+            serverAliveCountMax: option("ServerAliveCountMax"),
+            strictHostKeyChecking: option("StrictHostKeyChecking").flatMap { .init(rawValue: $0) },
+            compression: option("Compression").flatMap { .init(rawValue: $0) })
+    }
+}
+
 extension Components.Schemas.NewHost {
-    /// What Add Host or Edit Host sends. `clearing`: an edit sends "" for an emptied field, which Core reads as
-    /// clearing it (a nil would be left out and change nothing).
-    init(_ f: HostFields, clearing: Bool) {
-        func text(_ value: String?) -> String? { value.flatMap { $0.isEmpty ? nil : $0 } ?? (clearing ? "" : nil) }
-        let option = { (name: String) in f.options.first { $0.name == name }?.value }
-        let auth: Components.Schemas.HostAuth =
-            switch f.auth {
-            case .agent: .init(kind: .agent)
-            case .password: .init(kind: .password)
-            case .key(let id): .init(kind: .key, keyId: id)
-            }
+    /// What Add Host (and Import) sends: an empty field is left out.
+    init(_ f: HostFields) {
+        func text(_ value: String?) -> String? { value.flatMap { $0.isEmpty ? nil : $0 } }
         self.init(
             name: f.name, group: text(f.group), user: text(f.user), hostname: f.hostname, port: f.port,
-            auth: auth,
-            jumpHostId: text(f.jumpHostID),
-            forwards: f.forwards.map {
-                .init(localPort: $0.localPort, remoteHost: $0.remoteHost, remotePort: $0.remotePort)
-            },
-            options: .init(
-                connectTimeout: option("ConnectTimeout"), serverAliveInterval: option("ServerAliveInterval"),
-                serverAliveCountMax: option("ServerAliveCountMax"),
-                strictHostKeyChecking: option("StrictHostKeyChecking").flatMap { .init(rawValue: $0) },
-                compression: option("Compression").flatMap { .init(rawValue: $0) }),
+            auth: f.wireAuth, jumpHostId: text(f.jumpHostID), forwards: f.wireForwards, options: f.wireOptions,
             projects: f.projects, notes: text(f.notes))
+    }
+}
+
+extension Components.Schemas.EditHost {
+    /// What Edit Host sends: every field, "" for an emptied one, which Core reads as clearing it (a nil would be left
+    /// out and change nothing).
+    init(_ f: HostFields) {
+        self.init(
+            name: f.name, group: f.group, user: f.user, hostname: f.hostname, port: f.port, auth: f.wireAuth,
+            jumpHostId: f.jumpHostID ?? "", forwards: f.wireForwards, options: f.wireOptions, projects: f.projects,
+            notes: f.notes)
     }
 }

@@ -28,7 +28,13 @@ struct HostShelfView: View {
                     // ← → keep the selected tile in view.
                     .onChange(of: model.selection) { _, id in if let id { proxy.scrollTo(id) } }
                 }
-                if width != .narrow, !model.hosts.isEmpty { keyHints }
+                // Hints only with tiles to act on, and only when they fit on one line.
+                if width != .narrow, !model.order.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        keyHints
+                        Color.clear.frame(height: 0)
+                    }
+                }
             }
             if let quick, width != .narrow {
                 HostQuickView(host: quick, width: width)
@@ -43,7 +49,7 @@ struct HostShelfView: View {
             }
         }
         .coreAnimation(Motion.out(Motion.ui), value: model.quickID == nil)
-        .onAppear { model.checkOnShow() }
+        .onChange(of: model.checkKey, initial: true) { model.checkOnShow() }
     }
 
     /// The quick view slides in a few points from its edge and fades; Reduce Motion fades only.
@@ -132,7 +138,10 @@ struct HostShelfView: View {
     /// A project with no hosts: one line, and Add Host with that project picked.
     @ViewBuilder private var projectEmpty: some View {
         let name = model.title(of: model.filter)
-        CoreNotice(symbol: Route.projects.symbol, title: "No hosts in \(name) yet.") {
+        CoreNotice(
+            symbol: Route.projects.symbol,
+            title: model.filter == .none ? "Every host is in a project." : "No hosts in \(name) yet."
+        ) {
             if case .project = model.filter {
                 Button("Add Host to \(name)", systemImage: "plus") { model.add() }
                     .buttonStyle(CoreButtonStyle(.secondary, size: .small))

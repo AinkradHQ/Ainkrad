@@ -12,12 +12,12 @@ struct HostAdvancedFields: View {
         if let draft = model.draft {
             Grid(alignment: .topLeading, horizontalSpacing: Space.s3, verticalSpacing: Space.s3) {
                 GridRow {
-                    label("Jump host")
+                    hostFieldLabel("Jump host")
                     CoreSelect(
                         nil,
                         selection: Binding(
                             get: { model.draft?.fields.jumpHostID ?? Self.none },
-                            set: { id in edit { $0.fields.jumpHostID = id == Self.none ? nil : id } }),
+                            set: { id in model.editDraft { $0.fields.jumpHostID = id == Self.none ? nil : id } }),
                         options: [CoreSelectOption(Self.none, "None, connect straight")]
                             + model.hosts.filter { $0.id != draft.editing }.map {
                                 CoreSelectOption($0.id, $0.name, symbol: HostWords.symbol(os: $0.os))
@@ -25,17 +25,18 @@ struct HostAdvancedFields: View {
                         accessibilityLabel: "Jump host")
                 }
                 GridRow {
-                    label("Port forwards")
+                    hostFieldLabel("Port forwards")
                     VStack(alignment: .leading, spacing: Space.s2) {
                         ForEach(draft.fields.forwards.indices, id: \.self) { forward($0) }
                         add("Add Forward") {
                             $0.fields.forwards.append(HostForward(localPort: 0, remoteHost: "localhost", remotePort: 0))
                         }
+                        if let problem = draft.forwardProblem { CoreFieldError(problem) }
                         note("A port on the machine reaches a port on the far side, as with ssh -L.")
                     }
                 }
                 GridRow {
-                    label("Extra options")
+                    hostFieldLabel("Extra options")
                     VStack(alignment: .leading, spacing: Space.s2) {
                         ForEach(draft.fields.options.indices, id: \.self) { option($0) }
                         if let next = HostDraft.allowedOptions.first(where: { o in
@@ -54,24 +55,14 @@ struct HostAdvancedFields: View {
         }
     }
 
-    private func edit(_ change: (inout HostDraft) -> Void) {
-        guard var draft = model.draft else { return }
-        change(&draft)
-        model.draft = draft
-    }
-
-    private func label(_ text: String) -> some View {
-        Text(text).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
-            .frame(width: HostsLayout.label, height: MacSize.controlLg, alignment: .leading)
-    }
-
     private func note(_ text: String) -> some View {
         Text(text).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func add(_ title: String, _ change: @escaping (inout HostDraft) -> Void) -> some View {
-        Button(title, systemImage: "plus") { edit(change) }.buttonStyle(CoreButtonStyle(.plain, size: .small))
+        Button(title, systemImage: "plus") { model.editDraft(change) }.buttonStyle(
+            CoreButtonStyle(.plain, size: .small))
     }
 
     /// A number field that keeps digits only; empty reads as 0, which Add leaves out.
@@ -80,7 +71,7 @@ struct HostAdvancedFields: View {
     {
         Binding(
             get: { model.draft.map(get).map { $0 == 0 ? "" : "\($0)" } ?? "" },
-            set: { text in edit { set(&$0, Int(text.filter(\.isNumber).prefix(5)) ?? 0) } })
+            set: { text in model.editDraft { set(&$0, Int(text.filter(\.isNumber).prefix(5)) ?? 0) } })
     }
 
     private func forward(_ i: Int) -> some View {
@@ -103,7 +94,7 @@ struct HostAdvancedFields: View {
                     },
                     set: { text in
                         let parts = text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-                        edit { d in
+                        model.editDraft { d in
                             d.forward(i) {
                                 $0.remoteHost = String(parts.first ?? "")
                                 $0.remotePort = parts.count > 1 ? Int(parts[1].filter(\.isNumber).prefix(5)) ?? 0 : 0
@@ -112,7 +103,9 @@ struct HostAdvancedFields: View {
                     }),
                 mono: true)
             CoreIconButton(symbol: "xmark", label: "Remove this forward") {
-                edit { $0.fields.forwards = $0.fields.forwards.enumerated().filter { $0.offset != i }.map(\.element) }
+                model.editDraft {
+                    $0.fields.forwards = $0.fields.forwards.enumerated().filter { $0.offset != i }.map(\.element)
+                }
             }
         }
     }
@@ -128,7 +121,7 @@ struct HostAdvancedFields: View {
                     get: { name },
                     set: { new in
                         let value = HostDraft.allowedOptions.first { $0.name == new }?.values?.first ?? ""
-                        edit { d in d.option(i) { $0 = HostOption(name: new, value: value) } }
+                        model.editDraft { d in d.option(i) { $0 = HostOption(name: new, value: value) } }
                     }),
                 options: HostDraft.allowedOptions.filter { $0.name == name || !taken.contains($0.name) }.map {
                     CoreSelectOption($0.name, $0.name)
@@ -139,18 +132,22 @@ struct HostAdvancedFields: View {
                     nil,
                     selection: Binding(
                         get: { model.draft?.fields.options[safe: i]?.value ?? "" },
-                        set: { v in edit { d in d.option(i) { $0.value = v } } }),
+                        set: { v in model.editDraft { d in d.option(i) { $0.value = v } } }),
                     options: values.map { CoreSelectOption($0, $0) }, accessibilityLabel: "\(name) value")
             } else {
                 CoreTextField(
                     "", placeholder: "30",
                     text: Binding(
                         get: { model.draft?.fields.options[safe: i]?.value ?? "" },
-                        set: { v in edit { d in d.option(i) { $0.value = String(v.filter(\.isNumber).prefix(4)) } } }),
+                        set: { v in
+                            model.editDraft { d in d.option(i) { $0.value = String(v.filter(\.isNumber).prefix(4)) } }
+                        }),
                     mono: true)
             }
             CoreIconButton(symbol: "xmark", label: "Remove this option") {
-                edit { $0.fields.options = $0.fields.options.enumerated().filter { $0.offset != i }.map(\.element) }
+                model.editDraft {
+                    $0.fields.options = $0.fields.options.enumerated().filter { $0.offset != i }.map(\.element)
+                }
             }
         }
     }

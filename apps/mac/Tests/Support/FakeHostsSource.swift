@@ -80,11 +80,13 @@ final class FakeHostsSource: HostsSource {
 
     func heard(_ event: Event) {}
 
+    func sessionsFailed(of id: String) -> Bool { false }
+
     func generateKey(named name: String) async throws(CoreError) -> SshKeyItem {
         try call("generate \(name)")
         let key = SshKeyItem(
             id: newID("key"), name: name, type: "ed25519", publicKey: "ssh-ed25519 AAAA… \(name)",
-            fingerprint: "SHA256:new", createdAt: .now, usedBy: 0)
+            fingerprint: "SHA256:new", usedBy: 0)
         keys.append(key)
         return key
     }
@@ -93,7 +95,7 @@ final class FakeHostsSource: HostsSource {
         try call("importKey \(name)")
         let key = SshKeyItem(
             id: newID("key"), name: name, type: "ed25519", publicKey: "ssh-ed25519 AAAA… \(name)",
-            fingerprint: "SHA256:imported", createdAt: .now, usedBy: 0)
+            fingerprint: "SHA256:imported", usedBy: 0)
         keys.append(key)
         return key
     }

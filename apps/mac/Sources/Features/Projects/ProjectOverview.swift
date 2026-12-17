@@ -77,13 +77,13 @@ private struct NowIsland: View {
             need.isEmpty ? nil : "\(need.count) needs you", working.isEmpty ? nil : "\(working.count) working",
         ]
         .compactMap { $0 }.joined(separator: " · ")
-        Island("Now", subtitle: summary, fill: fill) {
+        CoreIsland("Now", subtitle: summary, fill: fill) {
             Button("All AI Sessions") { model.page.section = .sessions }
                 .buttonStyle(CoreButtonStyle(.plain, size: .small))
                 .help("Every AI Session of this project (⌘2)")
         } content: {
             if need.isEmpty && working.isEmpty && ready.isEmpty {
-                IslandNote(
+                CoreIslandNote(
                     "Nothing is running. Start an AI Session from the field above, or from any repo, branch or pull request."
                 )
             }
@@ -194,15 +194,15 @@ private struct PullRequestsIsland: View {
         let prs = (facts?.repos ?? []).flatMap { r in r.openPullRequests.map { (repo: r.repo, pr: $0) } }
             .sorted { $0.pr.createdAt > $1.pr.createdAt }
         let branches = recentBranches(facts)
-        Island("Pull Requests & Branches", fill: fill) {
+        CoreIsland("Pull Requests & Branches", fill: fill) {
             Button("See All") { model.page.section = .branches }.buttonStyle(CoreButtonStyle(.plain, size: .small))
                 .help("Every branch and pull request (⌘3)")
         } content: {
             if facts == nil {
-                IslandNote("Asking GitHub for pull requests and branches…")
+                CoreIslandNote("Asking GitHub for pull requests and branches…")
             } else {
                 GroupLabel("Open pull requests", count: prs.count, caution: false)
-                if prs.isEmpty { IslandNote("No open pull requests.") }
+                if prs.isEmpty { CoreIslandNote("No open pull requests.") }
                 ForEach(prs, id: \.pr.url) { item in
                     let focus = StartFocus(repo: item.repo, branch: item.pr.branch, pr: item.pr.number)
                     HereRow(project: project, focus: focus, title: "#\(item.pr.number) \(item.pr.title)") {
@@ -307,7 +307,7 @@ private struct ReposIsland: View {
     var body: some View {
         let facts = model.repoFacts[project.id]
         let repos = project.repoList
-        Island("Repos", count: repos.count, fill: fill) {
+        CoreIsland("Repos", count: repos.count, fill: fill) {
             CoreIconButton(symbol: "arrow.clockwise", label: "Ask GitHub again for the repos' facts") {
                 refreshing = true
                 Task {

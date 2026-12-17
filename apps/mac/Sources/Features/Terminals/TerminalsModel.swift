@@ -56,6 +56,9 @@ struct TerminalScope {
     var groups: (@MainActor ([TerminalItem]) -> [TerminalList.Group])?
     /// The rail's + and its help; nil opens a terminal on the last machine.
     var add: (label: String, run: @MainActor () -> Void)?
+    /// ⌘⌫ with no terminal open ends the list's highlighted terminal. False where the list isn't terminals (Hosts'
+    /// shelf, where ⌘⌫ deletes the host): only an open terminal is ended there.
+    var listEnds = true
 }
 
 /// Terminals: Core's terminals and machines, which one is open (and split), Focus, the rail, the sheet and the End

@@ -7,8 +7,16 @@ extension HostsModel {
 
     /// Reads this Mac's ~/.ssh/config and lists what it found, or says why there is nothing to import.
     func startImport(reading url: URL = SSHConfig.url) {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            showToast(ToastItem("There is no ~/.ssh/config on this Mac to import from", kind: .info))
+        let text: String
+        do {
+            text = try String(contentsOf: url, encoding: .utf8)
+        } catch {
+            // Missing is not the same as unreadable (permissions, an encoding that isn't UTF-8).
+            let missing = !FileManager.default.fileExists(atPath: url.path)
+            showToast(
+                missing
+                    ? ToastItem("There is no ~/.ssh/config on this Mac to import from", kind: .info)
+                    : ToastItem("Unable to read ~/.ssh/config. \(error.localizedDescription)", kind: .error))
             return
         }
         let found = SSHConfig.parse(text)
@@ -21,9 +29,8 @@ extension HostsModel {
 
     /// Import N Hosts: the picked ones in one batch, all or none.
     func runImport() {
-        guard let draft = importing else { return }
+        guard let draft = importing, draft.ready(hosts: hosts) else { return }
         let items = draft.items(hosts: hosts)
-        guard !items.isEmpty else { return }
         importing = nil
         Task {
             do throws(CoreError) {
@@ -52,7 +59,8 @@ extension HostsModel {
 
     func importKey(named name: String, privateKey: String) async -> Bool {
         do throws(CoreError) {
-            _ = try await source.importKey(named: name, privateKey: privateKey)
+            let key = try await source.importKey(named: name, privateKey: privateKey)
+            showToast(ToastItem("Imported \(key.name)"))
             return true
         } catch {
             showToast(ToastItem("Unable to import the key. \(error.line)", kind: .error))
@@ -88,6 +96,14 @@ extension HostsModel {
     func install(_ key: SshKeyItem, on hostID: String) {
         guard let host = host(hostID), let machine = connectMachine else {
             showToast(ToastItem("No machine is online to install the key from", kind: .info))
+            return
+        }
+        // ssh-copy-id hops with the machine's own keys: a jump host that signs in with a stored key can't be passed.
+        if let jump = jumpHost(of: host), jump.fields.auth.keyID != nil {
+            showToast(
+                ToastItem(
+                    "Unable to install through \(jump.name): it signs in with a key in Ainkrad, which ssh-copy-id can’t use. Connect and add the key by hand.",
+                    kind: .warn))
             return
         }
         keysShown = false

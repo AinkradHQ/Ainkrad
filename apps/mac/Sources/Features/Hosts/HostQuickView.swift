@@ -17,13 +17,13 @@ struct HostQuickView: View {
                 IconTile(HostWords.symbol(os: host.os), hue: .slate, size: HostsLayout.tileIcon)
                 VStack(alignment: .leading, spacing: Space.half) {
                     Text(host.name).coreFont(size: MacTextSize.sidebarTitle, weight: .semibold).lineLimit(1)
-                        .help(host.name)
+                        .help(host.name).accessibilityAddTraits(.isHeader)
                     StateBadge(state.word, tone: state.tone)
                 }
                 Spacer(minLength: 0)
                 CoreIconButton(symbol: "xmark", label: "Close (esc)") { model.quickID = nil }
             }
-            CoreCommand(model.command(host), oneLine: true)
+            CoreCommand(model.command(host), truncates: true)
             facts
             Text("Recent sessions").coreFont(size: MacTextSize.body, weight: .semibold)
             HostSessions(host: host, limit: 3)
@@ -54,28 +54,48 @@ struct HostQuickView: View {
         }
     }
 
+    /// Two equal columns, as the mockup: Connect and Open Page, then Copy SSH Command and Edit.
     private var actions: some View {
         Grid(horizontalSpacing: Space.s1h, verticalSpacing: Space.s1h) {
             GridRow {
-                Button("Connect", systemImage: Route.terminals.symbol) { model.connect(host.id) }
-                    .buttonStyle(CoreButtonStyle(.prominent, size: .large, busy: model.connecting.contains(host.id)))
-                    .environment(\.coreKeycap, HostKey.connect.keys)
-                    .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
-                Button("Open Page") { model.openPage(host.id) }
-                    .buttonStyle(CoreButtonStyle(.secondary, size: .large))
-                    .environment(\.coreKeycap, HostKey.openPage.keys)
-                    .help("The full host page: access, forwards, projects, notes and more" + HostKey.openPage.help)
+                Button {
+                    model.connect(host.id)
+                } label: {
+                    fill(Label("Connect", systemImage: Route.terminals.symbol))
+                }
+                .buttonStyle(CoreButtonStyle(.prominent, size: .large, busy: model.connecting.contains(host.id)))
+                .environment(\.coreKeycap, HostKey.connect.keys)
+                .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
+                Button {
+                    model.openPage(host.id)
+                } label: {
+                    fill(Text("Open Page"))
+                }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .large))
+                .environment(\.coreKeycap, HostKey.openPage.keys)
+                .help("The full host page: access, forwards, projects, notes and more" + HostKey.openPage.help)
             }
             GridRow {
-                Button("Copy SSH Command", systemImage: "doc.on.doc") { model.copyCommand(host.id) }
-                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                Button("Edit…", systemImage: "pencil") { model.edit(host.id) }
-                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                    .help("Edit this host" + HostKey.edit.help)
+                Button {
+                    model.copyCommand(host.id)
+                } label: {
+                    fill(Label("Copy SSH Command", systemImage: "doc.on.doc"))
+                }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .help("Copy SSH Command")
+                Button {
+                    model.edit(host.id)
+                } label: {
+                    fill(Label("Edit…", systemImage: "pencil"))
+                }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .help("Edit this host" + HostKey.edit.help)
             }
         }
-        .frame(maxWidth: .infinity)
     }
+
+    /// A button's words across its whole column, on one line.
+    private func fill(_ label: some View) -> some View { label.lineLimit(1).frame(maxWidth: .infinity) }
 }
 
 /// A host's recent sessions: a running one on top with Open (it reopens its terminal), then the ended ones as history,
@@ -89,7 +109,9 @@ struct HostSessions: View {
         let sessions = Array(model.source.sessions(of: host.id).prefix(limit))
         Group {
             if sessions.isEmpty {
-                Text("Never connected yet.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                CoreIslandNote(
+                    model.source.sessionsFailed(of: host.id)
+                        ? "Unable to load recent sessions." : "Never connected yet.")
             } else {
                 list(sessions)
             }
@@ -122,8 +144,8 @@ struct HostSessions: View {
                 Text("Running now").fontWeight(.semibold)
             } else {
                 Image(systemName: "clock").foregroundStyle(GlassInk.tertiary).accessibilityHidden(true)
-                Text(HostWords.started(session.startedAt)).fontWeight(.semibold)
-                if let duration = session.duration { Text(HostWords.duration(duration)) }
+                Text(RelativeAge.clock(session.startedAt)).fontWeight(.semibold)
+                if let duration = session.duration { Text(CoreFormat.span(Int(duration))) }
             }
             Spacer(minLength: Space.s2)
             Text("on \(session.machineName)").foregroundStyle(GlassInk.tertiary).lineLimit(1)

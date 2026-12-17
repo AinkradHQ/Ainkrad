@@ -28,7 +28,8 @@ struct HostDraft: Identifiable, Equatable {
     mutating func type(_ text: String, hosts: [HostItem]) {
         typed = text
         switch HostAddress.parse(text) {
-        case nil: parseProblem = nil
+        // Emptied: nothing it read before still counts, so Add can't send hidden values.
+        case nil: parseProblem = .noHost
         case .failure(let problem): parseProblem = problem
         case .success(let address):
             parseProblem = nil
@@ -43,8 +44,11 @@ struct HostDraft: Identifiable, Equatable {
         }
     }
 
-    /// A small field changed: it writes back into the big one.
-    mutating func edited() { typed = HostWords.target(fields) }
+    /// A small field changed: it writes back into the big one, which now reads what they hold.
+    mutating func edited() {
+        typed = HostWords.target(fields)
+        parseProblem = nil
+    }
 
     mutating func name(_ text: String) {
         fields.name = text
@@ -52,10 +56,27 @@ struct HostDraft: Identifiable, Equatable {
         if text.isEmpty { fields.name = fields.hostname }
     }
 
-    /// What stops Add: the field's problem first, then Core's rules on what the small fields hold.
-    var problem: HostAddress.Problem? {
+    /// What the address can't be: the big field's problem first, then Core's rules on what the small fields hold.
+    var addressProblem: HostAddress.Problem? {
         parseProblem ?? HostAddress.problem(user: fields.user, hostname: fields.hostname, port: fields.port)
     }
+
+    /// "A key in Ainkrad" with none picked (there are none yet).
+    var keyProblem: String? {
+        fields.auth.keyID?.isEmpty == true ? "Generate a key first, or pick another way to sign in." : nil
+    }
+
+    /// A forward with a port out of range or no far host, said under the forwards.
+    var forwardProblem: String? {
+        let bad = fields.forwards.contains {
+            !HostAddress.ports.contains($0.localPort) || !HostAddress.ports.contains($0.remotePort)
+                || !HostAddress.validHost($0.remoteHost)
+        }
+        return bad ? "Each forward needs a local port and a far host:port, ports from 1 to 65535." : nil
+    }
+
+    /// Add (and Save) wait until nothing is wrong; each problem is said where it is.
+    var canSave: Bool { addressProblem == nil && keyProblem == nil && forwardProblem == nil }
 
     /// Ready to send: a name (the host's, when none was typed) and a group.
     var ready: HostFields {
@@ -64,7 +85,6 @@ struct HostDraft: Identifiable, Equatable {
         if f.name.isEmpty { f.name = f.hostname }
         f.group = f.group.trimmingCharacters(in: .whitespaces)
         if f.group.isEmpty { f.group = HostDraft.defaultGroup }
-        f.forwards = f.forwards.filter { HostAddress.ports.contains($0.localPort) && !$0.remoteHost.isEmpty }
         f.options = f.options.filter { !$0.value.isEmpty }
         return f
     }
@@ -101,6 +121,23 @@ struct ImportDraft: Identifiable, Equatable {
     var found: SSHConfig.Found
     var picked: Set<String>
     var group: String
+    /// Hosts whose jump host stays out: they connect straight, as the person chose.
+    var straight: Set<String> = []
+
+    /// Where a picked host's `ProxyJump` leads. Never dropped without a word: `left` and `missing` wait for a choice.
+    enum Jump: Equatable {
+        case none
+        /// A host Ainkrad has (its name).
+        case known(String)
+        /// Another host of this import, picked too.
+        case along(String)
+        /// Defined in this file but not picked: import it too, or connect straight.
+        case left(String)
+        /// Neither in Ainkrad nor in this file: it can only connect straight.
+        case missing(String)
+        /// The person chose to connect straight (the jump host as written).
+        case straight(String)
+    }
 
     init(found: SSHConfig.Found, hosts: [HostItem], group: String) {
         self.found = found
@@ -108,17 +145,47 @@ struct ImportDraft: Identifiable, Equatable {
         picked = Set(found.entries.filter { !SSHConfig.isAdded($0, among: hosts) }.map(\.alias))
     }
 
-    /// What to send: the picked hosts in the group chosen, each `ProxyJump` as the name of its jump host, when that host
-    /// comes in this import (by its alias) or is in Ainkrad already; Core links them.
+    /// A host picked or not; picking one also picks its jump host when this file defines it and Ainkrad lacks it.
+    mutating func pick(_ alias: String, _ on: Bool, hosts: [HostItem]) {
+        guard on else {
+            picked.remove(alias)
+            return
+        }
+        picked.insert(alias)
+        if case .left(let jump) = self.jump(of: alias, hosts: hosts), !straight.contains(alias) { picked.insert(jump) }
+    }
+
+    func jump(of alias: String, hosts: [HostItem]) -> Jump {
+        guard let jump = found.entries.first(where: { $0.alias == alias })?.jump else { return .none }
+        if straight.contains(alias) { return .straight(jump) }
+        if picked.contains(jump) { return .along(jump) }
+        if let host = SSHConfig.jumpTarget(jump, among: hosts) { return .known(host.name) }
+        if found.entries.contains(where: { $0.alias == jump }) { return .left(jump) }
+        return .missing(jump)
+    }
+
+    /// Ready when every picked host's jump host is settled (none waits on a choice).
+    func ready(hosts: [HostItem]) -> Bool {
+        !picked.isEmpty
+            && picked.allSatisfy { alias in
+                switch jump(of: alias, hosts: hosts) {
+                case .left, .missing: false
+                default: true
+                }
+            }
+    }
+
+    /// What to send: the picked hosts in the group chosen, each with its jump host's name (Core links it), none for a
+    /// host that connects straight.
     func items(hosts: [HostItem]) -> [ImportItem] {
-        let picked = found.entries.filter { self.picked.contains($0.alias) }
-        let aliases = Set(picked.map(\.alias))
-        return picked.map { entry in
+        found.entries.filter { picked.contains($0.alias) }.map { entry in
             var fields = entry.fields
             fields.group = group
-            let jump = entry.jump.flatMap { jump in
-                aliases.contains(jump) ? jump : SSHConfig.jumpTarget(jump, among: hosts)?.name
-            }
+            let jump: String? =
+                switch jump(of: entry.alias, hosts: hosts) {
+                case .known(let name), .along(let name): name
+                default: nil
+                }
             return ImportItem(fields: fields, jump: jump)
         }
     }

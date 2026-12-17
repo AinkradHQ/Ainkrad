@@ -42,6 +42,9 @@ enum RelativeAge {
         }
     }
 
+    /// "Thu 16:17", or "Thu 4:17 PM" on a Mac set to 12-hour time: when something started, in the person's own clock.
+    static func clock(_ date: Date) -> String { date.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
+
     /// "just now", "4 min ago", "3 h ago", "Yesterday", "3 days ago", then the date: in a sentence.
     static func ago(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
         switch span(date, now: now, calendar: calendar) {

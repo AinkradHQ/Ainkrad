@@ -19,7 +19,7 @@ struct TimelineIsland: View {
         let fit = max(1, Int((width + Tiles.gap) / (Tiles.width + Tiles.gap)))
         let shown = TimelineColumn.window(count: columns.count, fit: fit, offset: state.offset)
         let canEarlier = shown.lowerBound > 0 || state.next != nil
-        Island(
+        CoreIsland(
             "Timeline",
             subtitle: width > Tiles.roomy ? "Every AI Session, branch and pull request, as it happened" : nil,
             fill: true
@@ -46,11 +46,11 @@ struct TimelineIsland: View {
                         width = $0
                     }
                 if let failed = state.failed {
-                    IslandNote(failed)
+                    CoreIslandNote(failed)
                 } else if !state.loaded {
-                    IslandNote("Loading the timeline…")
+                    CoreIslandNote("Loading the timeline…")
                 } else if columns.isEmpty {
-                    IslandNote(
+                    CoreIslandNote(
                         model.sessions(of: project.id).isEmpty
                             ? "The timeline fills in as AI Sessions run, with every branch and pull request they make in each repo."
                             : "Nothing happened in this time.")

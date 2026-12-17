@@ -78,7 +78,7 @@ enum HostShelf {
 
 /// Hosts' own keys, in one table: the binding and the words shown for it, wherever they show (hidden buttons, menus,
 /// key hints, help).
-enum HostKey: CaseIterable {
+enum HostKey {
     case find, back, openPage, edit, delete, connect
 
     var combo: KeyCombo {

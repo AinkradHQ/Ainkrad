@@ -143,14 +143,13 @@ struct HostParsingTests {
 
     @Test func keyAndStateWords() {
         let key = SshKeyItem(
-            id: "k1", name: "deploy", type: "ed25519", publicKey: "", fingerprint: "", createdAt: .now, usedBy: 1)
+            id: "k1", name: "deploy", type: "ed25519", publicKey: "", fingerprint: "", usedBy: 1)
         #expect(HostWords.keyChip(.key(id: "k1"), keys: [key]) == "Key: deploy")
         #expect(HostWords.keyChip(.agent, keys: []) == "Agent")
         #expect(HostWords.signsIn(.password, keys: []) == "Password at the prompt")
         #expect(HostWords.reach(.offline) == ("Offline", .caution))
         #expect(HostWords.reach(.unknown).word == "Not checked yet")
         #expect(HostWords.lastConnected(nil, now: .now) == "Never")
-        #expect(HostWords.duration(46 * 60) == "46 min" && HostWords.duration(125 * 60) == "2 h 5 min")
     }
 
     @Test func theSummaryCountsHostsAndGroups() {
@@ -169,5 +168,86 @@ struct HostParsingTests {
             line.contains(
                 "ssh-copy-id -f -i \"$d/key.pub\" -p 2222 -o ProxyJump=ubuntu@bastion.lab:22 ubuntu@10.0.4.12"))
         #expect(line.hasSuffix("rm -rf \"$d\""))
+    }
+
+    // MARK: Audit fixes (2026-12-17)
+
+    /// H-6, H-11: an emptied big field blocks Add; a small field that fixes a parse problem clears it.
+    @Test func anEmptiedFieldBlocksAddAndAFixClearsTheProblem() {
+        var draft = HostDraft()
+        draft.type("deploy@web", hosts: [])
+        #expect(draft.canSave)
+        draft.type("", hosts: [])
+        #expect(!draft.canSave)
+        draft.type("web:abc", hosts: [])
+        #expect(draft.addressProblem == .port)
+        draft.fields.hostname = "web"
+        draft.fields.port = 2222
+        draft.edited()
+        #expect(draft.canSave && draft.typed == "deploy@web:2222")
+    }
+
+    /// H-7, H-8: no key picked, or a forward without a far port, block Add with words.
+    @Test func noKeyOrAnUnfinishedForwardBlockAdd() {
+        var draft = HostDraft()
+        draft.type("deploy@web", hosts: [])
+        draft.fields.auth = .key(id: "")
+        #expect(draft.keyProblem != nil && !draft.canSave)
+        draft.fields.auth = .agent
+        draft.fields.forwards = [HostForward(localPort: 5433, remoteHost: "localhost", remotePort: 0)]
+        #expect(draft.forwardProblem != nil && !draft.canSave)
+        draft.fields.forwards[0].remotePort = 5432
+        #expect(draft.canSave)
+    }
+
+    /// H-14: IPv6 is bracketed where a port follows, and the address reads back the same.
+    @Test func ipv6IsBracketedAndRoundTrips() {
+        let f = HostFields(user: "root", hostname: "2001:db8::1", port: 2200)
+        #expect(HostWords.target(f) == "root@[2001:db8::1]:2200")
+        #expect(HostWords.fullTarget(HostFields(hostname: "::1")) == "[::1]:22")
+        #expect(parse(HostWords.target(f)) == HostAddress(user: "root", hostname: "2001:db8::1", port: 2200))
+        let plain = HostFields(user: "root", hostname: "2001:db8::1")
+        #expect(parse(HostWords.target(plain)) == HostAddress(user: "root", hostname: "2001:db8::1", port: 22))
+    }
+
+    /// H-19: a -J matches the port too.
+    @Test func aJumpMatchesItsPort() {
+        let a = HostItem(id: "a", fields: HostFields(name: "a", hostname: "127.0.0.1", port: 2299))
+        let b = HostItem(id: "b", fields: HostFields(name: "b", hostname: "127.0.0.1", port: 22))
+        #expect(SSHConfig.jumpTarget("127.0.0.1:2299", among: [b, a])?.id == "a")
+        #expect(SSHConfig.jumpTarget("127.0.0.1", among: [a, b])?.id == "b")
+    }
+
+    /// H-36: marks match whole words.
+    @Test func marksMatchWholeWords() {
+        #expect(HostWords.symbol(os: "alpine") == "server.rack")
+        #expect(HostWords.symbol(os: "Raspberry Pi OS") == "cpu" && HostWords.symbol(os: "raspbian") == "cpu")
+        #expect(HostWords.symbol(os: "macos") == "laptopcomputer")
+    }
+
+    /// H-2: a ProxyJump is never dropped without a word: one defined in the file comes along, one that isn't must be
+    /// chosen as "connect straight" before Import.
+    @Test func importJumpHostsAreNeverDroppedSilently() {
+        let text = """
+            Host lab-nas
+                HostName 192.168.50.30
+                ProxyJump bastion
+            Host bastion
+                HostName bastion.lab
+            Host far
+                ProxyJump nowhere
+            """
+        var draft = ImportDraft(found: SSHConfig.parse(text), hosts: [], group: "Lab")
+        #expect(draft.jump(of: "lab-nas", hosts: []) == .along("bastion"))
+        draft.pick("bastion", false, hosts: [])
+        #expect(draft.jump(of: "lab-nas", hosts: []) == .left("bastion"))
+        draft.pick("lab-nas", true, hosts: [])
+        #expect(draft.picked.contains("bastion"))
+        #expect(draft.jump(of: "far", hosts: []) == .missing("nowhere") && !draft.ready(hosts: []))
+        draft.straight.insert("far")
+        #expect(draft.ready(hosts: []))
+        let items = draft.items(hosts: [])
+        #expect(items.first { $0.fields.name == "lab-nas" }?.jump == "bastion")
+        #expect(items.first { $0.fields.name == "far" }?.jump == nil)
     }
 }

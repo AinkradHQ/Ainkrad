@@ -42,6 +42,7 @@ final class HostsModel {
     private(set) var rise = 0
 
     @ObservationIgnored private var asked: [String: Date] = [:]
+    @ObservationIgnored private var answeredAddHost = 0
     @ObservationIgnored private var noteSaves: [String: Task<Void, Never>] = [:]
 
     init(stores: CoreStores, source: any HostsSource, terminals: TerminalsModel, defaults: UserDefaults = .standard) {
@@ -158,7 +159,12 @@ final class HostsModel {
 
     // MARK: Reachability
 
-    /// The shelf showed: each host not checked in the last minute is asked about once, never again in a loop.
+    /// What, when it changes, has the shelf check again: the hosts (a new one) and the machine that checks (one that
+    /// came online, or the stores' first load). Each host is still asked at most once a minute.
+    var checkKey: [String] { hosts.map(\.id) + [connectMachine?.id ?? ""] }
+
+    /// The shelf showed (or `checkKey` changed): each host not checked in the last minute is asked about once, never
+    /// again in a loop.
     func checkOnShow() {
         guard Prefs.hostsCheckOnShow.read(defaults) else { return }
         for host in hosts { check(host.id) }
@@ -175,6 +181,13 @@ final class HostsModel {
 
     // MARK: Changing hosts
 
+    /// The shell's Add Host… (⌃⌘H, the launcher), answered once each, also by a Hosts window that opens because of it.
+    func answerAddHost(_ request: Int) {
+        guard request != answeredAddHost else { return }
+        answeredAddHost = request
+        if request > 0 { add() }
+    }
+
     /// Add Host…: in the group asked for, and in the project the shelf is filtered by.
     func add(group: String? = nil) {
         var fields = HostFields()
@@ -184,6 +197,13 @@ final class HostsModel {
     }
 
     private var selectionGroup: String? { host(selection)?.group }
+
+    /// Changes the open sheet's draft through a copy: writing `draft?.x = …` in place crashed twice (exclusivity).
+    func editDraft(_ change: (inout HostDraft) -> Void) {
+        guard var copy = draft else { return }
+        change(&copy)
+        draft = copy
+    }
 
     /// Edit…, ⌘E; Add Forward… opens it at Advanced.
     func edit(_ id: String? = nil, advanced: Bool = false) {
@@ -195,7 +215,7 @@ final class HostsModel {
 
     /// Add Host's Return (or ⌘Return, which connects too) and Edit Host's Save.
     func save(connecting: Bool = false) {
-        guard let draft, draft.problem == nil else { return }
+        guard let draft, draft.canSave else { return }
         let fields = draft.ready
         self.draft = nil
         Task {
@@ -266,6 +286,13 @@ final class HostsModel {
     /// ponytail: the delete waits the toast's lifetime, as Terminals' Close does.
     func delete(_ id: String? = nil) {
         guard let host = host(id ?? pageID ?? quickID ?? selection) else { return }
+        // Core refuses to delete a jump host still in use: say so at once, instead of hiding it for the Undo window.
+        let jumpers = hosts.filter { $0.fields.jumpHostID == host.id }.map(\.name)
+        guard jumpers.isEmpty else {
+            let who = jumpers.count == 1 ? "\(jumpers[0]) jumps" : "\(jumpers.joined(separator: ", ")) jump"
+            showToast(ToastItem("Unable to delete \(host.name): \(who) through it. Change that first.", kind: .warn))
+            return
+        }
         hidden.insert(host.id)
         dropStale()
         let delete = Task { [weak self] in

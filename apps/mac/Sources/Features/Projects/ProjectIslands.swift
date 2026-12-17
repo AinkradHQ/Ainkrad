@@ -3,58 +3,6 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
-/// One island of the project page (the mockup's `.isl`): a plain well with its title, an optional count and line, and
-/// actions on the right. Filling a fixed height (three columns), its content scrolls on its own.
-struct Island<Accessory: View, Content: View>: View {
-    let title: String
-    var count: Int?
-    var subtitle: String?
-    let fill: Bool
-    let accessory: Accessory
-    let content: Content
-
-    init(
-        _ title: String, count: Int? = nil, subtitle: String? = nil, fill: Bool,
-        @ViewBuilder accessory: () -> Accessory,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.title = title
-        self.count = count
-        self.subtitle = subtitle
-        self.fill = fill
-        self.accessory = accessory()
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.s2) {
-            HStack(spacing: Space.s2) {
-                Text(title).coreFont(size: MacTextSize.headline, weight: .semibold).foregroundStyle(GlassInk.primary)
-                    .lineLimit(1).accessibilityAddTraits(.isHeader)
-                if let count { CountBadge(count, tone: .neutral, showsZero: true) }
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary).lineLimit(1)
-                }
-                Spacer(minLength: Space.s2)
-                accessory
-            }
-            .frame(minHeight: MacSize.controlMd)
-            if fill {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollIndicators(.automatic)
-                .frame(maxHeight: .infinity)
-            } else {
-                VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding(Space.s4)
-        .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
-        .coreIsland()
-    }
-}
-
 /// A group's heading in an island: "Needs you 1" in amber, or "Working 2".
 struct GroupLabel: View {
     let title: String
@@ -76,19 +24,6 @@ struct GroupLabel: View {
         .padding(.top, Space.s3)
         .padding(.bottom, Space.s1)
         .padding(.horizontal, Space.s2)
-    }
-}
-
-/// A quiet sentence in an island: an empty or loading state.
-struct IslandNote: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, Space.s2)
-            .padding(.vertical, Space.s2)
     }
 }
 
@@ -264,7 +199,7 @@ struct PulseIsland: View {
         // An item acted on shows as its done row instead, until Undo brings it back.
         let done = model.page.done
         health.items.removeAll { item in done.contains { $0.id == item.id } }
-        return Island("Pulse", fill: fill) {
+        return CoreIsland("Pulse", fill: fill) {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: Space.s2) {

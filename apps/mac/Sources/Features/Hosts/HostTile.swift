@@ -61,7 +61,7 @@ struct HostTile: View {
         .background {
             CoreSelectionFill(selected: selected, hover: hover, id: "hosts.tile", glide: glide, radius: Radius.pane)
         }
-        .modifier(MorphIsland(id: host.id, morph: morph))
+        .coreIsland(matching: host.id, in: morph)
         .contentShape(coreShape(Radius.pane))
         // Lifts 2 pt under the pointer; Reduce Motion keeps it still.
         .offset(y: hover ? coreMove(reduce, -Space.half) : 0)  // grid: ok hover lift, motion only
@@ -79,21 +79,6 @@ struct HostTile: View {
         .accessibilityAction { model.glance(host.id) }
         .accessibilityAction(named: "Connect") { model.connect(host.id) }
         .accessibilityAction(named: "Open Page") { model.openPage(host.id) }
-    }
-}
-
-/// A tile and its page's header on the shared island (its fill and rim, on the content itself, as the pane and the
-/// rail use it), matched so one morphs into the other (no namespace under Reduce Motion: they crossfade).
-struct MorphIsland: ViewModifier {
-    let id: String
-    let morph: Namespace.ID?
-
-    func body(content: Content) -> some View {
-        if let morph {
-            content.coreIsland().matchedGeometryEffect(id: id, in: morph)
-        } else {
-            content.coreIsland()
-        }
     }
 }
 

@@ -28,18 +28,18 @@ struct HostSheet: View {
                     }
                 }
                 .scrollIndicators(.automatic)
-                .frame(maxHeight: Space.s8 * 18)
+                .frame(maxHeight: HostsLayout.sheetScroll)
                 .fixedSize(horizontal: false, vertical: true)
             } footer: {
                 CoreDialogFooter(
                     cancel: CoreAction("Cancel", key: .cancel) { model.draft = nil },
-                    // Greyed out while the address can't be added; the reason shows under the field.
-                    primary: CoreAction(editing ? "Save" : "Add Host", key: .primary, enabled: draft.problem == nil) {
+                    // Greyed out while something can't be added; each reason shows where it is.
+                    primary: CoreAction(editing ? "Save" : "Add Host", key: .primary, enabled: draft.canSave) {
                         model.save()
                     },
                     alternate: editing
                         ? nil
-                        : CoreAction("Add and Connect", key: .command, enabled: draft.problem == nil) {
+                        : CoreAction("Add and Connect", key: .command, enabled: draft.canSave) {
                             model.save(connecting: true)
                         }
                 )
@@ -48,18 +48,11 @@ struct HostSheet: View {
         }
     }
 
-    /// Changes the draft through a copy: writing `model.draft?.x = …` in place crashed twice (exclusivity).
-    private func edit(_ change: (inout HostDraft) -> Void) {
-        guard var draft = model.draft else { return }
-        change(&draft)
-        model.draft = draft
-    }
-
     private func binding<V>(_ path: WritableKeyPath<HostFields, V>, writesBack: Bool = true) -> Binding<V> {
         Binding(
             get: { model.draft?.fields[keyPath: path] ?? HostFields()[keyPath: path] },
             set: { value in
-                edit {
+                model.editDraft {
                     $0.fields[keyPath: path] = value
                     if writesBack { $0.edited() }
                 }
@@ -70,7 +63,7 @@ struct HostSheet: View {
 
     private func big(_ draft: HostDraft) -> some View {
         let typed = Binding(
-            get: { model.draft?.typed ?? "" }, set: { text in edit { $0.type(text, hosts: model.hosts) } })
+            get: { model.draft?.typed ?? "" }, set: { text in model.editDraft { $0.type(text, hosts: model.hosts) } })
         return VStack(alignment: .leading, spacing: Space.s1) {
             CoreTextField(
                 "", placeholder: "deploy@web-1.example.com:22", text: typed, mono: true, prefix: "ssh"
@@ -78,7 +71,7 @@ struct HostSheet: View {
             .focused(by: $typing)
             .onSubmit { model.save() }
             .accessibilityLabel("Address, as typed after ssh")
-            if let problem = draft.problem, !draft.typed.isEmpty { CoreFieldError(problem.words) }
+            if let problem = draft.addressProblem, !draft.typed.isEmpty { CoreFieldError(problem.words) }
         }
     }
 
@@ -87,23 +80,24 @@ struct HostSheet: View {
             get: { model.draft.map { "\($0.fields.port)" } ?? "" },
             set: { text in
                 if let n = Int(text.filter(\.isNumber)) {
-                    edit {
+                    model.editDraft {
                         $0.fields.port = n
                         $0.edited()
                     }
                 }
             })
-        let name = Binding(get: { model.draft?.fields.name ?? "" }, set: { text in edit { $0.name(text) } })
+        let name = Binding(get: { model.draft?.fields.name ?? "" }, set: { text in model.editDraft { $0.name(text) } })
         return Grid(alignment: .leading, horizontalSpacing: Space.s3, verticalSpacing: Space.s2) {
             GridRow {
-                label("Name")
+                hostFieldLabel("Name")
                 CoreTextField(
                     "", placeholder: draft.fields.hostname.isEmpty ? "web-1" : draft.fields.hostname, text: name)
             }
             GridRow {
-                label("Address")
+                hostFieldLabel("Address")
                 HStack(spacing: Space.s1h) {
                     CoreTextField("", placeholder: "user", text: binding(\.user), mono: true)
+                        .frame(minWidth: HostsLayout.userField)
                     Text("@").foregroundStyle(GlassInk.tertiary)
                     CoreTextField("", placeholder: "host", text: binding(\.hostname), mono: true).layoutPriority(1)
                     Text(":").foregroundStyle(GlassInk.tertiary)
@@ -111,29 +105,29 @@ struct HostSheet: View {
                 }
             }
             GridRow {
-                label("Group")
+                hostFieldLabel("Group")
                 group(draft)
             }
             if !model.stores.projects.records.isEmpty {
                 GridRow {
-                    label("Projects")
-                    ProjectPicker(picked: draft.fields.projects) { id in
-                        edit { d in
-                            if d.fields.projects.contains(id) {
-                                d.fields.projects.removeAll { $0 == id }
-                            } else {
-                                d.fields.projects.append(id)
+                    hostFieldLabel("Projects")
+                    // A host is in any number of projects: each chip turns on and off.
+                    CoreFlow(spacing: Space.s1h) {
+                        ForEach(model.stores.projects.records) { project in
+                            CoreTokenChip(project.name, on: draft.fields.projects.contains(project.id)) {
+                                model.editDraft { d in
+                                    if d.fields.projects.contains(project.id) {
+                                        d.fields.projects.removeAll { $0 == project.id }
+                                    } else {
+                                        d.fields.projects.append(project.id)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    private func label(_ text: String) -> some View {
-        Text(text).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
-            .frame(width: HostsLayout.label, alignment: .leading)
     }
 
     /// The groups hosts are in, and New Group… for a name of your own.
@@ -149,9 +143,9 @@ struct HostSheet: View {
                     set: { value in
                         if value == Self.newGroupTag {
                             newGroup = true
-                            edit { $0.fields.group = "" }
+                            model.editDraft { $0.fields.group = "" }
                         } else {
-                            edit { $0.fields.group = value }
+                            model.editDraft { $0.fields.group = value }
                         }
                     }),
                 options: groups.map { CoreSelectOption($0, $0, symbol: "folder") }
@@ -170,17 +164,20 @@ struct HostSheet: View {
                 "This machine’s keys and agent",
                 subtitle: "Whatever ssh on the machine already uses: ~/.ssh and ssh-agent.",
                 selected: auth == .agent
-            ) { edit { $0.fields.auth = .agent } }
+            ) { model.editDraft { $0.fields.auth = .agent } }
             RadioRow(
                 "A key in Ainkrad",
                 subtitle: "Stored encrypted on Core and sent to the machine only while you’re connected.",
                 selected: auth.keyID != nil
-            ) { edit { $0.fields.auth = .key(id: model.keys.first?.id ?? "") } }
-            if auth.keyID != nil { storedKey(draft) }
+            ) { model.editDraft { $0.fields.auth = .key(id: model.keys.first?.id ?? "") } }
+            if auth.keyID != nil {
+                storedKey(draft)
+                if let problem = draft.keyProblem { CoreFieldError(problem).padding(.leading, Space.s3) }
+            }
             RadioRow(
                 "Password at the prompt", subtitle: "ssh asks in the terminal. Ainkrad never stores it.",
                 selected: auth == .password
-            ) { edit { $0.fields.auth = .password } }
+            ) { model.editDraft { $0.fields.auth = .password } }
         }
     }
 
@@ -192,7 +189,7 @@ struct HostSheet: View {
                     nil,
                     selection: Binding(
                         get: { model.draft?.fields.auth.keyID ?? "" },
-                        set: { id in edit { $0.fields.auth = .key(id: id) } }),
+                        set: { id in model.editDraft { $0.fields.auth = .key(id: id) } }),
                     options: model.keys.map { CoreSelectOption($0.id, $0.name, symbol: "key", note: $0.type) },
                     accessibilityLabel: "Key")
             }
@@ -200,7 +197,9 @@ struct HostSheet: View {
                 making = true
                 let name = (draft.fields.name.isEmpty ? draft.fields.hostname : draft.fields.name) + "-ed25519"
                 Task {
-                    if let key = await model.generateKey(named: name) { edit { $0.fields.auth = .key(id: key.id) } }
+                    if let key = await model.generateKey(named: name) {
+                        model.editDraft { $0.fields.auth = .key(id: key.id) }
+                    }
                     making = false
                 }
             }
@@ -214,7 +213,7 @@ struct HostSheet: View {
 
     @ViewBuilder private func advanced(_ draft: HostDraft) -> some View {
         Button {
-            edit { $0.advanced.toggle() }
+            model.editDraft { $0.advanced.toggle() }
         } label: {
             HStack(spacing: Space.s2) {
                 CoreDisclosureChevron(open: draft.advanced)
@@ -229,4 +228,10 @@ struct HostSheet: View {
         .accessibilityValue(draft.advanced ? "Open" : "Closed")
         if draft.advanced { HostAdvancedFields() }
     }
+}
+
+/// A label in Add Host's left column, as tall as the field beside it: one look for the sheet and its Advanced part.
+@MainActor func hostFieldLabel(_ text: String) -> some View {
+    Text(text).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+        .frame(width: HostsLayout.label, height: MacSize.controlLg, alignment: .leading)
 }

@@ -87,7 +87,8 @@ enum SSHConfig {
         return hosts.first { $0.name == jump }
             ?? hosts.first { host in
                 guard let address else { return false }
-                return host.fields.hostname == address.hostname
+                // The port too (22 when left out): two hosts on one address can differ only by it.
+                return host.fields.hostname == address.hostname && host.fields.port == address.port
                     && (address.user.isEmpty || host.fields.user == address.user)
             }
     }

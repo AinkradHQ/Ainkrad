@@ -24,6 +24,8 @@ protocol HostsSource: AnyObject {
     func sessions(of id: String) -> [HostSession]
     /// Loads a host's recent sessions; a view that lists them asks when it shows.
     func loadSessions(of id: String) async
+    /// The last load of a host's recent sessions failed: the list says so instead of looking empty or old.
+    func sessionsFailed(of id: String) -> Bool
     /// One of Core's events, for what no store keeps (the recent sessions).
     func heard(_ event: Event)
 

@@ -19,7 +19,7 @@ struct ProjectSessionsPage: View {
     var body: some View {
         let all = model.sessions(of: project.id).filter { $0.archived != true }
         let list = all.filter(matches)
-        Island("AI Sessions", count: all.count, fill: true) {
+        CoreIsland("AI Sessions", count: all.count, fill: true) {
             CoreTabs(
                 "Show",
                 tabs: [
@@ -28,7 +28,8 @@ struct ProjectSessionsPage: View {
                 ], selection: $filter)
         } content: {
             if list.isEmpty {
-                IslandNote(all.isEmpty ? "No AI Sessions yet. Start one from the field above." : "No AI Sessions here.")
+                CoreIslandNote(
+                    all.isEmpty ? "No AI Sessions yet. Start one from the field above." : "No AI Sessions here.")
             }
             ForEach(list) { session in
                 WorkRow(title: session.title) {
@@ -120,7 +121,7 @@ struct ProjectBranchesPage: View {
                 && (kind == .all || (kind == .pullRequests ? $0.pr != nil || $0.merged != nil : $0.stale != nil))
         }
         let picked = stale.filter { model.page.picked.contains($0.id) }
-        Island("Branches & Pull Requests", fill: true) {
+        CoreIsland("Branches & Pull Requests", fill: true) {
             if !picked.isEmpty {
                 Button(picked.count == 1 ? "Delete 1 Branch…" : "Delete \(picked.count) Branches…") {
                     model.page.pulseDelete = false
@@ -154,11 +155,11 @@ struct ProjectBranchesPage: View {
                     CoreTab(.stale, "Stale", count: stale.isEmpty ? nil : "\(stale.count)"),
                 ], selection: $kind)
         } content: {
-            if facts == nil { IslandNote("Asking GitHub for the branches…") }
+            if facts == nil { CoreIslandNote("Asking GitHub for the branches…") }
             ForEach((facts?.repos ?? []).filter { $0.fetchState == .cantFetch }, id: \.repo) { repo in
-                IslandNote("Core can't fetch \(repo.repo): \(repo.reason ?? "GitHub didn't answer.")")
+                CoreIslandNote("Core can't fetch \(repo.repo): \(repo.reason ?? "GitHub didn't answer.")")
             }
-            if facts != nil && items.isEmpty { IslandNote("No branches here.") }
+            if facts != nil && items.isEmpty { CoreIslandNote("No branches here.") }
             ForEach(items) { item in row(item) }
         }
     }

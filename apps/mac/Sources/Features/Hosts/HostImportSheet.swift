@@ -29,7 +29,7 @@ struct HostImportSheet: View {
                             ForEach(draft.found.entries, id: \.alias) { entry in row(entry, draft: draft) }
                         }
                     }
-                    .frame(maxHeight: Space.s8 * 10)
+                    .frame(maxHeight: HostsLayout.importList)
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: Space.s3) {
                         Text("Add to group").foregroundStyle(GlassInk.secondary)
@@ -41,11 +41,11 @@ struct HostImportSheet: View {
             } footer: {
                 CoreDialogFooter(
                     cancel: CoreAction("Cancel", key: .cancel) { model.importing = nil },
-                    primary: draft.picked.isEmpty
-                        ? nil
-                        : CoreAction("Import \(HostWords.hosts(draft.picked.count).capitalized)", key: .primary) {
-                            model.runImport()
-                        })
+                    // Greyed out until every picked host's jump host is settled (each row says what it waits for).
+                    primary: CoreAction(
+                        "Import \(HostWords.hosts(draft.picked.count).capitalized)", key: .primary,
+                        enabled: draft.ready(hosts: model.hosts)
+                    ) { model.runImport() })
             }
         }
     }
@@ -66,23 +66,61 @@ struct HostImportSheet: View {
 
     private func row(_ entry: SSHConfig.Entry, draft: ImportDraft) -> some View {
         let added = SSHConfig.isAdded(entry, among: model.hosts)
+        let jump = draft.jump(of: entry.alias, hosts: model.hosts)
         // An IdentityFile stays on the machine: the host signs in with the machine's own keys.
-        let detail =
-            HostWords.target(entry.fields) + (entry.jump.map { " · via \($0)" } ?? "")
-            + (entry.identityFile ? " · this machine’s key" : "")
-        return HStack(spacing: Space.s2) {
-            CoreCheckbox(
-                entry.alias, detail: detail,
-                isOn: Binding(
-                    get: { model.importing?.picked.contains(entry.alias) ?? false },
-                    set: { on in edit { if on { $0.picked.insert(entry.alias) } else { $0.picked.remove(entry.alias) } }
-                    }),
-                mono: true
-            )
-            .disabled(added)
-            if added {
-                Text("Already added").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+        let detail = HostWords.target(entry.fields) + via(jump) + (entry.identityFile ? " · this machine’s key" : "")
+        return VStack(alignment: .leading, spacing: Space.s1) {
+            HStack(spacing: Space.s2) {
+                CoreCheckbox(
+                    entry.alias, detail: detail,
+                    isOn: Binding(
+                        get: { model.importing?.picked.contains(entry.alias) ?? false },
+                        set: { on in edit { $0.pick(entry.alias, on, hosts: model.hosts) } }),
+                    mono: true
+                )
+                .disabled(added)
+                if added {
+                    Text("Already added").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                }
             }
+            if draft.picked.contains(entry.alias) { choice(entry.alias, jump) }
+        }
+    }
+
+    /// The row's "via …" words for each kind of jump host.
+    private func via(_ jump: ImportDraft.Jump) -> String {
+        switch jump {
+        case .none: ""
+        case .known(let name): " · via \(name)"
+        case .along(let name): " · via \(name), imported too"
+        case .left(let name), .missing(let name): " · jumps via \(name)"
+        case .straight(let name): " · connects straight, without \(name)"
+        }
+    }
+
+    /// A jump host that isn't in Ainkrad: said in words, with the ways on (never dropped without a word).
+    @ViewBuilder private func choice(_ alias: String, _ jump: ImportDraft.Jump) -> some View {
+        switch jump {
+        case .left(let name):
+            CoreNotice(symbol: "arrow.turn.up.right", title: "\(name) isn’t in Ainkrad yet.", tone: .caution) {
+                Button("Import It Too") { edit { $0.picked.insert(name) } }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                Button("Connect Straight") { edit { $0.straight.insert(alias) } }
+                    .buttonStyle(CoreButtonStyle(.plain, size: .small))
+            }
+        case .missing(let name):
+            CoreNotice(
+                symbol: "arrow.turn.up.right", title: "\(name) isn’t in Ainkrad or this file.",
+                text: "Add it first, or import this host to connect straight.", tone: .caution
+            ) {
+                Button("Connect Straight") { edit { $0.straight.insert(alias) } }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            }
+        case .straight:
+            Button("Use the Jump Host") { edit { $0.straight.remove(alias) } }
+                .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                .padding(.leading, Space.s6)
+        default: EmptyView()
         }
     }
 }

@@ -12,7 +12,7 @@ struct ProjectSettingsPage: View {
 
     var body: some View {
         let repos = project.repoList
-        Island("Project Settings", fill: true) {
+        CoreIsland("Project Settings", fill: true) {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: Space.s3) {

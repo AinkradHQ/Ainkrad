@@ -58,19 +58,25 @@ struct KeysSheet: View {
             if what == .importing {
                 CoreTextArea(
                     "Private key", placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----", text: $privateKey,
-                    design: .monospaced)
+                    design: .monospaced, checksSpelling: false)
                 Text("A key with a passphrase stays encrypted: ssh asks for it in the terminal. Core never sees it.")
                     .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
             }
             HStack(spacing: Space.s2) {
                 Spacer()
-                Button("Cancel") { asking = nil }.buttonStyle(CoreButtonStyle(.secondary))
+                Button("Cancel") { stopAsking() }.buttonStyle(CoreButtonStyle(.secondary))
                 Button(what == .generate ? "Generate" : "Import") { finish(what) }
                     .buttonStyle(CoreButtonStyle(.prominent, busy: busy))
                     .disabled(
                         name.trimmingCharacters(in: .whitespaces).isEmpty || (what == .importing && privateKey.isEmpty))
             }
         }
+    }
+
+    /// Back to the buttons: the pasted private key goes at once, never kept for the next time.
+    private func stopAsking() {
+        asking = nil
+        privateKey = ""
     }
 
     private func finish(_ what: Asking) {
@@ -82,7 +88,7 @@ struct KeysSheet: View {
                 ? await model.generateKey(named: name) != nil
                 : await model.importKey(named: name, privateKey: privateKey)
             busy = false
-            if done { asking = nil }
+            if done { stopAsking() }
         }
     }
 
@@ -101,22 +107,8 @@ struct KeysSheet: View {
             Spacer(minLength: Space.s2)
             Button("Copy Public Key", systemImage: "doc.on.doc") { model.copyPublicKey(key) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-            // The main side installs on the host you came from (its page, or the selected tile); ⌄ picks another.
-            let target = model.host(model.pageID ?? model.selection)
-            CoreSplitButton(
-                target.map { "Install on \($0.name)" } ?? "Install on Host…", size: .small,
-                menu: model.hosts.map { host in
-                    CoreDropdownItem(
-                        host.name, id: host.id, symbol: HostWords.symbol(os: host.os),
-                        note: HostWords.target(host.fields)
-                    ) {
-                        model.install(key, on: host.id)
-                    }
-                },
-                menuLabel: "Pick the host to install it on"
-            ) { model.install(key, on: (target ?? model.hosts.first)?.id ?? "") }
-            .disabled(model.hosts.isEmpty)
-            .help("Adds the public key to the host’s authorized_keys with ssh-copy-id, in a terminal you can watch")
+            installButton(key)
+                .help("Adds the public key to the host’s authorized_keys with ssh-copy-id, in a terminal you can watch")
             CoreDropdown(items: [
                 CoreDropdownItem("Delete", symbol: "trash", destructive: true) { model.deleteKey(key) }
             ]) { CoreIconLabel("ellipsis") }
@@ -124,5 +116,23 @@ struct KeysSheet: View {
             .accessibilityLabel("More")
         }
         .padding(.vertical, Space.s2)
+    }
+
+    /// Install on the host you came from (its page, or the selected tile), ⌄ for another; with none, the button is the
+    /// host menu itself, so it never picks a host for you.
+    @ViewBuilder private func installButton(_ key: SshKeyItem) -> some View {
+        let menu = model.hosts.map { host in
+            CoreDropdownItem(
+                host.name, id: host.id, symbol: HostWords.symbol(os: host.os), note: HostWords.target(host.fields)
+            ) { model.install(key, on: host.id) }
+        }
+        if let target = model.host(model.pageID ?? model.selection) {
+            CoreSplitButton("Install on \(target.name)", size: .small, menu: menu, menuLabel: "Pick another host") {
+                model.install(key, on: target.id)
+            }
+        } else {
+            CoreDropdown(items: menu) { CoreButtonLabel("Install on Host…") }
+                .disabled(model.hosts.isEmpty)
+        }
     }
 }

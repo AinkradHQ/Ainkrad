@@ -25,7 +25,7 @@ extension HostsModel {
             title: Route.hosts.title,
             includes: { [stores] item in stores.terminals[item.id]?.hostId != nil },
             groups: { [stores, hosts] items in HostsModel.railGroups(items, stores: stores, hosts: hosts.hosts) },
-            add: ("Add a host" + Keys.of(.addHost), { [shell] in shell.run(.addHost) }))
+            add: ("Add a host" + Keys.of(.addHost), { [shell] in shell.run(.addHost) }), listEnds: false)
         hosts.openTerminal = { [own] id in own.open(id) }
         // Install on Host… runs in a plain shell, so it shows in Terminals, where a password prompt can be answered.
         hosts.runInTerminal = { [shell, terminals] command, machine, title in

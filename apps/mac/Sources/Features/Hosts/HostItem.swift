@@ -18,8 +18,8 @@ struct HostForward: Hashable, Sendable {
     var remoteHost: String
     var remotePort: Int
 
-    /// "5433 → localhost:5432".
-    var words: String { "\(localPort) → \(remoteHost):\(remotePort)" }
+    /// "5433 → localhost:5432": the one way a forward is written, in the quick view and on the page.
+    var words: String { "\(localPort) → \(HostWords.bracketed(remoteHost)):\(remotePort)" }
 }
 
 /// One extra `-o Name=value`, from the allow-list.
@@ -29,7 +29,8 @@ struct HostOption: Hashable, Sendable {
 }
 
 /// Whether a machine could reach the host the last time Core asked one: checked on show and on demand, never in a loop.
-enum HostReach: Hashable, Sendable { case reachable, offline, unknown }
+/// `behindJump`: it can't be dialled itself, and its outermost jump host answered.
+enum HostReach: Hashable, Sendable { case reachable, behindJump, offline, unknown }
 
 /// What a host is made of, as Add Host and Edit Host send it: everything but its id and what Core learns by itself.
 struct HostFields: Hashable, Sendable {
@@ -67,7 +68,6 @@ struct SshKeyItem: Identifiable, Hashable, Sendable {
     var type: String
     var publicKey: String
     var fingerprint: String
-    var createdAt: Date
     /// How many hosts sign in with it.
     var usedBy: Int
 }
@@ -86,14 +86,21 @@ struct HostSession: Identifiable, Hashable, Sendable {
 enum HostWords {
     /// "deploy@web-1.harbor.dev", with ":2222" only when the port isn't 22: what you'd type after ssh.
     static func target(_ f: HostFields) -> String {
-        let address = f.user.isEmpty ? f.hostname : "\(f.user)@\(f.hostname)"
-        return f.port == HostAddress.defaultPort ? address : "\(address):\(f.port)"
+        guard f.port != HostAddress.defaultPort else { return login(f, bracketed: false) }
+        return "\(login(f, bracketed: true)):\(f.port)"
+    }
+
+    /// An IPv6 address in brackets, where a port follows it (`[2001:db8::1]:2200`); any other host as it is.
+    static func bracketed(_ host: String) -> String { host.contains(":") ? "[\(host)]" : host }
+
+    /// "user@host", the host bracketed when asked (a port or a jump follows).
+    private static func login(_ f: HostFields, bracketed: Bool) -> String {
+        let host = bracketed ? Self.bracketed(f.hostname) : f.hostname
+        return f.user.isEmpty ? host : "\(f.user)@\(host)"
     }
 
     /// "ubuntu@10.0.4.12:22", the port always: the page header's exact address.
-    static func fullTarget(_ f: HostFields) -> String {
-        (f.user.isEmpty ? f.hostname : "\(f.user)@\(f.hostname)") + ":\(f.port)"
-    }
+    static func fullTarget(_ f: HostFields) -> String { "\(login(f, bracketed: true)):\(f.port)" }
 
     /// The command a person could paste: `ssh -J ubuntu@bastion.lab -p 2222 -L 5433:localhost:5432 deploy@web-3`. A
     /// stored key can't be pasted, so it is left out.
@@ -102,10 +109,10 @@ enum HostWords {
         if let jump { parts += ["-J", target(jump)] }
         if f.port != HostAddress.defaultPort { parts += ["-p", "\(f.port)"] }
         for forward in f.forwards {
-            parts += ["-L", "\(forward.localPort):\(forward.remoteHost):\(forward.remotePort)"]
+            parts += ["-L", "\(forward.localPort):\(bracketed(forward.remoteHost)):\(forward.remotePort)"]
         }
         for option in f.options { parts += ["-o", "\(option.name)=\(option.value)"] }
-        parts.append(f.user.isEmpty ? f.hostname : "\(f.user)@\(f.hostname)")
+        parts.append(login(f, bracketed: false))
         return parts.joined(separator: " ")
     }
 
@@ -131,6 +138,7 @@ enum HostWords {
     static func reach(_ reach: HostReach) -> (word: String, tone: Tone) {
         switch reach {
         case .reachable: ("Reachable", .neutral)
+        case .behindJump: ("Via jump host", .neutral)
         case .offline: ("Offline", .caution)
         case .unknown: ("Not checked yet", .neutral)
         }
@@ -153,22 +161,11 @@ enum HostWords {
 
     /// A mark for what the host runs: SF Symbols have no distro marks, so a system's kind of computer stands in.
     static func symbol(os: String?) -> String {
-        switch os?.lowercased() ?? "" {
-        case let s where s.hasPrefix("mac"): "laptopcomputer"
-        case let s where s.contains("raspbian") || s.contains("pi"): "cpu"
-        case let s where s.contains("windows"): "pc"
-        default: "server.rack"
-        }
-    }
-
-    /// "Mon 09:20", the start of a session in Recent.
-    static func started(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-    }
-
-    /// "46 min", "2 h 5 min".
-    static func duration(_ seconds: TimeInterval) -> String {
-        let minutes = max(1, Int(seconds / 60))
-        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h" + (minutes % 60 == 0 ? "" : " \(minutes % 60) min")
+        // Whole words, so "alpine" isn't a Raspberry Pi.
+        let words = Set((os ?? "").lowercased().split { !$0.isLetter }.map(String.init))
+        if words.contains(where: { $0.hasPrefix("mac") }) { return "laptopcomputer" }
+        if !words.isDisjoint(with: ["raspbian", "raspberry", "pi"]) { return "cpu" }
+        if words.contains("windows") { return "pc" }
+        return "server.rack"
     }
 }

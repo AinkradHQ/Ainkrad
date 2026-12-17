@@ -33,8 +33,12 @@ struct HostsScreen: View {
             guard press.modifiers == .command else { return .ignored }
             return shelfKey { model.openPage() }
         }
-        .onKeyPress(.leftArrow) { shelfKey { model.move(-1) } }
-        .onKeyPress(.rightArrow) { shelfKey { model.move(1) } }
+        .onKeyPress(.leftArrow, phases: .down) { press in
+            press.modifiers.isEmpty ? shelfKey { model.move(-1) } : .ignored
+        }
+        .onKeyPress(.rightArrow, phases: .down) { press in
+            press.modifiers.isEmpty ? shelfKey { model.move(1) } : .ignored
+        }
         .onKeyPress(.return, phases: .down) { press in
             guard focused, !(NSApp.keyWindow?.firstResponder is NSText), model.terminals.openID == nil,
                 press.modifiers.isEmpty
@@ -64,7 +68,7 @@ struct HostsScreen: View {
         }
         .background { keys }
         .onChange(of: model.hosts.map(\.id)) { model.dropStale() }
-        .onChange(of: shell.addHostRequest) { model.add() }
+        .onChange(of: shell.addHostRequest, initial: true) { model.answerAddHost(shell.addHostRequest) }
         .onChange(of: findFocused) { model.searching = findFocused }
         .sheet(item: $model.draft) { _ in HostSheet() }
         .sheet(item: $model.importing) { _ in HostImportSheet() }
@@ -105,18 +109,23 @@ struct HostsScreen: View {
 /// Hosts' sizes (the mockup's `.tiles`, `.apanel`, `.hphead`).
 enum HostsLayout {
     /// A tile's narrowest: four to a row at 1400, three at 1100.
-    static let tileMin: CGFloat = 280
-    static let tileIcon: CGFloat = 44
-    static let pageIcon: CGFloat = 64
-    /// The quick view's width beside the shelf (narrower under 1100); at 640 it is a sheet from the bottom.
-    static let quickView: CGFloat = 340
-    static let quickViewMedium: CGFloat = 300
+    static let tileMin = Space.s8 * 8 + Space.s6
+    static let tileIcon = MacSize.controlLg + Space.s3
+    static let pageIcon = Space.s8 * 2
+    /// The quick view's width beside the shelf (narrower under 1100, still room for its two button columns); at 640 it
+    /// is a sheet over the shelf's bottom.
+    static let quickView = Space.s8 * 10 + Space.s5
+    static let quickViewMedium = Space.s8 * 10
     /// The machine picker beside a page's Connect, and Settings' select.
-    static let machinePicker: CGFloat = 200
-    static let settingsSelect: CGFloat = 240
-    /// The Add Host sheet's label column.
-    static let label: CGFloat = 96
-    static let portField: CGFloat = 72
+    static let machinePicker = Space.s8 * 6 + Space.s2
+    static let settingsSelect = Space.s8 * 7 + Space.s4
+    /// Add Host's label column, and its user and port fields' widths.
+    static let label = Space.s8 * 3
+    static let userField = Space.s8 * 3
+    static let portField = Space.s8 * 2 + Space.s2
+    /// The most a sheet's list shows before it scrolls: Add Host's form, Import's checklist.
+    static let sheetScroll = Space.s8 * 18
+    static let importList = Space.s8 * 10
     /// How many recent sessions are asked for (Core keeps the last 50).
     static let recentSessions = 20
 }
