@@ -43,10 +43,11 @@ fixture="$ROOT/packages/rust/runner/tests/fixtures/claude.jsonl"
 T="$(mktemp -d)"; db="ainkrad_e2e_$$"; port="$(free_port)"; repo_port="$(free_port)"
 url="http://127.0.0.1:$port"
 export AINKRAD_CLI_CONFIG="$T/cli.json" AINKRAD_MACHINE_DIR="$T/machine"
-core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid="" term_pids=""
+core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid="" term_pids="" sshd=""
 cleanup() {
   # shellcheck disable=SC2086 # unset pids drop out
   kill $term_pids $run_pid $second_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
+  [ -n "$sshd" ] && docker rm -f "$sshd" >/dev/null 2>&1
   docker exec ainkrad-pg dropdb --if-exists -U postgres "$db" >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -272,5 +273,78 @@ until_ 30 ended_as "$tid2" machine_restarted || fail "not ended as machine_resta
 done_with "$term_pids"; term_pids=""
 "$A" terminal end "$tid" >/dev/null || fail "couldn't remove $tid"
 pass "the machine's stop killed $tid2, which ended as machine_restarted"
+
+step "11. hosts: a key Core made logs ssh in to a real sshd, with a forward, then through a jump host"
+# banner <port>: an SSH server answers there.
+banner() { python3 -c 'import socket, sys; s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), 2); s.settimeout(2); sys.exit(s.recv(7) != b"SSH-2.0")' "$1"; }
+key_id="$("$A" api POST /ssh-keys '{"name":"e2e"}' | py 'd["id"]')" || fail "couldn't make a key"
+public_key="$("$A" keys --json | py "[k for k in d if k['id'] == '$key_id'][0]['public_key']")"
+ssh_port="$(free_port)"; fwd_port="$(free_port)"; sshd="ainkrad-e2e-sshd-$$"
+docker run -d -q --rm --name "$sshd" -p "127.0.0.1:$ssh_port:22" -e KEY="$public_key" alpine:3 sh -c '
+  apk add -q --no-cache openssh-server >/dev/null && ssh-keygen -A >/dev/null \
+  && adduser -D e2e && echo "e2e:$(head -c 18 /dev/urandom | base64)" | chpasswd >/dev/null \
+  && mkdir -m 700 /home/e2e/.ssh && echo "$KEY" > /home/e2e/.ssh/authorized_keys \
+  && chmod 600 /home/e2e/.ssh/authorized_keys && chown -R e2e /home/e2e/.ssh \
+  && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=yes -o PasswordAuthentication=no' >/dev/null \
+  || fail "couldn't start sshd in Docker"
+until_ 120 banner "$ssh_port" || fail "sshd didn't come up: $(docker logs "$sshd" 2>&1 | tail -5)"
+# ssh finds ~ from the user database, not HOME: a wrapper first on the machine's PATH keeps
+# this run's host keys in $T, never in ~/.ssh/known_hosts (the jump hop runs `ssh` from PATH
+# too). And no agent: only Core's key logs in.
+mkdir -p "$T/bin"
+# `exec -a ssh`: ssh starts the jump hop as its own argv[0], so that must find the wrapper.
+printf '#!/usr/bin/env bash\nexec -a ssh %s -o UserKnownHostsFile=%s "$@"\n' "$(command -v ssh)" "$T/known_hosts" > "$T/bin/ssh"
+chmod +x "$T/bin/ssh"
+kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
+env -u SSH_AUTH_SOCK PATH="$T/bin:$PATH" "$A" machine run >> "$T/machine.log" 2>&1 & machine_pid=$!
+until_ 60 online || fail "the machine didn't come back"
+"$A" host add "e2e@127.0.0.1:$ssh_port" --name box --key e2e >/dev/null || fail "host add failed"
+box_id="$("$A" hosts --json | py "[h for h in d if h['name'] == 'box'][0]['id']")"
+"$A" api PATCH "/hosts/$box_id" "{\"options\":{\"StrictHostKeyChecking\":\"accept-new\"},\"forwards\":[{\"local_port\":$fwd_port,\"remote_host\":\"127.0.0.1\",\"remote_port\":22}]}" >/dev/null \
+  || fail "couldn't set box's options"
+# host_terminal <host id> <field>: the field of that host's newest terminal.
+host_terminal() { "$A" terminals --all --json | py "([t for t in d if t.get('host_id') == '$1'] + [{}])[0].get('$2')"; }
+"$A" ssh box -m e2e-machine < "$T/one.in" > "$T/ssh.out" 2> "$T/ssh.err" & term_pids="$!"
+exec 3> "$T/one.in"
+printf "printf 'e2e-ssh:%%s\\\\n' \"\$(whoami)\"\n" >&3
+until_ 60 grep -q 'e2e-ssh:e2e' "$T/ssh.out" || fail "ssh didn't log in: $(cat "$T/ssh.out" "$T/ssh.err")"
+[ "$(host_terminal "$box_id" path)" = "$HOME" ] || fail "ssh doesn't run at home: $(host_terminal "$box_id" path)"
+files="$AINKRAD_MACHINE_DIR/term-files/$(host_terminal "$box_id" id)"
+host_field() { "$A" hosts --json | py "[h for h in d if h['id'] == '$1'][0].get('$2')"; }
+logged_in() { [ "$(host_field "$box_id" last_connected_at)" != None ]; }
+until_ 10 logged_in || fail "logging in didn't set box's last_connected_at"
+[ "$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$files/key")" = 0o600 ] \
+  || fail "the key isn't a private file in $files"
+until_ 30 banner "$fwd_port" || fail "the forward on $fwd_port doesn't reach the host's sshd"
+printf 'exit 7\n' >&3
+exec 3>&-
+done_with "$term_pids"; term_pids=""
+grep -q "exit code 7" "$T/ssh.err" || fail "ssh didn't say how it ended: $(cat "$T/ssh.err")"
+[ -e "$files" ] && fail "the terminal's files are still in $files"
+pass "box logged in with Core's key; the forward worked; its key file is gone"
+
+inner_id="$("$A" api POST /hosts "{\"name\":\"inner\",\"user\":\"e2e\",\"hostname\":\"127.0.0.1\",\"port\":22,\"auth\":{\"kind\":\"key\",\"key_id\":\"$key_id\"},\"jump_host_id\":\"$box_id\",\"options\":{\"StrictHostKeyChecking\":\"accept-new\"}}" | py 'd["id"]')" \
+  || fail "couldn't add the inner host"
+"$A" ssh inner -m e2e-machine < "$T/one.in" > "$T/jump.out" 2> "$T/jump.err" & term_pids="$!"
+exec 3> "$T/one.in"
+# Through the jump, the inner sshd sees the jump host itself (127.0.0.1) as the client.
+printf "printf 'e2e-jump:%%s\\\\n' \"\${SSH_CONNECTION%%%% *}\"\n" >&3
+until_ 60 grep -q 'e2e-jump:127.0.0.1' "$T/jump.out" || fail "the jump didn't work: $(cat "$T/jump.out" "$T/jump.err")"
+files="$AINKRAD_MACHINE_DIR/term-files/$(host_terminal "$inner_id" id)"
+[ -f "$files/ssh_config" ] || fail "no jump config in $files"
+[ "$("$A" api POST "/hosts/$inner_id/check" '{}' | py 'd["status"]')" = behind_jump ] \
+  || fail "inner isn't behind_jump: $(host_field "$inner_id" status)"
+printf 'exit\n' >&3
+exec 3>&-
+done_with "$term_pids"; term_pids=""
+[ -e "$files" ] && fail "the jump's files are still in $files"
+for where in "$T/core.log" "$T/machine.log"; do
+  grep -q "PRIVATE KEY" "$where" && fail "a private key is in $where"
+done
+docker exec ainkrad-pg pg_dump -U postgres "$db" | grep -q "PRIVATE KEY" && fail "a private key is in the database unencrypted"
+# ssh-keygen -F finds hashed entries too (Ubuntu's ssh_config hashes known_hosts).
+ssh-keygen -F "[127.0.0.1]:$ssh_port" -f "$T/known_hosts" >/dev/null \
+  || fail "ssh didn't keep this run's host keys in $T/known_hosts"
+pass "inner logged in through box; no private key in the logs or the database"
 
 ok "e2e passed"

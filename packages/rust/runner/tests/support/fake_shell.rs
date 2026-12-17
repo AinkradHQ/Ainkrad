@@ -8,6 +8,8 @@
 //! | `size` | `size:<cols>x<rows>` |
 //! | `env <NAME>` | `env:<NAME>=<value>` or `env:<NAME> unset` |
 //! | `pwd` | `pwd:<folder>` |
+//! | `args` | `args:<its arguments, joined by spaces>` |
+//! | `raw` | puts its terminal in raw mode, as ssh does once logged in; `raw` |
 //! | `flood <n>` | `n` × `x`, then `flooded` |
 //! | `title <text>` | sets the terminal's title (OSC 2) |
 //! | `fail <text>` | `<text>`, then exits with 1 |
@@ -36,6 +38,21 @@ fn main() {
                 Ok(value) => writeln!(out, "env:{arg}={value}").unwrap(),
                 Err(_) => writeln!(out, "env:{arg} unset").unwrap(),
             },
+            "args" => {
+                let args: Vec<String> = std::env::args().skip(1).collect();
+                writeln!(out, "args:{}", args.join(" ")).unwrap();
+            }
+            "raw" => {
+                let mut mode = rustix::termios::tcgetattr(std::io::stdin()).unwrap();
+                mode.make_raw();
+                rustix::termios::tcsetattr(
+                    std::io::stdin(),
+                    rustix::termios::OptionalActions::Now,
+                    &mode,
+                )
+                .unwrap();
+                writeln!(out, "raw").unwrap();
+            }
             "pwd" => writeln!(out, "pwd:{}", std::env::current_dir().unwrap().display()).unwrap(),
             "flood" => {
                 let n: usize = arg.parse().unwrap();

@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod event_log;
 pub mod events;
 pub mod github;
+pub mod hosts;
 pub mod http;
 pub mod hub;
 pub mod listeners;
@@ -28,6 +29,7 @@ pub mod session_machine;
 pub mod session_state;
 pub mod session_updates;
 pub mod sessions;
+pub mod ssh_keys;
 pub mod terminals;
 pub mod testing;
 

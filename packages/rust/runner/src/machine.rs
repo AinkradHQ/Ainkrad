@@ -9,13 +9,13 @@ use ainkrad_protocol::link::{Down, Up};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
-use crate::agents;
 use crate::join::platform;
 use crate::link::{self, Backoff, Stopped};
 use crate::session::Sessions;
 use crate::state::State;
 use crate::terminal::Terminals;
 use crate::{Error, Result};
+use crate::{agents, hosts};
 
 /// Runs the machine until it is stopped or removed from Core.
 pub fn run(state: &State) -> Result<()> {
@@ -122,6 +122,12 @@ impl Frames {
                     let reply = self.set_slots(req, slots, &hello).await;
                     let _ = self.to_core.send(reply).await;
                 }
+                Down::HostCheck { req, host, port } => {
+                    let up = self.to_core.clone();
+                    tokio::spawn(async move {
+                        let _ = up.send(hosts::check(req, &host, port).await).await;
+                    });
+                }
                 frame if frame.is_term() => self.terminals.handle(frame),
                 frame => self.sessions.handle(frame),
             }
@@ -174,6 +180,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionFiles { .. } => "session.files",
         Down::SessionRewind { .. } => "session.rewind",
         Down::RunnerSlots { .. } => "runner.slots",
+        Down::HostCheck { .. } => "host.check",
         Down::TermOpen(_) => "term.open",
         Down::TermInput(_) => "term.input",
         Down::TermResize(_) => "term.resize",

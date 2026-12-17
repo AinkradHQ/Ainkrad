@@ -45,7 +45,7 @@ pub(super) fn resolve(dir: &Path, folder: &Folder, within: Duration) -> Result<P
 }
 
 /// A repo name as one folder name.
-fn plain_name(name: &str) -> Result<&str, String> {
+pub(super) fn plain_name(name: &str) -> Result<&str, String> {
     let ok = !name.is_empty()
         && name != "."
         && name != ".."

@@ -67,6 +67,19 @@ pub fn machine_with(
     token: &str,
     open_within: Duration,
 ) -> (Terminals, tokio::task::JoinHandle<()>) {
+    machine_from(core_url, runner_id, token, |to_core| {
+        Terminals::new(&std::env::temp_dir(), "/bin/sh".into(), to_core).opening_within(open_within)
+    })
+}
+
+/// A machine whose terminals `make` builds, from the channel their frames go to Core on. Its
+/// other frames (`host.check`) are answered as the machine does.
+pub fn machine_from(
+    core_url: &str,
+    runner_id: &str,
+    token: &str,
+    make: impl FnOnce(mpsc::Sender<Up>) -> Terminals,
+) -> (Terminals, tokio::task::JoinHandle<()>) {
     let credentials = Credentials {
         core_url: core_url.into(),
         device_id: runner_id.to_owned().into(),
@@ -75,13 +88,15 @@ pub fn machine_with(
     };
     let (down, mut from_core) = mpsc::channel::<ainkrad_protocol::link::Down>(64);
     let (to_core, up) = mpsc::channel(256);
-    let terminals = Terminals::new(&std::env::temp_dir(), "/bin/sh".into(), to_core)
-        .opening_within(open_within);
+    let terminals = make(to_core.clone());
     let (marks, handles) = (terminals.clone(), terminals.clone());
     let task = laravel::task::spawn(async move {
         let frames = laravel::task::spawn(async move {
             while let Some(frame) = from_core.recv().await {
-                if frame.is_term() {
+                if let ainkrad_protocol::link::Down::HostCheck { req, host, port } = frame {
+                    let reply = ainkrad_runner::hosts::check(req, &host, port).await;
+                    let _ = to_core.send(reply).await;
+                } else if frame.is_term() {
                     handles.handle(frame);
                 }
             }

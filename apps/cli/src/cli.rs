@@ -151,6 +151,29 @@ pub enum Command {
     /// Open, attach to or end a terminal on a machine.
     #[command(subcommand, display_order = 26)]
     Terminal(TerminalCommand),
+    /// List hosts: the places you SSH into.
+    #[command(display_order = 27)]
+    Hosts,
+    /// Connect to a host: a terminal running ssh on a machine, attached here. Ctrl-] detaches.
+    ///
+    /// Example: ainkrad ssh web -m build-box
+    #[command(display_order = 28)]
+    Ssh {
+        /// The host's name or id.
+        name: String,
+        /// The machine ssh runs on; the only one online if left out.
+        #[arg(short, long)]
+        machine: Option<String>,
+        /// Use this size instead of this terminal's, as COLSxROWS.
+        #[arg(long, value_parser = crate::commands::terminals::parse_size)]
+        size: Option<(u16, u16)>,
+    },
+    /// Add a host.
+    #[command(subcommand, display_order = 29)]
+    Host(HostCommand),
+    /// List the SSH keys Core holds for hosts (never their private halves).
+    #[command(display_order = 23)]
+    Keys,
     /// List machines, online or not, with the agents ready on each.
     #[command(display_order = 31)]
     Machines,
@@ -273,6 +296,27 @@ pub enum TerminalCommand {
     End {
         /// The terminal id.
         id: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum HostCommand {
+    /// Add a host by its address. It logs in with the machine's own keys and ssh-agent, or
+    /// with a key Core holds (--key).
+    ///
+    /// Example: ainkrad host add deploy@web.example.com:2222 --name web --group Production
+    Add {
+        /// `user@host[:port]`; `[…]` around an IPv6 address with a port.
+        address: String,
+        /// What to call it; the host name if left out.
+        #[arg(long)]
+        name: Option<String>,
+        /// The shelf it goes on.
+        #[arg(long)]
+        group: Option<String>,
+        /// A key Core holds, by name (see `ainkrad keys`).
+        #[arg(long)]
+        key: Option<String>,
     },
 }
 

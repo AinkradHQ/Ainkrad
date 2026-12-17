@@ -38,8 +38,12 @@ async fn a_stopped_job_shows_as_paused_until_fg(app: Application) {
     let (token, _, id, core, _terminals) = running(&app).await;
     let mut viewer = Viewer::attach(&core, &token, &id, None).await;
     viewer.until_seen("live").await;
-    viewer.type_line("sleep 47151").await;
-    viewer.until_output("sleep 47151").await;
+    // The terminal echoes a typed line before the shell starts it: wait for the job itself to
+    // print (the echo holds `st%s` and `arted` apart), so TSTP reaches the job, not the shell.
+    viewer
+        .type_line("sh -c 'printf \"st%s\\n\" arted; exec sleep 47151'")
+        .await;
+    viewer.until_output("started").await;
     app.post(format!("/api/terminals/{id}/signal"))
         .token(&token)
         .json(json!({ "signal": "TSTP" }))

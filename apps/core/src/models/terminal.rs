@@ -81,6 +81,8 @@ pub struct Terminal {
     pub error: Option<String>,
     pub closes_at: Option<Timestamp>,
     pub ended_at: Option<Timestamp>,
+    /// The host it is an ssh session to.
+    pub host_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -114,6 +116,7 @@ impl Terminal {
             ended_at: self.ended_at,
             path: self.path.clone(),
             paused: live.paused,
+            host_id: self.host_id.clone().map(Into::into),
         }
     }
 

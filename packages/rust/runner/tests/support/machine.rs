@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use ainkrad_protocol::ids::TerminalId;
-use ainkrad_protocol::link::term::{Exit, FLUSH_AT, Folder, Input, Open};
+use ainkrad_protocol::link::term::{Exec, Exit, FLUSH_AT, Folder, Input, Open};
 use ainkrad_protocol::link::{Down, Up};
 use ainkrad_runner::terminal::Terminals;
 use tokio::sync::mpsc;
@@ -23,6 +23,8 @@ pub struct Machine {
     pub paused: std::collections::HashMap<TerminalId, bool>,
     /// The folder each terminal opened in (`term.opened`).
     pub opened: std::collections::HashMap<TerminalId, String>,
+    /// The terminals whose program said it logged in (`term.connected`).
+    pub connected: Vec<TerminalId>,
     _dir: tempfile::TempDir,
 }
 
@@ -40,12 +42,15 @@ impl Machine {
         let dir = tempfile::tempdir().unwrap();
         let (to_core, up) = mpsc::channel(64);
         Self {
-            terminals: Terminals::new(dir.path(), shell, to_core).opening_within(open_within),
+            terminals: Terminals::new(dir.path(), shell.clone(), to_core)
+                .opening_within(open_within)
+                .ssh_at(shell),
             up,
             seen: Default::default(),
             exits: Default::default(),
             lines: Default::default(),
             opened: Default::default(),
+            connected: Default::default(),
             paused: Default::default(),
             _dir: dir,
         }
@@ -56,12 +61,18 @@ impl Machine {
     }
 
     pub fn open(&self, folder: Folder) -> TerminalId {
+        self.open_with(folder, None)
+    }
+
+    /// Opens a terminal that runs `exec` (the scripted shell stands in for `ssh`).
+    pub fn open_with(&self, folder: Folder, exec: Option<Exec>) -> TerminalId {
         let term_id = TerminalId::generate();
         self.terminals.handle(Down::TermOpen(Open {
             term_id: term_id.clone(),
             folder,
             cols: 80,
             rows: 24,
+            exec,
         }));
         term_id
     }
@@ -101,6 +112,9 @@ impl Machine {
         if let Up::TermOpened(opened) = &frame {
             self.opened
                 .insert(opened.term_id.clone(), opened.path.clone());
+        }
+        if let Up::TermConnected(connected) = &frame {
+            self.connected.push(connected.term_id.clone());
         }
         if let Up::TermExit(exit) = &frame {
             self.exits.insert(exit.term_id.clone(), exit.clone());

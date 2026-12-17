@@ -4,8 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    devices, events, github, health, link, logins, me, pair, project_page, project_repos, projects,
-    runners, session_actions, session_history, sessions, terminals,
+    devices, events, github, health, host_connections, hosts, link, logins, me, pair, project_page,
+    project_repos, projects, runners, session_actions, session_history, sessions, ssh_keys,
+    terminals,
 };
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
@@ -103,6 +104,18 @@ pub fn routes(route: &mut Router) {
             route
                 .get("/terminals/{terminal}/attach", terminals::attach)
                 .middleware(Timeout::none());
+            route.get("/hosts", hosts::index);
+            route.post("/hosts", hosts::store);
+            route.post("/hosts/import", hosts::import);
+            route.get("/hosts/{host}", hosts::show);
+            route.patch("/hosts/{host}", hosts::update);
+            route.delete("/hosts/{host}", hosts::destroy);
+            route.post("/hosts/{host}/connect", hosts::connect);
+            route.post("/hosts/{host}/check", hosts::check);
+            route.get("/hosts/{host}/connections", host_connections::index);
+            route.get("/ssh-keys", ssh_keys::index);
+            route.post("/ssh-keys", ssh_keys::store);
+            route.delete("/ssh-keys/{id}", ssh_keys::destroy);
         });
 
     route

@@ -9,6 +9,7 @@ mod acp;
 pub mod agents;
 mod diff;
 pub mod github;
+pub mod hosts;
 pub mod join;
 pub mod link;
 pub mod logins;

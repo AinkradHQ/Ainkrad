@@ -64,6 +64,9 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "Terminal" => parses::<api::Terminal>(example),
         "TerminalFolder" => parses::<api::TerminalFolder>(example),
         "TerminalLine" => parses::<api::TerminalLine>(example),
+        "Host" => parses::<api::Host>(example),
+        "SshKey" => parses::<api::SshKey>(example),
+        "HostConnection" => parses::<api::HostConnection>(example),
         _ => return None,
     })
 }
