@@ -60,6 +60,11 @@ jobs:
         if: steps.rust.outputs.present == 'true'
         run: cargo deny --manifest-path config/rust/Cargo.toml --config .github/deny.toml check
 
+      # Core keeps its own workspace and lock file, so it is checked on its own.
+      - name: Advisories, licences, bans and sources (Core)
+        if: hashFiles('apps/core/Cargo.lock') != ''
+        run: cargo deny --manifest-path apps/core/Cargo.toml --config .github/deny.toml check
+
   part:
     name: ${{ matrix.dir }}
     needs: repo
