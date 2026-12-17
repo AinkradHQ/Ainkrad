@@ -11,7 +11,9 @@ use ainkrad_protocol::api::{
 use ainkrad_protocol::link::Down;
 use ainkrad_protocol::link::term::{Attach, Input, Resize};
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use tokio::time::{Instant, sleep_until};
+use laravel::container::Inject;
+use tokio::sync::mpsc;
+use tokio::time::{Instant, sleep};
 
 use super::relay::Out;
 use crate::hub::Hub;
@@ -47,18 +49,17 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
         .await;
         return;
     }
-    let mut pace = Pace::new();
-    // Input waiting for its turn under the rate cap. Meanwhile output keeps flowing (a big paste
-    // echoes back), and the socket isn't read, so a fast sender is held back by TCP.
-    let mut held: Option<(Instant, axum::body::Bytes)> = None;
+    // Input goes through its own task, in order, so waiting for its turn under the rate cap or
+    // for the machine's link never stops this loop from forwarding output: a viewer that pastes
+    // while output floods in would otherwise fall behind its own queue and be dropped. While that
+    // task is busy and its few frames are queued, the socket isn't read, so TCP holds a fast
+    // sender back.
+    let (typed, typing) = mpsc::channel(TYPED_AHEAD);
+    let input = (hub.clone(), relay.clone());
+    let feeder = tokio::spawn(feed(typing, input, id.clone(), runner.clone(), viewer));
+    let mut waiting: Option<Typed> = None;
     loop {
-        let due = held.as_ref().map(|(at, _)| *at);
         tokio::select! {
-            () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                if let Some((_, data)) = held.take() {
-                    type_in(&hub, &relay, &id, &runner, viewer, data.to_vec()).await;
-                }
-            }
             out = queue.recv() => {
                 let sent = match out {
                     Some(Out::Data(offset, data)) => {
@@ -89,7 +90,14 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
                     break;
                 }
             }
-            frame = socket.recv(), if held.is_none() => match frame {
+            // A frame read waits here until the input task has room; until then the socket isn't
+            // read (TCP holds the sender back) while output keeps flowing.
+            permit = typed.reserve(), if waiting.is_some() => {
+                if let (Ok(permit), Some(input)) = (permit, waiting.take()) {
+                    permit.send(input);
+                }
+            }
+            frame = socket.recv(), if waiting.is_none() => match frame {
                 Some(Ok(Message::Binary(data))) => {
                     if data.is_empty() {
                         continue;
@@ -99,23 +107,11 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
                         close(&mut socket, TOO_BIG, &said).await;
                         break;
                     }
-                    match pace.wait(data.len()) {
-                        Duration::ZERO => type_in(&hub, &relay, &id, &runner, viewer, data.to_vec()).await,
-                        wait => held = Some((Instant::now() + wait, data)),
-                    }
+                    waiting = Some(Typed::Bytes(data));
                 }
                 Some(Ok(Message::Text(frame))) => {
-                    let size = match serde_json::from_str::<AttachControl>(&frame) {
-                        Ok(AttachControl::Resize { cols, rows })
-                            if (1..=MAX_CELLS).contains(&cols) && (1..=MAX_CELLS).contains(&rows) =>
-                        {
-                            relay.resize(&id, viewer, (cols, rows))
-                        }
-                        Ok(AttachControl::Claim) => relay.claim(&id, viewer),
-                        _ => None,
-                    };
-                    if let Some(size) = size {
-                        hub.send(&runner, resize(&id, size)).await;
+                    if let Ok(control) = serde_json::from_str::<AttachControl>(&frame) {
+                        waiting = Some(Typed::Control(control));
                     }
                 }
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
@@ -123,8 +119,56 @@ pub async fn serve(mut socket: WebSocket, id: String, runner: String, after: Opt
             },
         }
     }
+    // Input Core has taken is still typed after the viewer goes (dropped for falling behind, or
+    // closed): its task ends once its queue is empty.
+    drop(typed);
+    drop(feeder);
     if let Some(size) = relay.leave(&id, viewer) {
         hub.send(&runner, resize(&id, size)).await;
+    }
+}
+
+/// How many input frames may wait for the input task before the socket stops being read.
+const TYPED_AHEAD: usize = 8;
+
+/// What a viewer sent, for the input task.
+enum Typed {
+    Bytes(axum::body::Bytes),
+    Control(AttachControl),
+}
+
+/// Types a viewer's input into its terminal, in order and paced to [`MAX_INPUT_RATE`], and
+/// applies its resizes and claims. Takes Core's services from the request: the framework's
+/// `resolve` only works on the request's own task.
+async fn feed(
+    mut typing: mpsc::Receiver<Typed>,
+    (hub, relay): (Inject<Hub>, Inject<Relay>),
+    id: String,
+    runner: String,
+    viewer: u64,
+) {
+    let mut pace = Pace::new();
+    while let Some(typed) = typing.recv().await {
+        match typed {
+            Typed::Bytes(data) => {
+                sleep(pace.wait(data.len())).await;
+                type_in(&hub, &relay, &id, &runner, viewer, data.to_vec()).await;
+            }
+            Typed::Control(control) => {
+                let size = match control {
+                    AttachControl::Resize { cols, rows }
+                        if (1..=MAX_CELLS).contains(&cols) && (1..=MAX_CELLS).contains(&rows) =>
+                    {
+                        relay.resize(&id, viewer, (cols, rows))
+                    }
+                    AttachControl::Claim => relay.claim(&id, viewer),
+                    _ => None,
+                };
+                if let Some(size) = size {
+                    hub.send(&runner, resize(&id, size)).await;
+                }
+            }
+        }
     }
 }
 
