@@ -4,6 +4,7 @@ pub mod account;
 pub mod debug;
 pub mod devices;
 pub mod follow;
+pub mod hosts;
 pub mod logins;
 pub mod machine;
 pub mod projects;

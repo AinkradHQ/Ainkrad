@@ -18,8 +18,12 @@ use ainkrad_protocol::api::DeviceKind;
 use ainkrad_runner::Error;
 use clap::{CommandFactory, Parser};
 
-use crate::cli::{Cli, Command, DeviceCommand, Machine, ProjectCommand, TerminalCommand};
-use crate::commands::{account, debug, devices, logins, machine, projects, sessions, terminals};
+use crate::cli::{
+    Cli, Command, DeviceCommand, HostCommand, Machine, ProjectCommand, TerminalCommand,
+};
+use crate::commands::{
+    account, debug, devices, hosts, logins, machine, projects, sessions, terminals,
+};
 
 fn main() -> ExitCode {
     let Err(error) = run(Cli::parse()) else {
@@ -97,6 +101,19 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         ),
         Command::Terminal(TerminalCommand::Attach { id, size }) => terminals::attach(&id, size),
         Command::Terminal(TerminalCommand::End { id }) => terminals::end(&id),
+        Command::Hosts => hosts::list(json),
+        Command::Ssh {
+            name,
+            machine,
+            size,
+        } => hosts::ssh(&name, machine.as_deref(), size),
+        Command::Host(HostCommand::Add {
+            address,
+            name,
+            group,
+            key,
+        }) => hosts::add(&address, name, group, key.as_deref(), json),
+        Command::Keys => hosts::keys(json),
         Command::Machines => machine::list(json),
         Command::Machine(command) => match command {
             Machine::Add => devices::add(DeviceKind::Runner, json),

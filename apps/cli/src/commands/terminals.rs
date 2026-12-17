@@ -22,7 +22,7 @@ use crate::lookup::{machine_id, machine_name, project_id};
 use crate::output::{show, table};
 
 /// The size a terminal opens at when this isn't one and no `--size` is given.
-const DEFAULT_SIZE: (u16, u16) = (80, 24);
+pub(crate) const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// Ctrl-]: detach, leaving the terminal running.
 const DETACH: u8 = 0x1d;
 
@@ -111,7 +111,7 @@ pub fn open(at: Where<'_>, size: Option<(u16, u16)>) -> Result<()> {
     attach_to(&connection, terminal.id.as_str(), size, None)
 }
 
-fn only_machine(connection: &Connection) -> Result<String> {
+pub(crate) fn only_machine(connection: &Connection) -> Result<String> {
     let machines: Vec<Runner> = connection.get("/api/runners")?;
     let online: Vec<&Runner> = machines.iter().filter(|m| m.online).collect();
     match online.as_slice() {
@@ -174,12 +174,12 @@ fn exit_of(terminal: &Terminal) -> AttachEvent {
 }
 
 /// This terminal's size, when stdout is one.
-fn screen() -> Option<(u16, u16)> {
+pub(crate) fn screen() -> Option<(u16, u16)> {
     let size = tcgetwinsize(std::io::stdout()).ok()?;
     (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
 }
 
-fn attach_to(
+pub(crate) fn attach_to(
     connection: &Connection,
     id: &str,
     size: Option<(u16, u16)>,

@@ -1,0 +1,190 @@
+//! Hosts: `hosts`, `ssh <name>`, `host add` and `keys`. `ssh` opens a host's terminal and
+//! attaches here, as `terminal open` does.
+
+use ainkrad_protocol::api::{Host, SshKey, Terminal};
+use ainkrad_runner::{Error, Result};
+use serde_json::json;
+
+use crate::commands::terminals::{DEFAULT_SIZE, attach_to, only_machine, screen};
+use crate::connection::Connection;
+use crate::lookup::{machine_id, named};
+use crate::output::{show, table};
+
+/// `ainkrad hosts`.
+pub fn list(json: bool) -> Result<()> {
+    let connection = Connection::load()?;
+    let hosts: Vec<Host> = connection.get("/api/hosts")?;
+    show(json, &hosts, |hosts| {
+        if hosts.is_empty() {
+            return vec!["No hosts. Add one: ainkrad host add user@host".into()];
+        }
+        let rows = hosts.iter().map(|h| {
+            vec![
+                h.name.clone(),
+                address(h),
+                h.group.clone().unwrap_or_default(),
+                (h.last_connected_at)
+                    .map(|at| at.strftime("%Y-%m-%d %H:%M").to_string())
+                    .unwrap_or_else(|| "never".into()),
+            ]
+        });
+        table(&["NAME", "ADDRESS", "GROUP", "LAST CONNECTED"], rows)
+    });
+    Ok(())
+}
+
+/// `user@host:port`, as a person types it.
+fn address(host: &Host) -> String {
+    let hostname = if host.hostname.contains(':') {
+        format!("[{}]", host.hostname)
+    } else {
+        host.hostname.clone()
+    };
+    let user = host
+        .user
+        .as_deref()
+        .map(|u| format!("{u}@"))
+        .unwrap_or_default();
+    format!("{user}{hostname}:{}", host.port)
+}
+
+/// `ainkrad ssh <name> [-m] [--size]`: connects and attaches here.
+pub fn ssh(name: &str, machine: Option<&str>, size: Option<(u16, u16)>) -> Result<()> {
+    let connection = Connection::load()?;
+    let hosts: Vec<Host> = connection.get("/api/hosts")?;
+    let host = named(&hosts, name, |h| (&h.name, h.id.to_string()))
+        .ok_or_else(|| Error::Cli(format!("No host named `{name}`. See: ainkrad hosts")))?;
+    let runner_id = match machine {
+        Some(machine) => machine_id(&connection, machine)?,
+        None => only_machine(&connection)?,
+    };
+    let (cols, rows) = size.or_else(screen).unwrap_or(DEFAULT_SIZE);
+    let body = json!({ "runner_id": runner_id, "cols": cols, "rows": rows });
+    let path = format!("/api/hosts/{}/connect", host.id);
+    let terminal: Terminal = connection.send("POST", &path, Some(&body))?;
+    eprintln!(
+        "Connecting to {} ({}). Ctrl-] detaches.",
+        host.name,
+        address(host)
+    );
+    attach_to(&connection, terminal.id.as_str(), size, None)
+}
+
+/// `ainkrad host add user@host[:port] [--name] [--group] [--key]`.
+pub fn add(
+    target: &str,
+    name: Option<String>,
+    group: Option<String>,
+    key: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let (user, hostname, port) = parse(target).ok_or_else(|| {
+        Error::Cli(format!(
+            "`{target}` isn't user@host[:port], like deploy@web.example.com:22."
+        ))
+    })?;
+    let connection = Connection::load()?;
+    let auth = match key {
+        None => json!({ "kind": "agent" }),
+        Some(wanted) => {
+            let keys: Vec<SshKey> = connection.get("/api/ssh-keys")?;
+            let found = named(&keys, wanted, |k| (&k.name, k.id.to_string()))
+                .ok_or_else(|| Error::Cli(format!("No key named `{wanted}`. See: ainkrad keys")))?;
+            json!({ "kind": "key", "key_id": found.id })
+        }
+    };
+    let body = json!({ "hostname": hostname, "user": user, "port": port, "name": name, "group": group, "auth": auth });
+    let host: Host = connection.send("POST", "/api/hosts", Some(&body))?;
+    show(json, &host, |h| {
+        vec![format!(
+            "Added {} ({}). Connect: ainkrad ssh {}",
+            h.name,
+            address(h),
+            h.name
+        )]
+    });
+    Ok(())
+}
+
+/// `[user@]host[:port]`, with `[…]` around an IPv6 address that has a port.
+fn parse(target: &str) -> Option<(Option<&str>, &str, u16)> {
+    let (user, rest) = match target.rsplit_once('@') {
+        Some((user, rest)) => (Some(user).filter(|u| !u.is_empty()), rest),
+        None => (None, target),
+    };
+    let (host, port) = if let Some(inner) = rest.strip_prefix('[') {
+        let (host, after) = inner.split_once(']')?;
+        match after.strip_prefix(':') {
+            Some(port) => (host, port.parse().ok()?),
+            None if after.is_empty() => (host, 22),
+            None => return None,
+        }
+    } else if rest.matches(':').count() == 1 {
+        let (host, port) = rest.split_once(':')?;
+        (host, port.parse().ok()?)
+    } else {
+        (rest, 22)
+    };
+    (!host.is_empty() && port > 0).then_some((user, host, port))
+}
+
+/// `ainkrad keys`.
+pub fn keys(json: bool) -> Result<()> {
+    let connection = Connection::load()?;
+    let keys: Vec<SshKey> = connection.get("/api/ssh-keys")?;
+    let hosts: Vec<Host> = if json {
+        vec![]
+    } else {
+        connection.get("/api/hosts")?
+    };
+    show(json, &keys, |keys| {
+        if keys.is_empty() {
+            return vec!["No keys. The app makes one in Hosts → Keys.".into()];
+        }
+        let rows = keys.iter().map(|k| {
+            let used: Vec<&str> = (hosts.iter())
+                .filter(|h| k.used_by.contains(&h.id))
+                .map(|h| h.name.as_str())
+                .collect();
+            vec![
+                k.name.clone(),
+                k.kind.clone(),
+                k.fingerprint.clone(),
+                used.join(", "),
+            ]
+        });
+        table(&["NAME", "TYPE", "FINGERPRINT", "USED BY"], rows)
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ainkrad_protocol::api::HostAuth;
+
+    #[test]
+    fn addresses_read_as_a_person_types_them() {
+        assert_eq!(
+            parse("deploy@web.example.com"),
+            Some((Some("deploy"), "web.example.com", 22))
+        );
+        assert_eq!(parse("web:2222"), Some((None, "web", 2222)));
+        assert_eq!(
+            parse("root@[2001:db8::1]:2200"),
+            Some((Some("root"), "2001:db8::1", 2200))
+        );
+        assert_eq!(parse("2001:db8::1"), Some((None, "2001:db8::1", 22)));
+        assert_eq!(parse("web:0"), None);
+        assert_eq!(parse("web:ssh"), None);
+        assert_eq!(parse("@"), None);
+        let host: Host = serde_json::from_value(json!({
+            "id": "hst_1", "name": "v6", "user": "root", "hostname": "2001:db8::1", "port": 22,
+            "auth": { "kind": "agent" }, "status": "unknown",
+            "created_at": "2026-12-17T10:00:00Z", "updated_at": "2026-12-17T10:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(address(&host), "root@[2001:db8::1]:22");
+        assert_eq!(host.auth, HostAuth::Agent);
+    }
+}
