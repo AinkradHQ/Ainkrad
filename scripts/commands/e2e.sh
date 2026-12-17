@@ -308,7 +308,11 @@ host_terminal() { "$A" terminals --all --json | py "([t for t in d if t.get('hos
 exec 3> "$T/one.in"
 printf "printf 'e2e-ssh:%%s\\\\n' \"\$(whoami)\"\n" >&3
 until_ 60 grep -q 'e2e-ssh:e2e' "$T/ssh.out" || fail "ssh didn't log in: $(cat "$T/ssh.out" "$T/ssh.err")"
-files="$(host_terminal "$box_id" path)"
+[ "$(host_terminal "$box_id" path)" = "$HOME" ] || fail "ssh doesn't run at home: $(host_terminal "$box_id" path)"
+files="$AINKRAD_MACHINE_DIR/term-files/$(host_terminal "$box_id" id)"
+host_field() { "$A" hosts --json | py "[h for h in d if h['id'] == '$1'][0].get('$2')"; }
+logged_in() { [ "$(host_field "$box_id" last_connected_at)" != None ]; }
+until_ 10 logged_in || fail "logging in didn't set box's last_connected_at"
 [ "$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$files/key")" = 0o600 ] \
   || fail "the key isn't a private file in $files"
 until_ 30 banner "$fwd_port" || fail "the forward on $fwd_port doesn't reach the host's sshd"
@@ -326,7 +330,10 @@ exec 3> "$T/one.in"
 # Through the jump, the inner sshd sees the jump host itself (127.0.0.1) as the client.
 printf "printf 'e2e-jump:%%s\\\\n' \"\${SSH_CONNECTION%%%% *}\"\n" >&3
 until_ 60 grep -q 'e2e-jump:127.0.0.1' "$T/jump.out" || fail "the jump didn't work: $(cat "$T/jump.out" "$T/jump.err")"
-files="$(host_terminal "$inner_id" path)"
+files="$AINKRAD_MACHINE_DIR/term-files/$(host_terminal "$inner_id" id)"
+[ -f "$files/ssh_config" ] || fail "no jump config in $files"
+[ "$("$A" api POST "/hosts/$inner_id/check" '{}' | py 'd["status"]')" = behind_jump ] \
+  || fail "inner isn't behind_jump: $(host_field "$inner_id" status)"
 printf 'exit\n' >&3
 exec 3>&-
 done_with "$term_pids"; term_pids=""
