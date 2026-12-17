@@ -37,7 +37,9 @@ struct TerminalRail: View {
         let numbers = Dictionary(order.enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { first, _ in first })
         VStack(alignment: .leading, spacing: Space.s1) {
             HStack(spacing: Space.s1) {
-                CoreIconButton(symbol: "chevron.left", label: "Show all terminals as a list (⌘[)") { model.back() }
+                CoreIconButton(symbol: "chevron.left", label: "Show all terminals as a list" + TerminalKey.back.help) {
+                    model.back()
+                }
                 Text("Terminals").coreFont(size: MacTextSize.body, weight: .semibold)
                 Text("\(order.count)").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                 Spacer(minLength: 0)
@@ -175,11 +177,13 @@ struct TerminalHeader: View {
         let look = model.look(item)
         HStack(spacing: Space.s2) {
             if width == .narrow {
-                CoreIconButton(symbol: "chevron.left", label: "Show all terminals (⌘[)") { model.back() }
+                CoreIconButton(symbol: "chevron.left", label: "Show all terminals" + TerminalKey.back.help) {
+                    model.back()
+                }
             } else {
                 CoreIconButton(
                     symbol: "sidebar.left",
-                    label: model.railHidden || model.focus ? "Show the sidebar (⌃⌘S)" : "Hide the sidebar (⌃⌘S)",
+                    label: model.sidebarTitle + TerminalKey.sidebar.help,
                     selected: !(model.railHidden || model.focus)
                 ) { model.toggleRail() }
             }
@@ -216,7 +220,7 @@ struct TerminalHeader: View {
         return look.tone == .live ? nil : look.word
     }
 
-    /// "Ahmeds-MacBook-Pro · ~", with the branch when there is room.
+    /// "studio-mac · ~", with the branch when there is room.
     private var place: String {
         var parts = [model.machine(item.machineID)?.name ?? "Machine", item.folder.label]
         if let branch = item.branch, width == .wide { parts.append(branch) }
@@ -227,7 +231,7 @@ struct TerminalHeader: View {
         HStack(spacing: Space.s1) {
             if width == .narrow {
                 CoreDropdown(items: TerminalMenus.switcher(model: model)) { CoreIconLabel("list.bullet") }
-                    .help("Switch terminal (⌃Tab)")
+                    .help("Switch terminal" + TerminalKey.next.help)
                     .accessibilityLabel("Switch terminal")
             }
             if item.state.isRunning {
@@ -238,17 +242,19 @@ struct TerminalHeader: View {
                 .accessibilityLabel("Running command")
                 CoreIconButton(
                     symbol: "arrow.up.left.and.arrow.down.right",
-                    label: model.focus ? "Leave Focus (⇧⌘F)" : "Focus on this terminal (⇧⌘F)", selected: model.focus
+                    label: model.focusTitle + TerminalKey.focus.help, selected: model.focus
                 ) { model.toggleFocus() }
                 if width != .narrow {
                     CoreIconButton(
                         symbol: "rectangle.split.2x1",
-                        label: model.splitID == nil ? "Split this terminal (⌘D)" : "Close the split (⌘D)",
+                        label: model.splitTitle + TerminalKey.split.help,
                         selected: model.splitID != nil
                     ) { model.toggleSplit() }
                 }
-                CoreIconButton(symbol: "eject", label: "Detach; it keeps running (⌘W)") { model.detach(item.id) }
-                CoreIconButton(symbol: "trash", label: "End this terminal… (⌘⌫)", destructive: true) {
+                CoreIconButton(symbol: "eject", label: "Detach; it keeps running" + Keys.of(.closeWindow)) {
+                    model.detach(item.id)
+                }
+                CoreIconButton(symbol: "trash", label: "End this terminal…" + TerminalKey.end.help, destructive: true) {
                     model.askEnd(item.id)
                 }
             }
@@ -329,6 +335,5 @@ private struct TerminalPane: View {
         .padding(.leading, Space.s2)
         .frame(height: MacSize.controlMd)
         .contentShape(Rectangle())
-        .onTapGesture { model.paneID = item.id }
     }
 }

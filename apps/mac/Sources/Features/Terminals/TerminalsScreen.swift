@@ -95,11 +95,10 @@ struct TerminalsScreen: View {
                 model.back()
                 findFocused = true
             }
-            .keyboardShortcut("f", modifiers: [.command, .option])
+            .keyboardShortcut(TerminalKey.find.shortcut)
             Group {
-                Button("Back to All Terminals") { model.back() }.keyboardShortcut("[", modifiers: .command)
-                Button("Hide the Sidebar") { model.toggleRail() }.keyboardShortcut(
-                    "s", modifiers: [.command, .control])
+                Button("Back to All Terminals") { model.back() }.keyboardShortcut(TerminalKey.back.shortcut)
+                Button(model.sidebarTitle) { model.toggleRail() }.keyboardShortcut(TerminalKey.sidebar.shortcut)
             }
             .disabled(!open)
             ForEach(1..<10) { n in

@@ -10,8 +10,9 @@ struct SessionTerminalTab: View {
 
     var body: some View {
         let machine = model.machine(session.runnerId)
+        let found = model.sessionTerminal(session)
         VStack(alignment: .leading, spacing: Space.s2) {
-            if let item = model.sessionTerminal(session), model.poppedOut.contains(item.id), item.state.isRunning {
+            if let item = found, model.poppedOut.contains(item.id), item.state.isRunning {
                 // Popped out: it runs in Terminals now, and the panel doesn't take it back.
                 CoreStateCard(
                     symbol: "arrow.up.forward.square", title: "In Terminals now",
@@ -19,7 +20,7 @@ struct SessionTerminalTab: View {
                     primary: CoreAction("Show in Terminals") { model.popOut(item.id, focus: false) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let item = model.sessionTerminal(session) {
+            } else if let item = found {
                 let repo =
                     item.folder.repo ?? session.repoNames.first
                     ?? model.stores.projects[session.projectId]?.repos?.first?.name
@@ -40,7 +41,8 @@ struct SessionTerminalTab: View {
                         .buttonStyle(CoreButtonStyle(size: .small))
                         .help("Move this terminal to the Terminals app")
                         CoreIconButton(
-                            symbol: "arrow.up.left.and.arrow.down.right", label: "Pop out into Focus in Terminals (⇧⌘F)"
+                            symbol: "arrow.up.left.and.arrow.down.right",
+                            label: "Pop out into Focus in Terminals" + TerminalKey.focus.help
                         ) {
                             model.popOut(item.id, focus: true)
                         }
@@ -68,14 +70,9 @@ struct SessionTerminalTab: View {
             }
         }
         .frame(maxHeight: .infinity)
-    }
-}
-
-extension TerminalFolder {
-    var repo: String? {
-        switch self {
-        case .home: nil
-        case .project(_, _, let repo), .session(_, _, let repo): repo
+        // None yet: one is made, once (again when what it waits on changes: the list loads, the machine comes back).
+        .task(id: [session.id, "\(model.loaded)", "\(machine?.online == true)", "\(found == nil)"]) {
+            await model.openForPanel(session)
         }
     }
 }

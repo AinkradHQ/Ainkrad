@@ -62,7 +62,7 @@ struct TerminalFocusLayer: View {
     private var hint: some View {
         CoreToast(
             ToastItem(
-                "Focus: ⇧⌘F or Esc to leave", kind: .info,
+                "Focus: \(TerminalKey.focus.keys) or Esc to leave", kind: .info,
                 action: .custom("Leave") { [model] in model.setFocus(false) })
         ) { model.focusHint = false }
         .fixedSize()
@@ -72,7 +72,7 @@ struct TerminalFocusLayer: View {
     private func bellToast(_ toast: FocusToast) -> some View {
         CoreToast(
             ToastItem(
-                "\(toast.title) · \(toast.line)", kind: .info,
+                toast.words, kind: .info,
                 action: .custom("Show") { [model] in model.show(toast.id) })
         ) { model.focusToast = nil }
         .frame(maxWidth: TerminalMetrics.focusToast)

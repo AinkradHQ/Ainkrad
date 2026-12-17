@@ -1,4 +1,3 @@
-#if canImport(SwiftTerm)
 import AinkradUI
 import AppKit
 import SwiftTerm
@@ -81,8 +80,7 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
 
     /// ⌘⌫ with this terminal as the first responder: End…; anything else goes on as it was.
     private func endKey(_ event: NSEvent) -> Bool {
-        guard event.keyCode == 51, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-            event.window?.firstResponder === term, let onEnd
+        guard KeyCombo(event: event) == TerminalKey.end.combo, event.window?.firstResponder === term, let onEnd
         else { return false }
         onEnd()
         return true
@@ -117,8 +115,6 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
 
     // MARK: Size
 
-    var isLaidOut: Bool { container.bounds.width > 0 && container.bounds.height > 0 }
-
     var hasRealFrame: Bool {
         container.window != nil && !container.isHiddenOrHasHiddenAncestor
             && container.bounds.width >= TerminalMetrics.realWidth
@@ -136,8 +132,6 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     func layoutNow() { container.layoutSubtreeIfNeeded() }
 
     func focus() { container.window?.makeFirstResponder(term) }
-
-    var isFocused: Bool { container.window?.firstResponder === term }
 
     var fullScreenProgram: Bool { term.getTerminal().isCurrentBufferAlternate }
 
@@ -319,4 +313,3 @@ final class SurfaceContainer: NSView {
         return text
     }
 }
-#endif

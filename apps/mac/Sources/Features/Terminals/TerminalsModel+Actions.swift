@@ -29,17 +29,19 @@ extension TerminalsModel {
         draft = NewTerminalDraft(machine: quickMachine?.id ?? machines.first?.id ?? "")
     }
 
-    /// Opens a new terminal (and shows it, unless `opens` is false); `made` runs once it exists. The machine becomes "Last used" only then.
+    /// Opens a new terminal at `size`; one you asked for here (`opens`) shows, and its machine becomes "Last used"
+    /// (only once it exists). `made` runs once it exists; the task's value is its id, nil when it failed.
+    @discardableResult
     func create(
         on machineID: String, folder: Components.Schemas.TerminalFolder, title: String? = nil, opens: Bool = true,
+        size: (cols: Int, rows: Int) = TerminalMetrics.openSize, failure: String = "Unable to open a terminal.",
         made: (@MainActor (String) -> Void)? = nil
-    ) {
-        guard !creating, let core = connected() else { return }
+    ) -> Task<String?, Never> {
+        guard !creating, let core = connected() else { return Task { nil } }
         creating = true
-        Task {
+        return Task {
             defer { creating = false }
             do throws(CoreError) {
-                let size = TerminalMetrics.openSize
                 let terminal = try await core.call {
                     try await $0.createTerminal(
                         body: .json(
@@ -47,12 +49,16 @@ extension TerminalsModel {
                     ).created.body.json
                 }
                 stores.terminals.upsert(terminal)
-                defaults.set(machineID, forKey: Prefs.terminalMachine.key)
-                draft = nil
-                if opens { open(terminal.id, fromList: true) }
+                if opens {
+                    defaults.set(machineID, forKey: Prefs.terminalMachine.key)
+                    draft = nil
+                    open(terminal.id, fromList: true)
+                }
                 made?(terminal.id)
+                return terminal.id
             } catch {
-                showToast(ToastItem("Unable to open a terminal. \(error.line)", kind: .error))
+                showToast(ToastItem("\(failure) \(error.line)", kind: .error))
+                return nil
             }
         }
     }
@@ -157,7 +163,7 @@ extension TerminalsModel {
         drop(id)
         stores.terminals.remove(id)
         let delete = Task { [weak self, core] in
-            if undo { try? await Task.sleep(for: .seconds(ToastItem("", action: .undo({})).lifetime)) }
+            if undo { try? await Task.sleep(for: .seconds(ToastItem.actionLifetime)) }
             guard !Task.isCancelled else { return }
             do throws(CoreError) {
                 _ = try await core.call { try await $0.deleteTerminal(path: .init(id: id)) }
@@ -238,11 +244,11 @@ extension TerminalsModel {
         guard !looking else { return }
         bells[id] = .now
         if focus, inFront() {
-            let machine = machine(t.machineID)?.name ?? ""
-            focusToast = FocusToast(id: id, title: "\(t.title) rang its bell", line: "\(machine) · \(t.lastLine)")
+            focusToast = FocusToast(id: id, words: t.bellWords)
             toastTimer?.cancel()
             toastTimer = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Motion.toast))
+                // Its toast has a button ("Show"): it stays as long as any toast with one.
+                try? await Task.sleep(for: .seconds(ToastItem.actionLifetime))
                 guard !Task.isCancelled else { return }
                 self?.focusToast = nil
             }

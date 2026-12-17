@@ -24,8 +24,7 @@ enum TerminalMetrics {
     static let renameField: CGFloat = 280
     /// The open terminal's one-line header.
     static let header: CGFloat = 40
-    /// Focus's hint pill height, a Focus toast's widest, an overlay card's widest.
-    static let focusHint: CGFloat = 36
+    /// A Focus toast's widest, an overlay card's widest.
     static let focusToast: CGFloat = 360
     static let overlayCard: CGFloat = 520
     /// The smallest well whose size goes to Core.
@@ -40,10 +39,9 @@ enum TerminalMetrics {
     static let cursorHeightEm = 1.3
 
     // Dims and how long things stay are AinkradUI's `Fade` and `Motion` tokens.
-    // A resize waits for this much quiet; the first layout is waited for this long, looked at this often.
+    // A resize waits for this much quiet; the first layout is waited for at most this long.
     static let settleTime: Duration = .milliseconds(450)
     static let layoutWait: Duration = .milliseconds(500)
-    static let layoutPoll: Duration = .milliseconds(20)
 
     // The letterbox well: how much darker, and its stripes on a dark or a light theme.
     static let letterboxDarken = 0.4

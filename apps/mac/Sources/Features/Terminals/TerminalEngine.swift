@@ -21,12 +21,10 @@ protocol TerminalEngine: AnyObject {
     var onBell: (() -> Void)? { get set }
     /// ⌘⌫ while the terminal itself has the keys: End… (a shell never gets ⌘ keys).
     var onEnd: (() -> Void)? { get set }
-    var isLaidOut: Bool { get }
     /// The screen sits in a window at a real size (not zero, not mid-creation, not hidden): only then is `size` one to
     /// send Core. SwiftTerm clamps any narrower frame to 2 columns, and a shell redrawn at that width stays wrapped.
     var hasRealFrame: Bool { get }
     var size: (cols: Int, rows: Int) { get }
-    var isFocused: Bool { get }
     /// A full-screen program (htop, vim) is on the alternate screen: it needs Esc.
     var fullScreenProgram: Bool { get }
     func apply(_ style: TerminalStyle)
@@ -44,38 +42,6 @@ protocol TerminalEngine: AnyObject {
 
 extension TerminalEngine {
     func stop() {}
-}
-
-enum TerminalEngines {
-    /// The engine this build has.
-    @MainActor static func make() -> any TerminalEngine {
-        #if canImport(SwiftTerm)
-        TerminalSurface()
-        #else
-        NoEngine()
-        #endif
-    }
-}
-
-/// Stands in while the build has no emulator linked: a blank well that draws nothing and sends nothing.
-@MainActor
-final class NoEngine: TerminalEngine {
-    let view = NSView()
-    var onInput: ((Data, Bool) -> Void)?
-    var onFit: ((Int, Int) -> Void)?
-    var onBell: (() -> Void)?
-    var onEnd: (() -> Void)?
-    var isLaidOut: Bool { view.bounds.width > 0 }
-    var hasRealFrame: Bool { false }
-    var size: (cols: Int, rows: Int) { (0, 0) }
-    var isFocused: Bool { false }
-    var fullScreenProgram: Bool { false }
-    func apply(_ style: TerminalStyle) {}
-    func feed(_ data: Data, history: Bool) {}
-    func reset() {}
-    func layoutMode(_ mode: TerminalLayoutMode) {}
-    func layoutNow() {}
-    func focus() {}
 }
 
 /// One terminal's screen in SwiftUI. The style comes from Settings; the engine is owned by its `TerminalLink`.

@@ -62,9 +62,8 @@ struct NewTerminalSheet: View {
                     let running = model.items.count { $0.machineID == m.id && !$0.state.isEnded }
                     RadioRow(
                         m.name,
-                        subtitle: m.online
-                            ? "Online · \(m.isMac ? "macOS" : "Linux")"
-                            : "Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")",
+                        subtitle: MachineFacts.presence(online: m.online, lastSeen: m.lastSeen)
+                            + (m.online ? " · \(m.isMac ? "macOS" : "Linux")" : ""),
                         symbol: m.symbol, selected: draft.machine == m.id
                     ) {
                         edit { $0.choose(machine: m.id) }

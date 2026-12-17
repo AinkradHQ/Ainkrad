@@ -6,8 +6,8 @@ struct TerminalListView: View {
     let width: TerminalWidth
     var findFocused: FocusState<Bool>.Binding
     @Environment(TerminalsModel.self) private var model
-    @Environment(ShellModel.self) private var shell
     @State private var shown = false
+    @TerminalStyleSetting private var style
     @Namespace private var glide
 
     var body: some View {
@@ -50,9 +50,10 @@ struct TerminalListView: View {
         @Bindable var model = model
         return CoreGalleryHeader("Terminals", subtitle: TerminalList.summary(model.listed, machines: model.machines)) {
             CoreSearchField(
-                "Find a terminal", text: $model.query, keys: "⌥⌘F", focus: findFocused, height: MacSize.controlLg
+                "Find a terminal", text: $model.query, keys: TerminalKey.find.keys, focus: findFocused,
+                height: MacSize.controlLg
             )
-            .help("Find a terminal by name, folder, machine or output (⌥⌘F)")
+            .help("Find a terminal by name, folder, machine or output" + TerminalKey.find.help)
         } action: {
             NewTerminalButton()
         }
@@ -101,7 +102,7 @@ struct TerminalListView: View {
             hint(["↩"], "Open")
             hint([ShellShortcut.newTerminal.keys], "New Terminal")
             hint([ShellShortcut.newTerminalAdvanced.keys], "New Terminal…")
-            hint(["⌘⌫"], "End…")
+            hint([TerminalKey.end.keys], "End…")
         }
         .coreFont(size: MacTextSize.detail)
         .foregroundStyle(GlassInk.tertiary)
@@ -121,7 +122,6 @@ struct TerminalListView: View {
     // MARK: Empty
 
     private var empty: some View {
-        let style = Prefs.terminalStyle(.standard, reduceMotion: true)
         let colors = style.colors
         return VStack(spacing: Space.s3) {
             // The mockup's prompt: a blue ~, a green ❯ and the cursor, in the terminal's own colours.
@@ -202,12 +202,8 @@ struct GroupHead: View {
             if adds || !m.online {
                 HStack(spacing: Space.s1) {
                     StatusDot(color: m.online ? GlassInk.live : GlassInk.tertiary, size: StatusDot.small)
-                    Text(
-                        m.online
-                            ? "Online"
-                            : "Offline · last seen \(m.lastSeen.map { RelativeAge.ago($0, now: .now) } ?? "a while ago")"
-                    )
-                    .coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(GlassInk.secondary)
+                    Text(MachineFacts.presence(online: m.online, lastSeen: m.lastSeen))
+                        .coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(GlassInk.secondary)
                 }
                 .lineLimit(1)
             }
@@ -237,12 +233,10 @@ private struct TerminalRow: View {
     let glide: Namespace.ID
     @Environment(TerminalsModel.self) private var model
     @State private var hover = false
-    @AppStorage(Prefs.terminalTheme) private var theme: TerminalTheme
-    @AppStorage(Prefs.terminalFont) private var font: TerminalFont
+    @TerminalStyleSetting private var style
 
     var body: some View {
         let look = model.look(item)
-        let style = TerminalStyle(theme: theme, font: font)
         Button {
             model.open(item.id)
         } label: {

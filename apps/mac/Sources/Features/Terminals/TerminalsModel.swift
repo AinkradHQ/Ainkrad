@@ -5,11 +5,8 @@ import Foundation
 import Observation
 
 /// Signals the Running command menu sends to the foreground process group.
-enum TerminalSignal: String, CaseIterable, Sendable {
-    case stop = "INT"
-    case pause = "TSTP"
-    case resume = "CONT"
-    case forceQuit = "KILL"
+enum TerminalSignal: Sendable {
+    case stop, pause, resume, forceQuit
 
     var title: String {
         switch self {
@@ -46,8 +43,8 @@ enum TerminalPlace: Sendable { case app, panel }
 /// A toast in Focus: quiet, top right.
 struct FocusToast: Equatable {
     let id: String
-    let title: String
-    let line: String
+    /// The bell's words, as its notification says them.
+    let words: String
 }
 
 /// Terminals: Core's terminals and machines, which one is open (and split), Focus, the rail, the sheet and the End
@@ -126,12 +123,12 @@ final class TerminalsModel {
 
     var loaded: Bool { stores.terminals.loaded }
 
-    /// The list's groups, found by `query`.
     /// What the list, the rail, ⌘1…⌘9, Find and the counts show: no ended terminal (Ahmed, 2026-12-16), except one on
     /// screen now (open, or a split pane), which stays with its Ended card until you leave it. Core still removes
     /// ended rows an hour later.
     var listed: [TerminalItem] { items.filter { !$0.state.isEnded || $0.id == openID || $0.id == splitID } }
 
+    /// The list's groups, found by `query`.
     var groups: [TerminalList.Group] { TerminalList.groups(listed, machines: machines, query: query) }
 
     /// Every terminal in list order, unfiltered: the rail, ⌘1…⌘9 and ⌃Tab.
@@ -179,7 +176,7 @@ final class TerminalsModel {
         return TerminalItem(
             id: t.id, machineID: t.runnerId, title: stores.terminalLines.title(t.id) ?? t.title, folder: folder,
             branch: branch, state: state, lastLine: stores.terminalLines[t.id] ?? t.lastLine ?? "", error: t.error,
-            closesAt: t.closesAt, path: t.path, startedAt: t.createdAt, changedAt: t.updatedAt)
+            closesAt: t.closesAt, path: t.path, startedAt: t.createdAt)
     }
 
     // MARK: Links

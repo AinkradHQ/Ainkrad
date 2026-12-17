@@ -183,7 +183,6 @@ struct AinkradMacApp: App {
         .commands {
             ShellCommands(
                 shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
-                terminalOpen: shell.takesKeys(.terminals) && terminals.openID != nil,
                 terminalMenu: TerminalMenuState(
                     terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil))
         }
@@ -200,8 +199,7 @@ struct ShellCommands: Commands {
     /// No Core yet: every item shows, greyed out, until Setup is done.
     let locked: Bool
     let terminals: TerminalsModel
-    /// Terminals is in front with a terminal open: the Terminal menu acts, and ⌘W detaches.
-    let terminalOpen: Bool
+    /// The Terminal menu, and whether ⌘W detaches.
     let terminalMenu: TerminalMenuState
 
     var body: some Commands {
@@ -217,7 +215,7 @@ struct ShellCommands: Commands {
             item(.newTerminalAdvanced)
         }
         // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
-        CommandGroup(replacing: .saveItem) { item(.closeWindow, title: terminalOpen ? "Detach Terminal" : nil) }
+        CommandGroup(replacing: .saveItem) { item(.closeWindow, title: terminalMenu.open ? "Detach Terminal" : nil) }
         CommandMenu("Go") {
             item(.goTo)
             Divider()
@@ -235,19 +233,18 @@ struct ShellCommands: Commands {
         // The open terminal's actions, so their keys can be found (the header's icons say them too). ⌘W (Detach)
         // is File's Close item; ⌘⌫ (End…) stays off the menu, so it never takes the key from a text field.
         CommandMenu("Terminal") {
-            Button(terminalMenu.splitTitle) { terminals.toggleSplit() }.keyboardShortcut("d", modifiers: .command)
+            Button(terminalMenu.splitTitle) { terminals.toggleSplit() }.keyboardShortcut(TerminalKey.split.shortcut)
                 .disabled(!terminalMenu.splitEnabled)
-            Button(terminalMenu.focusTitle) { terminals.toggleFocus() }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
-                .disabled(!terminalOpen)
+            Button(terminalMenu.focusTitle) { terminals.toggleFocus() }.keyboardShortcut(TerminalKey.focus.shortcut)
+                .disabled(!terminalMenu.open)
             Divider()
-            Button("Next Terminal") { terminals.cycle(1) }.keyboardShortcut(.tab, modifiers: .control)
-                .disabled(!terminalOpen)
-            Button("Previous Terminal") { terminals.cycle(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
-                .disabled(!terminalOpen)
+            Button("Next Terminal") { terminals.cycle(1) }.keyboardShortcut(TerminalKey.next.shortcut)
+                .disabled(!terminalMenu.open)
+            Button("Previous Terminal") { terminals.cycle(-1) }.keyboardShortcut(TerminalKey.previous.shortcut)
+                .disabled(!terminalMenu.open)
             Divider()
             Button("End Terminal…") { if let id = terminals.current?.id { terminals.askEnd(id) } }
-                .disabled(!terminalOpen)
+                .disabled(!terminalMenu.open)
         }
     }
 

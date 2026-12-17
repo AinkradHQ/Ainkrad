@@ -1,5 +1,5 @@
 import AinkradUI
-import Foundation
+import SwiftUI
 
 /// The glass menus of a terminal: a row's right-click, the header's •••, the Running command menu and the switcher.
 @MainActor
@@ -26,7 +26,9 @@ enum TerminalMenus {
             + [
                 done
                     ? CoreDropdownItem("Close", symbol: "xmark") { model.remove(t.id, undo: true) }
-                    : CoreDropdownItem("End…", symbol: "trash", destructive: true, note: "⌘⌫") { model.askEnd(t.id) }
+                    : CoreDropdownItem("End…", symbol: "trash", destructive: true, note: TerminalKey.end.keys) {
+                        model.askEnd(t.id)
+                    }
             ]
     }
 
@@ -36,23 +38,21 @@ enum TerminalMenus {
         var items = [
             CoreDropdownItem("Rename…", symbol: "pencil") { model.renaming = t.id },
             CoreDropdownItem(
-                model.focus ? "Leave Focus" : "Enter Focus", symbol: "arrow.up.left.and.arrow.down.right", note: "⇧⌘F"
+                model.focusTitle, symbol: "arrow.up.left.and.arrow.down.right", note: TerminalKey.focus.keys
             ) { model.toggleFocus() },
         ]
         // At 640 there is no rail to hide (Focus still offers it back).
         if !model.narrow || model.focus {
             items.append(
-                CoreDropdownItem(
-                    model.railHidden || model.focus ? "Show Sidebar" : "Hide Sidebar", symbol: "sidebar.left",
-                    note: "⌃⌘S"
-                ) { model.toggleRail() })
+                CoreDropdownItem(model.sidebarTitle, symbol: "sidebar.left", note: TerminalKey.sidebar.keys) {
+                    model.toggleRail()
+                })
         }
         if !done, !model.narrow {
             items.append(
-                CoreDropdownItem(
-                    model.splitID == nil ? "Split in Two" : "Close the Split", symbol: "rectangle.split.2x1",
-                    note: "⌘D"
-                ) { model.toggleSplit() })
+                CoreDropdownItem(model.splitTitle, symbol: "rectangle.split.2x1", note: TerminalKey.split.keys) {
+                    model.toggleSplit()
+                })
         }
         if t.path != nil {
             items.append(CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) })
@@ -62,9 +62,13 @@ enum TerminalMenus {
                 CoreDropdownItem("Restart in Same Folder", symbol: "arrow.clockwise") { model.restart(t.id) })
             items.append(CoreDropdownItem("Close", symbol: "xmark") { model.remove(t.id, undo: true) })
         } else {
-            items.append(CoreDropdownItem("Detach", symbol: "eject", note: "⌘W") { model.detach(t.id) })
             items.append(
-                CoreDropdownItem("End…", symbol: "trash", destructive: true, note: "⌘⌫") { model.askEnd(t.id) })
+                CoreDropdownItem("Detach", symbol: "eject", note: ShellShortcut.closeWindow.keys) { model.detach(t.id) }
+            )
+            items.append(
+                CoreDropdownItem("End…", symbol: "trash", destructive: true, note: TerminalKey.end.keys) {
+                    model.askEnd(t.id)
+                })
         }
         return items
     }
@@ -73,14 +77,19 @@ enum TerminalMenus {
     static func command(_ t: TerminalItem, model: TerminalsModel) -> [CoreDropdownItem] {
         let paused = model.isPaused(t.id)
         return [
-            CoreDropdownItem("Stop", symbol: TerminalSignal.stop.symbol, note: "Like ⌃C") { model.signal(t.id, .stop) },
+            CoreDropdownItem(TerminalSignal.stop.title, symbol: TerminalSignal.stop.symbol, note: "Like ⌃C") {
+                model.signal(t.id, .stop)
+            },
             paused
-                ? CoreDropdownItem("Resume", symbol: TerminalSignal.resume.symbol) { model.signal(t.id, .resume) }
-                : CoreDropdownItem("Pause", symbol: TerminalSignal.pause.symbol, note: "Like ⌃Z") {
+                ? CoreDropdownItem(TerminalSignal.resume.title, symbol: TerminalSignal.resume.symbol) {
+                    model.signal(t.id, .resume)
+                }
+                : CoreDropdownItem(TerminalSignal.pause.title, symbol: TerminalSignal.pause.symbol, note: "Like ⌃Z") {
                     model.signal(t.id, .pause)
                 },
             CoreDropdownItem(
-                "Force Quit", symbol: TerminalSignal.forceQuit.symbol, destructive: true, note: "No cleanup"
+                TerminalSignal.forceQuit.title, symbol: TerminalSignal.forceQuit.symbol, destructive: true,
+                note: "No cleanup"
             ) { model.signal(t.id, .forceQuit) },
         ]
     }
@@ -99,22 +108,50 @@ enum TerminalMenus {
 
 /// The menu bar's Terminal menu as the App passes it in: SwiftUI menus update only from what the App gives them.
 struct TerminalMenuState: Equatable {
-    var open = false
-    var split = false
-    var focus = false
-    var canSplit = false
+    /// Terminals is in front with a terminal open: the menu acts, and ⌘W detaches.
+    let open: Bool
+    let splitTitle: String
+    let focusTitle: String
+    /// Closing a split always works; a new one needs a running terminal and room for two.
+    let splitEnabled: Bool
 
     @MainActor init(_ model: TerminalsModel, open: Bool) {
         self.open = open
-        split = model.splitID != nil
-        focus = model.focus
-        canSplit = model.canSplit
+        splitTitle = model.splitTitle
+        focusTitle = model.focusTitle
+        splitEnabled = open && (model.splitID != nil || model.canSplit)
+    }
+}
+
+/// Terminals' own keys (the ones Settings can't rebind), in one table: the binding and the text shown for it.
+enum TerminalKey {
+    case find, back, sidebar, focus, split, end, next, previous
+
+    var combo: KeyCombo {
+        switch self {
+        case .find: KeyCombo("f", [.command, .option])
+        case .back: KeyCombo("[")
+        case .sidebar: KeyCombo("s", [.command, .control])
+        case .focus: KeyCombo("f", [.command, .shift])
+        case .split: KeyCombo("d")
+        case .end: KeyCombo("delete")
+        case .next: KeyCombo("tab", .control)
+        case .previous: KeyCombo("tab", [.control, .shift])
+        }
     }
 
-    var splitTitle: String { split ? "Close the Split" : "Split in Two" }
-    /// Closing a split always works; a new one needs a running terminal and room for two.
-    var splitEnabled: Bool { open && (split || canSplit) }
-    var focusTitle: String { focus ? "Leave Focus" : "Focus" }
+    var shortcut: KeyboardShortcut { combo.shortcut }
+    /// "⇧⌘F".
+    var keys: String { combo.display }
+    /// " (⇧⌘F)", for a help text.
+    var help: String { " (\(keys))" }
+}
+
+extension TerminalsModel {
+    // The titles of the toggles, wherever they show (the header's •••, its icons' help, the menu bar).
+    var splitTitle: String { splitID == nil ? "Split in Two" : "Close the Split" }
+    var focusTitle: String { focus ? "Leave Focus" : "Enter Focus" }
+    var sidebarTitle: String { railHidden || focus ? "Show Sidebar" : "Hide Sidebar" }
 }
 
 /// A rebindable shortcut in a help text: " (⌘T)", or nothing when the person removed it.

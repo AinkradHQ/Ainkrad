@@ -59,11 +59,16 @@ struct SlotCount: Equatable {
 
 /// The words and rules of Machines, kept out of the views so they can be tested.
 enum MachineFacts {
-    /// "Online", "Offline · last seen 2 h ago", or "Not seen yet" for a machine that never said hello.
+    /// "Online", "Offline · last seen 2 h ago", or "Offline · not seen yet" for a machine that never said hello.
     static func stateWord(_ runner: Runner, now: Date = .now) -> String {
-        if runner.online { return "Online" }
-        guard let seen = runner.lastSeenAt else { return "Offline · not seen yet" }
-        return "Offline · last seen \(ago(seen, now: now))"
+        presence(online: runner.online, lastSeen: runner.lastSeenAt, now: now)
+    }
+
+    /// A machine's presence in words, the same in Machines, Terminals' headings and the New Terminal sheet.
+    static func presence(online: Bool, lastSeen: Date?, now: Date = .now) -> String {
+        if online { return "Online" }
+        guard let lastSeen else { return "Offline · not seen yet" }
+        return "Offline · last seen \(ago(lastSeen, now: now))"
     }
 
     /// "now", "4 min ago", "2 h ago", "3 days ago". Within 12 hours the words are the AI Sessions rows' own

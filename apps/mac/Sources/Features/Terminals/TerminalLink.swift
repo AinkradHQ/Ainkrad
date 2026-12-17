@@ -59,13 +59,16 @@ final class TerminalLink {
     @ObservationIgnored private var resumeFrom: UInt64?
     /// Kept from an earlier screen of this terminal, for its first attach.
     @ObservationIgnored private var knownOffset: UInt64?
-    /// Output bytes that arrived, and that reached the engine (the debug `termstat:` probe and tests).
-    @ObservationIgnored private(set) var received = 0
+    /// Output bytes that reached the engine: the Ended card says "the output above stays" only when there is some.
     @ObservationIgnored private(set) var fed = 0
+    #if DEBUG
+    /// Output bytes that arrived (the debug `termstat:` probe).
+    @ObservationIgnored private(set) var received = 0
     /// Settles that ran to their end (tests wait on it instead of a clock).
     @ObservationIgnored private(set) var settles = 0
-    /// The last ten sizes sent Core, with the path that sent each ("172x58 fit").
+    /// The last `keptSizes` sizes sent Core, with the path that sent each ("172x58 fit").
     @ObservationIgnored private(set) var sentSizes: [String] = []
+    static let keptSizes = 10
 
     struct Stats: Equatable {
         var received, fed, held: Int
@@ -73,6 +76,7 @@ final class TerminalLink {
     }
 
     var stats: Stats { Stats(received: received, fed: fed, held: held.count, sizing: sizing != nil) }
+    #endif
 
     /// How long the first layout is waited for before history is drawn at whatever size the screen has.
     @ObservationIgnored var layoutWait = TerminalMetrics.layoutWait
@@ -82,7 +86,7 @@ final class TerminalLink {
     static let noteTime = Duration.seconds(Motion.note)
 
     init(
-        id: String, open: @escaping TerminalAttachment.Opener, engine: any TerminalEngine = TerminalEngines.make(),
+        id: String, open: @escaping TerminalAttachment.Opener, engine: any TerminalEngine = TerminalSurface(),
         knownOffset: UInt64? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
@@ -166,7 +170,9 @@ final class TerminalLink {
             knownOffset = nil
             sizeFirst()
         case .output(let data, let history):
+            #if DEBUG
             received += data.count
+            #endif
             draw(data, history: history)
         case .reset(let offset):
             // The ring moved on: the screen starts over; past where this screen stood, something was lost.
@@ -205,25 +211,32 @@ final class TerminalLink {
     }
 
     /// History must land in an emulator that already has the screen's size, and Core must know that size before the
-    /// shell redraws: output waits until the well has a real frame and the size is sent (at most `layoutWait`). Past
-    /// the wait, history is drawn but no size goes: a window in the background isn't laid out yet, and its zero-width
-    /// well read as 2 columns, which Core applied and zsh redrew at. The first real fit sends it instead.
+    /// shell redraws: output waits until the well has a real frame and the size is sent. Without one yet, the first fit
+    /// (the well laid out) carries on, or at most `layoutWait` passes; past the wait, history is drawn but no size goes:
+    /// a window in the background isn't laid out yet, and its zero-width well read as 2 columns, which Core applied and
+    /// zsh redrew at. The first real fit sends it instead.
     private func sizeFirst() {
         sizing?.cancel()
-        let deadline = ContinuousClock.now + layoutWait
-        sizing = Task { [weak self] in
-            while let self, !self.surface.hasRealFrame, ContinuousClock.now < deadline, !Task.isCancelled {
-                try? await Task.sleep(for: TerminalMetrics.layoutPoll)
-            }
+        if surface.hasRealFrame { return frameReady() }
+        sizing = Task { [weak self, sleep, layoutWait] in
+            try? await sleep(layoutWait)
             guard let self, !Task.isCancelled else { return }
-            // A well still animating in (a split's second pane) fits again soon: its settle sends the size, once.
-            if self.surface.hasRealFrame, self.settle == nil {
-                self.surface.layoutNow()
-                self.sendSize(force: true, why: "attach")
-            }
+            if self.surface.hasRealFrame { return self.frameReady() }
             self.sizing = nil
             self.flush()
         }
+    }
+
+    /// The well has a real frame: its size goes (unless a fit is still settling, as a split's second pane animating
+    /// in does: its settle sends the size, once), then the held output.
+    private func frameReady() {
+        sizing?.cancel()
+        sizing = nil
+        if settle == nil {
+            surface.layoutNow()
+            sendSize(force: true, why: "attach")
+        }
+        flush()
     }
 
     private func draw(_ data: Data, history: Bool) {
@@ -286,8 +299,12 @@ final class TerminalLink {
             guard !Task.isCancelled else { return }
             self?.settle = nil
             self?.sendSize(force: false, why: "fit")
+            #if DEBUG
             self?.settles += 1
+            #endif
         }
+        // Waiting for the well's first real frame: this fit is it.
+        if sizing != nil, surface.hasRealFrame { frameReady() }
     }
 
     /// The fewest columns and rows a size Core gets may have: anything less comes from a frame that isn't real.
@@ -302,7 +319,9 @@ final class TerminalLink {
             force || sentSize.map({ $0 != size }) ?? true
         else { return }
         sentSize = size
-        sentSizes = Array((sentSizes + ["\(size.cols)x\(size.rows) \(why)"]).suffix(10))
+        #if DEBUG
+        sentSizes = Array((sentSizes + ["\(size.cols)x\(size.rows) \(why)"]).suffix(Self.keptSizes))
+        #endif
         attachment.resize(cols: size.cols, rows: size.rows)
     }
 }

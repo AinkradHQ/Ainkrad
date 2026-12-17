@@ -126,14 +126,35 @@ enum CursorShape: String, CaseIterable, Sendable {
     var title: String { rawValue.capitalized }
 }
 
-/// Everything a terminal draws with, read once from Settings and handed to each screen.
+/// Everything a terminal draws with, handed to each screen; its defaults are Settings' own.
 struct TerminalStyle: Equatable {
-    var theme = TerminalTheme.graphite
-    var font = TerminalFont.meslo
-    var size = 12
-    var cursor = CursorShape.block
+    var theme = Prefs.terminalTheme.initial
+    var font = Prefs.terminalFont.initial
+    var size = Prefs.terminalSize.initial
+    var cursor = Prefs.terminalCursor.initial
     /// Blink, unless Reduce Motion is on.
-    var blink = true
+    var blink = Prefs.terminalBlink.initial
 
     var colors: TerminalColors { theme.colors }
+}
+
+/// Settings → Terminals as one `TerminalStyle`, kept current: every screen, row, empty state and preview reads it here,
+/// so a change shows everywhere at once. The size is held to Settings' range; Reduce Motion stills the blink.
+@MainActor @propertyWrapper
+struct TerminalStyleSetting: DynamicProperty {
+    @AppStorage(Prefs.terminalTheme) private var theme: TerminalTheme
+    @AppStorage(Prefs.terminalFont) private var font: TerminalFont
+    @AppStorage(Prefs.terminalSize) private var size: Int
+    @AppStorage(Prefs.terminalCursor) private var cursor: CursorShape
+    @AppStorage(Prefs.terminalBlink) private var blink: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    init() {}
+
+    var wrappedValue: TerminalStyle {
+        TerminalStyle(
+            theme: theme, font: font,
+            size: min(max(size, Prefs.terminalSizes.lowerBound), Prefs.terminalSizes.upperBound), cursor: cursor,
+            blink: blink && !reduce)
+    }
 }

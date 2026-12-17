@@ -146,14 +146,6 @@ enum Prefs {
     static let terminalMachine = Pref(key: "mac.terminals.machine", initial: "")
     static let terminalSizes = 9...32
 
-    /// What every terminal draws with now.
-    static func terminalStyle(_ defaults: UserDefaults, reduceMotion: Bool) -> TerminalStyle {
-        TerminalStyle(
-            theme: terminalTheme.read(defaults), font: terminalFont.read(defaults),
-            size: min(max(terminalSize.read(defaults), terminalSizes.lowerBound), terminalSizes.upperBound),
-            cursor: terminalCursor.read(defaults), blink: terminalBlink.read(defaults) && !reduceMotion)
-    }
-
     // MARK: Lock
 
     /// Use Touch ID on the lock screen.

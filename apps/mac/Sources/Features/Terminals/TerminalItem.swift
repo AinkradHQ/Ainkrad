@@ -30,6 +30,14 @@ enum TerminalFolder: Equatable, Hashable, Sendable {
         if case .session(let id, _, _) = self { return id }
         return nil
     }
+
+    /// The repo it opened in, for a project or an AI Session.
+    var repo: String? {
+        switch self {
+        case .home: nil
+        case .project(_, _, let repo), .session(_, _, let repo): repo
+        }
+    }
 }
 
 /// A terminal's state as Core keeps it.
@@ -60,7 +68,11 @@ struct TerminalItem: Identifiable, Equatable, Sendable {
     /// Its folder on the machine, absolute, once the machine opened it.
     var path: String? = nil
     var startedAt: Date
-    var changedAt: Date
+}
+
+extension TerminalItem {
+    /// What a bell says, in a notification and in Focus's toast: "harbor-web rang · ✓ 54 tests passed".
+    var bellWords: String { lastLine.isEmpty ? "\(title) rang" : "\(title) rang · \(lastLine)" }
 }
 
 /// A machine as the terminals list groups by it.
@@ -81,12 +93,11 @@ struct TerminalMachine: Identifiable, Equatable, Sendable {
         lastSeen = runner.lastSeenAt
     }
 
-    init(id: String, name: String, online: Bool, isMac: Bool, lastSeen: Date? = nil) {
+    init(id: String, name: String, online: Bool, isMac: Bool) {
         self.id = id
         self.name = name
         self.online = online
         self.isMac = isMac
-        self.lastSeen = lastSeen
     }
 }
 

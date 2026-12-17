@@ -11,25 +11,12 @@ struct TerminalWell: View {
     /// The other pane of a split: its text dims.
     var dimmed = false
     @Environment(TerminalsModel.self) private var model
-    @Environment(ShellModel.self) private var shell
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @AppStorage(Prefs.terminalTheme) private var theme: TerminalTheme
-    @AppStorage(Prefs.terminalFont) private var font: TerminalFont
-    @AppStorage(Prefs.terminalSize) private var size: Int
-    @AppStorage(Prefs.terminalCursor) private var cursor: CursorShape
-    @AppStorage(Prefs.terminalBlink) private var blink: Bool
+    @TerminalStyleSetting private var style
     /// Its screen's link: asked for when the well appears (or shows another terminal), never while drawing.
     @State private var held: TerminalLink?
 
     /// Only this terminal's own link: a well reused for another terminal never shows the last one's screen.
     private var link: TerminalLink? { held?.id == item.id ? held : nil }
-
-    private var style: TerminalStyle {
-        TerminalStyle(
-            theme: theme, font: font,
-            size: min(max(size, Prefs.terminalSizes.lowerBound), Prefs.terminalSizes.upperBound),
-            cursor: cursor, blink: blink && !reduce)
-    }
 
     var body: some View {
         let cover = Cover(item: item, link: link, machineOnline: model.machine(item.machineID)?.online ?? true)
@@ -123,7 +110,7 @@ struct TerminalWell: View {
             .transition(.opacity)
         case .ended(let how):
             let look = TerminalLook.ended(how)
-            let shown = (link?.stats.fed ?? 0) > 0
+            let shown = (link?.fed ?? 0) > 0
             let line = Self.endedLine(how, machine: machine?.name, error: how.error ?? item.error, outputShown: shown)
             let last = shown || item.lastLine.isEmpty ? "" : "\nLast line: \(item.lastLine)"
             CoreNotice(

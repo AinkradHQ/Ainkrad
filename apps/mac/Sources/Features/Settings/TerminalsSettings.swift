@@ -14,7 +14,7 @@ struct TerminalsSettings: View {
     @AppStorage(Prefs.confirmEnd) private var confirmEnd: Bool
     @AppStorage(Prefs.terminalBell) private var bell: Bool
 
-    private var style: TerminalStyle { TerminalStyle(theme: theme, font: font, size: size, cursor: cursor) }
+    @TerminalStyleSetting private var style
 
     var body: some View {
         VStack(spacing: Space.s4) {

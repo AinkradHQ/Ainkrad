@@ -138,16 +138,11 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     /// in front: never from the background.
     func terminalBell(_ item: TerminalItem) {
         let content = UNMutableNotificationContent()
-        content.title = Self.bellWords(item)
+        content.title = item.bellWords
         content.userInfo = ["terminal": item.id]
         deliver(
             UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil),
             asking: NSApp.isActive)
-    }
-
-    /// The name, and the last line when there is one.
-    static func bellWords(_ item: TerminalItem) -> String {
-        item.lastLine.isEmpty ? "\(item.title) rang" : "\(item.title) rang · \(item.lastLine)"
     }
 
     /// Opens one terminal in Terminals; set by the app.
