@@ -127,4 +127,54 @@ struct ComponentOptionsTests {
         let disabled = try png(footer(false), size: size)
         #expect(plain == enabled && plain != disabled)
     }
+
+    /// A shared island: without an accessory it draws as with an empty one; matched with no namespace it is the island.
+    @Test func anIslandWithoutAccessoryAndAPlainMatchedIslandLookAsBefore() throws {
+        let size = CGSize(width: 300, height: 160)
+        let plain = try png(CoreIsland("Notes", fill: false) { CoreIslandNote("None yet.") }, size: size)
+        let empty = try png(
+            CoreIsland("Notes", fill: false) {
+                EmptyView()
+            } content: {
+                CoreIslandNote("None yet.")
+            }, size: size)
+        #expect(plain == empty)
+        // Without a symbol (every Projects island) it draws as before; a symbol adds its glyph.
+        let none = try png(CoreIsland("Notes", symbol: nil, fill: false) { CoreIslandNote("None yet.") }, size: size)
+        let glyph = try png(
+            CoreIsland("Notes", symbol: "pencil", fill: false) { CoreIslandNote("None yet.") }, size: size)
+        #expect(plain == none && plain != glyph)
+        let island = try png(Text("db").padding(Space.s4).coreIsland(), size: size)
+        let matched = try png(Text("db").padding(Space.s4).coreIsland(matching: "h", in: nil), size: size)
+        #expect(island == matched)
+    }
+
+    /// A toggle chip shows whether it is on; the removable chip keeps its own look.
+    @Test func aToggleChipShowsOnAndOff() throws {
+        let size = CGSize(width: 160, height: 40)
+        let on = try png(CoreTokenChip("Harbor", on: true) {}, size: size)
+        let off = try png(CoreTokenChip("Harbor", on: false) {}, size: size)
+        let removable = try png(CoreTokenChip("Harbor") {}, size: size)
+        #expect(on != off && off != removable)
+    }
+
+    /// A command that truncates is drawn only when asked; every other stays as it was.
+    @Test func aCommandTruncatesOnlyWhenAsked() throws {
+        let size = CGSize(width: 220, height: 44)
+        let line = "ssh -J ubuntu@bastion.lab -p 2222 deploy@web-3.example.dev"
+        let plain = try png(CoreCommand(line, oneLine: true), size: size)
+        let same = try png(CoreCommand(line, oneLine: true, truncates: false), size: size)
+        let cut = try png(CoreCommand(line, oneLine: true, truncates: true), size: size)
+        #expect(plain == same && plain != cut)
+    }
+
+    /// Turning spell-checking off changes nothing drawn; the default stays as it was.
+    @Test func aTextAreaLooksTheSameWithSpellCheckingOff() throws {
+        let size = CGSize(width: 300, height: 100)
+        let text = Binding.constant("-----BEGIN OPENSSH PRIVATE KEY-----")
+        let plain = try png(CoreTextArea(nil, placeholder: "Key", text: text, design: .monospaced), size: size)
+        let off = try png(
+            CoreTextArea(nil, placeholder: "Key", text: text, design: .monospaced, checksSpelling: false), size: size)
+        #expect(plain == off)
+    }
 }

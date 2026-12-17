@@ -9,12 +9,14 @@ public struct CoreTextArea: View {
     @Binding var text: String
     let error: String?
     let design: Font.Design
+    let checksSpelling: Bool
     @FocusState private var focused: Bool
 
     public init(
         _ label: String?, placeholder: String, text: Binding<String>, error: String? = nil,
-        design: Font.Design = .default
+        design: Font.Design = .default, checksSpelling: Bool = true
     ) {
+        self.checksSpelling = checksSpelling
         self.design = design
         self.label = label
         self.placeholder = placeholder
@@ -24,7 +26,9 @@ public struct CoreTextArea: View {
 
     public var body: some View {
         CoreFormField(label: label, error: error) {
+            // A secret or a key pasted in is never spell-checked or corrected (`checksSpelling: false`).
             TextEditor(text: $text)
+                .autocorrectionDisabled(!checksSpelling)
                 .coreFont(size: MacTextSize.body, design: design).scrollContentBackground(.hidden)
                 // TextEditor has no placeholder; drawn where its first line sits (the editor indents its text 5 pt).
                 .coreFieldPlaceholder(

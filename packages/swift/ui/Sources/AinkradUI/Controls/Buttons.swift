@@ -304,7 +304,8 @@ public struct CoreButtonLabel: View {
         HStack(spacing: Space.s1) {
             if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
             if chevron {
-                Image(systemName: "chevron.down").coreFont(size: size.text - Space.half, weight: .semibold)
+                Image(systemName: "chevron.down")
+                    .coreFont(size: size == .small ? MacTextSize.micro : MacTextSize.meta, weight: .semibold)
                     .accessibilityHidden(true)
             }
         }

@@ -8,12 +8,18 @@ public struct CoreCommand: View {
     let command: String
     let onCopy: () -> Void
     let oneLine: Bool
+    let truncates: Bool
     @State private var copied = false
 
-    /// `oneLine` keeps the command on a single line that scrolls sideways instead of wrapping (an install line).
-    public init(_ command: String, oneLine: Bool = false, onCopy: @escaping () -> Void = {}) {
+    /// `oneLine` keeps the command on a single line that scrolls sideways instead of wrapping (an install line);
+    /// `truncates` ends a line too long for its well with "…" instead (a narrow panel), the whole command in its help
+    /// and in Copy.
+    public init(
+        _ command: String, oneLine: Bool = false, truncates: Bool = false, onCopy: @escaping () -> Void = {}
+    ) {
         self.command = command
         self.oneLine = oneLine
+        self.truncates = truncates
         self.onCopy = onCopy
     }
 
@@ -23,7 +29,9 @@ public struct CoreCommand: View {
 
     public var body: some View {
         HStack(spacing: Space.s2) {
-            if oneLine {
+            if truncates {
+                text.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading).help(command)
+            } else if oneLine {
                 ScrollView(.horizontal) { text.lineLimit(1).fixedSize() }.scrollIndicators(.never)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
