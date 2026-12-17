@@ -8,6 +8,7 @@
 //! | `size` | `size:<cols>x<rows>` |
 //! | `env <NAME>` | `env:<NAME>=<value>` or `env:<NAME> unset` |
 //! | `pwd` | `pwd:<folder>` |
+//! | `args` | `args:<its arguments, joined by spaces>` |
 //! | `flood <n>` | `n` × `x`, then `flooded` |
 //! | `title <text>` | sets the terminal's title (OSC 2) |
 //! | `fail <text>` | `<text>`, then exits with 1 |
@@ -36,6 +37,10 @@ fn main() {
                 Ok(value) => writeln!(out, "env:{arg}={value}").unwrap(),
                 Err(_) => writeln!(out, "env:{arg} unset").unwrap(),
             },
+            "args" => {
+                let args: Vec<String> = std::env::args().skip(1).collect();
+                writeln!(out, "args:{}", args.join(" ")).unwrap();
+            }
             "pwd" => writeln!(out, "pwd:{}", std::env::current_dir().unwrap().display()).unwrap(),
             "flood" => {
                 let n: usize = arg.parse().unwrap();

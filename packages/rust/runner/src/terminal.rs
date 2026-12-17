@@ -22,11 +22,13 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rustix::process::{Pid, kill_process_group};
 use tokio::sync::mpsc;
 
+mod exec;
 mod folder;
 mod pump;
 mod ring;
 mod session;
 
+use exec::Files;
 use folder::resolve;
 use pump::{Cmd, Shared};
 pub(crate) use session::positive;
@@ -58,6 +60,8 @@ struct Inner {
     /// The machine's state folder, for the worktrees.
     dir: PathBuf,
     shell: PathBuf,
+    /// The `ssh` an `exec` runs: the one on PATH, unless a test says otherwise.
+    ssh: PathBuf,
     /// Making its folder (a project's clone) may take this long.
     open_within: Duration,
 }
@@ -84,17 +88,22 @@ struct Term {
     /// The shell's pid: its session and process group too.
     pid: Pid,
     size: (u16, u16),
+    /// The private folder of a terminal that runs a program; dropped after `Drop` kills it.
+    _files: Option<Files>,
 }
 
 impl Terminals {
-    /// No terminals yet. `shell` runs as `shell -l`; frames go to `up`.
+    /// No terminals yet. `shell` runs as `shell -l`; frames go to `up`. Removes the files any
+    /// earlier run left in `dir`.
     pub fn new(dir: &Path, shell: PathBuf, up: mpsc::Sender<Up>) -> Self {
+        exec::sweep(dir);
         Self {
             inner: Arc::new(Inner {
                 open: Mutex::new(HashMap::new()),
                 up,
                 dir: dir.to_owned(),
                 shell,
+                ssh: "ssh".into(),
                 open_within: OPEN_WITHIN,
             }),
         }
@@ -105,6 +114,15 @@ impl Terminals {
     pub fn opening_within(mut self, within: Duration) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
             inner.open_within = within;
+        }
+        self
+    }
+
+    /// Runs `ssh` from `path` instead of the one on PATH.
+    #[must_use]
+    pub fn ssh_at(mut self, path: PathBuf) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.ssh = path;
         }
         self
     }
@@ -243,8 +261,15 @@ impl Inner {
 
     async fn open(self: Arc<Self>, open: Open) {
         let (dir, folder) = (self.dir.clone(), open.folder.clone());
+        let (term_id, exec) = (open.term_id.clone(), open.exec.clone());
         let within = self.open_within;
-        let resolving = tokio::task::spawn_blocking(move || resolve(&dir, &folder, within));
+        // A program starts in its own folder, with its files; a shell in the folder asked for.
+        let resolving = tokio::task::spawn_blocking(move || match exec {
+            Some(exec) => {
+                exec::prepare(&dir, &term_id, &exec).map(|f| (f.path().to_owned(), Some(f)))
+            }
+            None => resolve(&dir, &folder, within).map(|cwd| (cwd, None)),
+        });
         // ponytail: a clone past the limit keeps running in its thread; its worktree is reused next time.
         let folder = match tokio::time::timeout(self.open_within, resolving).await {
             Ok(done) => done.unwrap_or_else(|e| Err(e.to_string())),
@@ -253,7 +278,7 @@ impl Inner {
                 self.open_within.as_secs()
             )),
         };
-        let started = folder.and_then(|cwd| self.spawn(&open, &cwd).map(|()| cwd));
+        let started = folder.and_then(|(cwd, files)| self.spawn(&open, &cwd, files).map(|()| cwd));
         match started {
             Ok(cwd) => {
                 let opened = Opened {
@@ -279,8 +304,13 @@ impl Inner {
         let _ = self.up.send(Up::TermExit(exit)).await;
     }
 
-    /// Starts the shell and its threads, and registers the terminal.
-    fn spawn(self: &Arc<Self>, open: &Open, cwd: &Path) -> Result<(), String> {
+    /// Starts the shell (or the program) and its threads, and registers the terminal.
+    fn spawn(
+        self: &Arc<Self>,
+        open: &Open,
+        cwd: &Path,
+        files: Option<Files>,
+    ) -> Result<(), String> {
         let mut terms = self.lock();
         if !matches!(terms.get(&open.term_id), Some(Slot::Opening { .. })) {
             return Ok(());
@@ -297,10 +327,14 @@ impl Inner {
         let pty = native_pty_system()
             .openpty(size(cols, rows))
             .map_err(pty_error)?;
+        let (program, args) = match &open.exec {
+            Some(exec) => (&self.ssh, exec.args.clone()),
+            None => (&self.shell, vec!["-l".to_owned()]),
+        };
         let child = pty
             .slave
-            .spawn_command(self.command(cwd))
-            .map_err(|e| format!("The shell {} didn't start: {e}", self.shell.display()))?;
+            .spawn_command(self.command(program, &args, cwd))
+            .map_err(|e| format!("`{}` didn't start: {e}", program.display()))?;
         drop(pty.slave);
         let pid = (child.process_id())
             .and_then(|pid| i32::try_from(pid).ok())
@@ -360,6 +394,7 @@ impl Inner {
             cmds,
             pid,
             size: (cols, rows),
+            _files: files,
         };
         let slot = terms
             .get_mut(&open.term_id)
@@ -373,10 +408,10 @@ impl Inner {
         Ok(())
     }
 
-    /// `shell -l` in `cwd`, with the allow-listed environment.
-    fn command(&self, cwd: &Path) -> CommandBuilder {
-        let mut command = CommandBuilder::new(&self.shell);
-        command.arg("-l");
+    /// `program args` in `cwd`, with the allow-listed environment.
+    fn command(&self, program: &Path, args: &[String], cwd: &Path) -> CommandBuilder {
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
         command.cwd(cwd);
         command.env_clear();
         for (key, value) in std::env::vars_os() {

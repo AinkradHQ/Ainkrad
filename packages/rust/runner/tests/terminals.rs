@@ -196,3 +196,61 @@ async fn the_title_and_the_last_line_reach_core_before_the_exit() {
         "said before term.exit"
     );
 }
+
+#[tokio::test]
+async fn a_program_runs_in_its_private_folder_which_goes_when_it_ends() {
+    use ainkrad_protocol::link::term::{Exec, ExecFile};
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut machine = Machine::new();
+    let exec = Exec {
+        program: "ssh".into(),
+        args: vec![
+            "-i".into(),
+            "key".into(),
+            "--".into(),
+            "web; rm -rf ~".into(),
+        ],
+        files: vec![ExecFile {
+            name: "key".into(),
+            content: "PRIVATE".into(),
+        }],
+    };
+    let term = machine.open_with(Folder::Home, Some(exec));
+    machine.type_line(&term, "args");
+    // One argument each, as sent: no shell splits or runs them.
+    machine
+        .until_output(&term, "args:-i key -- web; rm -rf ~")
+        .await;
+    let folder = std::path::PathBuf::from(&machine.opened[&term]);
+    assert!(folder.starts_with(machine.dir()), "{folder:?}");
+    let key = folder.join("key");
+    assert_eq!(std::fs::read_to_string(&key).unwrap(), "PRIVATE");
+    assert_eq!(
+        std::fs::metadata(&key).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    machine.type_line(&term, "exit 0");
+    machine.until_exit(&term).await;
+    // The terminal leaves the map just after its exit frame: wait for that, boundedly.
+    for _ in 0..100 {
+        if !folder.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(!folder.exists(), "its files went with it");
+
+    let refused = machine.open_with(
+        Folder::Home,
+        Some(Exec {
+            program: "bash".into(),
+            args: vec![],
+            files: vec![],
+        }),
+    );
+    let exit = machine.until_exit(&refused).await;
+    assert_eq!(exit.reason, EndReason::Failed);
+    assert!(exit.error.unwrap().contains("doesn't run `bash`"));
+}
