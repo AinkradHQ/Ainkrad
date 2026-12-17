@@ -23,16 +23,22 @@ struct HostTile: View {
             HStack(alignment: .top) {
                 IconTile(HostWords.symbol(os: host.os), hue: .slate, size: HostsLayout.tileIcon)
                 Spacer(minLength: Space.s2)
+                // The state word and Connect share one place: both keep their whole width (the row gives the wider
+                // one its room), so Connect never shows cut, and swapping them shifts nothing.
                 ZStack(alignment: .trailing) {
                     StateBadge(state.word, tone: state.tone).opacity(hover || selected ? 0 : 1)
                     Button("Connect", systemImage: Route.terminals.symbol) { model.connect(host.id) }
                         .buttonStyle(
                             CoreButtonStyle(.secondary, size: .small, busy: model.connecting.contains(host.id))
                         )
+                        .environment(\.coreKeycap, HostKey.connect.keys)
+                        .fixedSize()
                         .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
                         .opacity(hover || selected ? 1 : 0)
                         .allowsHitTesting(hover || selected)
                 }
+                .fixedSize()
+                .layoutPriority(1)
             }
             Text(host.name).coreFont(size: MacTextSize.large, weight: .semibold).foregroundStyle(GlassInk.primary)
                 .lineLimit(1).help(host.name).padding(.top, Space.s3)
@@ -76,17 +82,17 @@ struct HostTile: View {
     }
 }
 
-/// The glass island of a tile and of its page's header, matched so one morphs into the other (no namespace under
-/// Reduce Motion: they crossfade).
+/// A tile and its page's header on the shared island (its fill and rim, on the content itself, as the pane and the
+/// rail use it), matched so one morphs into the other (no namespace under Reduce Motion: they crossfade).
 struct MorphIsland: ViewModifier {
     let id: String
     let morph: Namespace.ID?
 
     func body(content: Content) -> some View {
         if let morph {
-            content.background { Color.clear.coreIsland().matchedGeometryEffect(id: id, in: morph) }
+            content.coreIsland().matchedGeometryEffect(id: id, in: morph)
         } else {
-            content.background { Color.clear.coreIsland() }
+            content.coreIsland()
         }
     }
 }
