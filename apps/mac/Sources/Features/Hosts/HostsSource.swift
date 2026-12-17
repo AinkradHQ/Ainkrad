@@ -20,8 +20,12 @@ protocol HostsSource: AnyObject {
     func check(_ id: String, from machineID: String?) async throws(CoreError) -> HostItem
     /// Opens a terminal running ssh to the host on a machine; its id. The terminal is in the terminal store already.
     func connect(_ id: String, from machineID: String, cols: Int, rows: Int) async throws(CoreError) -> String
-    /// The terminals opened for a host, newest first (Recent sessions).
+    /// A host's recent sessions, newest first, as last loaded (`loadSessions`).
     func sessions(of id: String) -> [HostSession]
+    /// Loads a host's recent sessions; a view that lists them asks when it shows.
+    func loadSessions(of id: String) async
+    /// One of Core's events, for what no store keeps (the recent sessions).
+    func heard(_ event: Event)
 
     func generateKey(named name: String) async throws(CoreError) -> SshKeyItem
     func importKey(named name: String, privateKey: String) async throws(CoreError) -> SshKeyItem

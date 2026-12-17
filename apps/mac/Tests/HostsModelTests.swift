@@ -254,4 +254,36 @@ struct HostsModelTests: TerminalFixtures {
         #expect(own.railGroups.map(\.machine.name) == ["Lab"])
         #expect(own.order.map(\.id) == ["t1"])
     }
+
+    /// Recent sessions are loaded again for the host an event is about: the host, or the host of its terminal.
+    @Test func eventsNameTheHostWhoseSessionsChanged() throws {
+        func event(_ kind: String, subject: String, data: some Encodable) throws -> Event {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let json = try JSONSerialization.jsonObject(with: try encoder.encode(data))
+            let envelope: [String: Any] = [
+                "seq": 1, "at": ISO8601DateFormatter().string(from: now), "kind": kind, "subject": subject,
+                "data": json,
+            ]
+            return try Event(json: try JSONSerialization.data(withJSONObject: envelope))
+        }
+        var ssh = terminal("t1", age: 10)
+        ssh.hostId = "h1"
+        let shown = [
+            "h2": [HostSession(id: "t9", machineName: "lab-box", startedAt: now, duration: nil, running: true)]
+        ]
+        #expect(CoreHostsSource.host(of: try event("terminal.created", subject: "t1", data: ssh), shown: shown) == "h1")
+        #expect(
+            CoreHostsSource.host(of: try event("terminal.deleted", subject: "t9", data: ["id": "t9"]), shown: shown)
+                == "h2")
+        #expect(
+            CoreHostsSource.host(of: try event("host.updated", subject: "h3", data: ["id": "h3"]), shown: shown) == "h3"
+        )
+        #expect(
+            CoreHostsSource.host(
+                of: try event("terminal.created", subject: "t2", data: terminal("t2", age: 1)), shown: shown) == nil)
+        #expect(
+            CoreHostsSource.host(of: try event("session.updated", subject: "s", data: ["id": "s"]), shown: shown) == nil
+        )
+    }
 }

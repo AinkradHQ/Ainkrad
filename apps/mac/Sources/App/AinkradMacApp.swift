@@ -119,6 +119,7 @@ struct AinkradMacApp: App {
             machines.heard(event)
             terminals.heard(event)
             hosts.terminals.heard(event)
+            hosts.source.heard(event)
             settingsModel.heard(event)
             AppLog.note(event)
         }

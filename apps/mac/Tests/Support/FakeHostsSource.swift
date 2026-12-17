@@ -76,6 +76,10 @@ final class FakeHostsSource: HostsSource {
 
     func sessions(of id: String) -> [HostSession] { recent[id] ?? [] }
 
+    func loadSessions(of id: String) async { asked.append("sessions \(id)") }
+
+    func heard(_ event: Event) {}
+
     func generateKey(named name: String) async throws(CoreError) -> SshKeyItem {
         try call("generate \(name)")
         let key = SshKeyItem(

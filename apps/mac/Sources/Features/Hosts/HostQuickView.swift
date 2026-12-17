@@ -87,22 +87,29 @@ struct HostSessions: View {
 
     var body: some View {
         let sessions = Array(model.source.sessions(of: host.id).prefix(limit))
-        if sessions.isEmpty {
-            Text("Never connected yet.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-        } else {
-            VStack(spacing: Space.s1) {
-                ForEach(sessions) { session in
-                    if session.running {
-                        Button {
-                            model.terminals.open(session.id)
-                        } label: {
-                            row(session)
-                        }
-                        .buttonStyle(CoreQuietPressStyle())
-                        .help("Open its terminal")
-                    } else {
-                        row(session).help("Ended. Connect starts a new session.")
+        Group {
+            if sessions.isEmpty {
+                Text("Never connected yet.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            } else {
+                list(sessions)
+            }
+        }
+        .task(id: host.id) { await model.source.loadSessions(of: host.id) }
+    }
+
+    private func list(_ sessions: [HostSession]) -> some View {
+        VStack(spacing: Space.s1) {
+            ForEach(sessions) { session in
+                if session.running {
+                    Button {
+                        model.terminals.open(session.id)
+                    } label: {
+                        row(session)
                     }
+                    .buttonStyle(CoreQuietPressStyle())
+                    .help("Open its terminal")
+                } else {
+                    row(session).help("Ended. Connect starts a new session.")
                 }
             }
         }

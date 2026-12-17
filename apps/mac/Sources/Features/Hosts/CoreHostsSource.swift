@@ -1,12 +1,13 @@
 import AinkradKit
 import Foundation
+import Observation
 
 /// Hosts from Core: the live host and key stores (loaded once, then kept by `host.*` and `ssh_key.*` events), and the
 /// calls of the contract's Hosts routes. Each answer goes into its store at once, before its event arrives.
-@MainActor
+@MainActor @Observable
 final class CoreHostsSource: HostsSource {
-    let stores: CoreStores
-    private let core: () -> CoreConnection?
+    @ObservationIgnored let stores: CoreStores
+    @ObservationIgnored private let core: () -> CoreConnection?
 
     init(stores: CoreStores, core: @escaping () -> CoreConnection?) {
         self.stores = stores
@@ -88,15 +89,42 @@ final class CoreHostsSource: HostsSource {
         return terminal.id
     }
 
-    /// A host's terminals, newest first: running ones and those that ended (Core keeps an ended one for an hour).
-    func sessions(of id: String) -> [HostSession] {
-        stores.terminals.records.filter { $0.hostId == id }
-            .sorted { $0.createdAt > $1.createdAt }
-            .map { t in
-                HostSession(
-                    id: t.id, machineName: stores.runners[t.runnerId]?.name ?? "a machine", startedAt: t.createdAt,
-                    duration: t.endedAt.map { $0.timeIntervalSince(t.createdAt) }, running: t.state != .ended)
-            }
+    /// Each shown host's recent sessions, from Core's connection history (it outlives the terminals, which Core removes
+    /// an hour after they end).
+    private var connections: [String: [HostSession]] = [:]
+
+    func sessions(of id: String) -> [HostSession] { connections[id] ?? [] }
+
+    func loadSessions(of id: String) async {
+        guard let core = core() else { return }
+        let rows = try? await core.call {
+            try await $0.listHostConnections(path: .init(id: id), query: .init(limit: HostsLayout.recentSessions))
+                .ok.body.json
+        }
+        guard let rows else { return }
+        connections[id] = rows.map { row in
+            HostSession(
+                id: row.terminalId, machineName: stores.runners[row.runnerId]?.name ?? "a machine",
+                startedAt: row.startedAt, duration: row.endedAt.map { $0.timeIntervalSince(row.startedAt) },
+                running: row.state == .running)
+        }
+    }
+
+    /// Core sends no event for the history: a host's list is loaded again when the host changes (each connect says
+    /// `host.updated`) or one of its terminals opens or ends. Only hosts already shown are asked about.
+    func heard(_ event: Event) {
+        if event.kind == "host.deleted" { connections[event.subject] = nil }
+        guard let host = Self.host(of: event, shown: connections), connections[host] != nil else { return }
+        Task { await loadSessions(of: host) }
+    }
+
+    /// The host whose sessions an event changes: the host itself (`host.updated`), or the host of a terminal that
+    /// opened, changed or ended (by its `host_id`, or by a session already listed for a `terminal.deleted`).
+    static func host(of event: Event, shown: [String: [HostSession]]) -> String? {
+        if event.kind == "host.updated" { return event.subject }
+        guard event.kind.hasPrefix("terminal.") else { return nil }
+        return (try? event.data(as: Terminal.self))?.hostId
+            ?? shown.first { $0.value.contains { $0.id == event.subject } }?.key
     }
 
     func generateKey(named name: String) async throws(CoreError) -> SshKeyItem {

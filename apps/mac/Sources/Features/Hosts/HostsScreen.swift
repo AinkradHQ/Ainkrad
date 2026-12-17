@@ -117,4 +117,6 @@ enum HostsLayout {
     /// The Add Host sheet's label column.
     static let label: CGFloat = 96
     static let portField: CGFloat = 72
+    /// How many recent sessions are asked for (Core keeps the last 50).
+    static let recentSessions = 20
 }
