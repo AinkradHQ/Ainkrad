@@ -50,8 +50,8 @@ extension View {
     }
 }
 
-private struct CoreButtonBody: View {
-    let label: ButtonStyleConfiguration.Label
+private struct CoreButtonBody<Label: View>: View {
+    let label: Label
     let state: CoreControlState
     let kind: CoreButtonKind
     let size: CoreButtonSize
@@ -211,7 +211,7 @@ public struct CoreSplitButton: View {
 
     /// The menu side: the main side's fill and ink; it holds its pressed shade while the menu is open.
     private var chevron: some View {
-        let ink = CoreButtonBody.ink(kind, palette)
+        let ink = CoreButtonBody<EmptyView>.ink(kind, palette)
         return CoreControl(pressed: open) { state in
             Image(systemName: "chevron.down")
                 .coreFont(size: MacTextSize.meta, weight: .semibold)
@@ -271,6 +271,43 @@ extension View {
     /// Runs this button with `key` and shows the key on it.
     public func coreShortcut(_ key: ModalKey) -> some View {
         keyboardShortcut(key.shortcut).environment(\.coreKeycap, key.label)
+    }
+}
+
+/// A `CoreButtonStyle` button's look for a control that isn't a plain button, like a `CoreDropdown`'s trigger
+/// ("+ Add to Project… ⌄"): the same body (one implementation), with a chevron after the words that says a menu opens.
+public struct CoreButtonLabel: View {
+    let title: String
+    let symbol: String?
+    let kind: CoreButtonKind
+    let size: CoreButtonSize
+    let chevron: Bool
+
+    public init(
+        _ title: String, symbol: String? = nil, kind: CoreButtonKind = .secondary, size: CoreButtonSize = .small,
+        chevron: Bool = true
+    ) {
+        self.title = title
+        self.symbol = symbol
+        self.kind = kind
+        self.size = size
+        self.chevron = chevron
+    }
+
+    public var body: some View {
+        CoreControl { state in
+            CoreButtonBody(label: words, state: state, kind: kind, size: size, busy: false, segment: .whole)
+        }
+    }
+
+    private var words: some View {
+        HStack(spacing: Space.s1) {
+            if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            if chevron {
+                Image(systemName: "chevron.down").coreFont(size: size.text - Space.half, weight: .semibold)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 

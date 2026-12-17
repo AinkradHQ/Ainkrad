@@ -103,4 +103,28 @@ struct ComponentOptionsTests {
         let tile = try png(Fill(radius: Radius.pane), size: size)
         #expect(plain == row && plain != tile)
     }
+
+    /// A button label is the button itself: without its chevron it draws exactly the button; the chevron adds to it.
+    @Test func aButtonLabelDrawsTheButton() throws {
+        let size = CGSize(width: 200, height: MacSize.controlMd)
+        let button = try png(
+            Button("Add", systemImage: "plus") {}.buttonStyle(CoreButtonStyle(.secondary, size: .small)), size: size)
+        let label = try png(CoreButtonLabel("Add", symbol: "plus", chevron: false), size: size)
+        let menu = try png(CoreButtonLabel("Add", symbol: "plus"), size: size)
+        #expect(button == label && label != menu)
+    }
+
+    /// A footer's actions are enabled unless one says otherwise; only the one that does is greyed out.
+    @Test func aFooterActionIsEnabledUnlessSaidOtherwise() throws {
+        let size = CGSize(width: 360, height: 44)
+        func footer(_ enabled: Bool? = nil) -> some View {
+            CoreDialogFooter(
+                cancel: CoreAction("Cancel") {},
+                primary: enabled.map { CoreAction("Add Host", enabled: $0) {} } ?? CoreAction("Add Host") {})
+        }
+        let plain = try png(footer(), size: size)
+        let enabled = try png(footer(true), size: size)
+        let disabled = try png(footer(false), size: size)
+        #expect(plain == enabled && plain != disabled)
+    }
 }
