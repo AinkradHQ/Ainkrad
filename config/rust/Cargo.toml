@@ -23,6 +23,8 @@ futures-util = "0.3"
 jiff = { version = "1", features = ["serde"] }
 # Terminals on a machine: a login shell on its own pseudo-terminal, as session leader.
 portable-pty = "0.9"
+# A terminal's mode (portable-pty reads it with nix; the same version, no new crate).
+nix = { version = "0.28", default-features = false, features = ["term"] }
 regex = "1"
 # Pseudo-terminals for `ainkrad login --json`, safely (already in the tree through tempfile).
 rustix = { version = "1", features = ["process", "pty", "std", "termios"] }

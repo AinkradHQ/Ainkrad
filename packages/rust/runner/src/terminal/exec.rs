@@ -1,7 +1,8 @@
 //! A terminal that runs a program instead of the login shell (`term.open` with `exec`): only an
-//! allow-listed program, started in a private folder that holds the files it reads (a key, an
-//! ssh config). The folder lives as long as the terminal: [`Files`] removes it when the terminal
-//! goes, and [`sweep`] removes any a killed runner left behind, when the machine starts.
+//! allow-listed program, with the files it reads (a key, an ssh config) in a private folder that
+//! its arguments name by absolute path. The folder lives as long as the terminal: [`Files`]
+//! removes it when the terminal goes, and [`sweep`] removes any a killed runner left behind,
+//! when the machine starts.
 
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::Write;
@@ -9,7 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use ainkrad_protocol::ids::TerminalId;
-use ainkrad_protocol::link::term::{EXEC_PROGRAMS, Exec, MAX_EXEC_FILE, MAX_EXEC_FILES};
+use ainkrad_protocol::link::term::{EXEC_PROGRAMS, Exec, FILES, MAX_EXEC_FILE, MAX_EXEC_FILES};
 
 use super::folder::plain_name;
 
@@ -31,8 +32,13 @@ impl Drop for Files {
     }
 }
 
-/// Checks `exec` and writes its files (`0600`) into a new private folder (`0700`).
-pub(super) fn prepare(dir: &Path, term_id: &TerminalId, exec: &Exec) -> Result<Files, String> {
+/// Checks `exec`, writes its files (`0600`) into a new private folder (`0700`), and returns the
+/// folder and the arguments, with [`FILES`] in both replaced by the folder's path.
+pub(super) fn prepare(
+    dir: &Path,
+    term_id: &TerminalId,
+    exec: &Exec,
+) -> Result<(Files, Vec<String>), String> {
     if !EXEC_PROGRAMS.contains(&exec.program.as_str()) {
         return Err(format!("This machine doesn't run `{}`.", exec.program));
     }
@@ -48,6 +54,17 @@ pub(super) fn prepare(dir: &Path, term_id: &TerminalId, exec: &Exec) -> Result<F
         .map_err(io)?;
     let folder = root.join(id.as_str());
     DirBuilder::new().mode(0o700).create(&folder).map_err(io)?;
+    // ssh pastes a config file's path into its jump command unquoted: only plain characters.
+    let path = folder.to_str().filter(|p| {
+        p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+    });
+    let Some(path) = path.map(str::to_owned) else {
+        return Err(format!(
+            "This machine's folder {} has spaces or symbols in its path, which ssh can't take: set AINKRAD_MACHINE_DIR to a plain one.",
+            dir.display()
+        ));
+    };
     // From here on, a failure removes the folder.
     let files = Files(folder);
     for file in &exec.files {
@@ -61,10 +78,11 @@ pub(super) fn prepare(dir: &Path, term_id: &TerminalId, exec: &Exec) -> Result<F
             .create_new(true)
             .mode(0o600)
             .open(files.path().join(name))
-            .and_then(|mut f| f.write_all(file.content.as_bytes()))
+            .and_then(|mut f| f.write_all(file.content.replace(FILES, &path).as_bytes()))
             .map_err(io)?;
     }
-    Ok(files)
+    let args = exec.args.iter().map(|a| a.replace(FILES, &path)).collect();
+    Ok((files, args))
 }
 
 /// Removes every terminal's folder: none is in use when the machine starts.
@@ -98,12 +116,21 @@ mod tests {
     #[test]
     fn files_are_private_and_go_with_the_terminal() {
         let dir = tempfile::tempdir().unwrap();
-        let files = prepare(
-            dir.path(),
-            &TerminalId::generate(),
-            &exec("ssh", &[("key", "secret")]),
-        )
-        .unwrap();
+        let mut sent = exec(
+            "ssh",
+            &[
+                ("key", "secret"),
+                ("ssh_config", "IdentityFile \"{files}/key\""),
+            ],
+        );
+        sent.args = vec!["-i".into(), "{files}/key".into()];
+        let (files, args) = prepare(dir.path(), &TerminalId::generate(), &sent).unwrap();
+        let folder = files.path().to_str().unwrap().to_owned();
+        assert_eq!(args, ["-i".to_owned(), format!("{folder}/key")]);
+        assert_eq!(
+            std::fs::read_to_string(files.path().join("ssh_config")).unwrap(),
+            format!("IdentityFile \"{folder}/key\"")
+        );
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(files.path()), 0o700);
         assert_eq!(mode(&files.path().join("key")), 0o600);
@@ -129,6 +156,9 @@ mod tests {
         let folder = dir.path().join(FOLDERS).join(id.as_str());
         assert!(!folder.exists(), "a refused open leaves no folder");
         assert!(prepare(dir.path(), &"trm_../x".to_owned().into(), &exec("ssh", &[])).is_err());
+        let spaced = dir.path().join("Application Support");
+        let error = prepare(&spaced, &id, &exec("ssh", &[])).err().unwrap();
+        assert!(error.contains("AINKRAD_MACHINE_DIR"), "{error}");
         sweep(dir.path());
         assert!(!dir.path().join(FOLDERS).exists());
     }

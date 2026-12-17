@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use ainkrad_protocol::api::EndReason;
 use ainkrad_protocol::ids::TerminalId;
-use ainkrad_protocol::link::term::{self, Exit, MAX_PER_MACHINE, Mark, Open, Opened};
+use ainkrad_protocol::link::term::{self, Connected, Exit, MAX_PER_MACHINE, Mark, Open, Opened};
 use ainkrad_protocol::link::{Down, Up};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rustix::process::{Pid, kill_process_group};
@@ -77,6 +77,9 @@ enum Slot {
     },
     Open(Term),
 }
+
+/// How often a program's terminal is looked at for its login (see [`Inner::watch_login`]).
+const LOGIN_EVERY: Duration = Duration::from_millis(250);
 
 /// The most frames kept for a terminal still opening; later ones are dropped.
 const WAITING_FRAMES: usize = 1024;
@@ -209,6 +212,14 @@ fn target(frame: &Down) -> Option<&TerminalId> {
 }
 
 impl Term {
+    /// Its program took the terminal over: no line editing (ICANON off).
+    fn raw(&self) -> bool {
+        (self.master.get_termios()).is_some_and(|t| {
+            !t.local_flags
+                .contains(nix::sys::termios::LocalFlags::ICANON)
+        })
+    }
+
     fn apply(&mut self, frame: Down) {
         match frame {
             Down::TermInput(input) => {
@@ -263,12 +274,12 @@ impl Inner {
         let (dir, folder) = (self.dir.clone(), open.folder.clone());
         let (term_id, exec) = (open.term_id.clone(), open.exec.clone());
         let within = self.open_within;
-        // A program starts in its own folder, with its files; a shell in the folder asked for.
-        let resolving = tokio::task::spawn_blocking(move || match exec {
-            Some(exec) => {
-                exec::prepare(&dir, &term_id, &exec).map(|f| (f.path().to_owned(), Some(f)))
-            }
-            None => resolve(&dir, &folder, within).map(|cwd| (cwd, None)),
+        // A program's files go in its own folder; it starts in the folder asked for, as a shell.
+        let resolving = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let program = exec
+                .map(|exec| exec::prepare(&dir, &term_id, &exec))
+                .transpose()?;
+            Ok((resolve(&dir, &folder, within)?, program))
         });
         // ponytail: a clone past the limit keeps running in its thread; its worktree is reused next time.
         let folder = match tokio::time::timeout(self.open_within, resolving).await {
@@ -278,7 +289,8 @@ impl Inner {
                 self.open_within.as_secs()
             )),
         };
-        let started = folder.and_then(|(cwd, files)| self.spawn(&open, &cwd, files).map(|()| cwd));
+        let started =
+            folder.and_then(|(cwd, program)| self.spawn(&open, &cwd, program).map(|()| cwd));
         match started {
             Ok(cwd) => {
                 let opened = Opened {
@@ -309,7 +321,7 @@ impl Inner {
         self: &Arc<Self>,
         open: &Open,
         cwd: &Path,
-        files: Option<Files>,
+        program: Option<(Files, Vec<String>)>,
     ) -> Result<(), String> {
         let mut terms = self.lock();
         if !matches!(terms.get(&open.term_id), Some(Slot::Opening { .. })) {
@@ -327,9 +339,14 @@ impl Inner {
         let pty = native_pty_system()
             .openpty(size(cols, rows))
             .map_err(pty_error)?;
-        let (program, args) = match &open.exec {
-            Some(exec) => (&self.ssh, exec.args.clone()),
-            None => (&self.shell, vec!["-l".to_owned()]),
+        let (files, args) = match program {
+            Some((files, args)) => (Some(files), args),
+            None => (None, vec!["-l".to_owned()]),
+        };
+        let program = if files.is_some() {
+            &self.ssh
+        } else {
+            &self.shell
         };
         let child = pty
             .slave
@@ -380,6 +397,10 @@ impl Inner {
             drop(child);
             let _ = reaped.send(Cmd::Exited(reap(term_id, pid)));
         });
+        if files.is_some() {
+            let me = Arc::clone(self);
+            tokio::spawn(me.watch_login(open.term_id.clone()));
+        }
         let me = Arc::clone(self);
         let term_id = open.term_id.clone();
         tokio::spawn(async move {
@@ -406,6 +427,26 @@ impl Inner {
         }
         *slot = Slot::Open(term);
         Ok(())
+    }
+
+    /// Says `term.connected` once a program puts its terminal in raw mode. ssh does that only
+    /// when its session starts: its host-key, passphrase and password prompts keep the terminal
+    /// line by line, so this is the login, whatever the server prints.
+    async fn watch_login(self: Arc<Self>, term_id: TerminalId) {
+        // ponytail: polls the mode 4 times a second until then; a pty has no mode-change event.
+        let mut every = tokio::time::interval(LOGIN_EVERY);
+        loop {
+            every.tick().await;
+            let raw = match self.lock().get(&term_id) {
+                Some(Slot::Open(term)) => term.raw(),
+                Some(Slot::Opening { .. }) => false,
+                None => return,
+            };
+            if raw {
+                let _ = self.up.send(Up::TermConnected(Connected { term_id })).await;
+                return;
+            }
+        }
     }
 
     /// `program args` in `cwd`, with the allow-listed environment.

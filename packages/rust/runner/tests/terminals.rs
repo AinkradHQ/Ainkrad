@@ -198,7 +198,7 @@ async fn the_title_and_the_last_line_reach_core_before_the_exit() {
 }
 
 #[tokio::test]
-async fn a_program_runs_in_its_private_folder_which_goes_when_it_ends() {
+async fn a_program_runs_at_home_with_its_files_private_and_says_when_it_logs_in() {
     use ainkrad_protocol::link::term::{Exec, ExecFile};
     use std::os::unix::fs::PermissionsExt;
 
@@ -207,7 +207,7 @@ async fn a_program_runs_in_its_private_folder_which_goes_when_it_ends() {
         program: "ssh".into(),
         args: vec![
             "-i".into(),
-            "key".into(),
+            "{files}/key".into(),
             "--".into(),
             "web; rm -rf ~".into(),
         ],
@@ -217,19 +217,34 @@ async fn a_program_runs_in_its_private_folder_which_goes_when_it_ends() {
         }],
     };
     let term = machine.open_with(Folder::Home, Some(exec));
+    let folder = machine.dir().join("term-files").join(term.as_str());
     machine.type_line(&term, "args");
-    // One argument each, as sent: no shell splits or runs them.
+    // One argument each, as sent (no shell splits or runs them), the key by its absolute path.
     machine
-        .until_output(&term, "args:-i key -- web; rm -rf ~")
+        .until_output(
+            &term,
+            &format!("args:-i {}/key -- web; rm -rf ~", folder.display()),
+        )
         .await;
-    let folder = std::path::PathBuf::from(&machine.opened[&term]);
-    assert!(folder.starts_with(machine.dir()), "{folder:?}");
+    assert_eq!(
+        machine.opened[&term],
+        std::env::var("HOME").unwrap(),
+        "it runs, and says it runs, at home"
+    );
     let key = folder.join("key");
     assert_eq!(std::fs::read_to_string(&key).unwrap(), "PRIVATE");
     assert_eq!(
         std::fs::metadata(&key).unwrap().permissions().mode() & 0o777,
         0o600
     );
+
+    // At a prompt the terminal is line by line; the session starting makes it raw.
+    assert!(machine.connected.is_empty(), "not while it prompts");
+    machine.type_line(&term, "raw");
+    while machine.connected.is_empty() {
+        machine.next().await;
+    }
+    assert_eq!(machine.connected, std::slice::from_ref(&term));
 
     machine.type_line(&term, "exit 0");
     machine.until_exit(&term).await;

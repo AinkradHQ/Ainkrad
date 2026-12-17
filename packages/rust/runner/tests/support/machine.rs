@@ -23,6 +23,8 @@ pub struct Machine {
     pub paused: std::collections::HashMap<TerminalId, bool>,
     /// The folder each terminal opened in (`term.opened`).
     pub opened: std::collections::HashMap<TerminalId, String>,
+    /// The terminals whose program said it logged in (`term.connected`).
+    pub connected: Vec<TerminalId>,
     _dir: tempfile::TempDir,
 }
 
@@ -48,6 +50,7 @@ impl Machine {
             exits: Default::default(),
             lines: Default::default(),
             opened: Default::default(),
+            connected: Default::default(),
             paused: Default::default(),
             _dir: dir,
         }
@@ -109,6 +112,9 @@ impl Machine {
         if let Up::TermOpened(opened) = &frame {
             self.opened
                 .insert(opened.term_id.clone(), opened.path.clone());
+        }
+        if let Up::TermConnected(connected) = &frame {
+            self.connected.push(connected.term_id.clone());
         }
         if let Up::TermExit(exit) = &frame {
             self.exits.insert(exit.term_id.clone(), exit.clone());
