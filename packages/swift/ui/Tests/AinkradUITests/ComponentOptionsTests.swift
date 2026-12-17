@@ -72,4 +72,35 @@ struct ComponentOptionsTests {
         let flashed = try png(Color.clear.coreFlash(Optional<Int>.none), size: size)
         #expect(bare == flashed)
     }
+
+    /// A prefix ("ssh" before an address) is drawn only when asked for; every other field stays as it was.
+    @Test func aTextFieldPrefixShowsOnlyWhenGiven() throws {
+        let size = CGSize(width: 320, height: 48)
+        let text = Binding.constant("deploy@web-1")
+        let plain = try png(CoreTextField("", placeholder: "user@host", text: text, mono: true), size: size)
+        let none = try png(CoreTextField("", placeholder: "user@host", text: text, mono: true, prefix: nil), size: size)
+        let ssh = try png(
+            CoreTextField("", placeholder: "user@host", text: text, mono: true, prefix: "ssh"), size: size)
+        #expect(plain == none && plain != ssh)
+    }
+
+    /// A selection fill keeps the row's corner unless given another (a tile's).
+    @Test func aSelectionFillKeepsTheRowCornerUnlessGivenOne() throws {
+        struct Fill: View {
+            let radius: CGFloat?
+            @Namespace private var glide
+            var body: some View {
+                if let radius {
+                    CoreSelectionFill(selected: true, id: "s", glide: glide, radius: radius)
+                } else {
+                    CoreSelectionFill(selected: true, id: "s", glide: glide)
+                }
+            }
+        }
+        let size = CGSize(width: 120, height: 60)
+        let plain = try png(Fill(radius: nil), size: size)
+        let row = try png(Fill(radius: Radius.control), size: size)
+        let tile = try png(Fill(radius: Radius.pane), size: size)
+        #expect(plain == row && plain != tile)
+    }
 }

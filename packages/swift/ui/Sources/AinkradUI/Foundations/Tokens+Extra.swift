@@ -26,4 +26,8 @@ extension Motion {
     public static let flash: Double = 1.4
     /// How long a confirmation chip ("No secrets") stays.
     public static let confirm: Double = 2.4
+    /// A surface that turns into another on screen (a host's tile into its page's header).
+    public static let morph: Double = 0.32
+    /// The strong ease-in-out of something moving across the screen, never entering or leaving.
+    public static func inOut(_ d: Double) -> Animation { .timingCurve(0.77, 0, 0.175, 1, duration: d) }
 }
