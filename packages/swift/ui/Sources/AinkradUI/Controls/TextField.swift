@@ -68,7 +68,8 @@ public struct CoreTextField: View {
             )
             .autocorrectionDisabled()
             // A word the value follows, in the quiet ink, as typed before it ("ssh" before an address).
-            .padding(.leading, prefixWidth)
+            // No prefix (or one taken away): no room kept for it.
+            .padding(.leading, prefix == nil ? 0 : prefixWidth)
             .overlay(alignment: .leading) {
                 if let prefix {
                     Text(prefix).coreFont(size: fieldSize, design: fieldDesign).foregroundStyle(palette.text2)

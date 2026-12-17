@@ -168,13 +168,13 @@ struct ComponentOptionsTests {
         #expect(plain == same && plain != cut)
     }
 
-    /// Turning spell-checking off changes nothing drawn; the default stays as it was.
-    @Test func aTextAreaLooksTheSameWithSpellCheckingOff() throws {
+    /// Turning autocorrection off changes nothing drawn; the default stays as it was.
+    @Test func aTextAreaLooksTheSameWithAutocorrectionOff() throws {
         let size = CGSize(width: 300, height: 100)
         let text = Binding.constant("-----BEGIN OPENSSH PRIVATE KEY-----")
         let plain = try png(CoreTextArea(nil, placeholder: "Key", text: text, design: .monospaced), size: size)
         let off = try png(
-            CoreTextArea(nil, placeholder: "Key", text: text, design: .monospaced, checksSpelling: false), size: size)
+            CoreTextArea(nil, placeholder: "Key", text: text, design: .monospaced, autocorrects: false), size: size)
         #expect(plain == off)
     }
 }

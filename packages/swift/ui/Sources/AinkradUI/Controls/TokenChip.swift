@@ -5,7 +5,7 @@ import SwiftUI
 /// projects): + and the name while off, a check on the selection fill while on; a click flips it.
 public struct CoreTokenChip: View {
     let text: String
-    let remove: () -> Void
+    let action: () -> Void
     /// The toggle form: whether it is on.
     let on: Bool?
     @State private var hover = false
@@ -13,14 +13,14 @@ public struct CoreTokenChip: View {
 
     public init(_ text: String, remove: @escaping () -> Void) {
         self.text = text
-        self.remove = remove
+        self.action = remove
         on = nil
     }
 
     /// A chip that turns on and off: `toggle` runs on a click.
     public init(_ text: String, on: Bool, toggle: @escaping () -> Void) {
         self.text = text
-        self.remove = toggle
+        self.action = toggle
         self.on = on
     }
 
@@ -29,7 +29,7 @@ public struct CoreTokenChip: View {
     }
 
     private func toggleChip(_ on: Bool) -> some View {
-        Button(action: remove) {
+        Button(action: action) {
             HStack(spacing: Space.s1) {
                 Image(systemName: on ? "checkmark" : "plus").coreFont(size: MacTextSize.micro, weight: .semibold)
                     .foregroundStyle(on ? GlassInk.primary : GlassInk.tertiary)
@@ -56,7 +56,7 @@ public struct CoreTokenChip: View {
         HStack(spacing: Space.half) {
             Text(verbatim: text).coreFont(size: MacTextSize.detail, weight: .medium).lineLimit(1)
                 .foregroundStyle(GlassInk.primary)
-            Button(action: remove) {
+            Button(action: action) {
                 Image(systemName: "xmark").coreFont(size: MacTextSize.micro, weight: .semibold)
                     .frame(width: Space.s5, height: Space.s5)
                     .foregroundStyle(hover ? GlassInk.primary : GlassInk.tertiary)
