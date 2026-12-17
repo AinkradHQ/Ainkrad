@@ -2,21 +2,22 @@
 //! a person is checked here (and at the API's boundary, with the same functions), so nothing
 //! reaches ssh as an option it didn't ask for.
 //!
-//! A jump host goes in a per-terminal config file (`-F ssh_config -J ainkrad-jump`), not in
-//! `-J user@host:port`: ssh gives the jump hop only `-F` (and `-v`) from its own command line,
-//! never `-i` or `-o`, so the jump host's key and options can only reach it through a config
-//! file. That file includes the machine user's and the system's config after its own block, so
-//! everything else behaves as without `-F`. It and the keys are written in the terminal's
-//! private folder, which is the program's working folder: arguments name them bare.
+//! Jump hosts go in a per-terminal config file (`-F …/ssh_config -J ainkrad-jump-1`), not in
+//! `-J user@host:port`: ssh gives a jump hop only `-F` (and `-v`) from its own command line,
+//! never `-i` or `-o`, so a jump host's key and options can only reach it through a config file.
+//! Each hop's block names the next (`ProxyJump`), up to [`MAX_JUMPS`]. The file then includes the
+//! machine user's and the system's config, so everything else behaves as without `-F`. It and
+//! the keys go in the terminal's private folder, named by [`FILES`], which the machine turns into
+//! its absolute path; ssh itself runs in the user's home folder.
 
 use std::collections::BTreeMap;
 use std::net::Ipv6Addr;
 
 use ainkrad_protocol::api::{Forward, Host, HostAuth};
-use ainkrad_protocol::link::term::{Exec, ExecFile};
+use ainkrad_protocol::link::term::{Exec, ExecFile, FILES};
 
-/// The jump host's name in the config file.
-const JUMP: &str = "ainkrad-jump";
+/// The most jump hosts in a row.
+pub const MAX_JUMPS: usize = 3;
 
 /// Whether a value is one an option takes.
 type Takes = fn(&str) -> bool;
@@ -32,10 +33,11 @@ const OPTIONS: &[(&str, Takes)] = &[
     ("Compression", |v| matches!(v, "yes" | "no")),
 ];
 
+/// A whole number from `min` to `max`, written plainly (no sign, no leading zero).
 fn number(value: &str, min: u32, max: u32) -> bool {
-    value.len() <= 4
-        && value.bytes().all(|b| b.is_ascii_digit())
-        && value.parse::<u32>().is_ok_and(|n| (min..=max).contains(&n))
+    value
+        .parse::<u32>()
+        .is_ok_and(|n| (min..=max).contains(&n) && n.to_string() == value)
 }
 
 /// A DNS name, an IPv4 address or an IPv6 address.
@@ -86,8 +88,11 @@ pub struct Login<'a> {
     pub key: Option<&'a str>,
 }
 
-/// The `ssh` to run for `target`, through `jump` when it has one.
-pub fn command(target: &Login<'_>, jump: Option<&Login<'_>>) -> Result<Exec, String> {
+/// The `ssh` to run for `target`, through `jumps`: its jump host, that one's, and so on.
+pub fn command(target: &Login<'_>, jumps: &[Login<'_>]) -> Result<Exec, String> {
+    if jumps.len() > MAX_JUMPS {
+        return Err(format!("A host is at most {MAX_JUMPS} jumps away."));
+    }
     let host = target.host;
     check(host)?;
     let mut args = vec!["-p".to_owned(), host.port.to_string()];
@@ -99,15 +104,19 @@ pub fn command(target: &Login<'_>, jump: Option<&Login<'_>>) -> Result<Exec, Str
         login(target, "key", &mut files)?
             .into_iter()
             .flat_map(|o| match o {
-                Line::Identity(file) => [String::from("-i"), file.into()],
+                Line::Identity(file) => ["-i".to_owned(), format!("{FILES}/{file}")],
                 Line::Option(k, v) => ["-o".into(), format!("{k}={v}")],
             }),
     );
-    if let Some(jump) = jump {
-        check(jump.host)?;
-        let config = config(jump, &mut files)?;
+    if !jumps.is_empty() {
+        let config = config(jumps, &mut files)?;
         files.push(file("ssh_config", config));
-        args.extend(["-F", "ssh_config", "-J", JUMP].map(String::from));
+        args.extend([
+            "-F".into(),
+            format!("{FILES}/ssh_config"),
+            "-J".into(),
+            jump(1),
+        ]);
     }
     for forward in host.forwards.iter() {
         args.extend(["-L".to_owned(), local_forward(forward)?]);
@@ -124,17 +133,18 @@ pub fn command(target: &Login<'_>, jump: Option<&Login<'_>>) -> Result<Exec, Str
     })
 }
 
-/// What a login adds: its key (written to `name`) or the option that turns keys off.
+/// The `n`th jump host's name in the config file, 1 nearest the target.
+fn jump(n: usize) -> String {
+    format!("ainkrad-jump-{n}")
+}
+
+/// What a login adds: its key (written to that file) or the option that turns keys off.
 enum Line {
-    Identity(&'static str),
+    Identity(String),
     Option(&'static str, &'static str),
 }
 
-fn login(
-    login: &Login<'_>,
-    name: &'static str,
-    files: &mut Vec<ExecFile>,
-) -> Result<Vec<Line>, String> {
+fn login(login: &Login<'_>, name: &str, files: &mut Vec<ExecFile>) -> Result<Vec<Line>, String> {
     Ok(match login.host.auth {
         HostAuth::Agent | HostAuth::Unknown => vec![],
         HostAuth::Password => vec![Line::Option("PubkeyAuthentication", "no")],
@@ -147,29 +157,39 @@ fn login(
                 content.push('\n');
             }
             files.push(file(name, content));
-            vec![Line::Identity(name), Line::Option("IdentitiesOnly", "yes")]
+            vec![
+                Line::Identity(name.into()),
+                Line::Option("IdentitiesOnly", "yes"),
+            ]
         }
     })
 }
 
-/// The config file that names the jump host, then defers to the usual configs.
-fn config(jump: &Login<'_>, files: &mut Vec<ExecFile>) -> Result<String, String> {
-    let host = jump.host;
-    let mut lines = vec![
-        format!("Host {JUMP}"),
-        format!("  HostName {}", host.hostname),
-        format!("  Port {}", host.port),
-    ];
-    if let Some(user) = &host.user {
-        lines.push(format!("  User {user}"));
+/// The config file that names each jump host, then defers to the usual configs.
+fn config(jumps: &[Login<'_>], files: &mut Vec<ExecFile>) -> Result<String, String> {
+    let mut lines = Vec::new();
+    for (i, jump) in jumps.iter().enumerate() {
+        let (n, host) = (i + 1, jump.host);
+        check(host)?;
+        lines.extend([
+            format!("Host {}", self::jump(n)),
+            format!("  HostName {}", host.hostname),
+            format!("  Port {}", host.port),
+        ]);
+        if let Some(user) = &host.user {
+            lines.push(format!("  User {user}"));
+        }
+        for line in login(jump, &format!("jump_key_{n}"), files)? {
+            lines.push(match line {
+                Line::Identity(file) => format!("  IdentityFile \"{FILES}/{file}\""),
+                Line::Option(k, v) => format!("  {k} {v}"),
+            });
+        }
+        if n < jumps.len() {
+            lines.push(format!("  ProxyJump {}", self::jump(n + 1)));
+        }
+        lines.extend(host.options.iter().map(|(k, v)| format!("  {k} {v}")));
     }
-    for line in login(jump, "jump_key", files)? {
-        lines.push(match line {
-            Line::Identity(file) => format!("  IdentityFile {file}"),
-            Line::Option(k, v) => format!("  {k} {v}"),
-        });
-    }
-    lines.extend(host.options.iter().map(|(k, v)| format!("  {k} {v}")));
     lines.extend(
         [
             "Match all",
@@ -183,7 +203,7 @@ fn config(jump: &Login<'_>, files: &mut Vec<ExecFile>) -> Result<String, String>
 
 fn local_forward(forward: &Forward) -> Result<String, String> {
     if forward.local_port == 0 || forward.remote_port == 0 {
-        return Err("A port is 1 to 65535.".into());
+        return Err("A port is a number from 1 to 65535.".into());
     }
     hostname(&forward.remote_host)?;
     let remote = if forward.remote_host.contains(':') {
@@ -204,7 +224,7 @@ fn check(host: &Host) -> Result<(), String> {
         user(name)?;
     }
     if host.port == 0 {
-        return Err("A port is 1 to 65535.".into());
+        return Err("A port is a number from 1 to 65535.".into());
     }
     host.options.iter().try_for_each(|(k, v)| option(k, v))
 }

@@ -17,9 +17,9 @@ pub struct NewHost {
     group: Option<String>,
     #[validate(max_length(64))]
     user: Option<String>,
-    #[validate(required, max_length(253))]
+    #[validate(required.message("Give the host name or IP address to connect to."), max_length(253))]
     hostname: String,
-    #[validate(min_value(1))]
+    #[validate(min_value(1).message("A port is a number from 1 to 65535."), invalid = "A port is a number from 1 to 65535.")]
     port: Option<u16>,
     auth: Option<AuthInput>,
     #[validate(max_length(64))]
@@ -37,7 +37,7 @@ pub struct NewHost {
     projects: Vec<String>,
     #[validate(max_length(5000))]
     notes: Option<String>,
-    #[validate(max_length(50))]
+    #[validate(max_length(50), not_regex(r"[\x00-\x1f\x7f]").message("An OS hint can't hold control characters."))]
     os: Option<String>,
 }
 
@@ -51,11 +51,11 @@ pub struct AuthInput {
 
 #[laravel::input]
 pub struct ForwardInput {
-    #[validate(required, min_value(1))]
+    #[validate(required.message("Give the forward's local port."), min_value(1).message("A port is a number from 1 to 65535."), invalid = "A port is a number from 1 to 65535.")]
     local_port: u16,
-    #[validate(required, max_length(253))]
+    #[validate(required.message("Give the host the forward reaches, as the far end sees it."), max_length(253))]
     remote_host: String,
-    #[validate(required, min_value(1))]
+    #[validate(required.message("Give the forward's far port."), min_value(1).message("A port is a number from 1 to 65535."), invalid = "A port is a number from 1 to 65535.")]
     remote_port: u16,
 }
 
@@ -104,15 +104,15 @@ impl From<NewHost> for Draft {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct EditHost {
-    #[validate(required, max_length(100), not_regex(r"[\x00-\x1f\x7f]").message("A name can't hold control characters."))]
+    #[validate(required.message("Give the host a name."), max_length(100), not_regex(r"[\x00-\x1f\x7f]").message("A name can't hold control characters."))]
     name: Sometimes<String>,
     #[validate(max_length(100), not_regex(r"[\x00-\x1f\x7f]").message("A group can't hold control characters."))]
     group: Sometimes<Option<String>>,
     #[validate(max_length(64))]
     user: Sometimes<Option<String>>,
-    #[validate(required, max_length(253))]
+    #[validate(required.message("Give the host name or IP address to connect to."), max_length(253))]
     hostname: Sometimes<String>,
-    #[validate(min_value(1))]
+    #[validate(min_value(1).message("A port is a number from 1 to 65535."), invalid = "A port is a number from 1 to 65535.")]
     port: Sometimes<u16>,
     auth: Sometimes<AuthInput>,
     #[validate(max_length(64))]
@@ -124,7 +124,7 @@ pub struct EditHost {
     projects: Sometimes<Vec<String>>,
     #[validate(max_length(5000))]
     notes: Sometimes<Option<String>>,
-    #[validate(max_length(50))]
+    #[validate(max_length(50), not_regex(r"[\x00-\x1f\x7f]").message("An OS hint can't hold control characters."))]
     os: Sometimes<Option<String>>,
 }
 
@@ -201,7 +201,7 @@ pub async fn index() -> laravel::Result<Json<Vec<api::Host>>> {
 
 /// `POST /api/hosts`.
 pub async fn store(Valid(input): Valid<NewHost>) -> laravel::Result<(StatusCode, Json<api::Host>)> {
-    let drafts = vec![Draft::from(input)];
+    let drafts = vec![Draft::from(input).tidy()];
     hosts::validate(&drafts, |_| String::new(), None).await?;
     let host = hosts::create(drafts).await?.remove(0);
     Ok((StatusCode::CREATED, Json(host)))
@@ -211,7 +211,11 @@ pub async fn store(Valid(input): Valid<NewHost>) -> laravel::Result<(StatusCode,
 pub async fn import(
     Valid(input): Valid<Import>,
 ) -> laravel::Result<(StatusCode, Json<Vec<api::Host>>)> {
-    let drafts: Vec<Draft> = input.hosts.into_iter().map(Draft::from).collect();
+    let drafts: Vec<Draft> = input
+        .hosts
+        .into_iter()
+        .map(|h| Draft::from(h).tidy())
+        .collect();
     hosts::validate(&drafts, |i| format!("hosts.{i}."), None).await?;
     Ok((StatusCode::CREATED, Json(hosts::create(drafts).await?)))
 }
@@ -226,7 +230,7 @@ pub async fn update(
     mut host: Host,
     Valid(input): Valid<EditHost>,
 ) -> laravel::Result<Json<api::Host>> {
-    let draft = input.over(Draft::of(&host).await?);
+    let draft = input.over(Draft::of(&host).await?).tidy();
     let drafts = [draft];
     hosts::validate(&drafts, |_| String::new(), Some(&host.id)).await?;
     let [draft] = drafts;

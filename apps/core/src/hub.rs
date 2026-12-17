@@ -393,6 +393,7 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
         },
         Up::TermExit(exit) => crate::terminals::exited(runner, exit).await,
         Up::TermOpened(opened) => crate::terminals::opened(runner, opened).await,
+        Up::TermConnected(connected) => crate::hosts::logged_in(runner, connected).await,
         frame @ (Up::TermOutput(_) | Up::TermReplay(_) | Up::TermLine { .. }) => {
             crate::terminals::relay_frame(hub, runner, frame).await
         }

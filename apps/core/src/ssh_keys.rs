@@ -14,6 +14,7 @@ use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
 
 use crate::event_log;
+use crate::hosts::ssh::MAX_JUMPS;
 use crate::http::errors::problem;
 use crate::models::{AuthKind, Host, SshKey};
 
@@ -27,17 +28,21 @@ pub async fn list() -> laravel::Result<Vec<api::SshKey>> {
         .collect())
 }
 
-/// Hosts by the key they log in with, or jump through a host that does.
+/// Hosts by the key they log in with, or jump (at any hop) through a host that does.
 async fn used_by() -> laravel::Result<HashMap<String, Vec<HostId>>> {
     let hosts = Host::query().order_by(Host::name).get().await?;
     let key_of = |host: &Host| host.key_id.clone().filter(|_| host.auth == AuthKind::Key);
     let mut used: HashMap<String, Vec<HostId>> = HashMap::new();
     for host in &hosts {
-        let jump = host
-            .jump_host_id
-            .as_ref()
-            .and_then(|id| hosts.iter().find(|h| &h.id == id));
-        for key in [key_of(host), jump.and_then(key_of)].into_iter().flatten() {
+        let mut chain = vec![host];
+        while let Some(next) = (chain.last())
+            .and_then(|h| h.jump_host_id.as_ref())
+            .and_then(|id| hosts.iter().find(|h| &h.id == id))
+            .filter(|next| chain.len() <= MAX_JUMPS && !chain.iter().any(|h| h.id == next.id))
+        {
+            chain.push(next);
+        }
+        for key in chain.into_iter().filter_map(key_of) {
             let ids = used.entry(key).or_default();
             if !ids.iter().any(|id| id.as_str() == host.id) {
                 ids.push(host.id.clone().into());
@@ -85,17 +90,22 @@ pub async fn create(name: String, private_key: Option<String>) -> laravel::Resul
     .await
 }
 
-/// Deletes a key no host uses, and says `ssh_key.deleted`. Never loads the private key, so one
+/// Deletes a key no host uses, and says `ssh_key.deleted`. The rule is checked under the key's
+/// row lock, so an edit picking it waits and then fails. Never decrypts the private key, so one
 /// that no longer decrypts can still go.
 pub async fn delete(id: &str) -> laravel::Result<()> {
-    let users = used_by().await?.remove(id).unwrap_or_default();
-    if !users.is_empty() {
-        return Err(problem(
-            409,
-            "Hosts use this key: pick another key for them first.",
-        ));
-    }
     db::transaction(async |_| {
+        db::table("ssh_keys")
+            .filter(db::col("id").eq(id))
+            .lock_for_update()
+            .value::<String>("id")
+            .await?;
+        if used_by().await?.contains_key(id) {
+            return Err(problem(
+                409,
+                "Hosts use this key: pick another key for them first.",
+            ));
+        }
         let gone = db::table("ssh_keys")
             .filter(db::col("id").eq(id))
             .delete()

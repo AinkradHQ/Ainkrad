@@ -40,7 +40,7 @@ fn an_agent_host_is_port_user_options_then_the_host_after_dashes() {
         ("StrictHostKeyChecking".into(), "accept-new".into()),
         ("ServerAliveInterval".into(), "30".into()),
     ]);
-    let exec = command(&login(&web), None).unwrap();
+    let exec = command(&login(&web), &[]).unwrap();
     assert_eq!(exec.program, "ssh");
     assert_eq!(
         exec.args,
@@ -72,7 +72,7 @@ fn a_stored_key_is_a_private_file_and_only_that_identity() {
             host: &web,
             key: Some("-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----"),
         },
-        None,
+        &[],
     )
     .unwrap();
     assert_eq!(
@@ -81,7 +81,7 @@ fn a_stored_key_is_a_private_file_and_only_that_identity() {
             "-p",
             "2222",
             "-i",
-            "key",
+            "{files}/key",
             "-o",
             "IdentitiesOnly=yes",
             "--",
@@ -94,26 +94,30 @@ fn a_stored_key_is_a_private_file_and_only_that_identity() {
         "ssh wants the last newline"
     );
     assert!(
-        command(&login(&web), None).is_err(),
+        command(&login(&web), &[]).is_err(),
         "a key host without its key"
     );
 
     let password = host("10.0.0.5", None, HostAuth::Password);
-    let exec = command(&login(&password), None).unwrap();
+    let exec = command(&login(&password), &[]).unwrap();
     assert_eq!(&exec.args[2..4], ["-o", "PubkeyAuthentication=no"]);
 }
 
 #[test]
-fn a_jump_host_goes_in_a_config_file_with_its_own_key() {
+fn jump_hosts_go_in_a_config_file_each_with_its_own_key() {
     let inner = host("10.0.0.5", Some("app"), HostAuth::Agent);
     let mut bastion = host("bastion.example.com", Some("ops"), KEY());
     bastion.port = 22;
     bastion.options = BTreeMap::from([("StrictHostKeyChecking".into(), "accept-new".into())]);
-    let jump = Login {
-        host: &bastion,
-        key: Some("JUMPKEY"),
-    };
-    let exec = command(&login(&inner), Some(&jump)).unwrap();
+    let edge = host("edge.example.com", None, HostAuth::Password);
+    let jumps = [
+        Login {
+            host: &bastion,
+            key: Some("JUMPKEY"),
+        },
+        login(&edge),
+    ];
+    let exec = command(&login(&inner), &jumps).unwrap();
     assert_eq!(
         exec.args,
         [
@@ -122,22 +126,26 @@ fn a_jump_host_goes_in_a_config_file_with_its_own_key() {
             "-l",
             "app",
             "-F",
-            "ssh_config",
+            "{files}/ssh_config",
             "-J",
-            "ainkrad-jump",
+            "ainkrad-jump-1",
             "--",
             "10.0.0.5"
         ]
     );
     let names: Vec<&str> = exec.files.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["jump_key", "ssh_config"]);
+    assert_eq!(names, ["jump_key_1", "ssh_config"]);
     assert_eq!(exec.files[0].content, "JUMPKEY\n");
     assert_eq!(
         exec.files[1].content,
-        "Host ainkrad-jump\n  HostName bastion.example.com\n  Port 22\n  User ops\n  \
-         IdentityFile jump_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n\
+        "Host ainkrad-jump-1\n  HostName bastion.example.com\n  Port 22\n  User ops\n  \
+         IdentityFile \"{files}/jump_key_1\"\n  IdentitiesOnly yes\n  ProxyJump ainkrad-jump-2\n  \
+         StrictHostKeyChecking accept-new\n\
+         Host ainkrad-jump-2\n  HostName edge.example.com\n  Port 2222\n  PubkeyAuthentication no\n\
          Match all\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n"
     );
+    let four = [login(&edge), login(&edge), login(&edge), login(&edge)];
+    assert!(command(&login(&inner), &four).is_err(), "3 jumps at most");
 }
 
 #[test]
@@ -153,15 +161,15 @@ fn injection_attempts_never_build_a_command() {
         "",
     ] {
         assert!(hostname(bad).is_err(), "{bad:?}");
-        assert!(command(&login(&host(bad, None, HostAuth::Agent)), None).is_err());
+        assert!(command(&login(&host(bad, None, HostAuth::Agent)), &[]).is_err());
         // A jump host's values go into a config file, line by line: checked the same.
         let jump = host(bad, None, HostAuth::Agent);
         let target = host("ok.example.com", None, HostAuth::Agent);
-        assert!(command(&login(&target), Some(&login(&jump))).is_err());
+        assert!(command(&login(&target), &[login(&jump)]).is_err());
     }
     for bad in ["-oProxyCommand=id", "root\n", "a b", "a@b", ""] {
         assert!(user(bad).is_err(), "{bad:?}");
-        assert!(command(&login(&host("ok", Some(bad), HostAuth::Agent)), None).is_err());
+        assert!(command(&login(&host("ok", Some(bad), HostAuth::Agent)), &[]).is_err());
     }
     for (key, value) in [
         ("ProxyCommand", "id"),
@@ -172,11 +180,13 @@ fn injection_attempts_never_build_a_command() {
         ("ConnectTimeout", "-1"),
         ("ConnectTimeout", "99999"),
         ("ServerAliveInterval", "3601"),
+        ("ConnectTimeout", "0600"),
+        ("ConnectTimeout", "+5"),
     ] {
         assert!(option(key, value).is_err(), "{key}={value}");
         let mut web = host("ok", None, HostAuth::Agent);
         web.options = BTreeMap::from([(key.into(), value.into())]);
-        assert!(command(&login(&web), None).is_err());
+        assert!(command(&login(&web), &[]).is_err());
     }
     let mut web = host("ok", None, HostAuth::Agent);
     web.forwards = vec![Forward {
@@ -184,10 +194,10 @@ fn injection_attempts_never_build_a_command() {
         remote_host: "db:5432:evil".into(),
         remote_port: 1,
     }];
-    assert!(command(&login(&web), None).is_err());
+    assert!(command(&login(&web), &[]).is_err());
     web.port = 0;
     web.forwards = vec![];
-    assert!(command(&login(&web), None).is_err());
+    assert!(command(&login(&web), &[]).is_err());
 
     assert!(hostname("2001:db8::1").is_ok() && hostname("web-1.example.com").is_ok());
     assert!(user("deploy.bot_1").is_ok());

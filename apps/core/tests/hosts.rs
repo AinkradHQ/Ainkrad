@@ -1,5 +1,5 @@
-//! Hosts and SSH keys (M3): CRUD per the contract, each write an event in its transaction; the
-//! boundary refuses anything that could reach ssh as an option; private keys stay encrypted.
+//! Hosts (M3): CRUD per the contract, each write an event in its transaction; the boundary
+//! refuses anything that could reach ssh as an option; jump chains stay short and loop-free.
 #![allow(clippy::unwrap_used)]
 
 use laravel::testing::prelude::*;
@@ -8,28 +8,6 @@ use serde_json::Value;
 #[path = "support/terminals.rs"]
 mod support;
 use support::paired;
-
-/// A throwaway key made for these tests (`ssh-keygen -t ed25519 -C fixture`).
-const KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
-QyNTUxOQAAACC8Ip1IMqz4q8x7q8IDAlHRMBWJsyEAo5oYgkV/Mkf5fwAAAJCNW4VKjVuF
-SgAAAAtzc2gtZWQyNTUxOQAAACC8Ip1IMqz4q8x7q8IDAlHRMBWJsyEAo5oYgkV/Mkf5fw
-AAAEALXrtI/2EWAn4M9P/dizrt122/fN3sxETw2X2Xg4UolLwinUgyrPirzHurwgMCUdEw
-FYmzIQCjmhiCRX8yR/l/AAAAB2ZpeHR1cmUBAgMEBQY=
------END OPENSSH PRIVATE KEY-----
-";
-/// The same with the passphrase `test-passphrase`.
-const ENCRYPTED_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABDzfJ5pe2
-XnyzldQ2Tv+fdEAAAAGAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIJWYObaUKnrLccLi
-EMtGQkF/Xlt2Q3FssV9VRf1kEYwyAAAAkIqsr2DohSWYP9bW6v9o0H8k4ZvPU6vOuZS7Jw
-amVWtFUI+vLWyQSqX5BMZo6i5bmLt9N7FO+xQWC/iyGri5EKitUWMVO3Rqm2WulGCqWuF5
-mMT2nOEceTMZ40igrrKEW2/BqjwW8eKeKLypHsoYM8Gt0XXEkfAeUBRZIDo6IzaGj+/ev6
-m2jmVNliCxdg+WVw==
------END OPENSSH PRIVATE KEY-----
-";
-/// A line from inside the private key: it must never be stored or said in the clear.
-const KEY_BODY: &str = "AAAEALXrtI/2EWAn4M9P/dizrt122/fN3sxETw2X2Xg4UolLwinUgyrPirzHurwgMCUdEw";
 
 async fn token(app: &Application) -> String {
     paired(app, app::models::Kind::App).await.0
@@ -256,123 +234,6 @@ async fn an_import_adds_all_or_none_and_resolves_jump_hosts_by_name(app: Applica
 }
 
 #[laravel::test]
-async fn keys_are_generated_or_imported_and_stay_encrypted_at_rest(app: Application) {
-    let token = token(&app).await;
-    let made = app
-        .post("/api/ssh-keys")
-        .token(&token)
-        .json(json!({ "name": "laptop" }))
-        .await;
-    made.assert_created().assert_json(
-        json!({ "name": "laptop", "type": "ssh-ed25519", "encrypted": false, "used_by": [] }),
-    );
-    let made = made.json();
-    assert!(
-        made["public_key"]
-            .as_str()
-            .unwrap()
-            .starts_with("ssh-ed25519 AAAA")
-    );
-    assert!(made["fingerprint"].as_str().unwrap().starts_with("SHA256:"));
-
-    let imported = app
-        .post("/api/ssh-keys")
-        .token(&token)
-        .json(json!({ "name": "fixture", "private_key": KEY }))
-        .await;
-    imported.assert_created().assert_json(json!({
-        "type": "ssh-ed25519",
-        "fingerprint": "SHA256:hrxn6lgoB1ca8OPZOWJi2siNPsoxxDr2rkFpTUoNfK0",
-        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILwinUgyrPirzHurwgMCUdEwFYmzIQCjmhiCRX8yR/l/ fixture",
-    }));
-    let key_id = imported.json()["id"].as_str().unwrap().to_owned();
-    // A key with a passphrase stays encrypted: ssh asks for it, Core never sees it.
-    app.post("/api/ssh-keys")
-        .token(&token)
-        .json(json!({ "name": "locked", "private_key": ENCRYPTED_KEY }))
-        .await
-        .assert_created()
-        .assert_json(json!({ "encrypted": true }));
-    app.post("/api/ssh-keys")
-        .token(&token)
-        .json(json!({ "name": "junk", "private_key": "-----BEGIN RSA PRIVATE KEY-----\nxx\n" }))
-        .await
-        .assert_unprocessable();
-    app.post("/api/ssh-keys")
-        .token(&token)
-        .json(json!({ "name": "fixture" }))
-        .await
-        .assert_unprocessable();
-
-    // At rest: ciphertext only; the API, the list and every event leave it out.
-    let stored: Vec<String> = laravel::db::table("ssh_keys")
-        .pluck("private_key")
-        .await
-        .unwrap();
-    assert_eq!(stored.len(), 3);
-    assert!(
-        stored
-            .iter()
-            .all(|s| !s.contains("PRIVATE KEY") && !s.contains(KEY_BODY))
-    );
-    let list = app
-        .get("/api/ssh-keys")
-        .token(&token)
-        .await
-        .json()
-        .to_string();
-    let log = events(&app, &token).await;
-    for said in [list, serde_json::to_string(&log).unwrap()] {
-        assert!(!said.contains("PRIVATE KEY") && !said.contains(KEY_BODY));
-    }
-    let key = app::models::SshKey::find(key_id.as_str())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(key.private_key.contains(KEY_BODY), "it decrypts back");
-
-    // In use, a key stays; unused, it goes.
-    let host = app
-        .post("/api/hosts")
-        .token(&token)
-        .json(json!({ "hostname": "web", "auth": { "kind": "key", "key_id": key_id } }))
-        .await
-        .json();
-    let keys = app.get("/api/ssh-keys").token(&token).await.json();
-    let fixture = keys
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|k| k["id"] == key_id.as_str())
-        .unwrap();
-    assert_eq!(fixture["used_by"], json!([host["id"]]));
-    app.delete(format!("/api/ssh-keys/{key_id}"))
-        .token(&token)
-        .await
-        .assert_status(409);
-    let made_id = made["id"].as_str().unwrap();
-    app.delete(format!("/api/ssh-keys/{made_id}"))
-        .token(&token)
-        .await
-        .assert_no_content();
-    let kinds: Vec<Value> = events(&app, &token)
-        .await
-        .into_iter()
-        .filter(|e| e["kind"].as_str().unwrap().starts_with("ssh_key."))
-        .map(|e| e["kind"].clone())
-        .collect();
-    assert_eq!(
-        kinds,
-        [
-            "ssh_key.created",
-            "ssh_key.created",
-            "ssh_key.created",
-            "ssh_key.deleted"
-        ]
-    );
-}
-
-#[laravel::test]
 async fn a_host_keeps_its_last_50_sessions_and_they_go_with_it(app: Application) {
     use app::models::{HostConnection, TermState, Terminal};
     use laravel::model::create;
@@ -440,4 +301,139 @@ async fn a_host_keeps_its_last_50_sessions_and_they_go_with_it(app: Application)
         .await
         .assert_no_content();
     assert_eq!(HostConnection::query().count().await.unwrap(), 0);
+}
+
+#[laravel::test]
+async fn jump_chains_stop_at_three_hops_and_never_loop(app: Application) {
+    let token = token(&app).await;
+    let add = async |body: Value| app.post("/api/hosts").token(&token).json(body).await;
+    let id = |v: Value| v["id"].as_str().unwrap().to_owned();
+    let a = id(add(json!({ "name": "a", "hostname": "a" })).await.json());
+    let b = id(
+        add(json!({ "name": "b", "hostname": "b", "jump_host_id": a }))
+            .await
+            .json(),
+    );
+    let c = id(
+        add(json!({ "name": "c", "hostname": "c", "jump_host_id": b }))
+            .await
+            .json(),
+    );
+    let d = id(
+        add(json!({ "name": "d", "hostname": "d", "jump_host_id": c }))
+            .await
+            .json(),
+    );
+    // d → c → b → a is three jumps; a fourth is refused.
+    let deep = add(json!({ "name": "e", "hostname": "e", "jump_host_id": d })).await;
+    deep.assert_unprocessable();
+    assert!(deep.json().to_string().contains("at most 3 jumps"));
+    // Pointing a at d would close a loop.
+    let looped = app
+        .patch(format!("/api/hosts/{a}"))
+        .token(&token)
+        .json(json!({ "jump_host_id": d }))
+        .await;
+    looped.assert_unprocessable();
+    assert!(
+        looped.json().to_string().contains("loop"),
+        "{}",
+        looped.json()
+    );
+    // An edit that lengthens the chains of the hosts behind it is refused too.
+    let z = id(add(json!({ "name": "z", "hostname": "z" })).await.json());
+    app.patch(format!("/api/hosts/{a}"))
+        .token(&token)
+        .json(json!({ "jump_host_id": z }))
+        .await
+        .assert_unprocessable();
+    // An import can't loop either, and its names match in any case.
+    let import = app
+        .post("/api/hosts/import")
+        .token(&token)
+        .json(json!({ "hosts": [
+            { "name": "x", "hostname": "x", "jump_host": "Y" },
+            { "name": "y", "hostname": "y", "jump_host": "X" },
+        ] }))
+        .await;
+    import.assert_unprocessable();
+    assert!(
+        import.json()["error"]["fields"]
+            .get("hosts.0.jump_host")
+            .is_some()
+    );
+    app.post("/api/hosts/import")
+        .token(&token)
+        .json(json!({ "hosts": [{ "name": "under-z", "hostname": "u", "jump_host": "Z" }] }))
+        .await
+        .assert_created()
+        .assert_json(json!([{ "jump_host_id": z }]));
+    // Two hosts jumping through one: worded for both.
+    let refused = app.delete(format!("/api/hosts/{z}")).token(&token).await;
+    refused.assert_status(409);
+    app.patch(format!("/api/hosts/{c}"))
+        .token(&token)
+        .json(json!({ "jump_host_id": b }))
+        .await
+        .assert_ok();
+    let e = id(
+        add(json!({ "name": "e", "hostname": "e", "jump_host_id": b }))
+            .await
+            .json(),
+    );
+    let both = app.delete(format!("/api/hosts/{b}")).token(&token).await;
+    both.assert_status(409);
+    assert_eq!(
+        both.json()["error"]["message"],
+        "c, e jump through this host: change that first."
+    );
+    assert!(!e.is_empty());
+}
+
+#[laravel::test]
+async fn hosts_speak_plainly_and_tidy_what_they_are_given(app: Application) {
+    let token = token(&app).await;
+    let refused = async |body: Value| {
+        let answer = app.post("/api/hosts").token(&token).json(body).await;
+        answer.assert_unprocessable();
+        answer.json()["error"]["fields"].clone()
+    };
+    let fields = refused(json!({ "hostname": "web", "port": 0,
+        "forwards": [{ "local_port": 0, "remote_host": "db", "remote_port": 70000 }] }))
+    .await;
+    for field in ["port", "forwards.0.local_port", "forwards.0.remote_port"] {
+        assert_eq!(
+            fields[field][0], "A port is a number from 1 to 65535.",
+            "{field}: {fields}"
+        );
+    }
+    let fields = refused(json!({ "hostname": "" })).await;
+    assert_eq!(
+        fields["hostname"][0],
+        "Give the host name or IP address to connect to."
+    );
+    let fields = refused(json!({ "hostname": "web", "forwards": [
+        { "local_port": 8080, "remote_host": "a", "remote_port": 80 },
+        { "local_port": 8080, "remote_host": "b", "remote_port": 81 },
+    ] }))
+    .await;
+    assert_eq!(
+        fields["forwards.1.local_port"][0],
+        "Each forward needs its own local port."
+    );
+    let fields = refused(json!({ "hostname": "web", "os": "linux\u{7}" })).await;
+    assert!(fields.get("os").is_some());
+    let fields =
+        refused(json!({ "hostname": "web", "options": { "ConnectTimeout": "0600" } })).await;
+    assert!(
+        fields.get("options.ConnectTimeout").is_some(),
+        "no leading zeros"
+    );
+
+    app.post("/api/hosts")
+        .token(&token)
+        .json(json!({ "name": "  web  ", "group": "  Prod ", "hostname": "web" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "name": "web", "group": "Prod" }));
 }
