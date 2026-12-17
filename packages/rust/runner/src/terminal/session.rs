@@ -39,30 +39,11 @@ pub(super) fn end(sid: Pid) {
 /// The processes in session `sid`, except this one.
 fn members(sid: Pid) -> Vec<Pid> {
     let me = rustix::process::getpid();
-    all_pids()
+    processes()
         .into_iter()
-        .filter(|&pid| pid != me && getsid(Some(pid)).is_ok_and(|s| s == sid))
+        .filter(|p| p.pid != me && p.session == Some(sid))
+        .map(|p| p.pid)
         .collect()
-}
-
-/// Every process id: from `/proc` on Linux, from `ps` elsewhere (macOS has no `/proc`).
-fn all_pids() -> Vec<Pid> {
-    let listed: Vec<i32> = match std::fs::read_dir("/proc") {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<i32>().ok())
-            .collect(),
-        Err(_) => std::process::Command::new("ps")
-            .args(["-A", "-o", "pid="])
-            .output()
-            .map(|out| {
-                String::from_utf8_lossy(&out.stdout)
-                    .split_whitespace()
-                    .filter_map(|pid| pid.parse::<i32>().ok())
-                    .collect()
-            })
-            .unwrap_or_default(),
-    };
-    listed.into_iter().filter_map(Pid::from_raw).collect()
 }
 
 /// Whether the terminal is paused: a job in session `sid` is stopped (⌃Z, TSTP) and the shell
@@ -76,11 +57,14 @@ pub(super) fn paused(sid: Pid) -> bool {
     shell_in_front
         && processes
             .iter()
-            .any(|p| p.pid != sid && p.stopped && getsid(Some(p.pid)).is_ok_and(|s| s == sid))
+            .any(|p| p.pid != sid && p.stopped && p.session == Some(sid))
 }
 
 struct Process {
     pid: Pid,
+    /// Its session: `None` when the system shows none (`0` for a process outside this view,
+    /// as in a container).
+    session: Option<Pid>,
     /// State `T`: stopped by a signal.
     stopped: bool,
     /// The foreground process group of its controlling terminal.
@@ -97,9 +81,10 @@ fn processes() -> Vec<Process> {
                 // After the command's `)`: state, ppid, pgrp, session, tty, tpgid.
                 let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
                 Some(Process {
-                    pid: Pid::from_raw(pid)?,
+                    pid: positive(pid)?,
+                    session: fields.get(3)?.parse().ok().and_then(positive),
                     stopped: fields.first()?.starts_with('T'),
-                    foreground: fields.get(5)?.parse::<i32>().ok().and_then(Pid::from_raw),
+                    foreground: fields.get(5)?.parse().ok().and_then(positive),
                 })
             })
             .collect();
@@ -114,13 +99,23 @@ fn processes() -> Vec<Process> {
         .lines()
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
+            let pid = positive(fields.next()?.parse().ok()?)?;
             Some(Process {
-                pid: Pid::from_raw(fields.next()?.parse().ok()?)?,
+                pid,
+                // macOS has no namespaces, so `getsid` always answers with a real session here.
+                session: getsid(Some(pid)).ok(),
                 stopped: fields.next()?.starts_with('T'),
-                foreground: fields.next()?.parse::<i32>().ok().and_then(Pid::from_raw),
+                foreground: fields.next()?.parse().ok().and_then(positive),
             })
         })
         .collect()
+}
+
+/// A process id from the system, or `None` for one that isn't a process: `/proc` and `ps` show
+/// `-1` for "no terminal" and `0` for "outside this view", and rustix's `Pid::from_raw` asserts
+/// on a negative id instead of returning `None`.
+pub(crate) fn positive(raw: i32) -> Option<Pid> {
+    if raw > 0 { Pid::from_raw(raw) } else { None }
 }
 
 /// The signal to send for one a person may send.

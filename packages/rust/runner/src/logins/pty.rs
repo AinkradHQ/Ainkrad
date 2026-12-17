@@ -166,9 +166,7 @@ fn first_url(text: &str) -> Option<String> {
 
 /// Kills the login's process group.
 fn stop(pid: u32) {
-    let group = i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw);
+    let group = i32::try_from(pid).ok().and_then(crate::terminal::positive);
     if let Some(group) = group {
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }

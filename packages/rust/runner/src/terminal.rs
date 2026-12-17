@@ -29,6 +29,7 @@ mod session;
 
 use folder::resolve;
 use pump::{Cmd, Shared};
+pub(crate) use session::positive;
 use session::{reap, signal_of};
 
 /// Variables a shell inherits from the machine; everything else (tokens included) stays out.
@@ -204,7 +205,7 @@ impl Term {
             Down::TermSignal { signal, .. } => {
                 // The running command, or the shell when nothing runs.
                 let group = (self.master.process_group_leader())
-                    .and_then(Pid::from_raw)
+                    .and_then(session::positive)
                     .unwrap_or(self.pid);
                 let _ = kill_process_group(group, signal_of(signal));
             }
@@ -303,7 +304,7 @@ impl Inner {
         drop(pty.slave);
         let pid = (child.process_id())
             .and_then(|pid| i32::try_from(pid).ok())
-            .and_then(Pid::from_raw)
+            .and_then(session::positive)
             .ok_or("The shell has no process id.")?;
         let mut reader = pty.master.try_clone_reader().map_err(pty_error)?;
         let mut writer = pty.master.take_writer().map_err(pty_error)?;
