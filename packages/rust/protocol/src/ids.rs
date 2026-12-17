@@ -89,6 +89,18 @@ id!(
     /// A terminal on a machine: `trm_…`.
     TerminalId, "trm"
 );
+id!(
+    /// A place you SSH into: `hst_…`.
+    HostId, "hst"
+);
+id!(
+    /// An SSH key Core holds: `key_…`.
+    SshKeyId, "key"
+);
+id!(
+    /// One time a host was connected to: `hcn_…`.
+    HostConnectionId, "hcn"
+);
 
 #[cfg(test)]
 mod tests {

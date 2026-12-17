@@ -342,6 +342,17 @@ pub enum Down {
         /// 1 to 16.
         slots: u32,
     },
+    /// Try a TCP connection to `host:port` for at most 3 s. Answered by [`Up::Reply`] with
+    /// `{reachable: bool}`.
+    #[serde(rename = "host.check")]
+    HostCheck {
+        /// Echoed in the reply.
+        req: u64,
+        /// A host name or an IP address.
+        host: String,
+        /// 1 to 65535.
+        port: u16,
+    },
     /// Open a terminal.
     #[serde(rename = "term.open")]
     TermOpen(term::Open),

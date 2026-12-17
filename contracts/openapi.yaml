@@ -5,7 +5,7 @@ info:
   description: |
     The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
     for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
-    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`); events use their integer `seq`. Times are RFC 3339
+    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`, `hst_`, `key_`, `hcn_`); events use their integer `seq`. Times are RFC 3339
     UTC. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
     `packages/rust/protocol/src/link.rs`, not here; the terminal attach socket's frames are described
     on `/terminals/{id}/attach`.
@@ -22,6 +22,7 @@ tags:
   - name: GitHub
   - name: Sessions
   - name: Terminals
+  - name: Hosts
   - name: Events
 
 paths:
@@ -1356,6 +1357,249 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 
+  /hosts:
+    get:
+      operationId: listHosts
+      tags: [Hosts]
+      summary: Every host, by name
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Host" } }
+              example:
+                - { id: "hst_01JFA0…", name: web, group: Production, user: deploy, hostname: web.example.com, port: 22, auth: { kind: key, key_id: "key_01JFA1…" }, forwards: [{ local_port: 5432, remote_host: localhost, remote_port: 5432 }], options: { ServerAliveInterval: "30" }, projects: ["prj_01JF8Z…"], status: reachable, checked_at: "2026-12-17T10:01:00Z", last_connected_at: "2026-12-17T10:00:00Z", created_at: "2026-12-17T09:00:00Z", updated_at: "2026-12-17T10:00:00Z" }
+    post:
+      operationId: createHost
+      tags: [Hosts]
+      summary: Add a host
+      description: |
+        Says `host.created`. `user`, `hostname` and every `remote_host` are checked strictly, since they reach `ssh`
+        on a machine (never through a shell): a host is a DNS name or an IPv4 address (letters, digits, `.`, `-`, `_`,
+        starting with a letter or digit, at most 253) or an IPv6 address; a user is letters, digits, `.`, `-` and `_`,
+        not starting with `-`, at most 64.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewHost" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+              example: { id: "hst_01JFA0…", name: "web.example.com", user: deploy, hostname: web.example.com, port: 22, auth: { kind: agent }, forwards: [], options: {}, projects: [], status: unknown, created_at: "2026-12-17T09:00:00Z", updated_at: "2026-12-17T09:00:00Z" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /hosts/import:
+    post:
+      operationId: importHosts
+      tags: [Hosts]
+      summary: Add several hosts at once (Import from ~/.ssh/config)
+      description: |
+        All or none: one invalid item refuses the batch, with its errors under `hosts.<index>.<field>`. An item's
+        `jump_host` names its jump host: another item of the batch, or a host already added. One `host.created` each.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hosts]
+              properties:
+                hosts:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { $ref: "#/components/schemas/NewHost" }
+      responses:
+        "201":
+          description: Added, in the order sent
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Host" } }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /hosts/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getHost
+      tags: [Hosts]
+      summary: One host
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateHost
+      tags: [Hosts]
+      summary: Change a host; only the fields sent change, null clears one
+      description: "Takes NewHost's fields. Says `host.updated`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewHost" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteHost
+      tags: [Hosts]
+      summary: Delete a host (409 while another host jumps through it)
+      description: "Says `host.deleted` ({id}). Its terminals keep running."
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /hosts/{id}/connect:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: connectHost
+      tags: [Hosts]
+      summary: Open a terminal running ssh to the host
+      description: |
+        A terminal like `POST /terminals` (listed in Terminals, attached the same way), titled with the host's name and
+        carrying `host_id`; it runs `ssh` with an argument vector Core builds, never a shell string. A stored key (the
+        host's, and its jump host's) goes to that machine for the terminal's life only: written `0600` in a private
+        folder that is removed when the terminal ends. Host-key prompts, passphrases and passwords are typed in the
+        terminal. Restarting a host's terminal is another connect. Says `host.updated` (`last_connected_at`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runner_id, cols, rows]
+              properties:
+                runner_id: { type: string }
+                cols: { type: integer, minimum: 1, maximum: 1000 }
+                rows: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        "201":
+          description: Opened
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+              example: { id: "trm_01JFA2…", runner_id: "dev_01JF90…", folder: { kind: home }, title: web, state: running, host_id: "hst_01JFA0…", created_at: "2026-12-17T10:00:00Z", updated_at: "2026-12-17T10:00:00Z" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /hosts/{id}/check:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: checkHost
+      tags: [Hosts]
+      summary: Whether a machine reaches the host's port
+      description: |
+        A machine tries a TCP connection to hostname:port for at most 3 s. The answer is kept in memory and given
+        again for a minute (per host), so calling this on show is cheap; Core never checks by itself. No event.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                runner_id: { type: string, description: "The machine that tries; the first one online when left out" }
+      responses:
+        "200":
+          description: Checked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
+  /hosts/{id}/connections:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listHostConnections
+      tags: [Hosts]
+      summary: The host's recent sessions, newest first
+      description: |
+        One row per connect, written when its terminal opens and closed when it ends, so it outlives the terminal
+        (Core removes ended terminals after an hour). Core keeps the last 50 per host; deleting the host deletes them.
+        Never any output. No event: refresh it with the host's `host.updated` (each connect says one) and the
+        `terminal.*` events of its `terminal_id`.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 20, minimum: 1, maximum: 50 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/HostConnection" } }
+              example:
+                - { id: "hcn_01JFA3…", host_id: "hst_01JFA0…", runner_id: "dev_01JF90…", terminal_id: "trm_01JFA2…", state: running, started_at: "2026-12-17T10:00:00Z" }
+                - { id: "hcn_01JFA1…", host_id: "hst_01JFA0…", runner_id: "dev_01JF90…", terminal_id: "trm_01JF99…", state: ended, started_at: "2026-12-16T09:00:00Z", ended_at: "2026-12-16T09:40:00Z", reason: exited, exit_code: 0 }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /ssh-keys:
+    get:
+      operationId: listSshKeys
+      tags: [Hosts]
+      summary: Every SSH key Core holds, by name; never a private key
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/SshKey" } }
+              example:
+                - { id: "key_01JFA1…", name: laptop, type: ssh-ed25519, public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB… laptop", fingerprint: "SHA256:2bJ1…", encrypted: false, created_at: "2026-12-17T09:00:00Z", used_by: ["hst_01JFA0…"] }
+    post:
+      operationId: createSshKey
+      tags: [Hosts]
+      summary: Generate an ed25519 key, or import one
+      description: |
+        Without `private_key`, Core generates an ed25519 key. With it, Core imports an OpenSSH private key (`-----BEGIN
+        OPENSSH PRIVATE KEY-----`); one with a passphrase stays encrypted, and ssh asks for the passphrase in the
+        terminal: Core never sees it. The private key is stored encrypted with Core's key and never sent back. Says
+        `ssh_key.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                private_key: { type: string, maxLength: 16384 }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SshKey" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /ssh-keys/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      operationId: deleteSshKey
+      tags: [Hosts]
+      summary: Delete a key no host uses (409 otherwise)
+      description: "Says `ssh_key.deleted` ({id})."
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /events:
     get:
       operationId: listEvents
@@ -1770,7 +2014,8 @@ components:
             login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
-            Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}). Clients skip kinds they don't know.
+            Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
+            ssh_key.created (data: SshKey, never a private key), ssh_key.deleted (data: {id}). Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }
 
@@ -1803,6 +2048,7 @@ components:
         ended_at: { type: string, format: date-time }
         path: { type: string, description: "Its folder on the machine, absolute, once the machine opened it (Copy Folder Path)" }
         paused: { type: boolean, default: false, description: "As TerminalLine.paused: only in GET answers (left out when false), never stored or in events" }
+        host_id: { type: string, description: "The host it is an ssh session to (POST /hosts/{id}/connect); folder is home. Recent sessions of a host are its terminals" }
     TerminalLine:
       type: object
       required: [id]
@@ -1812,6 +2058,98 @@ components:
         text: { type: string, description: "Its last non-empty printed line, escapes stripped; absent until it printed one" }
         shell_title: { type: string, description: "The title its shell set (OSC 0/2), only for a terminal no one renamed: show it over Terminal.title (the same value as Terminal.shell_title). Absent when none" }
         paused: { type: boolean, default: false, description: "A job of its shell is stopped (⌃Z) and the shell has the terminal back: show Paused and offer Resume (type `fg`). Sent whenever it changes; never stored" }
+    NewHost:
+      type: object
+      required: [hostname]
+      description: "A host to add (POST), or the fields to change (PATCH: only the fields sent change; for the optional ones, an empty string or null clears it)."
+      properties:
+        name: { type: string, maxLength: 100, description: "Unique (any case); the hostname when left out" }
+        group: { type: string, maxLength: 100, description: "PATCH: \"\" or null clears it" }
+        user: { type: string, maxLength: 64, description: "Absent: ssh's own default (the machine's user or its ssh config). PATCH: \"\" or null clears it" }
+        hostname: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535, default: 22 }
+        auth: { $ref: "#/components/schemas/HostAuth" }
+        jump_host_id: { type: string, description: "PATCH: \"\" or null clears it" }
+        jump_host: { type: string, maxLength: 100, description: "POST and import only: the jump host by name (an import's ProxyJump), another item of the same import or a host already added" }
+        forwards: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/Forward" } }
+        options: { $ref: "#/components/schemas/SshOptions" }
+        projects: { type: array, maxItems: 100, items: { type: string } }
+        notes: { type: string, maxLength: 5000, description: "PATCH: \"\" or null clears it" }
+        os: { type: string, maxLength: 50, description: "PATCH: \"\" or null clears it" }
+    Host:
+      type: object
+      required: [id, name, hostname, port, auth, forwards, options, projects, status, created_at, updated_at]
+      properties:
+        id: { type: string, example: "hst_01JFA0…" }
+        name: { type: string }
+        group: { type: string }
+        user: { type: string, description: "Absent: ssh's own default" }
+        hostname: { type: string }
+        port: { type: integer }
+        auth: { $ref: "#/components/schemas/HostAuth" }
+        jump_host_id: { type: string, description: "Connected through first (ProxyJump), one hop: its own jump host isn't used" }
+        forwards: { type: array, items: { $ref: "#/components/schemas/Forward" } }
+        options: { $ref: "#/components/schemas/SshOptions" }
+        projects: { type: array, items: { type: string } }
+        notes: { type: string }
+        os: { type: string, description: "A hint for its icon, like ubuntu or macos" }
+        last_connected_at: { type: string, format: date-time }
+        status: { type: string, enum: [reachable, offline, unknown], description: "From the last check (POST /hosts/{id}/check); unknown until one since Core started" }
+        checked_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    HostAuth:
+      type: object
+      required: [kind]
+      description: "agent: the machine's own keys and ssh-agent (the default). key {key_id}: a key Core holds. password: typed at ssh's prompt (never stored; keys aren't offered). Clients skip kinds they don't know."
+      properties:
+        kind: { type: string, enum: [agent, key, password] }
+        key_id: { type: string, description: "For key" }
+    Forward:
+      type: object
+      required: [local_port, remote_host, remote_port]
+      description: "ssh -L localhost:local_port:remote_host:remote_port"
+      properties:
+        local_port: { type: integer, minimum: 1, maximum: 65535 }
+        remote_host: { type: string, maxLength: 253, description: "Checked like hostname" }
+        remote_port: { type: integer, minimum: 1, maximum: 65535 }
+    SshOptions:
+      type: object
+      description: "Extra ssh options (-o), as text. Only these keys and values; any other is refused."
+      additionalProperties: false
+      properties:
+        ConnectTimeout: { type: string, pattern: "^[0-9]{1,3}$", description: "Seconds, 1 to 600" }
+        ServerAliveInterval: { type: string, pattern: "^[0-9]{1,4}$", description: "Seconds, 0 to 3600" }
+        ServerAliveCountMax: { type: string, pattern: "^[0-9]{1,3}$", description: "1 to 100" }
+        StrictHostKeyChecking: { type: string, enum: [ask, accept-new] }
+        Compression: { type: string, enum: ["yes", "no"] }
+    HostConnection:
+      type: object
+      required: [id, host_id, runner_id, terminal_id, state, started_at]
+      description: "One time a host was connected to. Never any output."
+      properties:
+        id: { type: string, example: "hcn_01JFA3…" }
+        host_id: { type: string }
+        runner_id: { type: string, description: "The machine ssh ran on" }
+        terminal_id: { type: string, description: "Its terminal: attach while running (reopen = connect again once it ended; the terminal itself goes an hour after it ends)" }
+        state: { type: string, enum: [running, ended], description: "running while its terminal is live (or its machine is offline for now)" }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        reason: { type: string, enum: [exited, ended, idle, machine_restarted, machine_removed, failed], description: "As Terminal.reason" }
+        exit_code: { type: integer }
+        signal: { type: string, example: HUP }
+    SshKey:
+      type: object
+      required: [id, name, type, public_key, fingerprint, created_at, used_by]
+      properties:
+        id: { type: string, example: "key_01JFA1…" }
+        name: { type: string }
+        type: { type: string, example: ssh-ed25519, description: "ssh's name for its type" }
+        public_key: { type: string, description: "One line, for authorized_keys" }
+        fingerprint: { type: string, example: "SHA256:2bJ1…" }
+        encrypted: { type: boolean, default: false, description: "It has a passphrase, which ssh asks for in the terminal" }
+        created_at: { type: string, format: date-time }
+        used_by: { type: array, items: { type: string }, description: "Hosts that log in with it, or jump through a host that does" }
   examples:
     Project:
       value:

@@ -15,7 +15,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{DeviceId, ProjectId, SessionId, TerminalId};
+use crate::ids::{DeviceId, HostId, ProjectId, SessionId, TerminalId};
 
 /// The most bytes one input frame may carry; a bigger one closes the socket (1009).
 pub const MAX_INPUT_FRAME: usize = 64 * 1024;
@@ -144,6 +144,9 @@ pub struct Terminal {
     /// Only in REST answers, never stored or in events.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// The host it is an `ssh` session to (`POST /hosts/{id}/connect`); its folder is `home`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<HostId>,
 }
 
 /// One line of `GET /api/terminals/lines` (SSE `terminal.line`).

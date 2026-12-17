@@ -82,6 +82,49 @@ pub struct Open {
     pub cols: u16,
     /// Rows.
     pub rows: u16,
+    /// Run this program instead of the login shell; `folder` is then not used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec: Option<Exec>,
+}
+
+/// The programs a terminal may run instead of the login shell.
+pub const EXEC_PROGRAMS: &[&str] = &["ssh"];
+/// The most files an [`Exec`] carries…
+pub const MAX_EXEC_FILES: usize = 4;
+/// …and the biggest one, in bytes.
+pub const MAX_EXEC_FILE: usize = 64 * 1024;
+
+/// A program a terminal runs instead of the login shell. It starts in a private folder
+/// (`0700`) made for this terminal alone, which holds `files` (each `0600`) and is removed when
+/// the terminal ends, and when the machine starts. Arguments name the files by their bare names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exec {
+    /// One of [`EXEC_PROGRAMS`], found on the machine's `PATH`; the machine refuses others.
+    pub program: String,
+    /// Its arguments, as they are: never through a shell.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Files it reads, like a key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ExecFile>,
+}
+
+/// A file an [`Exec`] reads: it may hold a private key, so it is never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecFile {
+    /// A plain file name: letters, digits, `-`, `_` and `.`.
+    pub name: String,
+    /// What it holds.
+    pub content: String,
+}
+
+/// Never prints the content.
+impl std::fmt::Debug for ExecFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExecFile")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a terminal starts, resolved by Core.
@@ -353,6 +396,24 @@ mod tests {
             "cols": 80, "rows": 24 }))
         .unwrap();
         assert!(open.is_term());
+        let Down::TermOpen(Open { exec: None, .. }) = open else {
+            panic!("no exec when none is sent")
+        };
+        let ssh: Down = serde_json::from_value(json!({ "t": "term.open", "term_id": "trm_1",
+            "folder": { "kind": "home" }, "cols": 80, "rows": 24,
+            "exec": { "program": "ssh", "args": ["-i", "key", "--", "web"], "files": [{ "name": "key", "content": "SECRET" }] } }))
+        .unwrap();
+        let Down::TermOpen(Open {
+            exec: Some(exec), ..
+        }) = &ssh
+        else {
+            panic!("an exec")
+        };
+        assert_eq!(exec.args, ["-i", "key", "--", "web"]);
+        assert!(
+            !format!("{ssh:?}").contains("SECRET"),
+            "file contents never print"
+        );
         let signal: Down = serde_json::from_value(
             json!({ "t": "term.signal", "term_id": "trm_1", "signal": "TSTP" }),
         )
