@@ -229,6 +229,28 @@ async fn a_host_connects_through_ssh_with_its_key_which_is_gone_after(app: Appli
     );
     until("the jump's files are gone", async || !folder.exists()).await;
 
+    // A host deleted while it connects: a 404, and no terminal is made.
+    let stale = app::models::Host::find(inner_id).await.unwrap().unwrap();
+    app.delete(format!("/api/hosts/{inner_id}"))
+        .token(&token)
+        .await
+        .assert_no_content();
+    let count = async || {
+        app.get("/api/terminals")
+            .token(&token)
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = count().await;
+    let error = app::hosts::connect(&stale, runner.clone(), 80, 24)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status().as_u16(), 404, "{error}");
+    assert_eq!(count().await, before);
+
     // Nothing of the key was said in an event.
     let log = app
         .get("/api/events")

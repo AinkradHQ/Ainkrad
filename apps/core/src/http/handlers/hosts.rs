@@ -245,10 +245,10 @@ pub async fn destroy(host: Host) -> laravel::Result<StatusCode> {
 
 /// `POST /api/hosts/{host}/connect`: a terminal running ssh to it.
 pub async fn connect(
-    mut host: Host,
+    host: Host,
     Valid(input): Valid<Connect>,
 ) -> laravel::Result<(StatusCode, Json<api::Terminal>)> {
-    let terminal = hosts::connect(&mut host, input.runner_id, input.cols, input.rows).await?;
+    let terminal = hosts::connect(&host, input.runner_id, input.cols, input.rows).await?;
     Ok((StatusCode::CREATED, Json(terminals::show(&terminal).await?)))
 }
 

@@ -202,3 +202,32 @@ fn injection_attempts_never_build_a_command() {
     assert!(hostname("2001:db8::1").is_ok() && hostname("web-1.example.com").is_ok());
     assert!(user("deploy.bot_1").is_ok());
 }
+
+#[test]
+fn a_key_behind_three_jump_hosts_with_keys_fits_in_one_exec() {
+    use ainkrad_protocol::link::term::MAX_EXEC_FILES;
+    let keyed = |name: &str| host(name, None, KEY());
+    let (target, a, b, c) = (keyed("t"), keyed("a"), keyed("b"), keyed("c"));
+    let with_key = |host| Login {
+        host,
+        key: Some("K"),
+    };
+    let jumps = [with_key(&a), with_key(&b), with_key(&c)];
+    let exec = command(&with_key(&target), &jumps).unwrap();
+    let names: Vec<&str> = exec.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "key",
+            "jump_key_1",
+            "jump_key_2",
+            "jump_key_3",
+            "ssh_config"
+        ]
+    );
+    assert_eq!(
+        exec.files.len(),
+        MAX_EXEC_FILES,
+        "the worst case is the cap"
+    );
+}

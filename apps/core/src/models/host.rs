@@ -38,18 +38,19 @@ pub struct Host {
 }
 
 impl Host {
-    /// The port as ssh takes it; the column only ever holds 1 to 65535.
+    /// The port as ssh takes it: the column only ever holds 1 to 65535 (it is saved from a u16).
     pub fn ssh_port(&self) -> u16 {
-        u16::try_from(self.port).unwrap_or(22)
+        self.port as u16
     }
 
-    pub fn api_auth(&self) -> api::HostAuth {
-        match (self.auth, &self.key_id) {
-            (AuthKind::Key, Some(key)) => api::HostAuth::Key {
-                key_id: key.clone().into(),
+    fn api_auth(&self) -> api::HostAuth {
+        match self.auth {
+            AuthKind::Agent => api::HostAuth::Agent,
+            AuthKind::Password => api::HostAuth::Password,
+            // A key login is saved only with its key, which can't go while in use.
+            AuthKind::Key => api::HostAuth::Key {
+                key_id: self.key_id.clone().unwrap_or_default().into(),
             },
-            (AuthKind::Password, _) => api::HostAuth::Password,
-            _ => api::HostAuth::Agent,
         }
     }
 

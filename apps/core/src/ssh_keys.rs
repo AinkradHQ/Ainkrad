@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use ainkrad_protocol::api;
+use ainkrad_protocol::api::{self, MAX_JUMPS};
 use ainkrad_protocol::ids::{HostId, SshKeyId};
 use laravel::db;
 use laravel::model::create;
@@ -14,7 +14,6 @@ use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
 
 use crate::event_log;
-use crate::hosts::ssh::MAX_JUMPS;
 use crate::http::errors::problem;
 use crate::models::{AuthKind, Host, SshKey};
 

@@ -28,6 +28,25 @@ mMT2nOEceTMZ40igrrKEW2/BqjwW8eKeKLypHsoYM8Gt0XXEkfAeUBRZIDo6IzaGj+/ev6
 m2jmVNliCxdg+WVw==
 -----END OPENSSH PRIVATE KEY-----
 ";
+/// A throwaway RSA key (`ssh-keygen -t rsa -b 1024`): RSA keys import too. Core only reads and
+/// writes them (no RSA maths), so the `rsa` crate is never built.
+const RSA_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAlwAAAAdzc2gtcn
+NhAAAAAwEAAQAAAIEA4HkhtygIKwKmhbFWyKcHhvlbSfIiXX1uNZ34ho8+9D8UqolNC7TA
+4FDsuW9uleCtX37j/ydj3OmNmodcOK9gIzOKHcOJbrdzI8gAuDM7xYxEqAH0767IRi01Sd
+U9xYIBVLBxkrFzvZ+8mMeaeD/tCQhSYeRqEdZd/qB8+C4xHSEAAAIIFq6G6hauhuoAAAAH
+c3NoLXJzYQAAAIEA4HkhtygIKwKmhbFWyKcHhvlbSfIiXX1uNZ34ho8+9D8UqolNC7TA4F
+DsuW9uleCtX37j/ydj3OmNmodcOK9gIzOKHcOJbrdzI8gAuDM7xYxEqAH0767IRi01SdU9
+xYIBVLBxkrFzvZ+8mMeaeD/tCQhSYeRqEdZd/qB8+C4xHSEAAAADAQABAAAAgCnzeXGZca
+1YGXby5Z0qWiXHhGAVeIawYmBy3XeIXeOXxmz4rAV8Cm/hr9wYDzrDeqNWO5X77pXisCwp
+D/soC3cvATBB6BRtkaH+0zecccK40e3LAXLTuEA4xo1h1I/5DygV/xnQaFvhp0y4i9+nrQ
+a4SfrczIlApzrOEHZ9rGjhAAAAQQCUGlQVN3DcI53i6sNm794hvlEWTxOrGrxwLt45jlDq
+IazM3vY+GjNrmAEdcFRCpjoqITXN0kvLunHHjdahl/6vAAAAQQD6yaMYw6SKaJfs3lTt2g
+rcFAJP5WdKFxeryc8d1K8Bz/DJZ0G/2ySe87r1DwMfGqyv8NpYcP1KmEWkrvjMUNl7AAAA
+QQDlI3vF2o8IS5m5lUtd7t9rtBqj3RSTR5bS4JDHwawJfcgfEq5B+qkuMxRWIJsCywl290
+jeQNq/7p3ztdLxcxsTAAAAC2ZpeHR1cmUtcnNhAQIDBAUGBw==
+-----END OPENSSH PRIVATE KEY-----
+";
 /// A line from inside the private key: it must never be stored or said in the clear.
 const KEY_BODY: &str = "AAAEALXrtI/2EWAn4M9P/dizrt122/fN3sxETw2X2Xg4UolLwinUgyrPirzHurwgMCUdEw";
 
@@ -80,6 +99,15 @@ async fn keys_are_generated_or_imported_and_stay_encrypted_at_rest(app: Applicat
         .assert_json(json!({ "encrypted": true }));
     app.post("/api/ssh-keys")
         .token(&token)
+        .json(json!({ "name": "rsa", "private_key": RSA_KEY }))
+        .await
+        .assert_created()
+        .assert_json(json!({
+            "type": "ssh-rsa",
+            "fingerprint": "SHA256:ZMqz3A9xmRlJVcZSazXf7eAWwtFxFEr1kZQL/GAHCaM",
+        }));
+    app.post("/api/ssh-keys")
+        .token(&token)
         .json(json!({ "name": "junk", "private_key": "-----BEGIN RSA PRIVATE KEY-----\nxx\n" }))
         .await
         .assert_unprocessable();
@@ -94,7 +122,7 @@ async fn keys_are_generated_or_imported_and_stay_encrypted_at_rest(app: Applicat
         .pluck("private_key")
         .await
         .unwrap();
-    assert_eq!(stored.len(), 3);
+    assert_eq!(stored.len(), 4);
     assert!(
         stored
             .iter()
@@ -149,6 +177,7 @@ async fn keys_are_generated_or_imported_and_stay_encrypted_at_rest(app: Applicat
     assert_eq!(
         kinds,
         [
+            "ssh_key.created",
             "ssh_key.created",
             "ssh_key.created",
             "ssh_key.created",

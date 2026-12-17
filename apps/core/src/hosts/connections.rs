@@ -6,13 +6,23 @@ use ainkrad_protocol::api;
 use ainkrad_protocol::ids::HostConnectionId;
 use laravel::model::create;
 
-use crate::models::{HostConnection, Terminal};
+use crate::http::errors::problem;
+use crate::models::{Host, HostConnection, Terminal};
 
 /// Connections kept per host.
 pub const KEPT: u64 = 50;
 
-/// `terminal` opened for `host`: a running row, and the oldest beyond [`KEPT`] go.
+/// `terminal` opened for `host`: a running row, and the oldest beyond [`KEPT`] go. Under the
+/// host's row lock: a host deleted meanwhile is a 404 (and the terminal isn't made).
 pub async fn opened(host: &str, terminal: &Terminal) -> laravel::Result<()> {
+    let live = Host::query()
+        .filter(Host::id.eq(host))
+        .lock_for_update()
+        .first()
+        .await?;
+    if live.is_none() {
+        return Err(problem(404, "This host was deleted just now."));
+    }
     create!(HostConnection {
         id: String::from(HostConnectionId::generate()),
         host_id: host.to_owned(),

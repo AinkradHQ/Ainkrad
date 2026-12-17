@@ -13,11 +13,8 @@
 use std::collections::BTreeMap;
 use std::net::Ipv6Addr;
 
-use ainkrad_protocol::api::{Forward, Host, HostAuth};
-use ainkrad_protocol::link::term::{Exec, ExecFile, FILES};
-
-/// The most jump hosts in a row.
-pub const MAX_JUMPS: usize = 3;
+use ainkrad_protocol::api::{Forward, Host, HostAuth, MAX_JUMPS};
+use ainkrad_protocol::link::term::{EXEC_PROGRAM, Exec, ExecFile, FILES};
 
 /// Whether a value is one an option takes.
 type Takes = fn(&str) -> bool;
@@ -127,7 +124,7 @@ pub fn command(target: &Login<'_>, jumps: &[Login<'_>]) -> Result<Exec, String> 
     // `--`: whatever follows is the host, never an option.
     args.extend(["--".to_owned(), host.hostname.clone()]);
     Ok(Exec {
-        program: "ssh".into(),
+        program: EXEC_PROGRAM.into(),
         args,
         files,
     })

@@ -437,3 +437,54 @@ async fn hosts_speak_plainly_and_tidy_what_they_are_given(app: Application) {
         .assert_created()
         .assert_json(json!({ "name": "web", "group": "Prod" }));
 }
+
+#[laravel::test]
+async fn a_key_or_jump_host_gone_between_the_checks_and_the_save_is_a_worded_conflict(
+    app: Application,
+) {
+    use app::hosts::{Draft, create, edit};
+    use app::models::{AuthKind, Host};
+
+    let token = token(&app).await;
+    let web = app
+        .post("/api/hosts")
+        .token(&token)
+        .json(json!({ "hostname": "web" }))
+        .await
+        .json();
+    // As the save sees it after another device deleted what the checks found.
+    let draft = |name: &str, key_id: Option<&str>, jump_host_id: Option<&str>| Draft {
+        name: name.into(),
+        group: None,
+        user: None,
+        hostname: "web".into(),
+        port: 22,
+        auth: if key_id.is_some() {
+            AuthKind::Key
+        } else {
+            AuthKind::Agent
+        },
+        key_id: key_id.map(Into::into),
+        jump_host_id: jump_host_id.map(Into::into),
+        jump_host: None,
+        forwards: vec![],
+        options: Default::default(),
+        projects: vec![],
+        notes: None,
+        os: None,
+    };
+    let conflict = |error: laravel::Error| {
+        assert_eq!(error.status().as_u16(), 409, "{error}");
+        error.to_string()
+    };
+    let made = create(vec![draft("x", None, Some("hst_gone"))]).await;
+    assert!(conflict(made.unwrap_err()).contains("deleted just now"));
+    let mut host = Host::find(web["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let edited = edit(&mut host, draft("web", Some("key_gone"), None)).await;
+    assert!(conflict(edited.unwrap_err()).contains("deleted just now"));
+    let taken = create(vec![draft("web", None, None)]).await;
+    assert!(conflict(taken.unwrap_err()).contains("took that name"));
+}

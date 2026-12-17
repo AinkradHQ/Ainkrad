@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use ainkrad_protocol::api::{self, Forward};
+use ainkrad_protocol::api::{self, Forward, MAX_JUMPS};
 use ainkrad_protocol::ids::HostId;
 use ainkrad_protocol::link::term;
 use laravel::db::{self, Json};
@@ -206,7 +206,7 @@ pub async fn validate(
             } else {
                 "jump_host_id"
             };
-            fail(field, why.into());
+            fail(field, why);
         }
         let live = Project::query()
             .filter(Project::id.is_in(&draft.projects) & Project::deleted_at.is_null())
@@ -248,15 +248,17 @@ fn links(all: &[Host], drafts: &[Draft], me: Option<&str>) -> HashMap<String, Op
 }
 
 /// Why the chain of jump hosts from `start` can't be used: it loops, or is too long.
-fn chain_problem(links: &HashMap<String, Option<String>>, start: &str) -> Option<&'static str> {
+fn chain_problem(links: &HashMap<String, Option<String>>, start: &str) -> Option<String> {
     let mut seen = vec![start];
     let mut at = start;
     while let Some(Some(next)) = links.get(at) {
         if seen.contains(&next.as_str()) {
-            return Some("These jump hosts go round in a loop: pick another.");
+            return Some("These jump hosts go round in a loop: pick another.".into());
         }
-        if seen.len() > ssh::MAX_JUMPS {
-            return Some("A host is at most 3 jumps away: pick a nearer jump host.");
+        if seen.len() > MAX_JUMPS {
+            return Some(format!(
+                "A host is at most {MAX_JUMPS} jumps away: pick a nearer jump host."
+            ));
         }
         seen.push(next);
         at = next;
@@ -269,7 +271,7 @@ pub async fn jumps_of(host: &Host) -> laravel::Result<Vec<Host>> {
     let mut jumps: Vec<Host> = Vec::new();
     let mut next = host.jump_host_id.clone();
     while let Some(id) = next {
-        if jumps.len() == ssh::MAX_JUMPS || id == host.id || jumps.iter().any(|j| j.id == id) {
+        if jumps.len() == MAX_JUMPS || id == host.id || jumps.iter().any(|j| j.id == id) {
             return Err(problem(
                 409,
                 "This host's jump hosts loop or go past 3: edit them.",
@@ -323,8 +325,24 @@ pub async fn create(drafts: Vec<Draft>) -> laravel::Result<Vec<api::Host>> {
         }
         Ok(shown)
     })
-    .await?;
+    .await
+    .map_err(raced)?;
     Ok(hosts)
+}
+
+/// A key or jump host deleted, or a name taken, between the checks and the save: worded, not
+/// a database error.
+fn raced(error: laravel::Error) -> laravel::Error {
+    if db::is_foreign_key_violation(&error) {
+        problem(
+            409,
+            "Its key or jump host was deleted just now: pick again.",
+        )
+    } else if db::is_unique_violation(&error) {
+        problem(409, "Another host took that name just now: pick another.")
+    } else {
+        error
+    }
 }
 
 impl Draft {
@@ -356,6 +374,7 @@ pub async fn edit(host: &mut Host, draft: Draft) -> laravel::Result<api::Host> {
         announce(host).await
     })
     .await
+    .map_err(raced)
 }
 
 async fn announce(host: &Host) -> laravel::Result<api::Host> {
@@ -411,14 +430,14 @@ pub async fn delete(host: Host) -> laravel::Result<()> {
 
 /// Opens a terminal running `ssh` to the host, through its jump hosts, on a machine.
 pub async fn connect(
-    host: &mut Host,
+    host: &Host,
     runner_id: String,
     cols: u16,
     rows: u16,
 ) -> laravel::Result<Terminal> {
     let jumps = jumps_of(host).await?;
     let mut hops = Vec::new();
-    for hop in std::iter::once(&*host).chain(&jumps) {
+    for hop in std::iter::once(host).chain(&jumps) {
         hops.push((show(hop).await?, key_of(hop).await?));
     }
     let mut logins = (hops.iter()).map(|(host, key)| ssh::Login {
