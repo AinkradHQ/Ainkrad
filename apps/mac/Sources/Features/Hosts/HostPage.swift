@@ -193,13 +193,29 @@ struct HostPage: View {
         }
     }
 
-    /// Every project as a chip that toggles, as Add Host's picker: the lit ones hold this host.
+    /// The projects it is in, as chips, and Add to Project…, a menu that toggles each one.
     private var projects: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            if model.stores.projects.records.isEmpty {
-                Text("No projects yet.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            if host.fields.projects.isEmpty {
+                Text("In no project yet.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            } else {
+                CoreFlow(spacing: Space.s1h) {
+                    ForEach(host.fields.projects, id: \.self) {
+                        CoreChip(model.projectName($0), symbol: Route.projects.symbol)
+                    }
+                }
             }
-            ProjectPicker(picked: host.fields.projects) { model.toggle(host.id, project: $0) }
+            CoreDropdown(
+                items: model.stores.projects.records.map { project in
+                    CoreDropdownItem(
+                        project.name, id: project.id, symbol: Route.projects.symbol,
+                        checked: host.fields.projects.contains(project.id)
+                    ) { model.toggle(host.id, project: project.id) }
+                }
+            ) { CoreButtonLabel("Add to Project…", symbol: "plus") }
+            .disabled(model.stores.projects.records.isEmpty)
+            .help("Add it to a project, or take it out of one")
+            .padding(.top, Space.s1)
         }
     }
 
@@ -239,8 +255,8 @@ private struct HostNotes: View {
     }
 }
 
-/// Projects as chips that toggle (a host belongs to any number): Add Host's picker and the page's Projects card. A
-/// local view because both use it; each chip is the shared `CoreChip`, lit in the accent when picked.
+/// Projects as chips that toggle (a host belongs to any number): Add Host's Projects picker. A local view only to keep
+/// the sheet short; each chip is the shared `CoreChip`, lit in the accent when picked.
 struct ProjectPicker: View {
     let picked: [String]
     let toggle: (String) -> Void

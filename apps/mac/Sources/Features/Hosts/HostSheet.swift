@@ -33,9 +33,15 @@ struct HostSheet: View {
             } footer: {
                 CoreDialogFooter(
                     cancel: CoreAction("Cancel", key: .cancel) { model.draft = nil },
-                    primary: CoreAction(editing ? "Save" : "Add Host", key: .primary) { model.save() },
+                    // Greyed out while the address can't be added; the reason shows under the field.
+                    primary: CoreAction(editing ? "Save" : "Add Host", key: .primary, enabled: draft.problem == nil) {
+                        model.save()
+                    },
                     alternate: editing
-                        ? nil : CoreAction("Add and Connect", key: .command) { model.save(connecting: true) }
+                        ? nil
+                        : CoreAction("Add and Connect", key: .command, enabled: draft.problem == nil) {
+                            model.save(connecting: true)
+                        }
                 )
             }
             .onAppear { typing = !editing }
