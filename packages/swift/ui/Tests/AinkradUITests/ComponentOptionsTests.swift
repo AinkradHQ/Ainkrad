@@ -4,9 +4,10 @@ import Testing
 
 @testable import AinkradUI
 
-/// The options Terminals added to shared components keep every other caller as it was.
+/// Options added to shared components (a destructive icon button, a floating notice, an unframed state card, a flash)
+/// keep every other caller as it was; an icon label is the icon button's own look.
 @MainActor
-struct TerminalPartsTests {
+struct ComponentOptionsTests {
     private func png<V: View>(_ view: V, size: CGSize) throws -> Data {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.frame = CGRect(origin: .zero, size: size)
@@ -29,6 +30,14 @@ struct TerminalPartsTests {
         #expect(host.fittingSize == CGSize(width: MacSize.controlMd, height: MacSize.controlMd))
     }
 
+    /// One implementation: at rest the label draws exactly the button.
+    @Test func anIconLabelDrawsTheIconButton() throws {
+        let size = CGSize(width: MacSize.controlMd, height: MacSize.controlMd)
+        let button = try png(CoreIconButton(symbol: "ellipsis", label: "More") {}, size: size)
+        let label = try png(CoreIconLabel("ellipsis"), size: size)
+        #expect(button == label)
+    }
+
     @Test func aFloatingNoticeSitsOnGlassAndTheDefaultStaysOnTheWell() throws {
         let size = CGSize(width: 320, height: 80)
         let well = try png(CoreNotice(symbol: "wifi.slash", title: "Offline", tone: .caution), size: size)
@@ -39,7 +48,7 @@ struct TerminalPartsTests {
         #expect(well == plainAgain && well != floating)
     }
 
-    /// U-31: a state card inside an island can leave out its well; every other stays as it was.
+    /// A state card inside an island can leave out its well; every other stays as it was.
     @Test func anUnframedStateCardDropsOnlyItsWell() throws {
         let size = CGSize(width: 400, height: 200)
         func card(_ framed: Bool? = nil) -> some View {

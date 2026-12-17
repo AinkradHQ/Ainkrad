@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import Testing
 
@@ -70,7 +71,8 @@ struct SplitButtonTests {
             frame: CGRect(origin: .zero, size: window.contentRect(forFrameRect: window.frame).size))
         window.contentView?.addSubview(view)
         window.makeKeyAndOrderFront(nil)
-        try await Task.sleep(for: .milliseconds(300))
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
 
         func click(atX x: CGFloat) async throws {
             let point = CGPoint(x: x, y: 200 + size.height / 2)
@@ -81,21 +83,32 @@ struct SplitButtonTests {
                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
                 window.sendEvent(event)
             }
-            try await Task.sleep(for: .milliseconds(300))
         }
 
         try await click(atX: Space.s4)
+        try await until { ran == 1 }
         #expect(ran == 1 && chose == 0)
 
         try await click(atX: size.width - Space.s2)
-        #expect(ran == 1)
         let enter = try #require(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-                isARepeat: false, keyCode: 36))
-        window.sendEvent(enter)
-        try await Task.sleep(for: .milliseconds(300))
+                isARepeat: false, keyCode: UInt16(kVK_Return)))
+        // Return until the menu, opening, takes it and runs its first item.
+        try await until {
+            if chose == 0 { window.sendEvent(enter) }
+            return chose == 1
+        }
         #expect(ran == 1 && chose == 1)
+    }
+
+    /// Waits until `done`, looking every few milliseconds for at most two seconds; records a timeout.
+    private func until(_ done: () -> Bool) async throws {
+        for _ in 0..<1000 {
+            if done() { return }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        Issue.record("timed out")
     }
 }
