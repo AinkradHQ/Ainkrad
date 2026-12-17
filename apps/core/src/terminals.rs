@@ -15,6 +15,7 @@ use laravel::model::{create, update};
 use laravel::validation::invalid;
 
 use crate::event_log;
+use crate::hosts::connections;
 use crate::http::errors::problem;
 use crate::hub::Hub;
 use crate::models::{EndReason, Project, Session, TermState, Terminal, Unstored};
@@ -34,6 +35,10 @@ pub struct NewTerminal {
     pub cols: u16,
     pub rows: u16,
     pub title: Option<String>,
+    /// Run this instead of the login shell (a host's `ssh`).
+    pub exec: Option<term::Exec>,
+    /// The host it is an ssh session to.
+    pub host_id: Option<String>,
 }
 
 /// Every terminal, newest first, with its live last line.
@@ -91,9 +96,13 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
             title: new.title.clone().unwrap_or_else(|| label.clone()),
             renamed: false,
             state: TermState::Running,
+            host_id: new.host_id.clone(),
         })
         .await?;
         event_log::append("terminal.created", &terminal.id, terminal.to_event()).await?;
+        if let Some(host) = &new.host_id {
+            connections::opened(host, &terminal).await?;
+        }
         Ok(terminal)
     })
     .await?;
@@ -109,6 +118,7 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         folder,
         cols: new.cols,
         rows: new.rows,
+        exec: new.exec,
     });
     if !hub.send(&new.runner_id, frame).await {
         // The machine went offline in between: take the row back (`terminal.deleted` follows
@@ -268,6 +278,7 @@ pub async fn remove(terminal: Terminal) -> laravel::Result<()> {
     db::transaction(async |_| {
         let id = serde_json::json!({ "id": terminal.id });
         let at = terminal.id.clone();
+        connections::forget(&at).await?;
         terminal.delete().await?;
         event_log::append("terminal.deleted", &at, id).await?;
         Ok(())
@@ -294,6 +305,7 @@ async fn finish(
             ended_at: Some(laravel::now().timestamp())
         })
         .await?;
+        connections::closed(terminal).await?;
         event_log::append("terminal.exited", &terminal.id, terminal.to_event()).await?;
         Ok(())
     })
@@ -333,6 +345,7 @@ pub async fn exited(runner: &str, exit: term::Exit) -> laravel::Result<()> {
                     error
                 })
                 .await?;
+                connections::closed(terminal).await?;
                 Ok(true)
             })
             .await

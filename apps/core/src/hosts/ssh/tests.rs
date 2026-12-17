@@ -1,0 +1,194 @@
+use std::collections::BTreeMap;
+
+use ainkrad_protocol::api::Forward;
+
+use super::*;
+
+fn host(hostname: &str, user: Option<&str>, auth: HostAuth) -> Host {
+    serde_json::from_value(serde_json::json!({
+        "id": "hst_1", "name": "web", "user": user, "hostname": hostname, "port": 2222,
+        "auth": auth, "status": "unknown",
+        "created_at": "2026-12-17T10:00:00Z", "updated_at": "2026-12-17T10:00:00Z"
+    }))
+    .unwrap()
+}
+
+const KEY: fn() -> HostAuth = || HostAuth::Key {
+    key_id: "key_1".to_owned().into(),
+};
+
+fn login(host: &Host) -> Login<'_> {
+    Login { host, key: None }
+}
+
+#[test]
+fn an_agent_host_is_port_user_options_then_the_host_after_dashes() {
+    let mut web = host("web.example.com", Some("deploy"), HostAuth::Agent);
+    web.forwards = vec![
+        Forward {
+            local_port: 5432,
+            remote_host: "db.internal".into(),
+            remote_port: 5432,
+        },
+        Forward {
+            local_port: 8080,
+            remote_host: "::1".into(),
+            remote_port: 80,
+        },
+    ];
+    web.options = BTreeMap::from([
+        ("StrictHostKeyChecking".into(), "accept-new".into()),
+        ("ServerAliveInterval".into(), "30".into()),
+    ]);
+    let exec = command(&login(&web), None).unwrap();
+    assert_eq!(exec.program, "ssh");
+    assert_eq!(
+        exec.args,
+        [
+            "-p",
+            "2222",
+            "-l",
+            "deploy",
+            "-L",
+            "localhost:5432:db.internal:5432",
+            "-L",
+            "localhost:8080:[::1]:80",
+            "-o",
+            "ServerAliveInterval=30",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "--",
+            "web.example.com",
+        ]
+    );
+    assert!(exec.files.is_empty());
+}
+
+#[test]
+fn a_stored_key_is_a_private_file_and_only_that_identity() {
+    let web = host("10.0.0.5", None, KEY());
+    let exec = command(
+        &Login {
+            host: &web,
+            key: Some("-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----"),
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        exec.args,
+        [
+            "-p",
+            "2222",
+            "-i",
+            "key",
+            "-o",
+            "IdentitiesOnly=yes",
+            "--",
+            "10.0.0.5"
+        ]
+    );
+    assert_eq!(exec.files[0].name, "key");
+    assert!(
+        exec.files[0].content.ends_with("-----\n"),
+        "ssh wants the last newline"
+    );
+    assert!(
+        command(&login(&web), None).is_err(),
+        "a key host without its key"
+    );
+
+    let password = host("10.0.0.5", None, HostAuth::Password);
+    let exec = command(&login(&password), None).unwrap();
+    assert_eq!(&exec.args[2..4], ["-o", "PubkeyAuthentication=no"]);
+}
+
+#[test]
+fn a_jump_host_goes_in_a_config_file_with_its_own_key() {
+    let inner = host("10.0.0.5", Some("app"), HostAuth::Agent);
+    let mut bastion = host("bastion.example.com", Some("ops"), KEY());
+    bastion.port = 22;
+    bastion.options = BTreeMap::from([("StrictHostKeyChecking".into(), "accept-new".into())]);
+    let jump = Login {
+        host: &bastion,
+        key: Some("JUMPKEY"),
+    };
+    let exec = command(&login(&inner), Some(&jump)).unwrap();
+    assert_eq!(
+        exec.args,
+        [
+            "-p",
+            "2222",
+            "-l",
+            "app",
+            "-F",
+            "ssh_config",
+            "-J",
+            "ainkrad-jump",
+            "--",
+            "10.0.0.5"
+        ]
+    );
+    let names: Vec<&str> = exec.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["jump_key", "ssh_config"]);
+    assert_eq!(exec.files[0].content, "JUMPKEY\n");
+    assert_eq!(
+        exec.files[1].content,
+        "Host ainkrad-jump\n  HostName bastion.example.com\n  Port 22\n  User ops\n  \
+         IdentityFile jump_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n\
+         Match all\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n"
+    );
+}
+
+#[test]
+fn injection_attempts_never_build_a_command() {
+    for bad in [
+        "-oProxyCommand=sh -c 'id'",
+        "web\nProxyCommand id",
+        "web example",
+        "web;id",
+        "$(id)",
+        "web\0",
+        ".hidden",
+        "",
+    ] {
+        assert!(hostname(bad).is_err(), "{bad:?}");
+        assert!(command(&login(&host(bad, None, HostAuth::Agent)), None).is_err());
+        // A jump host's values go into a config file, line by line: checked the same.
+        let jump = host(bad, None, HostAuth::Agent);
+        let target = host("ok.example.com", None, HostAuth::Agent);
+        assert!(command(&login(&target), Some(&login(&jump))).is_err());
+    }
+    for bad in ["-oProxyCommand=id", "root\n", "a b", "a@b", ""] {
+        assert!(user(bad).is_err(), "{bad:?}");
+        assert!(command(&login(&host("ok", Some(bad), HostAuth::Agent)), None).is_err());
+    }
+    for (key, value) in [
+        ("ProxyCommand", "id"),
+        ("LocalCommand", "id"),
+        ("PermitLocalCommand", "yes"),
+        ("StrictHostKeyChecking", "no"),
+        ("Compression", "yes\nProxyCommand id"),
+        ("ConnectTimeout", "-1"),
+        ("ConnectTimeout", "99999"),
+        ("ServerAliveInterval", "3601"),
+    ] {
+        assert!(option(key, value).is_err(), "{key}={value}");
+        let mut web = host("ok", None, HostAuth::Agent);
+        web.options = BTreeMap::from([(key.into(), value.into())]);
+        assert!(command(&login(&web), None).is_err());
+    }
+    let mut web = host("ok", None, HostAuth::Agent);
+    web.forwards = vec![Forward {
+        local_port: 1,
+        remote_host: "db:5432:evil".into(),
+        remote_port: 1,
+    }];
+    assert!(command(&login(&web), None).is_err());
+    web.port = 0;
+    web.forwards = vec![];
+    assert!(command(&login(&web), None).is_err());
+
+    assert!(hostname("2001:db8::1").is_ok() && hostname("web-1.example.com").is_ok());
+    assert!(user("deploy.bot_1").is_ok());
+}

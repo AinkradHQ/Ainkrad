@@ -122,6 +122,8 @@ pub async fn store(
             .title
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty()),
+        exec: None,
+        host_id: None,
     })
     .await?;
     Ok((StatusCode::CREATED, Json(terminals::show(&terminal).await?)))
