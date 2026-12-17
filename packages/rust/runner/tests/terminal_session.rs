@@ -42,13 +42,15 @@ async fn all_gone(seconds: &[u32]) -> bool {
 /// Starts `sleep` three ways in `term` and waits until all three run.
 async fn leave_jobs(machine: &mut Machine, term: &ainkrad_protocol::ids::TerminalId, base: u32) {
     let line = format!(
-        "sleep {a} & nohup sleep {b} >/dev/null 2>&1 & (sleep {c} &); echo jobs-started",
+        // The shell works the marker out, so it never matches the typed line's echo, wherever
+        // the prompt lands (Linux's sh prints it before the echo's output).
+        "sleep {a} & nohup sleep {b} >/dev/null 2>&1 & (sleep {c} &); echo jobs-$((40+2))-started",
         a = base,
         b = base + 1,
         c = base + 2
     );
     machine.type_line(term, &line);
-    machine.until_output(term, "\njobs-started").await;
+    machine.until_output(term, "jobs-42-started").await;
     for _ in 0..100 {
         if (base..base + 3).all(sleeping) {
             return;
