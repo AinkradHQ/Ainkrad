@@ -43,6 +43,7 @@ final class HostsModel {
 
     @ObservationIgnored private var asked: [String: Date] = [:]
     @ObservationIgnored private var answeredAddHost = 0
+    @ObservationIgnored private var updates: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var noteSaves: [String: Task<Void, Never>] = [:]
 
     init(stores: CoreStores, source: any HostsSource, terminals: TerminalsModel, defaults: UserDefaults = .standard) {
@@ -84,7 +85,25 @@ final class HostsModel {
 
     func jumpHost(of host: HostItem) -> HostItem? { self.host(host.fields.jumpHostID) }
 
-    func command(_ host: HostItem) -> String { HostWords.command(host.fields, jump: jumpHost(of: host)?.fields) }
+    /// Every jump host on the way, nearest the target first, as Core walks it: at most `maxJumps`, and a loop stops.
+    func jumpChain(of host: HostItem) -> [HostItem] {
+        var chain: [HostItem] = []
+        var next = jumpHost(of: host)
+        while let hop = next, chain.count < Self.maxJumps, hop.id != host.id,
+            !chain.contains(where: { $0.id == hop.id })
+        {
+            chain.append(hop)
+            next = jumpHost(of: hop)
+        }
+        return chain
+    }
+
+    /// Core connects through at most this many jump hosts.
+    static let maxJumps = 3
+
+    func command(_ host: HostItem) -> String {
+        HostWords.command(host.fields, jumps: jumpChain(of: host).map(\.fields))
+    }
 
     func pick(_ filter: HostFilter) {
         guard filter != self.filter else { return }
@@ -234,11 +253,15 @@ final class HostsModel {
         }
     }
 
-    func update(_ id: String, _ change: @escaping (inout HostFields) -> Void) {
-        guard let host = host(id) else { return }
-        var fields = host.fields
-        change(&fields)
-        Task {
+    /// Changes a host. A host's changes go one after another, each on top of the one before (two quick project
+    /// toggles both stay, never the second over the first).
+    func update(_ id: String, _ change: @escaping @MainActor (inout HostFields) -> Void) {
+        let previous = updates[id]
+        updates[id] = Task {
+            await previous?.value
+            guard let host = host(id) else { return }
+            var fields = host.fields
+            change(&fields)
             do throws(CoreError) {
                 _ = try await source.update(id, fields)
             } catch {
@@ -276,7 +299,7 @@ final class HostsModel {
     func saveNotes(_ id: String, _ text: String) {
         noteSaves[id]?.cancel()
         noteSaves[id] = Task {
-            try? await Task.sleep(for: .seconds(Motion.linger))
+            try? await Task.sleep(for: Prefs.hostsNotesSettle)
             guard !Task.isCancelled else { return }
             update(id) { $0.notes = text }
         }

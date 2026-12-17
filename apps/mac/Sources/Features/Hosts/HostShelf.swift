@@ -79,7 +79,8 @@ enum HostShelf {
 /// Hosts' own keys, in one table: the binding and the words shown for it, wherever they show (hidden buttons, menus,
 /// key hints, help).
 enum HostKey {
-    case find, back, openPage, edit, delete, connect
+    /// `add`: ⌘N in Hosts (File's New item adds a host while Hosts is in front, so the key keeps working there).
+    case find, back, openPage, edit, delete, connect, add
 
     var combo: KeyCombo {
         switch self {
@@ -89,6 +90,7 @@ enum HostKey {
         case .edit: KeyCombo("e")
         case .delete: KeyCombo("delete")
         case .connect: KeyCombo("return", [])
+        case .add: KeyCombo("n")
         }
     }
 

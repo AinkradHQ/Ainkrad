@@ -197,7 +197,7 @@ struct HostsModelTests: TerminalFixtures {
         stores.sshKeys.load([
             SshKey(
                 id: "k1", name: "deploy", _type: "ssh-ed25519", publicKey: "p", fingerprint: "f", createdAt: now,
-                usedBy: [])
+                usedBy: ["a", "b"])
         ])
         let source = CoreHostsSource(stores: stores) { nil }
         let a = source.hosts.first
@@ -386,5 +386,44 @@ struct HostsModelTests: TerminalFixtures {
         let item = HostItem(host)
         #expect(item.group == HostDraft.defaultGroup && item.reach == .behindJump)
         #expect(HostWords.reach(.behindJump).word == "Via jump host")
+    }
+
+    // MARK: Senior review (2026-12-17)
+
+    /// The chain is walked as Core walks it (nearest first, three hops at most, a loop stops), and Install is refused
+    /// when any hop signs in with a stored key.
+    @Test func theJumpChainIsWalkedAndEveryHopIsChecked() {
+        var bastion = hostItem("h1", "bastion", group: "Lab")
+        bastion.fields.auth = .key(id: "k1")
+        var mid = hostItem("h2", "mid", group: "Lab")
+        mid.fields.jumpHostID = "h1"
+        var inner = hostItem("h3", "inner", group: "Lab")
+        inner.fields.jumpHostID = "h2"
+        let (model, _, _) = model(hosts: [bastion, mid, inner])
+        #expect(model.jumpChain(of: inner).map(\.id) == ["h2", "h1"])
+        #expect(model.command(inner).hasPrefix("ssh -J deploy@bastion.dev,deploy@mid.dev "))
+        var ran = false
+        model.runInTerminal = { _, _, _ in ran = true }
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        let key = SshKeyItem(id: "k2", name: "laptop", type: "ed25519", publicKey: "p", fingerprint: "f", usedBy: 0)
+        model.install(key, on: "h3")
+        #expect(!ran && toast?.message.hasPrefix("Unable to install through bastion:") == true)
+        // A loop stops instead of spinning.
+        var a = hostItem("a", "a", group: "Lab")
+        a.fields.jumpHostID = "b"
+        var b = hostItem("b", "b", group: "Lab")
+        b.fields.jumpHostID = "a"
+        let (loop, _, _) = self.model(hosts: [a, b])
+        #expect(loop.jumpChain(of: a).map(\.id) == ["b"])
+    }
+
+    /// Two quick changes to one host both stay: the second is made on top of the first.
+    @Test func quickProjectTogglesDontOverwriteEachOther() async throws {
+        let (model, source, _) = model()
+        model.toggle("h3", project: "p1")
+        model.toggle("h3", project: "p2")
+        try await until { source.asked.filter { $0 == "update h3" }.count == 2 }
+        #expect(Set(model.host("h3")?.fields.projects ?? []) == ["p1", "p2"])
     }
 }

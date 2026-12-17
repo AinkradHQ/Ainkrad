@@ -72,7 +72,7 @@ struct SshKeyItem: Identifiable, Hashable, Sendable {
     var usedBy: Int
 }
 
-/// One past or running connection to a host: a terminal opened for it.
+/// One past or running connection to a host (a row of Core's connection history); `id` is its terminal's.
 struct HostSession: Identifiable, Hashable, Sendable {
     let id: String
     var machineName: String
@@ -102,11 +102,15 @@ enum HostWords {
     /// "ubuntu@10.0.4.12:22", the port always: the page header's exact address.
     static func fullTarget(_ f: HostFields) -> String { "\(login(f, bracketed: true)):\(f.port)" }
 
+    /// The jump hosts as ssh takes them (`-J`, `ProxyJump`): the hop reached first first. `jumps` is nearest the target
+    /// first, as Core keeps the chain (each hop names the next one out), so it is read backwards.
+    static func jumpList(_ jumps: [HostFields]) -> String { jumps.reversed().map(target).joined(separator: ",") }
+
     /// The command a person could paste: `ssh -J ubuntu@bastion.lab -p 2222 -L 5433:localhost:5432 deploy@web-3`. A
     /// stored key can't be pasted, so it is left out.
-    static func command(_ f: HostFields, jump: HostFields?) -> String {
+    static func command(_ f: HostFields, jumps: [HostFields]) -> String {
         var parts = ["ssh"]
-        if let jump { parts += ["-J", target(jump)] }
+        if !jumps.isEmpty { parts += ["-J", jumpList(jumps)] }
         if f.port != HostAddress.defaultPort { parts += ["-p", "\(f.port)"] }
         for forward in f.forwards {
             parts += ["-L", "\(forward.localPort):\(bracketed(forward.remoteHost)):\(forward.remotePort)"]

@@ -167,16 +167,11 @@ struct HostPage: View {
                 CoreIslandNote("No port forwards.")
             }
             ForEach(host.fields.forwards, id: \.self) { forward in
-                HStack(spacing: Space.s2) {
-                    Text("\(forward.localPort)")
-                    Image(systemName: "chevron.right").foregroundStyle(GlassInk.tertiary).accessibilityHidden(true)
-                    Text("\(forward.remoteHost):\(forward.remotePort)")
-                    Spacer(minLength: 0)
-                }
-                .coreFont(size: MacTextSize.detail, design: .monospaced)
-                .padding(.horizontal, Space.s3)
-                .frame(minHeight: MacSize.controlMd)
-                .background(GlassInk.well, in: coreShape(Radius.control))
+                Text(forward.words).frame(maxWidth: .infinity, alignment: .leading)
+                    .coreFont(size: MacTextSize.detail, design: .monospaced)
+                    .padding(.horizontal, Space.s3)
+                    .frame(minHeight: MacSize.controlMd)
+                    .background(GlassInk.well, in: coreShape(Radius.control))
             }
             Button("Add Forward…", systemImage: "plus") { model.edit(host.id, advanced: true) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))

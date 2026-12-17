@@ -98,32 +98,36 @@ extension HostsModel {
             showToast(ToastItem("No machine is online to install the key from", kind: .info))
             return
         }
-        // ssh-copy-id hops with the machine's own keys: a jump host that signs in with a stored key can't be passed.
-        if let jump = jumpHost(of: host), jump.fields.auth.keyID != nil {
+        // ssh-copy-id hops with the machine's own keys: no hop on the way may sign in with a stored key.
+        let chain = jumpChain(of: host)
+        if let stored = chain.first(where: { $0.fields.auth.keyID != nil }) {
             showToast(
                 ToastItem(
-                    "Unable to install through \(jump.name): it signs in with a key in Ainkrad, which ssh-copy-id can’t use. Connect and add the key by hand.",
+                    "Unable to install through \(stored.name): it signs in with a key in Ainkrad, which ssh-copy-id can’t use. Connect and add the key by hand.",
                     kind: .warn))
             return
         }
         keysShown = false
         runInTerminal(
-            HostWords.installCommand(key.publicKey, host: host.fields, jump: jumpHost(of: host)?.fields), machine.id,
+            HostWords.installCommand(key.publicKey, host: host.fields, jumps: chain.map(\.fields)), machine.id,
             "Install \(key.name) on \(host.name)")
     }
 }
 
 extension HostWords {
-    /// The shell line Install on Host… types: the public key into a private temporary file, ssh-copy-id with the
-    /// host's port and jump host, then the file goes. User and host passed Core's character rules, so they need no
-    /// quoting; the key is single-quoted.
-    static func installCommand(_ publicKey: String, host: HostFields, jump: HostFields?) -> String {
-        let quoted = "'" + publicKey.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    /// The line Install on Host… types, run by `sh` whatever the person's shell is (fish too): the script is one
+    /// single-quoted word with no quote of its own inside, and the public key is its own argument (`$1`). Only the
+    /// public key and the user, host and jump hosts (which passed Core's character rules) are put in it.
+    static func installCommand(_ publicKey: String, host: HostFields, jumps: [HostFields]) -> String {
         var copy = ["ssh-copy-id", "-f", "-i", "\"$d/key.pub\""]
         if host.port != HostAddress.defaultPort { copy += ["-p", "\(host.port)"] }
-        if let jump { copy += ["-o", "ProxyJump=\(fullTarget(jump))"] }
+        if !jumps.isEmpty { copy += ["-o", "ProxyJump=\(jumpList(jumps))"] }
         copy.append(host.user.isEmpty ? host.hostname : "\(host.user)@\(host.hostname)")
-        return
-            "d=$(mktemp -d) && printf '%s\\n' \(quoted) > \"$d/key.pub\" && \(copy.joined(separator: " ")); rm -rf \"$d\""
+        let script =
+            "d=$(mktemp -d) && printf \"%s\\n\" \"$1\" > \"$d/key.pub\" && \(copy.joined(separator: " ")); rm -rf \"$d\""
+        return "sh -c '\(script)' sh \(singleQuoted(publicKey))"
     }
+
+    /// A word in single quotes, a quote inside it written '\'' (sh, bash, zsh and fish all read it).
+    static func singleQuoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }

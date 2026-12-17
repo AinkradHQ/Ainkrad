@@ -16,17 +16,13 @@ final class CoreHostsSource: HostsSource {
 
     var hosts: [HostItem] { stores.hosts.records.map(HostItem.init) }
 
-    /// Who uses a key comes from the hosts (Core sends no event when it changes): hosts that sign in with it, and hosts
-    /// that jump through one of those.
+    /// The keys, each with Core's own count of the hosts that use it (`used_by`, chains included): one source. Core
+    /// sends no event when it changes, so the keys are loaded again after each host change (`heard`).
     var keys: [SshKeyItem] {
-        let all = stores.hosts.records
-        return stores.sshKeys.records.map { key in
-            let direct = Set(all.filter { $0.auth.keyId == key.id && $0.auth.kind == .key }.map(\.id))
-            let jumpers = all.filter { $0.jumpHostId.map(direct.contains) ?? false }.map(\.id)
-            return SshKeyItem(
+        stores.sshKeys.records.map { key in
+            SshKeyItem(
                 id: key.id, name: key.name, type: key._type.replacingOccurrences(of: "ssh-", with: ""),
-                publicKey: key.publicKey, fingerprint: key.fingerprint,
-                usedBy: direct.union(jumpers).count)
+                publicKey: key.publicKey, fingerprint: key.fingerprint, usedBy: key.usedBy.count)
         }
     }
 
@@ -98,7 +94,12 @@ final class CoreHostsSource: HostsSource {
 
     func sessions(of id: String) -> [HostSession] { connections[id] ?? [] }
 
+    /// Each host's newest load: an answer to an older one (they can arrive out of order) is dropped.
+    private var generations: [String: Int] = [:]
+
     func loadSessions(of id: String) async {
+        let generation = (generations[id] ?? 0) + 1
+        generations[id] = generation
         guard let core = core() else {
             failed.insert(id)
             return
@@ -107,6 +108,7 @@ final class CoreHostsSource: HostsSource {
             try await $0.listHostConnections(path: .init(id: id), query: .init(limit: HostsLayout.recentSessions))
                 .ok.body.json
         }
+        guard generations[id] == generation else { return }
         guard let rows else {
             failed.insert(id)
             return
@@ -120,10 +122,14 @@ final class CoreHostsSource: HostsSource {
         }
     }
 
-    /// Core sends no event for the history: a host's list is loaded again when the host changes (each connect says
-    /// `host.updated`) or one of its terminals opens or ends. Only hosts already shown are asked about.
+    /// Core sends no event for the connection history, nor for a key's `used_by`. A shown host's recent sessions are
+    /// loaded again when the host changes (each connect says `host.updated`) or one of its terminals opens or ends; the
+    /// keys after any host change.
     func heard(_ event: Event) {
         if event.kind == "host.deleted" { connections[event.subject] = nil }
+        if ["host.created", "host.updated", "host.deleted"].contains(event.kind), let core = core() {
+            Task { try? await stores.sshKeys.reload(using: core) }
+        }
         guard let host = Self.host(of: event, shown: connections), connections[host] != nil else { return }
         Task { await loadSessions(of: host) }
     }

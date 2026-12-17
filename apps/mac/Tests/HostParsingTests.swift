@@ -136,7 +136,7 @@ struct HostParsingTests {
     @Test func theCommandIsWhatYoudPaste() {
         let jump = HostFields(user: "ubuntu", hostname: "bastion.lab")
         #expect(
-            HostWords.command(db, jump: jump)
+            HostWords.command(db, jumps: [jump])
                 == "ssh -J ubuntu@bastion.lab -p 2222 -L 5433:localhost:5432 -o ServerAliveInterval=30 ubuntu@10.0.4.12"
         )
     }
@@ -160,14 +160,27 @@ struct HostParsingTests {
         #expect(HostWords.summary([]) == "Places you SSH into")
     }
 
-    @Test func installQuotesTheKeyAndPassesPortAndJump() {
-        let line = HostWords.installCommand(
-            "ssh-ed25519 AAAA it's", host: db, jump: HostFields(user: "ubuntu", hostname: "bastion.lab"))
-        #expect(line.contains("printf '%s\\n' 'ssh-ed25519 AAAA it'\\''s'"))
+    /// The whole line, exactly: `sh -c` with one single-quoted script (no quote inside it), the key as `$1`, the jump
+    /// hosts farthest first, so it runs the same under sh, bash, zsh and fish.
+    @Test func installIsOneShLineWithTheKeyAsItsArgument() {
+        let near = HostFields(user: "ubuntu", hostname: "inner.lab")
+        let far = HostFields(user: "ops", hostname: "bastion.lab", port: 2200)
+        let line = HostWords.installCommand("ssh-ed25519 AAAA it's", host: db, jumps: [near, far])
         #expect(
-            line.contains(
-                "ssh-copy-id -f -i \"$d/key.pub\" -p 2222 -o ProxyJump=ubuntu@bastion.lab:22 ubuntu@10.0.4.12"))
-        #expect(line.hasSuffix("rm -rf \"$d\""))
+            line
+                == #"sh -c 'd=$(mktemp -d) && printf "%s\n" "$1" > "$d/key.pub" && ssh-copy-id -f -i "$d/key.pub" -p 2222 -o ProxyJump=ops@bastion.lab:2200,ubuntu@inner.lab ubuntu@10.0.4.12; rm -rf "$d"' sh 'ssh-ed25519 AAAA it'\''s'"#
+        )
+        let direct = HostWords.installCommand("ssh-ed25519 AAAA k", host: HostFields(hostname: "web"), jumps: [])
+        #expect(direct.contains(#"ssh-copy-id -f -i "$d/key.pub" web; rm"#))
+    }
+
+    /// ssh's -J takes the hop reached first first: Core's chain (nearest the target first) read backwards.
+    @Test func aChainOfJumpsIsWrittenFarthestFirst() {
+        let near = HostFields(user: "a", hostname: "near")
+        let mid = HostFields(user: "b", hostname: "mid")
+        let far = HostFields(user: "c", hostname: "far", port: 2200)
+        #expect(HostWords.jumpList([near, mid, far]) == "c@far:2200,b@mid,a@near")
+        #expect(HostWords.command(HostFields(hostname: "t"), jumps: [near, far]) == "ssh -J c@far:2200,a@near t")
     }
 
     // MARK: Audit fixes (2026-12-17)

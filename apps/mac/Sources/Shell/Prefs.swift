@@ -154,6 +154,8 @@ enum Prefs {
     static let hostsMachine = Pref(key: "mac.hosts.machine", initial: "")
     /// Ask a machine whether each host is reachable when the shelf shows (at most once a minute per host).
     static let hostsCheckOnShow = Pref(key: "mac.hosts.checkOnShow", initial: true)
+    /// A host's notes go to Core this long after the typing pauses.
+    static let hostsNotesSettle: Duration = .milliseconds(800)
     /// A host checked this recently isn't asked again on show.
     static let hostsCheckEvery: TimeInterval = 60
 

@@ -58,7 +58,7 @@ struct KeysSheet: View {
             if what == .importing {
                 CoreTextArea(
                     "Private key", placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----", text: $privateKey,
-                    design: .monospaced, checksSpelling: false)
+                    design: .monospaced, autocorrects: false)
                 Text("A key with a passphrase stays encrypted: ssh asks for it in the terminal. Core never sees it.")
                     .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
             }

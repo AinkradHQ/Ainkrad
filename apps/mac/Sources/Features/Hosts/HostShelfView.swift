@@ -166,7 +166,7 @@ struct HostShelfView: View {
             hint(["←", "→"], "Move")
             hint([HostKey.connect.keys], "Connect")
             hint([HostKey.openPage.keys], "Open Page")
-            hint([ShellShortcut.newSession.keys], "Add Host")
+            hint([HostKey.add.keys], "Add Host")
             hint([HostKey.edit.keys], "Edit")
         }
         .coreFont(size: MacTextSize.detail)
@@ -192,13 +192,13 @@ struct AddHostButton: View {
         CoreSplitButton(
             "Add Host", symbol: "plus", kind: .prominent, size: .large, menu: menu, menuLabel: "More ways to add hosts"
         ) { model.add() }
-        .environment(\.coreKeycap, ShellShortcut.newSession.keys)
-        .help("Add a place you SSH into" + Keys.of(.newSession))
+        .environment(\.coreKeycap, HostKey.add.keys)
+        .help("Add a place you SSH into" + HostKey.add.help)
     }
 
     private var menu: [CoreDropdownItem] {
         [
-            CoreDropdownItem("Add Host…", symbol: "plus", note: ShellShortcut.newSession.keys) { model.add() },
+            CoreDropdownItem("Add Host…", symbol: "plus", note: HostKey.add.keys) { model.add() },
             CoreDropdownItem("Import from ~/.ssh/config…", symbol: "square.and.arrow.down") { model.startImport() },
             CoreDropdownItem("Keys…", symbol: "key") { model.keysShown = true },
             CoreDropdownItem("Hosts Settings…", symbol: "gearshape", note: ShellShortcut.settings.keys) {
