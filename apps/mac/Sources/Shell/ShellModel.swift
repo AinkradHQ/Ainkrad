@@ -96,6 +96,8 @@ final class ShellModel {
     private(set) var addMachineRequest = 0
     /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
     @ObservationIgnored var answerAsk: (@MainActor (String, Bool) async -> String?)?
+    /// Makes a terminal at once (false) or opens the New Terminal sheet (true); set by the app.
+    @ObservationIgnored var newTerminal: (@MainActor (Bool) -> Void)?
     /// Opens one AI Session; set by the app.
     @ObservationIgnored var openSession: (@MainActor (String) -> Void)?
     var link: CoreLink = .notConnected
@@ -144,14 +146,20 @@ final class ShellModel {
         settingsOpen = true
     }
 
-    /// ⌘W: the Settings overlay first, else the focused window.
+    /// ⌘W: the Settings overlay first; in Terminals with a terminal open, detaches it (it keeps running, as closing a
+    /// tab does in Terminal.app); else the focused window.
     func closeFront() {
         if settingsOpen {
             settingsOpen = false
+        } else if route == .terminals, stripInFront, detachTerminal?() == true {
+            return
         } else if route != .home {
             close(route)
         }
     }
+
+    /// Detaches the open terminal, true when there was one; set by the app.
+    @ObservationIgnored var detachTerminal: (@MainActor () -> Bool)?
 
     func close(_ route: Route) { strip.close(route) }
 
@@ -228,6 +236,8 @@ final class ShellModel {
         case .newSessionAdvanced: perform(.newSessionAdvanced)
         case .newProject: perform(.newProject)
         case .addMachine: perform(.addMachine)
+        case .newTerminal: perform(.newTerminal)
+        case .newTerminalAdvanced: perform(.newTerminalAdvanced)
         case .keyboardShortcuts: showKeyboardShortcuts()
         case .showMachines: toggleMenu(.machines)
         case .showRunning: toggleMenu(.running)
@@ -248,7 +258,7 @@ final class ShellModel {
         case .moveToNextScreen: moveToScreen(1)
         case .moveToPreviousScreen: moveToScreen(-1)
         case .moveToNewScreen: moveToNewScreen()
-        case .settings, .goDesktop, .goSessions, .goProjects, .goMachines: break
+        case .settings, .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals: break
         }
     }
 
@@ -320,6 +330,12 @@ final class ShellModel {
         case .newProject:
             newProjectRequest += 1
             go(.projects)
+        case .newTerminal:
+            newTerminal?(false)
+            go(.terminals)
+        case .newTerminalAdvanced:
+            newTerminal?(true)
+            go(.terminals)
         case .answer(let id, let allow):
             // The bell drops it at once; the list then follows Core's updates.
             asks?.removeAll { $0.id == id }

@@ -11,6 +11,7 @@ struct AinkradMacApp: App {
     @State private var sessions: SessionsModel
     @State private var projects: ProjectsModel
     @State private var machines: MachinesModel
+    @State private var terminals: TerminalsModel
     @State private var settingsModel: SettingsModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
@@ -85,10 +86,30 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { machines.preview() }
         #endif
+        let terminals = TerminalsModel(stores: account.stores) { [account] in account.connection }
+        terminals.showToast = { [shell] toast in shell.toast = toast }
+        terminals.inFront = { [shell] in NSApp.isActive && shell.takesKeys(.terminals) }
+        terminals.showApp = { [shell] in shell.go(.terminals) }
+        terminals.showMachine = { [shell, machines] id in
+            machines.open = id
+            shell.go(.machines)
+        }
+        shell.detachTerminal = { [terminals] in
+            guard terminals.openID != nil else { return false }
+            terminals.detach()
+            return true
+        }
+        shell.newTerminal = { [terminals] advanced in
+            if advanced { terminals.showSheet() } else { terminals.quickOpen() }
+        }
+        #if DEBUG
+        if CommandLine.arguments.contains("-shellPreview") { terminals.preview() }
+        #endif
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
-        account.stores.onEvent = { [projects, machines, settingsModel] event in
+        account.stores.onEvent = { [projects, machines, terminals, settingsModel] event in
             projects.heard(event)
             machines.heard(event)
+            terminals.heard(event)
             settingsModel.heard(event)
             AppLog.note(event)
         }
@@ -98,14 +119,33 @@ struct AinkradMacApp: App {
         alerts.isShowing = { [shell, sessions] id in
             NSApp.isActive && shell.route == .sessions && shell.stripInFront && sessions.selection == id
         }
+        alerts.openTerminal = { [shell, terminals] id in
+            terminals.open(id, fromList: false)
+            shell.go(.terminals)
+        }
+        terminals.notifyBell = { [alerts] item in alerts.terminalBell(item) }
+        // Back in front: the terminal on screen is seen, so its "Bell rang" goes.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [terminals] _ in MainActor.assumeIsolated { terminals.cameToFront() } }
+        terminals.panelInFront = { [shell, sessions, terminals] id in
+            NSApp.isActive && shell.takesKeys(.sessions) && sessions.panel == .terminal
+                && terminals.item(id)?.folder.sessionID == sessions.selection
+        }
+        // Before Ainkrad quits, every terminal screen keeps where it stood ("Resumed" after a restart).
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [terminals] _ in MainActor.assumeIsolated { terminals.keepOffsets() } }
         alerts.start()
         #if DEBUG
         DebugSnapshot.listen(
-            shell, projects: projects, sessions: sessions, machines: machines, settings: settingsModel)
+            shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals,
+            settings: settingsModel)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
+        _terminals = State(initialValue: terminals)
         _settingsModel = State(initialValue: settingsModel)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
@@ -124,6 +164,7 @@ struct AinkradMacApp: App {
                     .environment(sessions)
                     .environment(projects)
                     .environment(machines)
+                    .environment(terminals)
                     .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
@@ -139,7 +180,12 @@ struct AinkradMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
-        .commands { ShellCommands(shell: shell, keys: keys, locked: shell.locked) }
+        .commands {
+            ShellCommands(
+                shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
+                terminalMenu: TerminalMenuState(
+                    terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil))
+        }
     }
 }
 
@@ -152,6 +198,9 @@ struct ShellCommands: Commands {
     @ObservedObject var keys: ShortcutStore
     /// No Core yet: every item shows, greyed out, until Setup is done.
     let locked: Bool
+    let terminals: TerminalsModel
+    /// The Terminal menu, and whether ⌘W detaches.
+    let terminalMenu: TerminalMenuState
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
@@ -161,9 +210,12 @@ struct ShellCommands: Commands {
             Divider()
             item(.newProject)
             item(.addMachine)
+            Divider()
+            item(.newTerminal)
+            item(.newTerminalAdvanced)
         }
         // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
-        CommandGroup(replacing: .saveItem) { item(.closeWindow) }
+        CommandGroup(replacing: .saveItem) { item(.closeWindow, title: terminalMenu.open ? "Detach Terminal" : nil) }
         CommandMenu("Go") {
             item(.goTo)
             Divider()
@@ -178,14 +230,30 @@ struct ShellCommands: Commands {
             Divider()
         }
         CommandGroup(replacing: .help) { item(.keyboardShortcuts) }
+        // The open terminal's actions, so their keys can be found (the header's icons say them too). ⌘W (Detach)
+        // is File's Close item; ⌘⌫ (End…) stays off the menu, so it never takes the key from a text field.
+        CommandMenu("Terminal") {
+            Button(terminalMenu.splitTitle) { terminals.toggleSplit() }.keyboardShortcut(TerminalKey.split.shortcut)
+                .disabled(!terminalMenu.splitEnabled)
+            Button(terminalMenu.focusTitle) { terminals.toggleFocus() }.keyboardShortcut(TerminalKey.focus.shortcut)
+                .disabled(!terminalMenu.open)
+            Divider()
+            Button("Next Terminal") { terminals.cycle(1) }.keyboardShortcut(TerminalKey.next.shortcut)
+                .disabled(!terminalMenu.open)
+            Button("Previous Terminal") { terminals.cycle(-1) }.keyboardShortcut(TerminalKey.previous.shortcut)
+                .disabled(!terminalMenu.open)
+            Divider()
+            Button("End Terminal…") { if let id = terminals.current?.id { terminals.askEnd(id) } }
+                .disabled(!terminalMenu.open)
+        }
     }
 
     @ViewBuilder private func items(_ group: ShellShortcut.Group, except: [ShellShortcut] = []) -> some View {
         ForEach(ShellShortcut.allCases.filter { $0.group == group && !except.contains($0) }, id: \.self) { item($0) }
     }
 
-    private func item(_ command: ShellShortcut) -> some View {
-        Button(command.title) { shell.run(command) }
+    private func item(_ command: ShellShortcut, title: String? = nil) -> some View {
+        Button(title ?? command.title) { shell.run(command) }
             .keyboardShortcut(command.outsideText ? nil : keys.combo(command)?.shortcut)
             .disabled(locked)
     }

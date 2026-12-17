@@ -24,14 +24,19 @@ public struct CoreButtonStyle: ButtonStyle {
     let kind: CoreButtonKind
     let size: CoreButtonSize
     let busy: Bool
+    let segment: ButtonSegment
     public init(_ kind: CoreButtonKind = .secondary, size: CoreButtonSize = .medium, busy: Bool = false) {
+        self.init(kind, size: size, busy: busy, segment: .whole)
+    }
+    init(_ kind: CoreButtonKind, size: CoreButtonSize, busy: Bool, segment: ButtonSegment) {
         self.kind = kind
         self.size = size
         self.busy = busy
+        self.segment = segment
     }
     public func makeBody(configuration: Configuration) -> some View {
         CoreControlStyle { label, state in
-            CoreButtonBody(label: label, state: state, kind: kind, size: size, busy: busy)
+            CoreButtonBody(label: label, state: state, kind: kind, size: size, busy: busy, segment: segment)
         }
         .makeBody(configuration: configuration)
     }
@@ -51,16 +56,21 @@ private struct CoreButtonBody: View {
     let kind: CoreButtonKind
     let size: CoreButtonSize
     let busy: Bool
+    let segment: ButtonSegment
     @Environment(\.isEnabled) private var enabled
     @Environment(\.coreKeycap) private var keycap
     @Environment(\.corePalette) private var palette
 
+    /// The accent button's own label, white on the red fill; the glass ink on the wells (dark by day).
+    static func ink(_ kind: CoreButtonKind, _ palette: Palette) -> Color {
+        kind == .quietDanger
+            ? GlassInk.redInk
+            : kind == .prominent ? palette.accent.buttonInk : kind == .danger ? .white : GlassInk.primary
+    }
+
     var body: some View {
-        // The accent button's own label, white on the red fill; the glass ink on the wells (dark by day).
         let solid = kind == .prominent || kind == .danger
-        let ink: Color =
-            kind == .quietDanger
-            ? GlassInk.redInk : kind == .prominent ? palette.accent.buttonInk : solid ? .white : GlassInk.primary
+        let ink = Self.ink(kind, palette)
         HStack(spacing: Space.s2) {
             // The icon answers the pointer (the old Core app): it bounces when the pointer enters and when pressed.
             label.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
@@ -73,10 +83,8 @@ private struct CoreButtonBody: View {
         .foregroundStyle(ink)
         .frame(minHeight: size.height)
         .padding(.horizontal, size == .small ? Space.s2 : Space.s3)
-        .background { ButtonFill(kind: kind, radius: size.radius, hover: state.hover) }
-        // Keyboard focus: a lighter fill and a 1 pt lift (D6), no ring.
-        .coreFocusLift(state.focused, radius: size.radius)
-        .corePress(state.pressed, shade: size.radius)
+        .background { ButtonFill(kind: kind, radius: size.radius, hover: state.hover, segment: segment) }
+        .modifier(SegmentStates(state: state, radius: size.radius, segment: segment))
         .coreDimWhenDisabled(enabled)
         .coreFocusShape(size.radius)
         // Busy keeps its label ("Starting…") and breathes, in opacity only, so it also works under Reduce Motion.
@@ -95,16 +103,130 @@ private struct ButtonFill: View {
     let kind: CoreButtonKind
     let radius: CGFloat
     let hover: Bool
+    var segment = ButtonSegment.whole
 
     var body: some View {
-        let shape = coreShape(radius)
+        let shape = segment.shape(radius)
         switch kind {
         case .prominent: shape.fill(palette.accent.buttonFill.opacity(hover ? 0.9 : 1))
         case .danger: shape.fill(GlassInk.red.opacity(hover ? 0.9 : 1))
         case .secondary: shape.fill(hover ? GlassInk.wellHover : GlassInk.well)
         case .plain: shape.fill(hover ? GlassInk.wellHover : .clear)
         // Quiet danger: red words, a tint only on hover.
-        case .quietDanger: shape.fill(GlassInk.red.opacity(hover ? 0.14 : 0))
+        case .quietDanger: shape.fill(hover ? GlassInk.redWash : .clear)
+        }
+    }
+}
+
+/// Which part of a button a body draws: the whole button, or one side of a `CoreSplitButton`. The sides keep their
+/// outer corners round and meet with square ones.
+enum ButtonSegment {
+    case whole, main, menu
+
+    func shape(_ r: CGFloat) -> AnyShape {
+        self == .whole ? AnyShape(coreShape(r)) : AnyShape(SideShape(radius: r, segment: self))
+    }
+}
+
+/// A side of the split button: the whole button's own rounded rectangle, run on past the inner edge and cut there, so the
+/// outer corners are exactly the button's and the inner ones square.
+private struct SideShape: Shape {
+    let radius: CGFloat
+    let segment: ButtonSegment
+    func path(in rect: CGRect) -> Path {
+        let longer = CGRect(
+            x: segment == .menu ? rect.minX - radius : rect.minX, y: rect.minY, width: rect.width + radius,
+            height: rect.height)
+        return coreShape(radius).path(in: longer).intersection(Path(rect))
+    }
+}
+
+/// Focus and press. A whole button lifts 1 pt on focus and shrinks on press (D6). A split button's side can't move on
+/// its own without breaking the one shape, so it lightens on focus and darkens on press, inside its own side.
+private struct SegmentStates: ViewModifier {
+    let state: CoreControlState
+    let radius: CGFloat
+    let segment: ButtonSegment
+
+    func body(content: Content) -> some View {
+        if segment == .whole {
+            // Keyboard focus: a lighter fill and a 1 pt lift (D6), no ring.
+            content.coreFocusLift(state.focused, radius: radius).corePress(state.pressed, shade: radius)
+        } else {
+            content.overlay {
+                segment.shape(radius)
+                    .fill(state.pressed ? .black.opacity(0.18) : .white.opacity(state.focused ? 0.14 : 0))
+                    .allowsHitTesting(false)
+            }
+            .animation(Motion.press(Motion.press), value: state)
+        }
+    }
+}
+
+/// A button with a menu beside it, in one shape: [ + New Terminal ⌘T | ⌄ ]. The main side is a `CoreButtonStyle` button
+/// (same fill, ink, sizes, keycap, busy) and runs `action`; the chevron side opens `menu` in the glass `CoreDropdown`.
+/// Each side answers the pointer on its own; a 1 pt line in the button's ink parts them. VoiceOver reads two buttons:
+/// `title`, and `menuLabel`. Busy applies to the main side only.
+public struct CoreSplitButton: View {
+    let title: String
+    let symbol: String?
+    let kind: CoreButtonKind
+    let size: CoreButtonSize
+    let busy: Bool
+    let menu: [CoreDropdownItem]
+    let menuLabel: String
+    let action: () -> Void
+    @State private var open = false
+    @Environment(\.corePalette) private var palette
+    @Environment(\.isEnabled) private var enabled
+
+    public init(
+        _ title: String, symbol: String? = nil, kind: CoreButtonKind = .secondary, size: CoreButtonSize = .medium,
+        busy: Bool = false, menu: [CoreDropdownItem], menuLabel: String = "More options",
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.symbol = symbol
+        self.kind = kind
+        self.size = size
+        self.busy = busy
+        self.menu = menu
+        self.menuLabel = menuLabel
+        self.action = action
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            Button(action: action) {
+                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            }
+            .buttonStyle(CoreButtonStyle(kind, size: size, busy: busy, segment: .main))
+            CoreDropdown(items: menu, isPresented: $open) { chevron }
+                .help(menuLabel)
+                .accessibilityLabel(menuLabel)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The menu side: the main side's fill and ink; it holds its pressed shade while the menu is open.
+    private var chevron: some View {
+        let ink = CoreButtonBody.ink(kind, palette)
+        return CoreControl(pressed: open) { state in
+            Image(systemName: "chevron.down")
+                .coreFont(size: MacTextSize.meta, weight: .semibold)
+                .foregroundStyle(ink)
+                .frame(minHeight: size.height)
+                .padding(.horizontal, size == .small ? Space.s1 : Space.s2)
+                .background { ButtonFill(kind: kind, radius: size.radius, hover: state.hover, segment: .menu) }
+                // The one separator line the house allows: it is in Ahmed's own design of this button (2026-12-16).
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(ink.opacity(Hairline.opacity)).frame(width: Hairline.width)
+                        .padding(.vertical, size == .small ? Space.s1 : Space.s2)
+                }
+                .modifier(SegmentStates(state: state, radius: size.radius, segment: .menu))
+                .contentShape(ButtonSegment.menu.shape(size.radius))
+                .coreDimWhenDisabled(enabled)
         }
     }
 }
@@ -152,43 +274,90 @@ extension View {
     }
 }
 
-/// Square icon button: a glyph on a rounded rectangle that lights on hover and shows the focus look.
+/// Square icon button: a glyph on a rounded rectangle that lights on hover and shows the focus look. `destructive`
+/// (End, Delete) stays quiet until hovered, then turns red, so a row of icons reads calm.
 public struct CoreIconButton: View {
     let symbol: String
     let label: String
     let selected: Bool
+    let destructive: Bool
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
-    public init(symbol: String, label: String, selected: Bool = false, action: @escaping () -> Void) {
+    public init(
+        symbol: String, label: String, selected: Bool = false, destructive: Bool = false,
+        action: @escaping () -> Void
+    ) {
         self.symbol = symbol
         self.label = label
         self.selected = selected
+        self.destructive = destructive
         self.action = action
     }
 
     public var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .coreFont(size: MacTextSize.body, weight: .medium)
-                .frame(width: MacSize.controlMd, height: MacSize.controlMd)
+        Button(action: action) { IconGlyph(symbol: symbol) }
+            .buttonStyle(
+                CoreControlStyle { label, state in
+                    label.modifier(IconChrome(state: state, selected: selected, destructive: destructive))
+                }
+            )
+            .coreDimWhenDisabled(enabled)
+            .focusEffectDisabled()
+            .help(label)
+            .accessibilityLabel(label)
+    }
+}
+
+/// A `CoreIconButton`'s look for a control that isn't a plain button, like a `CoreDropdown`'s trigger: the same glyph
+/// and chrome (one implementation), so a row of icon controls reads as one.
+public struct CoreIconLabel: View {
+    let symbol: String
+    @Environment(\.isEnabled) private var enabled
+
+    public init(_ symbol: String) { self.symbol = symbol }
+
+    public var body: some View {
+        CoreControl { state in
+            IconGlyph(symbol: symbol).modifier(IconChrome(state: state, selected: false, destructive: false))
         }
-        .buttonStyle(
-            CoreControlStyle { label, state in
-                label.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
-                    .background(
-                        selected ? GlassInk.selection : state.hover ? GlassInk.dimHover : .clear,
-                        in: coreShape(Radius.control)
-                    )
-                    .contentShape(coreShape(Radius.control))
-                    .corePress(state.pressed, shade: 0)
-                    .coreFocusLift(state.focused, radius: Radius.control)
-            }
-        )
         .coreDimWhenDisabled(enabled)
-        .focusEffectDisabled()
-        .help(label)
-        .accessibilityLabel(label)
+    }
+}
+
+/// The icon controls' glyph, at the square control size.
+private struct IconGlyph: View {
+    let symbol: String
+    var body: some View {
+        Image(systemName: symbol)
+            .coreFont(size: MacTextSize.body, weight: .medium)
+            .frame(width: MacSize.controlMd, height: MacSize.controlMd)
+    }
+}
+
+/// The icon controls' states: the glyph bounces on hover and press, the square lights on hover (red for a destructive
+/// one), shows selection, presses and lifts for keyboard focus.
+private struct IconChrome: ViewModifier {
+    let state: CoreControlState
+    let selected: Bool
+    let destructive: Bool
+
+    func body(content: Content) -> some View {
+        content.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
+            // Only a destructive hover sets the ink; otherwise it inherits.
+            .foregroundStyle(
+                destructive && state.hover
+                    ? AnyShapeStyle(GlassInk.redInk) : AnyShapeStyle(HierarchicalShapeStyle.primary)
+            )
+            .background(
+                selected
+                    ? GlassInk.selection
+                    : state.hover ? (destructive ? GlassInk.redWash : GlassInk.dimHover) : .clear,
+                in: coreShape(Radius.control)
+            )
+            .contentShape(coreShape(Radius.control))
+            .corePress(state.pressed, shade: 0)
+            .coreFocusLift(state.focused, radius: Radius.control)
     }
 }
 

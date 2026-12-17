@@ -4,8 +4,9 @@ import SwiftUI
 /// binds them, the launcher offers them, `ShellKeys` catches the ones that must leave text fields alone, Settings →
 /// Keyboard lists and edits them, and `ShellModel.run` does them. The app is meant to be driven from the keyboard.
 enum ShellShortcut: String, CaseIterable, Sendable {
-    case goTo, newSession, newSessionAdvanced, newProject, addMachine, settings, keyboardShortcuts
-    case goDesktop, goSessions, goProjects, goMachines
+    case goTo, newSession, newSessionAdvanced, newProject, addMachine, newTerminal, newTerminalAdvanced, settings
+    case keyboardShortcuts
+    case goDesktop, goSessions, goProjects, goMachines, goTerminals
     case showMachines, showRunning, showNotifications, showCore
     case closeWindow, nextWindow, previousWindow, cycleWidth, fullScreen, overview
     case moveWindowLeft, moveWindowRight, stackWindow, unstackWindow
@@ -48,8 +49,10 @@ enum ShellShortcut: String, CaseIterable, Sendable {
 
     var group: Group {
         switch self {
-        case .goTo, .newSession, .newSessionAdvanced, .newProject, .addMachine, .settings, .keyboardShortcuts: .anywhere
-        case .goDesktop, .goSessions, .goProjects, .goMachines: .apps
+        case .goTo, .newSession, .newSessionAdvanced, .newProject, .addMachine, .newTerminal, .newTerminalAdvanced,
+            .settings, .keyboardShortcuts:
+            .anywhere
+        case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals: .apps
         case .showMachines, .showRunning, .showNotifications, .showCore: .topBar
         case .closeWindow, .nextWindow, .previousWindow, .cycleWidth, .fullScreen, .overview, .moveWindowLeft,
             .moveWindowRight, .stackWindow, .unstackWindow:
@@ -66,12 +69,15 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .newSessionAdvanced: "New AI Session (advanced)…"
         case .newProject: "New Project…"
         case .addMachine: "Add Machine…"
+        case .newTerminal: "New Terminal"
+        case .newTerminalAdvanced: "New Terminal…"
         case .settings: "Settings…"
         case .keyboardShortcuts: "Keyboard Shortcuts"
         case .goDesktop: Route.home.title
         case .goSessions: Route.sessions.title
         case .goProjects: Route.projects.title
         case .goMachines: Route.machines.title
+        case .goTerminals: Route.terminals.title
         case .showMachines: "Machines Menu"
         case .showRunning: "Running AI Sessions Menu"
         case .showNotifications: "Notifications"
@@ -98,13 +104,14 @@ enum ShellShortcut: String, CaseIterable, Sendable {
     var symbol: String {
         switch self {
         case .goTo: "magnifyingglass"
-        case .newSession, .newSessionAdvanced, .newProject, .addMachine: "plus"
+        case .newSession, .newSessionAdvanced, .newProject, .addMachine, .newTerminal, .newTerminalAdvanced: "plus"
         case .settings: Route.settings.symbol
         case .keyboardShortcuts: "keyboard"
         case .goDesktop: Route.home.symbol
         case .goSessions, .showRunning: Route.sessions.symbol
         case .goProjects: Route.projects.symbol
         case .goMachines, .showMachines: Route.machines.symbol
+        case .goTerminals: Route.terminals.symbol
         case .showNotifications: "bell"
         case .showCore: "server.rack"
         case .closeWindow: "xmark"
@@ -132,6 +139,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goSessions: .sessions
         case .goProjects: .projects
         case .goMachines: .machines
+        case .goTerminals: .terminals
         case .settings: .settings
         default: nil
         }
@@ -155,6 +163,9 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .newSessionAdvanced: KeyCombo("n", [.command, .option])
         case .newProject: KeyCombo("p", [.command, .control])
         case .addMachine: KeyCombo("m", [.command, .control])
+        // ⌘T as in Terminal.app; ⌥ added for the sheet that asks where, as New AI Session (advanced) does.
+        case .newTerminal: KeyCombo("t")
+        case .newTerminalAdvanced: KeyCombo("t", [.command, .option])
         case .settings: KeyCombo(",")
         case .keyboardShortcuts: KeyCombo("/")
         // Each app by its first letter, as Finder's Go menu does (⇧⌘D Desktop, ⇧⌘A Applications).
@@ -162,6 +173,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goSessions: KeyCombo("a", [.command, .shift])
         case .goProjects: KeyCombo("p", [.command, .shift])
         case .goMachines: KeyCombo("m", [.command, .shift])
+        case .goTerminals: KeyCombo("t", [.command, .shift])
         // ⌥ added: the same object's menu in the top bar instead of its app.
         case .showMachines: KeyCombo("m", [.command, .shift, .option])
         case .showRunning: KeyCombo("a", [.command, .shift, .option])

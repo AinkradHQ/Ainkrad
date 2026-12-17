@@ -8,8 +8,14 @@ public struct CoreStateCard: View {
     let line: String
     let secondary: CoreAction?
     let primary: CoreAction?
+    let framed: Bool
     @Environment(\.corePalette) private var palette
-    public init(symbol: String, title: String, line: String, secondary: CoreAction? = nil, primary: CoreAction? = nil) {
+    /// `framed: false` leaves out the well, for a state that already sits inside an island (an empty list).
+    public init(
+        symbol: String, title: String, line: String, secondary: CoreAction? = nil, primary: CoreAction? = nil,
+        framed: Bool = true
+    ) {
+        self.framed = framed
         self.symbol = symbol
         self.title = title
         self.line = line
@@ -30,7 +36,14 @@ public struct CoreStateCard: View {
         }
         .padding(Space.s5)
         .frame(maxWidth: Space.s8 * 11)
-        .coreWell()
+        .modifier(StateWell(framed: framed))
         .accessibilityElement(children: .contain)
+    }
+}
+
+private struct StateWell: ViewModifier {
+    let framed: Bool
+    func body(content: Content) -> some View {
+        if framed { content.coreWell() } else { content }
     }
 }

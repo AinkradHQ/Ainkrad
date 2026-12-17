@@ -120,14 +120,33 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         )
     }
 
-    private func deliver(_ request: UNNotificationRequest) {
+    /// Posts it if notifications are allowed. `asking` (only while Ainkrad is in front) asks first if never asked;
+    /// never from the background: a prompt out of nowhere gets denied.
+    private func deliver(_ request: UNNotificationRequest, asking: Bool = false) {
         Task {
             let center = UNUserNotificationCenter.current()
-            // Never ask from the background: a prompt out of nowhere gets denied.
+            if asking, await center.notificationSettings().authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            }
             guard await center.notificationSettings().authorizationStatus == .authorized else { return }
             try? await center.add(request)
         }
     }
+
+    /// A terminal you aren't looking at rang its bell: "harbor-web rang · ✓ 54 tests passed" (Ahmed, 2026-12-15).
+    /// Clicking it opens that terminal. Permission is asked when the Notify switch turns on, or at a bell while Ainkrad is
+    /// in front: never from the background.
+    func terminalBell(_ item: TerminalItem) {
+        let content = UNMutableNotificationContent()
+        content.title = item.bellWords
+        content.userInfo = ["terminal": item.id]
+        deliver(
+            UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil),
+            asking: NSApp.isActive)
+    }
+
+    /// Opens one terminal in Terminals; set by the app.
+    var openTerminal: @MainActor (String) -> Void = { _ in }
 
     /// Asks macOS for permission to notify, if it was never asked. Call it right after the person starts a session.
     static func askOnce() {
@@ -148,7 +167,15 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        guard let id = response.notification.request.content.userInfo["session"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        if let terminal = info["terminal"] as? String {
+            await MainActor.run {
+                NSApp.activate(ignoringOtherApps: true)
+                openTerminal(terminal)
+            }
+            return
+        }
+        guard let id = info["session"] as? String else { return }
         await MainActor.run {
             NSApp.activate(ignoringOtherApps: true)
             shell.perform(.openSession(id: id))

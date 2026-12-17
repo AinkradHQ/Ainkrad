@@ -102,7 +102,7 @@ private struct AgentGroup: View {
                         .disabled(!model.connected)
                 }
             }
-            .flashes(model.flash.flashingRow == agent.id)
+            .coreFlash(while: model.flash.flashingRow == agent.id)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 CoreSettingLine(agent.name, symbol: agent.symbol, mark: agent.id) {
@@ -120,7 +120,7 @@ private struct AgentGroup: View {
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .disabled(!model.connected || busy)
                 }
-                .flashes(model.flash.flashingRow == agent.id)
+                .coreFlash(while: model.flash.flashingRow == agent.id)
                 CorePriorityList(
                     accounts, inUse: LoginAccount.inUse(accounts)?.id, title: \.label, spoken: \.spoken,
                     menu: { login, _ in
@@ -194,7 +194,7 @@ private struct AccountLines: View {
                 ExpiredLine(relogin: relogin)
             }
         }
-        .flashes(model.flash.flashingRow == login.id)
+        .coreFlash(while: model.flash.flashingRow == login.id)
     }
 }
 
@@ -277,7 +277,7 @@ private struct GitHubCard: View {
                                 .buttonStyle(CoreButtonStyle(.secondary))
                                 .disabled(!model.connected || model.gitHub.gitHubState == .unknown)
                         }
-                        .flashes(model.flash.flashingRow == GitHubModel.emptyRow)
+                        .coreFlash(while: model.flash.flashingRow == GitHubModel.emptyRow)
                     } else {
                         CorePriorityList(
                             connections, title: { "@\($0.login)" }, kind: \.kindName,
@@ -304,7 +304,7 @@ private struct GitHubCard: View {
                                 ExpiredLine { Task { await model.gitHub.logIn() } }
                             }
                         }
-                        .flashes(connections.contains { $0.id == model.flash.flashingRow })
+                        .coreFlash(while: connections.contains { $0.id == model.flash.flashingRow })
                         if connections.count > 1 {
                             RuleLine(
                                 "Each repo uses the connection that can reach it; the first one is the default for new projects."

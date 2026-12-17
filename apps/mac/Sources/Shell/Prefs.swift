@@ -127,6 +127,25 @@ enum Prefs {
     /// Steps on the slots stepper in a row send one change, this long after the last.
     static let slotsSettle: Duration = .milliseconds(400)
 
+    // MARK: Terminals
+
+    static let terminalTheme = Pref(key: "mac.terminals.theme", initial: TerminalTheme.graphite)
+    static let terminalFont = Pref(key: "mac.terminals.font", initial: TerminalFont.meslo)
+    static let terminalSize = Pref(key: "mac.terminals.size", initial: 12)
+    static let terminalCursor = Pref(key: "mac.terminals.cursor", initial: CursorShape.block)
+    static let terminalBlink = Pref(key: "mac.terminals.blink", initial: true)
+    /// End… asks first.
+    static let confirmEnd = Pref(key: "mac.terminals.confirmEnd", initial: true)
+    /// A notification when a terminal you aren't looking at rings its bell.
+    static let terminalBell = Pref(key: "mac.terminals.bell", initial: true)
+    static let startInFocus = Pref(key: "mac.terminals.startInFocus", initial: false)
+    static let hideRailOnOpen = Pref(key: "mac.terminals.hideRailOnOpen", initial: false)
+    /// The rail's hidden or shown, as last chosen (⌃⌘S).
+    static let railHidden = Pref(key: "mac.terminals.railHidden", initial: false)
+    /// The machine ⌘T opens on: the last one used, by id.
+    static let terminalMachine = Pref(key: "mac.terminals.machine", initial: "")
+    static let terminalSizes = 9...32
+
     // MARK: Lock
 
     /// Use Touch ID on the lock screen.

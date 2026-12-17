@@ -1,5 +1,7 @@
 #if DEBUG
+import AinkradUI
 import AppKit
+import SwiftUI
 
 /// Debug builds only: writes the main window to a PNG when asked, so a test copy left in the background (or on another
 /// Space, where `screencapture -l` can't reach it) can still be looked at: post the distributed notification
@@ -15,11 +17,14 @@ import AppKit
 /// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
 ///   them; `settings:login:<agent>` and `settings:github` open the login sheets; `settings:scroll:<card>` scrolls to a
 ///   card (`agents`, `github`, `reset`, `unlock`…).
+/// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
+///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off), `termstat:` (every terminal
+///   screen's state as JSON in `$TMPDIR/ainkrad-termstat.json`), `split:` (⌘D: split in two, or close the split).
 /// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
-        settings: SettingsModel
+        terminals: TerminalsModel, settings: SettingsModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -27,47 +32,82 @@ enum DebugSnapshot {
             guard let text = note.object as? String, let colon = text.firstIndex(of: ":") else { return }
             let (key, value) = (String(text[..<colon]), String(text[text.index(after: colon)...]))
             MainActor.assumeIsolated {
-                switch key {
-                case "session": sessions.selection = sessions.stores.sessions.records.first { $0.title == value }?.id
-                case "list": sessions.toggleSidebar()
-                case "pick": projects.draft?.pickLink(value)
-                case "confirm": projects.draft?.step = .confirm
-                case "open":
-                    // `open:addMachine`, `open:revoke:<app name>`: show a sheet, so a snapshot can include it.
-                    if value == "addMachine" {
-                        shell.run(.addMachine)
-                    } else if value.hasPrefix("revoke:") {
-                        let name = String(value.dropFirst("revoke:".count))
-                        machines.revoking = machines.devices.first { $0.name == name }
+                // No animation: a test copy in the background may never finish a transition (the Settings scrim stayed).
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) {
+                    switch key {
+                    case "session":
+                        sessions.selection = sessions.stores.sessions.records.first { $0.title == value }?.id
+                    case "list": sessions.toggleSidebar()
+                    case "pick": projects.draft?.pickLink(value)
+                    case "confirm": projects.draft?.step = .confirm
+                    case "open":
+                        // `open:addMachine`, `open:revoke:<app name>`: show a sheet, so a snapshot can include it.
+                        if value == "addMachine" {
+                            shell.run(.addMachine)
+                        } else if value.hasPrefix("revoke:") {
+                            let name = String(value.dropFirst("revoke:".count))
+                            machines.revoking = machines.devices.first { $0.name == name }
+                        }
+                    case "machine": machines.open = machines.stores.runners.records.first { $0.name == value }?.id
+                    case "select": machines.selected = machines.stores.runners.records.first { $0.name == value }?.id
+                    case "rename": machines.renaming = machines.stores.runners.records.first { $0.name == value }
+                    case "project": projects.open = projects.stores.projects.records.first { $0.name == value }?.id
+                    case "section":
+                        let all: [String: ProjectSection] = [
+                            "overview": .overview, "sessions": .sessions, "branches": .branches, "settings": .settings,
+                        ]
+                        if let section = all[value] { projects.page.section = section }
+                    case "settings":
+                        if value.isEmpty {
+                            // Closes Settings wherever they are: over the screen, or as a window on the strip.
+                            shell.settingsOpen = false
+                            if shell.strip.openApps.contains(.settings) { shell.close(.settings) }
+                        } else if value.hasPrefix("login:") {
+                            settings.showLogin(LoginAgent.named(String(value.dropFirst("login:".count))))
+                        } else if value == "github" {
+                            settings.showGitHubLogin()
+                        } else if value.hasPrefix("scroll:") {
+                            shell.settings.scrollTarget = String(value.dropFirst("scroll:".count))
+                        } else if let page = SettingsPage(rawValue: value) {
+                            shell.settings.open(page)
+                            if !shell.settingsOpen { shell.go(.settings) }
+                        }
+                    case "terminals":
+                        terminals.back()
+                        shell.go(.terminals)
+                        if value == "new" { terminals.showSheet() }
+                    case "terminal":
+                        // `terminal:#2` is the second in list order; else an id, else a title.
+                        let order = terminals.order
+                        let item =
+                            value.hasPrefix("#")
+                            ? Int(value.dropFirst()).flatMap { order.indices.contains($0 - 1) ? order[$0 - 1] : nil }
+                            : order.first { $0.id == value } ?? order.first { $0.title == value }
+                        if let item {
+                            terminals.open(item.id, fromList: false)
+                        } else {
+                            terminals.back()
+                        }
+                        shell.go(.terminals)
+                    case "focus":
+                        if terminals.openID == nil, let first = terminals.order.first {
+                            terminals.open(first.id, fromList: false)
+                        }
+                        terminals.toggleFocus()
+                        shell.go(.terminals)
+                    case "termstat": termstat(terminals, shell: shell)
+                    case "split":
+                        terminals.toggleSplit()
+                        shell.go(.terminals)
+                    case "theme":
+                        if let theme = AppTheme(rawValue: value) {
+                            UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
+                            theme.apply()
+                        }
+                    default: break
                     }
-                case "machine": machines.open = machines.stores.runners.records.first { $0.name == value }?.id
-                case "select": machines.selected = machines.stores.runners.records.first { $0.name == value }?.id
-                case "rename": machines.renaming = machines.stores.runners.records.first { $0.name == value }
-                case "project": projects.open = projects.stores.projects.records.first { $0.name == value }?.id
-                case "section":
-                    let all: [String: ProjectSection] = [
-                        "overview": .overview, "sessions": .sessions, "branches": .branches, "settings": .settings,
-                    ]
-                    if let section = all[value] { projects.page.section = section }
-                case "settings":
-                    if value.isEmpty {
-                        shell.settingsOpen = false
-                    } else if value.hasPrefix("login:") {
-                        settings.showLogin(LoginAgent.named(String(value.dropFirst("login:".count))))
-                    } else if value == "github" {
-                        settings.showGitHubLogin()
-                    } else if value.hasPrefix("scroll:") {
-                        shell.settings.scrollTarget = String(value.dropFirst("scroll:".count))
-                    } else if let page = SettingsPage(rawValue: value) {
-                        shell.settings.open(page)
-                        if !shell.settingsOpen { shell.go(.settings) }
-                    }
-                case "theme":
-                    if let theme = AppTheme(rawValue: value) {
-                        UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
-                        theme.apply()
-                    }
-                default: break
                 }
             }
         }
@@ -86,12 +126,126 @@ enum DebugSnapshot {
         }
     }
 
-    @MainActor private static func write(to path: String) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.height > 300 }),
+    /// `termstat:`: every terminal screen's link, its engine and where its view is, every terminal view in every
+    /// window, and the windows, as JSON in `$TMPDIR/ainkrad-termstat.json`.
+    @MainActor private static func termstat(_ terminals: TerminalsModel, shell: ShellModel) {
+        let links: [[String: Any]] = terminals.allLinks.map { place, link in
+            var entry: [String: Any] = [
+                "id": link.id, "place": "\(place)", "state": "\(link.state)", "received": link.stats.received,
+                "fed": link.stats.fed, "held": link.stats.held, "sizing": link.stats.sizing,
+                "letterbox": link.letterbox.map { "\($0.cols)x\($0.rows)" } ?? "none",
+                "machineOffline": link.machineOffline, "note": "\(String(describing: link.note))",
+                "attempts": link.attachAttempts, "sentSizes": link.sentSizes,
+                "realFrame": link.surface.hasRealFrame, "lastError": link.attachError ?? "",
+                "nextOffset": link.nextOffset,
+                "view": "\(ObjectIdentifier(link.surface.view).hashValue)",
+                "viewWindow": link.surface.view.window?.windowNumber ?? -1,
+                "viewFrame": NSStringFromRect(link.surface.view.frame),
+                "viewInWindow": link.surface.view.convert(link.surface.view.bounds, to: nil).debugDescription,
+                "viewHidden": link.surface.view.isHiddenOrHasHiddenAncestor,
+                "viewSuperviews": sequence(first: link.surface.view, next: \.superview).dropFirst().prefix(4)
+                    .map { "\(type(of: $0))" },
+                "item": terminals.item(link.id).map { "\($0.state)" } ?? "missing",
+            ]
+            if let surface = link.surface as? TerminalSurface { entry["engine"] = surface.probe }
+            return entry
+        }
+        let screens: [[String: Any]] = NSApp.windows.flatMap { window in
+            (window.contentView?.superview).map { views(in: $0) }.map {
+                $0.compactMap { $0 as? SurfaceContainer }.map { screen in
+                    [
+                        "view": "\(ObjectIdentifier(screen).hashValue)", "window": window.windowNumber,
+                        "frame": NSStringFromRect(screen.convert(screen.bounds, to: nil)),
+                        "hidden": screen.isHiddenOrHasHiddenAncestor,
+                    ] as [String: Any]
+                }
+            } ?? []
+        }
+        let windows: [[String: Any]] = NSApp.windows.map {
+            [
+                "number": $0.windowNumber, "class": "\(type(of: $0))", "visible": $0.isVisible, "key": $0.isKeyWindow,
+                "main": $0.isMainWindow, "frame": NSStringFromRect($0.frame),
+                "content": $0.contentView.map { "\(type(of: $0))" } ?? "",
+            ]
+        }
+        let all: [String: Any] = [
+            "openID": terminals.openID ?? "", "splitID": terminals.splitID ?? "", "links": links,
+            "settingsOpen": shell.settingsOpen, "route": shell.route.rawValue, "locked": shell.locked,
+            "openApps": shell.strip.openApps.map(\.rawValue), "screens": screens,
+            "windows": windows,
+        ]
+        let url = FileManager.default.temporaryDirectory.appending(path: "ainkrad-termstat.json")
+        if let data = try? JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url)
+        }
+    }
+
+    /// Terminal screens are AppKit views inside SwiftUI's layers, which `cacheDisplay` leaves out: each is drawn in,
+    /// but only where the well's own background shows, so what SwiftUI lays over it (the Ended bar, the letterbox note)
+    /// stays on top, as in the window.
+    @MainActor private static func drawTerminals(in root: NSView, onto rep: NSBitmapImageRep) {
+        let scale = CGFloat(rep.pixelsWide) / max(root.bounds.width, 1)
+        for screen in views(in: root).compactMap({ $0 as? SurfaceContainer }) where !screen.isHiddenOrHasHiddenAncestor
+        {
+            guard let colors = screen.colors else { continue }
+            var rect = screen.convert(screen.bounds, to: root)
+            if !root.isFlipped { rect.origin.y = root.bounds.height - rect.maxY }
+            let x0 = Int(rect.minX * scale)
+            let y0 = Int(rect.minY * scale)
+            let width = Int(rect.width * scale)
+            let height = Int(rect.height * scale)
+            guard width > 0, height > 0,
+                let picture = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+            screen.snapshot().draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+            NSGraphicsContext.restoreGraphicsState()
+            let well = (
+                Int(colors.background >> 16 & 0xFF), Int(colors.background >> 8 & 0xFF), Int(colors.background & 0xFF)
+            )
+            for y in 0..<height where y0 + y < rep.pixelsHigh {
+                for x in 0..<width where x0 + x < rep.pixelsWide {
+                    var pixel = [Int](repeating: 0, count: 4)
+                    rep.getPixel(&pixel, atX: x0 + x, y: y0 + y)
+                    // The well's background (or close to it) is where the terminal shows through.
+                    guard abs(pixel[0] - well.0) + abs(pixel[1] - well.1) + abs(pixel[2] - well.2) < 24 else {
+                        continue
+                    }
+                    var drawn = [Int](repeating: 0, count: 4)
+                    picture.getPixel(&drawn, atX: x, y: y)
+                    drawn[3] = pixel.count > 3 ? pixel[3] : 255
+                    rep.setPixel(&drawn, atX: x0 + x, y: y0 + y)
+                }
+            }
+        }
+    }
+
+    @MainActor private static func views(in view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap { views(in: $0) }
+    }
+
+    /// Writes the snapshot; a window busy redrawing (right after a theme change) gets a few more tries.
+    @MainActor private static func write(to path: String, tries: Int = 5) {
+        // The main window: the largest one on screen (full screen and sheets bring others).
+        let shown = NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 }
+        guard let window = shown.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
             let view = window.contentView?.superview ?? window.contentView,
+            view.bounds.width > 0,
             let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-        else { return }
+        else {
+            if tries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.ui) {
+                    MainActor.assumeIsolated { write(to: path, tries: tries - 1) }
+                }
+            }
+            return
+        }
+        view.layoutSubtreeIfNeeded()
         view.cacheDisplay(in: view.bounds, to: rep)
+        drawTerminals(in: view, onto: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         // A sheet or child window is a window of its own: it goes beside, as `<path>-sheet.png`.
         guard let sheet = window.attachedSheet ?? window.sheets.first ?? window.childWindows?.first,

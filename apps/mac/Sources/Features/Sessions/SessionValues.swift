@@ -4,13 +4,14 @@ import Foundation
 
 /// The side panel's tabs.
 enum SidePanel: String, CaseIterable, Sendable {
-    case changes, plan, files, usage
+    case changes, plan, files, terminal, usage
 
     var title: String {
         switch self {
         case .changes: "Changes"
         case .plan: "Plan"
         case .files: "Files"
+        case .terminal: "Terminal"
         case .usage: "Usage"
         }
     }

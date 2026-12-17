@@ -129,7 +129,7 @@ private struct ThisCoreSection: View {
                     .disabled(model.thisMac.me == nil)
                     .help("Change the name Machines and Devices show for this Mac")
             }
-            .flashes(model.flash.flashingRow == "mac")
+            .coreFlash(while: model.flash.flashingRow == "mac")
         }
     }
 
@@ -137,14 +137,6 @@ private struct ThisCoreSection: View {
         guard let name = renaming else { return }
         renaming = nil
         Task { await model.thisMac.rename(to: name) }
-    }
-}
-
-extension View {
-    /// A row that just changed: a soft fill that fades out (the mockup's `.flash`); Reduce Motion keeps the fade.
-    func flashes(_ on: Bool) -> some View {
-        background(on ? GlassInk.greenWash : .clear, in: coreShape(Radius.control))
-            .animation(on ? nil : .easeOut(duration: Motion.flash), value: on)
     }
 }
 

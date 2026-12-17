@@ -11,6 +11,29 @@ extension Motion {
     }
 }
 
+extension Motion {
+    /// How long things stay: a passing hint or note, a revealed edge after the pointer leaves (a toast: `ToastItem`).
+    public static let note: Double = 2.6
+    public static let linger: Double = 1.5
+}
+
+extension View {
+    /// Motion for a change of layout (a sidebar folding, padding, rows moving): under Reduce Motion nothing animates,
+    /// the new layout shows at once.
+    public func coreLayoutAnimation<V: Equatable>(_ animation: Animation, value: V) -> some View {
+        modifier(LayoutAnimationModifier(animation: animation, value: value))
+    }
+}
+
+private struct LayoutAnimationModifier<V: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    let animation: Animation
+    let value: V
+    func body(content: Content) -> some View {
+        content.animation(reduce ? nil : animation, value: value)
+    }
+}
+
 extension View {
     /// Motion with the Reduce Motion fallback: the animation becomes a 180 ms fade, never nil (motion spec). Movement the
     /// caller draws is dropped with `coreMove`.
@@ -155,5 +178,58 @@ private struct Shake: ViewModifier {
                 CubicKeyframe(0, duration: 0.1)
             }
         }
+    }
+}
+
+extension View {
+    /// A row that just changed: a soft wash behind it while `lit`, fading out over `Motion.flash` once it isn't (a
+    /// Settings row after an edit). Reduce Motion keeps the fade.
+    public func coreFlash(while lit: Bool, tint: Color = GlassInk.greenWash, radius: CGFloat = Radius.control)
+        -> some View
+    {
+        background {
+            FlashWash(lit: lit, tint: tint, radius: radius)
+        }
+    }
+
+    /// One soft wash of the live hue over the view each time `trigger` changes to a new value (a terminal's bell),
+    /// fading out over `Motion.flash`; never a loop. The same wash as `coreFlash(while:)`, laid over the view.
+    public func coreFlash<T: Equatable>(_ trigger: T?, radius: CGFloat = Radius.control) -> some View {
+        modifier(FlashOnce(trigger: trigger, radius: radius))
+    }
+}
+
+/// The one flash drawing: a tint in the view's shape that appears at once and fades out when it goes.
+private struct FlashWash: View {
+    let lit: Bool
+    let tint: Color
+    let radius: CGFloat
+
+    var body: some View {
+        coreShape(radius).fill(lit ? tint : .clear)
+            .animation(lit ? nil : .easeOut(duration: Motion.flash), value: lit)
+            .allowsHitTesting(false)
+    }
+}
+
+private struct FlashOnce<T: Equatable>: ViewModifier {
+    let trigger: T?
+    let radius: CGFloat
+    @State private var lit = false
+    /// How strong the wash is at its start.
+    private static var strength: Double { 0.22 }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { FlashWash(lit: lit, tint: GlassInk.live.opacity(Self.strength), radius: radius) }
+            .onChange(of: trigger) { _, new in
+                guard new != nil else { return }
+                lit = true
+                // Lit for a beat, so the lit frame always draws, then it fades.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(Motion.press))
+                    lit = false
+                }
+            }
     }
 }
