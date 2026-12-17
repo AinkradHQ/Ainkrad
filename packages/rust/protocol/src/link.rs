@@ -1,19 +1,23 @@
 //! The machine link (contracts §Runner link): JSON text frames over `GET /api/runner/link`,
 //! `{"t": "<type>", ...}`. [`Up`] goes machine → Core, [`Down`] goes Core → machine.
-//! Terminal frames (`term.*`) arrive in M3.
+//! Terminal frames (`term.*`, in [`term`]) carry their bytes as binary frames.
 //!
 //! A frame type this build does not know parses as `Unknown` and the receiver skips it, so a
 //! newer peer never breaks the link. Frames are never relayed, so unlike the REST types they
 //! don't keep the unknown content.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{AgentInfo, RepoBranches, SessionState, SessionUpdateRow};
-use crate::ids::{DeviceId, LoginId, SessionId};
+use crate::ids::{DeviceId, SessionId, TerminalId};
+
+mod start;
+pub mod term;
+
+pub use start::*;
 
 /// How long Core waits for a machine's reply to a request; the machine answers within it.
 pub const REPLY_WITHIN: Duration = Duration::from_secs(10);
@@ -39,6 +43,9 @@ pub enum Up {
         /// How many sessions it runs at once (`max_sessions`); older machines leave it out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slots: Option<u32>,
+        /// The terminals it runs; Core ends the ones it doesn't list (machine restarted).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        terminals: Vec<term::Mark>,
     },
     /// New history rows: batches of up to 64, or every 100 ms.
     #[serde(rename = "session.events")]
@@ -76,6 +83,21 @@ pub enum Up {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<ReplyError>,
     },
+    /// Terminal bytes; a binary frame, never JSON.
+    #[serde(skip)]
+    TermOutput(term::Output),
+    /// The answer to [`Down::TermAttach`]; a binary frame, never JSON.
+    #[serde(skip)]
+    TermReplay(term::Replay),
+    /// A terminal ended, or couldn't start.
+    #[serde(rename = "term.exit")]
+    TermExit(term::Exit),
+    /// A terminal opened, in this folder.
+    #[serde(rename = "term.opened")]
+    TermOpened(term::Opened),
+    /// A terminal's last printed line and the title its shell set; throttled.
+    #[serde(rename = "term.line")]
+    TermLine(term::Line),
     /// The answer to [`Down::Ping`].
     #[serde(rename = "pong")]
     Pong,
@@ -320,6 +342,32 @@ pub enum Down {
         /// 1 to 16.
         slots: u32,
     },
+    /// Open a terminal.
+    #[serde(rename = "term.open")]
+    TermOpen(term::Open),
+    /// Typed bytes; a binary frame, never JSON.
+    #[serde(skip)]
+    TermInput(term::Input),
+    /// Resize a terminal.
+    #[serde(rename = "term.resize")]
+    TermResize(term::Resize),
+    /// Signal a terminal's foreground process group.
+    #[serde(rename = "term.signal")]
+    TermSignal {
+        /// The terminal.
+        term_id: TerminalId,
+        /// One of the allowed signals.
+        signal: term::Signal,
+    },
+    /// End a terminal: its process group is killed.
+    #[serde(rename = "term.close")]
+    TermClose {
+        /// The terminal.
+        term_id: TerminalId,
+    },
+    /// A viewer attached: answer with a [`term::Replay`] for it.
+    #[serde(rename = "term.attach")]
+    TermAttach(term::Attach),
     /// Are you there? Answered by [`Up::Pong`].
     #[serde(rename = "ping")]
     Ping,
@@ -335,114 +383,6 @@ pub struct Ack {
     pub session_id: SessionId,
     /// The last stored seq.
     pub seq: u64,
-}
-
-/// Everything a machine needs to start a session.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionStart {
-    /// The new session.
-    pub session_id: SessionId,
-    /// The agent's config key, like `claude`.
-    pub agent: String,
-    /// The repo to clone, if the project has one; ignored when `repos` is set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo_url: Option<String>,
-    /// Every repo of the project. Two or more: the session folder holds a worktree per repo,
-    /// each detached at its base. One: the same as `repo_url`. Empty: `repo_url` is used.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub repos: Vec<StartRepo>,
-    /// The repo the work is about, by name: only said in the agent's instructions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub focus: Option<String>,
-    /// A branch to start on (single repo only); without one the worktree starts detached at
-    /// `base` and the agent makes its own branches.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    /// The branch it starts from.
-    pub base: String,
-    /// The first prompt.
-    pub prompt: String,
-    /// An ACP mode id; the machine's ask mode when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
-    /// The model to start with, one the agent offers; its own default when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// Extra environment for the agent.
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    /// The agent's login held on Core, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub login: Option<Login>,
-    /// The GitHub token held on Core, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github: Option<GitHub>,
-    /// Resume an earlier ACP session instead of starting a new one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resume: Option<Resume>,
-    /// Put before every branch name the agent makes, like `ahmed/`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch_prefix: Option<String>,
-}
-
-/// One repo of a session across repos.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StartRepo {
-    /// Its name in the project: its folder in the session.
-    pub name: String,
-    /// The URL to clone.
-    pub url: String,
-    /// The branch it starts from; the session's `base` when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base: Option<String>,
-}
-
-/// A stored agent login: env vars (Claude's token) and/or files (Codex's `auth.json`, base64).
-/// `Debug` never prints values.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Login {
-    /// The account; a machine sends a refreshed copy back to it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<LoginId>,
-    /// Bumped on every change, so a machine knows when its copy is stale.
-    pub version: u64,
-    /// Variables to set for the agent.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env: BTreeMap<String, String>,
-    /// Files to write in the agent's home, by name, base64.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub files: BTreeMap<String, String>,
-}
-
-impl std::fmt::Debug for Login {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Login")
-            .field("id", &self.id)
-            .field("version", &self.version)
-            .field("env", &self.env.keys().collect::<Vec<_>>())
-            .field("files", &self.files.keys().collect::<Vec<_>>())
-            .finish()
-    }
-}
-
-/// The GitHub token held on Core. `Debug` never prints it.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct GitHub {
-    /// An OAuth token with `repo` scope.
-    pub token: String,
-}
-
-impl std::fmt::Debug for GitHub {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("GitHub { token: [redacted] }")
-    }
-}
-
-/// Which ACP session to load.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Resume {
-    /// The agent's own session id.
-    pub acp_session_id: String,
 }
 
 #[cfg(test)]

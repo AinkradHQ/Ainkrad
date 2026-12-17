@@ -158,8 +158,8 @@ async fn connect(url: &str, token: &str) -> Result<Socket, Failure> {
     }
 }
 
-/// The system's trusted roots, as for the REST calls.
-fn tls() -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
+/// The system's trusted roots, as for the REST calls; also for the CLI's terminal sockets.
+pub fn tls() -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
@@ -199,6 +199,14 @@ async fn serve(
                         }
                         Err(e) => tracing::warn!(error = %e, "skipped a frame that isn't the protocol"),
                     },
+                    Some(Ok(Message::Binary(bytes))) => match Down::from_binary(&bytes) {
+                        Some(frame) => {
+                            if down.send(frame).await.is_err() {
+                                return Ended::Shutdown;
+                            }
+                        }
+                        None => tracing::warn!("skipped a binary frame that isn't the protocol"),
+                    },
                     Some(Ok(Message::Close(_))) | None => return Ended::Dropped("Core closed it".into()),
                     Some(Ok(_)) => {}
                     Some(Err(e)) => return Ended::Dropped(e.to_string()),
@@ -228,6 +236,9 @@ async fn serve(
 }
 
 async fn send(socket: &mut Socket, frame: &Up) -> Result<(), tungstenite::Error> {
+    if let Some(bytes) = frame.to_binary() {
+        return socket.send(Message::binary(bytes)).await;
+    }
     let text = serde_json::to_string(frame).map_err(|e| tungstenite::Error::Io(e.into()))?;
     socket.send(Message::text(text)).await
 }

@@ -11,7 +11,7 @@ fn main() -> ExitCode {
         if let Err(code) = migrate() {
             return code;
         }
-        builder = builder.booted(async |_| {
+        builder = app::serving(builder, std::time::Duration::from_secs(60)).booted(async |_| {
             app::discovery::announce();
             Ok(())
         });

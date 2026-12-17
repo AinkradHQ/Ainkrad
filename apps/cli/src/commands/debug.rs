@@ -45,6 +45,9 @@ pub fn api(method: &str, path: &str, body: Option<&str>) -> Result<()> {
         .transpose()
         .map_err(|e| Error::Cli(format!("The body isn't JSON: {e}")))?;
     let answer: Value = connection.send(&method, &path, body.as_ref())?;
-    print_json(&answer);
+    // A 204 has no body: print nothing rather than `null`.
+    if !answer.is_null() {
+        print_json(&answer);
+    }
     Ok(())
 }

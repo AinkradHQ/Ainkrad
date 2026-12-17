@@ -19,6 +19,8 @@ pub mod service;
 pub mod session;
 pub mod state;
 pub mod status;
+pub mod terminal;
+mod text;
 pub mod workspace;
 
 /// What can go wrong, each said as one sentence the person can act on.
@@ -42,6 +44,9 @@ pub enum Error {
     /// Core answered with an error.
     #[error("Core said: {0}")]
     Core(String),
+    /// Core answered 404 (`not_found`): what was asked for isn't there.
+    #[error("Core said: {0}")]
+    NotFound(String),
     /// Core could not be reached, or answered with something that isn't the API.
     #[error("Couldn't talk to Core at {url}: {reason}")]
     Unreachable {

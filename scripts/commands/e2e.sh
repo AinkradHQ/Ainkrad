@@ -43,10 +43,10 @@ fixture="$ROOT/packages/rust/runner/tests/fixtures/claude.jsonl"
 T="$(mktemp -d)"; db="ainkrad_e2e_$$"; port="$(free_port)"; repo_port="$(free_port)"
 url="http://127.0.0.1:$port"
 export AINKRAD_CLI_CONFIG="$T/cli.json" AINKRAD_MACHINE_DIR="$T/machine"
-core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid=""
+core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid="" term_pids=""
 cleanup() {
   # shellcheck disable=SC2086 # unset pids drop out
-  kill $run_pid $second_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
+  kill $term_pids $run_pid $second_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
   docker exec ainkrad-pg dropdb --if-exists -U postgres "$db" >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -219,5 +219,58 @@ git --git-dir="$T/srv/web.git" show "feat/web-readme:README.md" | grep -q "Hello
 "$A" follow "$id3" < /dev/null > "$T/follow3.out" 2>&1 || fail "follow failed: $(cat "$T/follow3.out")"
 grep -q "branches api: feat/api-notes · web: feat/web-readme" "$T/follow3.out" || fail "follow shows no branch per repo: $(head -3 "$T/follow3.out")"
 pass "$id3 changed api and web; feat/api-notes and feat/web-readme pushed"
+
+step "10. terminals: open → echo → resize → reattach replay → exit → no processes left"
+# /bin/sh, so the prompts and replies are the same on every computer.
+kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
+export SHELL=/bin/sh
+start_machine
+# terminal <id> <field>: one field of a terminal, None when it has none.
+terminal() { "$A" terminals --all --json | py "[t for t in d if t['id'] == '$1'][0].get('$2')"; }
+ended_as() { [ "$(terminal "$1" reason)" = "$2" ]; }
+mkfifo "$T/one.in" "$T/two.in"
+"$A" terminal open -m e2e-machine --size 80x24 < "$T/one.in" > "$T/one.out" 2> "$T/one.err" & term_pids="$!"
+exec 3> "$T/one.in"
+until_ 30 grep -qE 'trm_[0-9A-Z]+' "$T/one.err" || fail "terminal open printed: $(cat "$T/one.err")"
+tid="$(grep -oE 'trm_[0-9A-Z]+' "$T/one.err" | head -1)"
+printf "printf 'e2e:%%s:%%s\\n' hello \$\$\n" >&3
+until_ 30 grep -qE 'e2e:hello:[0-9]+' "$T/one.out" || fail "no echo: $(cat "$T/one.out")"
+shell_pid="$(grep -oE 'e2e:hello:[0-9]+' "$T/one.out" | head -1 | cut -d: -f3)"
+[ "$(terminal "$tid" state)" = running ] || fail "not running: $("$A" terminals --all --json)"
+pass "$tid echoes (its shell is pid $shell_pid)"
+
+# A second attach replays the ring; once it types, its size is the one in use.
+"$A" terminal attach "$tid" --size 100x30 < "$T/two.in" > "$T/two.out" 2> "$T/two.err" & term_pids="$term_pids $!"
+exec 4> "$T/two.in"
+until_ 30 grep -q 'e2e:hello' "$T/two.out" || fail "the reattach didn't replay: $(cat "$T/two.out")"
+printf 'stty size\n' >&4
+until_ 30 grep -q '30 100' "$T/two.out" || fail "not resized: $(cat "$T/two.out")"
+until_ 30 grep -q '30 100' "$T/one.out" || fail "the first screen didn't see the resize: $(cat "$T/one.out")"
+pass "replayed on reattach; resized to 100x30"
+
+printf 'exit 3\n' >&4
+exec 3>&- 4>&-
+for pid in $term_pids; do done_with "$pid"; done; term_pids=""
+grep -q "exit code 3" "$T/one.err" || fail "open didn't say how it ended: $(cat "$T/one.err")"
+[ "$(terminal "$tid" exit_code)" = 3 ] || fail "not ended with 3: $("$A" terminals --all --json)"
+kill -0 "$shell_pid" 2>/dev/null && fail "the shell $shell_pid is still running"
+pass "$tid ended with exit code 3; its shell is gone"
+
+# A machine that stops takes its terminals with it, and they end as machine_restarted.
+"$A" terminal open -m e2e-machine < "$T/one.in" > "$T/three.out" 2> "$T/three.err" & term_pids="$!"
+exec 3> "$T/one.in"
+until_ 30 grep -qE 'trm_[0-9A-Z]+' "$T/three.err" || fail "terminal open printed: $(cat "$T/three.err")"
+tid2="$(grep -oE 'trm_[0-9A-Z]+' "$T/three.err" | head -1)"
+printf 'sleep 4243 & nohup sleep 4244 >/dev/null 2>&1 & sleep 4242\n' >&3
+# The [p] keeps pgrep from matching its own command line.
+until_ 30 pgrep -f "slee[p] 4242" || fail "sleep didn't start in $tid2"
+kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
+until_ 10 bash -c '! pgrep -f "slee[p] 424[234]"' || fail "the machine left a sleep running: $(pgrep -fl 'slee[p] 424')"
+exec 3>&-
+start_machine
+until_ 30 ended_as "$tid2" machine_restarted || fail "not ended as machine_restarted: $("$A" terminals --all --json)"
+done_with "$term_pids"; term_pids=""
+"$A" terminal end "$tid" >/dev/null || fail "couldn't remove $tid"
+pass "the machine's stop killed $tid2, which ended as machine_restarted"
 
 ok "e2e passed"

@@ -22,6 +22,15 @@ pub fn configure() -> ApplicationBuilder {
         })
 }
 
+/// The application as `serve` runs it: with Core's own periodic work ([`background`]), every
+/// `every` (a minute; tests shorten it).
+pub fn serving(builder: ApplicationBuilder, every: std::time::Duration) -> ApplicationBuilder {
+    builder.booted(async move |_| {
+        crate::background::start(every);
+        Ok(())
+    })
+}
+
 /// Build the application.
 pub fn create() -> Application {
     configure().create()

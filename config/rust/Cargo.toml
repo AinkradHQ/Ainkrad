@@ -21,6 +21,8 @@ clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 futures-util = "0.3"
 jiff = { version = "1", features = ["serde"] }
+# Terminals on a machine: a login shell on its own pseudo-terminal, as session leader.
+portable-pty = "0.9"
 regex = "1"
 # Pseudo-terminals for `ainkrad login --json`, safely (already in the tree through tempfile).
 rustix = { version = "1", features = ["process", "pty", "std", "termios"] }

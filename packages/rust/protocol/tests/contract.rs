@@ -61,6 +61,9 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "Timeline" => parses::<api::Timeline>(example),
         "DeletedBranches" => parses::<api::DeletedBranches>(example),
         "BranchRef" => parses::<api::BranchRef>(example),
+        "Terminal" => parses::<api::Terminal>(example),
+        "TerminalFolder" => parses::<api::TerminalFolder>(example),
+        "TerminalLine" => parses::<api::TerminalLine>(example),
         _ => return None,
     })
 }

@@ -13,6 +13,7 @@ use regex::Regex;
 
 use super::{Captured, Prompt, finished};
 use crate::state::LoginConfig;
+use crate::text::plain;
 use crate::{Error, Result};
 
 /// Runs the login on a pseudo-terminal, reading everything it prints to spot [`Prompt`]s and
@@ -131,16 +132,6 @@ static CODE_PROMPT: LazyLock<Regex> =
 static URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https://[^\s"'<>]+"#).expect("a valid pattern"));
 
-/// Colours, cursor moves and carriage returns: what a terminal draws but doesn't show as text.
-#[allow(
-    clippy::expect_used,
-    reason = "a constant pattern; the login tests compile it"
-)]
-static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b[@-_]|\r")
-        .expect("a valid pattern")
-});
-
 /// A whole escape at the start of the text, to tell one cut off at the end of a chunk.
 #[allow(
     clippy::expect_used,
@@ -173,16 +164,9 @@ fn first_url(text: &str) -> Option<String> {
         .map(|url| url.as_str().to_owned())
 }
 
-/// What a terminal shows of `text`.
-fn plain(text: &str) -> String {
-    ESCAPES.replace_all(text, "").into_owned()
-}
-
 /// Kills the login's process group.
 fn stop(pid: u32) {
-    let group = i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw);
+    let group = i32::try_from(pid).ok().and_then(crate::terminal::positive);
     if let Some(group) = group {
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }

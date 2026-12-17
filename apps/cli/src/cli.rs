@@ -141,6 +141,16 @@ pub enum Command {
     /// Add a project, or see its repos' facts.
     #[command(subcommand, display_order = 19)]
     Project(ProjectCommand),
+    /// List the terminals not ended, with each one's machine, state and last line; -a for all.
+    #[command(display_order = 25)]
+    Terminals {
+        /// Also show ended ones (Core keeps them an hour).
+        #[arg(short, long)]
+        all: bool,
+    },
+    /// Open, attach to or end a terminal on a machine.
+    #[command(subcommand, display_order = 26)]
+    Terminal(TerminalCommand),
     /// List machines, online or not, with the agents ready on each.
     #[command(display_order = 31)]
     Machines,
@@ -223,6 +233,46 @@ pub enum ProjectCommand {
         /// Ask GitHub again instead of Core's copy (kept about 10 minutes).
         #[arg(long)]
         refresh: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TerminalCommand {
+    /// Open a terminal and attach to it here: in the machine's home folder, a project's repo or
+    /// an AI Session's folder. Ctrl-] detaches; the terminal keeps running.
+    ///
+    /// Example: ainkrad terminal open -m build-box -p lanterna --repo api
+    Open {
+        /// The machine; the session's, or the only one online, if left out.
+        #[arg(short, long)]
+        machine: Option<String>,
+        /// Open in a checkout of this project's repo.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// Which of its repos (or of the session's), by name; the first if left out.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Open in this AI Session's folder.
+        #[arg(short, long)]
+        session: Option<String>,
+        /// Use this size instead of this terminal's, as COLSxROWS.
+        #[arg(long, value_parser = crate::commands::terminals::parse_size)]
+        size: Option<(u16, u16)>,
+    },
+    /// Attach to a running terminal here; it replays what it printed first. Ctrl-] detaches.
+    ///
+    /// Example: ainkrad terminal attach trm_01JF92…
+    Attach {
+        /// The terminal id, as `ainkrad terminals` shows it.
+        id: String,
+        /// Use this size instead of this terminal's, as COLSxROWS.
+        #[arg(long, value_parser = crate::commands::terminals::parse_size)]
+        size: Option<(u16, u16)>,
+    },
+    /// End a terminal: its processes are killed. On an ended one, remove it from the list.
+    End {
+        /// The terminal id.
+        id: String,
     },
 }
 
