@@ -164,6 +164,45 @@ impl Viewer {
         let frame = timeout(Duration::from_secs(10), self.ws.next())
             .await
             .expect("a frame in 10 s");
+        self.take(frame);
+    }
+
+    /// Sends `frames` as typed input while taking what arrives, as a real client does: a client
+    /// that only writes stops reading, and once its socket's buffer is full Core, held back by
+    /// the input cap, stops reading too, and neither side moves (small Linux buffers show it).
+    pub async fn type_while_reading(&mut self, frames: Vec<Vec<u8>>) {
+        let mut arrived = Vec::new();
+        {
+            let (mut tx, mut rx) = StreamExt::split(&mut self.ws);
+            let send = async {
+                for frame in frames {
+                    tx.send(Message::binary(frame)).await.unwrap();
+                }
+            };
+            tokio::pin!(send);
+            let read = async {
+                loop {
+                    tokio::select! {
+                        () = &mut send => break,
+                        frame = rx.next() => {
+                            let done = frame.is_none();
+                            arrived.push(frame);
+                            if done { break; }
+                        }
+                    }
+                }
+            };
+            timeout(Duration::from_secs(60), read)
+                .await
+                .expect("the input sent within 60 s");
+        }
+        for frame in arrived {
+            self.take(frame);
+        }
+    }
+
+    /// Records one frame from the socket.
+    fn take(&mut self, frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>) {
         match frame {
             Some(Ok(Message::Binary(frame))) => {
                 let (offset, data) = read_output_frame(&frame).unwrap();
@@ -201,6 +240,10 @@ impl Viewer {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut searched: usize = 0;
         loop {
+            // A reset cleared the output: search it from its start again.
+            if searched > self.out.len() {
+                searched = 0;
+            }
             let from = searched.saturating_sub(needle.len());
             if String::from_utf8_lossy(&self.out[from.min(self.out.len())..]).contains(needle) {
                 return;

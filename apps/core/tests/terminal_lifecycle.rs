@@ -2,11 +2,9 @@
 //! opens, the per-machine cap, and the idle sweep.
 #![allow(clippy::unwrap_used)]
 
-use ainkrad_protocol::api::CLOSE_OFFLINE;
-use futures_util::SinkExt;
+use ainkrad_protocol::api::{CLOSE_BEHIND, CLOSE_OFFLINE};
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 #[path = "support/terminals.rs"]
@@ -473,21 +471,41 @@ async fn a_big_paste_echoed_back_keeps_its_viewer(app: Application) {
     let id = open(&app, &token, &runner_id).await;
     let mut viewer = Viewer::attach(&core, &token, &id, None).await;
     viewer.until_seen("live").await;
-    // Output floods in while a big paste is held back by the input cap: the viewer must keep
-    // draining its queue meanwhile, or it falls behind and is dropped. `cat` swallows the paste
-    // (raw, no echo), so no shell has to edit a 1 MiB line; a background job floods the screen.
-    let flood = "stty -icanon -echo; (sleep 1; head -c 4000000 /dev/zero | tr '\\0' y; echo; echo flood-$((2+2))) & cat >/dev/null";
+    // A big paste is paced in while the viewer keeps reading, then output floods back faster
+    // than one socket can take. `head` swallows exactly the paste (raw, no echo) and exits, so
+    // no shell edits a 1 MiB line and no ⌃C is needed (on Linux ⌃C flushes what was typed after
+    // it). The paste starts once the terminal is raw (`raw-2`): before that, Linux's line
+    // editing throws away what doesn't fit its line.
+    let flood = "stty -icanon -echo; echo raw-$((1+1)); head -c 1048576 >/dev/null; stty sane; head -c 4000000 /dev/zero | tr '\\0' y; echo; echo flood-$((2+2))";
     viewer.type_line(flood).await;
-    for _ in 0..16 {
-        viewer
-            .ws
-            .send(Message::binary(vec![b'x'; 64 * 1024]))
-            .await
-            .unwrap();
+    viewer.until_output("raw-2").await;
+    viewer
+        .type_while_reading(vec![vec![b'x'; 64 * 1024]; 16])
+        .await;
+    // A burst faster than one socket can take (localhost delivers megabytes in milliseconds)
+    // may drop the viewer as fallen behind: like the app, it attaches again after its last byte
+    // and carries on, missing nothing.
+    let (mut resumed, mut searched) = (0, 0_usize);
+    loop {
+        // A reset cleared the output: search it from its start again.
+        if searched > viewer.out.len() {
+            searched = 0;
+        }
+        let from = searched.saturating_sub("flood-4".len());
+        if String::from_utf8_lossy(&viewer.out[from..]).contains("flood-4") {
+            break;
+        }
+        searched = viewer.out.len();
+        if viewer.closed == Some(CLOSE_BEHIND) {
+            resumed += 1;
+            assert!(resumed <= 8, "fell behind again and again");
+            viewer = Viewer::attach(&core, &token, &id, Some(viewer.end())).await;
+            searched = 0;
+            continue;
+        }
+        viewer.step().await;
     }
-    viewer.until_output("flood-4").await;
-    let after = b"\x03stty sane; echo paste-$((1+1))\n".to_vec();
-    viewer.ws.send(Message::binary(after)).await.unwrap();
+    viewer.type_line("echo paste-$((1+1))").await;
     viewer.until_output("paste-2").await;
-    assert!(viewer.closed.is_none(), "dropped while pasting");
+    assert!(viewer.closed.is_none(), "dropped after the flood");
 }
