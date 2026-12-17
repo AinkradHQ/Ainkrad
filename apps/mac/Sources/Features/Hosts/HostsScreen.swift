@@ -1,0 +1,120 @@
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// Hosts (Ahmed, 2026-12-17, the approved mockup `Designs/rebuild/hosts`, direction A): a shelf of host tiles per group
+/// under a project filter, a quick view that slides over for a glance, and a full page per host. Connecting shows the
+/// Terminals view (its open view, rail and keys) with Hosts' own copy of the model, listing only host terminals.
+/// Its keys act only while its window has focus.
+struct HostsScreen: View {
+    @Environment(HostsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @FocusState private var findFocused: Bool
+    /// The tile and its page's header share it, so opening a page morphs one into the other.
+    @Namespace private var morph
+
+    var body: some View {
+        @Bindable var model = model
+        TerminalStage(focused: focused) { width in
+            Group {
+                if let host = model.host(model.pageID) {
+                    HostPage(host: host, width: width, morph: reduce ? nil : morph).transition(.opacity)
+                } else {
+                    HostShelfView(width: width, morph: reduce ? nil : morph, findFocused: $findFocused)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.calm(Motion.inOut(Motion.morph), reduce), value: model.pageID)
+        }
+        .environment(model.terminals)
+        // ⌘↓ is a key that moves in text, so it is caught here, never as a shortcut that a text field would lose.
+        .onKeyPress(.downArrow, phases: .down) { press in
+            guard press.modifiers == .command else { return .ignored }
+            return shelfKey { model.openPage() }
+        }
+        .onKeyPress(.leftArrow) { shelfKey { model.move(-1) } }
+        .onKeyPress(.rightArrow) { shelfKey { model.move(1) } }
+        .onKeyPress(.return, phases: .down) { press in
+            guard focused, !(NSApp.keyWindow?.firstResponder is NSText), model.terminals.openID == nil,
+                press.modifiers.isEmpty
+            else { return .ignored }
+            model.connect()
+            return .handled
+        }
+        .onKeyPress(.delete, phases: .down) { press in
+            guard press.modifiers == .command, focused, model.terminals.openID == nil,
+                !(NSApp.keyWindow?.firstResponder is NSText),
+                model.host(model.pageID ?? model.quickID ?? model.selection) != nil
+            else { return .ignored }
+            model.delete()
+            return .handled
+        }
+        .coreEscape(active: focused && model.terminals.openID == nil && !model.searching) {
+            if model.pageID != nil {
+                model.back()
+            } else if model.quickID != nil {
+                model.quickID = nil
+            } else if !model.query.isEmpty {
+                model.query = ""
+            } else {
+                return false
+            }
+            return true
+        }
+        .background { keys }
+        .onChange(of: model.hosts.map(\.id)) { model.dropStale() }
+        .onChange(of: shell.addHostRequest) { model.add() }
+        .onChange(of: findFocused) { model.searching = findFocused }
+        .sheet(item: $model.draft) { _ in HostSheet() }
+        .sheet(item: $model.importing) { _ in HostImportSheet() }
+        .sheet(isPresented: $model.keysShown) { KeysSheet() }
+    }
+
+    private var focused: Bool { shell.takesKeys(.hosts) }
+
+    /// ← → on the shelf, only while no text is being edited and no terminal is open.
+    private func shelfKey(_ act: () -> Void) -> KeyPress.Result {
+        guard focused, model.pageID == nil, model.terminals.openID == nil,
+            !(NSApp.keyWindow?.firstResponder is NSText)
+        else { return .ignored }
+        act()
+        return .handled
+    }
+
+    /// Window-scoped shortcuts as hidden buttons: they act only while this window is the focused one.
+    private var keys: some View {
+        let shelf = model.terminals.openID == nil
+        return Group {
+            Button("Find a Host") {
+                model.terminals.back()
+                model.back()
+                findFocused = true
+            }
+            .keyboardShortcut(HostKey.find.shortcut)
+            Group {
+                Button("Back to Hosts") { model.back() }.keyboardShortcut(HostKey.back.shortcut)
+                    .disabled(model.pageID == nil)
+            }
+            .disabled(!shelf)
+        }
+        .coreHiddenShortcuts(active: focused)
+    }
+}
+
+/// Hosts' sizes (the mockup's `.tiles`, `.apanel`, `.hphead`).
+enum HostsLayout {
+    /// A tile's narrowest: four to a row at 1400, three at 1100.
+    static let tileMin: CGFloat = 280
+    static let tileIcon: CGFloat = 44
+    static let pageIcon: CGFloat = 64
+    /// The quick view's width beside the shelf (narrower under 1100); at 640 it is a sheet from the bottom.
+    static let quickView: CGFloat = 340
+    static let quickViewMedium: CGFloat = 300
+    /// The machine picker beside a page's Connect, and Settings' select.
+    static let machinePicker: CGFloat = 200
+    static let settingsSelect: CGFloat = 240
+    /// The Add Host sheet's label column.
+    static let label: CGFloat = 96
+    static let portField: CGFloat = 72
+}

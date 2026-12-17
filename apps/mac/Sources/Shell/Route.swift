@@ -3,7 +3,7 @@ import SwiftUI
 /// Every screen the shell can show. Features link to each other only through this enum: a feature folder never
 /// imports another feature's types.
 enum Route: String, CaseIterable, Hashable, Sendable {
-    case home, sessions, projects, machines, terminals, settings
+    case home, sessions, projects, machines, terminals, hosts, settings
 
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .projects: "Projects"
         case .machines: "Machines"
         case .terminals: "Terminals"
+        case .hosts: "Hosts"
         case .settings: "Settings"
         }
     }
@@ -23,6 +24,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .projects: "square.grid.2x2"
         case .machines: "rectangle.split.1x2"
         case .terminals: "terminal"
+        case .hosts: "network"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -35,6 +37,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .projects: .goProjects
         case .machines: .goMachines
         case .terminals: .goTerminals
+        case .hosts: .goHosts
         case .settings: .settings
         }
     }
@@ -55,8 +58,12 @@ enum ShellAction: Hashable, Sendable {
     /// ⌘T: a terminal at once; ⌥⌘T: the sheet.
     case newTerminal
     case newTerminalAdvanced
+    /// ⌃⌘H from anywhere, ⌘N in Hosts: the Add Host sheet.
+    case addHost
     /// Answer an open question: allow once, or reject.
     case answer(id: String, allow: Bool)
     /// Open one AI Session in its window.
     case openSession(id: String)
+    /// Connect to a host (the launcher's Return on a host).
+    case connectHost(id: String)
 }

@@ -1,0 +1,257 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import Testing
+
+@testable import AinkradMac
+
+/// Hosts' model: the filter and the shelves, connecting (which machine, what opens), checking, deleting with Undo,
+/// the store fed by Core's events, the keys that reach Hosts, and Hosts' own terminals.
+@MainActor
+struct HostsModelTests: TerminalFixtures {
+    private func runner(_ id: String, _ name: String, online: Bool) -> Runner {
+        Runner(id: id, name: name, platform: "linux-x86_64", online: online, agents: [], version: "1", lastSeenAt: now)
+    }
+
+    private func hostItem(_ id: String, _ name: String, group: String, projects: [String] = []) -> HostItem {
+        HostItem(
+            id: id,
+            fields: HostFields(name: name, group: group, user: "deploy", hostname: "\(name).dev", projects: projects))
+    }
+
+    /// A model on two machines (one offline) and two projects, over a made-up source.
+    private func model(hosts: [HostItem]? = nil) -> (HostsModel, FakeHostsSource, Scratch) {
+        let scratch = Scratch()
+        let stores = CoreStores()
+        stores.runners.load([runner("m1", "lab-box", online: true), runner("m2", "studio", online: false)])
+        stores.projects.load([
+            Project(
+                id: "p1", name: "Harbor", repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: now,
+                updatedAt: now),
+            Project(
+                id: "p2", name: "Atlas", repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: now, updatedAt: now
+            ),
+        ])
+        let source = FakeHostsSource(
+            hosts: hosts ?? [
+                hostItem("h1", "web-2", group: "Harbor", projects: ["p1"]),
+                hostItem("h2", "web-1", group: "Harbor", projects: ["p1", "p2"]),
+                hostItem("h3", "pi", group: "Lab"),
+            ])
+        let terminals = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
+        return (
+            HostsModel(stores: stores, source: source, terminals: terminals, defaults: scratch.defaults), source,
+            scratch
+        )
+    }
+
+    // MARK: Filters and shelves
+
+    @Test func shelvesGroupByNameAndFollowTheFilter() {
+        let (model, _, _) = model()
+        #expect(model.shelves.map(\.group) == ["Harbor", "Lab"])
+        #expect(model.shelves[0].hosts.map(\.name) == ["web-1", "web-2"])
+        model.pick(.project("p2"))
+        #expect(model.order.map(\.id) == ["h2"])
+        model.pick(.none)
+        #expect(model.order.map(\.id) == ["h3"])
+        model.query = "harbor"
+        #expect(model.shelves.isEmpty)
+        #expect(model.filters.map(\.title) == ["All", "Atlas", "Harbor", "Not in a project"])
+        #expect(HostShelf.count(model.hosts, .project("p1")) == 2)
+    }
+
+    @Test func theLastFilterIsKept() {
+        let (model, _, scratch) = model()
+        model.pick(.project("p1"))
+        #expect(scratch.defaults.string(forKey: Prefs.hostsFilter.key) == "project:p1")
+        let again = HostsModel(
+            stores: model.stores, source: model.source, terminals: model.terminals, defaults: scratch.defaults)
+        #expect(again.filter == .project("p1"))
+        #expect(HostFilter(raw: "none") == .none && HostFilter(raw: "junk") == .all)
+    }
+
+    @Test func arrowsMoveAndTheQuickViewFollows() {
+        let (model, _, _) = model()
+        model.move(1)
+        #expect(model.selection == "h2")
+        model.glance("h2")
+        model.move(1)
+        #expect(model.selection == "h1" && model.quickID == "h1")
+        model.move(5)
+        #expect(model.selection == "h3")
+        model.openPage()
+        #expect(model.pageID == "h3" && model.quickID == nil)
+        model.back()
+        #expect(model.pageID == nil && model.selection == "h3")
+    }
+
+    @Test func addHostFromAProjectFilterStartsInIt() {
+        let (model, _, _) = model()
+        model.pick(.project("p2"))
+        model.add(group: "Lab")
+        #expect(model.draft?.fields.projects == ["p2"] && model.draft?.fields.group == "Lab")
+    }
+
+    // MARK: Connecting
+
+    @Test func connectRunsOnTheOnlineMachineAndOpensItsTerminalInHosts() async throws {
+        let (model, source, scratch) = model()
+        var opened: String?
+        model.openTerminal = { opened = $0 }
+        model.connect("h2")
+        try await until { opened != nil }
+        #expect(source.asked == ["connect h2 m1"])
+        #expect(opened == "term-h2")
+        #expect(scratch.defaults.string(forKey: Prefs.hostsMachine.key) == "m1")
+        #expect(model.connecting.isEmpty)
+    }
+
+    @Test func connectWithNoMachineOnlineSaysSoAndAsksNothing() {
+        let (model, source, _) = model()
+        model.stores.runners.load([runner("m2", "studio", online: false)])
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.connect("h1")
+        #expect(source.asked.isEmpty)
+        #expect(toast?.message == "No machine is online to connect from")
+    }
+
+    @Test func aRefusedConnectSaysWhy() async throws {
+        let (model, source, _) = model()
+        source.failNext = .runnerOffline(message: "lab-box is offline")
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.connect("h1")
+        try await until { toast != nil }
+        #expect(toast?.kind == .error && toast?.message.hasPrefix("Unable to connect to web-2.") == true)
+    }
+
+    @Test func addAndConnectConnectsTheNewHost() async throws {
+        let (model, source, _) = model()
+        var opened: String?
+        model.openTerminal = { opened = $0 }
+        model.add()
+        var draft = try #require(model.draft)
+        draft.type("ops@new-box:2201", hosts: model.hosts)
+        model.draft = draft
+        model.save(connecting: true)
+        try await until { opened != nil }
+        #expect(source.asked.first == "create new-box")
+        #expect(source.hosts.last?.fields.port == 2201)
+        #expect(source.asked.last?.hasPrefix("connect new") == true)
+    }
+
+    // MARK: Checking, deleting
+
+    @Test func checkingAsksOncePerMinute() async throws {
+        let (model, source, _) = model()
+        model.checkOnShow()
+        try await until { source.asked.count == 3 }
+        model.checkOnShow()
+        model.check("h1", now: .now.addingTimeInterval(30))
+        // Nothing more is asked within the minute; after it, once.
+        model.check("h1", now: .now.addingTimeInterval(Prefs.hostsCheckEvery + 1))
+        try await until { source.asked.count == 4 }
+        #expect(source.asked.filter { $0 == "check h1" }.count == 2)
+    }
+
+    @Test func deleteHidesAtOnceAndUndoBringsItBack() {
+        let (model, source, _) = model()
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.selection = "h1"
+        model.delete()
+        #expect(!model.hosts.contains { $0.id == "h1" } && model.selection == nil)
+        if case .undo(let undo) = toast?.action { undo() }
+        #expect(model.hosts.contains { $0.id == "h1" } && model.selection == "h1")
+        #expect(source.asked.isEmpty)
+    }
+
+    @Test func aKeyInUseIsNotDeleted() {
+        let (model, source, _) = model()
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.deleteKey(
+            SshKeyItem(
+                id: "k", name: "deploy", type: "ed25519", publicKey: "", fingerprint: "", createdAt: now, usedBy: 2))
+        #expect(source.asked.isEmpty && toast?.message.contains("used by 2 hosts") == true)
+    }
+
+    // MARK: From Core
+
+    @Test func coreHostsMapAndKeysCountWhoUsesThem() {
+        let stores = CoreStores()
+        func host(_ id: String, auth: Components.Schemas.HostAuth, jump: String? = nil) -> CoreHost {
+            CoreHost(
+                id: id, name: id, group: "Lab", user: "ops", hostname: "\(id).dev", port: 2222, auth: auth,
+                jumpHostId: jump,
+                forwards: [.init(localPort: 5433, remoteHost: "localhost", remotePort: 5432)],
+                options: .init(serverAliveInterval: "30"), projects: ["p1"], status: .offline, createdAt: now,
+                updatedAt: now)
+        }
+        stores.hosts.load([
+            host("a", auth: .init(kind: .key, keyId: "k1")), host("b", auth: .init(kind: .agent), jump: "a"),
+            host("c", auth: .init(kind: .password)),
+        ])
+        stores.sshKeys.load([
+            SshKey(
+                id: "k1", name: "deploy", _type: "ssh-ed25519", publicKey: "p", fingerprint: "f", createdAt: now,
+                usedBy: [])
+        ])
+        let source = CoreHostsSource(stores: stores) { nil }
+        let a = source.hosts.first
+        #expect(a?.fields.auth == .key(id: "k1") && a?.reach == .offline && a?.fields.port == 2222)
+        #expect(a?.fields.options == [HostOption(name: "ServerAliveInterval", value: "30")])
+        #expect(source.keys.first?.usedBy == 2 && source.keys.first?.type == "ed25519")
+    }
+
+    @Test func anEditSendsEmptyToClearAndANewHostLeavesItOut() {
+        let fields = HostFields(name: "web", hostname: "web.dev")
+        let edit = Components.Schemas.NewHost(fields, clearing: true)
+        let add = Components.Schemas.NewHost(fields, clearing: false)
+        #expect(edit.group == "" && edit.jumpHostId == "" && edit.notes == "")
+        #expect(add.group == nil && add.jumpHostId == nil && add.auth?.kind == .agent)
+    }
+
+    // MARK: Keys and terminals
+
+    @Test func commandNInHostsAddsAHost() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.hosts)
+        shell.run(.newSession)
+        #expect(shell.addHostRequest == 1 && shell.newSessionRequest == 0)
+        shell.go(.terminals)
+        shell.run(.newSession)
+        #expect(shell.newSessionRequest == 1)
+        #expect(ShellShortcut.addHost.defaultCombo == KeyCombo("h", [.command, .control]))
+        #expect(ShellShortcut.goHosts.route == .hosts && Route.hosts.command == .goHosts)
+        #expect(HostKey.openPage.keys == "⌘↓" && HostKey.find.keys == "⌥⌘F" && HostKey.connect.keys == "↩")
+    }
+
+    @Test func theLauncherListsHostsAndReturnConnects() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.hosts = [ShellItem(id: "h1", title: "db-primary", detail: "ubuntu@10.0.4.12")]
+        var connected: String?
+        shell.connectHost = { connected = $0 }
+        let row = Launcher.rank(Launcher.entries(shell), query: "db").first
+        #expect(row?.entry.target == .action(.connectHost(id: "h1")))
+        shell.perform(.connectHost(id: "h1"))
+        #expect(connected == "h1" && shell.route == .hosts)
+    }
+
+    @Test func hostsOwnTerminalsListOnlyHostTerminalsByGroup() {
+        let (model, _, _) = model()
+        let stores = model.stores
+        var ssh = terminal("t1", age: 20)
+        ssh.hostId = "h3"
+        stores.terminals.load([ssh, terminal("t2", age: 10)])
+        let own = model.terminals
+        own.scope = TerminalScope(
+            title: "Hosts", includes: { stores.terminals[$0.id]?.hostId != nil },
+            groups: { HostsModel.railGroups($0, stores: stores, hosts: model.hosts) })
+        #expect(own.listed.map(\.id) == ["t1"])
+        #expect(own.railGroups.map(\.machine.name) == ["Lab"])
+        #expect(own.order.map(\.id) == ["t1"])
+    }
+}

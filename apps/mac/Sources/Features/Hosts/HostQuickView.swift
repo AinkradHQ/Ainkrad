@@ -1,0 +1,133 @@
+import AinkradUI
+import SwiftUI
+
+/// The quick view (the mockup's `quickView`): a glance at one host beside the shelf (a sheet over its bottom at 640),
+/// with its command, how it signs in, its jump host and forwards, when you last connected and its recent sessions, then
+/// Connect, Open Page, Copy SSH Command and Edit. Esc closes it; ← → switch the host in place. A local view because it
+/// is Hosts' own panel; it is built from the island, IconTile, StateBadge, CoreCommand, InfoRow and the buttons.
+struct HostQuickView: View {
+    let host: HostItem
+    let width: TerminalWidth
+    @Environment(HostsModel.self) private var model
+
+    var body: some View {
+        let state = HostWords.reach(host.reach)
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack(spacing: Space.s3) {
+                IconTile(HostWords.symbol(os: host.os), hue: .slate, size: HostsLayout.tileIcon)
+                VStack(alignment: .leading, spacing: Space.half) {
+                    Text(host.name).coreFont(size: MacTextSize.sidebarTitle, weight: .semibold).lineLimit(1)
+                        .help(host.name)
+                    StateBadge(state.word, tone: state.tone)
+                }
+                Spacer(minLength: 0)
+                CoreIconButton(symbol: "xmark", label: "Close (esc)") { model.quickID = nil }
+            }
+            CoreCommand(model.command(host), oneLine: true)
+            facts
+            Text("Recent sessions").coreFont(size: MacTextSize.body, weight: .semibold)
+            HostSessions(host: host, limit: 3)
+            if width != .narrow { Spacer(minLength: 0) }
+            actions
+        }
+        .padding(Space.s4)
+        .frame(maxHeight: width == .narrow ? nil : .infinity, alignment: .top)
+        .coreIsland()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(host.name) quick view")
+    }
+
+    private var facts: some View {
+        VStack(spacing: 0) {
+            InfoRow("Key", HostWords.signsIn(host.fields.auth, keys: model.keys))
+            InfoRow("Jump host", model.jumpHost(of: host)?.name ?? "None")
+            InfoRow(
+                "Forwards",
+                host.fields.forwards.isEmpty ? "None" : host.fields.forwards.map(\.words).joined(separator: ", "))
+            TimelineView(.everyMinute) { context in
+                InfoRow("Last connected", HostWords.lastConnected(host.lastConnectedAt, now: context.date))
+            }
+            InfoRow(
+                "Projects",
+                host.fields.projects.isEmpty
+                    ? "None" : host.fields.projects.map(model.projectName).joined(separator: ", "))
+        }
+    }
+
+    private var actions: some View {
+        Grid(horizontalSpacing: Space.s1h, verticalSpacing: Space.s1h) {
+            GridRow {
+                Button("Connect", systemImage: Route.terminals.symbol) { model.connect(host.id) }
+                    .buttonStyle(CoreButtonStyle(.prominent, size: .large, busy: model.connecting.contains(host.id)))
+                    .environment(\.coreKeycap, HostKey.connect.keys)
+                    .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
+                Button("Open Page") { model.openPage(host.id) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .large))
+                    .environment(\.coreKeycap, HostKey.openPage.keys)
+                    .help("The full host page: access, forwards, projects, notes and more" + HostKey.openPage.help)
+            }
+            GridRow {
+                Button("Copy SSH Command", systemImage: "doc.on.doc") { model.copyCommand(host.id) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                Button("Edit…", systemImage: "pencil") { model.edit(host.id) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .help("Edit this host" + HostKey.edit.help)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A host's recent sessions: a running one on top with Open (it reopens its terminal), then the ended ones as history,
+/// each on a quiet well. A local view because the quick view and the page both list them, the same way.
+struct HostSessions: View {
+    let host: HostItem
+    var limit = Int.max
+    @Environment(HostsModel.self) private var model
+
+    var body: some View {
+        let sessions = Array(model.source.sessions(of: host.id).prefix(limit))
+        if sessions.isEmpty {
+            Text("Never connected yet.").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+        } else {
+            VStack(spacing: Space.s1) {
+                ForEach(sessions) { session in
+                    if session.running {
+                        Button {
+                            model.terminals.open(session.id)
+                        } label: {
+                            row(session)
+                        }
+                        .buttonStyle(CoreQuietPressStyle())
+                        .help("Open its terminal")
+                    } else {
+                        row(session).help("Ended. Connect starts a new session.")
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ session: HostSession) -> some View {
+        HStack(spacing: Space.s2) {
+            if session.running {
+                StatusDot(color: GlassInk.live)
+                Text("Running now").fontWeight(.semibold)
+            } else {
+                Image(systemName: "clock").foregroundStyle(GlassInk.tertiary).accessibilityHidden(true)
+                Text(HostWords.started(session.startedAt)).fontWeight(.semibold)
+                if let duration = session.duration { Text(HostWords.duration(duration)) }
+            }
+            Spacer(minLength: Space.s2)
+            Text("on \(session.machineName)").foregroundStyle(GlassInk.tertiary).lineLimit(1)
+            if session.running {
+                Label("Open", systemImage: "chevron.right").labelStyle(.titleAndIcon).fontWeight(.semibold)
+            }
+        }
+        .coreFont(size: MacTextSize.detail)
+        .padding(.horizontal, Space.s3)
+        .frame(minHeight: MacSize.controlMd)
+        .background(session.running ? GlassInk.selection : GlassInk.well, in: coreShape(Radius.control))
+        .accessibilityElement(children: .combine)
+    }
+}

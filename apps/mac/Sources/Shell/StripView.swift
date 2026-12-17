@@ -119,7 +119,7 @@ struct WindowSurface: View {
     /// Projects and AI Sessions have no pane (their mockups): their cards and islands are each a glass surface over the
     /// wallpaper. Beside another window that hides where one ends (Ahmed, 2026-12-13), so a tiled one gets a faint pane
     /// and a rim; alone on its screen it stays as the mockup draws it.
-    private var paneless: Bool { app == .projects || app == .sessions || app == .machines || app == .terminals }
+    private var paneless: Bool { [.projects, .sessions, .machines, .terminals, .hosts].contains(app) }
 
     var body: some View {
         surface
@@ -160,6 +160,7 @@ struct WindowSurface: View {
         case .projects: ProjectsScreen()
         case .machines: MachinesScreen()
         case .terminals: TerminalsScreen()
+        case .hosts: HostsScreen()
         case .settings: SettingsView()
         }
     }

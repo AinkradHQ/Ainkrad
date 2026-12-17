@@ -114,6 +114,7 @@ private struct SettingsContent: View {
             case .projects: ProjectsSettings()
             case .machines: MachinesSettings()
             case .terminals: TerminalsSettings()
+            case .hosts: HostsSettings()
             case .logins: LoginsSettings()
             case .advanced: AdvancedSettings()
             }

@@ -32,6 +32,9 @@ final class ShellFeed {
         shell.projects = stores.projects.records.map {
             ShellItem(id: $0.id, title: $0.name, detail: $0.repoUrl ?? "No repository")
         }
+        shell.hosts = stores.hosts.records.map {
+            ShellItem(id: $0.id, title: $0.name, detail: ($0.user.map { "\($0)@" } ?? "") + $0.hostname)
+        }
         shell.machinesTotal = stores.runners.records.count
         shell.machinesOnline = stores.runners.records.count(where: \.online)
     }

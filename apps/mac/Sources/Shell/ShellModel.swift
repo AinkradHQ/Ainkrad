@@ -86,6 +86,7 @@ final class ShellModel {
     var asks: [ShellItem]?
     var running: [ShellItem]?
     var projects: [ShellItem]?
+    var hosts: [ShellItem]?
     var machinesOnline: Int?
     var machinesTotal: Int?
     /// Bumped by New AI Session; the AI Sessions window answers with its start screen.
@@ -94,12 +95,16 @@ final class ShellModel {
     private(set) var newProjectRequest = 0
     /// Bumped by Add Machine…: Machines answers it by opening its sheet.
     private(set) var addMachineRequest = 0
+    /// Bumped by Add Host…: Hosts answers it by opening its sheet.
+    private(set) var addHostRequest = 0
     /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
     @ObservationIgnored var answerAsk: (@MainActor (String, Bool) async -> String?)?
     /// Makes a terminal at once (false) or opens the New Terminal sheet (true); set by the app.
     @ObservationIgnored var newTerminal: (@MainActor (Bool) -> Void)?
     /// Opens one AI Session; set by the app.
     @ObservationIgnored var openSession: (@MainActor (String) -> Void)?
+    /// Connects to a host; set by the app.
+    @ObservationIgnored var connectHost: (@MainActor (String) -> Void)?
     var link: CoreLink = .notConnected
     /// The Core's name, address and version for the Core menu; each row hides while unknown.
     var coreName: String?
@@ -151,7 +156,7 @@ final class ShellModel {
     func closeFront() {
         if settingsOpen {
             settingsOpen = false
-        } else if route == .terminals, stripInFront, detachTerminal?() == true {
+        } else if route == .terminals || route == .hosts, stripInFront, detachTerminal?(route) == true {
             return
         } else if route != .home {
             close(route)
@@ -159,7 +164,7 @@ final class ShellModel {
     }
 
     /// Detaches the open terminal, true when there was one; set by the app.
-    @ObservationIgnored var detachTerminal: (@MainActor () -> Bool)?
+    @ObservationIgnored var detachTerminal: (@MainActor (Route) -> Bool)?
 
     func close(_ route: Route) { strip.close(route) }
 
@@ -232,12 +237,14 @@ final class ShellModel {
         }
         switch command {
         case .goTo: launcherOpen.toggle()
-        case .newSession: perform(.newSession)
+        // ⌘N in Hosts adds a host (the mockup), and File's item says so there.
+        case .newSession: perform(takesKeys(.hosts) ? .addHost : .newSession)
         case .newSessionAdvanced: perform(.newSessionAdvanced)
         case .newProject: perform(.newProject)
         case .addMachine: perform(.addMachine)
         case .newTerminal: perform(.newTerminal)
         case .newTerminalAdvanced: perform(.newTerminalAdvanced)
+        case .addHost: perform(.addHost)
         case .keyboardShortcuts: showKeyboardShortcuts()
         case .showMachines: toggleMenu(.machines)
         case .showRunning: toggleMenu(.running)
@@ -258,7 +265,7 @@ final class ShellModel {
         case .moveToNextScreen: moveToScreen(1)
         case .moveToPreviousScreen: moveToScreen(-1)
         case .moveToNewScreen: moveToNewScreen()
-        case .settings, .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals: break
+        case .settings, .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts: break
         }
     }
 
@@ -336,6 +343,9 @@ final class ShellModel {
         case .newTerminalAdvanced:
             newTerminal?(true)
             go(.terminals)
+        case .addHost:
+            addHostRequest += 1
+            go(.hosts)
         case .answer(let id, let allow):
             // The bell drops it at once; the list then follows Core's updates.
             asks?.removeAll { $0.id == id }
@@ -349,6 +359,9 @@ final class ShellModel {
         case .openSession(let id):
             openSession?(id)
             go(.sessions)
+        case .connectHost(let id):
+            connectHost?(id)
+            go(.hosts)
         }
     }
 

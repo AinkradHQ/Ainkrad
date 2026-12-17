@@ -1,0 +1,201 @@
+import AinkradUI
+import SwiftUI
+
+/// The shelf: the header (title and counts, Find, Add Host and its menu), the project filter on its glass strip, a
+/// glass shelf of tiles per group, and the key hints. A click opens the quick view beside it (over its bottom at 640).
+struct HostShelfView: View {
+    let width: TerminalWidth
+    let morph: Namespace.ID?
+    var findFocused: FocusState<Bool>.Binding
+    @Environment(HostsModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Namespace private var glide
+
+    var body: some View {
+        let quick = model.host(model.quickID)
+        HStack(alignment: .top, spacing: Space.s4) {
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Space.s5) {
+                            header
+                            if !model.hosts.isEmpty { filters }
+                            content
+                        }
+                        .padding(Space.s6)
+                    }
+                    .scrollIndicators(.automatic)
+                    // ← → keep the selected tile in view.
+                    .onChange(of: model.selection) { _, id in if let id { proxy.scrollTo(id) } }
+                }
+                if width != .narrow, !model.hosts.isEmpty { keyHints }
+            }
+            if let quick, width != .narrow {
+                HostQuickView(host: quick, width: width)
+                    .frame(width: width == .wide ? HostsLayout.quickView : HostsLayout.quickViewMedium)
+                    .padding([.top, .trailing, .bottom], Space.s4)
+                    .transition(slideIn(.trailing))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let quick, width == .narrow {
+                HostQuickView(host: quick, width: width).padding(Space.s4).transition(slideIn(.bottom))
+            }
+        }
+        .coreAnimation(Motion.out(Motion.ui), value: model.quickID == nil)
+        .onAppear { model.checkOnShow() }
+    }
+
+    /// The quick view slides in a few points from its edge and fades; Reduce Motion fades only.
+    private func slideIn(_ edge: Edge) -> AnyTransition {
+        let distance = coreMove(reduce, edge == .bottom ? Space.s6 : Space.s4)
+        return .opacity.combined(with: .offset(x: edge == .trailing ? distance : 0, y: edge == .bottom ? distance : 0))
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        CoreGalleryHeader("Hosts", subtitle: HostWords.summary(model.hosts)) {
+            CoreSearchField(
+                "Find a host", text: Bindable(model).query, keys: HostKey.find.keys, focus: findFocused,
+                height: MacSize.controlLg
+            )
+            .help("Find a host by name, address or group" + HostKey.find.help)
+        } action: {
+            AddHostButton()
+        }
+    }
+
+    /// All · each project · Not in a project, on a glass strip; the last one picked is kept.
+    private var filters: some View {
+        // Wider than the window (640, many projects): the strip scrolls sideways.
+        ScrollView(.horizontal) {
+            HStack(spacing: Space.half) {
+                ForEach(model.filters, id: \.filter) { item in
+                    AppFilterTile(
+                        title: item.title, count: HostShelf.count(model.hosts, item.filter),
+                        on: model.filter == item.filter,
+                        key: ""
+                    ) { model.pick(item.filter) }
+                }
+            }
+            .padding(Space.s1)
+            .coreIsland(radius: Radius.cardMac)
+        }
+        .scrollIndicators(.never)
+        .scrollClipDisabled()
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private var content: some View {
+        let shelves = model.shelves
+        if !model.loaded {
+            Text("Loading hosts…").coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.tertiary)
+                .frame(maxWidth: .infinity).padding(.vertical, Space.s8)
+        } else if model.hosts.isEmpty {
+            CoreStateCard(
+                symbol: Route.hosts.symbol, title: "No hosts yet",
+                line: "A host is a place you SSH into. Type user@host once, then connect with Return.",
+                secondary: CoreAction("Import from ~/.ssh/config…") { model.startImport() },
+                primary: CoreAction("Add Host…") { model.add() }
+            )
+            .frame(maxWidth: .infinity).padding(.top, Space.s8)
+        } else if shelves.isEmpty, !model.query.isEmpty {
+            CoreStateCard(
+                symbol: "magnifyingglass", title: "No host matches",
+                line: "Nothing named or at “\(model.query)”.", primary: CoreAction("Clear Find") { model.query = "" }
+            )
+            .frame(maxWidth: .infinity)
+        } else if shelves.isEmpty {
+            projectEmpty
+        } else {
+            let index = Dictionary(
+                HostShelf.order(shelves).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            VStack(alignment: .leading, spacing: Space.s5) {
+                ForEach(shelves) { shelf in
+                    VStack(alignment: .leading, spacing: Space.s2) {
+                        shelfHead(shelf)
+                        CoreTileGrid(minimum: HostsLayout.tileMin) {
+                            ForEach(shelf.hosts) { host in
+                                HostTile(host: host, index: index[host.id] ?? 0, morph: morph, glide: glide).id(host.id)
+                            }
+                        }
+                    }
+                }
+            }
+            // A new filter: the tiles rise once more (new views, so each rises from its start).
+            .id(model.rise)
+        }
+    }
+
+    /// A project with no hosts: one line, and Add Host with that project picked.
+    @ViewBuilder private var projectEmpty: some View {
+        let name = model.title(of: model.filter)
+        CoreNotice(symbol: Route.projects.symbol, title: "No hosts in \(name) yet.") {
+            if case .project = model.filter {
+                Button("Add Host to \(name)", systemImage: "plus") { model.add() }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            }
+        }
+        .fixedSize()
+    }
+
+    /// A group's heading: its name, how many, and + for one more in it.
+    private func shelfHead(_ shelf: HostShelf.Shelf) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
+            Text(shelf.group).coreFont(size: MacTextSize.title, weight: .semibold).accessibilityAddTraits(.isHeader)
+            Text(HostWords.hosts(shelf.hosts.count)).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+            Spacer(minLength: 0)
+            CoreIconButton(symbol: "plus", label: "Add a host to \(shelf.group)") { model.add(group: shelf.group) }
+        }
+        .padding(.horizontal, Space.s1)
+    }
+
+    private var keyHints: some View {
+        HStack(spacing: Space.s5) {
+            hint(["←", "→"], "Move")
+            hint([HostKey.connect.keys], "Connect")
+            hint([HostKey.openPage.keys], "Open Page")
+            hint([ShellShortcut.newSession.keys], "Add Host")
+            hint([HostKey.edit.keys], "Edit")
+        }
+        .coreFont(size: MacTextSize.detail)
+        .foregroundStyle(GlassInk.tertiary)
+        .padding(.horizontal, Space.s6)
+        .padding(.vertical, Space.s3)
+    }
+
+    private func hint(_ keys: [String], _ words: String) -> some View {
+        HStack(spacing: Space.s1) {
+            ForEach(keys.filter { !$0.isEmpty }, id: \.self) { CoreKeycap($0) }
+            Text(words)
+        }
+    }
+}
+
+/// "+ Add Host ⌘N | ⌄": the header's split button, as Terminals' New Terminal; its menu has the other ways in.
+struct AddHostButton: View {
+    @Environment(HostsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        CoreSplitButton(
+            "Add Host", symbol: "plus", kind: .prominent, size: .large, menu: menu, menuLabel: "More ways to add hosts"
+        ) { model.add() }
+        .environment(\.coreKeycap, ShellShortcut.newSession.keys)
+        .help("Add a place you SSH into" + Keys.of(.newSession))
+    }
+
+    private var menu: [CoreDropdownItem] {
+        [
+            CoreDropdownItem("Add Host…", symbol: "plus", note: ShellShortcut.newSession.keys) { model.add() },
+            CoreDropdownItem("Import from ~/.ssh/config…", symbol: "square.and.arrow.down") { model.startImport() },
+            CoreDropdownItem("Keys…", symbol: "key") { model.keysShown = true },
+            CoreDropdownItem("Hosts Settings…", symbol: "gearshape", note: ShellShortcut.settings.keys) {
+                shell.settings.open(.hosts)
+                shell.go(.settings)
+            },
+        ]
+    }
+}
