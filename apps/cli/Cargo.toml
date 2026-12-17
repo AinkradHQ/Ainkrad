@@ -17,6 +17,8 @@ ainkrad-runner = { path = "../../packages/rust/runner" }
 clap.workspace = true
 clap_complete.workspace = true
 futures-util.workspace = true
+# Local times, for `ainkrad hosts`.
+jiff.workspace = true
 # Raw mode and the window size, for `ainkrad terminal attach`.
 rustix.workspace = true
 serde.workspace = true

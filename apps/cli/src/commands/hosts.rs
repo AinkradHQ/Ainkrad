@@ -24,13 +24,20 @@ pub fn list(json: bool) -> Result<()> {
                 address(h),
                 h.group.clone().unwrap_or_default(),
                 (h.last_connected_at)
-                    .map(|at| at.strftime("%Y-%m-%d %H:%M").to_string())
+                    .map(local_time)
                     .unwrap_or_else(|| "never".into()),
             ]
         });
         table(&["NAME", "ADDRESS", "GROUP", "LAST CONNECTED"], rows)
     });
     Ok(())
+}
+
+/// A time as this computer's clock shows it.
+fn local_time(at: jiff::Timestamp) -> String {
+    at.to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
 }
 
 /// `user@host:port`, as a person types it.
@@ -186,5 +193,11 @@ mod tests {
         .unwrap();
         assert_eq!(address(&host), "root@[2001:db8::1]:22");
         assert_eq!(host.auth, HostAuth::Agent);
+        let at: jiff::Timestamp = "2026-12-17T14:17:00Z".parse().unwrap();
+        let local = at
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime("%H:%M")
+            .to_string();
+        assert!(local_time(at).ends_with(&local), "the local clock, not UTC");
     }
 }

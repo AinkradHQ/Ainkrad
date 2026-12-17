@@ -172,7 +172,7 @@ pub enum Command {
     #[command(subcommand, display_order = 29)]
     Host(HostCommand),
     /// List the SSH keys Core holds for hosts (never their private halves).
-    #[command(display_order = 29)]
+    #[command(display_order = 23)]
     Keys,
     /// List machines, online or not, with the agents ready on each.
     #[command(display_order = 31)]

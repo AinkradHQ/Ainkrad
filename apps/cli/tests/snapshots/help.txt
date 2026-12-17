@@ -19,12 +19,12 @@ Commands:
   login        Add an account, for every machine: claude, codex, opencode (their own login runs here), or github (a device code). Sessions use an agent's accounts in order, moving on at a limit
   logout       Delete an account from Core; with none left, machines fall back to their own login
   logins       Which accounts Core holds, in the order sessions try them (never their values)
+  keys         List the SSH keys Core holds for hosts (never their private halves)
   terminals    List the terminals not ended, with each one's machine, state and last line; -a for all
   terminal     Open, attach to or end a terminal on a machine
   hosts        List hosts: the places you SSH into
   ssh          Connect to a host: a terminal running ssh on a machine, attached here. Ctrl-] detaches
   host         Add a host
-  keys         List the SSH keys Core holds for hosts (never their private halves)
   machine      This computer as a machine that runs AI sessions for a Core
   machines     List machines, online or not, with the agents ready on each
   devices      List the apps and computers connected to Core
