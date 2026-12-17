@@ -89,10 +89,11 @@ pub struct Open {
 
 /// Stands for the private folder in an [`Exec`]'s arguments and files.
 pub const FILES: &str = "{files}";
-/// The programs a terminal may run instead of the login shell.
-pub const EXEC_PROGRAMS: &[&str] = &["ssh"];
-/// The most files an [`Exec`] carries…
-pub const MAX_EXEC_FILES: usize = 4;
+/// The one program a terminal may run instead of the login shell.
+pub const EXEC_PROGRAM: &str = "ssh";
+/// The most files an [`Exec`] carries: the host's key, one key per jump host, and the config
+/// that names the jump hosts…
+pub const MAX_EXEC_FILES: usize = crate::api::MAX_JUMPS + 2;
 /// …and the biggest one, in bytes.
 pub const MAX_EXEC_FILE: usize = 64 * 1024;
 
@@ -103,7 +104,7 @@ pub const MAX_EXEC_FILE: usize = 64 * 1024;
 /// it can stand unquoted where ssh pastes it into a command).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exec {
-    /// One of [`EXEC_PROGRAMS`], found on the machine's `PATH`; the machine refuses others.
+    /// [`EXEC_PROGRAM`], found on the machine's `PATH`; the machine refuses any other.
     pub program: String,
     /// Its arguments, as they are: never through a shell.
     #[serde(default)]

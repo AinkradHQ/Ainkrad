@@ -1538,8 +1538,8 @@ paths:
       description: |
         One row per connect, written when its terminal opens and closed when it ends, so it outlives the terminal
         (Core removes ended terminals after an hour). Core keeps the last 50 per host; deleting the host deletes them.
-        Never any output. No event: refresh it with the host's `host.updated` (each connect says one) and the
-        `terminal.*` events of its `terminal_id`.
+        Never any output. No event of its own: refresh it on `terminal.created` and `terminal.exited` for a terminal
+        with this `host_id` (and on `host.updated`, which a login says).
       parameters:
         - { name: limit, in: query, schema: { type: integer, default: 20, minimum: 1, maximum: 50 } }
       responses:
@@ -2053,7 +2053,7 @@ components:
         ended_at: { type: string, format: date-time }
         path: { type: string, description: "Its folder on the machine, absolute, once the machine opened it (Copy Folder Path)" }
         paused: { type: boolean, default: false, description: "As TerminalLine.paused: only in GET answers (left out when false), never stored or in events" }
-        host_id: { type: string, description: "The host it is an ssh session to (POST /hosts/{id}/connect); folder is home. Recent sessions of a host are its terminals" }
+        host_id: { type: string, description: "The host it is an ssh session to (POST /hosts/{id}/connect); folder is home; ssh runs in the machine user's home. A host's recent sessions are GET /hosts/{id}/connections" }
     TerminalLine:
       type: object
       required: [id]

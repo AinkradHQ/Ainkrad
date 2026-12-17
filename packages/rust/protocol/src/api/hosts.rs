@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use super::EndReason;
 use crate::ids::{DeviceId, HostConnectionId, HostId, ProjectId, SshKeyId, TerminalId};
 
+/// The most jump hosts in a row between a machine and a host.
+pub const MAX_JUMPS: usize = 3;
+
 /// A host (`GET /api/hosts`, and the `host.created` and `host.updated` events).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Host {
@@ -47,7 +50,7 @@ pub struct Host {
     /// What it runs, as a hint for its icon (`ubuntu`, `macos`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<String>,
-    /// When a terminal last opened for it.
+    /// When ssh last logged in to it (took its terminal over), not when a connect started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_connected_at: Option<Timestamp>,
     /// Whether a machine reached its port, when last checked.
