@@ -47,6 +47,17 @@ struct FocusToast: Equatable {
     let words: String
 }
 
+/// Which terminals a model lists and how its rail heads them: every terminal by machine (Terminals), or only the host
+/// terminals by group (Hosts shows the same open view, rail and keys with its own model, so both can be on screen).
+struct TerminalScope {
+    var title = "Terminals"
+    var includes: @MainActor (TerminalItem) -> Bool = { _ in true }
+    /// The rail's groups; nil groups by machine.
+    var groups: (@MainActor ([TerminalItem]) -> [TerminalList.Group])?
+    /// The rail's + and its help; nil opens a terminal on the last machine.
+    var add: (label: String, run: @MainActor () -> Void)?
+}
+
 /// Terminals: Core's terminals and machines, which one is open (and split), Focus, the rail, the sheet and the End
 /// confirm, and each screen's link. Every action of the app, its keys and the debug walk goes through here.
 @MainActor @Observable
@@ -66,6 +77,8 @@ final class TerminalsModel {
     /// Whether an AI Session's panel showing this terminal is in front (Ainkrad active, its Terminal tab open); set by
     /// the app.
     @ObservationIgnored var panelInFront: (String) -> Bool = { _ in false }
+    /// What this model lists; set by the app.
+    @ObservationIgnored var scope = TerminalScope()
 
     /// The open terminal; nil shows the list.
     var openID: String? { didSet { if openID != oldValue { restLinks() } } }
@@ -126,13 +139,18 @@ final class TerminalsModel {
     /// What the list, the rail, ⌘1…⌘9, Find and the counts show: no ended terminal (Ahmed, 2026-12-16), except one on
     /// screen now (open, or a split pane), which stays with its Ended card until you leave it. Core still removes
     /// ended rows an hour later.
-    var listed: [TerminalItem] { items.filter { !$0.state.isEnded || $0.id == openID || $0.id == splitID } }
+    var listed: [TerminalItem] {
+        items.filter { scope.includes($0) && (!$0.state.isEnded || $0.id == openID || $0.id == splitID) }
+    }
 
     /// The list's groups, found by `query`.
     var groups: [TerminalList.Group] { TerminalList.groups(listed, machines: machines, query: query) }
 
     /// Every terminal in list order, unfiltered: the rail, ⌘1…⌘9 and ⌃Tab.
-    var order: [TerminalItem] { TerminalList.order(TerminalList.groups(listed, machines: machines)) }
+    var order: [TerminalItem] { TerminalList.order(railGroups) }
+
+    /// The rail's groups: by machine, unless the scope heads them its own way.
+    var railGroups: [TerminalList.Group] { scope.groups?(listed) ?? TerminalList.groups(listed, machines: machines) }
 
     /// The terminal the header and the keys act on: the focused pane of a split, else the open one.
     var current: TerminalItem? { item(splitID != nil ? paneID ?? openID : openID) }

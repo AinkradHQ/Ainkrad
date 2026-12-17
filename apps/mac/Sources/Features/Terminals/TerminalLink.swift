@@ -42,6 +42,8 @@ final class TerminalLink {
     /// Typing while the link is down goes nowhere: said once per outage.
     @ObservationIgnored var onUnsent: () -> Void = {}
     @ObservationIgnored private var saidUnsent = false
+    /// What `sendOnAttach` holds until the link is up.
+    @ObservationIgnored private var pending: [Data] = []
     /// Out of view: the socket is closed, the screen and where it stood are kept.
     @ObservationIgnored private(set) var resting = false
     /// Where the screen stands in the output, to keep for the next screen of this terminal (an app restart too).
@@ -156,6 +158,12 @@ final class TerminalLink {
     /// Typed or pasted bytes (also from the Running command menu's ⌃C and ⌃Z).
     func send(_ bytes: Data) { typed(bytes) }
 
+    /// Bytes typed for the person as soon as the link is up (Hosts' Install on Host… types its command); at once when
+    /// it is up already.
+    func sendOnAttach(_ bytes: Data) {
+        if state == .attached { attachment.send(bytes) } else { pending.append(bytes) }
+    }
+
     // MARK: Events
 
     func handle(_ event: TerminalEvent) {
@@ -169,6 +177,8 @@ final class TerminalLink {
             resumeFrom = resumed ? attachment.cursor.next : knownOffset
             knownOffset = nil
             sizeFirst()
+            for bytes in pending { attachment.send(bytes) }
+            pending = []
         case .output(let data, let history):
             #if DEBUG
             received += data.count

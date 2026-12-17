@@ -37,20 +37,27 @@ struct TerminalRail: View {
         let numbers = Dictionary(order.enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { first, _ in first })
         VStack(alignment: .leading, spacing: Space.s1) {
             HStack(spacing: Space.s1) {
-                CoreIconButton(symbol: "chevron.left", label: "Show all terminals as a list" + TerminalKey.back.help) {
+                CoreIconButton(
+                    symbol: "chevron.left",
+                    label: "Show all \(model.scope.title.lowercased()) as a list" + TerminalKey.back.help
+                ) {
                     model.back()
                 }
-                Text("Terminals").coreFont(size: MacTextSize.body, weight: .semibold)
+                Text(model.scope.title).coreFont(size: MacTextSize.body, weight: .semibold)
                 Text("\(order.count)").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                 Spacer(minLength: 0)
-                CoreIconButton(
-                    symbol: "plus",
-                    label: "New terminal on \(model.quickMachine?.name ?? "a machine")\(Keys.of(.newTerminal))"
-                ) { model.quickOpen() }
+                if let add = model.scope.add {
+                    CoreIconButton(symbol: "plus", label: add.label) { add.run() }
+                } else {
+                    CoreIconButton(
+                        symbol: "plus",
+                        label: "New terminal on \(model.quickMachine?.name ?? "a machine")\(Keys.of(.newTerminal))"
+                    ) { model.quickOpen() }
+                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(TerminalList.groups(model.listed, machines: model.machines)) { group in
+                    ForEach(model.railGroups) { group in
                         GroupHead(group: group, adds: false).padding(.top, Space.s2)
                         ForEach(group.terminals) { t in
                             RailRow(item: t, number: numbers[t.id], offline: !group.machine.online, glide: glide)
@@ -177,7 +184,9 @@ struct TerminalHeader: View {
         let look = model.look(item)
         HStack(spacing: Space.s2) {
             if width == .narrow {
-                CoreIconButton(symbol: "chevron.left", label: "Show all terminals" + TerminalKey.back.help) {
+                CoreIconButton(
+                    symbol: "chevron.left", label: "Show all \(model.scope.title.lowercased())" + TerminalKey.back.help
+                ) {
                     model.back()
                 }
             } else {
