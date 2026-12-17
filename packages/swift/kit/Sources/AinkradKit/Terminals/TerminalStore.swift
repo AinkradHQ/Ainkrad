@@ -25,25 +25,29 @@ extension LiveStore.Rules where Record == Terminal {
 /// so this holds what the stream said last, and the REST answers' values until it speaks.
 @MainActor @Observable
 public final class TerminalLines {
-    public private(set) var lines: [String: String] = [:]
-    public private(set) var titles: [String: String] = [:]
+    private(set) var lines: [String: String] = [:]
+    private(set) var titles: [String: String] = [:]
     /// Terminals with a stopped job (⌃Z) whose shell has the terminal back: the machine reads real job control.
-    public private(set) var paused: Set<String> = []
+    private(set) var paused: Set<String> = []
+    /// Terminals the stream spoke about since it connected: from then on it alone says their live values.
+    private var heard: Set<String> = []
 
     public init() {}
 
     public subscript(id: String) -> String? { lines[id] }
 
-    /// The title the shell set, for a terminal no one renamed.
+    /// The title the shell set, for a terminal no one renamed: shown over the stored `title`, which is never one.
     public func title(_ id: String) -> String? { titles[id] }
 
     /// Whether a job of its shell is stopped.
     public func isPaused(_ id: String) -> Bool { paused.contains(id) }
 
-    /// Takes `last_line` and `paused` from a REST answer for terminals the stream hasn't spoken about yet.
+    /// Takes `last_line`, `shell_title` and `paused` from a REST answer, only for terminals the stream hasn't spoken
+    /// about: once it has, a REST value may be stale (a shell title the stream since cleared).
     public func seed(_ terminals: [Terminal]) {
-        for terminal in terminals where lines[terminal.id] == nil {
+        for terminal in terminals where !heard.contains(terminal.id) {
             if let line = terminal.lastLine { lines[terminal.id] = line }
+            if let title = terminal.shellTitle { titles[terminal.id] = title }
             if terminal.paused == true { paused.insert(terminal.id) }
         }
     }
@@ -54,16 +58,18 @@ public final class TerminalLines {
         lines = [:]
         titles = [:]
         paused = []
+        heard = []
     }
 
-    public func set(_ id: String, _ text: String) {
+    func set(_ id: String, _ text: String) {
         if lines[id] != text { lines[id] = text }
     }
 
     /// One event: every current value; one left out has none (an absent title went back to the given name).
     public func apply(_ line: Components.Schemas.TerminalLine) {
+        heard.insert(line.id)
         if let text = line.text { set(line.id, text) }
-        if titles[line.id] != line.title { titles[line.id] = line.title }
+        if titles[line.id] != line.shellTitle { titles[line.id] = line.shellTitle }
         let stopped = line.paused ?? false
         if stopped != paused.contains(line.id) {
             if stopped { paused.insert(line.id) } else { paused.remove(line.id) }

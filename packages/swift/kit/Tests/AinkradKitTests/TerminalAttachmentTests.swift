@@ -68,16 +68,31 @@ struct TerminalAttachmentTests {
         attachment.detach()
     }
 
+    /// The stored title is never a shell title: once the stream cleared one, a REST answer's stale one doesn't return.
+    @Test func aClearedShellTitleShowsTheStoredTitle() {
+        let lines = TerminalLines()
+        let at = Date(timeIntervalSince1970: 0)
+        let terminal = Terminal(
+            id: "t", runnerId: "m", folder: .init(kind: .home), title: "Home", shellTitle: "vim notes.md",
+            state: .running,
+            createdAt: at, updatedAt: at)
+        lines.seed([terminal])
+        #expect(lines.title("t") == "vim notes.md")
+        lines.apply(.init(id: "t", text: "ok", shellTitle: nil))
+        lines.seed([terminal])
+        #expect(lines.title("t") == nil)
+    }
+
     @Test func theLinesStreamCarriesTheShellTitleOverTheGivenOne() {
         let lines = TerminalLines()
-        lines.apply(.init(id: "t", text: "ok", title: "vim notes.md"))
+        lines.apply(.init(id: "t", text: "ok", shellTitle: "vim notes.md"))
         #expect(lines["t"] == "ok" && lines.title("t") == "vim notes.md")
         // Both values in every event: no title means back to the given name; no text keeps the last line.
-        lines.apply(.init(id: "t", text: nil, title: nil))
+        lines.apply(.init(id: "t", text: nil, shellTitle: nil))
         #expect(lines["t"] == "ok" && lines.title("t") == nil)
     }
 
-    /// U-13: a screen that left view closes its socket; back in view, it carries on from where it stood.
+    /// A screen that left view closes its socket; back in view, it carries on from where it stood.
     @Test func aRestedLinkCarriesOnFromWhereItStood() async throws {
         let opener = Opener([
             ScriptedSocket([size(80, 24, mine: true), output(0, "hello"), live(5)], holdOpen: true),
@@ -97,14 +112,14 @@ struct TerminalAttachmentTests {
         attachment.detach()
     }
 
-    /// U-1: Paused comes from the machine's job control, in every event; U-20: a new stream forgets what the last said.
+    /// Paused comes from the machine's job control, in every event, and a new stream forgets what the last said.
     @Test func pausedFollowsTheStreamAndANewStreamStartsClean() {
         let lines = TerminalLines()
-        lines.apply(.init(id: "t", text: "╰─ ─╯", title: "vim", paused: true))
+        lines.apply(.init(id: "t", text: "╰─ ─╯", shellTitle: "vim", paused: true))
         #expect(lines.isPaused("t"))
-        lines.apply(.init(id: "t", text: "64 bytes", title: "vim"))
+        lines.apply(.init(id: "t", text: "64 bytes", shellTitle: "vim"))
         #expect(!lines.isPaused("t"))
-        lines.apply(.init(id: "t", text: "x", title: "vim", paused: true))
+        lines.apply(.init(id: "t", text: "x", shellTitle: "vim", paused: true))
         lines.reset()
         #expect(!lines.isPaused("t") && lines.title("t") == nil && lines["t"] == nil)
     }

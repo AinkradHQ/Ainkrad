@@ -7,7 +7,7 @@ public enum TerminalMessage: Equatable, Sendable {
 }
 
 /// What Core sends on `GET /terminals/{id}/attach?after=<offset>` (contracts: `attachTerminal`).
-public enum TerminalFrame: Equatable, Sendable {
+enum TerminalFrame: Equatable, Sendable {
     /// Output starting at absolute byte `offset` (binary: 8 bytes of big-endian offset, then the bytes).
     case output(offset: UInt64, bytes: Data)
     /// `{"t":"size","cols","rows","mine"}`: on attach and whenever it changes. `mine` false: another device typed last.
@@ -41,8 +41,7 @@ public struct TerminalExit: Equatable, Sendable {
 /// them in this order: size, a reset when needed, the replay, `live`, then live output.
 enum TerminalWire {
     static let offsetLength = 8
-    /// Close codes: this socket fell behind (attach again after the last byte), or the machine went offline.
-    static let closeBehind = 4001
+    /// The close code for a machine that went offline (a socket that fell behind, 4001, just reconnects).
     static let closeOffline = 4002
 
     static func decode(_ message: TerminalMessage) -> TerminalFrame? {
