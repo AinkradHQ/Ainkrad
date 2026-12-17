@@ -45,6 +45,14 @@ impl Ring {
         (from, self.bytes.range(at(from)..at(to)).copied().collect())
     }
 
+    /// Up to `max` bytes from `from`, and where they start. When `from` is gone (the output
+    /// outran its reader by more than the ring), they start at the oldest byte kept instead:
+    /// a reader that fell behind skips ahead, never stalls on a range that no longer exists.
+    pub(crate) fn next(&self, from: u64, max: usize) -> (u64, Vec<u8>) {
+        let from = from.max(self.start);
+        self.read(from, from.saturating_add(max as u64))
+    }
+
     /// Where a replay for a viewer holding output up to `after` starts: there, while the ring
     /// still holds it and it isn't past `sent`; else the ring's start (the viewer resets).
     pub(crate) fn replay_from(&self, after: Option<u64>, sent: u64) -> u64 {
@@ -73,6 +81,16 @@ mod tests {
         );
         assert_eq!(ring.read(4, 5), (4, b"e".to_vec()));
         assert_eq!(ring.read(9, 12), (6, vec![]), "past the head is empty");
+    }
+
+    #[test]
+    fn a_reader_that_fell_behind_skips_ahead() {
+        let mut ring = Ring::with_cap(4);
+        ring.push(b"abcdef");
+        // Offset 0 is gone: the next bytes are the oldest kept, not nothing.
+        assert_eq!(ring.next(0, 2), (2, b"cd".to_vec()));
+        assert_eq!(ring.next(4, 8), (4, b"ef".to_vec()));
+        assert_eq!(ring.next(6, 8), (6, vec![]), "caught up");
     }
 
     #[test]

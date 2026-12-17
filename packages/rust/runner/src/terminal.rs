@@ -316,7 +316,11 @@ impl Inner {
         std::thread::spawn(move || {
             let mut chunk = vec![0; 32 * 1024];
             // Linux says EIO once the last process holding the terminal closed it.
-            while let Ok(n @ 1..) = reader.read(&mut chunk) {
+            loop {
+                read.wait_for_room(chunk.len());
+                let Ok(n @ 1..) = reader.read(&mut chunk) else {
+                    break;
+                };
                 read.ring().push(&chunk[..n]);
                 read.wake.notify_one();
             }

@@ -2,13 +2,13 @@
 //! output stay in order. Output goes every [`FLUSH_EVERY`] while it flows, or at once when
 //! [`FLUSH_AT`] is waiting; the last plain line goes at most every [`LINE_EVERY`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use ainkrad_protocol::ids::TerminalId;
 use ainkrad_protocol::link::Up;
-use ainkrad_protocol::link::term::{self, Exit, FLUSH_AT, FLUSH_EVERY, Output, Replay};
+use ainkrad_protocol::link::term::{self, Exit, FLUSH_AT, FLUSH_EVERY, Output, RING, Replay};
 use regex::Regex;
 use rustix::process::Pid;
 use tokio::sync::{Notify, mpsc};
@@ -35,6 +35,12 @@ pub(crate) struct Shared {
     pub(crate) wake: Notify,
     /// The reader saw the end of the output.
     pub(crate) eof: AtomicBool,
+    /// Output up to here is on the link: the ring may only drop bytes before it.
+    sent: AtomicU64,
+    /// Rung when `sent` moves, or the pump stopped.
+    room: Condvar,
+    /// The pump stopped: nothing will make room again.
+    stopped: AtomicBool,
 }
 
 impl Shared {
@@ -47,6 +53,36 @@ impl Shared {
 
     pub(crate) fn ring(&self) -> std::sync::MutexGuard<'_, Ring> {
         self.ring.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Blocks the reader until `len` more bytes fit in the ring without dropping any not sent
+    /// yet. Not reading holds back whatever writes to the terminal, as a real terminal's flow
+    /// control does, so a burst faster than the link is slowed down rather than lost.
+    pub(crate) fn wait_for_room(&self, len: usize) {
+        let mut ring = self.ring();
+        while !self.stopped.load(Ordering::SeqCst)
+            && ring.head() - self.sent.load(Ordering::SeqCst) + len as u64 > RING as u64
+        {
+            ring = self.room.wait(ring).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn sent_up_to(&self, sent: u64) {
+        self.sent.store(sent, Ordering::SeqCst);
+        // Under the ring's lock, so the reader can't miss it between its check and its wait.
+        let _ring = self.ring();
+        self.room.notify_all();
+    }
+}
+
+/// Lets the reader go when the pump stops, however it stops.
+struct Stopping(Arc<Shared>);
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        self.0.stopped.store(true, Ordering::SeqCst);
+        let _ring = self.0.ring();
+        self.0.room.notify_all();
     }
 }
 
@@ -66,6 +102,7 @@ pub(crate) async fn pump(
     up: mpsc::Sender<Up>,
     shell: Pid,
 ) {
+    let _stopping = Stopping(Arc::clone(&shared));
     let mut out = Sender {
         term_id,
         up,
@@ -160,15 +197,12 @@ impl Sender {
     /// link side closed.
     async fn flush(&mut self, shared: &Shared) -> bool {
         loop {
-            let (offset, data) = {
-                let ring = shared.ring();
-                let head = ring.head();
-                ring.read(self.sent, head.min(self.sent + FLUSH_AT as u64))
-            };
+            let (offset, data) = shared.ring().next(self.sent, FLUSH_AT);
             if data.is_empty() {
                 return true;
             }
             self.sent = offset + data.len() as u64;
+            shared.sent_up_to(self.sent);
             self.probe_at
                 .get_or_insert_with(|| Instant::now() + PROBE_EVERY);
             self.line.saw(&data);
