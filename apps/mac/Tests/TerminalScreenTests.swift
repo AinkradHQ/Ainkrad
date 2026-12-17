@@ -2,17 +2,14 @@ import AinkradKit
 import AinkradUI
 import AppKit
 import Foundation
-import Network
-import Observation
 import SwiftUI
 import Testing
 
 @testable import AinkradMac
 
-/// The live path end to end, short of Core: a real model and well in a window, attached through the real opener to a
-/// local WebSocket server that sends what Core sends. The screen the window shows must hold the replay.
+/// The real screen (SwiftTerm) end to end, short of Core: a well in a window attached to a local WebSocket server that sends what Core sends; its text, clipboard, font, letterbox and Ended bar.
 @MainActor
-struct TerminalLiveTests {
+struct TerminalScreenTests: TerminalFixtures {
     /// Sized here, and sized by another device (letterboxed), as in the live walk.
     @Test(arguments: [true, false])
     func theScreenInTheWindowShowsTheReplayAndLiveOutput(mine: Bool) async throws {
@@ -72,9 +69,7 @@ struct TerminalLiveTests {
         #expect(surface.view.window === window && surface.view.superview != nil)
         #expect(surface.view.frame.width > 0 && surface.visibleText().contains("LIVE PROMPT"))
     }
-}
 
-extension TerminalLiveTests {
     /// One well, switched from a running terminal with output to an ended one never attached here (the rail, ⌘N,
     /// list → open and a split pane all reuse the well): the ended one's screen is its own, empty.
     @Test func aWellSwitchedToAnotherTerminalShowsOnlyThatTerminalsScreen() async throws {
@@ -131,118 +126,72 @@ extension TerminalLiveTests {
         #expect(screen.view.superview?.subviews.count == 1)
     }
 
-    /// The open terminal's header is one line, in Night and Day; pictures of both go to /tmp for a look.
-    @Test(arguments: [NSAppearance.Name.darkAqua, .aqua])
-    func theHeaderIsOneQuietLine(appearance: NSAppearance.Name) throws {
-        let scratch = Scratch()
-        let stores = CoreStores()
-        let now = Date.now
-        stores.runners.load([
-            Runner(
-                id: "m1", name: "studio-mac", platform: "macos-arm64", online: true, agents: [], version: "1",
-                lastSeenAt: now)
-        ])
-        stores.terminals.load([
-            Terminal(
-                id: "A", runnerId: "m1", folder: .init(kind: .home), title: "dev@studio-mac:~", state: .running,
-                createdAt: now, updatedAt: now),
-            Terminal(
-                id: "B", runnerId: "m1", folder: .init(kind: .home), title: "migrate", state: .ended, reason: .exited,
-                exitCode: 1, createdAt: now, updatedAt: now),
-        ])
-        let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
-        let shell = ShellModel(defaults: scratch.defaults)
-        let background = appearance == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)
-        let view = NSHostingView(
-            rootView: VStack(spacing: 0) {
-                TerminalHeader(item: model.item("A")!, width: .wide)
-                TerminalHeader(item: model.item("B")!, width: .wide)
-                TerminalHeader(item: model.item("A")!, width: .narrow)
+    @Test func aSnapshotOfAScreenShowsItsText() throws {
+        let surface = TerminalSurface()
+        surface.apply(TerminalStyle())
+        surface.container.frame = CGRect(x: 0, y: 0, width: 400, height: 160)
+        surface.container.layoutSubtreeIfNeeded()
+        surface.feed(Data("HELLO WORLD █████\r\n".utf8), history: false)
+        let image = surface.container.snapshot()
+        let rep = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil).map(NSBitmapImageRep.init))
+        let background = TerminalColors.ns(TerminalTheme.graphite.colors.background).usingColorSpace(.sRGB)!
+        var ink = 0
+        for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if abs(c.brightnessComponent - background.brightnessComponent) > 0.3 { ink += 1 }
             }
-            .padding(Space.s3).frame(width: 900).background(Color(nsColor: background))
-            .environment(model).environment(shell))
-        view.appearance = NSAppearance(named: appearance)
-        view.frame = CGRect(origin: .zero, size: view.fittingSize)
-        view.layoutSubtreeIfNeeded()
-        // Three one-line headers, each its height and its gap below, and the padding.
-        let oneLine = TerminalMetrics.header + Space.s2
-        #expect(view.fittingSize.height <= oneLine * 3 + Space.s3 * 2 + 1)
-        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: rep)
-        let name = appearance == .darkAqua ? "night" : "day"
-        try rep.representation(using: .png, properties: [:])?.write(
-            to: URL(fileURLWithPath: "/tmp/ainkrad-terminal-header-\(name).png"))
+        }
+        #expect(ink > 50)
     }
 
-    /// The list with 1, 3 and 12 terminals and an ended terminal's well, in Night and Day: pictures to /tmp for a look.
-    /// The key hints sit whole under the rows, and stay when 12 rows scroll.
-    @Test(arguments: [NSAppearance.Name.darkAqua, .aqua], [1, 3, 12])
-    func theListAndTheWellAreBuiltFromTheSharedParts(appearance: NSAppearance.Name, rows: Int) async throws {
-        let scratch = Scratch()
-        let stores = CoreStores()
-        let now = Date.now
-        stores.runners.load([
-            Runner(
-                id: "m1", name: "studio-mac", platform: "macos-arm64", online: true, agents: [], version: "1",
-                lastSeenAt: now),
-            Runner(
-                id: "m2", name: "build-box", platform: "linux-x86_64", online: false, agents: [], version: "1",
-                lastSeenAt: now.addingTimeInterval(-2400)),
-        ])
-        let lines = [
-            "Tests  54 passed (54) · Duration 1.84s", "10:39:02 [vite] hmr update /src/checkout/Summary.tsx",
-            "bench 3 of 8: checkout p95 182ms",
-        ]
-        var terminals = (0..<rows).map { n in
-            Terminal(
-                id: "t\(n)", runnerId: n == 2 ? "m2" : "m1", folder: .init(kind: .home), title: "terminal \(n + 1)",
-                state: n == 2 ? .machineOffline : .running, lastLine: lines[n % lines.count],
-                createdAt: now.addingTimeInterval(Double(-600 - n)), updatedAt: now)
+    @Test func replayedHistoryNeverWritesTheClipboard() {
+        let board = NSPasteboard.general
+        let kept = board.string(forType: .string)
+        defer {
+            board.clearContents()
+            if let kept { board.setString(kept, forType: .string) }
         }
-        terminals.append(
-            Terminal(
-                id: "e", runnerId: "m1", folder: .init(kind: .home), title: "migrate", state: .ended,
-                lastLine: "error: relation already exists", reason: .exited, exitCode: 1, createdAt: now,
-                updatedAt: now))
-        stores.terminals.load(terminals)
-        let model = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
-        model.selection = "t0"
-        let shell = ShellModel(defaults: scratch.defaults)
-        let background = appearance == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)
-        @FocusState var find: Bool
-        let size = CGSize(width: 1200, height: 720)
-        let view = NSHostingView(
-            rootView: VStack(spacing: Space.s3) {
-                TerminalListView(width: .wide, findFocused: $find)
-                TerminalWell(item: model.item("e")!).frame(height: 140)
-            }
-            .padding(Space.s3).frame(width: size.width, height: size.height).background(Color(nsColor: background))
-            .environment(model).environment(shell).coreTheme())
-        view.appearance = NSAppearance(named: appearance)
-        // In a window (off screen), so the rows rise in as they do in the app.
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let surface = TerminalSurface()
+        surface.apply(TerminalStyle())
+        // OSC 52, "c" clipboard, base64 of "replayed".
+        surface.feed(Data("\u{1b}]52;c;cmVwbGF5ZWQ=\u{07}".utf8), history: true)
+        #expect(board.string(forType: .string) == "before")
+        surface.feed(Data("\u{1b}]52;c;bGl2ZQ==\u{07}".utf8), history: false)
+        #expect(board.string(forType: .string) == "live")
+    }
+
+    @Test func aHugeClipboardWriteIsIgnored() {
+        let board = NSPasteboard.general
+        let kept = board.string(forType: .string)
+        defer {
+            board.clearContents()
+            if let kept { board.setString(kept, forType: .string) }
+        }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let surface = TerminalSurface()
+        surface.apply(TerminalStyle())
+        let huge = Data(repeating: UInt8(ascii: "a"), count: TerminalMetrics.osc52Most + 1).base64EncodedString()
+        surface.feed(Data("\u{1b}]52;c;\(huge)\u{07}".utf8), history: false)
+        #expect(board.string(forType: .string) == "before")
+    }
+
+    @Test func theLetterboxHoldsEveryColumnOfTheSize() async throws {
+        let surface = TerminalSurface()
+        surface.apply(TerminalStyle())
         let window = NSWindow(
-            contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+            contentRect: CGRect(x: 0, y: 0, width: 1600, height: 1000), styleMask: [.titled], backing: .buffered,
+            defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: appearance)
-        window.contentView = view
         defer { window.close() }
-        try await Task.sleep(for: .seconds(1))
-        view.layoutSubtreeIfNeeded()
-        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: rep)
-        let name = appearance == .darkAqua ? "night" : "day"
-        try rep.representation(using: .png, properties: [:])?.write(
-            to: URL(fileURLWithPath: "/tmp/ainkrad-terminals-\(name)-\(rows).png"))
-        // The header alone: Find and the New Terminal split button.
-        if rows == 3,
-            let header = rep.cgImage?.cropping(
-                to: CGRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh / 6))
-        {
-            try NSBitmapImageRep(cgImage: header).representation(using: .png, properties: [:])?.write(
-                to: URL(fileURLWithPath: "/tmp/ainkrad-split-button-\(name).png"))
-        }
-        // Ended terminals aren't listed.
-        #expect(!model.order.contains { $0.id == "e" } && model.order.count == rows)
+        window.contentView = surface.view
+        surface.layoutMode(.letterbox(cols: 100, rows: 30))
+        surface.layoutNow()
+        try await until { surface.size.cols == 100 }
+        #expect(surface.size.cols == 100 && surface.size.rows == 30)
     }
 
     @Test func theBundledNerdFontRegistersAndResolvesByName() throws {
@@ -314,77 +263,4 @@ private final class Shown {
 private struct SwitchedWell: View {
     let shown: Shown
     var body: some View { TerminalWell(item: shown.item) }
-}
-
-/// A one-connection WebSocket server that sends its frames, then stays quiet (no automatic pong, as Core).
-final class FrameServer: @unchecked Sendable {
-    // @unchecked: the stored properties are `let`s; what the app sent is kept behind `lock`.
-    private let listener: NWListener
-    private let frames: [TerminalMessage]
-    private let queue = DispatchQueue(label: "frame-server")
-    private let lock = NSLock()
-    private var got: [TerminalMessage] = []
-
-    /// What the app sent, in order.
-    var received: [TerminalMessage] { lock.withLock { got } }
-
-    init(frames: [TerminalMessage]) throws {
-        let ws = NWProtocolWebSocket.Options()
-        ws.autoReplyPing = false
-        let parameters = NWParameters.tcp
-        parameters.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
-        listener = try NWListener(using: parameters, on: .any)
-        self.frames = frames
-    }
-
-    func start() async throws -> UInt16 {
-        listener.newConnectionHandler = { [self] connection in
-            connection.start(queue: queue)
-            receive(connection)
-            send(frames, on: connection)
-        }
-        return try await withCheckedThrowingContinuation { done in
-            listener.stateUpdateHandler = { [listener] state in
-                switch state {
-                case .ready: done.resume(returning: listener.port?.rawValue ?? 0)
-                case .failed(let error): done.resume(throwing: error)
-                default: break
-                }
-            }
-            listener.start(queue: queue)
-        }
-    }
-
-    func stop() { listener.cancel() }
-
-    private func receive(_ connection: NWConnection) {
-        connection.receiveMessage { [self] data, context, _, error in
-            let ws =
-                context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
-            if let data, let ws {
-                let message: TerminalMessage? =
-                    switch ws.opcode {
-                    case .binary: .binary(data)
-                    case .text: .text(String(decoding: data, as: UTF8.self))
-                    default: nil
-                    }
-                if let message { lock.withLock { got.append(message) } }
-            }
-            if error == nil { receive(connection) }
-        }
-    }
-
-    private func send(_ frames: [TerminalMessage], on connection: NWConnection) {
-        guard let frame = frames.first else { return }
-        let (data, opcode): (Data, NWProtocolWebSocket.Opcode) =
-            switch frame {
-            case .binary(let data): (data, .binary)
-            case .text(let text): (Data(text.utf8), .text)
-            }
-        let context = NWConnection.ContentContext(
-            identifier: "frame", metadata: [NWProtocolWebSocket.Metadata(opcode: opcode)])
-        connection.send(
-            content: data, contentContext: context, isComplete: true,
-            completion: .contentProcessed { [self] _ in send(Array(frames.dropFirst()), on: connection) })
-    }
 }
