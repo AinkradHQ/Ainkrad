@@ -1439,12 +1439,12 @@ paths:
       operationId: updateHost
       tags: [Hosts]
       summary: Change a host; only the fields sent change, null clears one
-      description: "Takes NewHost's fields. Says `host.updated`."
+      description: "Says `host.updated`."
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/NewHost" }
+            schema: { $ref: "#/components/schemas/EditHost" }
       responses:
         "200":
           description: Changed
@@ -1474,7 +1474,9 @@ paths:
         carrying `host_id`; it runs `ssh` with an argument vector Core builds, never a shell string. A stored key (the
         host's, and its jump host's) goes to that machine for the terminal's life only: written `0600` in a private
         folder that is removed when the terminal ends. Host-key prompts, passphrases and passwords are typed in the
-        terminal. Restarting a host's terminal is another connect. Says `host.updated` (`last_connected_at`).
+        terminal. ssh runs in the machine user's home folder (the terminal's `path`). Restarting a host's terminal is
+        another connect. Once ssh logs in (it takes the terminal over), Core says `host.updated` with
+        `last_connected_at`: a connect left at a prompt never sets it.
       requestBody:
         required: true
         content:
@@ -1505,8 +1507,10 @@ paths:
       tags: [Hosts]
       summary: Whether a machine reaches the host's port
       description: |
-        A machine tries a TCP connection to hostname:port for at most 3 s. The answer is kept in memory and given
-        again for a minute (per host), so calling this on show is cheap; Core never checks by itself. No event.
+        A machine tries a TCP connection to hostname:port for at most 3 s. A host behind jump hosts can only be reached
+        through them, so its outermost jump host is dialled instead: `behind_jump` when that answers, `offline` when
+        not. The answer is kept in memory for a minute per host and machine, so calling this on show is cheap; Core
+        never checks by itself. `status` shows the latest answer from any machine. No event.
       requestBody:
         content:
           application/json:
@@ -1521,6 +1525,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Host" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
         "504": { $ref: "#/components/responses/RunnerTimeout" }
 
@@ -2061,24 +2066,41 @@ components:
     NewHost:
       type: object
       required: [hostname]
-      description: "A host to add (POST), or the fields to change (PATCH: only the fields sent change; for the optional ones, an empty string or null clears it)."
+      description: "A host to add (POST, and each item of an import). Names are trimmed. A jump host may have its own, 3 hops at most, never a loop."
       properties:
         name: { type: string, maxLength: 100, description: "Unique (any case); the hostname when left out" }
-        group: { type: string, maxLength: 100, description: "PATCH: \"\" or null clears it" }
-        user: { type: string, maxLength: 64, description: "Absent: ssh's own default (the machine's user or its ssh config). PATCH: \"\" or null clears it" }
+        group: { type: string, maxLength: 100 }
+        user: { type: string, maxLength: 64, description: "Absent: ssh's own default (the machine's user or its ssh config)" }
         hostname: { type: string, maxLength: 253 }
         port: { type: integer, minimum: 1, maximum: 65535, default: 22 }
         auth: { $ref: "#/components/schemas/HostAuth" }
-        jump_host_id: { type: string, description: "PATCH: \"\" or null clears it" }
-        jump_host: { type: string, maxLength: 100, description: "POST and import only: the jump host by name (an import's ProxyJump), another item of the same import or a host already added" }
+        jump_host_id: { type: string }
+        jump_host: { type: string, maxLength: 100, description: "The jump host by name, any case (an import's ProxyJump): another item of the same import or a host already added" }
+        forwards: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/Forward" }, description: "Each local_port once" }
+        options: { $ref: "#/components/schemas/SshOptions" }
+        projects: { type: array, maxItems: 100, items: { type: string } }
+        notes: { type: string, maxLength: 5000 }
+        os: { type: string, maxLength: 50 }
+    EditHost:
+      type: object
+      description: "PATCH /hosts/{id}: only the fields sent change. For group, user, jump_host_id, notes and os, an empty string or null clears it. The same rules as NewHost."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        group: { type: string, maxLength: 100, description: "\"\" or null clears it" }
+        user: { type: string, maxLength: 64, description: "\"\" or null clears it" }
+        hostname: { type: string, minLength: 1, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        auth: { $ref: "#/components/schemas/HostAuth" }
+        jump_host_id: { type: string, description: "\"\" or null clears it" }
         forwards: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/Forward" } }
         options: { $ref: "#/components/schemas/SshOptions" }
         projects: { type: array, maxItems: 100, items: { type: string } }
-        notes: { type: string, maxLength: 5000, description: "PATCH: \"\" or null clears it" }
-        os: { type: string, maxLength: 50, description: "PATCH: \"\" or null clears it" }
+        notes: { type: string, maxLength: 5000, description: "\"\" or null clears it" }
+        os: { type: string, maxLength: 50, description: "\"\" or null clears it" }
     Host:
       type: object
       required: [id, name, hostname, port, auth, forwards, options, projects, status, created_at, updated_at]
+      description: "In host.* events, status and checked_at are as Core knew them then (kept in memory, never stored)."
       properties:
         id: { type: string, example: "hst_01JFA0…" }
         name: { type: string }
@@ -2087,14 +2109,14 @@ components:
         hostname: { type: string }
         port: { type: integer }
         auth: { $ref: "#/components/schemas/HostAuth" }
-        jump_host_id: { type: string, description: "Connected through first (ProxyJump), one hop: its own jump host isn't used" }
+        jump_host_id: { type: string, description: "Connected through first (ProxyJump); it may have its own jump host, 3 hops at most" }
         forwards: { type: array, items: { $ref: "#/components/schemas/Forward" } }
         options: { $ref: "#/components/schemas/SshOptions" }
         projects: { type: array, items: { type: string } }
         notes: { type: string }
         os: { type: string, description: "A hint for its icon, like ubuntu or macos" }
-        last_connected_at: { type: string, format: date-time }
-        status: { type: string, enum: [reachable, offline, unknown], description: "From the last check (POST /hosts/{id}/check); unknown until one since Core started" }
+        last_connected_at: { type: string, format: date-time, description: "When ssh last logged in to it" }
+        status: { type: string, enum: [reachable, behind_jump, offline, unknown], description: "From the last check (POST /hosts/{id}/check), from any machine; behind_jump: its outermost jump host answered (it can't be dialled itself); unknown until one since Core started" }
         checked_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -2118,9 +2140,9 @@ components:
       description: "Extra ssh options (-o), as text. Only these keys and values; any other is refused."
       additionalProperties: false
       properties:
-        ConnectTimeout: { type: string, pattern: "^[0-9]{1,3}$", description: "Seconds, 1 to 600" }
-        ServerAliveInterval: { type: string, pattern: "^[0-9]{1,4}$", description: "Seconds, 0 to 3600" }
-        ServerAliveCountMax: { type: string, pattern: "^[0-9]{1,3}$", description: "1 to 100" }
+        ConnectTimeout: { type: string, pattern: "^[1-9][0-9]{0,2}$", description: "Seconds, 1 to 600, no leading zero" }
+        ServerAliveInterval: { type: string, pattern: "^(0|[1-9][0-9]{0,3})$", description: "Seconds, 0 to 3600, no leading zero" }
+        ServerAliveCountMax: { type: string, pattern: "^[1-9][0-9]{0,2}$", description: "1 to 100, no leading zero" }
         StrictHostKeyChecking: { type: string, enum: [ask, accept-new] }
         Compression: { type: string, enum: ["yes", "no"] }
     HostConnection:

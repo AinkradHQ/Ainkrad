@@ -82,11 +82,13 @@ pub struct Open {
     pub cols: u16,
     /// Rows.
     pub rows: u16,
-    /// Run this program instead of the login shell; `folder` is then not used.
+    /// Run this program instead of the login shell, in `folder` (`home` for ssh).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<Exec>,
 }
 
+/// Stands for the private folder in an [`Exec`]'s arguments and files.
+pub const FILES: &str = "{files}";
 /// The programs a terminal may run instead of the login shell.
 pub const EXEC_PROGRAMS: &[&str] = &["ssh"];
 /// The most files an [`Exec`] carries…
@@ -94,9 +96,11 @@ pub const MAX_EXEC_FILES: usize = 4;
 /// …and the biggest one, in bytes.
 pub const MAX_EXEC_FILE: usize = 64 * 1024;
 
-/// A program a terminal runs instead of the login shell. It starts in a private folder
-/// (`0700`) made for this terminal alone, which holds `files` (each `0600`) and is removed when
-/// the terminal ends, and when the machine starts. Arguments name the files by their bare names.
+/// A program a terminal runs instead of the login shell. Its `files` (each `0600`) go in a
+/// private folder (`0700`) made for this terminal alone, removed when the terminal ends and when
+/// the machine starts. Arguments and file contents name that folder as [`FILES`]: the machine
+/// puts its absolute path there (and refuses a path with spaces, quotes or shell characters, so
+/// it can stand unquoted where ssh pastes it into a command).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exec {
     /// One of [`EXEC_PROGRAMS`], found on the machine's `PATH`; the machine refuses others.
@@ -202,6 +206,14 @@ pub struct Opened {
     pub term_id: TerminalId,
     /// Its folder on the machine, absolute.
     pub path: String,
+}
+
+/// The program took the terminal over (put it in raw mode): ssh logged in and its session
+/// started. Sent once, for a terminal that runs an [`Exec`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connected {
+    /// The terminal.
+    pub term_id: TerminalId,
 }
 
 /// The terminal ended, or never started.

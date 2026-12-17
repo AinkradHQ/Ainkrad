@@ -95,6 +95,9 @@ pub enum Up {
     /// A terminal opened, in this folder.
     #[serde(rename = "term.opened")]
     TermOpened(term::Opened),
+    /// A terminal's program logged in (see [`term::Connected`]).
+    #[serde(rename = "term.connected")]
+    TermConnected(term::Connected),
     /// A terminal's last printed line and the title its shell set; throttled.
     #[serde(rename = "term.line")]
     TermLine(term::Line),

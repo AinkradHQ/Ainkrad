@@ -29,7 +29,7 @@ pub struct Host {
     pub port: u16,
     /// How it logs in.
     pub auth: HostAuth,
-    /// The host connected through first (ProxyJump), one hop.
+    /// The host connected through first (ProxyJump); it may have its own, 3 hops at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_host_id: Option<HostId>,
     /// Local port forwards.
@@ -97,6 +97,9 @@ pub struct Forward {
 pub enum Reachability {
     /// Its port answered.
     Reachable,
+    /// It is reached through its jump hosts, whose outermost answered; it isn't dialled itself
+    /// (only the last jump host can reach it).
+    BehindJump,
     /// It didn't, within 3 s.
     Offline,
     /// Not checked since Core started.
@@ -125,7 +128,7 @@ pub struct SshKey {
     pub encrypted: bool,
     /// When it was added.
     pub created_at: Timestamp,
-    /// The hosts that log in with it, or jump through one that does.
+    /// The hosts that log in with it, or jump (at any hop) through one that does.
     #[serde(default)]
     pub used_by: Vec<HostId>,
 }
