@@ -24,7 +24,7 @@ pub fn list(json: bool) -> Result<()> {
                 address(h),
                 h.group.clone().unwrap_or_default(),
                 (h.last_connected_at)
-                    .map(local_time)
+                    .map(|at| local_time(at, &jiff::tz::TimeZone::system()))
                     .unwrap_or_else(|| "never".into()),
             ]
         });
@@ -33,9 +33,9 @@ pub fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// A time as this computer's clock shows it.
-fn local_time(at: jiff::Timestamp) -> String {
-    at.to_zoned_datetime(jiff::tz::TimeZone::system())
+/// A time as a clock in `zone` shows it (this computer's, for a person).
+fn local_time(at: jiff::Timestamp, zone: &jiff::tz::TimeZone) -> String {
+    at.to_zoned_datetime(zone.clone())
         .strftime("%Y-%m-%d %H:%M")
         .to_string()
 }
@@ -194,10 +194,11 @@ mod tests {
         assert_eq!(address(&host), "root@[2001:db8::1]:22");
         assert_eq!(host.auth, HostAuth::Agent);
         let at: jiff::Timestamp = "2026-12-17T14:17:00Z".parse().unwrap();
-        let local = at
-            .to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime("%H:%M")
-            .to_string();
-        assert!(local_time(at).ends_with(&local), "the local clock, not UTC");
+        let amman = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
+        assert_eq!(
+            local_time(at, &amman),
+            "2026-12-17 16:17",
+            "the zone's clock, not UTC"
+        );
     }
 }
