@@ -113,7 +113,7 @@ private struct ButtonFill: View {
         case .secondary: shape.fill(hover ? GlassInk.wellHover : GlassInk.well)
         case .plain: shape.fill(hover ? GlassInk.wellHover : .clear)
         // Quiet danger: red words, a tint only on hover.
-        case .quietDanger: shape.fill(GlassInk.red.opacity(hover ? 0.14 : 0))
+        case .quietDanger: shape.fill(hover ? GlassInk.redWash : .clear)
         }
     }
 }
@@ -296,55 +296,68 @@ public struct CoreIconButton: View {
     }
 
     public var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .coreFont(size: MacTextSize.body, weight: .medium)
-                .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-        }
-        .buttonStyle(
-            CoreControlStyle { label, state in
-                label.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
-                    // Only a destructive hover sets the ink; otherwise it inherits, as before.
-                    .foregroundStyle(
-                        destructive && state.hover
-                            ? AnyShapeStyle(GlassInk.redInk) : AnyShapeStyle(HierarchicalShapeStyle.primary)
-                    )
-                    .background(
-                        selected
-                            ? GlassInk.selection
-                            : state.hover ? (destructive ? GlassInk.red.opacity(0.14) : GlassInk.dimHover) : .clear,
-                        in: coreShape(Radius.control)
-                    )
-                    .contentShape(coreShape(Radius.control))
-                    .corePress(state.pressed, shade: 0)
-                    .coreFocusLift(state.focused, radius: Radius.control)
-            }
-        )
-        .coreDimWhenDisabled(enabled)
-        .focusEffectDisabled()
-        .help(label)
-        .accessibilityLabel(label)
+        Button(action: action) { IconGlyph(symbol: symbol) }
+            .buttonStyle(
+                CoreControlStyle { label, state in
+                    label.modifier(IconChrome(state: state, selected: selected, destructive: destructive))
+                }
+            )
+            .coreDimWhenDisabled(enabled)
+            .focusEffectDisabled()
+            .help(label)
+            .accessibilityLabel(label)
     }
 }
 
-/// A `CoreIconButton`'s look for a control that isn't a plain button, like a `CoreDropdown`'s trigger: the same
-/// size, glyph and hover, so a row of icon controls reads as one.
+/// A `CoreIconButton`'s look for a control that isn't a plain button, like a `CoreDropdown`'s trigger: the same glyph
+/// and chrome (one implementation), so a row of icon controls reads as one.
 public struct CoreIconLabel: View {
     let symbol: String
-    @State private var hover = false
+    @Environment(\.isEnabled) private var enabled
 
     public init(_ symbol: String) { self.symbol = symbol }
 
     public var body: some View {
+        CoreControl { state in
+            IconGlyph(symbol: symbol).modifier(IconChrome(state: state, selected: false, destructive: false))
+        }
+        .coreDimWhenDisabled(enabled)
+    }
+}
+
+/// The icon controls' glyph, at the square control size.
+private struct IconGlyph: View {
+    let symbol: String
+    var body: some View {
         Image(systemName: symbol)
             .coreFont(size: MacTextSize.body, weight: .medium)
-            .foregroundStyle(GlassInk.primary)
             .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-            .background(hover ? GlassInk.dimHover : .clear, in: coreShape(Radius.control))
+    }
+}
+
+/// The icon controls' states: the glyph bounces on hover and press, the square lights on hover (red for a destructive
+/// one), shows selection, presses and lifts for keyboard focus.
+private struct IconChrome: ViewModifier {
+    let state: CoreControlState
+    let selected: Bool
+    let destructive: Bool
+
+    func body(content: Content) -> some View {
+        content.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
+            // Only a destructive hover sets the ink; otherwise it inherits.
+            .foregroundStyle(
+                destructive && state.hover
+                    ? AnyShapeStyle(GlassInk.redInk) : AnyShapeStyle(HierarchicalShapeStyle.primary)
+            )
+            .background(
+                selected
+                    ? GlassInk.selection
+                    : state.hover ? (destructive ? GlassInk.redWash : GlassInk.dimHover) : .clear,
+                in: coreShape(Radius.control)
+            )
             .contentShape(coreShape(Radius.control))
-            .coreEnterBounce(hover)
-            .onHover { hover = $0 }
-            .animation(Motion.out(Motion.hover), value: hover)
+            .corePress(state.pressed, shade: 0)
+            .coreFocusLift(state.focused, radius: Radius.control)
     }
 }
 

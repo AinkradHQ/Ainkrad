@@ -28,6 +28,8 @@ public enum GlassInk {
     public static let wellHover = adaptive(.white.opacity(0.13), day: dayInk.opacity(0.075))
     /// Neutral edge: white 0.30 at night, the least that reads 3:1 over the glass (measured 2026-11-09).
     public static let wellEdge = adaptive(.white.opacity(0.3), day: dayInk.opacity(0.12))
+    /// A destructive control's hover: a faint red wash under red ink.
+    public static let redWash = red.opacity(0.14)
     // Selection, hover and dim fills are the launcher's white glass on every screen (Ahmed, 2026-11-05: one style). Day:
     // the mockups' lit white row with dark ink.
     /// A selected row or tab (ink: `Palette.navActiveInk`).
@@ -92,8 +94,8 @@ public enum Fade {
 }
 
 /// The one separator the house allows: `CoreSplitButton`'s line between its two sides (Ahmed's design, 2026-12-16).
-public enum Hairline {
-    public static let width: CGFloat = 1
+enum Hairline {
+    static let width: CGFloat = 1
     /// In the button's own ink.
-    public static let opacity = 0.3
+    static let opacity = 0.3
 }
