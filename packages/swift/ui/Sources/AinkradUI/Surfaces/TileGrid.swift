@@ -1,20 +1,37 @@
 import SwiftUI
 
 /// Tiles in as many columns as fit, each at least `minimum` wide: wallpaper and photo grids, accent swatches.
+/// `columns` fixes the count instead (the caller works it out from the width the grid ends at), so a width that eases
+/// to a new value moves the tiles once, to their final rows, instead of reflowing them on the way.
 public struct CoreTileGrid<Content: View>: View {
     let minimum: CGFloat
     let spacing: CGFloat
+    let columns: Int?
     let content: Content
 
-    public init(minimum: CGFloat, spacing: CGFloat = Space.s3, @ViewBuilder content: () -> Content) {
+    public init(
+        minimum: CGFloat, spacing: CGFloat = Space.s3, columns: Int? = nil, @ViewBuilder content: () -> Content
+    ) {
         self.minimum = minimum
         self.spacing = spacing
+        self.columns = columns
         self.content = content()
+    }
+
+    /// How many tiles of at least `minimum` fit in `width`, `spacing` apart; at least one.
+    public static func columns(fitting width: CGFloat, minimum: CGFloat, spacing: CGFloat = Space.s3) -> Int {
+        max(1, Int((width + spacing) / (minimum + spacing)))
+    }
+
+    private var items: [GridItem] {
+        guard let columns else { return [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .top)] }
+        return Array(
+            repeating: GridItem(.flexible(minimum: minimum), spacing: spacing, alignment: .top), count: columns)
     }
 
     public var body: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .top)],
+            columns: items,
             alignment: .leading, spacing: Space.s3
         ) {
             content

@@ -177,4 +177,18 @@ struct ComponentOptionsTests {
             CoreTextArea(nil, placeholder: "Key", text: text, design: .monospaced, autocorrects: false), size: size)
         #expect(plain == off)
     }
+
+    /// A tile grid fits as many as it can unless told how many columns; the count is the one the width allows.
+    @Test func aTileGridFitsColumnsUnlessTold() throws {
+        let size = CGSize(width: 400, height: 120)
+        func tiles(_ columns: Int?) -> some View {
+            CoreTileGrid(minimum: 100, columns: columns) { ForEach(0..<4) { _ in Color.gray.frame(height: 40) } }
+        }
+        let plain = try png(
+            CoreTileGrid(minimum: 100) { ForEach(0..<4) { _ in Color.gray.frame(height: 40) } }, size: size)
+        #expect(plain == (try png(tiles(nil), size: size)))
+        #expect(plain != (try png(tiles(2), size: size)))
+        #expect(CoreTileGrid<EmptyView>.columns(fitting: 1000, minimum: 280) == 3)
+        #expect(CoreTileGrid<EmptyView>.columns(fitting: 100, minimum: 280) == 1)
+    }
 }
