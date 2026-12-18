@@ -426,4 +426,18 @@ struct HostsModelTests: TerminalFixtures {
         try await until { source.asked.filter { $0 == "update h3" }.count == 2 }
         #expect(Set(model.host("h3")?.fields.projects ?? []) == ["p1", "p2"])
     }
+
+    /// A click on a tile toggles its quick view, another tile switches it, and closing keeps the selection.
+    @Test func aClickTogglesTheQuickViewAndTheSelectionFollows() {
+        let (model, _, _) = model()
+        model.glance("h1")
+        #expect(model.quickID == "h1" && model.selection == "h1")
+        model.glance("h2")
+        #expect(model.quickID == "h2" && model.selection == "h2")
+        model.glance("h2")
+        #expect(model.quickID == nil && model.selection == "h2")
+        model.glance("h3")
+        model.closeQuickView()
+        #expect(model.quickID == nil && model.selection == "h3")
+    }
 }

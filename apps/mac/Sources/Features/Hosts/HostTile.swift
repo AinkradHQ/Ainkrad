@@ -1,4 +1,5 @@
 import AinkradUI
+import AppKit
 import SwiftUI
 
 /// One host on its shelf (the mockup's `tileA`): its mark, its state, the name large, the address you'd type, how it
@@ -67,8 +68,12 @@ struct HostTile: View {
         .offset(y: hover ? coreMove(reduce, -Space.half) : 0)  // grid: ok hover lift, motion only
         .animation(Motion.out(Motion.hover), value: hover)
         .onHover { hover = $0 }
-        .onTapGesture(count: 2) { model.connect(host.id) }
-        .onTapGesture { model.glance(host.id) }
+        // One tap gesture, answered at once: a second tap gesture for double clicks would hold every single click
+        // until the double-click time had passed, so the quick view came late. The click's own count tells them apart:
+        // the first opens (or closes) the quick view, the second of a double click connects.
+        .onTapGesture {
+            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { model.connect(host.id) } else { model.glance(host.id) }
+        }
         .coreContextMenu { HostMenus.row(host, model: model) }
         .coreRise(shown, index)
         .onAppear { shown = true }

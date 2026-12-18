@@ -123,11 +123,15 @@ final class HostsModel {
         if quickID != nil { quickID = selection }
     }
 
-    /// A click on a tile: its quick view (or another host in it, in place).
+    /// A click on a tile: its quick view, or another host in it (in place); a click on the host it shows closes it. The
+    /// selection follows the host shown.
     func glance(_ id: String) {
         selection = id
-        quickID = id
+        quickID = quickID == id ? nil : id
     }
+
+    /// A click on the shelf's empty space, or Esc: the quick view closes; the selection stays.
+    func closeQuickView() { quickID = nil }
 
     /// Open Page, ⌘↓: the host's full page.
     func openPage(_ id: String? = nil) {

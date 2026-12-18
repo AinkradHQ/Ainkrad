@@ -11,6 +11,10 @@ struct HostShelfView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Namespace private var glide
 
+    /// The whole width, shelf and quick view together: it doesn't change when the quick view opens.
+    @State private var fullWidth: CGFloat = 0
+    @Environment(\.coreMotionProbe) private var probe
+
     var body: some View {
         let quick = model.host(model.quickID)
         HStack(alignment: .top, spacing: Space.s4) {
@@ -23,6 +27,10 @@ struct HostShelfView: View {
                             content
                         }
                         .padding(Space.s6)
+                        // A click on the shelf's empty space closes the quick view (tiles and controls take theirs).
+                        .background {
+                            Color.clear.contentShape(Rectangle()).onTapGesture { model.closeQuickView() }
+                        }
                     }
                     .scrollIndicators(.automatic)
                     // ← → keep the selected tile in view.
@@ -37,25 +45,48 @@ struct HostShelfView: View {
                 }
             }
             if let quick, width != .narrow {
-                HostQuickView(host: quick, width: width)
-                    .frame(width: width == .wide ? HostsLayout.quickView : HostsLayout.quickViewMedium)
+                panel(quick).frame(width: width == .wide ? HostsLayout.quickView : HostsLayout.quickViewMedium)
                     .padding([.top, .trailing, .bottom], Space.s4)
-                    .transition(slideIn(.trailing))
+                    .transition(.coreSlideOver(from: .trailing, reduce: reduce))
             }
         }
         .overlay(alignment: .bottom) {
             if let quick, width == .narrow {
-                HostQuickView(host: quick, width: width).padding(Space.s4).transition(slideIn(.bottom))
+                panel(quick).padding(Space.s4).transition(.coreSlideOver(from: .bottom, reduce: reduce))
             }
         }
-        .coreAnimation(Motion.out(Motion.ui), value: model.quickID == nil)
+        // One motion for opening and closing: the panel slides and fades in on transform and opacity, and the shelf
+        // narrows (or widens) once, on the same curve; its tiles move once, straight to their rows (`columns`). An open
+        // panel that switches host isn't part of it: its content crossfades in place (`panel`).
+        .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: model.quickID == nil)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            fullWidth = $0
+        }
+        .onChange(of: columns) { _, now in probe?.report("shelf.columns", Double(now)) }
         .onChange(of: model.checkKey, initial: true) { model.checkOnShow() }
     }
 
-    /// The quick view slides in a few points from its edge and fades; Reduce Motion fades only.
-    private func slideIn(_ edge: Edge) -> AnyTransition {
-        let distance = coreMove(reduce, edge == .bottom ? Space.s6 : Space.s4)
-        return .opacity.combined(with: .offset(x: edge == .trailing ? distance : 0, y: edge == .bottom ? distance : 0))
+    /// The quick view's island, which stays while the host in it changes; the content crossfades in place.
+    private func panel(_ host: HostItem) -> some View {
+        ZStack {
+            HostQuickView(host: host, width: width).id(host.id).transition(.opacity)
+        }
+        .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: host.id)
+        .coreIsland()
+    }
+
+    /// The quick view's width beside the shelf, with its gap and margin; none at 640, where it lies over the shelf.
+    private var panelRoom: CGFloat {
+        guard model.quickID != nil, width != .narrow else { return 0 }
+        return (width == .wide ? HostsLayout.quickView : HostsLayout.quickViewMedium) + Space.s4 * 2
+    }
+
+    /// The tiles' columns, worked out from the width the shelf ends at (not the one it has mid-motion), in the same
+    /// update as the click that opens or closes the quick view: they change once, inside that one motion.
+    private var columns: Int {
+        CoreTileGrid<EmptyView>.columns(fitting: fullWidth - panelRoom - Space.s6 * 2, minimum: HostsLayout.tileMin)
     }
 
     // MARK: Header
@@ -122,7 +153,7 @@ struct HostShelfView: View {
                 ForEach(shelves) { shelf in
                     VStack(alignment: .leading, spacing: Space.s2) {
                         shelfHead(shelf)
-                        CoreTileGrid(minimum: HostsLayout.tileMin) {
+                        CoreTileGrid(minimum: HostsLayout.tileMin, columns: columns) {
                             ForEach(shelf.hosts) { host in
                                 HostTile(host: host, index: index[host.id] ?? 0, morph: morph, glide: glide).id(host.id)
                             }

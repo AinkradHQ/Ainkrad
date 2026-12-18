@@ -58,7 +58,7 @@ struct HostsScreen: View {
             if model.pageID != nil {
                 model.back()
             } else if model.quickID != nil {
-                model.quickID = nil
+                model.closeQuickView()
             } else if !model.query.isEmpty {
                 model.query = ""
             } else {
@@ -126,6 +126,9 @@ enum HostsLayout {
     /// The most a sheet's list shows before it scrolls: Add Host's form, Import's checklist.
     static let sheetScroll: CGFloat = 576
     static let importList: CGFloat = 320
+    /// The quick view's recent sessions: three rows, their room kept while they load.
+    static let quickSessionRows = 3
+    static let quickSessions: CGFloat = 92
     /// How many recent sessions are asked for (Core keeps the last 50).
     static let recentSessions = 20
 }

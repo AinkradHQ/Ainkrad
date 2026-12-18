@@ -21,18 +21,19 @@ struct HostQuickView: View {
                     StateBadge(state.word, tone: state.tone)
                 }
                 Spacer(minLength: 0)
-                CoreIconButton(symbol: "xmark", label: "Close (esc)") { model.quickID = nil }
+                CoreIconButton(symbol: "xmark", label: "Close (esc)") { model.closeQuickView() }
             }
             CoreCommand(model.command(host), truncates: true)
             facts
             Text("Recent sessions").coreFont(size: MacTextSize.body, weight: .semibold)
-            HostSessions(host: host, limit: 3)
+            // Its room is kept from the start: the list loading in never resizes the panel.
+            HostSessions(host: host, limit: HostsLayout.quickSessionRows)
+                .frame(height: HostsLayout.quickSessions, alignment: .top)
             if width != .narrow { Spacer(minLength: 0) }
             actions
         }
         .padding(Space.s4)
         .frame(maxHeight: width == .narrow ? nil : .infinity, alignment: .top)
-        .coreIsland()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(host.name) quick view")
     }

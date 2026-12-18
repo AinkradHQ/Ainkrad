@@ -24,7 +24,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .projects: "square.grid.2x2"
         case .machines: "rectangle.split.1x2"
         case .terminals: "terminal"
-        case .hosts: "network"
+        case .hosts: "point.3.connected.trianglepath.dotted"
         case .settings: "slider.horizontal.3"
         }
     }
