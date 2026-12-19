@@ -1,10 +1,11 @@
-import AinkradEditor
 import AinkradUI
+import AppKit
 import SwiftUI
 
 /// The page (the mockup's `.bpage`): one island with the top bar (drawer, Back and Forward, the breadcrumb, the save
-/// state, ⌘K, New Note), the note in a 680 pt live-preview column with no scroll bar, fading under the top bar and the
-/// dock, and the slide-over beside it (a bottom sheet at 640). History's diff draws in the page.
+/// state, Outline · Linked · History, ⌘K, New Note), the note in the Notion-style web editor (one preloaded web view
+/// for every note) fading under the top bar, and the slide-over beside it (a bottom sheet at 640). History's diff
+/// shows in the editor, read-only.
 struct LorePage: View {
     let width: LoreWidth
     /// The page's own width, from the window's (never measured from the content, which follows it): the top bar drops
@@ -12,16 +13,15 @@ struct LorePage: View {
     let pageWidth: CGFloat
     @Environment(LoreModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduce
-    /// The read-only diff's own controller, kept across redraws.
-    @State private var diffController = LoreEditorController()
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(Prefs.loreFontSize) private var fontSize: String
     @AppStorage(Prefs.loreSpellCheck) private var spellCheck: Bool
-    @AppStorage(Prefs.loreShowMarkers) private var showMarkers: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             LoreTopBar(
                 compact: pageWidth < LoreLayout.compactTop, medium: pageWidth < LoreLayout.mediumTop,
+                narrow: pageWidth < LoreLayout.narrowTop,
                 drawerButton: !model.drawerPinned || width == .narrow
             )
             .padding(.horizontal, Space.s3).padding(.top, Space.s2)
@@ -30,12 +30,11 @@ struct LorePage: View {
                 width: width == .wide ? LoreLayout.slide : LoreLayout.slideMedium, inset: Space.s2
             ) {
                 ZStack(alignment: .bottom) {
-                    VStack(spacing: Space.s3) {
+                    VStack(spacing: 0) {
                         notices
                         page.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    if model.firstRun { hint.padding(.bottom, LoreLayout.underDock + Space.s1) }
-                    LoreDock(compact: width == .narrow).padding(.bottom, LoreLayout.dockMargin)
+                    if model.firstRun { hint }
                 }
             } panel: { slide in
                 // At 640 a sheet over the page's bottom, not the whole page.
@@ -45,65 +44,69 @@ struct LorePage: View {
         .coreIsland()
         .scaleEffect(model.opening == nil ? 1 : 0.985)
         .animation(Motion.calm(Motion.expo(0.32), reduce), value: model.currentID)
+        .onAppear {
+            // After the page has drawn what the model just changed (a new note's document goes first, then its focus).
+            model.toEditor = { command in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(50))
+                    NoteEditorHost.shared.enqueue([command])
+                }
+            }
+        }
     }
 
-    private var settings: LoreEditorSettings {
-        LoreEditorSettings(
-            fontSize: (LoreFontSize(rawValue: fontSize) ?? .medium).points, spellCheck: spellCheck,
-            markersOnActiveLine: showMarkers, column: LoreLayout.column, topInset: Space.s6,
-            bottomInset: LoreLayout.textBottom)
+    private var theme: NoteEditorTheme {
+        NoteEditorTheme(
+            night: scheme == .dark, fontSize: (LoreFontSize(rawValue: fontSize) ?? .medium).points,
+            spellCheck: spellCheck, accent: NSColor(AccentPrefs.shared.accent.fill))
     }
 
     @ViewBuilder private var page: some View {
-        if model.historyPick != nil, model.historyBody != nil {
-            let lines = model.historyLines
-            LoreEditor(
-                text: .constant(lines.map(\.text).joined(separator: "\n")), controller: diffController,
-                settings: diffSettings(lines)
+        if let id = model.currentID {
+            NoteWebEditor(
+                noteID: id, markdown: model.text, theme: theme, notes: model.linkNotes, diff: diff, onEvent: handle
             )
-            .id(model.historyPick)
             .mask(fade)
-        } else {
-            LoreEditor(
-                text: Binding(get: { model.text }, set: { model.edit($0) }), controller: model.editor,
-                settings: settings, links: links
-            )
-            .id(model.currentID)
-            .mask(fade)
-            .transition(.opacity.combined(with: .offset(y: coreMove(reduce, Space.s2h))))
         }
     }
 
-    /// The page read-only, each changed line on its well.
-    private func diffSettings(_ lines: [DiffLine]) -> LoreEditorSettings {
-        var read = settings
-        read.editable = false
-        for (i, line) in lines.enumerated() {
-            if line.kind == .added { read.lineWells[i] = .added }
-            if line.kind == .removed { read.lineWells[i] = .removed }
+    /// History's picked version, its lines marked: green what it added, red what it removed.
+    private var diff: NoteEditorDiff? {
+        guard model.historyPick != nil, let body = model.historyBody else { return nil }
+        let lines = model.historyLines
+        guard !lines.isEmpty else { return NoteEditorDiff(markdown: body, added: [], removed: []) }
+        return NoteEditorDiff(
+            markdown: lines.map(\.text).joined(separator: "\n"),
+            added: lines.indices.filter { lines[$0].kind == .added },
+            removed: lines.indices.filter { lines[$0].kind == .removed })
+    }
+
+    private func handle(_ event: NoteEditorEvent) {
+        switch event {
+        case .changed(let id, let markdown, _):
+            // Typing in the open note; a version on the page is read-only.
+            if id == model.currentID, model.historyPick == nil { model.edit(markdown) }
+        case .openNote(let title): model.openLink(title)
+        case .createNote(let title): model.createLinked(title)
+        case .openURL(let link):
+            if let url = URL(string: link), ["http", "https", "mailto"].contains(url.scheme) {
+                NSWorkspace.shared.open(url)
+            }
+        case .copy(let text, let toast):
+            CoreClipboard.copy(text)
+            model.showToast(ToastItem(toast))
+        case .toast(let text, let undo):
+            model.showToast(ToastItem(text, action: undo ? .undo { NoteEditorHost.shared.enqueue([.undo]) } : nil))
+        case .ready, .history, .focus: break
         }
-        return read
     }
 
-    private var links: LoreEditorLinks {
-        var links = LoreEditorLinks(
-            candidates: { [model] in model.linkCandidates($0) },
-            exists: { [model] in model.noteTitled($0) != nil },
-            open: { [model] in model.openLink($0) },
-            create: { [model] in model.createLinked($0) })
-        links.folder = model.folder(model.newNoteFolder)?.name
-        // A note made, renamed or trashed changes which links are solid.
-        links.revision = model.writing.map(\.title).hashValue
-        return links
-    }
-
-    /// The text fades where it scrolls under the top bar and the dock.
+    /// The text fades where it scrolls under the top bar and off the page's foot.
     private var fade: some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.s6)
             Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(
-                height: LoreLayout.underDock)
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Space.s6)
         }
     }
 

@@ -18,7 +18,7 @@ extension LoreModel {
             do throws(CoreError) {
                 let note = try await source.create(title: name, folder: place, template: template)
                 show(note, remember: true)
-                editor.focus()
+                toEditor(.focus())
             } catch {
                 showToast(ToastItem("Unable to make the note. \(error.line)", kind: .error))
             }
@@ -199,7 +199,7 @@ extension LoreModel {
         Task {
             // The note's editor is in place once the page shows it.
             try? await Task.sleep(for: .milliseconds(150))
-            editor.selectTitle()
+            toEditor(.selectTitle)
         }
     }
 

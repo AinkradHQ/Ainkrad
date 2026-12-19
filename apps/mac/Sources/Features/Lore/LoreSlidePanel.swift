@@ -1,4 +1,3 @@
-import AinkradEditor
 import AinkradUI
 import SwiftUI
 
@@ -52,9 +51,11 @@ struct LoreSlidePanel: View {
         if headings.isEmpty {
             note("No headings yet. Start a line with ## to add one.")
         }
-        ForEach(Array(headings.enumerated()), id: \.offset) { _, heading in
+        ForEach(Array(headings.enumerated()), id: \.offset) { i, heading in
             Button {
-                model.editor.jump(toHeading: heading.offset)
+                // The same words may head more than one section: the page counts which one this is.
+                let nth = headings[..<i].filter { $0.title == heading.title }.count
+                model.toEditor(.jumpToHeading(text: heading.title, nth: nth))
             } label: {
                 LoreRowLabel(symbol: nil, title: heading.title, indent: heading.level > 1 ? Space.s3 : 0)
                     .fontWeight(heading.level == 1 ? .semibold : .regular)

@@ -139,6 +139,8 @@ struct NoteWebEditorTests {
         try await host.send(.setDocument(noteID: "n", markdown: "# Title\n\nFirst paragraph.\n"))
         try await host.send(.focus(atEnd: true))
         try await host.send(.insertText(" Typed."))
+        // Sent to Swift (the page waits 250 ms after the last key).
+        await settle(400)
         let caret = try await js(host, "return window.lore.editor.state.selection.from") as? Int
         // The note changes elsewhere (another Mac): a block is added at the end.
         try await host.send(
@@ -147,9 +149,36 @@ struct NoteWebEditorTests {
         // Undo takes back the typing, not the outside change.
         _ = try await js(host, "window.lore.editor.commands.undo()")
         #expect(try await host.markdown() == "# Title\n\nFirst paragraph.\n\nFrom elsewhere.\n")
+        // Typing the app hasn't had yet is never replaced by a change from elsewhere: it goes to the app first
+        // (Core merges the two), and the page keeps it.
+        var sent: String?
+        host.onEvent = { if case .changed(_, let md, _) = $0 { sent = md } }
+        try await host.send(.focus(atEnd: true))
+        try await host.send(.insertText(" More."))
+        try await host.send(.setDocument(noteID: "n", markdown: "# Title\n\nReplaced elsewhere.\n"))
+        #expect(try await host.markdown().contains("More."))
+        #expect(sent?.contains("More.") == true)
         // Another note starts with its own, empty, Undo.
         try await host.send(.setDocument(noteID: "other", markdown: "Other\n"))
         #expect(try await js(host, "return window.lore.editor.can().undo()") as? Bool == false)
+    }
+
+    /// The old editor's swap regression, in the web editor: typing not yet sent when another note opens goes to the
+    /// note it was typed in, and never into the next one.
+    @Test func switchingNotesSendsTheLastNotesTypingFirst() async throws {
+        let host = makeHost()
+        let win = window(host)
+        defer { win.close() }
+        var changes: [(String, String)] = []
+        host.onEvent = { if case .changed(let id, let md, _) = $0 { changes.append((id, md)) } }
+        try await host.send(.setDocument(noteID: "a", markdown: "# A\n\nFirst.\n"))
+        try await host.send(.focus(atEnd: true))
+        try await host.send(.insertText(" Typed in A."))
+        try await host.send(.setDocument(noteID: "b", markdown: "# B\n\nSecond.\n"))
+        await settle(400)
+        #expect(changes.count == 1)
+        #expect(changes.first?.0 == "a" && changes.first?.1 == "# A\n\nFirst. Typed in A.\n")
+        #expect(try await host.markdown() == "# B\n\nSecond.\n")
     }
 
     @Test func typingThroughTheInputMethod() async throws {
@@ -234,18 +263,21 @@ struct NoteWebEditorTests {
             let page = makeHost()
             let win = window(page, night: night, height: 1900)
             defer { win.close() }
-            try await page.send(.setTheme(NoteEditorTheme(night: night, fontSize: 15, accent: .controlAccentColor)))
+            try await page.send(
+                .setTheme(NoteEditorTheme(night: night, fontSize: 15, spellCheck: true, accent: .controlAccentColor)))
             try await page.send(.setDocument(noteID: "shot", markdown: Self.sample))
-            _ = try await js(page, "document.querySelector('[data-type=details] > button')?.click()")
+            await WindowShot.stillPage(page)
+            _ = try await js(
+                page, "document.querySelector('.tgl')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))")
             await settle(600)
             #expect(
-                try await js(page, "return document.querySelector('[data-type=details]').classList.contains('is-open')")
+                try await js(page, "return document.querySelector('.tg').classList.contains('open')")
                     as? Bool == true)
             #expect(
                 try await js(page, "return document.querySelector('.doc img[src^=data]')?.naturalWidth ?? 0") as? Int
                     == 480)
             let tall =
-                try await js(page, "return document.getElementById('editor').getBoundingClientRect().height") as? Double
+                try await js(page, "return Math.min(document.documentElement.scrollHeight, innerHeight)") as? Double
                 ?? 0
             let config = WKSnapshotConfiguration()
             config.rect = CGRect(x: 0, y: 0, width: page.webView.bounds.width, height: tall + 16)

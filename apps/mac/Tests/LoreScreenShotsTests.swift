@@ -46,14 +46,14 @@ struct LoreScreenShotsTests {
             window.contentView = nil
             window.close()
         }
+        await WindowShot.stillPage(.shared)
         try await Task.sleep(for: .milliseconds(900))
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
+        let png = try #require(try await WindowShot.png(host))
         if let folder = Self.folder {
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             let url = URL(fileURLWithPath: folder).appending(
                 path: "lore-\(name)-\(Int(width))-\(night ? "night" : "day").png")
-            try rep.representation(using: .png, properties: [:])?.write(to: url)
+            try png.write(to: url)
         }
     }
 

@@ -163,6 +163,8 @@ struct AinkradMacApp: App {
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
         _setup = State(initialValue: setup)
+        // Lore's editor page loads now, so the first note opens at once (a test host has no page to show).
+        if !Self.isTesting { NoteEditorHost.preload() }
     }
 
     var body: some Scene {

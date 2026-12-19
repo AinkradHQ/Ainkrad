@@ -173,6 +173,65 @@ enum PreviewLoreData {
         ("tcheck", "tpl", "Checklist", "A title, a goal line and an empty checklist.", 26_000, false, 0, ""),
     ]
 
+    /// The mockup's every-block note (`js/editor.js`, KICK): the editor's scenes draw it.
+    static let kickoff = """
+        # Harbor 2.5 kickoff
+        Plan for the next Harbor release. Owner: the platform crew. Read [[Release 2.4 checklist]] first.
+
+        ## Goals
+        - [x] Pick the scope
+        - [ ] Agree the dates with Mira
+        - [ ] Book the load test window
+
+        ### What ships
+        - The queue worker on its own host
+        - Faster deploys (target: <span data-color="green">under 6 minutes</span>)
+        1. Freeze on 8 Jan
+        2. Release on 15 Jan
+
+        <details><summary>Why not December?</summary>
+        The holiday freeze runs until 4 Jan, and on-call is thin.
+        </details>
+
+        > Ship small, ship often.
+
+        > [!note] 💡
+        > The dashboards moved: use the new latency board for the load test.
+
+        ```sh
+        harbor deploy --env staging --tag v2.5.0-rc1
+        ```
+
+        ---
+
+        | Step | Who | When |
+        | --- | --- | --- |
+        | Scope | Mira | 6 Jan |
+        | Load test | Ana | 12 Jan |
+
+        ![p95 latency during the 2.4 release](\(latencyChart))
+
+        [[Rollback runbook]]
+        """
+
+    /// The kickoff note's latency chart, drawn here so the preview needs no network.
+    static let latencyChart =
+        "data:image/svg+xml;base64,"
+        + Data(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg" width="704" height="206" viewBox="0 0 704 206">\
+            <rect width="704" height="206" rx="12" fill="#14161B"/>\
+            <path d="M42 40H682M42 144H682" stroke="#ffffff" stroke-opacity=".08"/>\
+            <path d="M42 92H682" stroke="#FFB34D" stroke-width="1.5" stroke-dasharray="5 4"/>\
+            <text x="46" y="86" fill="#ffffff" fill-opacity=".7" font-family="-apple-system" font-size="12">400 ms</text>\
+            <path d="M42 154C120 150 180 146 210 136S280 70 322 70S400 140 470 141S640 133 682 131" \
+            stroke="#8EC5FF" stroke-width="2" fill="none"/>\
+            <g fill="#ffffff" fill-opacity=".7" font-family="-apple-system" font-size="12">\
+            <text x="46" y="192">09:30</text><text x="332" y="192">10:15</text><text x="632" y="192">11:00</text></g>\
+            </svg>
+            """.utf8
+        ).base64EncodedString()
+
     static func notes(now: Date) -> [NoteItem] {
         let ago = { (minutes: Double) in now.addingTimeInterval(-minutes * 60) }
         var all = [
@@ -181,6 +240,7 @@ enum PreviewLoreData {
                 id: "rel", folderID: "harbor", body: release, pinned: true, version: 14, linkedCount: 3,
                 updatedAt: ago(30)),
             NoteItem(id: "qw", folderID: "harbor", body: queueWorker, updatedAt: ago(14_500)),
+            NoteItem(id: "kick", folderID: "harbor", body: kickoff, updatedAt: ago(90)),
             NoteItem(id: "tmeet", folderID: "tpl", body: meeting, updatedAt: ago(26_000)),
         ]
         for (id, folder, title, line, minutes, pinned, linked, tasks) in plain {

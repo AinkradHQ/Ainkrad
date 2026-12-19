@@ -1,24 +1,14 @@
 import AinkradUI
 import AppKit
 import Foundation
+import SwiftUI
 
 // The typed messages between Swift and the web note editor (`packages/ts/editor/src/bridge.ts`). Change both sides
 // together, and bump `NoteEditorBridge.protocolVersion` with the page's `protocolVersion`.
 enum NoteEditorBridge {
-    static let protocolVersion = 1
+    static let protocolVersion = 2
     /// The script message handler's name: `window.webkit.messageHandlers.lore`.
     static let handlerName = "lore"
-}
-
-/// What the selection sits on, for a toolbar: the marks at the caret, the block's type (`heading2`, `taskItem`, …).
-struct NoteEditorSelection: Equatable, Sendable, Decodable {
-    var from: Int
-    var to: Int
-    var empty: Bool
-    var marks: [String]
-    var block: String
-    var canUndo: Bool
-    var canRedo: Bool
 }
 
 /// Page → Swift.
@@ -26,12 +16,16 @@ enum NoteEditorEvent: Equatable, Sendable {
     case ready(protocolVersion: Int, loadMs: Int)
     /// Debounced. `version` counts edits since the note was set, so a stale save can be dropped.
     case changed(noteID: String, markdown: String, version: Int)
-    case selection(NoteEditorSelection)
+    /// For the Edit menu's Undo and Redo.
+    case history(canUndo: Bool, canRedo: Bool)
     case openNote(title: String)
+    /// The `[[` picker's or a missing link's Create.
+    case createNote(title: String)
     case openURL(String)
-    /// The person typed `[[query`: answer with `.linkCandidates(id:titles:)`.
-    case linkQuery(id: Int, query: String)
-    case height(CGFloat)
+    /// Text for the clipboard (a code block's Copy, Copy Link to Block), and the toast that says so.
+    case copy(text: String, toast: String)
+    /// A word for the app's toast; `undo` offers Undo (the `.undo` command).
+    case toast(text: String, undo: Bool)
     case focus(Bool)
 
     private struct Wire: Decodable {
@@ -41,11 +35,13 @@ enum NoteEditorEvent: Equatable, Sendable {
         var noteId: String?
         var markdown: String?
         var version: Int?
+        var canUndo: Bool?
+        var canRedo: Bool?
         var title: String?
         var href: String?
-        var id: Int?
-        var query: String?
-        var height: CGFloat?
+        var text: String?
+        var toast: String?
+        var undo: Bool?
         var focused: Bool?
     }
 
@@ -60,45 +56,55 @@ enum NoteEditorEvent: Equatable, Sendable {
         case "changed":
             guard let id = w.noteId, let md = w.markdown else { return nil }
             self = .changed(noteID: id, markdown: md, version: w.version ?? 0)
-        case "state":
-            guard let s = try? JSONDecoder().decode(NoteEditorSelection.self, from: data) else { return nil }
-            self = .selection(s)
+        case "state": self = .history(canUndo: w.canUndo ?? false, canRedo: w.canRedo ?? false)
         case "openNote": self = .openNote(title: w.title ?? "")
+        case "createNote": self = .createNote(title: w.title ?? "")
         case "openURL": self = .openURL(w.href ?? "")
-        case "linkQuery": self = .linkQuery(id: w.id ?? 0, query: w.query ?? "")
-        case "height": self = .height(w.height ?? 0)
+        case "copy": self = .copy(text: w.text ?? "", toast: w.toast ?? "Copied")
+        case "toast": self = .toast(text: w.text ?? "", undo: w.undo ?? false)
         case "focus": self = .focus(w.focused ?? false)
         default: return nil
         }
     }
 }
 
-/// The app's look, as the page's CSS custom properties: resolved from AinkradUI's inks in the given appearance, so the
-/// page and the native screens share one source.
+/// A note the page can link to: `[[` and the toolbar's Link search these; a link to a title not among them is missing.
+struct NoteEditorNote: Equatable, Sendable {
+    var title: String
+    var folder: String?
+}
+
+/// The app's look and the editor settings, as the page's CSS custom properties: resolved from AinkradUI's inks in the
+/// given appearance, so the page and the native screens share one source.
 struct NoteEditorTheme: Equatable, Sendable {
     var night: Bool
     var fontSize: CGFloat
+    var spellCheck: Bool
+    /// A ticked checkbox's fill, as `CoreCheckbox` draws it.
     var accent: NSColor
 
     @MainActor var tokens: [String: String] {
         var out: [String: String] = [:]
-        let inks: [(String, NSColor)] = [
-            ("--ink", NSColor(GlassInk.primary)), ("--ink2", NSColor(GlassInk.secondary)),
-            ("--ink3", NSColor(GlassInk.tertiary)), ("--well", NSColor(GlassInk.well)),
-            ("--code", NSColor(GlassInk.stage)), ("--selection", NSColor(GlassInk.selection)),
-            ("--track", NSColor(GlassInk.track)), ("--green", NSColor(GlassInk.green)),
-            ("--amber", NSColor(GlassInk.amber)), ("--red", NSColor(GlassInk.red)), ("--accent", accent),
+        let inks: [(String, Color, Double)] = [
+            ("--ink", GlassInk.primary, 1), ("--ink2", GlassInk.secondary, 1), ("--ink3", GlassInk.tertiary, 1),
+            ("--well", GlassInk.well, 1), ("--wellh", GlassInk.wellHover, 1), ("--sel", GlassInk.selection, 1),
+            ("--track", GlassInk.track, 1), ("--code", GlassInk.stage, 1), ("--live", GlassInk.live, 1),
+            ("--livefill", GlassInk.live, 0.16), ("--textsel", GlassInk.live, 0.28), ("--green", GlassInk.green, 1),
+            ("--addf", GlassInk.green, 0.13), ("--amber", GlassInk.amberInk, 1), ("--amberfill", GlassInk.amber, 0.2),
+            ("--red", GlassInk.red, 1), ("--redfill", GlassInk.red, 0.14), ("--delf", GlassInk.red, 0.13),
         ]
         NSAppearance(named: night ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            for (name, color) in inks { out[name] = Self.css(color) }
+            for (name, color, alpha) in inks { out[name] = Self.css(NSColor(color), alpha: alpha) }
+            out["--acc"] = Self.css(accent, alpha: 1)
         }
         return out
     }
 
-    static func css(_ color: NSColor) -> String {
+    static func css(_ color: NSColor, alpha: Double = 1) -> String {
         guard let c = color.usingColorSpace(.sRGB) else { return "transparent" }
         let rgb = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
-        return "rgba(\(rgb[0]), \(rgb[1]), \(rgb[2]), \((c.alphaComponent * 1000).rounded() / 1000))"
+        let a = (c.alphaComponent * alpha * 1000).rounded() / 1000
+        return "rgba(\(rgb[0]), \(rgb[1]), \(rgb[2]), \(a))"
     }
 }
 
@@ -107,10 +113,19 @@ enum NoteEditorCommand: Sendable {
     /// The same `noteID` keeps the caret and Undo (only what differs is replaced); another note starts fresh.
     case setDocument(noteID: String, markdown: String)
     case setTheme(NoteEditorTheme)
-    case focus(atEnd: Bool?)
+    case setNotes([NoteEditorNote])
+    /// The caret where a note is written (its empty title, else its first empty line); `atEnd` for the end.
+    case focus(atEnd: Bool = false)
+    /// Rename: the title's words, selected to type over.
+    case selectTitle
+    /// The Outline: the `nth` (from 0) heading with these words, scrolled to and flashed once.
+    case jumpToHeading(text: String, nth: Int)
     case insertMarkdown(String)
     case insertText(String)
-    case linkCandidates(id: Int, titles: [String])
+    case undo
+    /// History: a version read-only, its added and removed lines (from 0) marked.
+    case showDiff(markdown: String, added: [Int], removed: [Int])
+    case clearDiff
     /// Answers at once with the Markdown as it is now, pending edits included.
     case getMarkdown
 
@@ -119,12 +134,24 @@ enum NoteEditorCommand: Sendable {
             switch self {
             case .setDocument(let id, let md): ["type": "setDocument", "noteId": id, "markdown": md]
             case .setTheme(let t):
-                ["type": "setTheme", "tokens": t.tokens, "night": t.night, "fontSize": Double(t.fontSize)]
-            case .focus(let atEnd):
-                ["type": "focus", "at": atEnd.map { $0 ? "end" : "start" } ?? NSNull()]
+                [
+                    "type": "setTheme", "tokens": t.tokens, "night": t.night, "fontSize": Double(t.fontSize),
+                    "spellCheck": t.spellCheck,
+                ]
+            case .setNotes(let notes):
+                [
+                    "type": "setNotes",
+                    "notes": notes.map { ["title": $0.title, "folder": $0.folder as Any? ?? NSNull()] },
+                ]
+            case .focus(let atEnd): atEnd ? ["type": "focus", "at": "end"] : ["type": "focus"]
+            case .selectTitle: ["type": "selectTitle"]
+            case .jumpToHeading(let text, let nth): ["type": "jumpToHeading", "text": text, "nth": nth]
             case .insertMarkdown(let md): ["type": "insert", "markdown": md]
             case .insertText(let text): ["type": "insert", "text": text]
-            case .linkCandidates(let id, let titles): ["type": "linkCandidates", "id": id, "titles": titles]
+            case .undo: ["type": "undo"]
+            case .showDiff(let md, let added, let removed):
+                ["type": "showDiff", "markdown": md, "added": added, "removed": removed]
+            case .clearDiff: ["type": "clearDiff"]
             case .getMarkdown: ["type": "getMarkdown"]
             }
         let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)

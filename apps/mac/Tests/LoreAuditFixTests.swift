@@ -1,4 +1,3 @@
-import AinkradEditor
 import AinkradKit
 import AinkradUI
 import AppKit
@@ -63,9 +62,9 @@ struct LoreAuditFixTests {
         return (window, host)
     }
 
-    /// The window's top bar (its first 64 pt) as pixels.
+    /// The window's top bar (its first 64 pt) as pixels. The hosting view is flipped: the top is at y 0.
     private func topBar(_ host: NSView) throws -> Data {
-        let strip = CGRect(x: 0, y: host.bounds.height - 64, width: host.bounds.width, height: 64)
+        let strip = CGRect(x: 0, y: host.isFlipped ? 0 : host.bounds.height - 64, width: host.bounds.width, height: 64)
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: strip))
         host.cacheDisplay(in: strip, to: rep)
         return try #require(rep.representation(using: .png, properties: [:]))
@@ -135,7 +134,7 @@ struct LoreAuditFixTests {
         await until { Date.now > before.addingTimeInterval(0.01) }
         model.edit(model.text + "x")
         #expect(model.lastEditAt > before)
-        let candidates = model.linkCandidates("rec")
+        let candidates = model.linkNotes
         #expect(candidates.count == model.writing.count - 1)
         #expect(candidates.contains { $0.title == "Lentil soup" && $0.folder == "Recipes" })
         let page = model.currentID

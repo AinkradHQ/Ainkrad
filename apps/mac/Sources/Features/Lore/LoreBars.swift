@@ -1,32 +1,51 @@
-import AinkradEditor
 import AinkradUI
 import SwiftUI
 
-/// The page's top bar (the mockup's `.btop`): drawer, Back and Forward, `folder / note`, the save state, the ⌘K field and
-/// New Note. Narrower than 760 pt, the folder name, ⌘K's words and the word count go.
+/// The page's top bar (the mockup's `.btop`): drawer, Back and Forward, `folder / note`, the save state, Outline ·
+/// Linked · History, the ⌘K field and New Note. Narrower than 760 pt, the folder name, ⌘K's words and the word count go.
 struct LoreTopBar: View {
     let compact: Bool
     /// ⌘K's field is shorter, so the breadcrumb keeps its words.
     var medium = false
+    /// At 640, as the mockup: Back and Forward go, and the save state shows only when it needs you.
+    var narrow = false
     let drawerButton: Bool
     @Environment(LoreModel.self) private var model
 
     var body: some View {
         HStack(spacing: Space.s2) {
             if drawerButton { LoreDrawerButton() }
-            HStack(spacing: 0) {
-                CoreIconButton(symbol: "chevron.left", label: "Back" + LoreKey.back.help) { model.goBack() }
-                    .disabled(!model.canGoBack)
-                CoreIconButton(symbol: "chevron.right", label: "Forward" + LoreKey.forward.help) { model.goForward() }
+            if !narrow {
+                HStack(spacing: 0) {
+                    CoreIconButton(symbol: "chevron.left", label: "Back" + LoreKey.back.help) { model.goBack() }
+                        .disabled(!model.canGoBack)
+                    CoreIconButton(symbol: "chevron.right", label: "Forward" + LoreKey.forward.help) {
+                        model.goForward()
+                    }
                     .disabled(!model.canGoForward)
+                }
             }
             crumb
-            LoreSaveStatus(words: !compact)
+            if !narrow || model.save == .offline || model.save == .failed { LoreSaveStatus(words: !compact) }
             Spacer(minLength: Space.s2)
+            panels
             LorePaletteButton(compact: compact, width: medium ? LoreLayout.fieldMedium : LoreLayout.field)
             NewNoteButton()
         }
         .frame(minHeight: MacSize.controlLg + Space.s3)
+    }
+
+    /// Outline · Linked · History: each toggles its slide-over and shows on while it is open.
+    private var panels: some View {
+        HStack(spacing: Space.half) {
+            ForEach(LoreModel.Slide.allCases, id: \.self) { slide in
+                CoreIconButton(symbol: slide.symbol, label: slide.help, selected: model.slide == slide) {
+                    model.toggle(slide)
+                }
+                .disabled(model.currentID == nil)
+            }
+        }
+        .padding(.trailing, Space.s1h)
     }
 
     private var crumb: some View {
@@ -167,86 +186,6 @@ struct NewNoteButton: View {
                 ) { model.newNote(template: template.id) }
             }
             + [CoreDropdownItem("Edit Templates…", symbol: "pencil") { model.editTemplates() }]
-    }
-}
-
-/// The dock (the mockup's `.bdock`): the editor's tools, then Outline · Linked · History, then the shortcuts. Compact
-/// (640): one Format menu and the three panels as icons.
-struct LoreDock: View {
-    let compact: Bool
-    @Environment(LoreModel.self) private var model
-
-    var body: some View {
-        CoreDock("Tools") {
-            if compact {
-                CoreDropdown(
-                    items: tools.map { tool in CoreDropdownItem(tool.title, symbol: tool.symbol) { apply(tool) } }
-                ) {
-                    CoreIconLabel("textformat")
-                }
-                .help("Format")
-            } else {
-                ForEach(tools, id: \.title) { tool in
-                    CoreIconButton(symbol: tool.symbol, label: tool.help, selected: lit(tool.tool)) { apply(tool) }
-                }
-            }
-            CoreDockGap()
-            ForEach(LoreModel.Slide.allCases, id: \.self) { slide in
-                Button {
-                    model.toggle(slide)
-                } label: {
-                    HStack(spacing: Space.s1h) {
-                        Image(systemName: slide.symbol)
-                        if !compact { Text(slide.title) }
-                        if slide == .linked, !compact {
-                            Text("\(model.note(model.currentID)?.linkedCount ?? 0)").foregroundStyle(GlassInk.tertiary)
-                                .monospacedDigit()
-                        }
-                    }
-                }
-                .buttonStyle(CoreButtonStyle(.plain, size: .small, selected: model.slide == slide))
-                .help(slide.help)
-                .accessibilityLabel(slide.title)
-            }
-            CoreIconButton(symbol: "keyboard", label: "Keyboard shortcuts (⌘/)") { model.sheet = .shortcuts }
-        }
-    }
-
-    /// The caret's heading level, any of 1–3.
-    private var heading: Int? {
-        model.editor.activeTools.lazy.compactMap { if case .heading(let level) = $0 { level } else { nil } }.first
-    }
-
-    /// Heading lights on any heading; the others on themselves.
-    private func lit(_ tool: LoreTool) -> Bool {
-        if case .heading = tool { return heading != nil }
-        return model.editor.activeTools.contains(tool)
-    }
-
-    /// Heading on a heading takes its marker off, whatever its level; elsewhere it makes `## `.
-    private func apply(_ tool: DockTool) {
-        if case .heading = tool.tool, let level = heading { return model.editor.apply(.heading(level)) }
-        model.editor.apply(tool.tool)
-    }
-
-    private struct DockTool {
-        let tool: LoreTool
-        let symbol: String
-        let title: String
-        let keys: String
-        var help: String { "\(title) (\(keys))" }
-    }
-
-    private var tools: [DockTool] {
-        [
-            DockTool(tool: .heading(2), symbol: "textformat.size", title: "Heading", keys: "⌘1–⌘3"),
-            DockTool(tool: .bold, symbol: "bold", title: "Bold", keys: "⌘B"),
-            DockTool(tool: .list, symbol: "list.bullet", title: "List", keys: "⇧⌘7"),
-            DockTool(tool: .checklist, symbol: "checklist", title: "Checklist", keys: "⇧⌘9"),
-            DockTool(
-                tool: .codeBlock, symbol: "chevron.left.forwardslash.chevron.right", title: "Code block", keys: "⌥⌘C"),
-            DockTool(tool: .link, symbol: "link.badge.plus", title: "Link to a note", keys: "[["),
-        ]
     }
 }
 

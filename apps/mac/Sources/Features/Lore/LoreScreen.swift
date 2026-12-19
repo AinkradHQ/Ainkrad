@@ -105,7 +105,7 @@ extension LoreModel {
 }
 
 /// How much room Lore has: 1400 and up is wide, under 1100 medium (the pinned drawer narrows), under 720 narrow (the
-/// drawer and ⌘K lie over the window, the slide-over is a bottom sheet, the dock is compact).
+/// drawer and ⌘K lie over the window, the slide-over is a bottom sheet, the top bar drops Back and Forward).
 enum LoreWidth: Equatable {
     case wide, medium, narrow
 
@@ -135,19 +135,14 @@ enum LoreLayout {
     /// Narrower than this, ⌘K's field is shorter, so the breadcrumb keeps its words.
     static let mediumTop: CGFloat = 1000
     static let fieldMedium: CGFloat = 200
+    /// Narrower than this (the 640 layout), the top bar drops Back and Forward and a calm save state.
+    static let narrowTop: CGFloat = 680
 
     /// The page's width in a window `window` wide: the window, less the pinned drawer and its gap.
     static func pageWidth(_ window: CGFloat, pinned: Bool, width: LoreWidth) -> CGFloat {
         guard pinned else { return window }
         return window - (width == .wide ? drawer : drawerMedium) - Space.s3
     }
-    /// The dock's own height (its controls and padding; the compact one is the same) and its margin from the page's
-    /// bottom: the text never ends under it.
-    static let dock: CGFloat = MacSize.controlMd + Space.s1 * 2
-    static let dockMargin: CGFloat = Space.s3h
-    static let underDock: CGFloat = dock + dockMargin
-    /// Where the page's text ends when scrolled to the end: above the dock, with a line's gap.
-    static let textBottom: CGFloat = underDock + Space.s6
     static let settingsSelect: CGFloat = 240
     static let row: CGFloat = 30
     /// An empty or no-match state card on All Notes.

@@ -1,4 +1,3 @@
-import AinkradEditor
 import AinkradKit
 import AinkradUI
 import Foundation
@@ -14,8 +13,8 @@ final class LoreModel {
     let saver: NoteSaver
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
-    /// The page's editor: tools, the outline jump, focus.
-    @ObservationIgnored let editor = LoreEditorController()
+    /// Tells the page's editor (the web view, once the page shows): focus, Rename, the Outline's jump.
+    @ObservationIgnored var toEditor: (NoteEditorCommand) -> Void = { _ in }
 
     enum Place: Equatable { case page, all, trash }
     enum Slide: String, CaseIterable, Sendable { case outline, linked, history }
@@ -389,11 +388,11 @@ final class LoreModel {
         open(note.id)
     }
 
-    /// The `[[` picker's rows: the notes whose titles match, best first.
-    func linkCandidates(_ query: String) -> [LoreLinkCandidate] {
-        // Every note: the picker ranks them itself, by title, then by folder ("Title · Recipes").
+    /// The notes a `[[` link can reach, with their folders: the page ranks them itself, and a link to a title not
+    /// among them shows as missing.
+    var linkNotes: [NoteEditorNote] {
         writing.filter { $0.id != currentID }.map { note in
-            LoreLinkCandidate(id: note.id, title: note.title, folder: folder(note.folderID)?.name)
+            NoteEditorNote(title: note.title, folder: folder(note.folderID)?.name)
         }
     }
 

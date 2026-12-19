@@ -4,10 +4,10 @@ import WebKit
 
 /// The web note editor's page, in one WKWebView kept for the app's life: notes swap documents in it, so only the
 /// first note pays for loading the page. Loads `LoreEditor/editor.html` from the app bundle (built from
-/// `packages/ts/editor`); the page reaches nothing outside it.
+/// `packages/ts/editor`); the page reaches nothing outside it but https pictures.
 @MainActor
 final class NoteEditorHost: NSObject {
-    /// The one page every note editor shows. `preload()` it at launch so the first note opens at once.
+    /// The one page every note shows. `preload()` it at launch so the first note opens at once.
     static let shared = NoteEditorHost()
 
     let webView: NoteWebView
@@ -20,9 +20,10 @@ final class NoteEditorHost: NSObject {
     private let started = ContinuousClock.now
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private let page: URL?
-    /// What to show again if WebKit's content process dies: the last document and theme sent.
-    private var lastDocument: NoteEditorCommand?
-    private var lastTheme: NoteEditorCommand?
+    /// Commands go in order, one after the other.
+    private var queue: Task<Void, Never>?
+    /// What to show again if WebKit's content process dies: the theme, the notes and the document last sent.
+    private var restore: [String: NoteEditorCommand] = [:]
 
     init(bundle: Bundle = .main) {
         let config = WKWebViewConfiguration()
@@ -31,7 +32,7 @@ final class NoteEditorHost: NSObject {
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isElementFullscreenEnabled = false
         config.mediaTypesRequiringUserActionForPlayback = .all
-        webView = NoteWebView(frame: CGRect(x: 0, y: 0, width: 720, height: 400), configuration: config)
+        webView = NoteWebView(frame: CGRect(x: 0, y: 0, width: 720, height: 600), configuration: config)
         page = bundle.url(forResource: "editor", withExtension: "html", subdirectory: "LoreEditor")
         super.init()
         config.userContentController.add(WeakHandler(self), name: NoteEditorBridge.handlerName)
@@ -62,8 +63,9 @@ final class NoteEditorHost: NSObject {
     @discardableResult
     func send(_ command: NoteEditorCommand) async throws -> Any? {
         switch command {
-        case .setDocument: lastDocument = command
-        case .setTheme: lastTheme = command
+        case .setDocument: restore["document"] = command
+        case .setTheme: restore["theme"] = command
+        case .setNotes: restore["notes"] = command
         default: break
         }
         await ready()
@@ -71,19 +73,30 @@ final class NoteEditorHost: NSObject {
             "return window.lore.receive(json)", arguments: ["json": command.json], in: nil, contentWorld: .page)
     }
 
+    /// Sends commands after every one queued before them, without waiting.
+    func enqueue(_ commands: [NoteEditorCommand]) {
+        guard !commands.isEmpty else { return }
+        let before = queue
+        queue = Task {
+            await before?.value
+            for command in commands { _ = try? await send(command) }
+        }
+    }
+
     func markdown() async throws -> String { try await send(.getMarkdown) as? String ?? "" }
 
     fileprivate func received(_ body: Any) {
         guard let event = NoteEditorEvent(body: body) else { return }
-        if case .selection(let s) = event {
-            webView.canUndo = s.canUndo
-            webView.canRedo = s.canRedo
-        }
-        if case .ready = event, !isReady {
+        switch event {
+        case .ready where !isReady:
             isReady = true
             loadTime = ContinuousClock.now - started
             waiting.forEach { $0.resume() }
             waiting = []
+        case .history(let undo, let redo):
+            webView.canUndo = undo
+            webView.canRedo = redo
+        default: break
         }
         onEvent?(event)
     }
@@ -105,9 +118,7 @@ extension NoteEditorHost: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isReady = false
         load()
-        Task {
-            for command in [lastTheme, lastDocument].compactMap({ $0 }) { _ = try? await send(command) }
-        }
+        enqueue(["theme", "notes", "document"].compactMap { restore[$0] })
     }
 }
 
@@ -120,8 +131,8 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// The web view as the app wants it: its own short context menu, and vertical scrolling handed to the app's scroll view
-/// (the page is as tall as the note and never scrolls itself).
+/// The web view as the app wants it: its own short context menu, and the Edit menu's Undo and Redo on the editor's
+/// history.
 final class NoteWebView: WKWebView {
     /// WebKit's items that mean "a browser" (reload, open in a new window, download, inspect), never a note.
     private static let browserItems: Set<String> = [
@@ -130,8 +141,8 @@ final class NoteWebView: WKWebView {
         "WKMenuItemIdentifierOpenImageInNewWindow", "WKMenuItemIdentifierDownloadImage",
         "WKMenuItemIdentifierOpenFrameInNewWindow", "WKMenuItemIdentifierOpenMediaInNewWindow",
         "WKMenuItemIdentifierDownloadMedia", "WKMenuItemIdentifierInspectElement",
-        "WKMenuItemIdentifierShowHideMediaControls",
-        "WKMenuItemIdentifierToggleEnhancedFullScreen", "WKMenuItemIdentifierToggleFullScreen",
+        "WKMenuItemIdentifierShowHideMediaControls", "WKMenuItemIdentifierToggleEnhancedFullScreen",
+        "WKMenuItemIdentifierToggleFullScreen",
     ]
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
@@ -154,8 +165,12 @@ final class NoteWebView: WKWebView {
 
     // Edit ▸ Undo and Redo run the editor's own history, never WebKit's: WebKit's would rewrite the page behind
     // ProseMirror's back. (⌘Z and ⇧⌘Z typed in the page never get here: the page takes them first.)
-    @objc func undo(_ sender: Any?) { evaluateJavaScript("window.lore.editor.commands.undo()", completionHandler: nil) }
-    @objc func redo(_ sender: Any?) { evaluateJavaScript("window.lore.editor.commands.redo()", completionHandler: nil) }
+    @objc func undo(_ sender: Any?) {
+        evaluateJavaScript("window.lore.editor.commands.undo()", completionHandler: nil)
+    }
+    @objc func redo(_ sender: Any?) {
+        evaluateJavaScript("window.lore.editor.commands.redo()", completionHandler: nil)
+    }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
@@ -164,72 +179,73 @@ final class NoteWebView: WKWebView {
         default: super.validateUserInterfaceItem(item)
         }
     }
-
-    override func scrollWheel(with event: NSEvent) {
-        // A wide table still scrolls sideways in the page; up and down is the app's.
-        if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX), let next = nextResponder {
-            next.scrollWheel(with: event)
-        } else {
-            super.scrollWheel(with: event)
-        }
-    }
 }
 
-/// A note in the web editor, as tall as its content: put it in the page's scroll view. One web view is shared, so show
-/// one `NoteWebEditor` at a time.
-struct NoteWebEditor: View {
+/// History's diff for the page: a version's Markdown, and which of its lines (from 0) were added or removed.
+struct NoteEditorDiff: Equatable {
+    var markdown: String
+    var added: [Int]
+    var removed: [Int]
+}
+
+/// The note in the web editor, filling the page (the page scrolls itself, with no scroll bar). One web view is shared,
+/// so show one `NoteWebEditor` at a time.
+struct NoteWebEditor: NSViewRepresentable {
     let noteID: String
     let markdown: String
     var theme: NoteEditorTheme
+    var notes: [NoteEditorNote] = []
+    /// History's version, read-only, instead of the note.
+    var diff: NoteEditorDiff?
     var host: NoteEditorHost = .shared
     var onEvent: (NoteEditorEvent) -> Void = { _ in }
-    @State private var height: CGFloat = 24
 
-    var body: some View {
-        Representable(noteID: noteID, markdown: markdown, theme: theme, host: host) { event in
-            if case .height(let h) = event { height = max(24, h) }
-            onEvent(event)
-        }
-        .frame(height: height)
+    final class Coordinator {
+        var document: (id: String, markdown: String)?
+        var theme: NoteEditorTheme?
+        var notes: [NoteEditorNote]?
+        var diff: NoteEditorDiff?
     }
 
-    private struct Representable: NSViewRepresentable {
-        let noteID: String
-        let markdown: String
-        let theme: NoteEditorTheme
-        let host: NoteEditorHost
-        let onEvent: (NoteEditorEvent) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
-        final class Coordinator {
-            var sent: (id: String, markdown: String)?
-            var theme: NoteEditorTheme?
-        }
+    func makeNSView(context: Context) -> NSView {
+        let box = NSView()
+        host.webView.removeFromSuperview()
+        host.webView.frame = box.bounds
+        host.webView.autoresizingMask = [.width, .height]
+        box.addSubview(host.webView)
+        return box
+    }
 
-        func makeCoordinator() -> Coordinator { Coordinator() }
-
-        func makeNSView(context: Context) -> NSView {
-            let box = NSView()
+    func updateNSView(_ box: NSView, context: Context) {
+        host.onEvent = onEvent
+        if host.webView.superview !== box {
             host.webView.removeFromSuperview()
             host.webView.frame = box.bounds
-            host.webView.autoresizingMask = [.width, .height]
             box.addSubview(host.webView)
-            return box
         }
-
-        func updateNSView(_ box: NSView, context: Context) {
-            host.onEvent = onEvent
-            let c = context.coordinator
-            var commands: [NoteEditorCommand] = []
-            if c.theme != theme {
-                c.theme = theme
-                commands.append(.setTheme(theme))
-            }
-            if c.sent?.id != noteID || c.sent?.markdown != markdown {
-                c.sent = (noteID, markdown)
-                commands.append(.setDocument(noteID: noteID, markdown: markdown))
-            }
-            guard !commands.isEmpty else { return }
-            Task { @MainActor in for command in commands { _ = try? await host.send(command) } }
+        let c = context.coordinator
+        var commands: [NoteEditorCommand] = []
+        if c.theme != theme {
+            c.theme = theme
+            commands.append(.setTheme(theme))
         }
+        if c.notes != notes {
+            c.notes = notes
+            commands.append(.setNotes(notes))
+        }
+        let newDocument = c.document?.id != noteID || c.document?.markdown != markdown
+        if newDocument {
+            c.document = (noteID, markdown)
+            commands.append(.setDocument(noteID: noteID, markdown: markdown))
+        }
+        // A new document puts the note back on the page: a version being looked at goes on top again.
+        if c.diff != diff || (newDocument && diff != nil) {
+            c.diff = diff
+            commands.append(
+                diff.map { .showDiff(markdown: $0.markdown, added: $0.added, removed: $0.removed) } ?? .clearDiff)
+        }
+        host.enqueue(commands)
     }
 }
