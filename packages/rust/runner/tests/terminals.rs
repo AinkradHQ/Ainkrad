@@ -215,6 +215,7 @@ async fn a_program_runs_at_home_with_its_files_private_and_says_when_it_logs_in(
             name: "key".into(),
             content: "PRIVATE".into(),
         }],
+        askpass: false,
     };
     let term = machine.open_with(Folder::Home, Some(exec));
     let folder = machine.dir().join("term-files").join(term.as_str());
@@ -263,9 +264,67 @@ async fn a_program_runs_at_home_with_its_files_private_and_says_when_it_logs_in(
             program: "bash".into(),
             args: vec![],
             files: vec![],
+            askpass: false,
         }),
     );
     let exit = machine.until_exit(&refused).await;
     assert_eq!(exit.reason, EndReason::Failed);
     assert!(exit.error.unwrap().contains("doesn't run `bash`"));
+}
+
+#[tokio::test]
+async fn a_stored_password_reaches_ssh_only_through_the_machines_askpass() {
+    use ainkrad_protocol::link::term::{Exec, ExecFile};
+
+    let mut machine = Machine::new();
+    let plain = machine.open_with(
+        Folder::Home,
+        Some(Exec {
+            program: "ssh".into(),
+            args: vec![],
+            files: vec![],
+            askpass: false,
+        }),
+    );
+    machine.type_line(&plain, "env SSH_ASKPASS");
+    machine.until_output(&plain, "env:SSH_ASKPASS unset").await;
+
+    let term = machine.open_with(
+        Folder::Home,
+        Some(Exec {
+            program: "ssh".into(),
+            args: vec![],
+            files: vec![ExecFile {
+                name: "password".into(),
+                content: "hunter2".into(),
+            }],
+            askpass: true,
+        }),
+    );
+    let folder = machine.dir().join("term-files").join(term.as_str());
+    machine.type_line(&term, "env SSH_ASKPASS");
+    machine
+        .until_output(
+            &term,
+            &format!("env:SSH_ASKPASS={}/askpass", folder.display()),
+        )
+        .await;
+    machine.type_line(&term, "env SSH_ASKPASS_REQUIRE");
+    machine
+        .until_output(&term, "env:SSH_ASKPASS_REQUIRE=force")
+        .await;
+    assert!(folder.join("password").exists());
+    machine.terminals.end_all();
+    machine.until_exit(&term).await;
+    for _ in 0..100 {
+        if !folder.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        !folder.exists(),
+        "the password and its helper go with the terminal"
+    );
+    machine.until_exit(&plain).await;
 }
