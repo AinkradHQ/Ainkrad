@@ -197,4 +197,43 @@ struct ComponentOptionsTests {
         #expect(free.sizeThatFits(in: CGSize(width: 400, height: 1000)).width <= 400)
     }
 
+    /// What was typed keeps the primary ink inside a sheet's secondary tint; only the placeholder is quiet.
+    @Test func aTypedValueKeepsThePrimaryInkWhateverSurroundsIt() throws {
+        let size = CGSize(width: 300, height: 48)
+        let value = Binding.constant("Claude · work")
+        let alone = try png(CoreTextField("", placeholder: "Work account", text: value), size: size)
+        let tinted = try png(
+            CoreTextField("", placeholder: "Work account", text: value).foregroundStyle(GlassInk.secondary), size: size)
+        #expect(alone == tinted)
+        let empty = try png(CoreTextField("", placeholder: "Work account", text: .constant("")), size: size)
+        #expect(empty != alone)
+    }
+
+    /// A tile fills the height it is offered only when asked; every other stays its own height.
+    @Test func aTileFillsItsHeightOnlyWhenAsked() throws {
+        struct Pair: View {
+            let fills: Bool?
+            var body: some View {
+                HStack(alignment: .top) {
+                    tile("key", "A key on this Mac, or one kept in Ainkrad, for the hosts that use it")
+                    tile("password", "At the prompt")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            func tile(_ name: String, _ detail: String) -> some View {
+                Group {
+                    if let fills {
+                        ScopeTile(
+                            symbol: "key", name: name, detail: detail, hue: .accent, on: false, fillsHeight: fills)
+                    } else {
+                        ScopeTile(symbol: "key", name: name, detail: detail, hue: .accent, on: false)
+                    }
+                }
+            }
+        }
+        let size = CGSize(width: 360, height: 120)
+        let plain = try png(Pair(fills: nil), size: size)
+        #expect(plain == (try png(Pair(fills: false), size: size)))
+        #expect(plain != (try png(Pair(fills: true), size: size)))
+    }
 }

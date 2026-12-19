@@ -78,18 +78,22 @@ struct CheckGlyph: View {
 }
 
 /// One permission as a tile: icon, name and what it allows. Lit in its hue when held or chosen, dim when not.
+/// `fillsHeight` stretches it to the height it is offered, so tiles side by side match the tallest (Add Host's Key and
+/// Password).
 public struct ScopeTile: View {
     let symbol: String
     let name: String
     let detail: String
     let hue: Hue
     let on: Bool
-    public init(symbol: String, name: String, detail: String, hue: Hue, on: Bool) {
+    let fillsHeight: Bool
+    public init(symbol: String, name: String, detail: String, hue: Hue, on: Bool, fillsHeight: Bool = false) {
         self.symbol = symbol
         self.name = name
         self.detail = detail
         self.hue = hue
         self.on = on
+        self.fillsHeight = fillsHeight
     }
     public var body: some View {
         HStack(alignment: .center, spacing: Space.s3) {
@@ -103,7 +107,7 @@ public struct ScopeTile: View {
             CheckGlyph(on: on, style: .tile)
         }
         .padding(Space.s3)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .leading)
         // The check carries the selection; the subject colour stays on the icon tile.
         .background(on ? GlassInk.wellHover : GlassInk.well, in: coreShape(Radius.row))
         .opacity(on ? 1 : 0.75)
