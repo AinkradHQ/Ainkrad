@@ -11,11 +11,16 @@ struct HostSheet: View {
     @Environment(HostsModel.self) private var model
     @State private var newGroup = false
     @State private var making = false
+    /// Import Key… is open under the key picker (what it starts from, for the tests' pictures).
+    @State private var importingKey: KeyImportDraft?
+
+    init(importingKey: KeyImportDraft? = nil) { _importingKey = State(initialValue: importingKey) }
 
     private static let newGroupTag = "\u{0}new"
-    /// The key picker's rows that aren't a stored key: this Mac's own keys (the default), and Generate….
+    /// The key picker's rows that aren't a stored key: this Mac's own keys (the default), Generate… and Import Key….
     private static let agentTag = ""
     private static let generateTag = "\u{0}generate"
+    private static let importTag = "\u{0}import"
 
     var body: some View {
         if let draft = model.draft {
@@ -155,6 +160,13 @@ struct HostSheet: View {
                 passwordField(draft)
             } else {
                 keyPicker(draft)
+                if let importingKey {
+                    // The key it imports becomes this host's.
+                    KeyImportForm(importingKey) { key in
+                        self.importingKey = nil
+                        if let key { model.editDraft { $0.fields.auth = .key(id: key.id) } }
+                    }
+                }
             }
         }
     }
@@ -207,7 +219,8 @@ struct HostSheet: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// This Mac's keys (the default), each key kept in Ainkrad, and Generate…, which makes one for this host.
+    /// This Mac's keys (the default), each key kept in Ainkrad, Generate…, which makes one for this host, and Import
+    /// Key…, which opens the import form under the picker.
     private func keyPicker(_ draft: HostDraft) -> some View {
         CoreSelect(
             "Key",
@@ -216,13 +229,17 @@ struct HostSheet: View {
                 set: { choice in
                     switch choice {
                     case Self.generateTag: generate(draft)
+                    case Self.importTag: importingKey = KeyImportDraft()
                     case Self.agentTag: model.editDraft { $0.fields.auth = .agent }
                     default: model.editDraft { $0.fields.auth = .key(id: choice) }
                     }
                 }),
             options: [CoreSelectOption(Self.agentTag, "This Mac’s keys (ssh-agent)", symbol: "laptopcomputer")]
                 + model.keys.map { CoreSelectOption($0.id, $0.name, symbol: "key", note: $0.type) }
-                + [CoreSelectOption(Self.generateTag, making ? "Generating…" : "Generate…", symbol: "plus")],
+                + [
+                    CoreSelectOption(Self.generateTag, making ? "Generating…" : "Generate…", symbol: "plus"),
+                    CoreSelectOption(Self.importTag, "Import Key…", symbol: "square.and.arrow.down"),
+                ],
             accessibilityLabel: "Key")
     }
 

@@ -57,14 +57,16 @@ extension HostsModel {
         }
     }
 
-    func importKey(named name: String, privateKey: String) async -> Bool {
+    /// Import: the private key as read, under the name asked; nil when Core refused (it says why in a toast). The key
+    /// text goes only to Core, never into a toast or a log.
+    func importKey(named name: String, privateKey: String) async -> SshKeyItem? {
         do throws(CoreError) {
             let key = try await source.importKey(named: name, privateKey: privateKey)
             showToast(ToastItem("Imported \(key.name)"))
-            return true
+            return key
         } catch {
             showToast(ToastItem("Unable to import the key. \(error.line)", kind: .error))
-            return false
+            return nil
         }
     }
 

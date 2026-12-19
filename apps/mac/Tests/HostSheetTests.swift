@@ -38,8 +38,11 @@ struct HostSheetTests: TerminalFixtures {
 
     /// Draws the open sheet and returns what it drew (and writes it when asked).
     @discardableResult
-    private func draw(_ model: HostsModel, _ name: String, night: Bool) throws -> NSBitmapImageRep {
-        let sheet = HostSheet()
+    private func draw(
+        _ model: HostsModel, _ name: String, night: Bool, sheet: some View = HostSheet()
+    ) throws -> NSBitmapImageRep {
+        let sheet =
+            sheet
             .environment(model)
             .coreTheme()
             .padding(Space.s6)
@@ -98,6 +101,39 @@ struct HostSheetTests: TerminalFixtures {
                     name: "web-1", group: "Harbor", user: "deploy", hostname: "web-1.example.dev", auth: .password),
                 editing: "h1", passwordSaved: true)
             try draw(model, "edit-password-saved", night: night)
+        }
+    }
+
+    /// Import Key in Keys: the drop zone empty and with a file dragged over it, a file chosen (and one with a
+    /// passphrase) with its preview, a public key refused; and Add Host's key picker with Import Key… open.
+    @Test func importKeyDraws() throws {
+        let scratch = Scratch()
+        try FileManager.default.createDirectory(at: scratch.folder, withIntermediateDirectories: true)
+        func file(_ name: String, _ text: String) throws -> URL {
+            let url = scratch.folder.appending(path: name)
+            try Data(text.utf8).write(to: url)
+            return url
+        }
+        var chosen = KeyImportDraft()
+        chosen.load(try file("id_harbor", KeyImportTests.key(comment: "deploy@harbor").text))
+        var locked = KeyImportDraft()
+        locked.load(try file("id_work", KeyImportTests.key(comment: "", cipher: "aes256-ctr").text))
+        var refused = KeyImportDraft()
+        refused.load(try file("id_harbor.pub", "ssh-ed25519 AAAAC3Nza deploy@harbor\n"))
+        var over = KeyImportDraft()
+        over.targeted = true
+        let states = [
+            ("import-drop-empty", KeyImportDraft()), ("import-drag-over", over), ("import-file-chosen", chosen),
+            ("import-passphrase", locked), ("import-public-key", refused),
+        ]
+        for night in [true, false] {
+            let model = model()
+            for (name, draft) in states {
+                try draw(model, name, night: night, sheet: KeysSheet(asking: .importing, importing: draft))
+            }
+            model.add(group: "Harbor")
+            model.editDraft { $0.host("deploy@web-3.example.dev", hosts: model.hosts) }
+            try draw(model, "add-import-key", night: night, sheet: HostSheet(importingKey: chosen))
         }
     }
 }

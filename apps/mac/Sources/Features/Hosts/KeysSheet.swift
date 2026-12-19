@@ -2,17 +2,23 @@ import AinkradUI
 import SwiftUI
 
 /// Keys (the mockup's sheet): the SSH keys Ainkrad keeps, each with who uses it, Copy Public Key and Install on Host…
-/// (ssh-copy-id in a terminal you can watch). Generate asks only for a name; Import takes an OpenSSH private key. Delete
-/// is refused in words while hosts still use the key.
+/// (ssh-copy-id in a terminal you can watch). Generate asks only for a name; Import takes an OpenSSH private key, dropped,
+/// chosen or pasted (KeyImportForm). Delete is refused in words while hosts still use the key.
 struct KeysSheet: View {
     @Environment(HostsModel.self) private var model
     /// What the sheet is asking for in place: a new key's name, or a key to import.
     @State private var asking: Asking?
     @State private var name = ""
-    @State private var privateKey = ""
     @State private var busy = false
+    /// What Import starts from (the tests draw its states).
+    private let importing: KeyImportDraft
 
-    private enum Asking { case generate, importing }
+    enum Asking { case generate, importing }
+
+    init(asking: Asking? = nil, importing: KeyImportDraft = KeyImportDraft()) {
+        _asking = State(initialValue: asking)
+        self.importing = importing
+    }
 
     var body: some View {
         CoreSheet(
@@ -21,7 +27,11 @@ struct KeysSheet: View {
             width: CoreSheetWidth.wide
         ) {
             VStack(alignment: .leading, spacing: Space.s3) {
-                if let asking { ask(asking) } else { tools }
+                switch asking {
+                case .generate: ask()
+                case .importing: KeyImportForm(importing) { _ in asking = nil }
+                case nil: tools
+                }
                 if model.keys.isEmpty {
                     Text("No keys yet. Hosts sign in with each machine’s own keys until you add one.")
                         .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
@@ -47,48 +57,30 @@ struct KeysSheet: View {
 
     private func start(_ what: Asking) {
         name = ""
-        privateKey = ""
         asking = what
     }
 
-    /// Generate's name, or Import's name and key, in place of the buttons.
-    private func ask(_ what: Asking) -> some View {
+    /// Generate's name, in place of the buttons.
+    private func ask() -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             CoreTextField("Name", placeholder: "laptop-ed25519", text: $name)
-            if what == .importing {
-                CoreTextArea(
-                    "Private key", placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----", text: $privateKey,
-                    design: .monospaced, autocorrects: false)
-                Text("A key with a passphrase stays encrypted: ssh asks for it in the terminal. Core never sees it.")
-                    .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
-            }
             HStack(spacing: Space.s2) {
                 Spacer()
-                Button("Cancel") { stopAsking() }.buttonStyle(CoreButtonStyle(.secondary))
-                Button(what == .generate ? "Generate" : "Import") { finish(what) }
+                Button("Cancel") { asking = nil }.buttonStyle(CoreButtonStyle(.secondary))
+                Button("Generate") { generate() }
                     .buttonStyle(CoreButtonStyle(.prominent, busy: busy))
-                    .disabled(
-                        name.trimmingCharacters(in: .whitespaces).isEmpty || (what == .importing && privateKey.isEmpty))
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
     }
 
-    /// Back to the buttons: the pasted private key goes at once, never kept for the next time.
-    private func stopAsking() {
-        asking = nil
-        privateKey = ""
-    }
-
-    private func finish(_ what: Asking) {
+    private func generate() {
         let name = name.trimmingCharacters(in: .whitespaces)
         busy = true
         Task {
-            let done =
-                what == .generate
-                ? await model.generateKey(named: name) != nil
-                : await model.importKey(named: name, privateKey: privateKey)
+            let made = await model.generateKey(named: name) != nil
             busy = false
-            if done { stopAsking() }
+            if made { asking = nil }
         }
     }
 
