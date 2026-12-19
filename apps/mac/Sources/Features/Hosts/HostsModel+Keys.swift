@@ -70,6 +70,12 @@ extension HostsModel {
         }
     }
 
+    /// Import Key from its form: the key as read, under the name typed (or prefilled).
+    func importKey(_ draft: KeyImportDraft) async -> SshKeyItem? {
+        guard draft.ready, let key = draft.key else { return nil }
+        return await importKey(named: draft.name.trimmingCharacters(in: .whitespaces), privateKey: key.text)
+    }
+
     /// Delete is refused in words while hosts still sign in with it.
     func deleteKey(_ key: SshKeyItem) {
         guard key.usedBy == 0 else {

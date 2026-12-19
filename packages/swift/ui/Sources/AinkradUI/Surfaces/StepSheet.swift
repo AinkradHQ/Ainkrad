@@ -77,7 +77,7 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
             .padding(.vertical, Space.s6)
             .accessibilityElement(children: .combine)
             ZStack {
-                content.id(step).transition(stepChange)
+                content.id(step).transition(.coreStepChange(reduce))
             }
             .frame(maxWidth: .infinity)
             .clipped()
@@ -94,9 +94,12 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
         .coreMenuLayer()
         .accessibilityElement(children: .contain)
     }
+}
 
-    /// The step rises 6 pt as it fades in, 40 ms after the old one starts fading up 4 pt; exits are shorter.
-    private var stepChange: AnyTransition {
+extension AnyTransition {
+    /// A sheet's content changing in place (a step sheet's steps, a sheet's sub-page): the new content rises 6 pt as it
+    /// fades in, 40 ms after the old one starts fading up 4 pt; exits are shorter. Reduce Motion: a fade.
+    public static func coreStepChange(_ reduce: Bool) -> AnyTransition {
         if reduce { return .opacity }
         return .asymmetric(
             insertion: .opacity.combined(with: .offset(y: Space.s1h)).animation(Motion.out(0.22).delay(0.04)),

@@ -2,38 +2,37 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
-/// Import Key, in Keys and in Add or Edit Host's key picker: drop a key file or choose one (~/.ssh, hidden files
-/// shown), or paste it instead; what the key says about itself (type, fingerprint, comment, read here, never guessed)
-/// before it is saved; and the name it is saved under. A key with a passphrase is stored as is. The key text lives
-/// only in this form: it is never logged or put in undo words, and goes when the form closes.
+/// Import Key's fields, in Keys and on Add or Edit Host's Import Key page: drop a key file or choose one (~/.ssh,
+/// hidden files shown), or paste it instead; what the key says about itself (type, fingerprint, comment, read here,
+/// never guessed) in one well before it is saved; and the name it is saved under. A key with a passphrase is stored as
+/// is. The owner keeps the draft and its buttons, and drops the draft when it closes: the key text is never logged or
+/// put in undo words.
 struct KeyImportForm: View {
-    @Environment(HostsModel.self) private var model
-    @State private var draft: KeyImportDraft
-    @State private var busy = false
-    /// The key Core made (nil: cancelled).
-    let done: (SshKeyItem?) -> Void
-
-    init(_ draft: KeyImportDraft = KeyImportDraft(), done: @escaping (SshKeyItem?) -> Void) {
-        _draft = State(initialValue: draft)
-        self.done = done
-    }
+    @Binding var draft: KeyImportDraft
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            if draft.pasting { paste } else if draft.file != nil { chosen } else { dropZone }
-            if let preview = draft.key?.preview { about(preview) }
+            if draft.pasting {
+                paste
+                if let preview = draft.key?.preview { about(preview).padding(Space.s3).background(well) }
+            } else if draft.file != nil {
+                VStack(alignment: .leading, spacing: Space.s2) {
+                    chosen
+                    if let preview = draft.key?.preview { about(preview) }
+                }
+                .padding(Space.s3)
+                .background(well)
+            } else {
+                dropZone
+            }
             CoreTextField(
                 "Key name", placeholder: "laptop-ed25519",
                 text: Binding(get: { draft.name }, set: { name in draft.type(name) }))
-            HStack(spacing: Space.s2) {
-                Spacer()
-                Button("Cancel") { done(nil) }.buttonStyle(CoreButtonStyle(.secondary))
-                Button("Import Key") { save() }
-                    .buttonStyle(CoreButtonStyle(.prominent, busy: busy))
-                    .disabled(!draft.ready || busy)
-            }
         }
     }
+
+    /// The key as one unit, apart from what is around it.
+    private var well: some View { coreShape(Radius.cardMac).fill(GlassInk.well) }
 
     private var dropZone: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
@@ -101,16 +100,5 @@ struct KeyImportForm: View {
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         draft.load(url)
-    }
-
-    private func save() {
-        guard let key = draft.key else { return }
-        let name = draft.name.trimmingCharacters(in: .whitespaces)
-        busy = true
-        Task {
-            let made = await model.importKey(named: name, privateKey: key.text)
-            busy = false
-            if let made { done(made) }
-        }
     }
 }

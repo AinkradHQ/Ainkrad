@@ -10,8 +10,10 @@ import SwiftUI
 struct HostSheet: View {
     @Environment(HostsModel.self) private var model
     @State private var newGroup = false
+    /// Generate… or Import Key is waiting on Core.
     @State private var making = false
-    /// Import Key… is open under the key picker (what it starts from, for the tests' pictures).
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    /// The Import Key page is showing, with its draft (what it starts from, for the tests' pictures).
     @State private var importingKey: KeyImportDraft?
 
     init(importingKey: KeyImportDraft? = nil) { _importingKey = State(initialValue: importingKey) }
@@ -25,39 +27,83 @@ struct HostSheet: View {
     var body: some View {
         if let draft = model.draft {
             let editing = draft.editing != nil
+            let importing = importingKey != nil
             CoreSheet(
-                editing ? "Edit Host" : "Add Host", symbol: editing ? "pencil" : "plus",
-                subtitle: "Paste user@host:port or an ssh command into Host.", width: CoreSheetWidth.wide
+                importing ? "Import Key" : editing ? "Edit Host" : "Add Host",
+                symbol: importing ? "key" : editing ? "pencil" : "plus",
+                subtitle: importing
+                    ? "Once imported, this host signs in with it. Saved encrypted in Ainkrad."
+                    : "Paste user@host:port or an ssh command into Host.",
+                width: CoreSheetWidth.wide
             ) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.s3) {
-                        picture(draft)
-                        fields(draft)
-                        signIn(draft)
-                        if editing { advanced(draft) }
+                // Import Key… swaps the page in place (no sheet on a sheet); Back returns with everything typed kept.
+                ZStack {
+                    if importing {
+                        KeyImportForm(
+                            draft: Binding(
+                                get: { importingKey ?? KeyImportDraft() }, set: { changed in importingKey = changed })
+                        )
+                        .frame(width: HostsLayout.sheetContent)
+                        .transition(.coreStepChange(reduce))
+                    } else {
+                        hostPage(draft).transition(.coreStepChange(reduce))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                // A scroll view takes its content's ideal width, which ran fields past the sheet's right edge: it gets
-                // the sheet's own content width.
-                .frame(width: HostsLayout.sheetContent)
-                .frame(maxHeight: HostsLayout.sheetScroll)
-                .fixedSize(horizontal: false, vertical: true)
-                .scrollIndicators(.automatic)
+                .coreAnimation(Motion.out(Motion.ui - 0.02), value: importing)
             } footer: {
-                CoreDialogFooter(
-                    cancel: CoreAction("Cancel", key: .cancel) { model.draft = nil },
-                    // Greyed out while something can't be saved; each reason shows where it is.
-                    primary: CoreAction(editing ? "Save" : "Add Host", key: .primary, enabled: draft.canSave) {
-                        model.save()
-                    },
-                    alternate: editing
-                        ? nil
-                        : CoreAction("Add and Connect", key: .command, enabled: draft.canSave) {
-                            model.save(connecting: true)
-                        })
+                if importing { importFooter } else { hostFooter(draft) }
             }
         }
+    }
+
+    private func hostPage(_ draft: HostDraft) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.s3) {
+                picture(draft)
+                fields(draft)
+                signIn(draft)
+                if draft.editing != nil { advanced(draft) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // A scroll view takes its content's ideal width, which ran fields past the sheet's right edge: it gets
+        // the sheet's own content width.
+        .frame(width: HostsLayout.sheetContent)
+        .frame(maxHeight: HostsLayout.sheetScroll)
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollIndicators(.automatic)
+    }
+
+    private func hostFooter(_ draft: HostDraft) -> some View {
+        let editing = draft.editing != nil
+        return CoreDialogFooter(
+            cancel: CoreAction("Cancel", key: .cancel) { model.draft = nil },
+            // Greyed out while something can't be saved; each reason shows where it is.
+            primary: CoreAction(editing ? "Save" : "Add Host", key: .primary, enabled: draft.canSave) {
+                model.save()
+            },
+            alternate: editing
+                ? nil
+                : CoreAction("Add and Connect", key: .command, enabled: draft.canSave) {
+                    model.save(connecting: true)
+                })
+    }
+
+    /// Back (Esc) to the host form; Import Key (Return) imports it and picks it for this host.
+    private var importFooter: some View {
+        CoreDialogFooter(
+            cancel: CoreAction("Back", key: .cancel) { importingKey = nil },
+            primary: CoreAction("Import Key", key: .primary, enabled: importingKey?.ready == true && !making) {
+                guard let draft = importingKey else { return }
+                making = true
+                Task {
+                    if let key = await model.importKey(draft) {
+                        importingKey = nil
+                        model.editDraft { $0.fields.auth = .key(id: key.id) }
+                    }
+                    making = false
+                }
+            })
     }
 
     // MARK: The picture
@@ -160,13 +206,6 @@ struct HostSheet: View {
                 passwordField(draft)
             } else {
                 keyPicker(draft)
-                if let importingKey {
-                    // The key it imports becomes this host's.
-                    KeyImportForm(importingKey) { key in
-                        self.importingKey = nil
-                        if let key { model.editDraft { $0.fields.auth = .key(id: key.id) } }
-                    }
-                }
             }
         }
     }
@@ -220,7 +259,7 @@ struct HostSheet: View {
     }
 
     /// This Mac's keys (the default), each key kept in Ainkrad, Generate…, which makes one for this host, and Import
-    /// Key…, which opens the import form under the picker.
+    /// Key…, which swaps to the Import Key page.
     private func keyPicker(_ draft: HostDraft) -> some View {
         CoreSelect(
             "Key",

@@ -1,3 +1,4 @@
+import AinkradKit
 import CryptoKit
 import Foundation
 import Testing
@@ -91,5 +92,23 @@ struct KeyImportTests {
         #expect(draft.pasteProblem == .publicKey && !draft.ready)
         draft.paste(Self.key(comment: "pasted").text)
         #expect(draft.pasteProblem == nil && draft.name == "pasted" && draft.ready)
+    }
+
+    /// Import Key sends the key as read under the trimmed name, and nothing while it isn't ready.
+    @Test func importingSendsTheKeyUnderItsName() async {
+        let source = FakeHostsSource(hosts: [], keys: [])
+        let model = HostsModel(stores: CoreStores(), source: source, defaults: Scratch().defaults)
+        var draft = KeyImportDraft()
+        #expect(await model.importKey(draft) == nil && source.asked.isEmpty)
+        draft.pasting = true
+        draft.paste(Self.key(comment: "").text)
+        draft.type("  laptop  ")
+        let made = await model.importKey(draft)
+        #expect(source.asked == ["importKey laptop"] && made?.name == "laptop")
+    }
+
+    @Test func aKeyRowShowsTheFingerprintsFirst16Characters() {
+        #expect(KeysSheet.shortFingerprint("SHA256:gNSIRW+2Iyiuvsdp/bgjy38b") == "SHA256:gNSIRW+2I…")
+        #expect(KeysSheet.shortFingerprint("SHA256:short") == "SHA256:short")
     }
 }

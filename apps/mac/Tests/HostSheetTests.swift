@@ -29,7 +29,12 @@ struct HostSheetTests: TerminalFixtures {
                 id: $0.0, fields: HostFields(name: $0.1, group: $0.2, user: "deploy", hostname: "\($0.1).example.dev"))
         }
         let keys = [
-            SshKeyItem(id: "k1", name: "harbor-deploy", type: "ed25519", publicKey: "p", fingerprint: "f", usedBy: 1)
+            SshKeyItem(
+                id: "k1", name: "harbor-deploy", type: "ed25519", publicKey: "p",
+                fingerprint: "SHA256:gNSIRW+2Iyiuvsdp/bgjy38bvWHw6wQm3tuoXrl3WjQ", usedBy: 1),
+            SshKeyItem(
+                id: "k2", name: "northwind-atlas-production-bastion-deploy-key-2026", type: "RSA", publicKey: "p",
+                fingerprint: "SHA256:jHSkPpCcPGqMYNXIjab5tedtLNdAzN4kbdiLwodDff8", usedBy: 12),
         ]
         return HostsModel(
             stores: stores, source: FakeHostsSource(hosts: hosts, keys: keys),
@@ -105,7 +110,7 @@ struct HostSheetTests: TerminalFixtures {
     }
 
     /// Import Key in Keys: the drop zone empty and with a file dragged over it, a file chosen (and one with a
-    /// passphrase) with its preview, a public key refused; and Add Host's key picker with Import Key… open.
+    /// passphrase) with its preview, a public key refused, the list with a long name; and Add Host's Import Key page.
     @Test func importKeyDraws() throws {
         let scratch = Scratch()
         try FileManager.default.createDirectory(at: scratch.folder, withIntermediateDirectories: true)
@@ -128,6 +133,7 @@ struct HostSheetTests: TerminalFixtures {
         ]
         for night in [true, false] {
             let model = model()
+            try draw(model, "keys-long-name", night: night, sheet: KeysSheet())
             for (name, draft) in states {
                 try draw(model, name, night: night, sheet: KeysSheet(asking: .importing, importing: draft))
             }
