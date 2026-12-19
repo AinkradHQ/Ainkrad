@@ -313,7 +313,37 @@ async fn a_stored_password_reaches_ssh_only_through_the_machines_askpass() {
     machine
         .until_output(&term, "env:SSH_ASKPASS_REQUIRE=force")
         .await;
-    assert!(folder.join("password").exists());
+
+    // ssh's real prompts, through the helper on this terminal. A host key's question, even for
+    // a host named password.…, is asked in the terminal and the password stays.
+    machine.type_line(
+        &term,
+        "askpass The authenticity of host 'password.example.com (10.0.0.1)' can't be established. Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+    );
+    // Typed lines are echoed, so the helper's own prompt is the second one on screen.
+    machine
+        .until_seen_twice(&term, "(yes/no/[fingerprint])? ")
+        .await;
+    machine.type_line(&term, "yes");
+    machine.until_output(&term, "askpass:[yes]").await;
+    assert!(
+        folder.join("password").exists(),
+        "a host key's question never gets it"
+    );
+    // The password prompt gets it once…
+    machine.type_line(&term, "askpass deploy@password.example.com's password: ");
+    machine.until_output(&term, "askpass:[hunter2]").await;
+    assert!(!folder.join("password").exists(), "read once, then gone");
+    // …and a second try (keyboard-interactive, as newer ssh words it) is typed, unseen.
+    machine.type_line(&term, "askpass (deploy@web) Password: ");
+    machine
+        .until_seen_twice(&term, "(deploy@web) Password: ")
+        .await;
+    machine.type_line(&term, "typed-again");
+    machine.until_output(&term, "askpass:[typed-again]").await;
+    let seen = String::from_utf8_lossy(&machine.seen[&term]).into_owned();
+    assert_eq!(seen.matches("typed-again").count(), 1, "not echoed: {seen}");
+
     machine.terminals.end_all();
     machine.until_exit(&term).await;
     for _ in 0..100 {
@@ -322,9 +352,6 @@ async fn a_stored_password_reaches_ssh_only_through_the_machines_askpass() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert!(
-        !folder.exists(),
-        "the password and its helper go with the terminal"
-    );
+    assert!(!folder.exists(), "the helper goes with the terminal");
     machine.until_exit(&plain).await;
 }

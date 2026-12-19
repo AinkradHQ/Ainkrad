@@ -22,44 +22,55 @@ const FOLDERS: &str = "term-files";
 /// The askpass helper, in a terminal's folder beside [`ASKPASS_FILE`].
 const ASKPASS: &str = "askpass";
 
-/// ssh's askpass, written by the machine (never sent by Core). The first password prompt gets
-/// the stored password, and the file goes; every other prompt (a second try, a host key, a
-/// passphrase) is asked in the terminal, hiding what is typed for a password or passphrase.
-const ASKPASS_SCRIPT: &str = r#"#!/bin/sh
-dir=${0%/*}
-hide=
+/// ssh's askpass, written by the machine (never sent by Core). ssh's own password prompts
+/// (`user@host's password: `, and keyboard-interactive `Password:`, which newer versions prefix
+/// with `(user@host) `) get the stored password once, and its file goes; a later try is asked in
+/// the terminal without showing what is typed. Every other prompt, like a host key's yes/no
+/// (even for a host named `password.…`), is asked in the terminal as it is.
+fn askpass_script() -> String {
+    format!(
+        r#"#!/bin/sh
+stored="${{0%/*}}/{ASKPASS_FILE}"
 case "$1" in
-*assword*)
-  if [ -f "$dir/password" ]; then cat "$dir/password"; rm -f "$dir/password"; exit 0; fi
-  hide=1 ;;
-*passphrase*) hide=1 ;;
+*"'s password: "|Password:*|"("*") Password:"*) ;;
+*)
+  printf '%s' "$1" > /dev/tty
+  IFS= read -r answer < /dev/tty
+  printf '%s\n' "$answer"
+  exit 0 ;;
 esac
+if [ -f "$stored" ]; then cat "$stored"; rm -f "$stored"; exit 0; fi
+stty -echo < /dev/tty
 printf '%s' "$1" > /dev/tty
-[ -n "$hide" ] && stty -echo < /dev/tty
 IFS= read -r answer < /dev/tty
-[ -n "$hide" ] && { stty echo < /dev/tty; printf '
-' > /dev/tty; }
-printf '%s
-' "$answer"
-"#;
+stty echo < /dev/tty
+printf '\n' > /dev/tty
+printf '%s\n' "$answer"
+"#
+    )
+}
 
 /// A terminal's private folder, removed with everything in it when dropped.
-pub(super) struct Files(PathBuf);
+pub(super) struct Files {
+    path: PathBuf,
+    /// It holds the askpass helper.
+    askpass: bool,
+}
 
 impl Files {
     pub(super) fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 
     /// The askpass helper, when the program answers a password prompt from a file.
     pub(super) fn askpass(&self) -> Option<PathBuf> {
-        Some(self.0.join(ASKPASS)).filter(|helper| helper.is_file())
+        self.askpass.then(|| self.path.join(ASKPASS))
     }
 }
 
 impl Drop for Files {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.path);
     }
 }
 
@@ -98,21 +109,29 @@ pub(super) fn prepare(
         .map_err(io)?;
     DirBuilder::new().mode(0o700).create(&folder).map_err(io)?;
     // From here on, a failure removes the folder.
-    let files = Files(folder);
+    let mut files = Files {
+        path: folder,
+        askpass: false,
+    };
     for file in &exec.files {
         let name = plain_name(&file.name)?;
         // A file named like the program could run in its place from a `.` on PATH.
         if name == EXEC_PROGRAM || name == ASKPASS || file.content.len() > MAX_EXEC_FILE {
             return Err(format!("`{name}` can't be one of its files."));
         }
-        let content = file.content.replace(FILES, &path);
+        // A password is written as it is: it may hold anything, `{files}` too.
+        let content = match name == ASKPASS_FILE {
+            true => file.content.clone(),
+            false => file.content.replace(FILES, &path),
+        };
         write(&files.path().join(name), &content, 0o600)?;
     }
     if exec.askpass {
         if !exec.files.iter().any(|f| f.name == ASKPASS_FILE) {
             return Err("A password answer needs its file.".into());
         }
-        write(&files.path().join(ASKPASS), ASKPASS_SCRIPT, 0o700)?;
+        write(&files.path().join(ASKPASS), &askpass_script(), 0o700)?;
+        files.askpass = true;
     }
     let args = exec.args.iter().map(|a| a.replace(FILES, &path)).collect();
     Ok((files, args))
@@ -162,7 +181,7 @@ mod tests {
     fn a_stored_password_is_answered_once_by_the_machines_own_helper() {
         let dir = tempfile::tempdir().unwrap();
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        let mut sent = exec("ssh", &[("password", "hunter2")]);
+        let mut sent = exec("ssh", &[("password", "a{files}b")]);
         sent.askpass = true;
         let (files, _) = prepare(dir.path(), &TerminalId::generate(), &sent).unwrap();
         let helper = files.askpass().unwrap();
@@ -173,8 +192,8 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(
-            answer.stdout, b"hunter2",
-            "the first password prompt gets it"
+            answer.stdout, b"a{files}b",
+            "the first password prompt gets it as stored, `{{files}}` and all"
         );
         assert!(
             !files.path().join("password").exists(),

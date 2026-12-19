@@ -131,6 +131,17 @@ impl Machine {
         }
     }
 
+    /// Takes frames until `needle` was printed twice (a typed line's echo, then the answer).
+    pub async fn until_seen_twice(&mut self, term_id: &TerminalId, needle: &str) {
+        while String::from_utf8_lossy(self.seen.get(term_id).map_or(&[][..], |s| s))
+            .matches(needle)
+            .count()
+            < 2
+        {
+            self.next().await;
+        }
+    }
+
     pub async fn until_exit(&mut self, term_id: &TerminalId) -> Exit {
         loop {
             if let Some(exit) = self.exits.get(term_id) {
