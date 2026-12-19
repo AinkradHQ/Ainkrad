@@ -25,7 +25,7 @@ function noteLinkRule(state: StateInline, silent: boolean): boolean {
   return true
 }
 
-const detailsOpen = /^<details(\s[^>]*)?>\s*<summary>([\s\S]*?)<\/summary>\s*$/
+const detailsOpen = /^<details(\s[^>]*)?>\s*<summary>([\s\S]*?)<\/summary>[ \t]*\n?([\s\S]*)$/
 const detailsClose = /^<\/details>\s*$/
 
 function tok(state: StateCore, type: string, nesting: 1 | 0 | -1, map: [number, number] | null, block = true) {
@@ -53,6 +53,20 @@ function detailsRule(state: StateCore) {
         tok(state, 'detailsSummary_close', -1, null),
         tok(state, 'detailsContent_open', 1, null),
       )
+      // The body written in the same HTML block (no blank line after the summary), up to its `</details>`.
+      let body = m[3].replace(/\s+$/, '')
+      const closed = /(^|\n)<\/details>$/.test(body)
+      if (closed) body = body.replace(/(^|\n)<\/details>$/, '')
+      if (body.trim()) {
+        const inner: Token[] = []
+        state.md.block.parse(body, state.md, state.env, inner)
+        for (const i of inner) i.map = null
+        out.push(...inner)
+      }
+      if (closed) {
+        open.pop()
+        out.push(tok(state, 'detailsContent_close', -1, null), tok(state, 'details_close', -1, t.map))
+      }
     } else if (t.type === 'html_block' && detailsClose.test(t.content) && open.length) {
       open.pop()
       out.push(tok(state, 'detailsContent_close', -1, null), tok(state, 'details_close', -1, t.map))
@@ -63,9 +77,34 @@ function detailsRule(state: StateCore) {
     const first = out[at]
     const raw = tok(state, 'html_block', 0, first.map)
     raw.content = state.src.split('\n').slice(first.map![0], first.map![1]).join('\n')
-    out.splice(at, 5, raw)
+    let end = at + 5
+    while (end < out.length && !out[end].map) end++
+    out.splice(at, end - at, raw)
   }
   state.tokens = out
+}
+
+/** The note's first block, when it is a `# ` heading, is its title. */
+function titleRule(state: StateCore) {
+  const [open] = state.tokens
+  if (open?.type !== 'heading_open' || open.tag !== 'h1') return
+  open.type = 'title_open'
+  state.tokens[closing(state.tokens, 0)].type = 'title_close'
+}
+
+/** A picture alone in a paragraph is an image block, its alt text the caption. */
+function imageBlockRule(state: StateCore) {
+  const ts = state.tokens
+  for (let i = 0; i + 2 < ts.length; i++) {
+    const kids = ts[i + 1].children
+    if (ts[i].type !== 'paragraph_open' || ts[i].level !== 0 || kids?.length !== 1 || kids[0].type !== 'image') continue
+    const image = kids[0]
+    ts[i].type = 'imageBlock_open'
+    ts[i].attrSet('src', image.attrGet('src') ?? '')
+    if (image.attrGet('title')) ts[i].attrSet('title', image.attrGet('title')!)
+    ts[i + 1].children = image.children ?? []
+    ts[i + 2].type = 'imageBlock_close'
+  }
 }
 
 /** Table cells hold paragraphs in ProseMirror: wrap each cell's inline token in one. */
@@ -125,10 +164,12 @@ function taskAndCalloutRule(state: StateCore) {
         ts[closing(ts, j)].type = 'taskItem_close'
       }
     } else if (t.type === 'blockquote_open' && ts[i + 1]?.type === 'paragraph_open') {
-      const m = stripLead(ts[i + 2], /^\[!(\w+)\][ \t]*(?=\n|$)/)
+      // `[!note]`, then an emoji for the callout's icon if the line has one.
+      const m = stripLead(ts[i + 2], /^\[!(\w+)\](?:[ \t]*(\p{Extended_Pictographic}[\p{Extended_Pictographic}\u200d\ufe0f\p{Emoji_Modifier}]*)(?=[ \t]*(?:\n|$)))?[ \t]*/u)
       if (!m) continue
       t.type = 'callout_open'
       t.attrSet('kind', m[1].toLowerCase())
+      if (m[2]) t.attrSet('icon', m[2])
       ts[closing(ts, i)].type = 'callout_close'
       // `> [!note]` alone on its line, body below: the now-empty first paragraph goes.
       if (!ts[i + 2].children!.length) ts.splice(i + 1, 3)
@@ -138,7 +179,7 @@ function taskAndCalloutRule(state: StateCore) {
 
 /** `<span data-color="x">…</span>` is a colour mark; any other inline HTML stays raw. */
 function inlineHtmlRule(state: StateCore) {
-  const colourOpen = /^<span data-color="([a-z]+)">$/
+  const colourOpen = /^<span data-(color|bg)="([a-z]+)">$/
   for (const t of state.tokens) {
     if (t.type !== 'inline' || !t.children) continue
     const kids = t.children
@@ -148,9 +189,10 @@ function inlineHtmlRule(state: StateCore) {
       const m = colourOpen.exec(k.content)
       const close = m ? kids.findIndex((c, j) => j > i && c.type === 'html_inline' && c.content === '</span>') : -1
       if (m && close > 0) {
-        k.type = 'textColor_open'
-        k.attrSet('color', m[1])
-        kids[close].type = 'textColor_close'
+        const mark = m[1] === 'bg' ? 'bgColor' : 'textColor'
+        k.type = `${mark}_open`
+        k.attrSet('color', m[2])
+        kids[close].type = `${mark}_close`
       } else {
         k.type = 'rawInline'
         k.attrSet('source', k.content)
@@ -167,6 +209,8 @@ function tokenizer(): MarkdownIt {
   md.inline.ruler.before('link', 'noteLink', noteLinkRule)
   md.core.ruler.after('block', 'details', detailsRule)
   md.core.ruler.after('details', 'tableCells', tableCellRule)
+  md.core.ruler.after('tableCells', 'title', titleRule)
+  md.core.ruler.push('imageBlock', imageBlockRule)
   md.core.ruler.push('taskAndCallout', taskAndCalloutRule)
   md.core.ruler.push('inlineHtml', inlineHtmlRule)
   return md
@@ -180,9 +224,11 @@ const tight = (_t: Token, ts: Token[], i: number) => ({ tight: ts[i + 2]?.hidden
 function parser(schema: Schema, feed: { tokens: Token[] }): MarkdownParser {
   const p = new MarkdownParser(schema, { parse: () => feed.tokens } as unknown as MarkdownIt, {
     paragraph: { block: 'paragraph' },
+    title: { block: 'title' },
+    imageBlock: { block: 'imageBlock', getAttrs: (t) => ({ src: t.attrGet('src'), title: t.attrGet('title') }) },
     heading: { block: 'heading', getAttrs: (t) => ({ level: Number(t.tag.slice(1)) }) },
     blockquote: { block: 'blockquote' },
-    callout: { block: 'callout', getAttrs: (t) => ({ kind: t.attrGet('kind') }) },
+    callout: { block: 'callout', getAttrs: (t) => ({ kind: t.attrGet('kind'), icon: t.attrGet('icon') }) },
     bullet_list: { block: 'bulletList', getAttrs: tight },
     ordered_list: {
       block: 'orderedList',
@@ -217,6 +263,7 @@ function parser(schema: Schema, feed: { tokens: Token[] }): MarkdownParser {
     code_inline: { mark: 'code', noCloseToken: true },
     link: { mark: 'link', getAttrs: (t) => ({ href: t.attrGet('href'), title: t.attrGet('title') || null }) },
     textColor: { mark: 'textColor', getAttrs: (t) => ({ color: t.attrGet('color') }) },
+    bgColor: { mark: 'bgColor', getAttrs: (t) => ({ color: t.attrGet('color') }) },
   })
   // A soft line break stays a line break in the text, so it is written back where it was.
   ;(p as unknown as { tokenHandlers: Record<string, (s: { addText(t: string): void }) => void> }).tokenHandlers.softbreak =
@@ -275,6 +322,11 @@ function serializer(): MarkdownSerializer {
         state.renderInline(node)
         state.closeBlock(node)
       },
+      title: (state, node) => {
+        state.write('# ')
+        state.renderInline(node, false)
+        state.closeBlock(node)
+      },
       heading: (state, node) => {
         state.write('#'.repeat(node.attrs.level) + ' ')
         state.renderInline(node, false)
@@ -283,7 +335,7 @@ function serializer(): MarkdownSerializer {
       blockquote: (state, node) => state.wrapBlock('> ', null, node, () => state.renderContent(node)),
       callout: (state, node) =>
         state.wrapBlock('> ', null, node, () => {
-          state.write(`[!${node.attrs.kind}]`)
+          state.write(`[!${node.attrs.kind}]${node.attrs.icon ? ` ${node.attrs.icon}` : ''}`)
           state.ensureNewLine()
           state.renderContent(node)
         }),
@@ -308,10 +360,10 @@ function serializer(): MarkdownSerializer {
           }
       },
       text: (state, node) => state.text(node.text ?? ''),
-      image: (state, node) => {
-        const alt = state.esc(node.attrs.alt ?? '')
-        const title = node.attrs.title ? ` "${node.attrs.title.replace(/"/g, '\\"')}"` : ''
-        state.write(`![${alt}](${(node.attrs.src ?? '').replace(/[()\s]/g, '\\$&')}${title})`)
+      image: (state, node) => state.write(picture(state.esc(node.attrs.alt ?? ''), node.attrs.src, node.attrs.title)),
+      imageBlock: (state, node) => {
+        state.write(picture(state.esc(node.textContent), node.attrs.src, node.attrs.title))
+        state.closeBlock(node)
       },
       noteLink: (state, node) => state.write(`[[${node.attrs.title}]]`),
       rawInline: (state, node) => state.write(node.attrs.source),
@@ -351,11 +403,17 @@ function serializer(): MarkdownSerializer {
         mixable: false,
       },
       textColor: { open: (_s, mark) => `<span data-color="${mark.attrs.color}">`, close: '</span>' },
+      bgColor: { open: (_s, mark) => `<span data-bg="${mark.attrs.color}">`, close: '</span>' },
     },
     // `<` would read back as HTML, and `|` would split a table cell.
     { escapeExtraCharacters: /[<]/g, hardBreakNodeName: 'hardBreak', strict: true },
   )
   return self
+}
+
+function picture(alt: string, src: string | null, title: string | null): string {
+  const t = title ? ` "${title.replace(/"/g, '\\"')}"` : ''
+  return `![${alt}](${(src ?? '').replace(/[()\s]/g, '\\$&')}${t})`
 }
 
 function backticks(text: string, open: boolean): string {
@@ -377,6 +435,10 @@ const frontRe = /^---\n[\s\S]*?\n?---(?:\n|$)/
 export interface Origin {
   gap: string[]
   source: string
+  /** Its lines in the note's body (after any front-matter), from and to (exclusive): History marks changes by them. */
+  lines: [number, number]
+  /** A list's items' lines, in order. */
+  items: [number, number][]
 }
 
 /** A note as loaded: its blocks, plus what lives around them. `origins` is filled by every parse into it. */
@@ -404,16 +466,22 @@ function tools(schema: Schema): Tools {
   return t
 }
 
-/** Top-level token groups, each with its source line range: one per top-level ProseMirror block. */
-function groups(tokens: Token[]): [number, number][] {
-  const out: [number, number][] = []
+/** Top-level token groups, each with its source line range (one per top-level ProseMirror block), and a list's
+ *  items' ranges. */
+function groups(tokens: Token[]): { range: [number, number]; items: [number, number][] }[] {
+  const out: { range: [number, number]; items: [number, number][] }[] = []
   let depth = 0
   let range: [number, number] | null = null
+  let items: [number, number][] = []
   for (const t of tokens) {
-    if (depth === 0) range = null
+    if (depth === 0) {
+      range = null
+      items = []
+    }
     if (t.map) range = range ? [Math.min(range[0], t.map[0]), Math.max(range[1], t.map[1])] : [t.map[0], t.map[1]]
+    if (depth === 1 && t.nesting === 1 && t.type.endsWith('tem_open') && t.map) items.push([t.map[0], t.map[1]])
     depth += t.nesting
-    if (depth === 0 && range) out.push(range)
+    if (depth === 0 && range) out.push({ range, items })
   }
   return out
 }
@@ -428,30 +496,46 @@ export function parseMarkdown(schema: Schema, markdown: string, origins = new We
   const doc = t.parser.parse(body)
   const lines = body.split('\n')
   const ranges = groups(tokens)
+  // A note that doesn't open with a `# ` line gets an empty title the schema fills in: not from the source.
+  const skip = tokens[0]?.type === 'title_open' ? 0 : 1
+  const lined = ranges.length + skip === doc.childCount
   let end = 0
-  if (ranges.length === doc.childCount) {
-    ranges.forEach(([from, to], i) => {
+  if (lined) {
+    ranges.forEach(({ range: [from, to], items }, i) => {
       while (to > from && !lines[to - 1].trim()) to--
-      origins.set(doc.child(i), { gap: lines.slice(end, from), source: lines.slice(from, to).join('\n') })
+      origins.set(doc.child(i + skip), {
+        gap: lines.slice(end, from),
+        source: lines.slice(from, to).join('\n'),
+        lines: [from, to],
+        items,
+      })
       end = to
     })
   }
-  return { doc, front, tail: ranges.length === doc.childCount ? lines.slice(end) : [''], origins }
+  return { doc, front, tail: lined ? lines.slice(end) : [''], origins }
 }
 
 export function serializeMarkdown(note: Note): string {
   const { serializer } = tools(note.doc.type.schema)
-  const empty = note.doc.childCount === 1 && note.doc.firstChild!.isTextblock && !note.doc.firstChild!.content.size
   const pieces: string[] = []
-  if (!empty)
-    note.doc.forEach((block, _, i) => {
-      const origin = note.origins.get(block)
-      if (origin) pieces.push([...origin.gap, origin.source].join('\n'))
-      else {
-        const text = serializer.serialize(note.doc.type.create(null, block)).replace(/\n+$/, '')
-        pieces.push(i ? '\n' + text : text)
-      }
-    })
+  let written = false
+  let fromSource = false
+  note.doc.forEach((block) => {
+    const origin = note.origins.get(block)
+    if (origin) {
+      // A block from the source after a new one keeps a blank line between them, whatever its own gap was.
+      const gap = written && !fromSource && !origin.gap.length ? [''] : origin.gap
+      pieces.push([...gap, origin.source].join('\n'))
+      written = fromSource = true
+      return
+    }
+    // An empty block written fresh is nothing: the empty title of a note with none, a new note's first paragraph.
+    if ((block.type.name === 'title' || block.type.name === 'paragraph') && !block.content.size) return
+    const text = serializer.serialize(note.doc.type.create(null, block)).replace(/\n+$/, '')
+    pieces.push(written ? '\n' + text : text)
+    written = true
+    fromSource = false
+  })
   const out = [...pieces, ...note.tail].join('\n')
   return (note.front ?? '') + out
 }

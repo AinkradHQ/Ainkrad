@@ -7,6 +7,8 @@ const schema = getSchema(extensions())
 const parse = (md: string) => parseMarkdown(schema, md)
 /** Parse, then write every block from the document alone: the canonical mapping, with no source to fall back on. */
 const canonical = (md: string) => canonicalMarkdown(parse(md).doc)
+/** The first block after the (empty) title. */
+const body = (md: string) => parse(md).doc.child(1)
 const types = (md: string) => {
   const out: string[] = []
   parse(md).doc.descendants((n) => {
@@ -42,6 +44,12 @@ const blocks: Record<string, string> = {
   'hard break': 'line\\\nbreak\n',
   'escaped markdown': 'not \\*bold\\*, not \\[\\[a link\\]\\], not \\<b>\n',
   'arabic and japanese': 'مرحبا بالعالم\n\n日本語のテキスト\n',
+  title: '# Harbor 2.5 kickoff\n\nPlan for the release.\n\n# A later heading 1\n',
+  'callout with an icon': '> [!note] 💡\n> The dashboards moved.\n',
+  'background colour': 'A <span data-bg="amber">highlighted</span> word and <span data-color="green">green</span>.\n',
+  'image block with a caption': '![p95 latency during the 2.4 release](https://example.com/p95.png)\n',
+  'empty image block': '![]()\n',
+  'link to a note on its own line': '[[Rollback runbook]]\n',
 }
 
 describe('canonical round-trip', () => {
@@ -49,12 +57,68 @@ describe('canonical round-trip', () => {
 })
 
 describe('mapping', () => {
+  test('the first # line is the title; a later one is a heading', () => {
+    const doc = parse(blocks.title).doc
+    expect([doc.child(0).type.name, doc.child(0).textContent, doc.child(2).type.name]).toEqual([
+      'title',
+      'Harbor 2.5 kickoff',
+      'heading',
+    ])
+  })
+  test('a note without a # line gets an empty title, written as nothing', () => {
+    const n = parse('Just text.\n')
+    expect([n.doc.child(0).type.name, n.doc.child(0).content.size]).toEqual(['title', 0])
+  })
+  test('a new title goes first, a blank line before what was there', () => {
+    const n = parse('Just text.\n')
+    const doc = n.doc.copy(n.doc.content.replaceChild(0, schema.nodes.title.create(null, schema.text('New'))))
+    expect(serializeMarkdown({ ...n, doc })).toBe('# New\n\nJust text.\n')
+  })
+  test('callout icon', () => {
+    const c = body(blocks['callout with an icon'])
+    expect([c.attrs.kind, c.attrs.icon, c.textContent]).toEqual(['note', '💡', 'The dashboards moved.'])
+  })
+  test('a callout\'s text after the marker that is not an emoji stays text', () =>
+    expect(body('> [!note] Heads up\n').attrs.icon).toBeNull())
+  test('background colour mark', () => {
+    let bg = ''
+    parse(blocks['background colour']).doc.descendants((n) => {
+      bg ||= n.marks.find((m) => m.type.name === 'bgColor')?.attrs.color ?? ''
+    })
+    expect(bg).toBe('amber')
+  })
+  test('image block', () => {
+    const img = body(blocks['image block with a caption'])
+    expect([img.type.name, img.attrs.src, img.textContent]).toEqual([
+      'imageBlock',
+      'https://example.com/p95.png',
+      'p95 latency during the 2.4 release',
+    ])
+  })
+  test('an inline picture beside text stays inline', () => expect(types('See ![a](https://x.io/a.png) here\n')).toContain('image'))
+  test('a toggle written in one HTML block, as the mockup has it', () => {
+    const md = '<details><summary>Why not December?</summary>\nThe holiday freeze runs until 4 Jan.\n</details>\n'
+    const t = body(md)
+    expect([t.type.name, t.child(0).textContent, t.child(1).textContent]).toEqual([
+      'details',
+      'Why not December?',
+      'The holiday freeze runs until 4 Jan.',
+    ])
+    expect(serializeMarkdown(parse(md))).toBe(md)
+  })
+  test('origins know their lines, for History', () => {
+    const n = parse('# T\n\nOne\n\n- a\n- b\n')
+    expect([1, 2].map((i) => n.origins.get(n.doc.child(i))!.lines)).toEqual([
+      [2, 3],
+      [4, 6],
+    ])
+  })
   test('to-do list', () => expect(types(blocks['to-do'])).toContain('taskItem'))
   test('a list mixing tasks and bullets stays a bullet list', () =>
     expect(types('- [ ] task\n- bullet\n')).not.toContain('taskList'))
   test('toggle', () => expect(types(blocks.toggle)).toEqual(expect.arrayContaining(['details', 'detailsSummary'])))
   test('callout kind', () => {
-    const c = parse(blocks.callout).doc.firstChild!
+    const c = body(blocks.callout)
     expect([c.type.name, c.attrs.kind, c.textContent]).toEqual(['callout', 'warning', 'Mind the gap'])
   })
   test('a plain quote is not a callout', () => expect(types('> [x] no\n')).not.toContain('callout'))
@@ -79,9 +143,9 @@ describe('mapping', () => {
     })
     expect(srcs).toEqual(['data:image/svg+xml;base64,PHN2Zy8+', 'file:///tmp/b.png'])
   })
-  test('code language', () => expect(parse(blocks['code with language']).doc.firstChild!.attrs.language).toBe('swift'))
+  test('code language', () => expect(body(blocks['code with language']).attrs.language).toBe('swift'))
   test('table shape', () => {
-    const t = parse(blocks.table).doc.firstChild!
+    const t = body(blocks.table)
     expect([t.type.name, t.childCount, t.firstChild!.firstChild!.type.name]).toEqual(['table', 3, 'tableHeader'])
   })
   test('an unclosed toggle stays raw HTML', () => {
@@ -175,7 +239,7 @@ describe('front-matter', () => {
   test('is kept as text', () => expect(parse(note).front).toBe('---\ntitle: Spike\naliases:\n  - spike note\npinned: true # a comment\ntags: [lore, spike]\n---\n'))
   test('survives an edit to the body', () => {
     const n = parse('---\nkey: value\n---\ntext\n')
-    const doc = n.doc.copy(n.doc.content.replaceChild(0, schema.nodes.paragraph.create(null, schema.text('new'))))
+    const doc = n.doc.copy(n.doc.content.replaceChild(1, schema.nodes.paragraph.create(null, schema.text('new'))))
     expect(serializeMarkdown({ ...n, doc })).toBe('---\nkey: value\n---\nnew\n')
   })
   test('an empty block', () => expect(serializeMarkdown(parse('---\n---\ntext\n'))).toBe('---\n---\ntext\n'))
