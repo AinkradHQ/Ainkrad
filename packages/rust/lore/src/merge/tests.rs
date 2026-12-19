@@ -21,6 +21,15 @@ fn join(lines: &[String]) -> String {
     lines.iter().map(|l| format!("{l}\n")).collect()
 }
 
+/// `lines` joined, ending in `\n` or not.
+fn joined(lines: &[String], newline: bool) -> String {
+    let text = join(lines);
+    match text.strip_suffix('\n') {
+        Some(cut) if !newline => cut.to_owned(),
+        _ => text,
+    }
+}
+
 /// A random edit of `base`: lines inserted (each unique, named by `tag`), removed or rewritten.
 fn edit(rng: &mut Rng, base: &[String], tag: &str) -> (Vec<String>, Vec<String>) {
     let mut lines = base.to_vec();
@@ -95,6 +104,12 @@ fn different_lines_merge_and_the_same_lines_overlap() {
     );
     // No final newline.
     assert_eq!(text(&merge("a\nb", "z\na\nb", "a\nb!")), Some("z\na\nb!"));
+    // A line added after a last line without `\n` stays its own line (L-1).
+    assert_eq!(text(&merge("a\nb", "a\nb\nc", "A\nb")), Some("A\nb\nc"));
+    assert_eq!(text(&merge("a\nb", "A\nb", "a\nb\nc")), Some("A\nb\nc"));
+    // Only the final newline differs: no conflict, and the side that added it wins (L-4).
+    assert_eq!(text(&merge("a\nb", "a\nb\nc", "A\nb\n")), Some("A\nb\nc\n"));
+    assert_eq!(text(&merge("a\nb\n", "a\nb", "A\nb\n")), Some("A\nb"));
 }
 
 #[test]
@@ -120,7 +135,12 @@ fn merges_are_symmetric_lose_nothing_and_point_at_the_head() {
         let base: Vec<String> = (0..rng.below(10)).map(|i| format!("l{i}")).collect();
         let (head, head_new) = edit(&mut rng, &base, "h");
         let (yours, yours_new) = edit(&mut rng, &base, "y");
-        let (b, h, y) = (join(&base), join(&head), join(&yours));
+        let ends = [rng.below(2) == 0, rng.below(2) == 0, rng.below(2) == 0];
+        let (b, h, y) = (
+            joined(&base, ends[0]),
+            joined(&head, ends[1]),
+            joined(&yours, ends[2]),
+        );
         let one = merge(&b, &h, &y);
         let other = merge(&b, &y, &h);
         assert_eq!(text(&one), text(&other), "seed {seed}");
@@ -131,11 +151,38 @@ fn merges_are_symmetric_lose_nothing_and_point_at_the_head() {
                 for mark in head_new.iter().chain(&yours_new) {
                     assert!(lines.contains(&mark.as_str()), "seed {seed}: lost {mark}");
                 }
+                // Never two lines glued into one: every line is a base line or an inserted one.
+                for line in &lines {
+                    let known = base.iter().chain(&head_new).chain(&yours_new);
+                    assert!(
+                        known.into_iter().any(|l| l == line),
+                        "seed {seed}: glued {line:?} in {text:?}"
+                    );
+                }
+                // The ending follows the side that changed it.
+                let ends = |s: &str| s.is_empty() || s.ends_with('\n');
+                let want = if ends(&y) == ends(&b) {
+                    ends(&h)
+                } else {
+                    ends(&y)
+                };
+                if !text.is_empty() {
+                    assert_eq!(
+                        text.ends_with('\n'),
+                        want,
+                        "seed {seed}: ending of {text:?}"
+                    );
+                }
             }
             Merge::Overlap(regions) => {
                 overlaps += 1;
                 for r in regions {
-                    let at: String = h.split_inclusive('\n').skip(r.line - 1).collect();
+                    let full = if h.is_empty() || h.ends_with('\n') {
+                        h.clone()
+                    } else {
+                        format!("{h}\n")
+                    };
+                    let at: String = full.split_inclusive('\n').skip(r.line - 1).collect();
                     assert!(at.starts_with(&r.head), "seed {seed}: {r:?} not in {h:?}");
                     assert_ne!(r.head, r.yours, "seed {seed}");
                 }

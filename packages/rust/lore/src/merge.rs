@@ -96,7 +96,9 @@ fn applied<'a>(
     out
 }
 
-/// Merges `base → head` and `base → yours`.
+/// Merges `base → head` and `base → yours`. Lines are compared without their final `\n`, so a
+/// text whose last line has none merges like one that has it; the merge then ends in a newline
+/// when the side that changed that ending says so (`yours` when both did).
 #[must_use]
 pub fn merge(base: &str, head: &str, yours: &str) -> Merge {
     if yours == base || head == yours {
@@ -105,6 +107,36 @@ pub fn merge(base: &str, head: &str, yours: &str) -> Merge {
     if head == base {
         return clean(yours, 0, None);
     }
+    let ends = |s: &str| s.is_empty() || s.ends_with('\n');
+    let full = |s: &str| {
+        if ends(s) {
+            s.to_owned()
+        } else {
+            format!("{s}\n")
+        }
+    };
+    let newline = if ends(yours) == ends(base) {
+        ends(head)
+    } else {
+        ends(yours)
+    };
+    match merge_lines(&full(base), &full(head), &full(yours)) {
+        Merge::Clean {
+            mut text,
+            head_lines,
+            head_at,
+        } => {
+            if !newline && text.ends_with('\n') {
+                text.pop();
+            }
+            clean(&text, head_lines, head_at)
+        }
+        overlap => overlap,
+    }
+}
+
+/// The merge of three texts that each end in `\n` (or are empty).
+fn merge_lines(base: &str, head: &str, yours: &str) -> Merge {
     let lines: Vec<&str> = base.split_inclusive('\n').collect();
     let mut all = changes(base, head, Side::Head);
     all.extend(changes(base, yours, Side::Yours));
