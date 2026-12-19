@@ -422,6 +422,7 @@ air_code="$(cd apps/core && core_env "$core_bin" pair 2>/dev/null | head -1)"
 air_token="$(curl -sf -H 'content-type: application/json' "$url/api/pair/claim" \
   --data "{\"code\":\"$air_code\",\"name\":\"air-mac\",\"kind\":\"app\",\"platform\":\"macos-arm64\"}" | py 'd["token"]')" \
   || fail "couldn't pair a second app"
+"$A" notes | grep -q "^No notes" || fail "a fresh Core lists notes: $("$A" notes)"
 note_id="$(printf '# Release\n## Before\n- one\n## What is new\n- two\n' | "$A" note new "Release 2.4" --json | py 'd["id"]')" \
   || fail "note new failed"
 "$A" note new "Harbor deploy" --json < <(printf 'Follow the [[Release 2.4]] list.\n') >/dev/null || fail "note new failed"
@@ -436,9 +437,17 @@ status="$(lore_call "$air_token" PATCH "/lore/notes/$note_id" "$(body 3 '# Relea
 [ "$status" = 409 ] || fail "the same line on both answered $status: $(cat "$T/lore.json")"
 [ "$(py '(d["conflict"]["regions"][0]["head"], d["conflict"]["regions"][0]["yours"], d["conflict"]["head"]["version"])' < "$T/lore.json")" = "('- 1\n', '- uno\n', 4)" ] \
   || fail "the 409 doesn't carry both sides: $(cat "$T/lore.json")"
-pass "a stale save from air-mac merged the laptop's line; the same line on both is a 409 with both"
+# Texts without a final newline: a line added after the last one stays its own line.
+raw() { python3 -c 'import json, sys; print(json.dumps({"base_version": int(sys.argv[1]), "body": sys.argv[2]}))' "$1" "$(printf '%b' "$2")"; }
+glue_id="$(printf 'a\nb' | "$A" note new "Glue" --json | py 'd["id"]')" || fail "note new failed"
+lore_call "$laptop_token" PATCH "/lore/notes/$glue_id" "$(raw 1 'a\nb\nc')" >/dev/null
+status="$(lore_call "$air_token" PATCH "/lore/notes/$glue_id" "$(raw 1 'A\nb')")"
+[ "$status" = 200 ] && [ "$(py 'd["body"]' < "$T/lore.json")" = "$(printf 'A\nb\nc')" ] \
+  || fail "a merge without final newlines glued lines ($status): $(cat "$T/lore.json")"
+pass "a stale save from air-mac merged the laptop's line; the same line on both is a 409 with both; no glued lines"
 
-"$A" notes --search three | grep -q "Release 2.4" || fail "search didn't find 'three': $("$A" notes --search three)"
+[ "$("$A" notes --search three --json | py '(d[0]["note"]["title"], d[0]["snippet"])')" = "('Release 2.4', 'three')" ] \
+  || fail "search didn't find 'three' on its own line: $("$A" notes --search three)"
 [ "$("$A" api GET "/lore/notes/$note_id/links" | py 'd["linked"][0]["note"]["title"]')" = "Harbor deploy" ] \
   || fail "no backlink from Harbor deploy"
 "$A" note show "release 2.4" | grep -q '^- 1$' || fail "note show didn't print the body"
