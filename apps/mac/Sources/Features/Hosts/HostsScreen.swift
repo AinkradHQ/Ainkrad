@@ -70,7 +70,10 @@ struct HostsScreen: View {
         .onChange(of: model.hosts.map(\.id)) { model.dropStale() }
         .onChange(of: shell.addHostRequest, initial: true) { model.answerAddHost(shell.addHostRequest) }
         .onChange(of: findFocused) { model.searching = findFocused }
-        .sheet(item: $model.draft) { _ in HostSheet() }
+        // Add Host is guided, step by step; Edit Host shows every field at once.
+        .sheet(item: $model.draft) { draft in
+            if draft.editing == nil { AddHostSheet() } else { HostSheet() }
+        }
         .sheet(item: $model.importing) { _ in HostImportSheet() }
         .sheet(isPresented: $model.keysShown) { KeysSheet() }
     }
@@ -129,6 +132,9 @@ enum HostsLayout {
     /// The quick view's recent sessions: three rows, their room kept while they load.
     static let quickSessionRows = 3
     static let quickSessions: CGFloat = 92
+    /// The guided Add Host sheet's width (the mockup's), and its New Group field.
+    static let addSheet: CGFloat = 520
+    static let newGroupField: CGFloat = 160
     /// How many recent sessions are asked for (Core keeps the last 50).
     static let recentSessions = 20
 }

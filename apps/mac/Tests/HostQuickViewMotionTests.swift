@@ -34,6 +34,8 @@ struct HostQuickViewMotionTests: TerminalFixtures {
         let window = NSWindow(
             contentRect: CGRect(x: -20_000, y: -20_000, width: 1400, height: 800), styleMask: [.borderless],
             backing: .buffered, defer: false)
+        // Closed by the test, released by Swift: AppKit must not release it too.
+        window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: root)
         window.orderFrontRegardless()
         return window

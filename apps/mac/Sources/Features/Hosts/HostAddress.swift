@@ -18,7 +18,8 @@ struct HostAddress: Equatable, Sendable {
         var words = typed.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isWhitespace)
             .map(String.init)
         guard !words.isEmpty else { return nil }
-        if words.first == "ssh" { words.removeFirst() }
+        let command = words.first == "ssh"
+        if command { words.removeFirst() }
         var address = HostAddress()
         var target: String?
         var login: String?
@@ -44,9 +45,12 @@ struct HostAddress: Equatable, Sendable {
                 }
             } else if target == nil {
                 target = word
-            } else {
+            } else if command {
                 // A command after the host (`ssh web-1 uptime`) isn't part of the host.
                 break
+            } else {
+                // Without `ssh`, a second word is a typo inside the address ("web 3.harbor.dev").
+                return .failure(.shape)
             }
             i += 1
         }
@@ -109,7 +113,7 @@ struct HostAddress: Equatable, Sendable {
 
     /// Why it can't be added, in words under the field.
     enum Problem: Error, Equatable, Sendable {
-        case noHost, host, user, port
+        case noHost, host, user, port, shape
 
         var words: String {
             switch self {
@@ -117,6 +121,7 @@ struct HostAddress: Equatable, Sendable {
             case .host: "A host name has letters, digits, dots and dashes, and starts with a letter or digit."
             case .user: "A user name has letters, digits, dots and dashes, and can’t start with a dash."
             case .port: "A port is a number from 1 to 65535."
+            case .shape: "Type it as user@host or user@host:port."
             }
         }
     }

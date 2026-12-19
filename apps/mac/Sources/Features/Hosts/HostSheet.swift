@@ -1,23 +1,21 @@
 import AinkradUI
 import SwiftUI
 
-/// Add Host and Edit Host (the mockup's sheet): one big field you type as you would after ssh, the small fields it
-/// fills (they stay editable and write back), the group and projects, how it signs in, and Advanced (jump host,
-/// forwards, allow-listed options), folded with a summary once set. Return adds; ⌘Return adds and connects.
+/// Edit Host: every field of a host at once (Add Host is the guided `AddHostSheet`). The big field you'd type after ssh,
+/// the small fields it fills (they stay editable and write back), the group and projects, how it signs in, and Advanced
+/// (jump host, forwards, allow-listed options), folded with a summary once set. Return saves.
 struct HostSheet: View {
     @Environment(HostsModel.self) private var model
     @State private var newGroup = false
     @State private var making = false
-    @FocusState private var typing: Bool
 
     private static let newGroupTag = "\u{0}new"
 
     var body: some View {
         if let draft = model.draft {
-            let editing = draft.editing != nil
             CoreSheet(
-                editing ? "Edit Host" : "Add Host", symbol: editing ? "pencil" : "plus",
-                subtitle: "Type it the way you’d type it after ssh.", width: CoreSheetWidth.wide
+                "Edit Host", symbol: "pencil", subtitle: "Type it the way you’d type it after ssh.",
+                width: CoreSheetWidth.wide
             ) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.s3) {
@@ -26,25 +24,20 @@ struct HostSheet: View {
                         keyChoice(draft)
                         advanced(draft)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                // A scroll view takes its content's ideal width (every chip on one line, the menus at full width),
+                // which ran the fields past the sheet's right edge: it gets the sheet's own content width.
+                .frame(width: CoreSheetWidth.wide - Space.s5 * 2)
                 .scrollIndicators(.automatic)
                 .frame(maxHeight: HostsLayout.sheetScroll)
                 .fixedSize(horizontal: false, vertical: true)
             } footer: {
                 CoreDialogFooter(
                     cancel: CoreAction("Cancel", key: .cancel) { model.draft = nil },
-                    // Greyed out while something can't be added; each reason shows where it is.
-                    primary: CoreAction(editing ? "Save" : "Add Host", key: .primary, enabled: draft.canSave) {
-                        model.save()
-                    },
-                    alternate: editing
-                        ? nil
-                        : CoreAction("Add and Connect", key: .command, enabled: draft.canSave) {
-                            model.save(connecting: true)
-                        }
-                )
+                    // Greyed out while something can't be saved; each reason shows where it is.
+                    primary: CoreAction("Save", key: .primary, enabled: draft.canSave) { model.save() })
             }
-            .onAppear { typing = !editing }
         }
     }
 
@@ -68,7 +61,6 @@ struct HostSheet: View {
             CoreTextField(
                 "", placeholder: "deploy@web-1.example.com:22", text: typed, mono: true, prefix: "ssh"
             )
-            .focused(by: $typing)
             .onSubmit { model.save() }
             .accessibilityLabel("Address, as typed after ssh")
             if let problem = draft.addressProblem, !draft.typed.isEmpty { CoreFieldError(problem.words) }
@@ -87,30 +79,23 @@ struct HostSheet: View {
                 }
             })
         let name = Binding(get: { model.draft?.fields.name ?? "" }, set: { text in model.editDraft { $0.name(text) } })
-        return Grid(alignment: .leading, horizontalSpacing: Space.s3, verticalSpacing: Space.s2) {
-            GridRow {
-                hostFieldLabel("Name")
-                CoreTextField(
-                    "", placeholder: draft.fields.hostname.isEmpty ? "web-1" : draft.fields.hostname, text: name)
-            }
-            GridRow {
-                hostFieldLabel("Address")
+        // Rows of a fixed label and a field that takes the rest, inside the sheet: a Grid sized its field column to
+        // its widest cell's ideal width and ran the fields past the sheet's right edge.
+        return VStack(alignment: .leading, spacing: Space.s2) {
+            row("Name") { CoreTextField("", placeholder: draft.fields.hostname, text: name) }
+            row("Address") {
                 HStack(spacing: Space.s1h) {
                     CoreTextField("", placeholder: "user", text: binding(\.user), mono: true)
-                        .frame(minWidth: HostsLayout.userField)
+                        .frame(width: HostsLayout.userField)
                     Text("@").foregroundStyle(GlassInk.tertiary)
-                    CoreTextField("", placeholder: "host", text: binding(\.hostname), mono: true).layoutPriority(1)
+                    CoreTextField("", placeholder: "host", text: binding(\.hostname), mono: true)
                     Text(":").foregroundStyle(GlassInk.tertiary)
                     CoreTextField("", placeholder: "22", text: port, mono: true).frame(width: HostsLayout.portField)
                 }
             }
-            GridRow {
-                hostFieldLabel("Group")
-                group(draft)
-            }
+            row("Group") { group(draft) }
             if !model.stores.projects.records.isEmpty {
-                GridRow {
-                    hostFieldLabel("Projects")
+                row("Projects") {
                     // A host is in any number of projects: each chip turns on and off.
                     CoreFlow(spacing: Space.s1h) {
                         ForEach(model.stores.projects.records) { project in
@@ -127,6 +112,14 @@ struct HostSheet: View {
                     }
                 }
             }
+        }
+    }
+
+    /// A label in the left column and its field taking the rest of the row.
+    private func row(_ label: String, @ViewBuilder field: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: Space.s3) {
+            hostFieldLabel(label)
+            field().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

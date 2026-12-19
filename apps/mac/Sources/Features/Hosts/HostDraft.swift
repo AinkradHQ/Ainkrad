@@ -3,7 +3,26 @@ import Foundation
 /// Add Host and Edit Host's choices: the one big field, and the small fields it fills, which stay editable and write
 /// back into it. The name follows the host until the person types one of their own.
 struct HostDraft: Identifiable, Equatable {
+    /// Add Host's steps (the guided sheet): where it is, how it signs in, where it belongs (and its more options), then
+    /// the review. Edit Host shows every field at once and never moves.
+    enum Step: Hashable, Sendable {
+        case address, signIn, belongs, more, review
+
+        /// Its place on the step track (More options is part of Belongs).
+        var track: Int {
+            switch self {
+            case .address: 0
+            case .signIn: 1
+            case .belongs, .more: 2
+            case .review: 3
+            }
+        }
+
+        static let titles = ["Where", "Sign in", "Belongs", "Review"]
+    }
+
     let id = UUID()
+    var step = Step.address
     /// The host being edited; nil adds one.
     var editing: String?
     var typed = ""
@@ -73,6 +92,25 @@ struct HostDraft: Identifiable, Equatable {
                 || !HostAddress.validHost($0.remoteHost)
         }
         return bad ? "Each forward needs a local port and a far host:port, ports from 1 to 65535." : nil
+    }
+
+    /// Continue: the next step, once the address can be added (every step past the first is optional).
+    mutating func forward() {
+        guard addressProblem == nil else { return }
+        switch step {
+        case .address: step = .signIn
+        case .signIn: step = .belongs
+        case .belongs, .more, .review: step = .review
+        }
+    }
+
+    /// Back: the step before (Review goes back to Belongs; More options too).
+    mutating func backward() {
+        switch step {
+        case .address, .signIn: step = .address
+        case .belongs: step = .signIn
+        case .more, .review: step = .belongs
+        }
     }
 
     /// Add (and Save) wait until nothing is wrong; each problem is said where it is.

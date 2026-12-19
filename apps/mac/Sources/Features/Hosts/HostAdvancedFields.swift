@@ -1,28 +1,28 @@
 import AinkradUI
 import SwiftUI
 
-/// Add Host's Advanced, open: the jump host (ProxyJump), local port forwards (`ssh -L`) and extra options from the
+/// Add Host's More options and Edit Host's Advanced: the jump host (ProxyJump), local port forwards (`ssh -L`) and extra options from the
 /// allow-list. A local view only to keep the sheet short; every field is a shared one.
 struct HostAdvancedFields: View {
     @Environment(HostsModel.self) private var model
-
-    private static let none = ""
 
     var body: some View {
         if let draft = model.draft {
             Grid(alignment: .topLeading, horizontalSpacing: Space.s3, verticalSpacing: Space.s3) {
                 GridRow {
                     hostFieldLabel("Jump host")
-                    CoreSelect(
-                        nil,
-                        selection: Binding(
-                            get: { model.draft?.fields.jumpHostID ?? Self.none },
-                            set: { id in model.editDraft { $0.fields.jumpHostID = id == Self.none ? nil : id } }),
-                        options: [CoreSelectOption(Self.none, "None, connect straight")]
-                            + model.hosts.filter { $0.id != draft.editing }.map {
-                                CoreSelectOption($0.id, $0.name, symbol: HostWords.symbol(os: $0.os))
-                            },
-                        accessibilityLabel: "Jump host")
+                    // Chips, as the mockup: None, then each other host; the route picture grows with the pick.
+                    CoreFlow(spacing: Space.s1h) {
+                        CoreTokenChip("None", on: draft.fields.jumpHostID == nil) {
+                            model.editDraft { $0.fields.jumpHostID = nil }
+                        }
+                        ForEach(model.hosts.filter { $0.id != draft.editing }) { host in
+                            CoreTokenChip(host.name, on: draft.fields.jumpHostID == host.id) {
+                                model.editDraft { $0.fields.jumpHostID = host.id }
+                            }
+                            .help(HostWords.target(host.fields))
+                        }
+                    }
                 }
                 GridRow {
                     hostFieldLabel("Port forwards")

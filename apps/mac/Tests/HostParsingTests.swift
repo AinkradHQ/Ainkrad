@@ -41,6 +41,9 @@ struct HostParsingTests {
         #expect(problem("-oProxyCommand=touch") == .noHost)
         #expect(problem("deploy@-oProxyCommand=x") == .host)
         #expect(problem("dep$loy@web") == .user)
+        // Without ssh, a second word is a typo inside the address; after ssh it is a command and is left out.
+        #expect(problem("deploy@web 3.harbor.dev") == .shape)
+        #expect(parse("ssh web-1 uptime")?.hostname == "web-1")
         #expect(problem("-x@web") == .noHost)
         #expect(problem("deploy@web:70000") == .port)
         #expect(problem("ssh -p abc web") == .port)
