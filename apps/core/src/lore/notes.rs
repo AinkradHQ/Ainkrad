@@ -5,6 +5,7 @@ use ainkrad_protocol::api::{self, ErrorBody, ErrorCode};
 use laravel::db;
 use laravel::model::update;
 use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 
 use super::{By, Draft, announce, derive, full, index_links, record};
 use crate::event_log;
@@ -222,6 +223,15 @@ pub async fn restore(mut note: Note) -> laravel::Result<api::Note> {
             .await?;
             super::folders::announce("note_folder.restored", &folder).await?;
         }
+        // A newer today note holds its day: it comes back as an ordinary note.
+        if let Some(day) = note.day
+            && Note::query()
+                .filter(Note::day.eq(day) & Note::deleted_at.is_null() & Note::id.ne(&note.id))
+                .exists()
+                .await?
+        {
+            update!(note { day: None::<Date> }).await?;
+        }
         update!(note {
             deleted_at: None::<Timestamp>
         })
@@ -234,7 +244,7 @@ pub async fn restore(mut note: Note) -> laravel::Result<api::Note> {
         if db::is_unique_violation(&error) {
             problem(
                 409,
-                "Another note or folder took its place: rename that first.",
+                "A live folder has its folder's name now: rename that folder, then restore.",
             )
         } else {
             error

@@ -1,6 +1,7 @@
 use ainkrad_protocol::api;
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
+use laravel::time::civil::Date;
 use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::lore::notes::{self, Edit, Saved};
@@ -41,6 +42,9 @@ pub struct NewNote {
     folder_id: Option<String>,
     #[validate(max_length(64))]
     template_id: Option<String>,
+    /// The client's date, YYYY-MM-DD, for a template's `{{date}}`; Core's UTC date otherwise.
+    #[validate(regex(r"\A\d{4}-\d{2}-\d{2}\z").message("A date is YYYY-MM-DD."))]
+    date: Option<String>,
     pinned: Option<bool>,
 }
 
@@ -96,6 +100,14 @@ pub async fn store(
     }
     let body = lore::normalized(input.body.as_deref().unwrap_or_default());
     lore::check_body(&mut errors, "body", &body);
+    let day = match input.date.as_deref().map(str::parse::<Date>) {
+        Some(Ok(day)) => day,
+        Some(Err(_)) => {
+            errors.add("date", "That isn't a day on the calendar.");
+            seed::utc_today()
+        }
+        None => seed::utc_today(),
+    };
     if !errors.is_empty() {
         return Err(errors.into());
     }
@@ -106,7 +118,7 @@ pub async fn store(
         .unwrap_or_else(|| "Untitled".into());
     let body = match &input.template_id {
         Some(id) => {
-            let today = seed::utc_today();
+            let today = day;
             seed::filled(
                 &seed::template(id, "template_id").await?.body,
                 &title,

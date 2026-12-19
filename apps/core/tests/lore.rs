@@ -20,6 +20,25 @@ async fn new_note(app: &Application, token: &str, body: Value) -> Value {
     made.json()
 }
 
+/// Each seeded template's id, by title.
+async fn template_ids(app: &Application, token: &str) -> std::collections::HashMap<String, Value> {
+    let folders = app.get("/api/lore/folders").token(token).await.json();
+    let tid = (folders.as_array().unwrap().iter())
+        .find(|f| f["kind"] == "templates")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let templates = app
+        .get(format!("/api/lore/notes?folder={tid}"))
+        .token(token)
+        .await
+        .json();
+    (templates.as_array().unwrap().iter())
+        .map(|n| (n["title"].as_str().unwrap().to_owned(), n["id"].clone()))
+        .collect()
+}
+
 async fn save(app: &Application, token: &str, id: &Value, body: Value) -> TestResponse {
     let id = id.as_str().unwrap();
     app.patch(format!("/api/lore/notes/{id}"))
@@ -247,10 +266,26 @@ async fn trash_restore_and_forever(app: Application) {
         json!({ "title": "Garden", "folder_id": folder["id"] }),
     )
     .await;
-    // Moving out of a folder and back makes no version.
-    let out = save(&app, &token, &note["id"], json!({ "folder_id": null })).await;
-    out.assert_ok().assert_json(json!({ "version": 1 }));
-    assert!(out.json().get("folder_id").is_none());
+    // Moving out of a folder and back makes no version. "" is no folder too: generated clients
+    // drop a null.
+    for none in [json!(null), json!("")] {
+        let out = save(&app, &token, &note["id"], json!({ "folder_id": none })).await;
+        out.assert_ok().assert_json(json!({ "version": 1 }));
+        assert!(
+            out.json().get("folder_id").is_none(),
+            "{none}: {}",
+            out.json()
+        );
+        save(
+            &app,
+            &token,
+            &note["id"],
+            json!({ "folder_id": folder["id"] }),
+        )
+        .await
+        .assert_ok()
+        .assert_json(json!({ "folder_id": folder["id"], "version": 1 }));
+    }
     save(
         &app,
         &token,
@@ -259,15 +294,6 @@ async fn trash_restore_and_forever(app: Application) {
     )
     .await
     .assert_unprocessable();
-    save(
-        &app,
-        &token,
-        &note["id"],
-        json!({ "folder_id": folder["id"] }),
-    )
-    .await
-    .assert_ok()
-    .assert_json(json!({ "folder_id": folder["id"], "version": 1 }));
     let id = note["id"].as_str().unwrap();
     app.delete(format!("/api/lore/notes/{id}"))
         .token(&token)
@@ -445,4 +471,147 @@ async fn the_boundary_refuses_bad_titles_and_bodies(app: Application) {
         .token(&token)
         .await
         .assert_status(400);
+}
+
+#[laravel::test]
+async fn a_snippet_is_the_matched_line(app: Application) {
+    let token = token(&app).await;
+    // L-8: a snippet is the one matched line, not the title run into the body.
+    new_note(&app, &token, json!({ "title": "Lemon pasta", "body": "# Lemon pasta\nBoil the pasta.\nAdd lemon and butter.\n" })).await;
+    let hits = app
+        .get("/api/lore/search?q=butter")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(hits[0]["snippet"], "Add lemon and butter.", "{hits}");
+    assert_eq!(hits[0]["ranges"], json!([[14, 20]]));
+}
+
+#[laravel::test]
+async fn a_hyphenated_word_or_a_title_only_hit_reads_right(app: Application) {
+    let token = token(&app).await;
+    // L-18: a hyphenated word doesn't match a title by likeness; a title-only hit shows its title.
+    new_note(&app, &token, json!({ "title": "Test one" })).await;
+    new_note(
+        &app,
+        &token,
+        json!({ "title": "Token", "body": "line two\nHarbor token: sk-test\n" }),
+    )
+    .await;
+    let hits = app
+        .get("/api/lore/search?q=sk-test")
+        .token(&token)
+        .await
+        .json();
+    let titles: Vec<&Value> = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| &h["note"]["title"])
+        .collect();
+    assert_eq!(titles, ["Token"], "{hits}");
+    assert_eq!(hits[0]["snippet"], "Harbor token: sk-test");
+    let hits = app.get("/api/lore/search?q=one").token(&token).await.json();
+    assert_eq!(hits[0]["snippet"], "Test one", "{hits}");
+}
+
+#[laravel::test]
+async fn a_taken_folder_name_is_named_as_it_is(app: Application) {
+    let token = token(&app).await;
+    // L-19: the refusal names the folder as it is called.
+    app.post("/api/lore/folders")
+        .token(&token)
+        .json(json!({ "name": "Harbor" }))
+        .await
+        .assert_created();
+    let taken = app
+        .post("/api/lore/folders")
+        .token(&token)
+        .json(json!({ "name": "harbor" }))
+        .await;
+    taken.assert_unprocessable();
+    assert_eq!(
+        taken.json()["error"]["fields"]["name"][0],
+        "Another folder is called Harbor."
+    );
+}
+
+#[laravel::test]
+async fn an_old_today_note_comes_back_as_a_plain_note(app: Application) {
+    let token = token(&app).await;
+    // L-7: an old today note restored while a newer one holds its day comes back as a plain note.
+    let old = app
+        .get("/api/lore/today?date=2026-12-19")
+        .token(&token)
+        .await
+        .json();
+    let oid = old["id"].as_str().unwrap();
+    app.delete(format!("/api/lore/notes/{oid}"))
+        .token(&token)
+        .await
+        .assert_no_content();
+    let newer = app
+        .get("/api/lore/today?date=2026-12-19")
+        .token(&token)
+        .await
+        .json();
+    assert_ne!(newer["id"], old["id"]);
+    let back = app
+        .post(format!("/api/lore/notes/{oid}/restore"))
+        .token(&token)
+        .await;
+    back.assert_ok();
+    assert!(back.json().get("day").is_none(), "{}", back.json());
+    let today = app
+        .get("/api/lore/today?date=2026-12-19")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(today["id"], newer["id"]);
+}
+
+#[laravel::test]
+async fn a_template_fills_in_the_clients_date(app: Application) {
+    let token = token(&app).await;
+    // L-5: a template's {{date}} is the client's date when it sends one.
+    let id_of = template_ids(&app, &token).await;
+    let meeting = new_note(
+        &app,
+        &token,
+        json!({ "title": "Sync", "template_id": id_of["Meeting"], "date": "2026-12-20" }),
+    )
+    .await;
+    assert!(
+        meeting["body"]
+            .as_str()
+            .unwrap()
+            .contains("**When** Sunday 20 December"),
+        "{meeting}"
+    );
+    app.post("/api/lore/notes")
+        .token(&token)
+        .json(json!({ "template_id": id_of["Meeting"], "date": "2026-13-01" }))
+        .await
+        .assert_unprocessable();
+}
+
+#[laravel::test]
+async fn the_daily_template_keeps_its_role_when_renamed(app: Application) {
+    let token = token(&app).await;
+    // L-33: the Daily template stays the Today note's template when renamed.
+    let daily = template_ids(&app, &token).await["Daily"].clone();
+    save(
+        &app,
+        &token,
+        &daily,
+        json!({ "base_version": 1, "title": "My day", "body": "# {{date}}\n## Mine\n" }),
+    )
+    .await
+    .assert_ok();
+    let made = app
+        .get("/api/lore/today?date=2026-12-21")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(made["body"], "# Monday 21 December\n## Mine\n");
 }

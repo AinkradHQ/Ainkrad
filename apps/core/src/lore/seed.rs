@@ -4,7 +4,7 @@
 
 use ainkrad_protocol::ids::NoteFolderId;
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::time::civil::Date;
 use laravel::validation::InvalidInput;
 
@@ -47,7 +47,13 @@ pub async fn seed() -> laravel::Result<()> {
                 pinned: false,
                 day: None,
             };
-            super::create(draft, &By::core()).await?;
+            let mut note = super::create(draft, &By::core()).await?;
+            if title == "Daily" {
+                update!(note {
+                    role: Some("daily".to_owned())
+                })
+                .await?;
+            }
         }
         Ok(())
     })
@@ -140,16 +146,14 @@ async fn live_day(day: Date) -> laravel::Result<Option<Note>> {
         .await
 }
 
-/// The live note titled Daily in Templates.
+/// The seeded Daily template, by its role: renaming it keeps it the Today note's template.
 async fn daily_template() -> laravel::Result<Option<Note>> {
     let Some(templates) = folder("templates").await? else {
         return Ok(None);
     };
     Note::query()
         .filter(
-            Note::folder_id.eq(&templates.id)
-                & Note::title.eq("Daily")
-                & Note::deleted_at.is_null(),
+            Note::folder_id.eq(&templates.id) & Note::role.eq("daily") & Note::deleted_at.is_null(),
         )
         .first()
         .await

@@ -14,6 +14,12 @@ use crate::models::Note;
 /// Marks around a match in `ts_headline`'s answer: control characters never stored in a note.
 const START: char = '\u{1}';
 const STOP: char = '\u{2}';
+/// The longest snippet line, in characters.
+const LINE: usize = 200;
+/// How much of a body the snippet reads.
+const HEADLINE: i32 = 200_000;
+/// How close a title must be to a full-text query to match without its words (a typo).
+const FUZZY: f64 = 0.7;
 /// The most links or mentions shown.
 const MOST: usize = 50;
 
@@ -32,9 +38,7 @@ pub async fn search(
 ) -> laravel::Result<Vec<api::NoteHit>> {
     let limit = i64::try_from(limit).unwrap_or(100);
     let like = format!("%{}%", like_escaped(&q.to_lowercase()));
-    let options = format!(
-        "StartSel={START},StopSel={STOP},MaxFragments=1,MaxWords=24,MinWords=8,ShortWord=2,FragmentDelimiter=\" … \""
-    );
+    let options = format!("StartSel={START},StopSel={STOP},HighlightAll=true");
     let hits = if titles {
         db::query!(
             "SELECT id, NULL AS snippet FROM notes
@@ -50,18 +54,19 @@ pub async fn search(
         db::query!(
             "WITH q AS (SELECT websearch_to_tsquery('english', {q}) AS query),
              best AS (
-               SELECT n.id, n.body, n.updated_at,
+               SELECT n.id, n.title, n.body, n.updated_at,
                       (lower(n.title) = lower({q})) AS exact,
                       ts_rank(setweight(to_tsvector('english', n.title), 'A') || setweight(to_tsvector('english', n.body), 'B'), q.query)
                         + word_similarity(lower({q}), lower(n.title)) AS score
                FROM notes n, q
                WHERE ({trashed} OR n.deleted_at IS NULL)
                  AND ((setweight(to_tsvector('english', n.title), 'A') || setweight(to_tsvector('english', n.body), 'B')) @@ q.query
-                      OR lower(n.title) LIKE {like} OR lower({q}) <% lower(n.title))
+                      OR lower(n.title) LIKE {like}
+                      OR (lower({q}) <% lower(n.title) AND word_similarity(lower({q}), lower(n.title)) >= {FUZZY}))
                ORDER BY exact DESC, score DESC, n.updated_at DESC
                LIMIT {limit})
              SELECT best.id, ts_headline('english',
-                      regexp_replace(best.body, '^[ \\t]*(#{{1,6}}[ \\t]+|[-*][ \\t]+\\[[ xX]\\][ \\t]+|[-*][ \\t]+|>[ \\t]+)', '', 'gn'),
+                      best.title || E'\\n' || regexp_replace(left(best.body, {HEADLINE}), '^[ \\t]*(#{{1,6}}[ \\t]+|[-*][ \\t]+\\[[ xX]\\][ \\t]+|[-*][ \\t]+|>[ \\t]+)', '', 'gn'),
                       q.query, {options}) AS snippet
              FROM best, q ORDER BY best.exact DESC, best.score DESC, best.updated_at DESC"
         )
@@ -75,9 +80,9 @@ pub async fn search(
         .iter()
         .zip(shown)
         .map(|(hit, note)| {
-            let (snippet, ranges) = match hit.snippet.as_deref().map(marked) {
-                Some((text, ranges)) if !ranges.is_empty() => (text, ranges),
-                _ => (note.preview.clone(), Vec::new()),
+            let (snippet, ranges) = match hit.snippet.as_deref() {
+                Some(raw) => matched_line(raw, &note.title),
+                None => (note.preview.clone(), Vec::new()),
             };
             api::NoteHit {
                 note,
@@ -86,6 +91,37 @@ pub async fn search(
             }
         })
         .collect())
+}
+
+/// The line of a highlighted `title \n body` that matched best (most marks; a body line over the
+/// title), cut to about [`LINE`] characters around its first match. The title when none did.
+fn matched_line(raw: &str, title: &str) -> (String, Vec<[u32; 2]>) {
+    let marks = |line: &str| line.matches(START).count();
+    let mut lines = raw.split('\n');
+    let first = lines.next().unwrap_or_default();
+    let best = lines
+        .filter(|l| marks(l) > 0 && !marked(l).0.eq_ignore_ascii_case(title.trim()))
+        .fold(None::<&str>, |best, l| match best {
+            Some(b) if marks(b) >= marks(l) => Some(b),
+            _ => Some(l),
+        })
+        .unwrap_or(first);
+    let chars: Vec<char> = best.chars().collect();
+    let at = chars.iter().position(|c| *c == START).unwrap_or(0);
+    let from = at.saturating_sub(LINE / 3);
+    let to = (from + LINE).min(chars.len());
+    let mut cut: String = chars[from..to].iter().collect();
+    if from > 0 {
+        cut.insert(0, '…');
+    }
+    if to < chars.len() {
+        cut.push('…');
+    }
+    let (text, ranges) = marked(&cut);
+    if text.is_empty() {
+        return (title.to_owned(), Vec::new());
+    }
+    (text, ranges)
 }
 
 /// The notes with these ids, in this order.

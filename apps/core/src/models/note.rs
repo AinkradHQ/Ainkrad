@@ -20,6 +20,8 @@ pub struct Note {
     pub tasks_total: i32,
     pub day: Option<Date>,
     pub updated_by: Option<String>,
+    /// `daily` for the seeded Daily template, which today's note starts from.
+    pub role: Option<String>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

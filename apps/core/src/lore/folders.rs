@@ -53,14 +53,13 @@ pub async fn show(folder: &NoteFolder) -> laravel::Result<api::NoteFolder> {
 async fn name_free(name: &str, me: Option<&str>) -> laravel::Result<()> {
     let me = me.unwrap_or("");
     let taken = db::query!(
-        "SELECT COUNT(*) FROM note_folders WHERE deleted_at IS NULL AND lower(name) = lower({name}) AND id <> {me}"
+        "SELECT name FROM note_folders WHERE deleted_at IS NULL AND lower(name) = lower({name}) AND id <> {me}"
     )
-    .scalar::<i64>()
-    .await?
-    .unwrap_or(0);
-    if taken > 0 {
+    .scalar::<String>()
+    .await?;
+    if let Some(taken) = taken {
         let mut errors = InvalidInput::new();
-        errors.add("name", format!("Another folder is called {name}."));
+        errors.add("name", format!("Another folder is called {taken}."));
         return Err(errors.into());
     }
     Ok(())
