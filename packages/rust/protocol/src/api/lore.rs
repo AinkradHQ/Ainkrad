@@ -222,7 +222,7 @@ pub struct NoteVersionBody {
 pub struct NoteHit {
     /// The note.
     pub note: NoteSummary,
-    /// One line or passage, on one line.
+    /// The one line that matched best, cut to about 200 characters.
     pub snippet: String,
     /// What matched: `[start, end)` in UTF-16 code units of `snippet`.
     #[serde(default)]

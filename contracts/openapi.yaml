@@ -1614,8 +1614,9 @@ paths:
       summary: Every live folder, by position
       description: |
         One level only. Core seeds the `daily` and `templates` folders (and the Daily, Meeting and Checklist
-        templates) the first time any Lore route is used; those two can be renamed but not deleted. Clients show
-        Daily first and Templates last, whatever their position.
+        templates) the first time any Lore route is used, a read included, so a fresh Core lists three notes: the
+        templates. Those two folders can be renamed but not deleted. Clients show Daily first and Templates last,
+        whatever their position.
       responses:
         "200":
           description: OK
@@ -1727,8 +1728,9 @@ paths:
       tags: [Lore]
       summary: Add a note, blank or from a template
       description: |
-        Version 1, saved with this device's name. From a template, the body is the template's with `{{title}}` and
-        `{{date}}` filled in (other `{{placeholders}}` stay for the person). Says `note.created`.
+        Version 1, saved with this device's name. From a template, the body is the template's with `{{title}}` (the
+        `title` sent, else "Untitled") and `{{date}}` (`date`, else Core's UTC date) filled in; other `{{placeholders}}`
+        stay for the person. Says `note.created`.
       requestBody:
         required: true
         content:
@@ -1817,7 +1819,7 @@ paths:
       operationId: restoreNote
       tags: [Lore]
       summary: Take a note out of Trash, back into its folder
-      description: "A deleted folder comes back with it. 409 when a live folder took its folder's name, or (a today note) another note holds its day. Says `note.restored` (and `note_folder.restored`)."
+      description: "A deleted folder comes back with it. A today note whose day another live note holds now comes back as an ordinary note (without `day`): Today stays the newer one. 409 when a live folder took its deleted folder's name. Says `note.restored` (and `note_folder.restored`)."
       responses:
         "200":
           description: Restored
@@ -1925,10 +1927,11 @@ paths:
       summary: Full-text search over titles and bodies, best first
       description: |
         `q` is read as a web search (`websearch_to_tsquery`, English stemming: words, "quoted phrases", `-word`, `or`).
-        Title matches rank first; a title that is close but not exact (trigram similarity) also matches, so typos
-        and `[[` picker prefixes find notes. Each hit's `snippet` is the matched line or passage (the preview when only
-        the title matched), with `ranges` over the matched words. With `titles=true`, only titles are searched
-        (for the `[[` picker), and `snippet` is the preview.
+        Title matches rank first; a title within a typo or two (trigram word similarity of 0.7) also matches. Each
+        hit's `snippet` is the one line that matched best (a body line over the title), cut to about 200 characters
+        around its first match with `…`, and Markdown markers removed; `ranges` cover the matched words. A hit on the
+        title alone shows the title. With `titles=true`, only titles are searched, more loosely (for the `[[` picker,
+        prefixes included), and `snippet` is the preview.
       parameters:
         - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
         - { name: titles, in: query, schema: { type: boolean, default: false } }
@@ -1951,8 +1954,9 @@ paths:
       summary: Today's note, made from the Daily template the first time it is asked for
       description: |
         The live note of the Daily folder whose `day` is `date`. When there is none, Core makes it: titled like
-        "Saturday 19 December", in the Daily folder, from `template_id` or else the Daily template (blank when that
-        was deleted), and says `note.created`. Ask with the client's own date: Core can't know the person's time zone.
+        "Saturday 19 December", in the Daily folder, from `template_id` or else the seeded Daily template (found by
+        what it is, so renaming it keeps it; Core's own text when it was deleted), and says `note.created`. Ask with
+        the client's own date: Core can't know the person's time zone.
       parameters:
         - { name: date, in: query, description: "YYYY-MM-DD; Core's UTC date when left out", schema: { type: string, format: date } }
         - { name: template_id, in: query, description: "A note of the Templates folder (Settings → Lore → Today note)", schema: { type: string } }
@@ -2635,6 +2639,7 @@ components:
         body: { type: string, maxLength: 1000000 }
         folder_id: { type: string, description: "A live folder; none when left out" }
         template_id: { type: string, description: "A note of the Templates folder" }
+        date: { type: string, format: date, description: "The client's own date (YYYY-MM-DD), for a template's `{{date}}`; Core's UTC date when left out" }
         pinned: { type: boolean, default: false }
     EditNote:
       type: object
@@ -2643,7 +2648,7 @@ components:
         base_version: { type: integer, minimum: 1 }
         title: { type: string, minLength: 1, maxLength: 200 }
         body: { type: string, maxLength: 1000000 }
-        folder_id: { type: [string, "null"], description: "A live folder, or null for none" }
+        folder_id: { type: [string, "null"], description: "A live folder; \"\" (or null) for none. Clients whose generated code drops a null send \"\"" }
         pinned: { type: boolean }
     NoteConflict:
       type: object
@@ -2699,7 +2704,7 @@ components:
       description: "A search hit, a backlink or a mention."
       properties:
         note: { $ref: "#/components/schemas/NoteSummary" }
-        snippet: { type: string, description: "One line or passage, on one line, up to about 200 characters" }
+        snippet: { type: string, description: "One line, up to about 200 characters (… where it was cut)" }
         ranges:
           type: array
           description: "What matched, as [start, end) offsets into snippet in UTF-16 code units (NSRange, JavaScript)"
