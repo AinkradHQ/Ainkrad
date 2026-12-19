@@ -27,6 +27,46 @@ public enum LoreMarkdown {
         return nil
     }
 
+    /// Where the title's words are (the first `# ` line after its marker), for Rename to select.
+    public static func titleRange(_ text: String) -> NSRange? {
+        for line in MarkdownLines.parse(text) {
+            if case .heading(1, let marker) = line.kind {
+                return NSRange(location: line.range.location + marker, length: line.range.length - marker)
+            }
+        }
+        return nil
+    }
+
+    /// The title a note saves with: its first `# ` line, else its first line of text; Markdown markers stripped, never
+    /// from inside a code block. Nil for a note with no text.
+    public static func saveTitle(_ text: String) -> String? {
+        for line in MarkdownLines.parse(text) {
+            if case .heading(1, let marker) = line.kind {
+                let words = plain(
+                    substring(text, NSRange(location: line.range.location + marker, length: line.range.length - marker))
+                )
+                if !words.trimmingCharacters(in: .whitespaces).isEmpty {
+                    return words.trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
+        for line in MarkdownLines.parse(text) {
+            switch line.kind {
+            case .blank, .fence, .code, .rule, .image, .tableRow: continue
+            default:
+                let words = plain(
+                    substring(
+                        text,
+                        NSRange(
+                            location: line.range.location + line.markerLength,
+                            length: line.range.length - line.markerLength))
+                ).trimmingCharacters(in: .whitespaces)
+                if !words.isEmpty { return words }
+            }
+        }
+        return nil
+    }
+
     /// Every heading 1–3 outside code, in order.
     public static func headings(_ text: String) -> [LoreHeading] {
         MarkdownLines.parse(text).compactMap { line in

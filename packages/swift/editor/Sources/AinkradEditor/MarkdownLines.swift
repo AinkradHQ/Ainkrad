@@ -130,7 +130,8 @@ enum MarkdownLines {
         guard line.hasPrefix("!["), line.hasSuffix(")"), let close = line.range(of: "](") else { return nil }
         let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<close.lowerBound])
         let url = String(line[close.upperBound..<line.index(before: line.endIndex)])
-        guard !url.isEmpty, !url.contains(" ") else { return nil }
+        // Only what the cache can load is a picture; anything else (ftp, a typo) stays a line of text.
+        guard !url.isEmpty, !url.contains(" "), ImageCache.loads(url) else { return nil }
         return (alt, url)
     }
 

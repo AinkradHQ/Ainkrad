@@ -65,6 +65,14 @@ public final class LoreEditorController {
         tv.jump(toHeading: offset)
     }
 
+    /// Rename: the title's words selected (the first `# ` line, without its marker), to type over.
+    public func selectTitle() {
+        guard let tv = textView else { return }
+        tv.window?.makeFirstResponder(tv)
+        tv.setSelectedRange(LoreMarkdown.titleRange(tv.string) ?? NSRange(location: 0, length: 0))
+        tv.scrollRangeToVisible(tv.selectedRange())
+    }
+
     public func focus() {
         guard let tv = textView else { return }
         tv.window?.makeFirstResponder(tv)
@@ -82,6 +90,9 @@ public final class LoreEditorController {
 
     func attach(_ tv: EditorTextView) {
         textView = tv
+        dismissedAt = nil
+        // A new note's caret: the dock shows what it is in, not the last note's tools.
+        DispatchQueue.main.async { [weak self, weak tv] in if let tv { self?.selectionChanged(in: tv) } }
         if let offset = pendingJump {
             pendingJump = nil
             DispatchQueue.main.async { tv.jump(toHeading: offset) }
@@ -101,6 +112,8 @@ public final class LoreEditorController {
             let trigger = LoreEdits.linkTrigger(text: tv.string, caret: selection.location),
             trigger.start != dismissedAt
         else {
+            // The `[[` that Esc closed is gone (deleted, or the caret left it): the next one opens the picker again.
+            if LoreEdits.linkTrigger(text: tv.string, caret: selection.location) == nil { dismissedAt = nil }
             if picker != nil { picker = nil }
             return
         }

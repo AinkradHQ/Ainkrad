@@ -89,8 +89,9 @@ final class EditorTextView: NSTextView {
         input.exists = { links.exists($0) }
         input.width = max(0, bounds.width - textContainerInset.width * 2)
         input.imageAspect = { [images] in images.aspect(for: $0) }
+        input.imageFailed = { [images] in images.failed(url: $0) }
         decorations = MarkdownStyler.style(storage, lines: lines, input: input, style: style)
-        for case .image(_, let url, _, _) in decorations { images.load(url) }
+        for case .image(_, let url, _, _) in decorations where !images.failed(url: url) { images.load(url) }
         applyLineWells(style)
         typingAttributes = [.font: style.bodyFont, .foregroundColor: style.ink]
         needsDisplay = true
@@ -226,7 +227,7 @@ final class EditorTextView: NSTextView {
             hover = link
             restyle()
         }
-        if link != nil || checkbox(at: point) != nil {
+        if link != nil || (isEditable && checkbox(at: point) != nil) {
             NSCursor.pointingHand.set()
         } else {
             super.mouseMoved(with: event)
@@ -350,6 +351,8 @@ final class EditorTextView: NSTextView {
         if let edit = LoreEdits.indent(text: string, selection: selectedRange(), outdent: false) {
             return perform(edit)
         }
+        // A selection across plain lines keeps its text: Tab only indents list items.
+        if selectedRange().length > 0 { return }
         super.insertTab(sender)
     }
 

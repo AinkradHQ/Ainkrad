@@ -22,6 +22,8 @@ struct StyleInput {
     var exists: (String) -> Bool = { _ in true }
     var width: CGFloat = 680
     var imageAspect: (String) -> CGFloat? = { _ in nil }
+    /// The picture at this URL couldn't be loaded: its line stays text.
+    var imageFailed: (String) -> Bool = { _ in false }
 }
 
 /// Styles a note's text storage for the live preview. Attributes only: the text itself is never changed, so every
@@ -138,7 +140,7 @@ enum MarkdownStyler {
                     out.append(.rule(line.range))
                 }
             case .image(let alt, let url):
-                if !shown {
+                if !shown, !input.imageFailed(url) {
                     hide(storage, line.full, style: s)
                     let width = min(input.width, 680)
                     let picture = (input.imageAspect(url).map { width * $0 } ?? width * 0.3).rounded()

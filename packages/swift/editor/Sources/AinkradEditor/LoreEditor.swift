@@ -141,6 +141,7 @@ struct EditorRepresentable: NSViewRepresentable {
             let length = (text as NSString).length
             tv.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
             tv.undoManager?.removeAllActions(withTarget: tv.textStorage as Any)
+            controller.selectionChanged(in: tv)
         }
         tv.restyle()
     }
