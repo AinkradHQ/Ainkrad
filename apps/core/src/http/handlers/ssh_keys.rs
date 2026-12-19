@@ -7,7 +7,8 @@ use crate::ssh_keys;
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewKey {
-    #[validate(required, max_length(100), unique(SshKey::name).message("Another key has that name."), not_regex(r"[\x00-\x1f\x7f]").message("A name can't hold control characters."))]
+    /// It also becomes a generated key's comment, after the key in `authorized_keys`.
+    #[validate(required.message("Give the key a name."), regex(r"\A[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}\z").message("Name a key with up to 64 letters, digits, ., _, - and @, not starting with -."), unique(SshKey::name).message("Another key has that name."))]
     name: String,
     /// An OpenSSH private key to import; one is generated when left out.
     #[validate(max_length(16384))]

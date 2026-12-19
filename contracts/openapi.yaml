@@ -1583,7 +1583,7 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { type: string, minLength: 1, maxLength: 100 }
+                name: { type: string, pattern: "^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}$", description: "Unique; up to 64 letters, digits, ., _, - and @, not starting with -. A generated key also carries it as its comment. Keys named before this rule keep their names" }
                 private_key: { type: string, maxLength: 16384 }
       responses:
         "201":

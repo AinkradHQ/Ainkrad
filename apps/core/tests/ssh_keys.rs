@@ -185,3 +185,34 @@ async fn keys_are_generated_or_imported_and_stay_encrypted_at_rest(app: Applicat
         ]
     );
 }
+
+#[laravel::test]
+async fn key_names_follow_a_rule_like_host_names(app: Application) {
+    let token = token(&app).await;
+    let refused = async |name: &str| {
+        let answer = app
+            .post("/api/ssh-keys")
+            .token(&token)
+            .json(json!({ "name": name }))
+            .await;
+        answer.assert_unprocessable();
+        answer.json()["error"]["fields"]["name"][0].clone()
+    };
+    let rule = "Name a key with up to 64 letters, digits, ., _, - and @, not starting with -.";
+    for bad in ["-ed25519", "my key", "a/b", "k\u{7}", &"k".repeat(65)] {
+        assert_eq!(refused(bad).await, rule, "{bad:?}");
+    }
+    assert_eq!(refused("").await, "Give the key a name.");
+    for good in [
+        "laptop",
+        "ahmed@studio-mac",
+        "deploy_2026.12",
+        &"k".repeat(64),
+    ] {
+        app.post("/api/ssh-keys")
+            .token(&token)
+            .json(json!({ "name": good }))
+            .await
+            .assert_created();
+    }
+}
