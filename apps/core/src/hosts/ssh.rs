@@ -125,10 +125,15 @@ pub fn command(target: &Login<'_>, jumps: &[Login<'_>]) -> Result<Exec, String> 
     }
     // `--`: whatever follows is the host, never an option.
     args.extend(["--".to_owned(), host.hostname.clone()]);
-    // ssh's first password prompt is answered with it; later tries (3 in all) are typed.
+    // ssh's first password prompt is answered with it; later tries (3 in all) are typed. No
+    // proxy of the machine user's own ssh config may run: its ssh would inherit the askpass,
+    // and another server would be offered the password. A command-line option wins over config.
     let password = target.password.filter(|_| host.auth == HostAuth::Password);
     if let Some(password) = password {
         files.push(file(ASKPASS_FILE, password.to_owned()));
+        let at = args.len() - 2;
+        let off = ["-o", "ProxyJump=none", "-o", "ProxyCommand=none"].map(String::from);
+        args.splice(at..at, off);
     }
     Ok(Exec {
         program: EXEC_PROGRAM.into(),

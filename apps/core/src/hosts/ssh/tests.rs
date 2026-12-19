@@ -258,6 +258,24 @@ fn a_stored_password_goes_as_a_private_file_for_the_machines_askpass() {
         !exec.args.iter().any(|a| a.contains("pass word")),
         "never in the arguments"
     );
+    // The machine user's own config can't send ssh through a proxy that would be asked too.
+    assert_eq!(
+        exec.args,
+        [
+            "-p",
+            "2222",
+            "-l",
+            "deploy",
+            "-o",
+            "PubkeyAuthentication=no",
+            "-o",
+            "ProxyJump=none",
+            "-o",
+            "ProxyCommand=none",
+            "--",
+            "web"
+        ]
+    );
     // Without one, or for a host that logs in another way, ssh just asks.
     assert!(!command(&login(&web), &[]).unwrap().askpass);
     let agent = host("web", None, HostAuth::Agent);

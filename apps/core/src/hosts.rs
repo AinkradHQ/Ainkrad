@@ -17,7 +17,7 @@ use crate::models::{AuthKind, Host, SshKey, Terminal};
 use crate::terminals::{self, NewTerminal};
 
 pub mod connections;
-mod passwords;
+pub mod passwords;
 pub mod reach;
 mod rules;
 pub mod ssh;
@@ -305,22 +305,28 @@ pub async fn connect(
     for hop in std::iter::once(host).chain(&jumps) {
         hops.push((show(hop).await?, key_of(hop).await?));
     }
-    // Only a host reached straight gets its stored password: a jump hop's ssh would be
-    // offered the same answer (validation refuses a password with a jump host).
+    // A stored password goes only to a host reached straight: every ssh started under this
+    // terminal shares its askpass, so a jump hop's would be offered it too. Validation refuses a
+    // password with a jump host, and `ssh::command` turns off the user's own config's proxies.
     let password = match jumps.is_empty() {
         true => passwords::for_connect(host).await?,
         false => None,
     };
-    let mut logins = (hops.iter()).map(|(host, key)| ssh::Login {
-        host,
+    let [(target, key), jump_hops @ ..] = hops.as_slice() else {
+        return Err(problem(500, "No host to connect to."));
+    };
+    let target = ssh::Login {
+        host: target,
         key: key.as_deref(),
-        password: None,
-    });
-    let mut target = logins
-        .next()
-        .ok_or_else(|| problem(500, "No host to connect to."))?;
-    target.password = password.as_deref();
-    let through: Vec<ssh::Login<'_>> = logins.collect();
+        password: password.as_deref(),
+    };
+    let through: Vec<ssh::Login<'_>> = (jump_hops.iter())
+        .map(|(host, key)| ssh::Login {
+            host,
+            key: key.as_deref(),
+            password: None,
+        })
+        .collect();
     let exec = ssh::command(&target, &through).map_err(|why| problem(409, why))?;
     let terminal = terminals::create(NewTerminal {
         runner_id,

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use ainkrad_protocol::api::{self, Forward, MAX_CELLS};
 use laravel::prelude::*;
-use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
+use laravel::validation::{InvalidInput, Rule, Rules, Sometimes, ValidatesRequest};
 
 use crate::hosts::{self, Draft};
 use crate::models::{AuthKind, Device, Host, Kind};
@@ -221,6 +221,18 @@ pub async fn store(Valid(input): Valid<NewHost>) -> laravel::Result<(StatusCode,
 pub async fn import(
     Valid(input): Valid<Import>,
 ) -> laravel::Result<(StatusCode, Json<Vec<api::Host>>)> {
+    // The framework trims strings it doesn't know are passwords, so a nested one would be
+    // stored changed: an import carries none, and a host gets its password once it's added.
+    let mut errors = InvalidInput::new();
+    for (i, host) in input.hosts.iter().enumerate() {
+        if host.password.is_some() {
+            let why = "Set a host's password after the import: an import doesn't carry one.";
+            errors.add(format!("hosts.{i}.password"), why);
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
     let drafts: Vec<Draft> = input
         .hosts
         .into_iter()

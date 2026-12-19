@@ -139,3 +139,45 @@ async fn a_password_is_only_for_a_password_host_reached_straight(app: Applicatio
         .assert_no_content();
     assert_eq!(app::models::HostPassword::query().count().await.unwrap(), 0);
 }
+
+#[laravel::test]
+async fn a_password_that_no_longer_decrypts_asks_to_be_entered_again(app: Application) {
+    let token = paired(&app, app::models::Kind::App).await.0;
+    let made = app
+        .post("/api/hosts")
+        .token(&token)
+        .json(json!({ "hostname": "web", "auth": { "kind": "password" }, "password": "s3cret" }))
+        .await
+        .json();
+    let id = made["id"].as_str().unwrap();
+    // As after APP_KEY changed: the stored value no longer decrypts.
+    laravel::db::table("host_passwords")
+        .filter(laravel::db::col("host_id").eq(id))
+        .update(laravel::db::values! { password: "not a ciphertext" })
+        .await
+        .unwrap();
+    let host = app::models::Host::find(id).await.unwrap().unwrap();
+    let error = app::hosts::passwords::for_connect(&host).await.unwrap_err();
+    assert_eq!(error.status().as_u16(), 409, "{error}");
+    assert!(error.to_string().contains("enter it again"), "{error}");
+}
+
+#[laravel::test]
+async fn an_import_carries_no_password(app: Application) {
+    let token = paired(&app, app::models::Kind::App).await.0;
+    let answer = app
+        .post("/api/hosts/import")
+        .token(&token)
+        .json(json!({ "hosts": [
+            { "hostname": "a" },
+            { "hostname": "b", "auth": { "kind": "password" }, "password": " padded " },
+        ] }))
+        .await;
+    answer.assert_unprocessable();
+    assert_eq!(
+        answer.json()["error"]["fields"]["hosts.1.password"][0],
+        "Set a host's password after the import: an import doesn't carry one."
+    );
+    assert!(!answer.json().to_string().contains("padded"));
+    assert_eq!(app.get("/api/hosts").token(&token).await.json(), json!([]));
+}

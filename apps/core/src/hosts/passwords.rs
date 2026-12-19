@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use laravel::db;
 use laravel::model::create;
 
 use crate::http::errors::problem;
@@ -44,13 +45,22 @@ pub async fn save(
     Ok(())
 }
 
-/// The password to answer ssh with, for a host that logs in with a stored one.
+/// The password to answer ssh with, for a host that logs in with a stored one. Read raw and
+/// decrypted here, so only a value that no longer decrypts (APP_KEY changed) asks the person
+/// to enter it again; a database failure stays Core's error.
 pub async fn for_connect(host: &Host) -> laravel::Result<Option<String>> {
     if host.auth != AuthKind::Password {
         return Ok(None);
     }
-    match HostPassword::find(host.id.as_str()).await {
-        Ok(found) => Ok(found.map(|p| p.password.to_string())),
+    let stored: Option<String> = db::table("host_passwords")
+        .filter(db::col("host_id").eq(&host.id))
+        .value("password")
+        .await?;
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    match laravel::crypt::decrypt_string(&stored) {
+        Ok(password) => Ok(Some(password)),
         Err(error) => {
             tracing::warn!(host = %host.id, %error, "couldn't read a password; was APP_KEY changed?");
             Err(problem(
