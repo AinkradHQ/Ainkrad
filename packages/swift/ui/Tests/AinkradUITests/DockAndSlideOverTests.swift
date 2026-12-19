@@ -34,6 +34,22 @@ struct DockAndSlideOverTests {
         #expect(prominent == (try png(button(.prominent, true), size: size)))
     }
 
+    /// The green create kind is its own fill; the prominent button stays the accent tile.
+    @Test func aCreateButtonIsGreenAndTheProminentOneIsUnchanged() throws {
+        let size = CGSize(width: 160, height: MacSize.controlLg)
+        func button(_ kind: CoreButtonKind) -> some View {
+            Button("New Note", systemImage: "plus") {}.buttonStyle(CoreButtonStyle(kind, size: .large))
+        }
+        let prominent = try png(button(.prominent), size: size)
+        let create = try png(button(.create), size: size)
+        #expect(prominent != create)
+        #expect(
+            prominent
+                == (try png(
+                    Button("New Note", systemImage: "plus") {}.buttonStyle(CoreButtonStyle(.prominent, size: .large)),
+                    size: size)))
+    }
+
     /// With nothing in it, a slide-over is its content alone; open, the panel takes its room beside it.
     @Test func aClosedSlideOverIsItsContent() throws {
         let size = CGSize(width: 600, height: 200)

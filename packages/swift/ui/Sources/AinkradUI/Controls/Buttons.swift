@@ -4,6 +4,8 @@ public enum CoreButtonKind: Sendable {
     case prominent, secondary, plain, danger
     /// Red ink and a red outline on a quiet fill: Delete, Revoke, Disconnect where a solid red tile would shout.
     case quietDanger
+    /// The one green button of an app whose design gives its main "make one" action green (Lore's New Note).
+    case create
 }
 public enum CoreButtonSize: Sendable {
     case small, medium, large
@@ -69,7 +71,7 @@ private struct CoreButtonBody<Label: View>: View {
     @Environment(\.corePalette) private var palette
 
     var body: some View {
-        let solid = kind == .prominent || kind == .danger
+        let solid = kind == .prominent || kind == .danger || kind == .create
         let ink = kind.ink(palette)
         HStack(spacing: Space.s2) {
             // The icon answers the pointer (the old Core app): it bounces when the pointer enters and when pressed.
@@ -121,6 +123,7 @@ private struct ButtonFill: View {
         switch kind {
         case .prominent: shape.fill(palette.accent.buttonFill.opacity(hover ? 0.9 : 1))
         case .danger: shape.fill(GlassInk.red.opacity(hover ? 0.9 : 1))
+        case .create: shape.fill(GlassInk.green.opacity(hover ? 0.9 : 1))
         case .secondary: shape.fill(hover ? GlassInk.wellHover : GlassInk.well)
         case .plain: shape.fill(hover ? GlassInk.wellHover : .clear)
         // Quiet danger: red words, a tint only on hover.
@@ -472,8 +475,17 @@ public struct CoreQuietPressStyle: ButtonStyle {
 extension CoreButtonKind {
     /// The accent button's own label, white on the red fill; the glass ink on the wells (dark by day).
     func ink(_ palette: Palette) -> Color {
-        self == .quietDanger
-            ? GlassInk.redInk
-            : self == .prominent ? palette.accent.buttonInk : self == .danger ? .white : GlassInk.primary
+        switch self {
+        case .quietDanger: GlassInk.redInk
+        case .prominent: palette.accent.buttonInk
+        case .danger: .white
+        // Dark green ink on the bright night green; white on the deeper day green (the mockups' `.btn.go`).
+        case .create: Self.createInk
+        default: GlassInk.primary
+        }
     }
+}
+
+extension CoreButtonKind {
+    static let createInk = GlassInk.adaptive(Color(hex: 0x06210F), day: .white)
 }
