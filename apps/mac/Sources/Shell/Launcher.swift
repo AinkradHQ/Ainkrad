@@ -3,7 +3,7 @@ import Foundation
 /// One launcher row: where it goes or what it does.
 struct LauncherEntry: Identifiable, Equatable {
     enum Group: Int, CaseIterable, Comparable {
-        case goTo, act, sessions, projects
+        case goTo, act, sessions, projects, hosts
 
         var title: String {
             switch self {
@@ -11,6 +11,7 @@ struct LauncherEntry: Identifiable, Equatable {
             case .act: "Do"
             case .sessions: "AI Sessions"
             case .projects: "Projects"
+            case .hosts: "Hosts"
             }
         }
 
@@ -56,7 +57,8 @@ struct LauncherRow: Identifiable, Equatable {
 }
 
 enum Launcher {
-    /// Everything the launcher offers right now, in group order: Go to · Do · AI Sessions · Projects.
+    /// Everything the launcher offers right now, in group order: Go to · Do · AI Sessions · Projects · Hosts (Return
+    /// connects).
     @MainActor static func entries(_ shell: ShellModel) -> [LauncherEntry] {
         var all = Route.allCases.map { route in
             LauncherEntry(
@@ -88,13 +90,19 @@ enum Launcher {
                     id: "project.\(project.id)", title: project.title, symbol: Route.projects.symbol,
                     group: .projects, keywords: [project.detail], target: .route(.projects)))
         }
+        for host in shell.hosts ?? [] {
+            all.append(
+                LauncherEntry(
+                    id: "host.\(host.id)", title: host.title, symbol: Route.hosts.symbol, group: .hosts,
+                    keywords: ["ssh", "connect", host.detail], target: .action(.connectHost(id: host.id))))
+        }
         return all
     }
 
     /// Extra words that find a command.
     private static let keywords: [ShellShortcut: [String]] = [
         .newSession: ["start", "agent", "run"], .newSessionAdvanced: ["start", "agent", "options"],
-        .addMachine: ["runner", "join", "install"],
+        .addMachine: ["runner", "join", "install"], .addHost: ["ssh", "server", "connect"],
         .newTerminal: ["shell", "console", "zsh", "bash"], .newTerminalAdvanced: ["shell", "console", "folder"],
         .newProject: ["repository", "repo", "create"],
         .keyboardShortcuts: ["keys", "help"], .showNotifications: ["bell", "asks", "questions"],

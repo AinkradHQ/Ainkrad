@@ -146,6 +146,19 @@ enum Prefs {
     static let terminalMachine = Pref(key: "mac.terminals.machine", initial: "")
     static let terminalSizes = 9...32
 
+    // MARK: Hosts
+
+    /// The shelf's last project filter (`HostFilter.raw`).
+    static let hostsFilter = Pref(key: "mac.hosts.filter", initial: "all")
+    /// The machine ssh runs on: Settings' default, and the last one picked on a host's page; "" is the first online.
+    static let hostsMachine = Pref(key: "mac.hosts.machine", initial: "")
+    /// Ask a machine whether each host is reachable when the shelf shows (at most once a minute per host).
+    static let hostsCheckOnShow = Pref(key: "mac.hosts.checkOnShow", initial: true)
+    /// A host's notes go to Core this long after the typing pauses.
+    static let hostsNotesSettle: Duration = .milliseconds(800)
+    /// A host checked this recently isn't asked again on show.
+    static let hostsCheckEvery: TimeInterval = 60
+
     // MARK: Lock
 
     /// Use Touch ID on the lock screen.

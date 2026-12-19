@@ -77,6 +77,31 @@ struct TerminalLinkTests: TerminalFixtures {
         link.detach()
     }
 
+    /// Bytes typed for the person (Install on Host…) wait for the link: sent once, after the screen's size; once it
+    /// is up, they go at once.
+    @Test func bytesSentBeforeAttachGoOnceAfterTheSize() async throws {
+        let socket = ScriptedSocket([size(80, 24, mine: true), live(0)], holdOpen: true)
+        let engine = FakeEngine()
+        engine.hasRealFrame = true
+        engine.size = (100, 30)
+        let link = TerminalLink(id: "t", open: { _ in socket }, engine: engine, sleep: { _ in })
+        link.layoutWait = .zero
+        link.sendOnAttach(Data("ssh-copy-id\r".utf8))
+        link.start()
+        try await until { await socket.inputs.count == 1 }
+        let order = await socket.sent.map { message -> String in
+            switch message {
+            case .text(let text): text.contains("resize") ? "size" : "text"
+            case .binary(let data): String(decoding: data, as: UTF8.self)
+            }
+        }
+        #expect(order.filter { $0 != "text" } == ["size", "ssh-copy-id\r"])
+        link.sendOnAttach(Data("ls\r".utf8))
+        try await until { await socket.inputs.count == 2 }
+        #expect(await socket.inputs == [Data("ssh-copy-id\r".utf8), Data("ls\r".utf8)])
+        link.detach()
+    }
+
     @Test func onlyARealFrameSendsItsSizeAndAFitStormSendsTheLastOne() async throws {
         let socket = ScriptedSocket([size(80, 24, mine: true), live(0)], holdOpen: true)
         let engine = FakeEngine()

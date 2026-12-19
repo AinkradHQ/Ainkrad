@@ -5,12 +5,17 @@ public typealias Project = Components.Schemas.Project
 public typealias Runner = Components.Schemas.Runner
 public typealias Login = Components.Schemas.LoginInfo
 public typealias GitHubConnection = Components.Schemas.GitHubConnection
+/// A place you SSH into (`Host` alone would be Foundation's).
+public typealias CoreHost = Components.Schemas.Host
+public typealias SshKey = Components.Schemas.SshKey
 
 extension Session: Identifiable {}
 extension Project: Identifiable {}
 extension Runner: Identifiable {}
 extension Login: Identifiable {}
 extension GitHubConnection: Identifiable {}
+extension CoreHost: Identifiable {}
+extension SshKey: Identifiable {}
 
 extension LiveStore.Rules where Record == Session {
     /// AI sessions, the most recently changed first.
@@ -89,6 +94,36 @@ extension LiveStore.Rules where Record == GitHubConnection {
     }
 }
 
+extension LiveStore.Rules where Record == CoreHost {
+    /// Hosts by name.
+    public static var hosts: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listHosts().ok.body.json }
+            },
+            upserts: ["host.created", "host.updated"],
+            removes: ["host.deleted"],
+            version: \.updatedAt,
+            order: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        )
+    }
+}
+
+extension LiveStore.Rules where Record == SshKey {
+    /// The keys Core keeps, by name. A key never changes once made (who uses it comes from the hosts).
+    public static var sshKeys: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listSshKeys().ok.body.json }
+            },
+            upserts: ["ssh_key.created"],
+            removes: ["ssh_key.deleted"],
+            version: \.createdAt,
+            order: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        )
+    }
+}
+
 /// Core's live records for one connection: what every screen lists. Load once, then feed it the event stream; a
 /// `.resync` reloads everything.
 @MainActor
@@ -99,6 +134,8 @@ public final class CoreStores {
     public let logins = LiveStore(.logins)
     public let github = LiveStore(.github)
     public let terminals = LiveStore(.terminals)
+    public let hosts = LiveStore(.hosts)
+    public let sshKeys = LiveStore(.sshKeys)
     /// Each terminal's last printed line, live.
     public let terminalLines = TerminalLines()
     /// The threads of the sessions opened so far.
@@ -112,7 +149,7 @@ public final class CoreStores {
     public init() {}
 
     /// The stores, one per kind of record, for loading each on its own.
-    enum Part: CaseIterable, Sendable { case sessions, projects, runners, logins, github, terminals }
+    enum Part: CaseIterable, Sendable { case sessions, projects, runners, logins, github, terminals, hosts, sshKeys }
 
     /// Loads every store from REST, side by side; the first failure is thrown (the others still load).
     public func reload(using connection: CoreConnection) async throws(CoreError) {
@@ -134,6 +171,8 @@ public final class CoreStores {
                     case .terminals:
                         try await terminals.reload(using: connection)
                         terminalLines.seed(terminals.records)
+                    case .hosts: try await hosts.reload(using: connection)
+                    case .sshKeys: try await sshKeys.reload(using: connection)
                     }
                     return (part, nil)
                 } catch {
@@ -157,6 +196,8 @@ public final class CoreStores {
         logins.apply(event)
         github.apply(event)
         terminals.apply(event)
+        hosts.apply(event)
+        sshKeys.apply(event)
         if event.kind == "github.login_failed" { github.refused(event) }
         histories.apply(event)
         onEvent?(event)

@@ -57,6 +57,7 @@ public struct CoreTextField: View {
             }
             .textFieldStyle(.plain)
             .coreFont(size: fieldSize, design: fieldDesign)
+            .coreTypedInk()
             .multilineTextAlignment(big ? .center : .leading)
             .coreFieldPlaceholder(
                 placeholder, empty: text.isEmpty, size: fieldSize, design: fieldDesign,
@@ -87,4 +88,10 @@ public struct CoreSecureField: View {
         self.field = field
     }
     public var body: some View { field }
+}
+
+extension View {
+    /// What was typed is always the primary ink, never the ink around the field (a sheet tints its content
+    /// secondary): only the placeholder is the quiet one. The one ink `CoreTextField` and `CoreTextArea` type in.
+    func coreTypedInk() -> some View { foregroundStyle(GlassInk.primary) }
 }

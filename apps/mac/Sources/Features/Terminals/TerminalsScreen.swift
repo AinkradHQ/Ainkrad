@@ -55,7 +55,7 @@ struct TerminalsScreen: View {
         // ⌘⌫ ends the highlighted or open terminal from the list or the rail; never a menu shortcut, which would fire in
         // a text field too (there ⌘⌫ deletes to the start of the line). The terminal well handles its own (the surface).
         .onKeyPress(.delete, phases: .down) { press in
-            guard press.modifiers == .command, focused,
+            guard press.modifiers.held == .command, focused,
                 let id = model.endTarget(firstResponder: NSApp.keyWindow?.firstResponder)
             else { return .ignored }
             model.askEnd(id)

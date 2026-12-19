@@ -12,6 +12,7 @@ struct AinkradMacApp: App {
     @State private var projects: ProjectsModel
     @State private var machines: MachinesModel
     @State private var terminals: TerminalsModel
+    @State private var hosts: HostsModel
     @State private var settingsModel: SettingsModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
@@ -94,6 +95,9 @@ struct AinkradMacApp: App {
             machines.open = id
             shell.go(.machines)
         }
+        let hosts = HostsModel.wired(shell: shell, stores: account.stores, terminals: terminals) {
+            [account] in account.connection
+        }
         shell.detachTerminal = { [terminals] in
             guard terminals.openID != nil else { return false }
             terminals.detach()
@@ -103,13 +107,17 @@ struct AinkradMacApp: App {
             if advanced { terminals.showSheet() } else { terminals.quickOpen() }
         }
         #if DEBUG
-        if CommandLine.arguments.contains("-shellPreview") { terminals.preview() }
+        if CommandLine.arguments.contains("-shellPreview") {
+            terminals.preview()
+            hosts.preview()
+        }
         #endif
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
-        account.stores.onEvent = { [projects, machines, terminals, settingsModel] event in
+        account.stores.onEvent = { [projects, machines, terminals, hosts, settingsModel] event in
             projects.heard(event)
             machines.heard(event)
             terminals.heard(event)
+            hosts.source.heard(event)
             settingsModel.heard(event)
             AppLog.note(event)
         }
@@ -139,13 +147,14 @@ struct AinkradMacApp: App {
         alerts.start()
         #if DEBUG
         DebugSnapshot.listen(
-            shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals,
+            shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals, hosts: hosts,
             settings: settingsModel)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
         _terminals = State(initialValue: terminals)
+        _hosts = State(initialValue: hosts)
         _settingsModel = State(initialValue: settingsModel)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
@@ -165,6 +174,7 @@ struct AinkradMacApp: App {
                     .environment(projects)
                     .environment(machines)
                     .environment(terminals)
+                    .environment(hosts)
                     .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
@@ -184,7 +194,8 @@ struct AinkradMacApp: App {
             ShellCommands(
                 shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
                 terminalMenu: TerminalMenuState(
-                    terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil))
+                    terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
+                hostMenu: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)), hosts: hosts)
         }
     }
 }
@@ -201,11 +212,13 @@ struct ShellCommands: Commands {
     let terminals: TerminalsModel
     /// The Terminal menu, and whether ⌘W detaches.
     let terminalMenu: TerminalMenuState
+    let hostMenu: HostMenuState
+    let hosts: HostsModel
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
         CommandGroup(replacing: .newItem) {
-            item(.newSession)
+            item(.newSession, title: hostMenu.inFront ? ShellShortcut.addHost.title : nil)
             item(.newSessionAdvanced)
             Divider()
             item(.newProject)
@@ -213,6 +226,8 @@ struct ShellCommands: Commands {
             Divider()
             item(.newTerminal)
             item(.newTerminalAdvanced)
+            Divider()
+            item(.addHost)
         }
         // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
         CommandGroup(replacing: .saveItem) { item(.closeWindow, title: terminalMenu.open ? "Detach Terminal" : nil) }
@@ -246,6 +261,7 @@ struct ShellCommands: Commands {
             Button("End Terminal…") { if let id = terminals.current?.id { terminals.askEnd(id) } }
                 .disabled(!terminalMenu.open)
         }
+        HostCommands(hosts: hosts, state: hostMenu)
     }
 
     @ViewBuilder private func items(_ group: ShellShortcut.Group, except: [ShellShortcut] = []) -> some View {

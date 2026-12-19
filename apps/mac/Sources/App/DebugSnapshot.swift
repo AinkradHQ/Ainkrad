@@ -20,11 +20,13 @@ import SwiftUI
 /// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
 ///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off), `termstat:` (every terminal
 ///   screen's state as JSON in `$TMPDIR/ainkrad-termstat.json`), `split:` (⌘D: split in two, or close the split).
+/// - Hosts: `hosts:` (the shelf), `host:<name>` (its quick view), `hostpage:<name>` (its page), `hosts:add`,
+///   `hosts:import` (reads this Mac's ~/.ssh/config), `hosts:keys`, `hostsfilter:<project name|all|none>`.
 /// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
-        terminals: TerminalsModel, settings: SettingsModel
+        terminals: TerminalsModel, hosts: HostsModel, settings: SettingsModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -101,6 +103,7 @@ enum DebugSnapshot {
                     case "split":
                         terminals.toggleSplit()
                         shell.go(.terminals)
+                    case "hosts", "host", "hostpage", "hostsfilter": walk(hosts, key: key, value: value, shell: shell)
                     case "theme":
                         if let theme = AppTheme(rawValue: value) {
                             UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
@@ -123,6 +126,27 @@ enum DebugSnapshot {
         ) { note in
             guard let path = note.object as? String else { return }
             MainActor.assumeIsolated { write(to: path) }
+        }
+    }
+
+    /// The Hosts walk: the shelf, a quick view, a page, a sheet, a filter.
+    @MainActor private static func walk(_ hosts: HostsModel, key: String, value: String, shell: ShellModel) {
+        let named = hosts.hosts.first { $0.name == value }?.id
+        shell.go(.hosts)
+        switch (key, value) {
+        case ("hosts", "add"): hosts.add()
+        case ("hosts", "import"): hosts.startImport()
+        case ("hosts", "keys"): hosts.keysShown = true
+        case ("hosts", _):
+            hosts.back()
+            hosts.quickID = nil
+        case ("host", _):
+            hosts.back()
+            if let named { hosts.glance(named) }
+        case ("hostpage", _): if let named { hosts.openPage(named) } else { hosts.back() }
+        default:
+            let project = hosts.stores.projects.records.first { $0.name == value }?.id
+            hosts.pick(project.map(HostFilter.project) ?? HostFilter(raw: value))
         }
     }
 

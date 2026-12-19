@@ -21,6 +21,7 @@ struct LauncherTests {
         let shell = ShellModel()
         shell.projects = [ShellItem(id: "p", title: "Harbor", detail: "example/harbor")]
         shell.running = [ShellItem(id: "s", title: "Fix the login", detail: "Harbor · claude")]
+        shell.hosts = [ShellItem(id: "h", title: "db-primary", detail: "ubuntu@10.0.4.12")]
         let groups = Launcher.rank(Launcher.entries(shell), query: "").map(\.entry.group)
         #expect(groups == groups.sorted())
         #expect(Set(groups) == Set(LauncherEntry.Group.allCases))

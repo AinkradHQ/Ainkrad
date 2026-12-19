@@ -312,14 +312,17 @@ public struct CoreDialogPanel<Content: View>: View {
     }
 }
 
-/// One action of a state card or dialog footer.
+/// One action of a state card or dialog footer. `enabled: false` greys it out and its key does nothing (Add Host while
+/// the address can't be read).
 public struct CoreAction {
     let title: String
     let key: ModalKey?
+    let enabled: Bool
     let run: () -> Void
-    public init(_ title: String, key: ModalKey? = nil, run: @escaping () -> Void) {
+    public init(_ title: String, key: ModalKey? = nil, enabled: Bool = true, run: @escaping () -> Void) {
         self.title = title
         self.key = key
+        self.enabled = enabled
         self.run = run
     }
 }
@@ -348,17 +351,17 @@ public struct CoreDialogFooter: View {
         HStack(spacing: Space.s2) {
             if let cancel {
                 Button(cancel.title, action: cancel.run).buttonStyle(CoreButtonStyle(.secondary))
-                    .modifier(OptionalKey(key: cancel.key))
+                    .modifier(OptionalKey(key: cancel.key)).disabled(!cancel.enabled)
             }
             Spacer(minLength: Space.s3)
             if let alternate {
                 Button(alternate.title) { if !busy { alternate.run() } }.buttonStyle(CoreButtonStyle(.secondary))
-                    .modifier(OptionalKey(key: alternate.key))
+                    .modifier(OptionalKey(key: alternate.key)).disabled(!alternate.enabled)
             }
             if let primary {
                 Button(primary.title) { if !busy { primary.run() } }
                     .buttonStyle(CoreButtonStyle(danger ? .danger : .prominent, busy: busy))
-                    .modifier(OptionalKey(key: primary.key))
+                    .modifier(OptionalKey(key: primary.key)).disabled(!primary.enabled)
             }
         }
     }

@@ -32,6 +32,10 @@ final class ShellFeed {
         shell.projects = stores.projects.records.map {
             ShellItem(id: $0.id, title: $0.name, detail: $0.repoUrl ?? "No repository")
         }
+        shell.hosts = stores.hosts.records.map {
+            // The address as every Hosts screen writes it: its port, an IPv6 host bracketed.
+            ShellItem(id: $0.id, title: $0.name, detail: HostWords.target(HostItem($0).fields))
+        }
         shell.machinesTotal = stores.runners.records.count
         shell.machinesOnline = stores.runners.records.count(where: \.online)
     }
