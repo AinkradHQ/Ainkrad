@@ -18,8 +18,13 @@ struct HostShelfView: View {
     @State private var stripRoom: CGFloat = 0
 
     var body: some View {
-        let quick = model.host(model.quickID)
-        HStack(alignment: .top, spacing: Space.s4) {
+        // One motion for opening and closing: the panel slides and fades in on transform and opacity, and the shelf
+        // narrows (or widens) once, on the same curve; its tiles move once, straight to their rows (`columns`). An open
+        // panel that switches host isn't part of it: its content crossfades in place.
+        CoreSlideOver(
+            id: model.host(model.quickID)?.id, compact: width == .narrow,
+            width: width == .wide ? HostsLayout.quickView : HostsLayout.quickViewMedium
+        ) {
             VStack(alignment: .leading, spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -46,36 +51,15 @@ struct HostShelfView: View {
                     }
                 }
             }
-            if let quick, width != .narrow {
-                panel(quick).frame(width: width == .wide ? HostsLayout.quickView : HostsLayout.quickViewMedium)
-                    .padding([.top, .trailing, .bottom], Space.s4)
-                    .transition(.coreSlideOver(from: .trailing, reduce: reduce))
-            }
+        } panel: { id in
+            if let host = model.host(id) { HostQuickView(host: host) }
         }
-        .overlay(alignment: .bottom) {
-            if let quick, width == .narrow {
-                panel(quick).padding(Space.s4).transition(.coreSlideOver(from: .bottom, reduce: reduce))
-            }
-        }
-        // One motion for opening and closing: the panel slides and fades in on transform and opacity, and the shelf
-        // narrows (or widens) once, on the same curve; its tiles move once, straight to their rows (`columns`). An open
-        // panel that switches host isn't part of it: its content crossfades in place (`panel`).
-        .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: model.quickID == nil)
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: {
             fullWidth = $0
         }
         .onChange(of: model.checkKey, initial: true) { model.checkOnShow() }
-    }
-
-    /// The quick view's island, which stays while the host in it changes; the content crossfades in place.
-    private func panel(_ host: HostItem) -> some View {
-        ZStack {
-            HostQuickView(host: host).id(host.id).transition(.opacity)
-        }
-        .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: host.id)
-        .coreIsland()
     }
 
     /// The quick view's width beside the shelf, with its gap and margin; none at 640, where it lies over the shelf.
