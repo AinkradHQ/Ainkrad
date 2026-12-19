@@ -21,53 +21,20 @@ struct TerminalsScreen: View {
     @Environment(TerminalsModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @FocusState private var findFocused: Bool
-
-    var body: some View {
-        TerminalStage(focused: focused) { width in
-            TerminalListView(width: width, findFocused: $findFocused)
-        }
-        .onKeyPress(.upArrow) { listKey { model.move(-1) } }
-        .onKeyPress(.downArrow) { listKey { model.move(1) } }
-        .onKeyPress(.return) { listKey { if let id = model.selection { model.open(id) } } }
-        .background {
-            Button("Find a Terminal") {
-                model.back()
-                findFocused = true
-            }
-            .keyboardShortcut(TerminalKey.find.shortcut)
-            .coreHiddenShortcuts(active: focused)
-        }
-        .sheet(item: Bindable(model).draft) { _ in NewTerminalSheet() }
-    }
-
-    private var focused: Bool { shell.takesKeys(.terminals) }
-
-    /// The list's arrows and Return, only while no text is being edited.
-    private func listKey(_ act: () -> Void) -> KeyPress.Result {
-        guard focused, model.openID == nil, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
-        act()
-        return .handled
-    }
-}
-
-/// What every place that opens terminals shares (Terminals, and Hosts with its own model): `list` until one opens,
-/// then the open view with its rail, Focus, the keys that act on it (⌘[, ⌃⌘S, ⌘1…⌘9, ⌘⌫, Esc in Focus) and End's
-/// confirm. `focused`: the window holding it is the focused one, so its keys act.
-struct TerminalStage<List: View>: View {
-    let focused: Bool
-    @ViewBuilder let list: (TerminalWidth) -> List
-    @Environment(TerminalsModel.self) private var model
-    /// The stage holds keyboard focus when its list shows, so the list's keys (set around it) reach it at once.
+    /// The screen holds keyboard focus when it shows, so ↑ ↓ ↩ reach the list at once.
     @FocusState private var focusedHere: Bool
 
     var body: some View {
+        @Bindable var model = model
         GeometryReader { proxy in
             let width = TerminalWidth(proxy.size.width)
             ZStack {
                 if model.openID == nil {
-                    list(width).transition(.opacity)
+                    TerminalListView(width: width, findFocused: $findFocused)
+                        .transition(.opacity)
                 } else {
-                    TerminalOpenView(width: width).transition(.opacity)
+                    TerminalOpenView(width: width)
+                        .transition(.opacity)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -80,8 +47,11 @@ struct TerminalStage<List: View>: View {
         .focused($focusedHere)
         .onAppear { if model.openID == nil { focusedHere = true } }
         .onChange(of: model.openID == nil) { _, list in if list { focusedHere = true } }
-        // In front: the terminal on screen is seen, so its "Bell rang" goes.
+        // Terminals came in front: the terminal on screen is seen, so its "Bell rang" goes.
         .onChange(of: focused, initial: true) { _, now in if now { model.cameToFront() } }
+        .onKeyPress(.upArrow) { listKey { model.move(-1) } }
+        .onKeyPress(.downArrow) { listKey { model.move(1) } }
+        .onKeyPress(.return) { listKey { if let id = model.selection { model.open(id) } } }
         // ⌘⌫ ends the highlighted or open terminal from the list or the rail; never a menu shortcut, which would fire in
         // a text field too (there ⌘⌫ deletes to the start of the line). The terminal well handles its own (the surface).
         .onKeyPress(.delete, phases: .down) { press in
@@ -100,19 +70,34 @@ struct TerminalStage<List: View>: View {
             return true
         }
         .background { keys }
+        .sheet(item: $model.draft) { _ in NewTerminalSheet() }
         .sheet(item: confirming) { item in EndTerminalSheet(item: item) }
     }
 
+    private var focused: Bool { shell.takesKeys(.terminals) }
+
     private var confirming: Binding<TerminalItem?> {
         Binding(get: { model.item(model.confirming) }, set: { model.confirming = $0?.id })
+    }
+
+    /// The list's arrows and Return, only while no text is being edited.
+    private func listKey(_ act: () -> Void) -> KeyPress.Result {
+        guard focused, model.openID == nil, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+        act()
+        return .handled
     }
 
     /// Window-scoped shortcuts as hidden buttons: they act only while this window is the focused one.
     private var keys: some View {
         let open = model.openID != nil
         return Group {
+            Button("Find a Terminal") {
+                model.back()
+                findFocused = true
+            }
+            .keyboardShortcut(TerminalKey.find.shortcut)
             Group {
-                Button("Back to All \(model.scope.title)") { model.back() }.keyboardShortcut(TerminalKey.back.shortcut)
+                Button("Back to All Terminals") { model.back() }.keyboardShortcut(TerminalKey.back.shortcut)
                 Button(model.sidebarTitle) { model.toggleRail() }.keyboardShortcut(TerminalKey.sidebar.shortcut)
             }
             .disabled(!open)

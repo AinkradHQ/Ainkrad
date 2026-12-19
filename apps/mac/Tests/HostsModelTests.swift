@@ -38,9 +38,8 @@ struct HostsModelTests: TerminalFixtures {
                 hostItem("h2", "web-1", group: "Harbor", projects: ["p1", "p2"]),
                 hostItem("h3", "pi", group: "Lab"),
             ])
-        let terminals = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
         return (
-            HostsModel(stores: stores, source: source, terminals: terminals, defaults: scratch.defaults), source,
+            HostsModel(stores: stores, source: source, defaults: scratch.defaults), source,
             scratch
         )
     }
@@ -66,7 +65,7 @@ struct HostsModelTests: TerminalFixtures {
         model.pick(.project("p1"))
         #expect(scratch.defaults.string(forKey: Prefs.hostsFilter.key) == "project:p1")
         let again = HostsModel(
-            stores: model.stores, source: model.source, terminals: model.terminals, defaults: scratch.defaults)
+            stores: model.stores, source: model.source, defaults: scratch.defaults)
         #expect(again.filter == .project("p1"))
         #expect(HostFilter(raw: "none") == .none && HostFilter(raw: "junk") == .all)
     }
@@ -240,21 +239,6 @@ struct HostsModelTests: TerminalFixtures {
         #expect(connected == "h1" && shell.route == .hosts)
     }
 
-    @Test func hostsOwnTerminalsListOnlyHostTerminalsByGroup() {
-        let (model, _, _) = model()
-        let stores = model.stores
-        var ssh = terminal("t1", age: 20)
-        ssh.hostId = "h3"
-        stores.terminals.load([ssh, terminal("t2", age: 10)])
-        let own = model.terminals
-        own.scope = TerminalScope(
-            title: "Hosts", includes: { stores.terminals[$0.id]?.hostId != nil },
-            groups: { HostsModel.railGroups($0, stores: stores, hosts: model.hosts) })
-        #expect(own.listed.map(\.id) == ["t1"])
-        #expect(own.railGroups.map(\.machine.name) == ["Lab"])
-        #expect(own.order.map(\.id) == ["t1"])
-    }
-
     /// Recent sessions are loaded again for the host an event is about: the host, or the host of its terminal.
     @Test func eventsNameTheHostWhoseSessionsChanged() throws {
         func event(_ kind: String, subject: String, data: some Encodable) throws -> Event {
@@ -288,21 +272,6 @@ struct HostsModelTests: TerminalFixtures {
     }
 
     // MARK: Audit fixes (2026-12-17)
-
-    /// H-1: after a connect and back, ⌘⌫ on the shelf isn't taken by the terminal stage (it deletes the host there).
-    @Test func commandDeleteOnTheShelfNeverEndsALastTerminal() {
-        let (model, _, _) = model()
-        let own = model.terminals
-        own.stores.terminals.load([terminal("t1", age: 10)])
-        own.scope = TerminalScope(title: "Hosts", listEnds: false)
-        own.open("t1", fromList: false)
-        #expect(own.endTarget(firstResponder: nil) == "t1")
-        own.back()
-        #expect(own.selection == "t1" && own.endTarget(firstResponder: nil) == nil)
-        // Terminals' own list still ends its highlighted row.
-        own.scope = TerminalScope()
-        #expect(own.endTarget(firstResponder: nil) == "t1")
-    }
 
     /// H-3: Add Host from anywhere opens the sheet once, also in a Hosts window that opens because of it.
     @Test func addHostFromAnywhereOpensTheSheetOnce() {
@@ -439,5 +408,26 @@ struct HostsModelTests: TerminalFixtures {
         model.glance("h3")
         model.closeQuickView()
         #expect(model.quickID == nil && model.selection == "h3")
+    }
+
+    /// Every Connect ends in Terminals: the app's wiring opens the terminal there and brings Terminals forward, as a
+    /// terminal opened in Terminals itself.
+    @Test func aConnectOpensTheTerminalInTerminals() async throws {
+        let scratch = Scratch()
+        let stores = CoreStores()
+        stores.runners.load([runner("m1", "lab-box", online: true)])
+        stores.terminals.load([terminal("t1", age: 10)])
+        let shell = ShellModel(defaults: scratch.defaults)
+        let terminals = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
+        let hosts = HostsModel.wired(shell: shell, stores: stores, terminals: terminals) { nil }
+        shell.go(.hosts)
+        hosts.openTerminal("t1")
+        #expect(shell.route == .terminals && terminals.openID == "t1" && terminals.selection == "t1")
+        // ⌘K and the rest go through the model's connect, which hands its terminal to this.
+        let (model, _, _) = model()
+        var opened: String?
+        model.openTerminal = { opened = $0 }
+        model.connect("h1")
+        try await until { opened == "term-h1" }
     }
 }

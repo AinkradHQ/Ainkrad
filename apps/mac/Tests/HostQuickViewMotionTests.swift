@@ -70,7 +70,6 @@ struct HostQuickViewMotionTests: TerminalFixtures {
         }
         let model = HostsModel(
             stores: stores, source: FakeHostsSource(hosts: hosts),
-            terminals: TerminalsModel(stores: stores, defaults: Scratch().defaults) { nil },
             defaults: Scratch().defaults)
         let heard = Heard()
         let window = window(model, heard: heard)

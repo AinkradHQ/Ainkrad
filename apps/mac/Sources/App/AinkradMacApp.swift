@@ -95,13 +95,12 @@ struct AinkradMacApp: App {
             machines.open = id
             shell.go(.machines)
         }
-        let hosts = HostsModel.wired(shell: shell, stores: account.stores, terminals: terminals, machines: machines) {
+        let hosts = HostsModel.wired(shell: shell, stores: account.stores, terminals: terminals) {
             [account] in account.connection
         }
-        shell.detachTerminal = { [terminals, hosts] route in
-            let model = route == .hosts ? hosts.terminals : terminals
-            guard model.openID != nil else { return false }
-            model.detach()
+        shell.detachTerminal = { [terminals] in
+            guard terminals.openID != nil else { return false }
+            terminals.detach()
             return true
         }
         shell.newTerminal = { [terminals] advanced in
@@ -118,7 +117,6 @@ struct AinkradMacApp: App {
             projects.heard(event)
             machines.heard(event)
             terminals.heard(event)
-            hosts.terminals.heard(event)
             hosts.source.heard(event)
             settingsModel.heard(event)
             AppLog.note(event)
@@ -134,16 +132,10 @@ struct AinkradMacApp: App {
             shell.go(.terminals)
         }
         terminals.notifyBell = { [alerts] item in alerts.terminalBell(item) }
-        hosts.terminals.notifyBell = { [alerts] item in alerts.terminalBell(item) }
         // Back in front: the terminal on screen is seen, so its "Bell rang" goes.
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [terminals, hosts] _ in
-            MainActor.assumeIsolated {
-                terminals.cameToFront()
-                hosts.terminals.cameToFront()
-            }
-        }
+        ) { [terminals] _ in MainActor.assumeIsolated { terminals.cameToFront() } }
         terminals.panelInFront = { [shell, sessions, terminals] id in
             NSApp.isActive && shell.takesKeys(.sessions) && sessions.panel == .terminal
                 && terminals.item(id)?.folder.sessionID == sessions.selection
@@ -151,12 +143,7 @@ struct AinkradMacApp: App {
         // Before Ainkrad quits, every terminal screen keeps where it stood ("Resumed" after a restart).
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [terminals, hosts] _ in
-            MainActor.assumeIsolated {
-                terminals.keepOffsets()
-                hosts.terminals.keepOffsets()
-            }
-        }
+        ) { [terminals] _ in MainActor.assumeIsolated { terminals.keepOffsets() } }
         alerts.start()
         #if DEBUG
         DebugSnapshot.listen(
@@ -174,9 +161,6 @@ struct AinkradMacApp: App {
         _account = State(initialValue: account)
         _setup = State(initialValue: setup)
     }
-
-    /// The terminals the menu bar's Terminal menu acts on: Hosts' own while Hosts is in front.
-    private var frontTerminals: TerminalsModel { shell.takesKeys(.hosts) ? hosts.terminals : terminals }
 
     var body: some Scene {
         Window("Ainkrad", id: "main") {
@@ -208,10 +192,9 @@ struct AinkradMacApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             ShellCommands(
-                shell: shell, keys: keys, locked: shell.locked, terminals: frontTerminals,
+                shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
                 terminalMenu: TerminalMenuState(
-                    frontTerminals,
-                    open: (shell.takesKeys(.terminals) || shell.takesKeys(.hosts)) && frontTerminals.openID != nil),
+                    terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
                 hostMenu: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)), hosts: hosts)
         }
     }

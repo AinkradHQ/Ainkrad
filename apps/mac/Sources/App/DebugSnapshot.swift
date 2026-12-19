@@ -132,7 +132,6 @@ enum DebugSnapshot {
     /// The Hosts walk: the shelf, a quick view, a page, a sheet, a filter.
     @MainActor private static func walk(_ hosts: HostsModel, key: String, value: String, shell: ShellModel) {
         let named = hosts.hosts.first { $0.name == value }?.id
-        hosts.terminals.back()
         shell.go(.hosts)
         switch (key, value) {
         case ("hosts", "add"): hosts.add()

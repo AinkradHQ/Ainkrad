@@ -156,7 +156,7 @@ final class ShellModel {
     func closeFront() {
         if settingsOpen {
             settingsOpen = false
-        } else if route == .terminals || route == .hosts, stripInFront, detachTerminal?(route) == true {
+        } else if route == .terminals, stripInFront, detachTerminal?() == true {
             return
         } else if route != .home {
             close(route)
@@ -164,7 +164,7 @@ final class ShellModel {
     }
 
     /// Detaches the open terminal, true when there was one; set by the app.
-    @ObservationIgnored var detachTerminal: (@MainActor (Route) -> Bool)?
+    @ObservationIgnored var detachTerminal: (@MainActor () -> Bool)?
 
     func close(_ route: Route) { strip.close(route) }
 

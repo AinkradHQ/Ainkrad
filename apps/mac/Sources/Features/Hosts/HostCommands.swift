@@ -9,7 +9,7 @@ struct HostMenuState: Equatable {
 
     @MainActor init(_ model: HostsModel, inFront: Bool) {
         self.inFront = inFront
-        host = inFront && model.terminals.openID == nil ? (model.pageID ?? model.quickID ?? model.selection) : nil
+        host = inFront ? model.pageID ?? model.quickID ?? model.selection : nil
     }
 }
 

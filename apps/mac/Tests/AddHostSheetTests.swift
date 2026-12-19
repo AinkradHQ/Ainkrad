@@ -33,7 +33,6 @@ struct AddHostSheetTests: TerminalFixtures {
         ]
         return HostsModel(
             stores: stores, source: FakeHostsSource(hosts: hosts, keys: keys),
-            terminals: TerminalsModel(stores: stores, defaults: Scratch().defaults) { nil },
             defaults: Scratch().defaults)
     }
 

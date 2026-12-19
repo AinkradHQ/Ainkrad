@@ -3,20 +3,23 @@ import AppKit
 import SwiftUI
 
 /// Hosts (Ahmed, 2026-12-17, the approved mockup `Designs/rebuild/hosts`, direction A): a shelf of host tiles per group
-/// under a project filter, a quick view that slides over for a glance, and a full page per host. Connecting shows the
-/// Terminals view (its open view, rail and keys) with Hosts' own copy of the model, listing only host terminals.
-/// Its keys act only while its window has focus.
+/// under a project filter, a quick view that slides over for a glance, and a full page per host. Connecting opens the
+/// terminal in Terminals. Its keys act only while its window has focus.
 struct HostsScreen: View {
     @Environment(HostsModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @Environment(\.accessibilityReduceMotion) private var reduce
     @FocusState private var findFocused: Bool
+    /// The screen holds keyboard focus when it shows, so ← → ↩ reach the shelf at once.
+    @FocusState private var focusedHere: Bool
     /// The tile and its page's header share it, so opening a page morphs one into the other.
     @Namespace private var morph
 
     var body: some View {
         @Bindable var model = model
-        TerminalStage(focused: focused) { width in
+        // The width the window offers, never measured from the content (as Terminals and Projects do).
+        GeometryReader { proxy in
+            let width = TerminalWidth(proxy.size.width)
             Group {
                 if let host = model.host(model.pageID) {
                     HostPage(host: host, width: width, morph: reduce ? nil : morph).transition(.opacity)
@@ -25,9 +28,13 @@ struct HostsScreen: View {
                         .transition(.opacity)
                 }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .animation(Motion.calm(Motion.inOut(Motion.morph), reduce), value: model.pageID)
         }
-        .environment(model.terminals)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focusedHere)
+        .onAppear { focusedHere = true }
         // ⌘↓ is a key that moves in text, so it is caught here, never as a shortcut that a text field would lose.
         .onKeyPress(.downArrow, phases: .down) { press in
             guard press.modifiers == .command else { return .ignored }
@@ -40,21 +47,20 @@ struct HostsScreen: View {
             press.modifiers.isEmpty ? shelfKey { model.move(1) } : .ignored
         }
         .onKeyPress(.return, phases: .down) { press in
-            guard focused, !(NSApp.keyWindow?.firstResponder is NSText), model.terminals.openID == nil,
-                press.modifiers.isEmpty
+            guard focused, !(NSApp.keyWindow?.firstResponder is NSText), press.modifiers.isEmpty
             else { return .ignored }
             model.connect()
             return .handled
         }
         .onKeyPress(.delete, phases: .down) { press in
-            guard press.modifiers == .command, focused, model.terminals.openID == nil,
+            guard press.modifiers == .command, focused,
                 !(NSApp.keyWindow?.firstResponder is NSText),
                 model.host(model.pageID ?? model.quickID ?? model.selection) != nil
             else { return .ignored }
             model.delete()
             return .handled
         }
-        .coreEscape(active: focused && model.terminals.openID == nil && !model.searching) {
+        .coreEscape(active: focused && !model.searching) {
             if model.pageID != nil {
                 model.back()
             } else if model.quickID != nil {
@@ -80,9 +86,9 @@ struct HostsScreen: View {
 
     private var focused: Bool { shell.takesKeys(.hosts) }
 
-    /// ← → on the shelf, only while no text is being edited and no terminal is open.
+    /// ← → on the shelf, only while no text is being edited.
     private func shelfKey(_ act: () -> Void) -> KeyPress.Result {
-        guard focused, model.pageID == nil, model.terminals.openID == nil,
+        guard focused, model.pageID == nil,
             !(NSApp.keyWindow?.firstResponder is NSText)
         else { return .ignored }
         act()
@@ -91,19 +97,14 @@ struct HostsScreen: View {
 
     /// Window-scoped shortcuts as hidden buttons: they act only while this window is the focused one.
     private var keys: some View {
-        let shelf = model.terminals.openID == nil
-        return Group {
+        Group {
             Button("Find a Host") {
-                model.terminals.back()
                 model.back()
                 findFocused = true
             }
             .keyboardShortcut(HostKey.find.shortcut)
-            Group {
-                Button("Back to Hosts") { model.back() }.keyboardShortcut(HostKey.back.shortcut)
-                    .disabled(model.pageID == nil)
-            }
-            .disabled(!shelf)
+            Button("Back to Hosts") { model.back() }.keyboardShortcut(HostKey.back.shortcut)
+                .disabled(model.pageID == nil)
         }
         .coreHiddenShortcuts(active: focused)
     }

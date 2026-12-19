@@ -125,12 +125,12 @@ struct HostSessions: View {
             ForEach(sessions) { session in
                 if session.running {
                     Button {
-                        model.terminals.open(session.id)
+                        model.openTerminal(session.id)
                     } label: {
                         row(session)
                     }
                     .buttonStyle(CoreQuietPressStyle())
-                    .help("Open its terminal")
+                    .help("Open its terminal in Terminals")
                 } else {
                     row(session).help("Ended. Connect starts a new session.")
                 }

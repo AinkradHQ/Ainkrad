@@ -148,7 +148,7 @@ struct TerminalActionTests: TerminalFixtures {
         let (model, scratch) = model()
         _ = scratch
         var detached = 0
-        shell.detachTerminal = { _ in
+        shell.detachTerminal = {
             guard model.openID != nil else { return false }
             detached += 1
             model.detach()

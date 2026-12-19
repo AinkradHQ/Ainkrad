@@ -5,16 +5,14 @@ import Foundation
 import Observation
 
 /// Hosts: the shelf (its filter, search and selection), the quick view, the open page, the sheets, and every action on
-/// a host. Connecting opens a terminal through `openTerminal`, which shows it in Hosts' own Terminals view.
+/// a host. Connecting opens a terminal through `openTerminal`, which shows it in Terminals.
 @MainActor @Observable
 final class HostsModel {
     let stores: CoreStores
     let source: any HostsSource
-    /// Hosts' own copy of the Terminals model: its open view and rail list only host terminals.
-    let terminals: TerminalsModel
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
-    /// Shows a terminal just opened for a host; set by the app.
+    /// Shows a terminal for a host in Terminals (a connect, a recent session); set by the app.
     @ObservationIgnored var openTerminal: (String) -> Void = { _ in }
     /// Opens a shell on a machine and types a command in it (Install on Host…); set by the app.
     @ObservationIgnored var runInTerminal: (_ command: String, _ machineID: String, _ title: String) -> Void = {
@@ -46,10 +44,9 @@ final class HostsModel {
     @ObservationIgnored private var updates: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var noteSaves: [String: Task<Void, Never>] = [:]
 
-    init(stores: CoreStores, source: any HostsSource, terminals: TerminalsModel, defaults: UserDefaults = .standard) {
+    init(stores: CoreStores, source: any HostsSource, defaults: UserDefaults = .standard) {
         self.stores = stores
         self.source = source
-        self.terminals = terminals
         self.defaults = defaults
         filter = HostFilter(raw: Prefs.hostsFilter.read(defaults))
     }
