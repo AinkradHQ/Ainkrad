@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::net::Ipv6Addr;
 
 use ainkrad_protocol::api::{Forward, Host, HostAuth, MAX_JUMPS};
-use ainkrad_protocol::link::term::{EXEC_PROGRAM, Exec, ExecFile, FILES};
+use ainkrad_protocol::link::term::{ASKPASS_FILE, EXEC_PROGRAM, Exec, ExecFile, FILES};
 
 /// Whether a value is one an option takes.
 type Takes = fn(&str) -> bool;
@@ -83,6 +83,8 @@ pub struct Login<'a> {
     pub host: &'a Host,
     /// Its key's OpenSSH private key, for `auth: key`.
     pub key: Option<&'a str>,
+    /// Its stored password, for `auth: password`: the machine's askpass answers with it once.
+    pub password: Option<&'a str>,
 }
 
 /// The `ssh` to run for `target`, through `jumps`: its jump host, that one's, and so on.
@@ -123,10 +125,16 @@ pub fn command(target: &Login<'_>, jumps: &[Login<'_>]) -> Result<Exec, String> 
     }
     // `--`: whatever follows is the host, never an option.
     args.extend(["--".to_owned(), host.hostname.clone()]);
+    // ssh's first password prompt is answered with it; later tries (3 in all) are typed.
+    let password = target.password.filter(|_| host.auth == HostAuth::Password);
+    if let Some(password) = password {
+        files.push(file(ASKPASS_FILE, password.to_owned()));
+    }
     Ok(Exec {
         program: EXEC_PROGRAM.into(),
         args,
         files,
+        askpass: password.is_some(),
     })
 }
 

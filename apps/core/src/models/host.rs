@@ -60,6 +60,7 @@ impl Host {
         projects: Vec<String>,
         status: api::Reachability,
         checked_at: Option<Timestamp>,
+        has_password: bool,
     ) -> api::Host {
         api::Host {
             id: self.id.clone().into(),
@@ -80,6 +81,7 @@ impl Host {
             checked_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            has_password,
         }
     }
 }

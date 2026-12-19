@@ -472,6 +472,7 @@ async fn a_key_or_jump_host_gone_between_the_checks_and_the_save_is_a_worded_con
         projects: vec![],
         notes: None,
         os: None,
+        password: None,
     };
     let conflict = |error: laravel::Error| {
         assert_eq!(error.status().as_u16(), 409, "{error}");

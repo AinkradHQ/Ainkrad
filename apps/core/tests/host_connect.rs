@@ -18,6 +18,7 @@ use support::*;
 /// terminal over, as ssh does when its session starts); on a second it exits 7.
 const FAKE_SSH: &str = "#!/bin/sh
 printf 'args:%s\\n' \"$*\"
+[ -n \"$SSH_ASKPASS\" ] && printf 'askpass:[%s]\\n' \"$(\"$SSH_ASKPASS\" \"deploy@web's password: \")\"
 printf 'pwd:%s\\n' \"$(pwd)\"
 IFS= read -r line
 stty raw -echo
@@ -189,6 +190,29 @@ async fn a_host_connects_through_ssh_with_its_key_which_is_gone_after(app: Appli
         .await
         .assert_no_content();
     assert_eq!(app.get(&sessions).token(&token).await.json(), ended);
+
+    // A stored password: answered once by the machine's askpass, from a private file.
+    let pw = app
+        .post("/api/hosts")
+        .token(&token)
+        .json(json!({ "name": "pw", "user": "deploy", "hostname": "web", "auth": { "kind": "password" },
+            "password": " s3cret " }))
+        .await
+        .json();
+    let pw_id = pw["id"].as_str().unwrap();
+    let (mut viewer, terminal, folder) =
+        connect(&app, &core, &token, &runner, (pw_id, &dir.0)).await;
+    viewer.until_output("askpass:[ s3cret ]").await;
+    assert!(!folder.join("password").exists(), "read once, then gone");
+    viewer.type_line("login").await;
+    viewer.type_line("bye").await;
+    viewer.until_seen("exit").await;
+    until("its folder is gone", async || !folder.exists()).await;
+    let id = terminal["id"].as_str().unwrap();
+    app.delete(format!("/api/terminals/{id}"))
+        .token(&token)
+        .await
+        .assert_no_content();
 
     // Through a jump host that logs in with the key: a config file names it, with the key.
     let inner = app

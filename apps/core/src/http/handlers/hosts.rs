@@ -39,6 +39,9 @@ pub struct NewHost {
     notes: Option<String>,
     #[validate(max_length(50), not_regex(r"[\x00-\x1f\x7f]").message("An OS hint can't hold control characters."))]
     os: Option<String>,
+    /// Write-only: stored encrypted, never sent back (see `hosts::passwords`).
+    #[validate(max_length(1024), not_regex(r"[\x00-\x1f\x7f]").message("A password can't hold control characters."))]
+    password: Option<String>,
 }
 
 #[laravel::input]
@@ -96,6 +99,7 @@ impl From<NewHost> for Draft {
             projects: input.projects,
             notes: input.notes,
             os: input.os,
+            password: input.password.map(Some),
         }
     }
 }
@@ -126,6 +130,9 @@ pub struct EditHost {
     notes: Sometimes<Option<String>>,
     #[validate(max_length(50), not_regex(r"[\x00-\x1f\x7f]").message("An OS hint can't hold control characters."))]
     os: Sometimes<Option<String>>,
+    /// Write-only; absent keeps it, `""` or `null` clears it: stored encrypted, never sent back (see `hosts::passwords`).
+    #[validate(max_length(1024), not_regex(r"[\x00-\x1f\x7f]").message("A password can't hold control characters."))]
+    password: Sometimes<Option<String>>,
 }
 
 impl EditHost {
@@ -153,6 +160,9 @@ impl EditHost {
         set(&mut draft.projects, self.projects);
         set(&mut draft.notes, self.notes);
         set(&mut draft.os, self.os);
+        if let Sometimes::Present(password) = self.password {
+            draft.password = Some(password);
+        }
         draft
     }
 }
