@@ -3,7 +3,8 @@ import SwiftUI
 /// One row of a command palette (⌘K): an icon tile, the title with its matched letters bold in the accent, and the
 /// shortcut at the right; the selection is one quiet fill that glides between rows (`glide`). Optional, for a search
 /// hit: `detail`, the line that matched under the title, its matched words (`marks`, character ranges) on the selection
-/// fill; and `trailing`, quiet words at the right (the folder). Without them it is the launcher's row as it always was.
+/// fill; `trailing`, quiet words at the right (the folder); and `tile: false`, a plain glyph instead of the icon tile.
+/// Without them it is the launcher's row as it always was.
 public struct CoreCommandRow: View {
     /// A row's height without a detail line, and with one.
     public static let height: CGFloat = MacSize.controlLg + Space.s3
@@ -17,13 +18,15 @@ public struct CoreCommandRow: View {
     let marks: [Range<Int>]
     let trailing: String
     let key: String
+    let tile: Bool
     let on: Bool
     let glide: Namespace.ID
     @Environment(\.corePalette) private var palette
 
     public init(
         symbol: String, hue: Hue = .accent, title: String, matched: [Int] = [], detail: String? = nil,
-        marks: [Range<Int>] = [], trailing: String = "", key: String = "", on: Bool, glide: Namespace.ID
+        marks: [Range<Int>] = [], trailing: String = "", key: String = "", tile: Bool = true, on: Bool,
+        glide: Namespace.ID
     ) {
         self.symbol = symbol
         self.hue = hue
@@ -33,13 +36,19 @@ public struct CoreCommandRow: View {
         self.marks = marks
         self.trailing = trailing
         self.key = key
+        self.tile = tile
         self.on = on
         self.glide = glide
     }
 
     public var body: some View {
         HStack(spacing: Space.s3) {
-            IconTile(symbol, hue: hue, size: MacSize.controlLg - Space.s1, bounce: false)
+            if tile {
+                IconTile(symbol, hue: hue, size: MacSize.controlLg - Space.s1, bounce: false)
+            } else {
+                Image(systemName: symbol).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+                    .frame(width: Space.s4).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: Space.half) {
                 titleText.lineLimit(1)
                 if let detail {
@@ -75,7 +84,7 @@ public struct CoreCommandRow: View {
     }
 
     /// `line` with each range in `marks` (characters) semibold in the primary ink on the selection fill, as a `<mark>`.
-    static func marked(_ line: String, _ marks: [Range<Int>]) -> AttributedString {
+    public static func marked(_ line: String, _ marks: [Range<Int>]) -> AttributedString {
         var text = AttributedString(line)
         let count = text.characters.count
         for mark in marks {

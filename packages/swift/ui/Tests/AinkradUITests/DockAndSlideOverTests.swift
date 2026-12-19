@@ -79,6 +79,20 @@ struct DockAndSlideOverTests {
         }
         let size = CGSize(width: 400, height: CoreCommandRow.detailHeight)
         let plain = try png(Row(detail: nil), size: size)
+        struct Glyph: View {
+            let tile: Bool?
+            @Namespace private var glide
+            var body: some View {
+                if let tile {
+                    CoreCommandRow(symbol: "doc", title: "Rollback runbook", tile: tile, on: true, glide: glide)
+                } else {
+                    CoreCommandRow(symbol: "doc", title: "Rollback runbook", on: true, glide: glide)
+                }
+            }
+        }
+        #expect(plain == (try png(Glyph(tile: nil), size: size)))
+        #expect(plain == (try png(Glyph(tile: true), size: size)))
+        #expect(plain != (try png(Glyph(tile: false), size: size)))
         let hit = try png(Row(detail: "Roll back in under five minutes"), size: size)
         #expect(plain != hit)
         #expect(NSHostingView(rootView: Row(detail: nil)).fittingSize.height == CoreCommandRow.height)
