@@ -109,6 +109,7 @@ pub fn add(
         body["password"] = password.into();
     }
     let host: Host = connection.send("POST", "/api/hosts", Some(&body))?;
+    password_kept(sent_password, &host)?;
     show(json, &host, |h| {
         vec![format!(
             "Added {} ({}). Connect: ainkrad ssh {}",
@@ -117,7 +118,7 @@ pub fn add(
             h.name
         )]
     });
-    password_kept(sent_password, &host)
+    Ok(())
 }
 
 /// A Core from before stored passwords drops the field and answers as if all went well: say
@@ -125,7 +126,7 @@ pub fn add(
 fn password_kept(sent: bool, host: &Host) -> Result<()> {
     if sent && !host.has_password {
         return Err(Error::Cli(format!(
-            "This Core didn't keep {}'s password: update Core, then set the password again.",
+            "Added {}, but this Core didn't keep its password: update Core, then set the password again.",
             host.name
         )));
     }
@@ -158,27 +159,55 @@ fn read_password() -> Result<String> {
     Ok(password.to_owned())
 }
 
-/// The terminal doesn't show what is typed, until dropped.
+/// The terminal doesn't show what is typed, until dropped, or until Ctrl-C ends the command
+/// (a signal skips `Drop`, so a listener puts the terminal back first, then exits as Ctrl-C does).
 struct Hidden(rustix::termios::Termios);
 
 impl Hidden {
     fn new(stdin: &std::io::Stdin) -> Option<Self> {
-        use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+        use rustix::termios::{LocalModes, tcgetattr, tcsetattr};
         let saved = tcgetattr(stdin).ok()?;
+        let restore = saved.clone();
+        let (listening, ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use tokio::signal::unix::{SignalKind, signal};
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let Ok(runtime) = runtime else { return };
+            runtime.block_on(async {
+                let Ok(mut interrupt) = signal(SignalKind::interrupt()) else {
+                    return;
+                };
+                let _ = listening.send(());
+                if interrupt.recv().await.is_some() {
+                    shown(&restore);
+                    eprintln!();
+                    std::process::exit(130);
+                }
+            });
+        });
+        // Echo goes off only once Ctrl-C is caught.
+        ready.recv().ok()?;
         let mut quiet = saved.clone();
         quiet.local_modes.remove(LocalModes::ECHO);
-        tcsetattr(stdin, OptionalActions::Now, &quiet).ok()?;
+        tcsetattr(stdin, rustix::termios::OptionalActions::Now, &quiet).ok()?;
         Some(Self(saved))
     }
 }
 
+/// Typing shows again.
+fn shown(mode: &rustix::termios::Termios) {
+    let _ = rustix::termios::tcsetattr(
+        std::io::stdin(),
+        rustix::termios::OptionalActions::Now,
+        mode,
+    );
+}
+
 impl Drop for Hidden {
     fn drop(&mut self) {
-        let _ = rustix::termios::tcsetattr(
-            std::io::stdin(),
-            rustix::termios::OptionalActions::Now,
-            &self.0,
-        );
+        shown(&self.0);
     }
 }
 
@@ -305,7 +334,7 @@ mod tests {
         };
         assert_eq!(
             said,
-            "This Core didn't keep web's password: update Core, then set the password again."
+            "Added web, but this Core didn't keep its password: update Core, then set the password again."
         );
         assert!(
             password_kept(false, &older).is_ok(),
