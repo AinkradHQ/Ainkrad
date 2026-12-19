@@ -89,10 +89,12 @@ pub struct Open {
 
 /// Stands for the private folder in an [`Exec`]'s arguments and files.
 pub const FILES: &str = "{files}";
+/// With [`Exec::askpass`], the file whose content answers ssh's first password prompt.
+pub const ASKPASS_FILE: &str = "password";
 /// The one program a terminal may run instead of the login shell.
 pub const EXEC_PROGRAM: &str = "ssh";
 /// The most files an [`Exec`] carries: the host's key, one key per jump host, and the config
-/// that names the jump hosts…
+/// that names the jump hosts (a stored password file comes only without jump hosts, so fewer)…
 pub const MAX_EXEC_FILES: usize = crate::api::MAX_JUMPS + 2;
 /// …and the biggest one, in bytes.
 pub const MAX_EXEC_FILE: usize = 64 * 1024;
@@ -112,6 +114,11 @@ pub struct Exec {
     /// Files it reads, like a key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<ExecFile>,
+    /// Answer ssh's first password prompt from the file [`ASKPASS_FILE`]: the machine adds its
+    /// own askpass helper (`SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=force`), which deletes the file
+    /// once read and asks every other prompt (a second try, a host key) in the terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub askpass: bool,
 }
 
 /// A file an [`Exec`] reads: it may hold a private key, so it is never logged.

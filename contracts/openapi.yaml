@@ -1400,7 +1400,8 @@ paths:
       summary: Add several hosts at once (Import from ~/.ssh/config)
       description: |
         All or none: one invalid item refuses the batch, with its errors under `hosts.<index>.<field>`. An item's
-        `jump_host` names its jump host: another item of the batch, or a host already added. One `host.created` each.
+        `jump_host` names its jump host: another item of the batch, or a host already added. An item can't carry a
+        `password` (422 at `hosts.<index>.password`): set it on the host once it's added. One `host.created` each.
       requestBody:
         required: true
         content:
@@ -1473,7 +1474,7 @@ paths:
         A terminal like `POST /terminals` (listed in Terminals, attached the same way), titled with the host's name and
         carrying `host_id`; it runs `ssh` with an argument vector Core builds, never a shell string. A stored key (the
         host's, and its jump host's) goes to that machine for the terminal's life only: written `0600` in a private
-        folder that is removed when the terminal ends. Host-key prompts, passphrases and passwords are typed in the
+        folder that is removed when the terminal ends. A stored password answers ssh's first password prompt; host-key prompts, passphrases and other passwords are typed in the
         terminal. ssh runs in the machine user's home folder (the terminal's `path`). Restarting a host's terminal is
         another connect. Once ssh logs in (it takes the terminal over), Core says `host.updated` with
         `last_connected_at`: a connect left at a prompt never sets it.
@@ -1583,7 +1584,7 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { type: string, minLength: 1, maxLength: 100 }
+                name: { type: string, pattern: "^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}$", description: "Unique; up to 64 letters, digits, ., _, - and @, not starting with -. A generated key also carries it as its comment. Keys named before this rule keep their names" }
                 private_key: { type: string, maxLength: 16384 }
       responses:
         "201":
@@ -2081,6 +2082,7 @@ components:
         projects: { type: array, maxItems: 100, items: { type: string } }
         notes: { type: string, maxLength: 5000 }
         os: { type: string, maxLength: 50 }
+        password: { type: string, writeOnly: true, maxLength: 1024, description: "POST only (not in an import). Only with auth password: stored encrypted, answers ssh's first password prompt (a wrong one is asked again in the terminal). Never sent back: see Host.has_password. Not with a jump host. No control characters" }
     EditHost:
       type: object
       description: "PATCH /hosts/{id}: only the fields sent change. For group, user, jump_host_id, notes and os, an empty string or null clears it. The same rules as NewHost."
@@ -2097,6 +2099,7 @@ components:
         projects: { type: array, maxItems: 100, items: { type: string } }
         notes: { type: string, maxLength: 5000, description: "\"\" or null clears it" }
         os: { type: string, maxLength: 50, description: "\"\" or null clears it" }
+        password: { type: string, writeOnly: true, maxLength: 1024, description: "Only with auth password. Absent keeps the stored one; \"\" or null clears it; choosing another auth clears it too" }
     Host:
       type: object
       required: [id, name, hostname, port, auth, forwards, options, projects, status, created_at, updated_at]
@@ -2120,10 +2123,11 @@ components:
         checked_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        has_password: { type: boolean, readOnly: true, default: false, description: "A password is stored for it; the password itself is never in any answer or event" }
     HostAuth:
       type: object
       required: [kind]
-      description: "agent: the machine's own keys and ssh-agent (the default). key {key_id}: a key Core holds. password: typed at ssh's prompt (never stored; keys aren't offered). Clients skip kinds they don't know."
+      description: "agent: the machine's own keys and ssh-agent (the default). key {key_id}: a key Core holds. password: keys aren't offered; a stored password (Host.has_password) answers ssh's first password prompt, else, or when it is wrong, the person types it. Clients skip kinds they don't know."
       properties:
         kind: { type: string, enum: [agent, key, password] }
         key_id: { type: string, description: "For key" }

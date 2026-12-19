@@ -83,6 +83,7 @@ pub fn add(
     name: Option<String>,
     group: Option<String>,
     key: Option<&str>,
+    password: bool,
     json: bool,
 ) -> Result<()> {
     let (user, hostname, port) = parse(target).ok_or_else(|| {
@@ -91,7 +92,9 @@ pub fn add(
         ))
     })?;
     let connection = Connection::load()?;
+    let password = password.then(read_password).transpose()?;
     let auth = match key {
+        None if password.is_some() => json!({ "kind": "password" }),
         None => json!({ "kind": "agent" }),
         Some(wanted) => {
             let keys: Vec<SshKey> = connection.get("/api/ssh-keys")?;
@@ -100,8 +103,13 @@ pub fn add(
             json!({ "kind": "key", "key_id": found.id })
         }
     };
-    let body = json!({ "hostname": hostname, "user": user, "port": port, "name": name, "group": group, "auth": auth });
+    let mut body = json!({ "hostname": hostname, "user": user, "port": port, "name": name, "group": group, "auth": auth });
+    let sent_password = password.is_some();
+    if let Some(password) = password {
+        body["password"] = password.into();
+    }
     let host: Host = connection.send("POST", "/api/hosts", Some(&body))?;
+    password_kept(sent_password, &host)?;
     show(json, &host, |h| {
         vec![format!(
             "Added {} ({}). Connect: ainkrad ssh {}",
@@ -111,6 +119,96 @@ pub fn add(
         )]
     });
     Ok(())
+}
+
+/// A Core from before stored passwords drops the field and answers as if all went well: say
+/// so, and fail, rather than let "Added" stand for a password that isn't there.
+fn password_kept(sent: bool, host: &Host) -> Result<()> {
+    if sent && !host.has_password {
+        return Err(Error::Cli(format!(
+            "Added {}, but this Core didn't keep its password: update Core, then set the password again.",
+            host.name
+        )));
+    }
+    Ok(())
+}
+
+/// The host's password: at a prompt that doesn't show it, or one line of stdin.
+fn read_password() -> Result<String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let stdin = std::io::stdin();
+    let hidden = stdin.is_terminal().then(|| Hidden::new(&stdin)).flatten();
+    if hidden.is_some() {
+        eprint!("Password: ");
+        let _ = std::io::stderr().flush();
+    }
+    let mut line = String::new();
+    let read = stdin.lock().read_line(&mut line);
+    if hidden.is_some() {
+        eprintln!();
+    }
+    drop(hidden);
+    read.map_err(|e| Error::Cli(format!("Couldn't read the password: {e}")))?;
+    let password = line.strip_suffix('\n').unwrap_or(&line);
+    let password = password.strip_suffix('\r').unwrap_or(password);
+    if password.is_empty() {
+        return Err(Error::Cli(
+            "Give the password: type it, or pipe it in.".into(),
+        ));
+    }
+    Ok(password.to_owned())
+}
+
+/// The terminal doesn't show what is typed, until dropped, or until Ctrl-C ends the command
+/// (a signal skips `Drop`, so a listener puts the terminal back first, then exits as Ctrl-C does).
+struct Hidden(rustix::termios::Termios);
+
+impl Hidden {
+    fn new(stdin: &std::io::Stdin) -> Option<Self> {
+        use rustix::termios::{LocalModes, tcgetattr, tcsetattr};
+        let saved = tcgetattr(stdin).ok()?;
+        let restore = saved.clone();
+        let (listening, ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use tokio::signal::unix::{SignalKind, signal};
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let Ok(runtime) = runtime else { return };
+            runtime.block_on(async {
+                let Ok(mut interrupt) = signal(SignalKind::interrupt()) else {
+                    return;
+                };
+                let _ = listening.send(());
+                if interrupt.recv().await.is_some() {
+                    shown(&restore);
+                    eprintln!();
+                    std::process::exit(130);
+                }
+            });
+        });
+        // Echo goes off only once Ctrl-C is caught.
+        ready.recv().ok()?;
+        let mut quiet = saved.clone();
+        quiet.local_modes.remove(LocalModes::ECHO);
+        tcsetattr(stdin, rustix::termios::OptionalActions::Now, &quiet).ok()?;
+        Some(Self(saved))
+    }
+}
+
+/// Typing shows again.
+fn shown(mode: &rustix::termios::Termios) {
+    let _ = rustix::termios::tcsetattr(
+        std::io::stdin(),
+        rustix::termios::OptionalActions::Now,
+        mode,
+    );
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        shown(&self.0);
+    }
 }
 
 /// `[user@]host[:port]`, with `[…]` around an IPv6 address that has a port.
@@ -200,5 +298,52 @@ mod tests {
             "2026-12-17 16:17",
             "the zone's clock, not UTC"
         );
+    }
+
+    #[test]
+    fn a_password_is_never_an_argument() {
+        use clap::Parser;
+        let parse = |args: &[&str]| crate::cli::Cli::try_parse_from(args).is_ok();
+        assert!(parse(&["ainkrad", "host", "add", "web", "--password"]));
+        assert!(
+            !parse(&["ainkrad", "host", "add", "web", "--password", "s3cret"]),
+            "no value"
+        );
+        assert!(!parse(&[
+            "ainkrad",
+            "host",
+            "add",
+            "web",
+            "--password",
+            "--key",
+            "k"
+        ]));
+    }
+
+    #[test]
+    fn a_password_core_dropped_is_said_and_fails() {
+        // An older Core answers without `has_password`.
+        let older: Host = serde_json::from_value(json!({
+            "id": "hst_1", "name": "web", "hostname": "web", "port": 22,
+            "auth": { "kind": "password" }, "status": "unknown",
+            "created_at": "2026-12-19T10:00:00Z", "updated_at": "2026-12-19T10:00:00Z"
+        }))
+        .unwrap();
+        let Err(Error::Cli(said)) = password_kept(true, &older) else {
+            panic!("a dropped password must fail")
+        };
+        assert_eq!(
+            said,
+            "Added web, but this Core didn't keep its password: update Core, then set the password again."
+        );
+        assert!(
+            password_kept(false, &older).is_ok(),
+            "none sent, nothing to say"
+        );
+        let kept = Host {
+            has_password: true,
+            ..older
+        };
+        assert!(password_kept(true, &kept).is_ok());
     }
 }

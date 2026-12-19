@@ -348,9 +348,15 @@ impl Inner {
         } else {
             &self.shell
         };
+        let mut command = self.command(program, &args, cwd);
+        // The only variables a program gets beyond the shell's: set here, never sent by Core.
+        if let Some(helper) = files.as_ref().and_then(Files::askpass) {
+            command.env("SSH_ASKPASS", helper);
+            command.env("SSH_ASKPASS_REQUIRE", "force");
+        }
         let child = pty
             .slave
-            .spawn_command(self.command(program, &args, cwd))
+            .spawn_command(command)
             .map_err(|e| format!("`{}` didn't start: {e}", program.display()))?;
         drop(pty.slave);
         let pid = (child.process_id())

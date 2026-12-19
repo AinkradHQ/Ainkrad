@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use ainkrad_protocol::api::{self, Forward, MAX_CELLS};
 use laravel::prelude::*;
-use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
+use laravel::validation::{InvalidInput, Rule, Rules, Sometimes, ValidatesRequest};
 
 use crate::hosts::{self, Draft};
 use crate::models::{AuthKind, Device, Host, Kind};
@@ -39,6 +39,9 @@ pub struct NewHost {
     notes: Option<String>,
     #[validate(max_length(50), not_regex(r"[\x00-\x1f\x7f]").message("An OS hint can't hold control characters."))]
     os: Option<String>,
+    /// Write-only: stored encrypted, never sent back (see `hosts::passwords`).
+    #[validate(max_length(1024), not_regex(r"[\x00-\x1f\x7f]").message("A password can't hold control characters."))]
+    password: Option<String>,
 }
 
 #[laravel::input]
@@ -96,6 +99,7 @@ impl From<NewHost> for Draft {
             projects: input.projects,
             notes: input.notes,
             os: input.os,
+            password: input.password.map(Some),
         }
     }
 }
@@ -126,6 +130,9 @@ pub struct EditHost {
     notes: Sometimes<Option<String>>,
     #[validate(max_length(50), not_regex(r"[\x00-\x1f\x7f]").message("An OS hint can't hold control characters."))]
     os: Sometimes<Option<String>>,
+    /// Write-only; absent keeps it, `""` or `null` clears it: stored encrypted, never sent back (see `hosts::passwords`).
+    #[validate(max_length(1024), not_regex(r"[\x00-\x1f\x7f]").message("A password can't hold control characters."))]
+    password: Sometimes<Option<String>>,
 }
 
 impl EditHost {
@@ -153,6 +160,9 @@ impl EditHost {
         set(&mut draft.projects, self.projects);
         set(&mut draft.notes, self.notes);
         set(&mut draft.os, self.os);
+        if let Sometimes::Present(password) = self.password {
+            draft.password = Some(password);
+        }
         draft
     }
 }
@@ -211,6 +221,18 @@ pub async fn store(Valid(input): Valid<NewHost>) -> laravel::Result<(StatusCode,
 pub async fn import(
     Valid(input): Valid<Import>,
 ) -> laravel::Result<(StatusCode, Json<Vec<api::Host>>)> {
+    // The framework trims strings it doesn't know are passwords, so a nested one would be
+    // stored changed: an import carries none, and a host gets its password once it's added.
+    let mut errors = InvalidInput::new();
+    for (i, host) in input.hosts.iter().enumerate() {
+        if host.password.is_some() {
+            let why = "Set a host's password after the import: an import doesn't carry one.";
+            errors.add(format!("hosts.{i}.password"), why);
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
     let drafts: Vec<Draft> = input
         .hosts
         .into_iter()

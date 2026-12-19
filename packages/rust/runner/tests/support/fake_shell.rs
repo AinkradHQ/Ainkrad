@@ -9,6 +9,7 @@
 //! | `env <NAME>` | `env:<NAME>=<value>` or `env:<NAME> unset` |
 //! | `pwd` | `pwd:<folder>` |
 //! | `args` | `args:<its arguments, joined by spaces>` |
+//! | `askpass <prompt>` | runs `$SSH_ASKPASS` with the prompt as typed (spaces kept); `askpass:[<answer>]` |
 //! | `raw` | puts its terminal in raw mode, as ssh does once logged in; `raw` |
 //! | `flood <n>` | `n` × `x`, then `flooded` |
 //! | `title <text>` | sets the terminal's title (OSC 2) |
@@ -27,6 +28,18 @@ fn main() {
     out.flush().unwrap();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { return };
+        if let Some(prompt) = line.strip_prefix("askpass ") {
+            let helper = std::env::var("SSH_ASKPASS").unwrap();
+            let answer = std::process::Command::new(helper)
+                .arg(prompt)
+                .output()
+                .unwrap();
+            let answer = String::from_utf8_lossy(&answer.stdout);
+            writeln!(out, "askpass:[{}]", answer.trim_end_matches('\n')).unwrap();
+            write!(out, "$ ").unwrap();
+            out.flush().unwrap();
+            continue;
+        }
         let (command, arg) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
         match command {
             "say" => writeln!(out, "said:{arg}").unwrap(),

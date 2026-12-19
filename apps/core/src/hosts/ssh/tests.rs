@@ -18,7 +18,11 @@ const KEY: fn() -> HostAuth = || HostAuth::Key {
 };
 
 fn login(host: &Host) -> Login<'_> {
-    Login { host, key: None }
+    Login {
+        host,
+        key: None,
+        password: None,
+    }
 }
 
 #[test]
@@ -71,6 +75,7 @@ fn a_stored_key_is_a_private_file_and_only_that_identity() {
         &Login {
             host: &web,
             key: Some("-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----"),
+            password: None,
         },
         &[],
     )
@@ -114,6 +119,7 @@ fn jump_hosts_go_in_a_config_file_each_with_its_own_key() {
         Login {
             host: &bastion,
             key: Some("JUMPKEY"),
+            password: None,
         },
         login(&edge),
     ];
@@ -211,6 +217,7 @@ fn a_key_behind_three_jump_hosts_with_keys_fits_in_one_exec() {
     let with_key = |host| Login {
         host,
         key: Some("K"),
+        password: None,
     };
     let jumps = [with_key(&a), with_key(&b), with_key(&c)];
     let exec = command(&with_key(&target), &jumps).unwrap();
@@ -230,4 +237,52 @@ fn a_key_behind_three_jump_hosts_with_keys_fits_in_one_exec() {
         MAX_EXEC_FILES,
         "the worst case is the cap"
     );
+}
+
+#[test]
+fn a_stored_password_goes_as_a_private_file_for_the_machines_askpass() {
+    let web = host("web", Some("deploy"), HostAuth::Password);
+    let with = Login {
+        host: &web,
+        key: None,
+        password: Some(" pass word "),
+    };
+    let exec = command(&with, &[]).unwrap();
+    assert!(exec.askpass);
+    assert_eq!(exec.files[0].name, "password");
+    assert_eq!(
+        exec.files[0].content, " pass word ",
+        "as typed, spaces and all"
+    );
+    assert!(
+        !exec.args.iter().any(|a| a.contains("pass word")),
+        "never in the arguments"
+    );
+    // The machine user's own config can't send ssh through a proxy that would be asked too.
+    assert_eq!(
+        exec.args,
+        [
+            "-p",
+            "2222",
+            "-l",
+            "deploy",
+            "-o",
+            "PubkeyAuthentication=no",
+            "-o",
+            "ProxyJump=none",
+            "-o",
+            "ProxyCommand=none",
+            "--",
+            "web"
+        ]
+    );
+    // Without one, or for a host that logs in another way, ssh just asks.
+    assert!(!command(&login(&web), &[]).unwrap().askpass);
+    let agent = host("web", None, HostAuth::Agent);
+    let ignored = Login {
+        host: &agent,
+        key: None,
+        password: Some("x"),
+    };
+    assert!(command(&ignored, &[]).unwrap().files.is_empty());
 }
