@@ -83,8 +83,14 @@ public struct CoreCommandRow: View {
         return Text(text).coreFont(size: MacTextSize.headline, weight: .medium)
     }
 
-    /// `line` with each range in `marks` (characters) semibold in the primary ink on the selection fill, as a `<mark>`.
-    public static func marked(_ line: String, _ marks: [Range<Int>]) -> AttributedString {
+    /// How a marked range is drawn: on the selection fill (a search match), or underlined (a link in a line).
+    public enum MarkStyle: Sendable { case fill, underline }
+
+    /// `line` with each range in `marks` (characters) semibold: on the selection fill, as a `<mark>`, or underlined in the
+    /// secondary ink, as a link reads in a line of text. Ranges outside the line are dropped.
+    nonisolated public static func marked(
+        _ line: String, _ marks: [Range<Int>], style: MarkStyle = .fill
+    ) -> AttributedString {
         var text = AttributedString(line)
         let count = text.characters.count
         for mark in marks {
@@ -94,8 +100,14 @@ public struct CoreCommandRow: View {
             let start = text.characters.index(text.startIndex, offsetBy: lower)
             let end = text.characters.index(text.startIndex, offsetBy: upper)
             text[start..<end].inlinePresentationIntent = .stronglyEmphasized
-            text[start..<end].foregroundColor = GlassInk.primary
-            text[start..<end].backgroundColor = GlassInk.selection
+            switch style {
+            case .fill:
+                text[start..<end].foregroundColor = GlassInk.primary
+                text[start..<end].backgroundColor = GlassInk.selection
+            case .underline:
+                text[start..<end].foregroundColor = GlassInk.secondary
+                text[start..<end].underlineStyle = .single
+            }
         }
         return text
     }
