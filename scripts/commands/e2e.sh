@@ -409,4 +409,52 @@ done_with "$term_pids"; term_pids=""
 ssh-keygen -F "[127.0.0.1]:$ssh_port" -f "$T/known_hosts" >/dev/null || fail "the accepted host key wasn't kept in $T/known_hosts"
 pass "a new host key is asked in the terminal; the stored password logs in after it"
 
+step "12. lore: two devices edit one note (merge, then a 409), search, a backlink, Trash, versions"
+# lore_call <token> <METHOD> <path> [json]: prints the status; the answer goes to $T/lore.json.
+lore_call() {
+  curl -s -o "$T/lore.json" -w '%{http_code}' -X "$2" -H "authorization: Bearer $1" \
+    -H 'content-type: application/json' "$url/api$3" ${4:+--data "$4"}
+}
+# body <base_version> <lines…>: a save's JSON, one line each.
+body() { python3 -c 'import json, sys; print(json.dumps({"base_version": int(sys.argv[1]), "body": "".join(l + "\n" for l in sys.argv[2:])}))' "$@"; }
+laptop_token="$(py 'd["token"]' < "$AINKRAD_CLI_CONFIG")"
+air_code="$(cd apps/core && core_env "$core_bin" pair 2>/dev/null | head -1)"
+air_token="$(curl -sf -H 'content-type: application/json' "$url/api/pair/claim" \
+  --data "{\"code\":\"$air_code\",\"name\":\"air-mac\",\"kind\":\"app\",\"platform\":\"macos-arm64\"}" | py 'd["token"]')" \
+  || fail "couldn't pair a second app"
+note_id="$(printf '# Release\n## Before\n- one\n## What is new\n- two\n' | "$A" note new "Release 2.4" --json | py 'd["id"]')" \
+  || fail "note new failed"
+"$A" note new "Harbor deploy" --json < <(printf 'Follow the [[Release 2.4]] list.\n') >/dev/null || fail "note new failed"
+status="$(lore_call "$laptop_token" PATCH "/lore/notes/$note_id" "$(body 1 '# Release' '## Before' '- one' '## What is new' '- two' '- three')")"
+[ "$status" = 200 ] || fail "the laptop's save answered $status: $(cat "$T/lore.json")"
+status="$(lore_call "$air_token" PATCH "/lore/notes/$note_id" "$(body 1 '# Release' '## Before' '- ONE' '## What is new' '- two')")"
+[ "$status" = 200 ] || fail "air-mac's stale save answered $status: $(cat "$T/lore.json")"
+[ "$(py '(d["merged_from"]["device"], "- ONE\n" in d["body"] and "- three\n" in d["body"], d["version"])' < "$T/lore.json")" = "('e2e-laptop', True, 3)" ] \
+  || fail "no clean merge: $(cat "$T/lore.json")"
+lore_call "$laptop_token" PATCH "/lore/notes/$note_id" "$(body 3 '# Release' '## Before' '- 1' '## What is new' '- two' '- three')" >/dev/null
+status="$(lore_call "$air_token" PATCH "/lore/notes/$note_id" "$(body 3 '# Release' '## Before' '- uno' '## What is new' '- two' '- three')")"
+[ "$status" = 409 ] || fail "the same line on both answered $status: $(cat "$T/lore.json")"
+[ "$(py '(d["conflict"]["regions"][0]["head"], d["conflict"]["regions"][0]["yours"], d["conflict"]["head"]["version"])' < "$T/lore.json")" = "('- 1\n', '- uno\n', 4)" ] \
+  || fail "the 409 doesn't carry both sides: $(cat "$T/lore.json")"
+pass "a stale save from air-mac merged the laptop's line; the same line on both is a 409 with both"
+
+"$A" notes --search three | grep -q "Release 2.4" || fail "search didn't find 'three': $("$A" notes --search three)"
+[ "$("$A" api GET "/lore/notes/$note_id/links" | py 'd["linked"][0]["note"]["title"]')" = "Harbor deploy" ] \
+  || fail "no backlink from Harbor deploy"
+"$A" note show "release 2.4" | grep -q '^- 1$' || fail "note show didn't print the body"
+"$A" note today | grep -q '^## Plan$' || fail "note today didn't print the Daily template"
+pass "search, a backlink, note show and note today"
+
+"$A" api DELETE "/lore/notes/$note_id" >/dev/null || fail "couldn't trash the note"
+"$A" notes --json | grep -qF "$note_id" && fail "a trashed note is still listed"
+"$A" api GET "/lore/notes?trashed=true" | grep -qF "$note_id" || fail "the note isn't in Trash"
+"$A" api POST "/lore/notes/$note_id/restore" >/dev/null || fail "couldn't restore the note"
+"$A" notes --json | grep -qF "$note_id" || fail "the restored note isn't listed"
+[ "$("$A" api GET "/lore/notes/$note_id/versions" | py '[(v["n"], v["kind"], v["device"]) for v in d]')" \
+  = "[(4, 'edited', 'e2e-laptop'), (3, 'merged', 'air-mac'), (2, 'edited', 'e2e-laptop'), (1, 'created', 'e2e-laptop')]" ] \
+  || fail "versions: $("$A" api GET "/lore/notes/$note_id/versions")"
+"$A" events | python3 -c 'import json, sys; bad = [e for e in map(json.loads, sys.stdin) if e["kind"].startswith("note") and "body" in e["data"]]; sys.exit(1 if bad else 0)' \
+  || fail "a note event carries a body"
+pass "Trash and restore; every version with its device; no body in any event"
+
 ok "e2e passed"
