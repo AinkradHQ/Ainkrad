@@ -51,7 +51,8 @@ export class Gutter {
     const box = this.editor.view.dom.getBoundingClientRect()
     if (e.clientY < box.top || e.clientY > box.bottom || e.clientX < box.left - 64 || e.clientX > box.right + 40)
       return this.hide()
-    const hit = this.editor.view.posAtCoords({ left: box.left + 8, top: e.clientY })
+    // Inside the text column (left of it lands on a checkbox or a marker, between blocks).
+    const hit = this.editor.view.posAtCoords({ left: box.left + Math.min(80, box.width / 3), top: e.clientY })
     const unit = hit && unitAt(this.editor.state.doc, hit.inside >= 0 ? hit.inside : hit.pos)
     if (!unit) return this.hide()
     this.show(unit)

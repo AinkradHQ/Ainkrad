@@ -24,6 +24,10 @@ export class Pickers {
     return !!(this.pop?.open && this.keys?.(e))
   }
 
+  close() {
+    this.pop?.close()
+  }
+
   private open(className: string, anchor: DOMRect | { left: number; top: number; right: number; bottom: number }) {
     this.pop?.close()
     const pop = new Pop(className, () => {
@@ -158,7 +162,7 @@ export class Pickers {
 
   private linkPicker(query: { from: number; to: number; q: string }) {
     const at = this.editor.view.coordsAtPos(query.from)
-    if (!this.query) this.open('menu linkpick', at)
+    if (!this.query || !this.pop?.open) this.open('menu linkpick', at)
     this.query = query
     const box = this.pop!.box
     box.style.width = '340px'

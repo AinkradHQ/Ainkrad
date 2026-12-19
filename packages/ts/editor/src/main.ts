@@ -155,7 +155,11 @@ function setDocument(id: string, markdown: string) {
     // A new state: this note's own Undo, the caret at the start.
     editor.view.updateState(EditorState.create({ doc: note.doc, plugins: editor.state.plugins }))
     window.scrollTo(0, 0)
+    // Another note: no menu or picker of the last one stays open.
+    slash.close()
+    pickers.close()
     gutter.hide()
+    toolbar.hide()
   }
   synced = markdown
   reportState()

@@ -46,7 +46,7 @@ export class SlashMenu {
   private render() {
     const { query } = this.range!
     this.list = matchBlocks(query)
-    if (!this.pop) {
+    if (!this.pop?.open) {
       this.pop = new Pop('slash', () => {
         this.pop = null
         this.rows = null

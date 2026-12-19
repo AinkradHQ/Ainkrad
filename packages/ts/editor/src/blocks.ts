@@ -24,6 +24,11 @@ export function unitAt(doc: PMNode, pos: number): Unit | null {
   }
   if ($pos.node(1).type.name === 'title') return null
   if ($pos.depth >= 2 && lists.has($pos.node(1).type.name)) return { pos: $pos.before(2), node: $pos.node(2), depth: 2 }
+  // Between a list's items (a checkbox's label resolves there): the item after.
+  if ($pos.depth === 1 && lists.has($pos.node(1).type.name)) {
+    const item = $pos.nodeAfter ?? $pos.nodeBefore
+    if (item) return { pos: $pos.nodeAfter ? $pos.pos : $pos.pos - item.nodeSize, node: item, depth: 2 }
+  }
   return { pos: $pos.before(1), node: $pos.node(1), depth: 1 }
 }
 
