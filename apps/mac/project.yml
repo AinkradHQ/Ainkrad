@@ -38,6 +38,10 @@ targets:
       # Nerd Font glyphs without anything installed on the Mac.
       - path: Resources/Fonts
         buildPhase: resources
+      # Lore's web note editor: one self-contained page (no network), built from packages/ts/editor by `make generate`.
+      - path: ../../packages/ts/editor/dist/LoreEditor
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: AinkradUI
       - package: AinkradKit

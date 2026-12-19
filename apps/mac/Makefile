@@ -4,9 +4,12 @@ APP := AinkradMac
 XCB := xcodebuild -project $(APP).xcodeproj -scheme $(APP) -destination 'platform=macOS,arch=$(shell uname -m)' -quiet -skipPackagePluginValidation
 # CI keeps Xcode's build folder between runs; locally it stays in Xcode's own DerivedData.
 XCB += $(if $(DERIVED_DATA),-derivedDataPath $(DERIVED_DATA))
-.PHONY: generate build test lint fmt dev clean
+.PHONY: generate editor build test lint fmt dev clean
 
-generate: ; xcodegen generate --quiet
+generate: editor ; xcodegen generate --quiet
+# Lore's web note editor page (packages/ts/editor), bundled as a resource. Needs Node and pnpm; offline once the pnpm
+# store has the locked versions.
+editor: ; @$(MAKE) -C ../../packages/ts/editor --no-print-directory build
 build: generate ; $(XCB) build
 test:  generate ; $(if $(FILTER),$(error a test filter isn't supported for Swift apps yet; run: ak test <part>))$(XCB) test
 lint:  ; swift format lint --strict -r Sources Tests

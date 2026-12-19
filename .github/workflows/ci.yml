@@ -104,14 +104,15 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ hashFiles('packages/swift/*/Package.resolved', 'packages/swift/*/Package.swift') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
+      # The Mac app bundles Lore's web note editor (packages/ts/editor), built by its `make generate`.
       - name: Set up Node
-        if: contains(fromJson('["laravel", "web", "ts-lib"]'), matrix.kind)
+        if: contains(fromJson('["laravel", "web", "ts-lib", "swift"]'), matrix.kind)
         uses: actions/setup-node@v7
         with:
           node-version: 22
 
       - name: Set up pnpm
-        if: contains(fromJson('["web", "ts-lib"]'), matrix.kind)
+        if: contains(fromJson('["web", "ts-lib", "swift"]'), matrix.kind)
         uses: pnpm/action-setup@v6
         with:
           version: 10
