@@ -50,6 +50,21 @@ struct LoreCallsTests {
         }
     }
 
+    /// A template note carries this computer's date; "" takes a note out of every folder.
+    @Test func aTemplateNoteSendsTheDateAndAnEmptyFolderMeansNone() async throws {
+        let transport = ScriptedTransport([
+            .json(201, note(version: 1, body: "# 2026-12-19 Meeting")), .json(200, note(version: 1, body: "x")),
+        ])
+        let core = try connection(transport)
+        _ = try await core.createNote(title: "2026-12-19 Meeting", folder: nil, template: "not_t", date: "2026-12-19")
+        _ = try await core.editNote("not_1", folder: "")
+        let bodies = try await transport.bodies.map {
+            try #require(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+        }
+        #expect(bodies[0]["date"] as? String == "2026-12-19" && bodies[0]["template_id"] as? String == "not_t")
+        #expect(bodies[1]["folder_id"] as? String == "" && bodies[1]["base_version"] == nil)
+    }
+
     @Test func utf16RangesBecomeCharacterRanges() {
         // "🙂" is two UTF-16 units and one character.
         let text = "🙂 roll back now"

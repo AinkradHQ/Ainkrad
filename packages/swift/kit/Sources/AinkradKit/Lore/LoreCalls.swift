@@ -96,8 +96,11 @@ extension CoreConnection {
         }
     }
 
-    public func createNote(title: String?, folder: String?, template: String?) async throws(CoreError) -> Note {
-        let body = Components.Schemas.NewNote(title: title, folderId: folder, templateId: template)
+    /// A new note; `date` (`yyyy-MM-dd`, this computer's) fills a template's `{{date}}`.
+    public func createNote(title: String?, folder: String?, template: String?, date: String? = nil)
+        async throws(CoreError) -> Note
+    {
+        let body = Components.Schemas.NewNote(title: title, folderId: folder, templateId: template, date: date)
         return try await call { try await $0.createNote(body: .json(body)).created.body.json }
     }
 
@@ -115,6 +118,7 @@ extension CoreConnection {
         }
     }
 
+    /// Moves or pins a note; `folder: ""` takes it out of every folder (Notes), nil leaves it where it is.
     public func editNote(_ id: String, folder: String? = nil, pinned: Bool? = nil) async throws(CoreError) -> Note {
         let edit = Components.Schemas.EditNote(folderId: folder, pinned: pinned)
         return try await call { try await $0.updateNote(path: .init(id: id), body: .json(edit)).ok.body.json }
