@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en" data-theme="night">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Nothing leaves the bundle: no network, no remote scripts, styles or fonts. Images are local files or data. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: file:"
+    />
+    <meta name="color-scheme" content="dark light" />
+    <title>Lore editor</title>
+  </head>
+  <body>
+    <div id="editor"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

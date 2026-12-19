@@ -1,0 +1,375 @@
+/* The page draws no surface of its own: it sits on the app's glass, in the app's inks (sent by Swift as --tokens;
+   the values here are night's, for a page shown before the first setTheme). Sizes follow EditorStyle.swift: body 15 at
+   1.65, headings 26 / 17 / 15, code 13, 12 between blocks, 4 between list items. */
+:root {
+  --font-size: 15px;
+  --ink: #fff;
+  --ink2: rgba(255, 255, 255, 0.72);
+  --ink3: rgba(255, 255, 255, 0.5);
+  --well: rgba(255, 255, 255, 0.08);
+  --code: rgba(0, 0, 0, 0.18);
+  --selection: rgba(255, 255, 255, 0.18);
+  --track: rgba(255, 255, 255, 0.24);
+  --accent: #5b9dff;
+  --green: rgb(51, 217, 115);
+  --amber: rgb(255, 158, 26);
+  --red: rgb(255, 97, 102);
+  --purple: #b28dff;
+  --c-gray: rgba(255, 255, 255, 0.55);
+  --c-red: #ff8f8a;
+  --c-orange: #ffb067;
+  --c-yellow: #f5d061;
+  --c-green: #6fdc95;
+  --c-blue: #8ec5ff;
+  --c-purple: #c6a8ff;
+  --c-pink: #ff9fd0;
+}
+:root[data-theme='day'] {
+  --c-gray: rgba(15, 23, 42, 0.55);
+  --c-red: #c62828;
+  --c-orange: #c25e00;
+  --c-yellow: #9a7400;
+  --c-green: #1a7f37;
+  --c-blue: #2f6fd6;
+  --c-purple: #7a46d6;
+  --c-pink: #c2387f;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  /* The app's scroll view scrolls the page: the web view is as tall as its content, and never scrolls or bounces. */
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  color: var(--ink);
+  font: var(--font-size) / 1.65 -apple-system, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: text;
+  cursor: text;
+}
+::selection {
+  background: var(--selection);
+}
+
+.doc {
+  outline: none;
+  caret-color: var(--accent);
+  padding-bottom: 1px;
+}
+/* Margins at zero specificity, so the block gap below wins everywhere. */
+.doc :where(p, h1, h2, h3, ul, ol, pre, blockquote, table, hr, .callout) {
+  margin: 0;
+}
+.doc > * + * {
+  margin-top: 12px;
+}
+.doc > h2:not(:first-child) {
+  margin-top: 28px;
+}
+.doc > h3:not(:first-child) {
+  margin-top: 20px;
+}
+.doc p,
+.doc h1,
+.doc h2,
+.doc h3,
+.doc li,
+.doc td,
+.doc th,
+.doc summary {
+  /* Each paragraph finds its own direction: Arabic lines run right to left beside English ones. */
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.doc h1 {
+  font-size: calc(var(--font-size) * 26 / 15);
+  line-height: 1.25;
+  font-weight: 700;
+}
+.doc h2 {
+  font-size: calc(var(--font-size) * 17 / 15);
+  font-weight: 600;
+}
+.doc h3 {
+  font-size: var(--font-size);
+  font-weight: 600;
+}
+
+.doc a[href] {
+  color: var(--accent);
+  text-decoration: none;
+}
+.doc .note-link {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.doc .note-link.ProseMirror-selectednode {
+  background: var(--selection);
+}
+.doc code {
+  font: calc(var(--font-size) * 13 / 15) ui-monospace, 'SF Mono', monospace;
+  background: var(--well);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+[data-color='gray'] { color: var(--c-gray); }
+[data-color='red'] { color: var(--c-red); }
+[data-color='orange'] { color: var(--c-orange); }
+[data-color='yellow'] { color: var(--c-yellow); }
+[data-color='green'] { color: var(--c-green); }
+[data-color='blue'] { color: var(--c-blue); }
+[data-color='purple'] { color: var(--c-purple); }
+[data-color='pink'] { color: var(--c-pink); }
+
+/* Lists */
+.doc ul,
+.doc ol {
+  padding-inline-start: calc(var(--font-size) * 22 / 15);
+}
+.doc li + li,
+.doc li > ul,
+.doc li > ol {
+  margin-top: 4px;
+}
+.doc li::marker {
+  color: var(--ink3);
+}
+.doc ul[data-type='taskList'] {
+  list-style: none;
+  padding-inline-start: 0;
+}
+.doc ul[data-type='taskList'] li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.doc ul[data-type='taskList'] li > div {
+  flex: 1;
+  min-width: 0;
+}
+.doc ul[data-type='taskList'] ul[data-type='taskList'] {
+  margin-top: 4px;
+}
+.doc ul[data-type='taskList'] label {
+  display: flex;
+  height: calc(var(--font-size) * 1.65);
+  align-items: center;
+}
+.doc ul[data-type='taskList'] input {
+  appearance: none;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1.5px var(--track);
+  cursor: pointer;
+}
+.doc ul[data-type='taskList'] input:checked {
+  background: var(--accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 16px no-repeat;
+  box-shadow: none;
+}
+.doc li[data-checked='true'] > div {
+  color: var(--ink3);
+  text-decoration: line-through;
+}
+
+/* Wells: quotes, callouts, code, toggles' bodies. Rounded rects, no rules or outlines. */
+.doc blockquote,
+.doc .callout {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--ink2);
+}
+.doc blockquote > * + *,
+.doc .callout > * + * {
+  margin-top: 8px;
+}
+.doc .callout {
+  --tint: var(--accent);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--tint) 16%, transparent);
+  position: relative;
+  padding-inline-start: 40px;
+}
+.doc .callout::before {
+  position: absolute;
+  inset-inline-start: 14px;
+  top: 10px;
+  width: 18px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--tint);
+  content: 'i';
+}
+.doc .callout[data-callout='tip'] { --tint: var(--green); }
+.doc .callout[data-callout='tip']::before { content: '✓'; }
+.doc .callout[data-callout='important'] { --tint: var(--purple); }
+.doc .callout[data-callout='important']::before { content: '!'; }
+.doc .callout[data-callout='warning'] { --tint: var(--amber); }
+.doc .callout[data-callout='warning']::before { content: '!'; }
+.doc .callout[data-callout='caution'] { --tint: var(--red); }
+.doc .callout[data-callout='caution']::before { content: '×'; }
+
+.doc pre {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--code);
+  font: calc(var(--font-size) * 13 / 15) / 1.6 ui-monospace, 'SF Mono', monospace;
+  white-space: pre-wrap;
+  position: relative;
+}
+.doc pre code {
+  background: none;
+  padding: 0;
+  font: inherit;
+}
+.doc pre:has(code[class*='language-'])::after {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 12px;
+  font: 500 11px -apple-system, system-ui;
+  color: var(--ink3);
+}
+.doc pre:has(code.language-swift)::after { content: 'swift'; }
+.doc pre:has(code.language-ts)::after { content: 'ts'; }
+.doc pre:has(code.language-js)::after { content: 'js'; }
+.doc pre:has(code.language-sh)::after { content: 'sh'; }
+.doc pre.raw {
+  color: var(--ink3);
+  background: transparent;
+  padding: 0;
+}
+
+.doc hr {
+  border: none;
+  height: 1px;
+  background: var(--track);
+}
+.doc > hr {
+  margin-block: 20px;
+}
+.doc hr.ProseMirror-selectednode {
+  background: var(--accent);
+}
+
+/* Toggle (TipTap's details: a button, the summary, the body). */
+.doc [data-type='details'] {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.doc [data-type='details'] > button {
+  all: unset;
+  flex: none;
+  width: 18px;
+  height: calc(var(--font-size) * 1.65);
+  display: grid;
+  place-items: center;
+  color: var(--ink3);
+  cursor: pointer;
+}
+.doc [data-type='details'] > button::before {
+  content: '▸';
+  display: inline-block;
+  transition: transform 160ms ease;
+}
+.doc [data-type='details'].is-open > button::before {
+  transform: rotate(90deg);
+}
+.doc [data-type='details'] > div {
+  flex: 1;
+  min-width: 0;
+}
+.doc [data-type='details'] summary {
+  list-style: none;
+  font-weight: 600;
+}
+.doc [data-type='details'] summary::-webkit-details-marker {
+  display: none;
+}
+.doc [data-type='detailsContent'] {
+  margin-top: 4px;
+}
+.doc [data-type='details']:not(.is-open) [data-type='detailsContent'] {
+  display: none;
+}
+.doc [data-type='detailsContent'] > * + * {
+  margin-top: 12px;
+}
+
+/* Tables: a header row on a well, rows spaced, no grid lines. */
+.doc .tableWrapper {
+  overflow-x: auto;
+}
+.doc table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+.doc th,
+.doc td {
+  padding: 8px 12px;
+  vertical-align: top;
+}
+.doc th {
+  font-size: calc(var(--font-size) * 12 / 15);
+  font-weight: 600;
+  color: var(--ink2);
+  background: var(--well);
+}
+.doc th:first-child { border-radius: 8px 0 0 8px; }
+.doc th:last-child { border-radius: 0 8px 8px 0; }
+.doc .selectedCell {
+  background: var(--selection);
+}
+
+.doc img {
+  max-width: 100%;
+  border-radius: 8px;
+  vertical-align: bottom;
+}
+.doc p:has(> img:only-child) {
+  line-height: 0;
+}
+.doc img.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+}
+
+/* The `[[` menu: a glass list under the caret. */
+.link-menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 200px;
+  padding: 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 10%, rgba(20, 30, 50, 0.92));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+}
+.link-menu[hidden] {
+  display: none;
+}
+:root[data-theme='day'] .link-menu {
+  background: rgba(255, 255, 255, 0.96);
+}
+.link-menu button {
+  all: unset;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.link-menu button.active {
+  background: var(--selection);
+}
