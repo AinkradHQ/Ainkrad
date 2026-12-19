@@ -185,8 +185,8 @@ struct HostSheet: View {
 
     // MARK: Signing in
 
-    /// Two tiles, as the old app's Key | Password: a key (this Mac's own, or one kept in Ainkrad), or a password typed at
-    /// ssh's prompt, which Ainkrad never stores.
+    /// Two tiles, as the old app's Key | Password: a key (this Mac's own, or one kept in Ainkrad), or a password, saved
+    /// encrypted in Ainkrad or typed at ssh's prompt each time.
     private func signIn(_ draft: HostDraft) -> some View {
         let auth = draft.fields.auth
         return VStack(alignment: .leading, spacing: Space.s2) {

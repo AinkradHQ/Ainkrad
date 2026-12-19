@@ -3,11 +3,10 @@ import SwiftUI
 
 /// The quick view (the mockup's `quickView`): a glance at one host beside the shelf (a sheet over its bottom at 640),
 /// with its command, how it signs in, its jump host and forwards, when you last connected and its recent sessions, then
-/// Connect, Open Page, Copy SSH Command and Edit. Esc closes it; ← → switch the host in place. A local view because it
+/// Connect, Open Page, Copy Command and Edit. Esc closes it; ← → switch the host in place. A local view because it
 /// is Hosts' own panel; it is built from the island, IconTile, StateBadge, CoreCommand, InfoRow and the buttons.
 struct HostQuickView: View {
     let host: HostItem
-    let width: TerminalWidth
     @Environment(HostsModel.self) private var model
 
     var body: some View {
@@ -24,7 +23,7 @@ struct HostQuickView: View {
                 CoreIconButton(symbol: "xmark", label: "Close (esc)") { model.closeQuickView() }
             }
             // Copy Command below copies it: no second Copy here.
-            CoreCommand(model.command(host), truncates: true, copies: false)
+            CoreCommand(model.command(host), layout: .truncates, copies: false)
             facts
             Text("Recent sessions").coreFont(size: MacTextSize.body, weight: .semibold)
             // Its room is kept from the start, so the list loading in never resizes the panel; a host never connected
@@ -55,7 +54,7 @@ struct HostQuickView: View {
         }
     }
 
-    /// Two equal columns, as the mockup: Connect and Open Page, then Copy SSH Command and Edit.
+    /// Two equal columns, as the mockup: Connect and Open Page, then Copy Command and Edit.
     private var actions: some View {
         Grid(horizontalSpacing: Space.s1h, verticalSpacing: Space.s1h) {
             GridRow {

@@ -164,7 +164,7 @@ final class HostsModel {
 
     // MARK: Connecting
 
-    /// Return, a double click, Connect: a terminal running ssh on the connecting machine, shown in Hosts.
+    /// Return, a double click, Connect: a terminal running ssh on the connecting machine, shown in Terminals.
     func connect(_ id: String? = nil, from machineID: String? = nil) {
         guard let host = host(id ?? quickID ?? selection ?? pageID), !connecting.contains(host.id) else { return }
         guard let machine = machineID.flatMap({ id in machines.first { $0.id == id && $0.online } }) ?? connectMachine

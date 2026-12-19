@@ -31,7 +31,7 @@ struct AdvancedSettings: View {
                         }
                         .buttonStyle(CoreButtonStyle(.secondary))
                     }
-                    CoreCommand("ainkrad status", oneLine: true).padding(.top, Space.s1)
+                    CoreCommand("ainkrad status", layout: .scrolls).padding(.top, Space.s1)
                 } preview: {
                     TerminalPreview(
                         lines: TerminalPreview.answer(

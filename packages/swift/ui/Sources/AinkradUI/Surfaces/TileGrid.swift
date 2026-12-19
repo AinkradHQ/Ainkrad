@@ -18,11 +18,6 @@ public struct CoreTileGrid<Content: View>: View {
         self.content = content()
     }
 
-    /// How many tiles of at least `minimum` fit in `width`, `spacing` apart; at least one.
-    public static func columns(fitting width: CGFloat, minimum: CGFloat, spacing: CGFloat = Space.s3) -> Int {
-        max(1, Int((width + spacing) / (minimum + spacing)))
-    }
-
     private var items: [GridItem] {
         guard let columns else { return [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .top)] }
         // No minimum here: a set count only shares out the width it's given, so a count that's one too many makes the
@@ -38,4 +33,9 @@ public struct CoreTileGrid<Content: View>: View {
             content
         }
     }
+}
+
+/// How many `CoreTileGrid` tiles of at least `minimum` fit in `width`, `spacing` apart; at least one.
+public func coreTileColumns(fitting width: CGFloat, minimum: CGFloat, spacing: CGFloat = Space.s3) -> Int {
+    max(1, Int((width + spacing) / (minimum + spacing)))
 }

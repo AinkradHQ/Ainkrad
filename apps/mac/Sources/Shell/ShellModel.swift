@@ -360,8 +360,8 @@ final class ShellModel {
             openSession?(id)
             go(.sessions)
         case .connectHost(let id):
+            // Connecting opens the terminal in Terminals: Hosts never comes in front on the way.
             connectHost?(id)
-            go(.hosts)
         }
     }
 

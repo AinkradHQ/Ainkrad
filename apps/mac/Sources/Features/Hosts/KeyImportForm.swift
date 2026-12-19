@@ -71,7 +71,7 @@ struct KeyImportForm: View {
             }
             Button("Choose a file instead") {
                 draft.pasting = false
-                draft.pasted = ""
+                draft.paste("")
             }
             .buttonStyle(CoreButtonStyle(.plain, size: .small))
         }

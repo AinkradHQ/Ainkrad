@@ -6,9 +6,9 @@ import Testing
 
 @testable import AinkradMac
 
-/// Add Host and Edit Host (one sheet), drawn in a real window off the screen, night and day. Each state is drawn and
-/// checked to stay inside its sheet; with `AINKRAD_SHOTS` set to a folder, each is also written there as a PNG
-/// (`TEST_RUNNER_AINKRAD_SHOTS=… ak test mac`), and never otherwise.
+/// Add Host, Edit Host and Keys. Every run checks that each state is no wider than its sheet. With `AINKRAD_SHOTS` set
+/// to a folder (`TEST_RUNNER_AINKRAD_SHOTS=… ak test mac`), each state is also drawn in a real window off the screen,
+/// night and day, and written there as a PNG; without it the drawing tests are skipped.
 @MainActor
 struct HostSheetTests: TerminalFixtures {
     private func model() -> HostsModel {
@@ -42,6 +42,29 @@ struct HostSheetTests: TerminalFixtures {
             defaults: Scratch().defaults)
     }
 
+    /// Pictures are drawn only when asked for.
+    nonisolated static let shooting = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"] != nil
+
+    /// No state of Add Host, Edit Host (Advanced open) or its Import Key page is wider than the sheet: a field that ran
+    /// past the sheet's edge did once.
+    @Test func everyStateFitsTheSheetsWidth() {
+        let model = model()
+        func width(_ view: some View) -> CGFloat {
+            NSHostingView(rootView: view.environment(model).coreTheme()).fittingSize.width
+        }
+        model.add(group: "Harbor")
+        model.editDraft { $0.host("deploy@web-3.example.dev:2222", hosts: model.hosts) }
+        #expect(width(HostSheet()) <= CoreSheetWidth.wide + 1)
+        model.edit("h1")
+        model.editDraft {
+            $0.advanced = true
+            $0.fields.forwards = [HostForward(localPort: 5433, remoteHost: "localhost", remotePort: 5432)]
+        }
+        #expect(width(HostSheet()) <= CoreSheetWidth.wide + 1)
+        #expect(width(HostSheet(importingKey: KeyImportDraft())) <= CoreSheetWidth.wide + 1)
+        #expect(width(KeysSheet()) <= CoreSheetWidth.wide + 1)
+    }
+
     /// Draws the open sheet and returns what it drew (and writes it when asked).
     @discardableResult
     private func draw(
@@ -65,6 +88,7 @@ struct HostSheetTests: TerminalFixtures {
         window.orderFrontRegardless()
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
+        // One wait for the sheet's entrance to settle before it is captured.
         RunLoop.main.run(until: .now.addingTimeInterval(0.6))
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
@@ -76,7 +100,7 @@ struct HostSheetTests: TerminalFixtures {
     }
 
     /// Add Host empty, filled with a key and with a password, a host it can't read, and Edit Host with Advanced open.
-    @Test func everyStateDraws() throws {
+    @Test(.enabled(if: shooting)) func everyStateDraws() throws {
         for night in [true, false] {
             let model = model()
             model.add(group: "Harbor")
@@ -119,7 +143,7 @@ struct HostSheetTests: TerminalFixtures {
 
     /// Import Key in Keys: the drop zone empty and with a file dragged over it, a file chosen (and one with a
     /// passphrase) with its preview, a public key refused, the list with a long name; and Add Host's Import Key page.
-    @Test func importKeyDraws() throws {
+    @Test(.enabled(if: shooting)) func importKeyDraws() throws {
         let scratch = Scratch()
         try FileManager.default.createDirectory(at: scratch.folder, withIntermediateDirectories: true)
         func file(_ name: String, _ text: String) throws -> URL {

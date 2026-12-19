@@ -2,8 +2,8 @@ import AinkradUI
 import Foundation
 import SwiftUI
 
-/// How ssh signs in to a host: the machine's own keys and agent (the default), a key kept in Ainkrad, or a password
-/// typed at ssh's prompt. Ainkrad never stores a password.
+/// How ssh signs in to a host: the machine's own keys and agent (the default), a key kept in Ainkrad, or a password,
+/// saved encrypted on Core (and given to ssh's prompt) or typed at the prompt each time.
 enum HostAuth: Hashable, Sendable {
     case agent
     case key(id: String)
@@ -176,7 +176,6 @@ enum HostWords {
         return "\(Self.hosts(hosts.count)) · \(groups == 1 ? "1 group" : "\(groups) groups")"
     }
 
-    /// A mark for what the host runs: SF Symbols have no distro marks, so a system's kind of computer stands in.
     /// A key name Core takes (1 to 64 letters, digits, `.`, `_`, `-` and `@`, not starting with `-`), made from any
     /// text: spaces become `-`, other characters are left out, no `-` at either end; nil when nothing is left.
     static func keyName(_ text: String) -> String? {
@@ -197,16 +196,26 @@ enum HostWords {
         ("Linux", "linux"), ("macOS", "macos"), ("Windows", "windows"), ("Raspberry Pi", "raspberry-pi"), ("Other", ""),
     ]
 
-    /// The choice an `os` value shows as: its mark decides, so "ubuntu" reads as Linux; anything else unknown is Other.
+    /// The choice an `os` value shows as: its mark decides the Mac, Pi and Windows; a Linux name ("ubuntu") reads as
+    /// Linux; anything else (freebsd, nothing) is Other.
     static func osChoice(_ os: String) -> String {
         switch symbol(os: os) {
-        case "laptopcomputer": "macos"
-        case "cpu": "raspberry-pi"
-        case "pc": "windows"
-        default: os.isEmpty ? "" : "linux"
+        case "laptopcomputer": return "macos"
+        case "cpu": return "raspberry-pi"
+        case "pc": return "windows"
+        default:
+            let words = Set(os.lowercased().split { !$0.isLetter }.map(String.init))
+            return words.isDisjoint(with: linuxWords) ? "" : "linux"
         }
     }
 
+    /// The words an `os` value names a Linux with.
+    private static let linuxWords: Set<String> = [
+        "linux", "ubuntu", "debian", "fedora", "centos", "rhel", "redhat", "alpine", "arch", "suse", "opensuse",
+        "rocky", "almalinux", "amazon", "gentoo", "nixos", "mint", "kali", "manjaro",
+    ]
+
+    /// A mark for what the host runs: SF Symbols have no distro marks, so a system's kind of computer stands in.
     static func symbol(os: String?) -> String {
         // Whole words, so "alpine" isn't a Raspberry Pi.
         let words = Set((os ?? "").lowercased().split { !$0.isLetter }.map(String.init))

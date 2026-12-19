@@ -29,6 +29,10 @@ struct HostAuditTests: TerminalFixtures {
         #expect(draft.hostText == "web-1.example.dev" && draft.addressProblem == .port)
         draft.port("2222")
         #expect(draft.addressProblem == nil && draft.fields.port == 2222 && draft.canSave)
+        // Out of range, the port is kept as pasted, with the range said under Port (review N10).
+        draft.host("web-1.example.dev:99999", hosts: [])
+        #expect(draft.fields.port == 99999 && draft.addressProblem == .port && draft.hostText == "web-1.example.dev")
+        #expect(HostAddress.port(typed: "２２ab22") == 22, "ASCII digits only")
         // A paste problem that isn't the port goes when either field changes.
         draft.host("deploy@web 3.example.dev", hosts: [])
         #expect(draft.addressProblem == .shape)
@@ -144,9 +148,36 @@ struct HostAuditTests: TerminalFixtures {
     @Test func systemChoicesMapToOsValues() {
         #expect(HostWords.osChoice("ubuntu") == "linux" && HostWords.osChoice("macos") == "macos")
         #expect(HostWords.osChoice("Raspberry Pi OS") == "raspberry-pi" && HostWords.osChoice("windows") == "windows")
-        #expect(HostWords.osChoice("") == "")
+        #expect(HostWords.osChoice("") == "" && HostWords.osChoice("freebsd") == "", "unknown is Other, not Linux")
         #expect(HostWords.osChoices.allSatisfy { HostWords.osChoice($0.value) == $0.value })
         #expect(HostItem(id: "h", fields: HostFields(os: "macos")).os == "macos")
         #expect(HostItem(id: "h", fields: HostFields()).os == nil)
+    }
+
+    /// Review S16: keys reload when a host's key or jump host changes, not on every connect's `host.updated`.
+    @Test func keysReloadOnlyWhenAHostsKeyOrJumpChanges() throws {
+        func event(_ kind: String, _ host: CoreHost) throws -> Event {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let envelope: [String: Any] = [
+                "seq": 1, "at": ISO8601DateFormatter().string(from: now), "kind": kind, "subject": host.id,
+                "data": try JSONSerialization.jsonObject(with: try encoder.encode(host)),
+            ]
+            return try Event(json: try JSONSerialization.data(withJSONObject: envelope))
+        }
+        func host(key: String?, jump: String? = nil, connected: Date? = nil) -> CoreHost {
+            CoreHost(
+                id: "h1", name: "web-1", hostname: "web-1", port: 22,
+                auth: key.map { .init(kind: .key, keyId: $0) } ?? .init(kind: .agent), jumpHostId: jump, forwards: [],
+                options: .init(), projects: [], lastConnectedAt: connected, status: .reachable, createdAt: now,
+                updatedAt: now)
+        }
+        let source = CoreHostsSource(stores: CoreStores()) { nil }
+        #expect(source.keysChange(try event("host.created", host(key: "k1"))))
+        #expect(!source.keysChange(try event("host.updated", host(key: "k1", connected: now))), "a connect")
+        #expect(source.keysChange(try event("host.updated", host(key: "k2"))))
+        #expect(source.keysChange(try event("host.updated", host(key: "k2", jump: "h2"))))
+        #expect(source.keysChange(try event("host.deleted", host(key: "k2", jump: "h2"))))
+        #expect(!source.keysChange(try event("host.created", host(key: nil))), "uses no key")
     }
 }

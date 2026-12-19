@@ -31,8 +31,7 @@ public struct CoreTextArea: View {
             TextEditor(text: $text)
                 .autocorrectionDisabled(!autocorrects)
                 .coreFont(size: MacTextSize.body, design: design).scrollContentBackground(.hidden)
-                // Typed text in the primary ink whatever surrounds the field; only the placeholder is quiet.
-                .foregroundStyle(GlassInk.primary)
+                .coreTypedInk()
                 // TextEditor has no placeholder; drawn where its first line sits (the editor indents its text 5 pt).
                 .coreFieldPlaceholder(
                     placeholder, empty: text.isEmpty, size: MacTextSize.body, design: design, alignment: .topLeading,

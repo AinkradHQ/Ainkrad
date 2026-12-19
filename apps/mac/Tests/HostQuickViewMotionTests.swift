@@ -6,8 +6,8 @@ import Testing
 
 @testable import AinkradMac
 
-/// The quick view's motion, in a real window off the screen: it slides in once, one way, without a jump, while the
-/// shelf's columns change once; switching host doesn't slide it again; closing slides it out once. Each frame of the
+/// The quick view's motion, in a real window off the screen: it slides in once, one way, without a jump; switching
+/// host doesn't slide it again; closing slides it out once. Each frame of the
 /// slide is heard through `coreMotionProbe`. Nothing is written to disk.
 @MainActor
 struct HostQuickViewMotionTests: TerminalFixtures {
@@ -76,7 +76,7 @@ struct HostQuickViewMotionTests: TerminalFixtures {
         defer { window.close() }
         await run(0.4)
 
-        // Open: frames from near 0 up to 1, rising every frame, no step that skips most of the way; one reflow.
+        // Open: frames from near 0 up to 1, rising every frame, no step that skips most of the way.
         heard.events = []
         model.glance("h1")
         await run(0.6)
@@ -85,18 +85,16 @@ struct HostQuickViewMotionTests: TerminalFixtures {
         #expect((opening.first ?? 1) < 0.5 && opening.last == 1)
         #expect(steady(opening, rising: true))
         #expect(largestStep(opening) < 0.5)
-        #expect(heard.values("shelf.columns").count == 1)
         #expect(model.selection == "h1")
 
-        // Another host: the panel stays where it is (no frame below fully in), and the shelf keeps its columns.
+        // Another host: the panel stays where it is (no frame below fully in).
         heard.events = []
         model.glance("h2")
         await run(0.4)
         #expect(heard.values("slideOver").allSatisfy { $0 == 1 })
-        #expect(heard.values("shelf.columns").isEmpty)
         #expect(model.quickID == "h2" && model.selection == "h2")
 
-        // The same host again closes it: frames from 1 down, falling every frame, without a jump; one reflow.
+        // The same host again closes it: frames from 1 down, falling every frame, without a jump.
         heard.events = []
         model.glance("h2")
         await run(0.6)
@@ -104,7 +102,6 @@ struct HostQuickViewMotionTests: TerminalFixtures {
         #expect(closing.count >= 4, "the slide drew \(closing.count) frames")
         #expect(steady(closing, rising: false))
         #expect(largestStep(closing) < 0.5)
-        #expect(heard.values("shelf.columns").count == 1)
         #expect(model.quickID == nil && model.selection == "h2")
     }
 }

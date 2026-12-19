@@ -10,15 +10,12 @@ public struct CoreTextField: View {
     let mono: Bool
     let big: Bool
     let suffix: String?
-    let prefix: String?
     /// Dots while typing (`CoreSecureField`).
     var secure = false
     /// The caller's focus, when it moves the cursor in (`focused(by:)`); else the field keeps its own.
     var focus: FocusState<Bool>.Binding?
     @Environment(\.corePalette) private var palette
     @FocusState private var ownFocus: Bool
-    /// The prefix's width and its gap; none without one.
-    @State private var prefixWidth: CGFloat = 0
     private var focused: Bool { focus?.wrappedValue ?? ownFocus }
 
     /// Lets the caller put the cursor in the field (an inline rename that opens ready to type).
@@ -30,9 +27,8 @@ public struct CoreTextField: View {
 
     public init(
         _ label: String, placeholder: String, text: Binding<String>, error: String? = nil, mono: Bool = false,
-        big: Bool = false, suffix: String? = nil, prefix: String? = nil
+        big: Bool = false, suffix: String? = nil
     ) {
-        self.prefix = prefix
         self.label = label
         self.placeholder = placeholder
         self._text = text
@@ -61,29 +57,13 @@ public struct CoreTextField: View {
             }
             .textFieldStyle(.plain)
             .coreFont(size: fieldSize, design: fieldDesign)
-            // What was typed is always the primary ink, never the ink around the field (a sheet tints its content
-            // secondary): only the placeholder is the quiet one.
-            .foregroundStyle(palette.text)
+            .coreTypedInk()
             .multilineTextAlignment(big ? .center : .leading)
             .coreFieldPlaceholder(
                 placeholder, empty: text.isEmpty, size: fieldSize, design: fieldDesign,
                 alignment: big ? .center : .leading
             )
             .autocorrectionDisabled()
-            // A word the value follows, in the quiet ink, as typed before it ("ssh" before an address).
-            // No prefix (or one taken away): no room kept for it.
-            .padding(.leading, prefix == nil ? 0 : prefixWidth)
-            .overlay(alignment: .leading) {
-                if let prefix {
-                    Text(prefix).coreFont(size: fieldSize, design: fieldDesign).foregroundStyle(palette.text2)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.size.width
-                        } action: {
-                            prefixWidth = $0 + Space.s2
-                        }
-                }
-            }
             .padding(.horizontal, Space.s3)
             .frame(minHeight: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg)
             .overlay(alignment: .trailing) {
@@ -108,4 +88,10 @@ public struct CoreSecureField: View {
         self.field = field
     }
     public var body: some View { field }
+}
+
+extension View {
+    /// What was typed is always the primary ink, never the ink around the field (a sheet tints its content
+    /// secondary): only the placeholder is the quiet one. The one ink `CoreTextField` and `CoreTextArea` type in.
+    func coreTypedInk() -> some View { foregroundStyle(GlassInk.primary) }
 }

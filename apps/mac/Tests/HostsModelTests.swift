@@ -235,8 +235,10 @@ struct HostsModelTests: TerminalFixtures {
         shell.connectHost = { connected = $0 }
         let row = Launcher.rank(Launcher.entries(shell), query: "db").first
         #expect(row?.entry.target == .action(.connectHost(id: "h1")))
+        let before = shell.route
         shell.perform(.connectHost(id: "h1"))
-        #expect(connected == "h1" && shell.route == .hosts)
+        // Connect opens the terminal in Terminals itself: Hosts isn't brought in front first.
+        #expect(connected == "h1" && shell.route == before)
     }
 
     /// Recent sessions are loaded again for the host an event is about: the host, or the host of its terminal.

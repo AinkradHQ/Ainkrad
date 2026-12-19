@@ -106,7 +106,7 @@ enum HostMenus {
     static func more(_ host: HostItem, model: HostsModel) -> [CoreDropdownItem] {
         let groups = model.groups.filter { $0 != host.group }
         return [
-            CoreDropdownItem("Copy SSH Command", symbol: "doc.on.doc") { model.copyCommand(host.id) },
+            CoreDropdownItem("Copy Command", symbol: "doc.on.doc") { model.copyCommand(host.id) },
             CoreDropdownItem("Edit…", symbol: "pencil", note: HostKey.edit.keys) { model.edit(host.id) },
             CoreDropdownItem("Duplicate", symbol: "plus.square.on.square") { model.duplicate(host.id) },
         ]

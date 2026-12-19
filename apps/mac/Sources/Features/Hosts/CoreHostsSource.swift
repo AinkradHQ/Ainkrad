@@ -8,6 +8,8 @@ import Observation
 final class CoreHostsSource: HostsSource {
     @ObservationIgnored let stores: CoreStores
     @ObservationIgnored private let core: () -> CoreConnection?
+    /// Each host's key and jump host as last heard, so a connect's `host.updated` doesn't reload every key.
+    @ObservationIgnored private var signsWith: [String: KeyUse] = [:]
 
     init(stores: CoreStores, core: @escaping () -> CoreConnection?) {
         self.stores = stores
@@ -124,14 +126,35 @@ final class CoreHostsSource: HostsSource {
 
     /// Core sends no event for the connection history, nor for a key's `used_by`. A shown host's recent sessions are
     /// loaded again when the host changes (each connect says `host.updated`) or one of its terminals opens or ends; the
-    /// keys after any host change.
+    /// keys only when a host's key or jump host changed (`used_by` counts chains), not on every connect.
     func heard(_ event: Event) {
         if event.kind == "host.deleted" { connections[event.subject] = nil }
-        if ["host.created", "host.updated", "host.deleted"].contains(event.kind), let core = core() {
+        if keysChange(event), let core = core() {
             Task { try? await stores.sshKeys.reload(using: core) }
         }
         guard let host = Self.host(of: event, shown: connections), connections[host] != nil else { return }
         Task { await loadSessions(of: host) }
+    }
+
+    /// Whether a `host.*` event changes what a key's `used_by` counts: the host's key or jump host, as last heard. A
+    /// host not heard of yet counts as changed once.
+    func keysChange(_ event: Event) -> Bool {
+        guard event.kind.hasPrefix("host.") else { return false }
+        let was = signsWith[event.subject]
+        if event.kind == "host.deleted" {
+            signsWith[event.subject] = nil
+            return was.map { $0 != KeyUse() } ?? true
+        }
+        guard let host = try? event.data(as: CoreHost.self) else { return true }
+        let now = KeyUse(key: host.auth.keyId, jump: host.jumpHostId)
+        signsWith[event.subject] = now
+        return was.map { $0 != now } ?? (now != KeyUse())
+    }
+
+    /// The two things a host does that a key's `used_by` counts.
+    private struct KeyUse: Equatable {
+        var key: String?
+        var jump: String?
     }
 
     /// The host whose sessions an event changes: the host itself (`host.updated`), or the host of a terminal that

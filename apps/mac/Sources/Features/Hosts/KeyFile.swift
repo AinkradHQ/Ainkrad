@@ -49,7 +49,9 @@ struct KeyImportDraft: Equatable {
     var name = ""
     /// Paste instead: the text area in place of the drop zone.
     var pasting = false
-    var pasted = ""
+    /// The pasted text, set through `paste(_:)`, which reads it once.
+    private(set) var pasted = ""
+    private var pastedRead: Result<KeyFile, KeyFileProblem>?
     /// The file chosen or dropped, read and checked.
     var file: KeyFile?
     var fileName = ""
@@ -60,11 +62,11 @@ struct KeyImportDraft: Equatable {
     private var prefilled = ""
 
     /// What would be imported: the file's key, or the pasted one when it reads as a private key.
-    var key: KeyFile? { pasting ? (try? KeyFile.read(pasted).get()) : file }
+    var key: KeyFile? { pasting ? (try? pastedRead?.get()) : file }
 
     /// Why the pasted text isn't a key, once there is some.
     var pasteProblem: KeyFileProblem? {
-        guard pasting, !pasted.isEmpty, case .failure(let problem) = KeyFile.read(pasted) else { return nil }
+        guard pasting, case .failure(let problem) = pastedRead else { return nil }
         return problem
     }
 
@@ -92,6 +94,7 @@ struct KeyImportDraft: Equatable {
 
     mutating func paste(_ text: String) {
         pasted = text
+        pastedRead = text.isEmpty ? nil : KeyFile.read(text)
         if let read = key { prefill(read.name) }
     }
 

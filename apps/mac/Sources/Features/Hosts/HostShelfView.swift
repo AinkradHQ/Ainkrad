@@ -16,7 +16,6 @@ struct HostShelfView: View {
     /// The filter strip's own width, and the room it has: wider, it fades at its cut edge.
     @State private var stripWidth: CGFloat = 0
     @State private var stripRoom: CGFloat = 0
-    @Environment(\.coreMotionProbe) private var probe
 
     var body: some View {
         let quick = model.host(model.quickID)
@@ -67,14 +66,13 @@ struct HostShelfView: View {
         } action: {
             fullWidth = $0
         }
-        .onChange(of: columns) { _, now in probe?.report("shelf.columns", Double(now)) }
         .onChange(of: model.checkKey, initial: true) { model.checkOnShow() }
     }
 
     /// The quick view's island, which stays while the host in it changes; the content crossfades in place.
     private func panel(_ host: HostItem) -> some View {
         ZStack {
-            HostQuickView(host: host, width: width).id(host.id).transition(.opacity)
+            HostQuickView(host: host).id(host.id).transition(.opacity)
         }
         .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: host.id)
         .coreIsland()
@@ -89,7 +87,7 @@ struct HostShelfView: View {
     /// The tiles' columns, worked out from the width the shelf ends at (not the one it has mid-motion), in the same
     /// update as the click that opens or closes the quick view: they change once, inside that one motion.
     private var columns: Int {
-        CoreTileGrid<EmptyView>.columns(fitting: fullWidth - panelRoom - Space.s6 * 2, minimum: HostsLayout.tileMin)
+        coreTileColumns(fitting: fullWidth - panelRoom - Space.s6 * 2, minimum: HostsLayout.tileMin)
     }
 
     // MARK: Header

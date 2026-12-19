@@ -10,8 +10,7 @@ import Observation
 final class FakeHostsSource: HostsSource {
     var hosts: [HostItem]
     var keys: [SshKeyItem]
-    var loaded = true
-    var recent: [String: [HostSession]] = [:]
+    let loaded = true
     /// What was asked, in order ("connect h1 m1", "delete h2"). Never a password.
     private(set) var asked: [String] = []
     /// What each create and update did to the password, in order.
@@ -78,7 +77,7 @@ final class FakeHostsSource: HostsSource {
         return "term-\(id)"
     }
 
-    func sessions(of id: String) -> [HostSession] { recent[id] ?? [] }
+    func sessions(of id: String) -> [HostSession] { [] }
 
     func loadSessions(of id: String) async { asked.append("sessions \(id)") }
 

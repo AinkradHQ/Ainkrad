@@ -108,7 +108,7 @@ struct HostPage: View {
             .frame(width: HostsLayout.machinePicker)
             .help("The machine that runs ssh")
             CoreDropdown(items: HostMenus.more(host, model: model)) { CoreIconLabel("ellipsis") }
-                .help("Copy SSH Command, Edit, Duplicate, Move to Group, Delete")
+                .help("Copy Command, Edit, Duplicate, Move to Group, Delete")
                 .accessibilityLabel("More")
         }
         .fixedSize(horizontal: width != .narrow, vertical: false)
@@ -141,10 +141,7 @@ struct HostPage: View {
             ("Projects", Route.projects.symbol, AnyView(projects)),
             ("Actions", "wrench.and.screwdriver", AnyView(actions)),
         ]
-        return LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: Space.s3, alignment: .top), count: columns),
-            alignment: .leading, spacing: Space.s3
-        ) {
+        return CoreTileGrid(minimum: HostsLayout.tileMin, columns: columns) {
             ForEach(all.indices, id: \.self) { i in
                 // The page's islands are Projects' own (`CoreIsland`), with each card's glyph.
                 CoreIsland(all[i].0, symbol: all[i].1, fill: false) { all[i].2 }.coreRise(shown, i + 1)
@@ -211,7 +208,7 @@ struct HostPage: View {
 
     private var actions: some View {
         CoreFlow(spacing: Space.s1h) {
-            Button("Copy SSH Command", systemImage: "doc.on.doc") { model.copyCommand(host.id) }
+            Button("Copy Command", systemImage: "doc.on.doc") { model.copyCommand(host.id) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
             Button("Install Key…", systemImage: "key") { model.keysShown = true }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))

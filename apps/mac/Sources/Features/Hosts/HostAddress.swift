@@ -56,29 +56,41 @@ struct HostAddress: Equatable, Sendable {
         }
         guard var rest = target else { return .failure(.noHost) }
         if rest.hasPrefix("ssh://") { rest.removeFirst("ssh://".count) }
-        if let at = rest.lastIndex(of: "@") {
-            address.user = String(rest[..<at])
-            rest = String(rest[rest.index(after: at)...])
-        } else if let login {
-            address.user = login
-        }
-        // `[::1]:2222` and `host:2222`; a bare IPv6 address (more than one colon) has no port.
-        if rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
-            let after = rest[rest.index(after: close)...]
-            address.hostname = String(rest[rest.index(after: rest.startIndex)..<close])
-            if after.hasPrefix(":") {
-                guard let port = Int(after.dropFirst()) else { return .failure(.port) }
-                address.port = port
-            }
-        } else if rest.filter({ $0 == ":" }).count == 1, let colon = rest.firstIndex(of: ":") {
-            address.hostname = String(rest[..<colon])
-            guard let port = Int(rest[rest.index(after: colon)...]) else { return .failure(.port) }
-            address.port = port
-        } else {
-            address.hostname = rest
+        let parts = split(rest)
+        address.user = parts.user ?? login ?? ""
+        address.hostname = parts.host
+        if let port = parts.port {
+            guard let number = Int(port) else { return .failure(.port) }
+            address.port = number
         }
         if let problem = address.problem { return .failure(problem) }
         return .success(address)
+    }
+
+    /// `user@host:port` as typed, split without judging it: the user (with an `@`), the host, and what follows its
+    /// port's `:` (nil without one). `[::1]:2222` is bracketed IPv6 with a port; a bare IPv6 address (more than one
+    /// colon) has none. The one splitter: `parse` and Add Host's typing both use it.
+    static func split(_ text: String) -> (user: String?, host: String, port: String?) {
+        var rest = Substring(text)
+        var user: String?
+        if let at = rest.lastIndex(of: "@") {
+            user = String(rest[..<at])
+            rest = rest[rest.index(after: at)...]
+        }
+        if rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
+            let after = rest[rest.index(after: close)...]
+            let host = String(rest[rest.index(after: rest.startIndex)..<close])
+            return (user, host, after.hasPrefix(":") ? String(after.dropFirst()) : nil)
+        }
+        if rest.filter({ $0 == ":" }).count == 1, let colon = rest.firstIndex(of: ":") {
+            return (user, String(rest[..<colon]), String(rest[rest.index(after: colon)...]))
+        }
+        return (user, String(rest), nil)
+    }
+
+    /// A port as typed in a field: its ASCII digits only, at most five; 0 for none (said as out of range).
+    static func port(typed text: some StringProtocol) -> Int {
+        Int(String(text.filter { $0.isASCII && $0.isNumber }.prefix(5))) ?? 0
     }
 
     /// What is wrong with it, by Core's rules; nil when it can be added.

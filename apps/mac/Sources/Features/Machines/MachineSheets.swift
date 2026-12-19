@@ -25,7 +25,7 @@ struct AddMachineSheet: View {
                 if let install = flow.install {
                     VStack(alignment: .leading, spacing: Space.s2) {
                         Self.clock(flow) { phase, _ in
-                            CoreCommand(install, oneLine: true) { model.copied() }
+                            CoreCommand(install, layout: .scrolls) { model.copied() }
                                 .opacity(phase == .expired ? MapInk.expired : 1)
                                 .coreAnimation(Motion.out(Motion.ui), value: phase == .expired)
                                 .disabled(phase == .expired)

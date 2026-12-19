@@ -71,7 +71,7 @@ struct HostAdvancedFields: View {
     {
         Binding(
             get: { model.draft.map(get).map { $0 == 0 ? "" : "\($0)" } ?? "" },
-            set: { text in model.editDraft { set(&$0, Int(text.filter(\.isNumber).prefix(5)) ?? 0) } })
+            set: { text in model.editDraft { set(&$0, HostAddress.port(typed: text)) } })
     }
 
     private func forward(_ i: Int) -> some View {
@@ -97,7 +97,7 @@ struct HostAdvancedFields: View {
                         model.editDraft { d in
                             d.forward(i) {
                                 $0.remoteHost = String(parts.first ?? "")
-                                $0.remotePort = parts.count > 1 ? Int(parts[1].filter(\.isNumber).prefix(5)) ?? 0 : 0
+                                $0.remotePort = parts.count > 1 ? HostAddress.port(typed: parts[1]) : 0
                             }
                         }
                     }),

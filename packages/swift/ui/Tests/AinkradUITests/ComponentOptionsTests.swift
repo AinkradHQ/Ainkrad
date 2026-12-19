@@ -73,17 +73,6 @@ struct ComponentOptionsTests {
         #expect(bare == flashed)
     }
 
-    /// A prefix ("ssh" before an address) is drawn only when asked for; every other field stays as it was.
-    @Test func aTextFieldPrefixShowsOnlyWhenGiven() throws {
-        let size = CGSize(width: 320, height: 48)
-        let text = Binding.constant("deploy@web-1")
-        let plain = try png(CoreTextField("", placeholder: "user@host", text: text, mono: true), size: size)
-        let none = try png(CoreTextField("", placeholder: "user@host", text: text, mono: true, prefix: nil), size: size)
-        let ssh = try png(
-            CoreTextField("", placeholder: "user@host", text: text, mono: true, prefix: "ssh"), size: size)
-        #expect(plain == none && plain != ssh)
-    }
-
     /// A selection fill keeps the row's corner unless given another (a tile's).
     @Test func aSelectionFillKeepsTheRowCornerUnlessGivenOne() throws {
         struct Fill: View {
@@ -158,17 +147,23 @@ struct ComponentOptionsTests {
         #expect(on != off && off != removable)
     }
 
-    /// A command that truncates is drawn only when asked; every other stays as it was.
-    @Test func aCommandTruncatesOnlyWhenAsked() throws {
-        let size = CGSize(width: 220, height: 44)
+    /// Each layout draws its own way, the default is the wrapping one, and `copies: false` draws no Copy.
+    @Test func aCommandDrawsItsLayoutAndCopyOnlyWhenAsked() throws {
+        let size = CGSize(width: 220, height: 60)
         let line = "ssh -J ubuntu@bastion.lab -p 2222 deploy@web-3.example.dev"
-        let plain = try png(CoreCommand(line, oneLine: true), size: size)
-        let same = try png(CoreCommand(line, oneLine: true, truncates: false), size: size)
-        let cut = try png(CoreCommand(line, oneLine: true, truncates: true), size: size)
-        #expect(plain == same && plain != cut)
+        let plain = try png(CoreCommand(line), size: size)
+        #expect(plain == (try png(CoreCommand(line, layout: .wraps), size: size)))
+        let scrolls = try png(CoreCommand(line, layout: .scrolls), size: size)
+        let cut = try png(CoreCommand(line, layout: .truncates), size: size)
+        #expect(plain != scrolls && scrolls != cut)
+        // Without Copy the well is only as wide as its text: the button's width is gone.
+        let bare = NSHostingView(rootView: CoreCommand("ls", layout: .truncates, copies: false)).fittingSize.width
+        let full = NSHostingView(rootView: CoreCommand("ls", layout: .truncates)).fittingSize.width
+        #expect(bare + Space.s8 < full)
     }
 
-    /// Turning autocorrection off changes nothing drawn; the default stays as it was.
+    /// Turning autocorrection off changes nothing drawn: this guards only the look (that ssh keys and commands are not
+    /// corrected is the system's, and is not checked here).
     @Test func aTextAreaLooksTheSameWithAutocorrectionOff() throws {
         let size = CGSize(width: 300, height: 100)
         let text = Binding.constant("-----BEGIN OPENSSH PRIVATE KEY-----")
@@ -188,8 +183,8 @@ struct ComponentOptionsTests {
             CoreTileGrid(minimum: 100) { ForEach(0..<4) { _ in Color.gray.frame(height: 40) } }, size: size)
         #expect(plain == (try png(tiles(nil), size: size)))
         #expect(plain != (try png(tiles(2), size: size)))
-        #expect(CoreTileGrid<EmptyView>.columns(fitting: 1000, minimum: 280) == 3)
-        #expect(CoreTileGrid<EmptyView>.columns(fitting: 100, minimum: 280) == 1)
+        #expect(coreTileColumns(fitting: 1000, minimum: 280) == 3)
+        #expect(coreTileColumns(fitting: 100, minimum: 280) == 1)
         // Too many columns for the width never makes the grid wider than it was given.
         let host = NSHostingView(rootView: tiles(6).frame(width: 400))
         #expect(host.fittingSize.width <= 400)
@@ -207,6 +202,14 @@ struct ComponentOptionsTests {
         #expect(alone == tinted)
         let empty = try png(CoreTextField("", placeholder: "Work account", text: .constant("")), size: size)
         #expect(empty != alone)
+    }
+
+    /// A trailing fade draws nothing until the row is cut; cut, its trailing edge fades.
+    @Test func aTrailingFadeMasksOnlyWhenCut() throws {
+        let size = CGSize(width: 200, height: 40)
+        let plain = try png(Color.gray, size: size)
+        #expect(plain == (try png(Color.gray.coreTrailingFade(false), size: size)))
+        #expect(plain != (try png(Color.gray.coreTrailingFade(true), size: size)))
     }
 
     /// A tile fills the height it is offered only when asked; every other stays its own height.

@@ -61,16 +61,9 @@ private struct CoreButtonBody<Label: View>: View {
     @Environment(\.coreKeycap) private var keycap
     @Environment(\.corePalette) private var palette
 
-    /// The accent button's own label, white on the red fill; the glass ink on the wells (dark by day).
-    static func ink(_ kind: CoreButtonKind, _ palette: Palette) -> Color {
-        kind == .quietDanger
-            ? GlassInk.redInk
-            : kind == .prominent ? palette.accent.buttonInk : kind == .danger ? .white : GlassInk.primary
-    }
-
     var body: some View {
         let solid = kind == .prominent || kind == .danger
-        let ink = Self.ink(kind, palette)
+        let ink = kind.ink(palette)
         HStack(spacing: Space.s2) {
             // The icon answers the pointer (the old Core app): it bounces when the pointer enters and when pressed.
             label.coreEnterBounce(state.hover).coreEnterBounce(state.pressed)
@@ -211,7 +204,7 @@ public struct CoreSplitButton: View {
 
     /// The menu side: the main side's fill and ink; it holds its pressed shade while the menu is open.
     private var chevron: some View {
-        let ink = CoreButtonBody<EmptyView>.ink(kind, palette)
+        let ink = kind.ink(palette)
         return CoreControl(pressed: open) { state in
             Image(systemName: "chevron.down")
                 .coreFont(size: MacTextSize.meta, weight: .semibold)
@@ -455,5 +448,14 @@ public struct CoreQuietPressStyle: ButtonStyle {
                 .corePress(state.pressed, scale: 0.98, shade: Radius.cardMac)
         }
         .makeBody(configuration: configuration)
+    }
+}
+
+extension CoreButtonKind {
+    /// The accent button's own label, white on the red fill; the glass ink on the wells (dark by day).
+    func ink(_ palette: Palette) -> Color {
+        self == .quietDanger
+            ? GlassInk.redInk
+            : self == .prominent ? palette.accent.buttonInk : self == .danger ? .white : GlassInk.primary
     }
 }

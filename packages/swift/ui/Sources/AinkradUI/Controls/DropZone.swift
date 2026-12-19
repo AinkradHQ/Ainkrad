@@ -44,7 +44,8 @@ public struct CoreDropZone: View {
         .animation(Motion.out(Motion.hover), value: targeted)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             Self.urls(from: providers) { drop($0) }
-            return !providers.isEmpty
+            // Taken only when one of them is a file.
+            return providers.contains { $0.canLoadObject(ofClass: URL.self) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)

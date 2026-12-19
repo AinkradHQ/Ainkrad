@@ -6,8 +6,9 @@ import Testing
 
 @testable import AinkradMac
 
-/// Hosts' shelf, quick view and page at the widths the audit checked (576, 860, 1400), night and day, in a real window
-/// off the screen. With `AINKRAD_SHOTS` set to a folder each is written there as a PNG, and never otherwise.
+/// Pictures of Hosts' shelf, quick view and page at the widths the audit checked (576, 860, 1400), night and day, in a
+/// real window off the screen, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is skipped: it
+/// checks nothing a person doesn't look at.
 @MainActor
 struct HostScreenShotsTests: TerminalFixtures {
     private func model() -> HostsModel {
@@ -57,18 +58,20 @@ struct HostScreenShotsTests: TerminalFixtures {
         window.contentView = host
         window.orderFrontRegardless()
         defer { window.close() }
-        let end = Date.now.addingTimeInterval(0.8)
-        while Date.now < end { try? await Task.sleep(for: .milliseconds(20)) }
+        // One wait for the screen to settle before it is captured.
+        try await Task.sleep(for: .milliseconds(800))
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
-        if let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"] {
+        if let folder = Self.folder {
             let url = URL(fileURLWithPath: folder).appending(
                 path: "\(name)-\(Int(width))-\(night ? "night" : "day").png")
             try rep.representation(using: .png, properties: [:])?.write(to: url)
         }
     }
 
-    @Test func shelfQuickViewAndPageDrawAtEachWidth() async throws {
+    nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
+
+    @Test(.enabled(if: folder != nil)) func shelfQuickViewAndPageDrawAtEachWidth() async throws {
         for night in [true, false] {
             for width: CGFloat in [576, 860, 1400] {
                 let model = model()

@@ -23,7 +23,7 @@ struct HostCommands: Commands {
         CommandMenu("Host") {
             Button("Connect") { hosts.connect() }.disabled(state.host == nil)
             Button("Open Page") { hosts.openPage() }.disabled(state.host == nil)
-            Button("Copy SSH Command") { if let id = state.host { hosts.copyCommand(id) } }.disabled(state.host == nil)
+            Button("Copy Command") { if let id = state.host { hosts.copyCommand(id) } }.disabled(state.host == nil)
             Divider()
             Button("Edit Host…") { hosts.edit() }.keyboardShortcut(HostKey.edit.shortcut).disabled(state.host == nil)
             Button("Duplicate") { if let id = state.host { hosts.duplicate(id) } }.disabled(state.host == nil)
