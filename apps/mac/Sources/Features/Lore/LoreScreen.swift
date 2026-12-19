@@ -1,0 +1,146 @@
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// Lore (Ahmed, 2026-12-19, the approved mockup `Designs/rebuild/lore`, B · Page with the shelf as All Notes): one glass
+/// page with today's note, ready to type; the notes drawer, ⌘K, the Outline · Linked · History slide-overs, All Notes
+/// and Trash on demand. Its keys act only while its window has focus.
+struct LoreScreen: View {
+    @Environment(LoreModel.self) private var model
+    @Environment(ShellModel.self) private var shell
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        @Bindable var model = model
+        GeometryReader { proxy in
+            let width = LoreWidth(proxy.size.width)
+            let pinned = model.drawerPinned && width != .narrow
+            HStack(alignment: .top, spacing: Space.s3) {
+                if pinned {
+                    LoreDrawer(width: width).frame(width: width == .wide ? LoreLayout.drawer : LoreLayout.drawerMedium)
+                        .transition(.opacity)
+                }
+                main(width).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .overlay(alignment: .topLeading) {
+                if model.drawerShown && !pinned {
+                    LoreDrawer(width: width)
+                        .frame(width: width == .narrow ? proxy.size.width - Space.s4 * 2 : LoreLayout.drawerFloating)
+                        .padding(width == .narrow ? Space.s4 : Space.s6)
+                        .transition(.coreSlideOver(from: .leading, reduce: reduce))
+                }
+            }
+            .overlay {
+                if model.paletteQuery != nil { LorePalette(width: width) }
+            }
+            .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: model.drawerShown)
+            .animation(Motion.modal(model.paletteQuery != nil, reduce), value: model.paletteQuery == nil)
+            .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: pinned)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+        .onAppear { model.start() }
+        .onChange(of: model.source.notes.first { $0.id == model.currentID }?.version) { model.heardChange() }
+        .onKeyPress(.delete, phases: .down) { press in
+            guard press.modifiers.held == .command, focused, !(NSApp.keyWindow?.firstResponder is NSText) else {
+                return .ignored
+            }
+            if model.place == .trash { return .ignored }
+            model.trashNote()
+            return .handled
+        }
+        .coreEscape(active: focused) { model.escape() }
+        .sheet(item: $model.sheet) { sheet in LoreSheetView(sheet: sheet) }
+    }
+
+    private var focused: Bool { shell.takesKeys(.lore) }
+
+    @ViewBuilder private func main(_ width: LoreWidth) -> some View {
+        switch model.place {
+        case .page: LorePage(width: width).transition(.opacity)
+        case .all: LoreShelf(width: width).transition(.opacity)
+        case .trash: LoreTrash(width: width).transition(.opacity)
+        }
+    }
+}
+
+extension LoreModel {
+    /// Esc closes the top layer: ⌘K, an unpinned drawer, a slide-over, History's diff, All Notes' search.
+    func escape() -> Bool {
+        if paletteQuery != nil {
+            paletteQuery = nil
+        } else if drawerShown, !drawerPinned {
+            drawerShown = false
+        } else if renamingFolder != nil {
+            renamingFolder = nil
+        } else if historyPick != nil {
+            pickVersion(nil)
+        } else if slide != nil {
+            closeSlide()
+        } else if place == .all, !shelfQuery.isEmpty {
+            searchShelf("")
+        } else {
+            return false
+        }
+        return true
+    }
+}
+
+/// How much room Lore has: 1400 and up is wide, under 1100 medium (the pinned drawer narrows), under 720 narrow (the
+/// drawer and ⌘K lie over the window, the slide-over is a bottom sheet, the dock is compact).
+enum LoreWidth: Equatable {
+    case wide, medium, narrow
+
+    init(_ width: CGFloat) {
+        self = width < 720 ? .narrow : width < 1100 ? .medium : .wide
+    }
+}
+
+/// Lore's sizes (the mockup's `.doc`, `.bdrawer`, `.bslide`, `.kpal`, `.cards`).
+enum LoreLayout {
+    /// The reading column.
+    static let column: CGFloat = 680
+    static let drawer: CGFloat = 280
+    static let drawerMedium: CGFloat = 248
+    static let drawerFloating: CGFloat = 300
+    static let slide: CGFloat = 340
+    static let slideMedium: CGFloat = 300
+    /// The slide-over's height as a bottom sheet (640).
+    static let sheet: CGFloat = 420
+    static let palette: CGFloat = 620
+    static let paletteList: CGFloat = 420
+    static let field: CGFloat = 260
+    static let card: CGFloat = 252
+    static let cardHeight: CGFloat = 156
+    /// The page narrower than this drops the folder name, ⌘K's words and the word count from the top bar.
+    static let compactTop: CGFloat = 760
+    /// The room the page keeps under the dock, so the last line can scroll above it.
+    static let underDock: CGFloat = 72
+    static let settingsSelect: CGFloat = 240
+    static let row: CGFloat = 30
+    /// An empty or no-match state card on All Notes.
+    static let emptyCard: CGFloat = 520
+    /// A note row inside an open folder starts here, under the folder's name.
+    static let leaf: CGFloat = 44
+}
+
+/// Lore's own keys: the Note menu binds them (it acts only while Lore is in front).
+enum LoreKey {
+    case today, drawer, back, forward, linked, history, findAll, trash
+
+    var combo: KeyCombo {
+        switch self {
+        case .today: KeyCombo("t", [.command, .option])
+        case .drawer: KeyCombo("\\")
+        case .back: KeyCombo("[")
+        case .forward: KeyCombo("]")
+        case .linked: KeyCombo("l", [.command, .shift])
+        case .history: KeyCombo("h", [.command, .option])
+        case .findAll: KeyCombo("f", [.command, .option])
+        case .trash: KeyCombo("delete")
+        }
+    }
+
+    var shortcut: KeyboardShortcut { combo.shortcut }
+    var keys: String { combo.display }
+    var help: String { " (\(keys))" }
+}

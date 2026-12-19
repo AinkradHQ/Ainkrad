@@ -12,6 +12,9 @@ packages:
     path: ../../packages/swift/ui
   AinkradKit:
     path: ../../packages/swift/kit
+  # Lore's live-preview Markdown editor.
+  AinkradEditor:
+    path: ../../packages/swift/editor
   # The terminal engine: Ahmed's fork of SwiftTerm, `ainkrad-no-reflow` (no reflow, resize debounce) plus
   # `fix/metal-optional` (its shader ships as source, so a build needs no Metal Toolchain), pinned to that commit.
   SwiftTerm:
@@ -38,6 +41,7 @@ targets:
     dependencies:
       - package: AinkradUI
       - package: AinkradKit
+      - package: AinkradEditor
       - package: SwiftTerm
     # Merged with the generated Info.plist: `ainkrad://pair?core=…&code=…` opens the app with Setup filled in.
     info:

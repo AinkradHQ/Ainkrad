@@ -13,6 +13,7 @@ struct AinkradMacApp: App {
     @State private var machines: MachinesModel
     @State private var terminals: TerminalsModel
     @State private var hosts: HostsModel
+    @State private var lore: LoreModel
     @State private var settingsModel: SettingsModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
@@ -98,6 +99,7 @@ struct AinkradMacApp: App {
         let hosts = HostsModel.wired(shell: shell, stores: account.stores, terminals: terminals) {
             [account] in account.connection
         }
+        let lore = LoreModel.wired(shell: shell, stores: account.stores) { [account] in account.connection }
         shell.detachTerminal = { [terminals] in
             guard terminals.openID != nil else { return false }
             terminals.detach()
@@ -148,13 +150,14 @@ struct AinkradMacApp: App {
         #if DEBUG
         DebugSnapshot.listen(
             shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals, hosts: hosts,
-            settings: settingsModel)
+            lore: lore, settings: settingsModel)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
         _terminals = State(initialValue: terminals)
         _hosts = State(initialValue: hosts)
+        _lore = State(initialValue: lore)
         _settingsModel = State(initialValue: settingsModel)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
@@ -175,6 +178,7 @@ struct AinkradMacApp: App {
                     .environment(machines)
                     .environment(terminals)
                     .environment(hosts)
+                    .environment(lore)
                     .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
@@ -195,7 +199,8 @@ struct AinkradMacApp: App {
                 shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
                 terminalMenu: TerminalMenuState(
                     terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
-                hostMenu: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)), hosts: hosts)
+                hostMenu: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)), hosts: hosts,
+                loreMenu: LoreMenuState(lore, inFront: shell.takesKeys(.lore)), lore: lore)
         }
     }
 }
@@ -214,11 +219,15 @@ struct ShellCommands: Commands {
     let terminalMenu: TerminalMenuState
     let hostMenu: HostMenuState
     let hosts: HostsModel
+    let loreMenu: LoreMenuState
+    let lore: LoreModel
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
         CommandGroup(replacing: .newItem) {
-            item(.newSession, title: hostMenu.inFront ? ShellShortcut.addHost.title : nil)
+            item(
+                .newSession,
+                title: hostMenu.inFront ? ShellShortcut.addHost.title : loreMenu.inFront ? "New Note" : nil)
             item(.newSessionAdvanced)
             Divider()
             item(.newProject)
@@ -262,6 +271,19 @@ struct ShellCommands: Commands {
                 .disabled(!terminalMenu.open)
         }
         HostCommands(hosts: hosts, state: hostMenu)
+        LoreCommands(lore: lore, state: loreMenu)
+        // ⌥⌘H is Lore's History while Lore is in front (macOS's Hide Others otherwise).
+        CommandGroup(replacing: .appVisibility) {
+            Button("Hide Ainkrad") { NSApp.hide(nil) }.keyboardShortcut("h")
+            Button("Hide Others") { NSApp.hideOtherApplications(nil) }
+                .keyboardShortcut(loreMenu.inFront ? nil : KeyboardShortcut("h", modifiers: [.command, .option]))
+            Button("Show All") { NSApp.unhideAllApplications(nil) }
+        }
+    }
+
+    /// A shell key Lore takes while it is in front: ⌥⌘T is its Today's Note there (New Terminal… elsewhere).
+    private func yields(_ command: ShellShortcut) -> Bool {
+        loreMenu.inFront && keys.combo(command) == LoreKey.today.combo
     }
 
     @ViewBuilder private func items(_ group: ShellShortcut.Group, except: [ShellShortcut] = []) -> some View {
@@ -270,7 +292,7 @@ struct ShellCommands: Commands {
 
     private func item(_ command: ShellShortcut, title: String? = nil) -> some View {
         Button(title ?? command.title) { shell.run(command) }
-            .keyboardShortcut(command.outsideText ? nil : keys.combo(command)?.shortcut)
+            .keyboardShortcut(command.outsideText || yields(command) ? nil : keys.combo(command)?.shortcut)
             .disabled(locked)
     }
 }

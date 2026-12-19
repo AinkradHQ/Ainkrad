@@ -1,0 +1,152 @@
+import AinkradKit
+import AinkradUI
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import AinkradMac
+
+/// Pictures of every main Lore scene at 1400, 900 and 640, night and day, on the wallpaper, in a real window off the
+/// screen, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is skipped: it checks nothing a person
+/// doesn't look at.
+@MainActor
+struct LoreScreenShotsTests {
+    nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
+
+    private func model() async -> LoreModel {
+        let model = LoreModel(source: PreviewLoreSource(), defaults: Scratch().defaults)
+        model.openToday()
+        await settle()
+        return model
+    }
+
+    private func settle(_ ms: Int = 120) async { try? await Task.sleep(for: .milliseconds(ms)) }
+
+    private func draw(_ view: some View, _ name: String, width: CGFloat, night: Bool, height: CGFloat = 820)
+        async throws
+    {
+        let root = ZStack {
+            WallpaperView(nil, theme: night ? .night : .day)
+            view.padding(Space.s4)
+        }
+        .environment(ShellModel(defaults: Scratch().defaults))
+        .coreTheme()
+        .frame(width: width, height: height)
+        let window = NSWindow(
+            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: height), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        // Closed by the test, released by Swift: AppKit must not release it too.
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: night ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(900))
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let folder = Self.folder {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let url = URL(fileURLWithPath: folder).appending(
+                path: "lore-\(name)-\(Int(width))-\(night ? "night" : "day").png")
+            try rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+    }
+
+    private func screen(_ model: LoreModel) -> some View { LoreScreen().environment(model) }
+
+    @Test(.enabled(if: folder != nil)) func everyMainSceneAtEachWidth() async throws {
+        for night in [true, false] {
+            for width: CGFloat in [1400, 900, 640] {
+                let m = await model()
+                m.open("rel")
+                await settle()
+                try await draw(screen(m), "01-page", width: width, night: night)
+                m.toggleDrawer()
+                try await draw(screen(m), "17-drawer", width: width, night: night)
+                m.togglePin()
+                try await draw(screen(m), "18-drawer-pinned", width: width, night: night)
+                m.togglePin()
+                m.toggle(.linked)
+                await settle()
+                try await draw(screen(m), "38-linked", width: width, night: night)
+                m.toggle(.history)
+                await settle()
+                m.pickVersion(13)
+                await settle()
+                try await draw(screen(m), "40-history-diff", width: width, night: night)
+                m.closeSlide()
+                m.openPalette()
+                m.searchPalette("rollback")
+                await settle(300)
+                try await draw(screen(m), "35-palette-rollback", width: width, night: night)
+                m.paletteQuery = nil
+                m.showAll(.all)
+                try await draw(screen(m), "28-all-notes", width: width, night: night)
+                m.showTrash()
+                try await draw(screen(m), "44-trash", width: width, night: night)
+            }
+        }
+    }
+
+    @Test(.enabled(if: folder != nil)) func theOtherScenesAt1400() async throws {
+        for night in [true, false] {
+            let m = await model()
+            m.firstRun = true
+            try await draw(screen(m), "16-today", width: 1400, night: night)
+            m.open("rel")
+            await settle()
+            m.toggle(.outline)
+            try await draw(screen(m), "37-outline", width: 1400, night: night)
+            m.closeSlide()
+            m.merged = SaveOutcome.Merge(device: "air-mac", at: .now, lines: 2, heading: "What is new", version: 13)
+            try await draw(screen(m), "42-merged", width: 1400, night: night)
+            m.merged = nil
+            m.save = .failed
+            try await draw(screen(m), "12-couldnt-save", width: 1400, night: night)
+            m.save = .offline
+            try await draw(screen(m), "11-offline", width: 1400, night: night)
+            m.save = .saved
+            m.openPalette()
+            try await draw(screen(m), "34-palette-empty", width: 1400, night: night)
+            m.searchPalette("zebra")
+            await settle(300)
+            try await draw(screen(m), "36-palette-nothing", width: 1400, night: night)
+            m.paletteQuery = nil
+            m.showAll(.folder("harbor"))
+            try await draw(screen(m), "29-all-harbor", width: 1400, night: night)
+            m.showAll(.folder("travel"))
+            try await draw(screen(m), "32-all-empty-folder", width: 1400, night: night)
+            m.showAll(.all)
+            m.searchShelf("zebra")
+            await settle(300)
+            try await draw(screen(m), "31-all-no-results", width: 1400, night: night)
+            m.searchShelf("")
+            m.drawerShown = true
+            m.openFolders.insert("travel")
+            m.showTrash()
+            m.drawerShown = true
+            try await draw(screen(m), "27-drawer-empty-folder", width: 1400, night: night)
+            m.emptyTrash()
+            await settle()
+            m.drawerShown = false
+            try await draw(screen(m), "47-trash-empty", width: 1400, night: night)
+            // The sheets, on their own (a window's sheet isn't in its view).
+            m.conflict = NoteConflict(
+                noteID: "rel", mine: "- [ ] Tell #harbor-ops the window by Friday noon",
+                theirs: "- [x] Tell the ops channel the window (done, Mira)", device: "air-mac", at: .now, version: 15)
+            for (sheet, name) in [
+                (LoreModel.Sheet.conflict, "43-conflict"), (.shortcuts, "52-shortcuts"),
+                (.restoreVersion(13), "41-restore"),
+                (.emptyTrash, "46-empty-trash"),
+            ] {
+                try await draw(
+                    LoreSheetView(sheet: sheet).environment(m).frame(maxWidth: .infinity, maxHeight: .infinity), name,
+                    width: 900, night: night, height: 560)
+            }
+            try await draw(
+                ScrollView { LoreSettings().environment(m).padding(Space.s6) }.coreIsland(), "51-settings", width: 900,
+                night: night)
+        }
+    }
+}

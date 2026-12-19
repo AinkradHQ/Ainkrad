@@ -32,7 +32,7 @@ private struct LauncherPanel: View {
     @Namespace private var glide
     @FocusState private var typing: Bool
 
-    private var rows: [LauncherRow] { Launcher.rank(Launcher.entries(shell), query: query) }
+    private var rows: [LauncherRow] { Launcher.rank(Launcher.entries(shell, query: query), query: query) }
 
     var body: some View {
         let rows = rows

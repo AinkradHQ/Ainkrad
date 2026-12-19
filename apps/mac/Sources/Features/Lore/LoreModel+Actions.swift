@@ -1,0 +1,318 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+
+/// What a person does to notes and folders: New Note (blank or from a template), Trash with Undo, Restore and Delete
+/// Forever, Move, Pin, Duplicate, Copy Link, folders, restoring a version, and searching.
+extension LoreModel {
+    // MARK: New
+
+    /// New Note: blank (⌘N) or from a template, in `folder` or where New Note puts it.
+    func newNote(template: String? = nil, in folder: String? = nil, title: String? = nil) {
+        let where_ = folder ?? newNoteFolder
+        let name = title ?? (template == nil ? "Untitled" : nil)
+        Task {
+            do throws(CoreError) {
+                let note = try await source.create(title: name ?? "Untitled", folder: where_, template: template)
+                show(note, remember: true)
+                editor.focus()
+            } catch {
+                showToast(ToastItem("Unable to make the note. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// ⌘K's and a missing link's Create: a note titled `title`, in the open note's folder.
+    func create(titled title: String) {
+        let clean = LoreModel.cleanTitle(title)
+        guard !clean.isEmpty else { return }
+        paletteQuery = nil
+        newNote(in: newNoteFolder, title: clean)
+    }
+
+    /// A title Core takes: one line, at most 200 characters, without `[[`, `]]` or `|`.
+    static func cleanTitle(_ title: String) -> String {
+        let flat = title.replacingOccurrences(of: "[[", with: "").replacingOccurrences(of: "]]", with: "")
+            .replacingOccurrences(of: "|", with: " ")
+            .unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let words = String(String.UnicodeScalarView(flat)).split(whereSeparator: \.isWhitespace)
+        return words.joined(separator: " ").prefixString(200)
+    }
+
+    /// Edit Templates…: All Notes on the Templates folder.
+    func editTemplates() {
+        guard let folder = folders.first(where: \.isTemplates) else { return }
+        showAll(.folder(folder.id))
+    }
+
+    // MARK: Trash
+
+    /// Move to Trash (⌘⌫): gone at once, with Undo.
+    func trashNote(_ id: String? = nil) {
+        guard let note = note(id ?? currentID) else { return }
+        hidden.insert(note.id)
+        leavingTrash.remove(note.id)
+        if note.id == currentID {
+            flush()
+            let back = backStack.last { $0 != note.id && self.note($0) != nil }
+            if let back { open(back, remember: false) } else { openToday() }
+        }
+        Task {
+            do throws(CoreError) {
+                try await source.trash(note.id)
+                undoToast("Moved “\(note.title)” to Trash") { $0.restore(note.id, open: true) }
+            } catch {
+                hidden.remove(note.id)
+                showToast(ToastItem("Unable to move “\(note.title)” to Trash. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    func restore(_ id: String, open: Bool = false) {
+        let title = source.trash.first { $0.id == id }?.title ?? note(id)?.title ?? "the note"
+        leavingTrash.insert(id)
+        Task {
+            do throws(CoreError) {
+                let note = try await source.restore(id)
+                hidden.remove(id)
+                if open { self.open(note.id) } else { showToast(ToastItem("Restored “\(note.title)”")) }
+            } catch {
+                leavingTrash.remove(id)
+                showToast(ToastItem("Unable to restore \(title). \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    func deleteForever(_ id: String) {
+        sheet = nil
+        leavingTrash.insert(id)
+        Task {
+            do throws(CoreError) {
+                try await source.deleteForever(id)
+            } catch {
+                leavingTrash.remove(id)
+                showToast(ToastItem("Unable to delete the note. \(error.line)", kind: .error))
+            }
+            if trashSelection == id { trashSelection = trash.first?.id }
+        }
+    }
+
+    func emptyTrash() {
+        sheet = nil
+        let ids = trash.map(\.id)
+        leavingTrash.formUnion(ids)
+        Task {
+            do throws(CoreError) {
+                try await source.emptyTrash()
+            } catch {
+                leavingTrash.subtract(ids)
+                showToast(ToastItem("Unable to empty Trash. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    // MARK: A note
+
+    func duplicate(_ id: String) {
+        Task {
+            do throws(CoreError) {
+                let copy = try await source.duplicate(id)
+                showToast(ToastItem("Made “\(copy.title)”"))
+            } catch {
+                showToast(ToastItem("Unable to duplicate the note. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// Move to Folder, or a note dropped on a folder: with Undo.
+    func move(_ id: String, to folder: String) {
+        guard let note = note(id), note.folderID != folder else { return }
+        let from = note.folderID
+        Task {
+            do throws(CoreError) {
+                _ = try await source.move(id, to: folder)
+                openFolders.insert(folder)
+                let name = self.folder(folder)?.name ?? "the folder"
+                undoToast("Moved “\(note.title)” to \(name)") { model in
+                    Task { _ = try? await model.source.move(id, to: from) }
+                }
+            } catch {
+                showToast(ToastItem("Unable to move the note. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    func togglePin(_ id: String) {
+        guard let note = note(id) else { return }
+        Task {
+            do throws(CoreError) {
+                _ = try await source.pin(id, !note.pinned)
+            } catch {
+                showToast(ToastItem("Unable to pin the note. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// Copy Link: `[[title]]`, to paste in another note.
+    func copyLink(_ id: String) {
+        guard let note = note(id) else { return }
+        CoreClipboard.copy("[[\(note.title)]]")
+        showToast(ToastItem("Copied [[\(note.title)]]"))
+    }
+
+    /// Rename: the title is the note's first heading, so the page opens with it selected to type over.
+    func rename(_ id: String) {
+        open(id)
+        editor.focus()
+    }
+
+    /// Link on an unlinked mention: the mentioning note gets `[[title]]` where it said the title.
+    func linkMention(_ mention: Backlink) {
+        guard let title = note(currentID)?.title else { return }
+        Task {
+            do throws(CoreError) {
+                let other = try await source.note(mention.note.id)
+                guard let body = other.body, let range = body.range(of: title, options: .caseInsensitive) else {
+                    return
+                }
+                let linked = body.replacingCharacters(in: range, with: "[[\(body[range])]]")
+                _ = try await source.save(other.id, body: linked, baseVersion: other.version)
+                refreshSlide()
+            } catch {
+                showToast(ToastItem("Unable to link “\(mention.note.title)”. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    // MARK: Versions
+
+    /// Restore (confirmed): the version comes back as a new one; Undo puts back the one before.
+    func restoreVersion(_ n: Int) {
+        sheet = nil
+        guard let id = currentID else { return }
+        let before = baseVersion
+        Task {
+            do throws(CoreError) {
+                let note = try await source.restore(id, version: n)
+                show(note, remember: false)
+                closeSlide()
+                let when = versions.first { $0.n == n }.map { LoreWords.versionTime($0.at) } ?? "then"
+                undoToast("Restored the version from \(when)") { model in
+                    Task {
+                        if let back = try? await model.source.restore(id, version: before) {
+                            model.show(back, remember: false)
+                        }
+                    }
+                }
+            } catch {
+                showToast(ToastItem("Unable to restore that version. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    // MARK: Folders
+
+    func startNewFolder() {
+        renamingFolder = Self.newFolderID
+        drawerShown = true
+    }
+
+    /// Return in the inline field: a new folder, or the new name.
+    func commitFolderName(_ name: String) {
+        let clean = String(name.trimmingCharacters(in: .whitespaces).prefix(100))
+        let id = renamingFolder
+        renamingFolder = nil
+        guard !clean.isEmpty, let id else { return }
+        Task {
+            do throws(CoreError) {
+                if id == Self.newFolderID {
+                    let folder = try await source.createFolder(named: clean)
+                    openFolders.insert(folder.id)
+                } else {
+                    try await source.renameFolder(id, to: clean)
+                }
+            } catch {
+                showToast(ToastItem("Unable to name the folder. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// Delete Folder (confirmed): its notes go to Trash; Undo brings both back.
+    func deleteFolder(_ id: String) {
+        sheet = nil
+        guard let folder = folder(id) else { return }
+        hidden.insert(id)
+        if let open = note(currentID), open.folderID == id { openToday() }
+        Task {
+            do throws(CoreError) {
+                try await source.deleteFolder(id)
+                undoToast("Deleted the folder “\(folder.name)”") { model in
+                    Task {
+                        try? await model.source.restoreFolder(id)
+                        model.hidden.remove(id)
+                    }
+                }
+            } catch {
+                hidden.remove(id)
+                showToast(ToastItem("Unable to delete “\(folder.name)”. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    // MARK: Search
+
+    /// ⌘K: open, with what was typed last cleared.
+    func openPalette() {
+        paletteQuery = ""
+        paletteHits = []
+        paletteSearchedTrash = false
+    }
+
+    /// ⌘K's words changed: Core's full-text search, a moment after the typing pauses.
+    func searchPalette(_ query: String, trash: Bool = false) {
+        paletteQuery = query
+        paletteSearchedTrash = trash
+        searchTask?.cancel()
+        let words = query.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else {
+            paletteHits = []
+            return
+        }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, let self else { return }
+            let hits = (try? await source.search(words, titles: false, trash: trash)) ?? []
+            guard paletteQuery == query else { return }
+            paletteHits = hits
+        }
+    }
+
+    /// All Notes' search field.
+    func searchShelf(_ query: String) {
+        shelfQuery = query
+        shelfSearchTask?.cancel()
+        let words = query.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else {
+            shelfHits = []
+            return
+        }
+        shelfSearchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, let self else { return }
+            let hits = (try? await source.search(words, titles: false, trash: false)) ?? []
+            guard shelfQuery == query else { return }
+            shelfHits = hits
+        }
+    }
+}
+
+extension LoreModel {
+    /// A toast with Undo; `undo` gets this model (held weakly while the toast shows).
+    func undoToast(_ message: String, undo: @escaping @MainActor (LoreModel) -> Void) {
+        showToast(ToastItem(message, action: .undo { [weak self] in if let self { undo(self) } }))
+    }
+}
+
+extension String {
+    fileprivate func prefixString(_ n: Int) -> String { String(prefix(n)) }
+}

@@ -159,6 +159,27 @@ enum Prefs {
     /// A host checked this recently isn't asked again on show.
     static let hostsCheckEvery: TimeInterval = 60
 
+    // MARK: Lore
+
+    /// The folder New Note and ⌘K's Create note use outside a folder, by id; "" is the top level.
+    static let loreDefaultFolder = Pref(key: "mac.lore.defaultFolder", initial: "")
+    /// The template the today note is made from, by its title.
+    static let loreTodayTemplate = Pref(key: "mac.lore.todayTemplate", initial: "Daily")
+    /// Lore opens on today's note; off, on the last note open.
+    static let loreOpenOnToday = Pref(key: "mac.lore.openOnToday", initial: true)
+    static let loreLastNote = Pref(key: "mac.lore.lastNote", initial: "")
+    /// The page's text size: small, medium or large.
+    static let loreFontSize = Pref(key: "mac.lore.fontSize", initial: "medium")
+    static let loreSpellCheck = Pref(key: "mac.lore.spellCheck", initial: false)
+    /// The line with the caret shows its Markdown; off, Markdown stays hidden everywhere.
+    static let loreShowMarkers = Pref(key: "mac.lore.showMarkers", initial: true)
+    /// The drawer stays docked beside the page.
+    static let loreDrawerPinned = Pref(key: "mac.lore.drawerPinned", initial: false)
+    /// A note goes to Core this long after the typing pauses.
+    static let loreSaveSettle: Duration = .milliseconds(800)
+    /// A save that failed is tried again this often.
+    static let loreRetryEvery: Duration = .seconds(30)
+
     // MARK: Lock
 
     /// Use Touch ID on the lock screen.

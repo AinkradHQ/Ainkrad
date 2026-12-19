@@ -22,11 +22,14 @@ import SwiftUI
 ///   screen's state as JSON in `$TMPDIR/ainkrad-termstat.json`), `split:` (⌘D: split in two, or close the split).
 /// - Hosts: `hosts:` (the shelf), `host:<name>` (its quick view), `hostpage:<name>` (its page), `hosts:add`,
 ///   `hosts:import` (reads this Mac's ~/.ssh/config), `hosts:keys`, `hostsfilter:<project name|all|none>`.
+/// - Lore: `lore:` (the page; `lore:today`, `lore:all`, `lore:trash`, `lore:drawer`, `lore:pin`, `lore:palette`,
+///   `lore:shortcuts`), `note:<title>` (opens it), `lorepanel:<outline|linked|history|>`, `loreversion:<n|>` (History's
+///   diff), `loresearch:<words>` (⌘K with them), `lorefilter:<all|today|pinned|folder name>`.
 /// - Any screen: `theme:<night|day|system>`.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
-        terminals: TerminalsModel, hosts: HostsModel, settings: SettingsModel
+        terminals: TerminalsModel, hosts: HostsModel, lore: LoreModel, settings: SettingsModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -104,6 +107,8 @@ enum DebugSnapshot {
                         terminals.toggleSplit()
                         shell.go(.terminals)
                     case "hosts", "host", "hostpage", "hostsfilter": walk(hosts, key: key, value: value, shell: shell)
+                    case "lore", "note", "lorepanel", "loreversion", "loresearch", "lorefilter":
+                        walk(lore, key: key, value: value, shell: shell)
                     case "theme":
                         if let theme = AppTheme(rawValue: value) {
                             UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
@@ -126,6 +131,33 @@ enum DebugSnapshot {
         ) { note in
             guard let path = note.object as? String else { return }
             MainActor.assumeIsolated { write(to: path) }
+        }
+    }
+
+    /// The Lore walk: the page, a note, a slide-over, a version's diff, ⌘K, a filter, the drawer.
+    @MainActor private static func walk(_ lore: LoreModel, key: String, value: String, shell: ShellModel) {
+        shell.go(.lore)
+        switch (key, value) {
+        case ("lore", "today"): lore.openToday()
+        case ("lore", "all"): lore.showAll()
+        case ("lore", "trash"): lore.showTrash()
+        case ("lore", "drawer"): lore.toggleDrawer()
+        case ("lore", "pin"): lore.togglePin()
+        case ("lore", "palette"): lore.openPalette()
+        case ("lore", "shortcuts"): lore.sheet = .shortcuts
+        case ("lore", _): lore.place = .page
+        case ("note", _): if let note = lore.notes.first(where: { $0.title == value }) { lore.open(note.id) }
+        case ("lorepanel", _):
+            if let slide = LoreModel.Slide(rawValue: value) { lore.toggle(slide) } else { lore.closeSlide() }
+        case ("loreversion", _): lore.pickVersion(Int(value))
+        case ("loresearch", _):
+            lore.openPalette()
+            lore.searchPalette(value)
+        default:
+            let folder = lore.folders.first { $0.name == value }?.id
+            lore.showAll(
+                folder.map(LoreModel.ShelfFilter.folder)
+                    ?? (value == "today" ? .today : value == "pinned" ? .pinned : .all))
         }
     }
 
