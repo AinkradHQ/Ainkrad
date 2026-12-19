@@ -198,8 +198,9 @@ enum LoreEdits {
 
     /// `[[` and what follows it up to the caret, on the caret's line, with no `]` between: the picker's query and where
     /// the `[[` starts.
-    static func linkTrigger(text: String, caret: Int) -> (start: Int, query: String)? {
-        guard let line = line(at: caret, in: text), line.hasInline else { return nil }
+    static func linkTrigger(text: String, caret: Int, lines: [MarkdownLine]? = nil) -> (start: Int, query: String)? {
+        let all = lines ?? MarkdownLines.parse(text)
+        guard let line = all.first(where: { contains($0, caret) }), line.hasInline else { return nil }
         let ns = text as NSString
         let before = ns.substring(with: NSRange(location: line.range.location, length: caret - line.range.location))
         guard let open = before.range(of: "[[", options: .backwards) else { return nil }
@@ -224,9 +225,10 @@ enum LoreEdits {
     // MARK: State
 
     /// What the caret is in, for the dock's lit tools.
-    static func activeTools(text: String, selection: NSRange) -> Set<LoreTool> {
+    /// `lines`: the text's lines when the caller has them (the text view parses once per change).
+    static func activeTools(text: String, selection: NSRange, lines: [MarkdownLine]? = nil) -> Set<LoreTool> {
         var tools: Set<LoreTool> = []
-        let all = MarkdownLines.parse(text)
+        let all = lines ?? MarkdownLines.parse(text)
         guard let line = all.first(where: { contains($0, selection.location) }) else { return tools }
         switch line.kind {
         case .heading(let level, _): tools.insert(.heading(level))

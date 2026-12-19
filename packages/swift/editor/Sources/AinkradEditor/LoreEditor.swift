@@ -62,6 +62,8 @@ public struct LoreEditorLinks {
     public var create: @MainActor (String) -> Void
     /// The folder a created note goes in, for the missing-link popover's words ("Create it in Harbor…").
     public var folder: String?
+    /// Changes when the notes a link can reach change (one was made, renamed, trashed): the page redraws its links.
+    public var revision: Int = 0
 
     public init(
         candidates: @escaping @MainActor (String) -> [LoreLinkCandidate], exists: @escaping @MainActor (String) -> Bool,
@@ -133,31 +135,39 @@ struct EditorRepresentable: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let tv = scroll.documentView as? EditorTextView else { return }
-        update(tv)
+        // A keystroke comes back here as the same text: it was already parsed and styled once in the text view.
+        let restyle = update(tv)
         if tv.string != text {
             // The note changed from outside (another note, a merge, a restore): keep the caret where it can be.
             let selection = tv.selectedRange()
             tv.string = text
             let length = (text as NSString).length
             tv.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
-            tv.undoManager?.removeAllActions(withTarget: tv.textStorage as Any)
+            tv.forgetUndo()
+            tv.restyle()
             controller.selectionChanged(in: tv)
+        } else if restyle {
+            tv.restyle()
         }
-        tv.restyle()
     }
 
-    private func update(_ tv: EditorTextView) {
+    /// Hands the view its settings; true when they change how it looks.
+    @discardableResult private func update(_ tv: EditorTextView) -> Bool {
         let changed = tv.settings != settings
+        let relinked = tv.links.revision != links.revision
         tv.settings = settings
         tv.links = links
         tv.controller = controller
         controller.links = links
-        tv.style = EditorStyle(body: settings.fontSize, accent: NSColor(accent.fill))
+        let style = EditorStyle(body: settings.fontSize, accent: NSColor(accent.fill))
+        let restyle = changed || relinked || tv.style != style
+        tv.style = style
         tv.isEditable = settings.editable
         tv.isSelectable = true
         tv.isContinuousSpellCheckingEnabled = settings.spellCheck && settings.editable
         let binding = $text
         tv.onText = { new in if binding.wrappedValue != new { binding.wrappedValue = new } }
         if changed { tv.applyGeometry() }
+        return restyle
     }
 }

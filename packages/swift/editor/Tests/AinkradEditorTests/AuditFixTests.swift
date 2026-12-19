@@ -77,4 +77,37 @@ struct AuditFixTests {
         controller.selectionChanged(in: tv)
         #expect(controller.picker != nil)
     }
+
+    /// Each note's text view keeps its own Undo: ⌘Z in one never changes another, and a text set from outside can't be
+    /// undone into.
+    @Test func eachNoteHasItsOwnUndo() {
+        let (a, _) = editor("alpha")
+        let (b, _) = editor("beta")
+        a.setSelectedRange(NSRange(location: 5, length: 0))
+        a.insertText("!", replacementRange: a.selectedRange())
+        #expect(a.string == "alpha!")
+        #expect(a.undoManager !== b.undoManager)
+        b.undoManager?.undo()
+        #expect(a.string == "alpha!" && b.string == "beta")
+        a.forgetUndo()
+        a.undoManager?.undo()
+        #expect(a.string == "alpha!")
+    }
+
+    /// A dock tool's change is its own Undo step: one ⌘Z takes back the tool, not the typing before it.
+    @Test func aToolIsOneUndoStep() {
+        let (tv, controller) = editor("")
+        let undo = tv.undoManager!
+        // One group per key event in the app; by hand here.
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        tv.insertText("Plan", replacementRange: NSRange(location: 0, length: 0))
+        undo.endUndoGrouping()
+        undo.beginUndoGrouping()
+        controller.apply(.heading(2))
+        undo.endUndoGrouping()
+        #expect(tv.string == "## Plan")
+        tv.undoManager?.undo()
+        #expect(tv.string == "Plan")
+    }
 }

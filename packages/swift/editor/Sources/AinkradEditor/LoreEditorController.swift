@@ -34,8 +34,20 @@ public final class LoreEditorController {
         let anchor: CGRect
     }
 
+    /// What the views draw. The controller itself reads only the shadows below, never these: it runs from the text
+    /// view's callbacks, which can land while SwiftUI is tracking a view's reads.
     private(set) var picker: Picker?
     private(set) var missing: Missing?
+    @ObservationIgnored private var pickerNow: Picker? {
+        didSet { if picker != pickerNow { picker = pickerNow } }
+    }
+    @ObservationIgnored private var missingNow: Missing? {
+        didSet { if missing != missingNow { missing = missingNow } }
+    }
+    @ObservationIgnored private var toolsNow: Set<LoreTool> = []
+
+    /// The `[[` picker is open (for the text view's keys, which mustn't read the observed state).
+    var isPicking: Bool { pickerNow != nil }
 
     @ObservationIgnored weak var textView: EditorTextView?
     @ObservationIgnored var links = LoreEditorLinks.none
@@ -52,7 +64,10 @@ public final class LoreEditorController {
         guard let tv = textView, let edit = LoreEdits.apply(tool, text: tv.string, selection: tv.selectedRange())
         else { return }
         tv.window?.makeFirstResponder(tv)
+        // A tool's change is one Undo step of its own, never merged into the typing around it.
+        tv.breakUndoCoalescing()
         tv.perform(edit)
+        tv.breakUndoCoalescing()
         if tool == .link { dismissedAt = nil }
         selectionChanged(in: tv)
     }
@@ -100,39 +115,44 @@ public final class LoreEditorController {
     }
 
     func selectionChanged(in tv: EditorTextView) {
-        let tools = LoreEdits.activeTools(text: tv.string, selection: tv.selectedRange())
-        if tools != activeTools { activeTools = tools }
+        let tools = LoreEdits.activeTools(text: tv.string, selection: tv.selectedRange(), lines: tv.currentLines)
+        if tools != toolsNow {
+            toolsNow = tools
+            activeTools = tools
+        }
         refreshPicker(tv)
-        if missing != nil, tv.window?.firstResponder === tv { missing = nil }
+        if missingNow != nil, tv.window?.firstResponder === tv { missingNow = nil }
     }
 
     private func refreshPicker(_ tv: EditorTextView) {
         let selection = tv.selectedRange()
         guard tv.isEditable, selection.length == 0,
-            let trigger = LoreEdits.linkTrigger(text: tv.string, caret: selection.location),
+            let trigger = LoreEdits.linkTrigger(text: tv.string, caret: selection.location, lines: tv.currentLines),
             trigger.start != dismissedAt
         else {
             // The `[[` that Esc closed is gone (deleted, or the caret left it): the next one opens the picker again.
-            if LoreEdits.linkTrigger(text: tv.string, caret: selection.location) == nil { dismissedAt = nil }
-            if picker != nil { picker = nil }
+            if LoreEdits.linkTrigger(text: tv.string, caret: selection.location, lines: tv.currentLines) == nil {
+                dismissedAt = nil
+            }
+            if pickerNow != nil { pickerNow = nil }
             return
         }
         let rows = Self.rank(links.candidates(trigger.query), query: trigger.query)
         let anchor = tv.anchor(forCharacter: trigger.start)
-        let selected = picker.map { min($0.selected, rows.count) } ?? 0
-        picker = Picker(
+        let selected = pickerNow.map { min($0.selected, rows.count) } ?? 0
+        pickerNow = Picker(
             start: trigger.start, query: trigger.query, rows: rows, selected: rows.isEmpty ? 0 : selected,
             anchor: anchor)
     }
 
     func movePicker(_ delta: Int) {
-        guard var p = picker else { return }
+        guard var p = pickerNow else { return }
         p.selected = (p.selected + delta + p.rows.count + 1) % (p.rows.count + 1)
-        picker = p
+        pickerNow = p
     }
 
     func pickSelected() {
-        guard let p = picker else { return }
+        guard let p = pickerNow else { return }
         if p.createSelected { return pickCreate() }
         link(p.rows[p.selected].candidate.title)
     }
@@ -141,7 +161,7 @@ public final class LoreEditorController {
 
     /// "Create …": the link, and the note behind it.
     func pickCreate() {
-        guard let p = picker, !p.query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard let p = pickerNow, !p.query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         let title = p.query.trimmingCharacters(in: .whitespaces)
         link(title)
         links.create(title)
@@ -151,31 +171,31 @@ public final class LoreEditorController {
         guard let tv = textView,
             let edit = LoreEdits.completeLink(text: tv.string, caret: tv.selectedRange().location, title: title)
         else { return }
-        picker = nil
+        pickerNow = nil
         tv.perform(edit)
     }
 
     func showMissing(_ title: String, at rect: NSRect, in tv: EditorTextView) {
-        missing = Missing(title: title, anchor: tv.anchor(for: rect))
+        missingNow = Missing(title: title, anchor: tv.anchor(for: rect))
     }
 
     func createMissing() {
-        guard let m = missing else { return }
-        missing = nil
+        guard let m = missingNow else { return }
+        missingNow = nil
         links.create(m.title)
     }
 
-    func closeMissing() { missing = nil }
+    func closeMissing() { missingNow = nil }
 
     /// Esc: the picker (keep typing) or the popover. False when neither was open.
     func dismissPopovers() -> Bool {
-        if let p = picker {
+        if let p = pickerNow {
             dismissedAt = p.start
-            picker = nil
+            pickerNow = nil
             return true
         }
-        if missing != nil {
-            missing = nil
+        if missingNow != nil {
+            missingNow = nil
             return true
         }
         return false

@@ -77,3 +77,8 @@ struct EditorStyle {
     let green = NSColor(GlassInk.green)
     let red = NSColor(GlassInk.red)
 }
+
+extension EditorStyle: @MainActor Equatable {
+    /// The same look: the same text size and accent (everything else follows from them).
+    static func == (a: EditorStyle, b: EditorStyle) -> Bool { a.body == b.body && a.accent == b.accent }
+}

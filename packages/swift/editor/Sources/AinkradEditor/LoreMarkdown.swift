@@ -16,65 +16,46 @@ public struct LoreHeading: Hashable, Sendable {
 
 /// What the app reads from a note's Markdown without an editor: its title, outline, counts, links and card preview.
 public enum LoreMarkdown {
-    /// The first `# ` line's text.
-    public static func title(_ text: String) -> String? {
-        for line in MarkdownLines.parse(text) {
-            if case .heading(1, let marker) = line.kind {
-                return substring(
-                    text, NSRange(location: line.range.location + marker, length: line.range.length - marker))
-            }
-        }
-        return nil
-    }
-
-    /// Where the title's words are (the first `# ` line after its marker), for Rename to select.
+    /// Where the title's words are (the first `# ` line after its marker, outside code), for Rename to select.
     public static func titleRange(_ text: String) -> NSRange? {
-        for line in MarkdownLines.parse(text) {
-            if case .heading(1, let marker) = line.kind {
-                return NSRange(location: line.range.location + marker, length: line.range.length - marker)
-            }
-        }
-        return nil
+        MarkdownLines.parse(text).lazy.compactMap { line -> NSRange? in
+            guard case .heading(1, _) = line.kind else { return nil }
+            return body(of: line)
+        }.first
     }
 
     /// The title a note saves with: its first `# ` line, else its first line of text; Markdown markers stripped, never
     /// from inside a code block. Nil for a note with no text.
     public static func saveTitle(_ text: String) -> String? {
-        for line in MarkdownLines.parse(text) {
-            if case .heading(1, let marker) = line.kind {
-                let words = plain(
-                    substring(text, NSRange(location: line.range.location + marker, length: line.range.length - marker))
-                )
-                if !words.trimmingCharacters(in: .whitespaces).isEmpty {
-                    return words.trimmingCharacters(in: .whitespaces)
+        let lines = MarkdownLines.parse(text)
+        func words(_ line: MarkdownLine) -> String? {
+            let words = plain(substring(text, body(of: line))).trimmingCharacters(in: .whitespaces)
+            return words.isEmpty ? nil : words
+        }
+        let heading = lines.lazy.compactMap { line -> String? in
+            guard case .heading(1, _) = line.kind else { return nil }
+            return words(line)
+        }.first
+        return heading
+            ?? lines.lazy.compactMap { line -> String? in
+                switch line.kind {
+                case .blank, .fence, .code, .rule, .image, .tableRow: nil
+                default: words(line)
                 }
-            }
-        }
-        for line in MarkdownLines.parse(text) {
-            switch line.kind {
-            case .blank, .fence, .code, .rule, .image, .tableRow: continue
-            default:
-                let words = plain(
-                    substring(
-                        text,
-                        NSRange(
-                            location: line.range.location + line.markerLength,
-                            length: line.range.length - line.markerLength))
-                ).trimmingCharacters(in: .whitespaces)
-                if !words.isEmpty { return words }
-            }
-        }
-        return nil
+            }.first
     }
 
     /// Every heading 1–3 outside code, in order.
     public static func headings(_ text: String) -> [LoreHeading] {
         MarkdownLines.parse(text).compactMap { line in
-            guard case .heading(let level, let marker) = line.kind else { return nil }
-            let title = substring(
-                text, NSRange(location: line.range.location + marker, length: line.range.length - marker))
-            return LoreHeading(level: level, title: plain(title), offset: line.range.location)
+            guard case .heading(let level, _) = line.kind else { return nil }
+            return LoreHeading(level: level, title: plain(substring(text, body(of: line))), offset: line.range.location)
         }
+    }
+
+    /// A line's text after its marker (`## `, `- [ ] `, `> `).
+    static func body(of line: MarkdownLine) -> NSRange {
+        NSRange(location: line.range.location + line.markerLength, length: line.range.length - line.markerLength)
     }
 
     /// Words a reader sees: Markdown markers don't count.
@@ -86,11 +67,7 @@ public enum LoreMarkdown {
             case .image(let alt, _): count += words(alt)
             case .tableRow(_, true, _): continue
             default:
-                let body = substring(
-                    text,
-                    NSRange(
-                        location: line.range.location + line.markerLength, length: line.range.length - line.markerLength
-                    ))
+                let body = substring(text, body(of: line))
                 count += words(plain(body).replacingOccurrences(of: "|", with: " "))
             }
         }
@@ -110,19 +87,6 @@ public enum LoreMarkdown {
         return (done, total)
     }
 
-    /// Every wikilink target, alias left out, each once, in order.
-    public static func wikilinks(_ text: String) -> [String] {
-        let ns = text as NSString
-        var seen: Set<String> = []
-        var out: [String] = []
-        for line in MarkdownLines.parse(text) where line.hasInline {
-            for span in MarkdownInline.spans(in: ns, range: line.range) {
-                if case .wikilink(let target) = span.kind, seen.insert(target).inserted { out.append(target) }
-            }
-        }
-        return out
-    }
-
     /// Up to `lines` lines of plain text after the title, markers stripped: a card's preview.
     public static func preview(_ text: String, lines limit: Int) -> [String] {
         var out: [String] = []
@@ -130,11 +94,7 @@ public enum LoreMarkdown {
             switch line.kind {
             case .heading(1, _), .blank, .fence, .code, .rule, .image, .tableRow: continue
             default:
-                let body = substring(
-                    text,
-                    NSRange(
-                        location: line.range.location + line.markerLength, length: line.range.length - line.markerLength
-                    ))
+                let body = substring(text, body(of: line))
                 let words = plain(body).trimmingCharacters(in: .whitespaces)
                 if !words.isEmpty { out.append(words) }
             }

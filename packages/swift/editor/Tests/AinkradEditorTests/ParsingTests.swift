@@ -66,21 +66,16 @@ struct ParsingTests {
     @Test func aNoteReadsItsTitleOutlineAndCounts() {
         let note =
             "# Release\nShip **it** [[Harbor deploy]].\n## Before\n- [x] one\n- [ ] two [[Harbor deploy]]\n## After"
-        #expect(LoreMarkdown.title(note) == "Release")
+        #expect(LoreMarkdown.saveTitle(note) == "Release")
         #expect(LoreMarkdown.headings(note).map(\.title) == ["Release", "Before", "After"])
         #expect(LoreMarkdown.headings(note)[1].level == 2)
         #expect(LoreMarkdown.headings(note)[1].offset == (note as NSString).range(of: "## Before").location)
         #expect(LoreMarkdown.checklist(note) == (1, 2))
-        #expect(LoreMarkdown.wikilinks(note) == ["Harbor deploy"])
         #expect(LoreMarkdown.wordCount(note) == 11)
         #expect(LoreMarkdown.preview(note, lines: 2) == ["Ship it Harbor deploy.", "Before"])
         let tasks = LoreMarkdown.tasks(note, limit: 3)
         #expect(tasks.map(\.done) == [true, false])
         #expect(tasks.map(\.text) == ["one", "two Harbor deploy"])
-    }
-
-    @Test func aliasesAreLeftOutOfLinks() {
-        #expect(LoreMarkdown.wikilinks("[[A|x]] [[B]] [[A]]") == ["A", "B"])
     }
 
     @Test func dataURLsDecode() {

@@ -21,6 +21,17 @@ final class EditorTextView: NSTextView {
     let images = ImageCache()
 
     private(set) var lines: [MarkdownLine] = []
+    /// The text `lines` were parsed from.
+    private var parsed = ""
+
+    /// The lines of the text now, parsed once per change.
+    var currentLines: [MarkdownLine] {
+        if parsed != string {
+            lines = MarkdownLines.parse(string)
+            parsed = string
+        }
+        return lines
+    }
     var decorations: [Decoration] = []
     var lineWellDecorations: [(range: NSRange, kind: LoreLineWell, indent: CGFloat)] = []
     var jumpFlash: JumpFlash?
@@ -78,10 +89,24 @@ final class EditorTextView: NSTextView {
 
     // MARK: Styling
 
-    /// Parses and restyles the whole note, then redraws.
+    /// This note's own Undo: another note's edits are never undone here (each note gets a new text view).
+    private let ownUndo = UndoManager()
+    override var undoManager: UndoManager? { ownUndo }
+
+    /// Forgets Undo, for a text set from outside (a merge, a restore).
+    func forgetUndo() { ownUndo.removeAllActions() }
+
+    /// Parses (once) and restyles the whole note, then redraws.
     func restyle() {
+        _ = currentLines
+        guard style != nil else { return }
+        reveal = revealedLines()
+        styleParsed()
+    }
+
+    /// Restyles from the lines already parsed.
+    func styleParsed() {
         guard let style, let storage = textStorage else { return }
-        lines = MarkdownLines.parse(string)
         var input = StyleInput()
         input.reveal = reveal
         input.hover = hover
@@ -133,7 +158,7 @@ final class EditorTextView: NSTextView {
         let now = revealedLines()
         if now != reveal {
             reveal = now
-            restyle()
+            styleParsed()
         }
         if jumpFlash != nil, flashTimer == nil {
             jumpFlash = nil
@@ -148,10 +173,9 @@ final class EditorTextView: NSTextView {
         selectionMoved()
     }
 
+    /// One parse and one restyle per change; the controller reads the same lines.
     override func didChangeText() {
         super.didChangeText()
-        lines = MarkdownLines.parse(string)
-        reveal = revealedLines()
         restyle()
         onText?(string)
         controller?.selectionChanged(in: self)
@@ -225,7 +249,7 @@ final class EditorTextView: NSTextView {
         let link = linkRange(at: point)
         if link != hover {
             hover = link
-            restyle()
+            styleParsed()
         }
         if link != nil || (isEditable && checkbox(at: point) != nil) {
             NSCursor.pointingHand.set()
@@ -238,7 +262,7 @@ final class EditorTextView: NSTextView {
         super.mouseExited(with: event)
         if hover != nil {
             hover = nil
-            restyle()
+            styleParsed()
         }
     }
 
@@ -334,7 +358,7 @@ final class EditorTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         // ⌘↩ in the picker: Create "…".
-        if controller?.picker != nil, event.keyCode == 36, event.modifierFlags.contains(.command) {
+        if controller?.isPicking == true, event.keyCode == 36, event.modifierFlags.contains(.command) {
             controller?.pickCreate()
             return
         }
@@ -342,7 +366,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func insertNewline(_ sender: Any?) {
-        if controller?.picker != nil { return controller?.pickSelected() ?? () }
+        if controller?.isPicking == true { return controller?.pickSelected() ?? () }
         if let edit = LoreEdits.newline(text: string, selection: selectedRange()) { return perform(edit) }
         super.insertNewline(sender)
     }
@@ -362,12 +386,12 @@ final class EditorTextView: NSTextView {
     }
 
     override func moveUp(_ sender: Any?) {
-        if controller?.picker != nil { return controller?.movePicker(-1) ?? () }
+        if controller?.isPicking == true { return controller?.movePicker(-1) ?? () }
         super.moveUp(sender)
     }
 
     override func moveDown(_ sender: Any?) {
-        if controller?.picker != nil { return controller?.movePicker(1) ?? () }
+        if controller?.isPicking == true { return controller?.movePicker(1) ?? () }
         super.moveDown(sender)
     }
 
