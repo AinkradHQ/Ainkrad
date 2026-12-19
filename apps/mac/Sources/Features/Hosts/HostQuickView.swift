@@ -40,7 +40,7 @@ struct HostQuickView: View {
 
     private var facts: some View {
         VStack(spacing: 0) {
-            InfoRow("Key", HostWords.signsIn(host.fields.auth, keys: model.keys))
+            InfoRow("Key", HostWords.signsIn(host.fields.auth, keys: model.keys, savedPassword: host.hasPassword))
             InfoRow("Jump host", model.jumpHost(of: host)?.name ?? "None")
             InfoRow(
                 "Forwards",

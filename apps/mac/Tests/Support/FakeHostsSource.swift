@@ -12,8 +12,10 @@ final class FakeHostsSource: HostsSource {
     var keys: [SshKeyItem]
     var loaded = true
     var recent: [String: [HostSession]] = [:]
-    /// What was asked, in order ("connect h1 m1", "delete h2").
+    /// What was asked, in order ("connect h1 m1", "delete h2"). Never a password.
     private(set) var asked: [String] = []
+    /// What each create and update did to the password, in order.
+    private(set) var passwords: [PasswordChange] = []
     /// The next call fails with this, once.
     var failNext: CoreError?
     @ObservationIgnored private var nextID = 0
@@ -36,15 +38,17 @@ final class FakeHostsSource: HostsSource {
         return "\(prefix)\(nextID)"
     }
 
-    func create(_ fields: HostFields) async throws(CoreError) -> HostItem {
+    func create(_ fields: HostFields, password: PasswordChange) async throws(CoreError) -> HostItem {
         try call("create \(fields.name)")
+        passwords.append(password)
         let host = HostItem(id: newID("new"), fields: fields)
         hosts.append(host)
         return host
     }
 
-    func update(_ id: String, _ fields: HostFields) async throws(CoreError) -> HostItem {
+    func update(_ id: String, _ fields: HostFields, password: PasswordChange) async throws(CoreError) -> HostItem {
         try call("update \(id)")
+        passwords.append(password)
         guard let index = hosts.firstIndex(where: { $0.id == id }) else { throw .notFound(message: "No such host") }
         hosts[index].fields = fields
         return hosts[index]

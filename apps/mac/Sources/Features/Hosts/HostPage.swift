@@ -152,7 +152,8 @@ struct HostPage: View {
 
     private var access: some View {
         VStack(spacing: 0) {
-            InfoRow("Signs in with", HostWords.signsIn(host.fields.auth, keys: model.keys))
+            InfoRow(
+                "Signs in with", HostWords.signsIn(host.fields.auth, keys: model.keys, savedPassword: host.hasPassword))
             InfoRow("Jump host", model.jumpHost(of: host)?.name ?? "None, connects straight")
             InfoRow("Port", "\(host.fields.port)")
             if !host.fields.options.isEmpty {

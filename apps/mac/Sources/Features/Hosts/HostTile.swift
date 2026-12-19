@@ -46,7 +46,9 @@ struct HostTile: View {
             Text(HostWords.target(host.fields)).coreFont(size: MacTextSize.detail, design: .monospaced)
                 .foregroundStyle(GlassInk.secondary).lineLimit(1).truncationMode(.middle)
             HStack(spacing: Space.s1h) {
-                CoreChip(HostWords.keyChip(host.fields.auth, keys: model.keys), compact: true)
+                CoreChip(
+                    HostWords.keyChip(host.fields.auth, keys: model.keys, savedPassword: host.hasPassword),
+                    compact: true)
                 if let jump = model.jumpHost(of: host) {
                     CoreChip("via \(jump.name)", symbol: "arrow.turn.up.right", compact: true)
                 }

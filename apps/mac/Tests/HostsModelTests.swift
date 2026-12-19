@@ -430,4 +430,54 @@ struct HostsModelTests: TerminalFixtures {
         model.connect("h1")
         try await until { opened == "term-h1" }
     }
+
+    // MARK: The saved password
+
+    /// The request carries a password only when one was typed, "" on Clear, and nothing otherwise.
+    @Test func theRequestCarriesThePasswordOnlyWhenItChanges() {
+        let fields = HostFields(name: "web", hostname: "web.dev", auth: .password)
+        #expect(Components.Schemas.NewHost(fields, password: .set("s3cret")).password == "s3cret")
+        #expect(Components.Schemas.NewHost(fields).password == nil)
+        #expect(Components.Schemas.EditHost(fields, password: .keep).password == nil)
+        #expect(Components.Schemas.EditHost(fields, password: .clear).password == "")
+        #expect(Components.Schemas.EditHost(fields, password: .set("new")).password == "new")
+    }
+
+    /// Typed: set. Empty: keep. Clear on a saved one: clear. A jump host: never sent (a saved one goes). Another way to
+    /// sign in: nothing sent (Core drops it).
+    @Test func theDraftSaysWhatHappensToThePassword() {
+        var add = HostDraft(fields: HostFields(hostname: "web", auth: .password))
+        #expect(add.passwordChange == .keep && !add.savesPassword)
+        add.password = "s3cret"
+        #expect(add.passwordChange == .set("s3cret") && add.savesPassword)
+        add.fields.auth = .agent
+        #expect(add.passwordChange == .keep)
+        var edit = HostDraft(fields: HostFields(hostname: "web", auth: .password), editing: "h1", passwordSaved: true)
+        #expect(edit.passwordChange == .keep && edit.savesPassword)
+        edit.clearingPassword = true
+        #expect(edit.passwordChange == .clear && !edit.savesPassword)
+        edit.clearingPassword = false
+        edit.fields.jumpHostID = "h2"
+        #expect(edit.passwordBlocked && edit.passwordChange == .clear)
+        add = HostDraft(fields: HostFields(hostname: "web", auth: .password))
+        add.password = "a\tb"
+        #expect(add.passwordProblem != nil && !add.canSave)
+    }
+
+    /// Saving sends the change once, and the sheet's password goes with the sheet.
+    @Test func savingSendsThePasswordOnce() async throws {
+        let (model, source, _) = model()
+        model.add()
+        var draft = try #require(model.draft)
+        draft.host("ops@new-box", hosts: model.hosts)
+        draft.fields.auth = .password
+        draft.password = "s3cret"
+        model.draft = draft
+        model.save()
+        try await until { !source.passwords.isEmpty }
+        #expect(source.passwords == [.set("s3cret")] && model.draft == nil)
+        #expect(!source.asked.joined().contains("s3cret"))
+        #expect(HostWords.keyChip(.password, keys: [], savedPassword: true) == "Password · saved")
+        #expect(HostWords.keyChip(.password, keys: []) == "Password")
+    }
 }

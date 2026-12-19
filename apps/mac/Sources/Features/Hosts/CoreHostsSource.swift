@@ -33,15 +33,15 @@ final class CoreHostsSource: HostsSource {
         return core
     }
 
-    func create(_ fields: HostFields) async throws(CoreError) -> HostItem {
-        let body = Components.Schemas.NewHost(fields)
+    func create(_ fields: HostFields, password: PasswordChange) async throws(CoreError) -> HostItem {
+        let body = Components.Schemas.NewHost(fields, password: password)
         let host = try await connection().call { try await $0.createHost(body: .json(body)).created.body.json }
         stores.hosts.upsert(host)
         return HostItem(host)
     }
 
-    func update(_ id: String, _ fields: HostFields) async throws(CoreError) -> HostItem {
-        let body = Components.Schemas.EditHost(fields)
+    func update(_ id: String, _ fields: HostFields, password: PasswordChange) async throws(CoreError) -> HostItem {
+        let body = Components.Schemas.EditHost(fields, password: password)
         let host = try await connection().call {
             try await $0.updateHost(path: .init(id: id), body: .json(body)).ok.body.json
         }
@@ -203,7 +203,7 @@ extension HostItem {
                 options: pairs.compactMap { name, value in value.map { HostOption(name: name, value: $0) } },
                 projects: host.projects, notes: host.notes ?? ""),
             os: host.os, lastConnectedAt: host.lastConnectedAt,
-            reach: reach, checkedAt: host.checkedAt)
+            reach: reach, checkedAt: host.checkedAt, hasPassword: host.hasPassword ?? false)
     }
 }
 
@@ -232,23 +232,29 @@ extension HostFields {
 }
 
 extension Components.Schemas.NewHost {
-    /// What Add Host (and Import) sends: an empty field is left out.
-    init(_ f: HostFields) {
+    /// What Add Host (and Import) sends: an empty field is left out; a password only when one was typed.
+    init(_ f: HostFields, password: PasswordChange = .keep) {
         func text(_ value: String?) -> String? { value.flatMap { $0.isEmpty ? nil : $0 } }
         self.init(
             name: f.name, group: text(f.group), user: text(f.user), hostname: f.hostname, port: f.port,
             auth: f.wireAuth, jumpHostId: text(f.jumpHostID), forwards: f.wireForwards, options: f.wireOptions,
             projects: f.projects, notes: text(f.notes))
+        if case .set(let typed) = password { self.password = typed }
     }
 }
 
 extension Components.Schemas.EditHost {
     /// What Edit Host sends: every field, "" for an emptied one, which Core reads as clearing it (a nil would be left
-    /// out and change nothing).
-    init(_ f: HostFields) {
+    /// out and change nothing). The password goes only when it changes: typed, or "" to clear it.
+    init(_ f: HostFields, password: PasswordChange = .keep) {
         self.init(
             name: f.name, group: f.group, user: f.user, hostname: f.hostname, port: f.port, auth: f.wireAuth,
             jumpHostId: f.jumpHostID ?? "", forwards: f.wireForwards, options: f.wireOptions, projects: f.projects,
             notes: f.notes)
+        switch password {
+        case .keep: break
+        case .set(let typed): self.password = typed
+        case .clear: self.password = ""
+        }
     }
 }

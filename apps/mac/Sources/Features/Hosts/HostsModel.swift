@@ -228,7 +228,7 @@ final class HostsModel {
     /// Edit…, ⌘E; Add Forward… opens it at Advanced.
     func edit(_ id: String? = nil, advanced: Bool = false) {
         guard let host = host(id ?? pageID ?? quickID ?? selection) else { return }
-        var draft = HostDraft(fields: host.fields, editing: host.id)
+        var draft = HostDraft(fields: host.fields, editing: host.id, passwordSaved: host.hasPassword)
         if advanced { draft.advanced = true }
         self.draft = draft
     }
@@ -237,13 +237,14 @@ final class HostsModel {
     func save(connecting: Bool = false) {
         guard let draft, draft.canSave else { return }
         let fields = draft.ready
+        let password = draft.passwordChange
         self.draft = nil
         Task {
             do throws(CoreError) {
                 if let id = draft.editing {
-                    _ = try await source.update(id, fields)
+                    _ = try await source.update(id, fields, password: password)
                 } else {
-                    let host = try await source.create(fields)
+                    let host = try await source.create(fields, password: password)
                     selection = host.id
                     if connecting { connect(host.id) }
                 }
@@ -264,7 +265,7 @@ final class HostsModel {
             var fields = host.fields
             change(&fields)
             do throws(CoreError) {
-                _ = try await source.update(id, fields)
+                _ = try await source.update(id, fields, password: .keep)
             } catch {
                 showToast(ToastItem("Unable to change \(host.name). \(error.line)", kind: .error))
             }
@@ -277,7 +278,7 @@ final class HostsModel {
         fields.name = "\(fields.name) copy"
         Task {
             do throws(CoreError) {
-                selection = try await source.create(fields).id
+                selection = try await source.create(fields, password: .keep).id
             } catch {
                 showToast(ToastItem("Unable to duplicate \(host.name). \(error.line)", kind: .error))
             }

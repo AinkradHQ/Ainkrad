@@ -11,8 +11,8 @@ protocol HostsSource: AnyObject {
     /// The first load finished: until then an empty list means "nobody knows yet".
     var loaded: Bool { get }
 
-    func create(_ fields: HostFields) async throws(CoreError) -> HostItem
-    func update(_ id: String, _ fields: HostFields) async throws(CoreError) -> HostItem
+    func create(_ fields: HostFields, password: PasswordChange) async throws(CoreError) -> HostItem
+    func update(_ id: String, _ fields: HostFields, password: PasswordChange) async throws(CoreError) -> HostItem
     func delete(_ id: String) async throws(CoreError)
     /// Adds every host of a batch at once (Import from ~/.ssh/config).
     func importHosts(_ batch: [ImportItem]) async throws(CoreError) -> [HostItem]

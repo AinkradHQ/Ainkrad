@@ -79,7 +79,10 @@ struct HostSheetTests: TerminalFixtures {
                 $0.fields.auth = .key(id: "k1")
             }
             try draw(model, "add-filled-key", night: night)
-            model.editDraft { $0.fields.auth = .password }
+            model.editDraft {
+                $0.fields.auth = .password
+                $0.password = "correct horse"
+            }
             try draw(model, "add-filled-password", night: night)
             model.edit("h1")
             model.editDraft {
@@ -89,6 +92,12 @@ struct HostSheetTests: TerminalFixtures {
                 $0.fields.forwards = [HostForward(localPort: 5433, remoteHost: "localhost", remotePort: 5432)]
             }
             try draw(model, "edit-advanced", night: night)
+            // A host whose password is saved: the field says so (it is never fetched), with Clear beside it.
+            model.draft = HostDraft(
+                fields: HostFields(
+                    name: "web-1", group: "Harbor", user: "deploy", hostname: "web-1.example.dev", auth: .password),
+                editing: "h1", passwordSaved: true)
+            try draw(model, "edit-password-saved", night: night)
         }
     }
 }

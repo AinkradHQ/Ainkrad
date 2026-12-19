@@ -85,7 +85,9 @@ struct HostSheet: View {
             }
             .lineLimit(1)
             Spacer(minLength: Space.s2)
-            CoreChip(HostWords.keyChip(f.auth, keys: model.keys), compact: true)
+            CoreChip(
+                HostWords.keyChip(f.auth, keys: model.keys, savedPassword: draft.savesPassword),
+                compact: true)
         }
         .padding(Space.s3)
         // The names in the primary ink, not the sheet's quiet tint: they are what was typed.
@@ -141,17 +143,54 @@ struct HostSheet: View {
                 tile("key", symbol: "key", detail: "This Mac’s keys, or one kept in Ainkrad", on: auth != .password) {
                     $0.fields.auth = .agent
                 }
-                tile("password", symbol: "lock", detail: "Typed at ssh’s prompt", on: auth == .password) {
+                tile(
+                    "password", symbol: "lock", detail: "Saved in Ainkrad, or typed at ssh’s prompt",
+                    on: auth == .password
+                ) {
                     $0.fields.auth = .password
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             if auth == .password {
-                Label("ssh asks for it when you connect; Ainkrad never stores it.", systemImage: "info.circle")
-                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                passwordField(draft)
             } else {
                 keyPicker(draft)
             }
+        }
+    }
+
+    /// The saved password: typed here (never shown back), cleared with Clear, or left empty to type it each time. A jump
+    /// host can't take one, so the field rests then and says why.
+    private func passwordField(_ draft: HostDraft) -> some View {
+        let text = Binding(
+            get: { model.draft?.password ?? "" },
+            set: { typed in
+                model.editDraft {
+                    $0.password = typed
+                    if !typed.isEmpty { $0.clearingPassword = false }
+                }
+            })
+        let saved = draft.passwordSaved && !draft.clearingPassword
+        return VStack(alignment: .leading, spacing: Space.s1h) {
+            HStack(alignment: .bottom, spacing: Space.s2) {
+                CoreSecureField(
+                    "Password", placeholder: saved ? "Saved — type to change" : "Optional", text: text,
+                    error: draft.passwordProblem)
+                if saved {
+                    Button("Clear") { model.editDraft { $0.clearingPassword = true } }
+                        .buttonStyle(CoreButtonStyle(.plain, size: .large))
+                        .help("Forget the saved password; ssh asks in the terminal")
+                }
+            }
+            .disabled(draft.passwordBlocked)
+            Label(
+                draft.passwordBlocked
+                    ? "A saved password can’t be used through a jump host: ssh will ask."
+                    : "Saved encrypted in Ainkrad and given to ssh when you connect. Leave empty to type it each time.",
+                systemImage: "info.circle"
+            )
+            .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

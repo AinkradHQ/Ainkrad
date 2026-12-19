@@ -13,10 +13,17 @@ struct HostDraft: Identifiable, Equatable {
     var advanced = false
     /// Why a paste into Host couldn't be read ("Type it as user@host…"), said under it until the field changes.
     var pasteProblem: HostAddress.Problem?
+    /// The password typed in the sheet: only ever here, sent once on save, never logged or put in an ssh command.
+    var password = ""
+    /// Edit Host: the host has a saved password (it is never fetched; the field only says so).
+    var passwordSaved = false
+    /// Edit Host: Clear was pressed, so the saved password goes on save.
+    var clearingPassword = false
 
-    init(fields: HostFields = HostFields(), editing: String? = nil) {
+    init(fields: HostFields = HostFields(), editing: String? = nil, passwordSaved: Bool = false) {
         self.fields = fields
         self.editing = editing
+        self.passwordSaved = passwordSaved
         if editing != nil {
             namedByHand = true
             advanced = fields.jumpHostID != nil || !fields.forwards.isEmpty || !fields.options.isEmpty
@@ -71,8 +78,37 @@ struct HostDraft: Identifiable, Equatable {
         return bad ? "Each forward needs a local port and a far host:port, ports from 1 to 65535." : nil
     }
 
+    /// A saved password answers ssh's prompt only on a direct connection: through a jump host the hop would get it too,
+    /// so Core refuses it, and ssh asks in the terminal instead.
+    var passwordBlocked: Bool { fields.jumpHostID != nil }
+
+    /// What the save does to the saved password: set it when one was typed, clear it on Clear (or when a jump host now
+    /// stands in its way), else leave it. With another way to sign in nothing is sent: Core drops it by itself.
+    var passwordChange: PasswordChange {
+        guard fields.auth == .password else { return .keep }
+        if passwordBlocked { return passwordSaved ? .clear : .keep }
+        if !password.isEmpty { return .set(password) }
+        return clearingPassword && passwordSaved ? .clear : .keep
+    }
+
+    /// After the save, a password will be saved for it: one typed now, or the saved one left as it is.
+    var savesPassword: Bool {
+        fields.auth == .password && !passwordBlocked && (!password.isEmpty || (passwordSaved && !clearingPassword))
+    }
+
+    /// Core's rules for a password: at most 1024 characters, none of them a control character.
+    var passwordProblem: String? {
+        if password.count > Self.passwordMost { return "At most 1024 characters." }
+        if password.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            return "A password can’t hold tabs, line breaks or other control characters."
+        }
+        return nil
+    }
+
+    static let passwordMost = 1024
+
     /// Add (and Save) wait until nothing is wrong; each problem is said where it is.
-    var canSave: Bool { addressProblem == nil && forwardProblem == nil }
+    var canSave: Bool { addressProblem == nil && forwardProblem == nil && passwordProblem == nil }
 
     /// Ready to send: a name (the host's, when none was typed) and a group.
     var ready: HostFields {

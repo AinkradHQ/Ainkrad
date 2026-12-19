@@ -47,6 +47,14 @@ struct HostFields: Hashable, Sendable {
     var notes = ""
 }
 
+/// What a save does to a host's saved password: leaves it, sets it, or clears it. The password itself is never kept
+/// anywhere but the open sheet, never logged, and never part of an ssh command.
+enum PasswordChange: Equatable, Sendable {
+    case keep
+    case set(String)
+    case clear
+}
+
 /// One host, as every screen shows it (Core's `hosts`, plus its reachability).
 struct HostItem: Identifiable, Hashable, Sendable {
     let id: String
@@ -56,6 +64,8 @@ struct HostItem: Identifiable, Hashable, Sendable {
     var lastConnectedAt: Date?
     var reach: HostReach = .unknown
     var checkedAt: Date?
+    /// A password is saved for it (Core keeps it encrypted and never sends it back).
+    var hasPassword = false
 
     var name: String { fields.name }
     var group: String { fields.group }
@@ -120,20 +130,20 @@ enum HostWords {
         return parts.joined(separator: " ")
     }
 
-    /// A tile's key chip: "Key: harbor-deploy", "Agent" or "Password".
-    static func keyChip(_ auth: HostAuth, keys: [SshKeyItem]) -> String {
+    /// A tile's key chip: "Key: harbor-deploy", "Agent", "Password" or "Password · saved".
+    static func keyChip(_ auth: HostAuth, keys: [SshKeyItem], savedPassword: Bool = false) -> String {
         switch auth {
         case .agent: "Agent"
-        case .password: "Password"
+        case .password: savedPassword ? "Password · saved" : "Password"
         case .key(let id): "Key: \(keys.first { $0.id == id }?.name ?? "removed")"
         }
     }
 
     /// The page's "Signs in with": "This machine's keys and agent", "Key in Ainkrad · harbor-deploy".
-    static func signsIn(_ auth: HostAuth, keys: [SshKeyItem]) -> String {
+    static func signsIn(_ auth: HostAuth, keys: [SshKeyItem], savedPassword: Bool = false) -> String {
         switch auth {
         case .agent: "This machine’s keys and agent"
-        case .password: "Password at the prompt"
+        case .password: savedPassword ? "Password · saved" : "Password at the prompt"
         case .key(let id): "Key in Ainkrad · \(keys.first { $0.id == id }?.name ?? "removed")"
         }
     }
