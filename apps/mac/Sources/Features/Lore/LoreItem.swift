@@ -180,6 +180,11 @@ enum LoreWords {
         return "\(weekday) \(date.formatted(.dateTime.day())) \(date.formatted(.dateTime.month(.wide)))"
     }
 
+    /// This Mac's date, `yyyy-MM-dd`, in its own time zone.
+    static func day(_ date: Date = .now) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+    }
+
     static func notes(_ n: Int) -> String { n == 1 ? "1 note" : "\(n) notes" }
     static func words(_ n: Int) -> String { n == 1 ? "1 word" : "\(n) words" }
 

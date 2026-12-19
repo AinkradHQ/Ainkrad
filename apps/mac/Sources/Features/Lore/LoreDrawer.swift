@@ -78,7 +78,7 @@ struct LoreDrawer: View {
                 .scaleEffect(0.86)
                 .padding(.top, Space.s2)
         }
-        if !model.unfiled.isEmpty { unfiled }
+        unfiled
         ForEach(model.folders) { folder in
             LoreFolderRow(folder: folder)
             if model.openFolders.contains(folder.id), !folder.isDaily {
@@ -109,10 +109,20 @@ struct LoreDrawer: View {
             model.toggleFolder(LoreModel.unfiledID)
         } label: {
             LoreRowLabel(
-                symbol: "tray", title: "Notes", trailing: "\(model.unfiled.count)", chevron: open)
+                symbol: "tray", title: "Notes", trailing: model.unfiled.isEmpty ? "" : "\(model.unfiled.count)",
+                chevron: open, drop: model.dropTarget == LoreModel.unfiledID)
         }
         .buttonStyle(.plain)
         .help("Notes in no folder")
+        // A note dropped here leaves its folder.
+        .dropDestination(for: String.self) { items, _ in
+            guard let id = items.first, model.note(id) != nil else { return false }
+            model.move(id, to: nil)
+            return true
+        } isTargeted: { over in
+            model.dropTarget =
+                over ? LoreModel.unfiledID : (model.dropTarget == LoreModel.unfiledID ? nil : model.dropTarget)
+        }
         .coreContextMenu {
             [CoreDropdownItem("New Note Here", symbol: "plus") { model.newNote(in: LoreModel.topLevel) }]
         }
@@ -223,12 +233,19 @@ struct LoreNoteRow: View {
     }
 
     private var moveItems: [CoreDropdownItem] {
-        model.folders.filter { !$0.isTemplates }.map { folder in
+        // Notes (no folder) first, then the folders; never Templates.
+        [
             CoreDropdownItem(
-                folder.name, id: folder.id, symbol: folder.symbol, enabled: folder.id != note.folderID,
-                checked: folder.id == note.folderID
-            ) { model.move(note.id, to: folder.id) }
-        } + [CoreDropdownItem("New Folder…", symbol: "folder.badge.plus") { model.startNewFolder() }]
+                "Notes", id: LoreModel.unfiledID, symbol: "tray", enabled: note.folderID != nil,
+                checked: note.folderID == nil
+            ) { model.move(note.id, to: nil) }
+        ]
+            + model.folders.filter { !$0.isTemplates }.map { folder in
+                CoreDropdownItem(
+                    folder.name, id: folder.id, symbol: folder.symbol, enabled: folder.id != note.folderID,
+                    checked: folder.id == note.folderID
+                ) { model.move(note.id, to: folder.id) }
+            } + [CoreDropdownItem("New Folder…", symbol: "folder.badge.plus") { model.startNewFolder() }]
     }
 }
 

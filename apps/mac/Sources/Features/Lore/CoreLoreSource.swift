@@ -39,12 +39,14 @@ final class CoreLoreSource: LoreSource {
 
     func today(template: String?) async throws(CoreError) -> NoteItem {
         // The person's own date: Core can't know their time zone.
-        let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
-        return took(try await connection().todayNote(date: day, template: template))
+        took(try await connection().todayNote(date: LoreWords.day(), template: template))
     }
 
     func create(title: String, folder: String?, template: String?) async throws(CoreError) -> NoteItem {
-        took(try await connection().createNote(title: title, folder: folder, template: template))
+        // This Mac's date for a template's `{{date}}`: Core can't know the person's time zone.
+        took(
+            try await connection().createNote(
+                title: title, folder: folder, template: template, date: template == nil ? nil : LoreWords.day()))
     }
 
     func save(_ id: String, body: String, baseVersion: Int) async throws(CoreError) -> SaveOutcome {
@@ -90,7 +92,8 @@ final class CoreLoreSource: LoreSource {
     }
 
     func move(_ id: String, to folder: String?) async throws(CoreError) -> NoteItem {
-        took(try await connection().editNote(id, folder: folder))
+        // No folder is sent as "" (a nil would leave the note where it is).
+        took(try await connection().editNote(id, folder: folder ?? ""))
     }
 
     func pin(_ id: String, _ pinned: Bool) async throws(CoreError) -> NoteItem {

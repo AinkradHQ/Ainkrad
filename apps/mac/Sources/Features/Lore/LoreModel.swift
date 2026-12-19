@@ -128,9 +128,11 @@ final class LoreModel {
         let templates = Set(folders.filter(\.isTemplates).map(\.id))
         return notes.filter { !templates.contains($0.folderID ?? "") }
     }
-    /// The today note's template (Settings, by id; an older setting by title), or nil for Core's Daily.
+    /// The today note's template when the person picked one in Settings (by id; an older setting by title other than
+    /// Daily); nil is Core's Daily template (its stored role), so `/today` is asked without one.
     var todayTemplate: NoteItem? {
         let chosen = Prefs.loreTodayTemplate.read(defaults)
+        guard !chosen.isEmpty, chosen != LoreWords.daily else { return nil }
         return templates.first { $0.id == chosen } ?? templates.first { $0.title == chosen }
     }
 

@@ -31,7 +31,7 @@ extension LoreModel {
     /// ("2026-12-19 Meeting"), so the heading reads as a note, never "Untitled".
     func templateTitle(_ template: String?, now: Date = .now) -> String {
         guard let template, let name = note(template)?.title else { return "Untitled" }
-        return "\(now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())) \(name)"
+        return "\(LoreWords.day(now)) \(name)"
     }
 
     /// The `[[` picker's and the missing-link popover's Create: the note is made in the open note's folder while the
@@ -152,15 +152,15 @@ extension LoreModel {
         }
     }
 
-    /// Move to Folder, or a note dropped on a folder: with Undo.
-    func move(_ id: String, to folder: String) {
+    /// Move to Folder, or a note dropped on a folder (nil: out of every folder, into Notes): with Undo.
+    func move(_ id: String, to folder: String?) {
         guard let note = note(id), note.folderID != folder else { return }
         let from = note.folderID
         Task {
             do throws(CoreError) {
                 _ = try await source.move(id, to: folder)
-                openFolders.insert(folder)
-                let name = self.folder(folder)?.name ?? "the folder"
+                openFolders.insert(folder ?? Self.unfiledID)
+                let name = folder.map { self.folder($0)?.name ?? "the folder" } ?? "Notes"
                 undoToast("Moved “\(note.title)” to \(name)") { model in
                     Task { _ = try? await model.source.move(id, to: from) }
                 }

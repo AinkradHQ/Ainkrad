@@ -90,6 +90,21 @@ struct LoreAuditFixTests {
         #expect(try topBar(bigHost) == topBar(smallHost))
     }
 
+    /// Move to Notes: a note leaves its folder (dragged onto Notes, or Move to Folder → Notes), with Undo.
+    @Test func aNoteMovesOutOfEveryFolderAndBack() async {
+        let source = PreviewLoreSource()
+        let model = await model(source)
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.move("rb", to: nil)
+        await settle()
+        #expect(source.asked.last == "move rb -" && model.unfiled.map(\.id) == ["rb"])
+        #expect(toast?.message == "Moved “Rollback runbook” to Notes")
+        if case .undo(let undo)? = toast?.action { undo() }
+        await settle()
+        #expect(source.asked.last == "move rb harbor" && model.unfiled.isEmpty)
+    }
+
     /// L-6.
     @Test func aTemplateNoteIsNamedForTheDayAndTheTemplate() async {
         let source = PreviewLoreSource()
@@ -170,6 +185,9 @@ struct LoreAuditFixTests {
         #expect(model.todayTemplate?.title == "Checklist")
         defaults.set("Meeting", forKey: Prefs.loreTodayTemplate.key)
         #expect(model.todayTemplate?.id == "tmeet")
+        // Daily is Core's own (its stored role): `/today` is asked without a template.
+        defaults.set("Daily", forKey: Prefs.loreTodayTemplate.key)
+        #expect(model.todayTemplate == nil)
         defaults.set("", forKey: Prefs.loreTodayTemplate.key)
         #expect(model.todayTemplate == nil)
     }
