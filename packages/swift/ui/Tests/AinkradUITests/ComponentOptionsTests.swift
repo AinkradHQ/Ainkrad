@@ -190,6 +190,11 @@ struct ComponentOptionsTests {
         #expect(plain != (try png(tiles(2), size: size)))
         #expect(CoreTileGrid<EmptyView>.columns(fitting: 1000, minimum: 280) == 3)
         #expect(CoreTileGrid<EmptyView>.columns(fitting: 100, minimum: 280) == 1)
+        // Too many columns for the width never makes the grid wider than it was given.
+        let host = NSHostingView(rootView: tiles(6).frame(width: 400))
+        #expect(host.fittingSize.width <= 400)
+        let free = NSHostingController(rootView: tiles(6))
+        #expect(free.sizeThatFits(in: CGSize(width: 400, height: 1000)).width <= 400)
     }
 
     /// A step sheet with no track, no middle node and its own width draws as before; each option changes it.

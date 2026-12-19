@@ -25,8 +25,9 @@ public struct CoreTileGrid<Content: View>: View {
 
     private var items: [GridItem] {
         guard let columns else { return [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .top)] }
-        return Array(
-            repeating: GridItem(.flexible(minimum: minimum), spacing: spacing, alignment: .top), count: columns)
+        // No minimum here: a set count only shares out the width it's given, so a count that's one too many makes the
+        // tiles a little narrower instead of pushing the grid (and the page around it) past its edge.
+        return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: columns)
     }
 
     public var body: some View {
