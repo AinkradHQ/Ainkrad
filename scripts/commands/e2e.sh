@@ -282,7 +282,9 @@ public_key="$("$A" keys --json | py "[k for k in d if k['id'] == '$key_id'][0]['
 ssh_port="$(free_port)"; fwd_port="$(free_port)"; sshd="ainkrad-e2e-sshd-$$"
 # A throwaway password, spaces and all, for the user `pw`.
 pw_secret="e2e pass $(python3 -c 'import secrets; print(secrets.token_hex(8))')"
-docker run -d -q --rm --name "$sshd" -p "127.0.0.1:$ssh_port:22" -e KEY="$public_key" -e PW="$pw_secret" alpine:3 sh -c '
+# Through a file, not the command line, which other users of this computer can read.
+(umask 077 && printf 'PW=%s\n' "$pw_secret" > "$T/sshd.env")
+docker run -d -q --rm --name "$sshd" -p "127.0.0.1:$ssh_port:22" -e KEY="$public_key" --env-file "$T/sshd.env" alpine:3 sh -c '
   apk add -q --no-cache openssh-server >/dev/null && ssh-keygen -A >/dev/null \
   && adduser -D e2e && echo "e2e:$(head -c 18 /dev/urandom | base64)" | chpasswd >/dev/null \
   && mkdir -m 700 /home/e2e/.ssh && echo "$KEY" > /home/e2e/.ssh/authorized_keys \
@@ -386,5 +388,25 @@ done
 docker exec ainkrad-pg pg_dump -U postgres "$db" | grep -qF "$pw_secret" && fail "the password is in the database unencrypted"
 "$A" hosts --json | grep -qF "$pw_secret" && fail "the password is in ainkrad hosts"
 pass "a wrong stored password asks again; the password is in no log, answer or dump"
+
+# A host key not known yet, with StrictHostKeyChecking=ask: its yes/no is asked in the terminal
+# (never answered with the password), then the stored password still logs in.
+printf '%s\n' "$pw_secret" | "$A" host add "pw@127.0.0.1:$ssh_port" --name pwask --password >/dev/null \
+  || fail "host add --password failed"
+"$A" api PATCH "/hosts/$(host_id pwask)" '{"options":{"StrictHostKeyChecking":"ask"}}' >/dev/null \
+  || fail "couldn't set pwask to ask"
+mv "$T/known_hosts" "$T/known_hosts.before"
+"$A" ssh pwask -m e2e-machine < "$T/one.in" > "$T/pw3.out" 2> "$T/pw3.err" & term_pids="$!"
+exec 3> "$T/one.in"
+until_ 60 grep -q "(yes/no" "$T/pw3.out" || fail "no host-key question: $(cat "$T/pw3.out" "$T/pw3.err")"
+printf 'yes\n' >&3
+printf "printf 'e2e-pw3:%%s\\\\n' \"\$(whoami)\"\n" >&3
+until_ 60 grep -q 'e2e-pw3:pw' "$T/pw3.out" || fail "the stored password didn't log in after the host key: $(cat "$T/pw3.out" "$T/pw3.err")"
+grep -qF "$pw_secret" "$T/pw3.out" && fail "the password was shown"
+printf 'exit\n' >&3
+exec 3>&-
+done_with "$term_pids"; term_pids=""
+ssh-keygen -F "[127.0.0.1]:$ssh_port" -f "$T/known_hosts" >/dev/null || fail "the accepted host key wasn't kept in $T/known_hosts"
+pass "a new host key is asked in the terminal; the stored password logs in after it"
 
 ok "e2e passed"
