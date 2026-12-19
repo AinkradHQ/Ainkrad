@@ -40,7 +40,14 @@ pub fn list(folder: Option<&str>, search: Option<&str>, json: bool) -> Result<()
         Some(wanted) => format!("/api/lore/notes?folder={}", folder_id(&folders, wanted)?),
         None => "/api/lore/notes".into(),
     };
-    let notes: Vec<NoteSummary> = connection.get(&path)?;
+    let mut notes: Vec<NoteSummary> = connection.get(&path)?;
+    // The templates are notes too, but only listed when their folder is asked for.
+    if folder.is_none() {
+        let templates = folders
+            .iter()
+            .find(|f| f.kind == Some(FolderKind::Templates));
+        notes.retain(|n| n.folder_id.is_none() || n.folder_id.as_ref() != templates.map(|t| &t.id));
+    }
     print(json, &notes, |notes| {
         if notes.is_empty() {
             return vec!["No notes. Add one: ainkrad note new \"Title\"".into()];
@@ -109,6 +116,7 @@ pub fn new(title: &str, folder: Option<&str>, template: Option<&str>, json: bool
             ))
         })?;
         body["template_id"] = found.id.to_string().into();
+        body["date"] = local_day().to_string().into();
     }
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
@@ -139,12 +147,16 @@ pub fn new(title: &str, folder: Option<&str>, template: Option<&str>, json: bool
 /// `ainkrad note today`: this computer's date.
 pub fn today(json: bool) -> Result<()> {
     let connection = Connection::load()?;
-    let day = jiff::Timestamp::now()
-        .to_zoned_datetime(jiff::tz::TimeZone::system())
-        .date();
-    let note: Note = connection.get(&format!("/api/lore/today?date={day}"))?;
+    let note: Note = connection.get(&format!("/api/lore/today?date={}", local_day()))?;
     print_note(&note, json);
     Ok(())
+}
+
+/// This computer's date: the one a person means by "today".
+fn local_day() -> jiff::civil::Date {
+    jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .date()
 }
 
 /// `s` for a query string: everything but unreserved characters percent-encoded.
