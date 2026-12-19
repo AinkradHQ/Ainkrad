@@ -24,9 +24,7 @@ public enum CoreStepLinkState: Sendable, Equatable {
 }
 
 /// A sheet that walks one task through a few steps (Settings → Logins, Ahmed 2026-12-14): a title, a picture of what is
-/// being linked (a node, the link, a node), one step under it, and the footer. Optional, each off by default: `steps`
-/// puts a step track (`CoreStepper`) under the title, `via` puts nodes between the two ends (a jump host), each with its
-/// own link, `pictured: false` leaves the picture out (a last step that shows the result instead), and `width`. Steps change in place: the old step fades
+/// being linked (a node, the link, a node), one step under it, and the footer. Steps change in place: the old step fades
 /// up and out as the new one rises in, the sheet's height follows, and the link moves between its states. Reduce Motion:
 /// fades only.
 public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
@@ -35,11 +33,6 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
     let to: CoreStepNode
     let link: CoreStepLinkState
     let step: Step
-    let steps: [String]
-    let at: Int
-    let via: [CoreStepNode]
-    let pictured: Bool
-    let width: CGFloat
     let content: Content
     let footer: Footer
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -48,15 +41,9 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
 
     public init(
         _ title: String, from: CoreStepNode, to: CoreStepNode, link: CoreStepLinkState, step: Step,
-        steps: [String] = [], at: Int = 0, via: [CoreStepNode] = [], pictured: Bool = true, width: CGFloat? = nil,
         @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
-        self.steps = steps
-        self.at = at
-        self.via = via
-        self.pictured = pictured
-        self.width = width ?? Self.width
         self.from = from
         self.to = to
         self.link = link
@@ -70,57 +57,42 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
             Text(verbatim: title).coreFont(size: MacTextSize.large, weight: .semibold)
                 .foregroundStyle(GlassInk.primary).multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            if !steps.isEmpty { CoreStepper(steps, at: at).padding(.top, Space.s4) }
-            if pictured { picture }
+            HStack(spacing: Space.s1) {
+                StepNodeView(node: from, breathe: link == .running)
+                CoreStepLink(state: link).frame(width: Space.s8 * 2 + Space.s2)
+                StepNodeView(node: to, breathe: false)
+                    .keyframeAnimator(initialValue: 1.0, trigger: link == .done) { node, scale in
+                        node.scaleEffect(scale)
+                    } keyframes: { _ in
+                        // The Core node settles as the line arrives.
+                        KeyframeTrack {
+                            LinearKeyframe(1, duration: 0.2)
+                            CubicKeyframe(link == .done && !reduce ? 1.03 : 1, duration: 0.13)
+                            CubicKeyframe(1, duration: 0.19)
+                        }
+                    }
+            }
+            .padding(Space.s3)
+            .background(GlassInk.well, in: coreShape(Radius.cardMac))
+            .padding(.vertical, Space.s6)
+            .accessibilityElement(children: .combine)
             ZStack {
                 content.id(step).transition(stepChange)
             }
             .frame(maxWidth: .infinity)
             .clipped()
-            // Without the picture, the step keeps the gap the picture would have left under the track.
-            .padding(.top, pictured ? 0 : Space.s6)
             HStack(spacing: Space.s2) { footer }
                 .frame(maxWidth: .infinity, minHeight: MacSize.controlLg)
                 .padding(.top, Space.s6)
         }
         .padding(Space.s6)
-        .frame(width: width)
+        .frame(width: Self.width)
         .coreAnimation(Motion.out(Motion.ui - 0.02), value: step)
         .coreFrame(radius: Radius.pane)
         .coreModalEntrance()
         .presentationBackground(.clear)
         .coreMenuLayer()
         .accessibilityElement(children: .contain)
-    }
-
-    /// The nodes and their links: with a node between the ends, shorter links and compact nodes, so three names fit.
-    private var picture: some View {
-        let compact = !via.isEmpty
-        let linkWidth = compact ? Space.s5 : Space.s8 * 2 + Space.s2
-        return HStack(spacing: compact ? Space.half : Space.s1) {
-            StepNodeView(node: from, breathe: link == .running, compact: compact)
-            ForEach(via.indices, id: \.self) { i in
-                CoreStepLink(state: link).frame(width: linkWidth)
-                StepNodeView(node: via[i], breathe: false, compact: compact)
-            }
-            CoreStepLink(state: link).frame(width: linkWidth)
-            StepNodeView(node: to, breathe: false, compact: compact)
-                .keyframeAnimator(initialValue: 1.0, trigger: link == .done) { node, scale in
-                    node.scaleEffect(scale)
-                } keyframes: { _ in
-                    // The Core node settles as the line arrives.
-                    KeyframeTrack {
-                        LinearKeyframe(1, duration: 0.2)
-                        CubicKeyframe(link == .done && !reduce ? 1.03 : 1, duration: 0.13)
-                        CubicKeyframe(1, duration: 0.19)
-                    }
-                }
-        }
-        .padding(Space.s3)
-        .background(GlassInk.well, in: coreShape(Radius.cardMac))
-        .padding(.vertical, Space.s6)
-        .accessibilityElement(children: .combine)
-        .animation(Motion.out(Motion.ui), value: via.count)
     }
 
     /// The step rises 6 pt as it fades in, 40 ms after the old one starts fading up 4 pt; exits are shorter.
@@ -135,12 +107,10 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
 private struct StepNodeView: View {
     let node: CoreStepNode
     let breathe: Bool
-    var compact = false
 
     var body: some View {
-        HStack(spacing: compact ? Space.s2 : Space.s3) {
-            IconTile(node.symbol, hue: .slate, size: compact ? Space.s6 : Space.s8, mark: node.mark)
-                .coreBreathing(breathe)
+        HStack(spacing: Space.s3) {
+            IconTile(node.symbol, hue: .slate, mark: node.mark).coreBreathing(breathe)
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: node.title).coreFont(size: MacTextSize.body, weight: .semibold)
                     .foregroundStyle(GlassInk.primary)
@@ -154,8 +124,8 @@ private struct StepNodeView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, Space.s2)
-        .padding(.leading, compact ? Space.s1h : Space.s2)
-        .padding(.trailing, compact ? Space.s2 : Space.s3)
+        .padding(.leading, Space.s2)
+        .padding(.trailing, Space.s3)
         .frame(maxWidth: .infinity)
         .background(GlassInk.wellHover, in: coreShape(Radius.cardMac))
         .animation(Motion.out(Motion.hover), value: node.line)

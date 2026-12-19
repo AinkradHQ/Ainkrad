@@ -78,53 +78,20 @@ struct CheckGlyph: View {
 }
 
 /// One permission as a tile: icon, name and what it allows. Lit in its hue when held or chosen, dim when not.
-/// `upright` stacks it for a row of big choices (Add Host's ways to sign in): the icon over the name and the line, a
-/// `tag` ("Recommended") at the top right, the name as written; the lit fill carries the choice.
 public struct ScopeTile: View {
     let symbol: String
     let name: String
     let detail: String
     let hue: Hue
     let on: Bool
-    let upright: Bool
-    let tag: String?
-    public init(
-        symbol: String, name: String, detail: String, hue: Hue, on: Bool, upright: Bool = false, tag: String? = nil
-    ) {
+    public init(symbol: String, name: String, detail: String, hue: Hue, on: Bool) {
         self.symbol = symbol
         self.name = name
         self.detail = detail
         self.hue = hue
         self.on = on
-        self.upright = upright
-        self.tag = tag
     }
     public var body: some View {
-        if upright { uprightBody } else { rowBody }
-    }
-
-    private var uprightBody: some View {
-        VStack(alignment: .leading, spacing: Space.s2) {
-            HStack(alignment: .top) {
-                IconTile(symbol, hue: on ? hue : .faint, bounce: on)
-                Spacer(minLength: Space.s1)
-                if let tag { CoreChip(tag, compact: true) }
-            }
-            Text(name).coreFont(size: MacTextSize.body, weight: .semibold).fixedSize(horizontal: false, vertical: true)
-            Text(detail).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(Space.s3)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(on ? GlassInk.wellHover : GlassInk.well, in: coreShape(Radius.row))
-        .opacity(on ? 1 : 0.75)
-        .animation(Motion.out(Motion.ui), value: on)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private var rowBody: some View {
         HStack(alignment: .center, spacing: Space.s3) {
             IconTile(symbol, hue: on ? hue : .faint, bounce: on)
             VStack(alignment: .leading, spacing: 2) {

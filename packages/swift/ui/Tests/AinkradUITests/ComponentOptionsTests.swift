@@ -197,46 +197,4 @@ struct ComponentOptionsTests {
         #expect(free.sizeThatFits(in: CGSize(width: 400, height: 1000)).width <= 400)
     }
 
-    /// A step sheet with no track, no middle node and its own width draws as before; each option changes it.
-    @Test func aStepSheetLooksAsBeforeUnlessGivenATrackOrANodeBetween() throws {
-        let a = CoreStepNode(symbol: "laptopcomputer", title: "studio-mac", line: "Runs ssh")
-        let b = CoreStepNode(symbol: "server.rack", title: "web-3", line: "deploy@web-3")
-        func sheet(steps: [String] = [], via: [CoreStepNode] = [], plain: Bool = false) -> some View {
-            Group {
-                if plain {
-                    CoreStepSheet("Add Host", from: a, to: b, link: .done, step: 0) {
-                        Text("Where is it?")
-                    } footer: {
-                        EmptyView()
-                    }
-                } else {
-                    CoreStepSheet("Add Host", from: a, to: b, link: .done, step: 0, steps: steps, via: via) {
-                        Text("Where is it?")
-                    } footer: {
-                        EmptyView()
-                    }
-                }
-            }
-        }
-        // The sheet fades in when it appears, so its laid-out size is compared, not a snapshot of it.
-        func fit(_ view: some View) -> CGSize { NSHostingView(rootView: view).fittingSize }
-        let plain = fit(sheet(plain: true))
-        #expect(plain == fit(sheet()) && plain.width == CoreStepSheet<Int, Text, EmptyView>.width)
-        #expect(fit(sheet(steps: ["Where", "Review"])).height > plain.height)
-        let jump = CoreStepNode(symbol: "server.rack", title: "bastion", line: "Jump host")
-        #expect(fit(sheet(via: [jump])).width == plain.width)
-    }
-
-    /// An upright choice tile is drawn only when asked; the row tile stays as it was.
-    @Test func anUprightTileIsDrawnOnlyWhenAsked() throws {
-        let size = CGSize(width: 220, height: 160)
-        let row = try png(ScopeTile(symbol: "key", name: "keys", detail: "Read", hue: .accent, on: true), size: size)
-        let same = try png(
-            ScopeTile(symbol: "key", name: "keys", detail: "Read", hue: .accent, on: true, upright: false), size: size)
-        let upright = try png(
-            ScopeTile(
-                symbol: "key", name: "keys", detail: "Read", hue: .accent, on: true, upright: true, tag: "Recommended"),
-            size: size)
-        #expect(row == same && row != upright)
-    }
 }
