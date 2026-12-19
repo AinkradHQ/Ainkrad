@@ -101,6 +101,14 @@ id!(
     /// One time a host was connected to: `hcn_…`.
     HostConnectionId, "hcn"
 );
+id!(
+    /// A Lore note: `not_…`.
+    NoteId, "not"
+);
+id!(
+    /// A folder of Lore notes: `nfd_…`.
+    NoteFolderId, "nfd"
+);
 
 #[cfg(test)]
 mod tests {

@@ -14,11 +14,13 @@ use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 
 mod hosts;
 mod logins;
+mod lore;
 mod project_page;
 mod session;
 mod terminal;
 pub use hosts::*;
 pub use logins::*;
+pub use lore::*;
 pub use project_page::*;
 pub use session::*;
 pub use terminal::*;
