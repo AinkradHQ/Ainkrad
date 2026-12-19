@@ -134,6 +134,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           DERIVED_DATA: ${{ github.workspace }}/.derived
+          # xcodebuild hands TEST_RUNNER_* to the tests without the prefix: tests that time real frames skip on CI.
+          TEST_RUNNER_CI: "true"
         run: |
           for p in $PART; do
             watch="$p"; [ "$p" = packages/swift/kit ] && watch="$p contracts"

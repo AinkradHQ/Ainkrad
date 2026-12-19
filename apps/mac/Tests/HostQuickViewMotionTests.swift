@@ -56,7 +56,10 @@ struct HostQuickViewMotionTests: TerminalFixtures {
         zip(values, values.dropFirst()).map { abs($1 - $0) }.max() ?? 0
     }
 
-    @Test func theQuickViewSlidesOnceAndTheShelfReflowsOnce() async throws {
+    /// Counts the frames of a real slide, so it runs on a Mac only: a CI runner's virtual display draws too few frames
+    /// in time to measure one (CI sets TEST_RUNNER_CI, which the test sees as CI).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func theQuickViewSlidesOnceAndTheShelfReflowsOnce() async throws {
         let stores = CoreStores()
         stores.runners.load([
             Runner(
