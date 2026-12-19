@@ -113,8 +113,13 @@ enum LoreLayout {
     static let cardHeight: CGFloat = 156
     /// The page narrower than this drops the folder name, ⌘K's words and the word count from the top bar.
     static let compactTop: CGFloat = 760
-    /// The room the page keeps under the dock, so the last line can scroll above it.
-    static let underDock: CGFloat = 72
+    /// The dock's own height (its controls and padding; the compact one is the same) and its margin from the page's
+    /// bottom: the text never ends under it.
+    static let dock: CGFloat = MacSize.controlMd + Space.s1 * 2
+    static let dockMargin: CGFloat = Space.s3h
+    static let underDock: CGFloat = dock + dockMargin
+    /// Where the page's text ends when scrolled to the end: above the dock, with a line's gap.
+    static let textBottom: CGFloat = underDock + Space.s6
     static let settingsSelect: CGFloat = 240
     static let row: CGFloat = 30
     /// An empty or no-match state card on All Notes.

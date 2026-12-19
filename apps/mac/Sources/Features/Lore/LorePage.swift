@@ -29,8 +29,8 @@ struct LorePage: View {
                         notices
                         page.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    if model.firstRun { hint.padding(.bottom, LoreLayout.underDock) }
-                    LoreDock(compact: width == .narrow).padding(.bottom, Space.s3h)
+                    if model.firstRun { hint.padding(.bottom, LoreLayout.underDock + Space.s1) }
+                    LoreDock(compact: width == .narrow).padding(.bottom, LoreLayout.dockMargin)
                 }
             } panel: { slide in
                 // At 640 a sheet over the page's bottom, not the whole page.
@@ -51,7 +51,7 @@ struct LorePage: View {
         LoreEditorSettings(
             fontSize: (LoreFontSize(rawValue: fontSize) ?? .medium).points, spellCheck: spellCheck,
             markersOnActiveLine: showMarkers, column: LoreLayout.column, topInset: Space.s6,
-            bottomInset: LoreLayout.underDock + Space.s6)
+            bottomInset: LoreLayout.textBottom)
     }
 
     @ViewBuilder private var page: some View {
