@@ -1400,7 +1400,8 @@ paths:
       summary: Add several hosts at once (Import from ~/.ssh/config)
       description: |
         All or none: one invalid item refuses the batch, with its errors under `hosts.<index>.<field>`. An item's
-        `jump_host` names its jump host: another item of the batch, or a host already added. One `host.created` each.
+        `jump_host` names its jump host: another item of the batch, or a host already added. An item can't carry a
+        `password` (422 at `hosts.<index>.password`): set it on the host once it's added. One `host.created` each.
       requestBody:
         required: true
         content:
@@ -2081,7 +2082,7 @@ components:
         projects: { type: array, maxItems: 100, items: { type: string } }
         notes: { type: string, maxLength: 5000 }
         os: { type: string, maxLength: 50 }
-        password: { type: string, writeOnly: true, maxLength: 1024, description: "Only with auth password: stored encrypted, answers ssh's first password prompt (a wrong one is asked again in the terminal). Never sent back: see Host.has_password. Not with a jump host. No control characters" }
+        password: { type: string, writeOnly: true, maxLength: 1024, description: "POST only (not in an import). Only with auth password: stored encrypted, answers ssh's first password prompt (a wrong one is asked again in the terminal). Never sent back: see Host.has_password. Not with a jump host. No control characters" }
     EditHost:
       type: object
       description: "PATCH /hosts/{id}: only the fields sent change. For group, user, jump_host_id, notes and os, an empty string or null clears it. The same rules as NewHost."

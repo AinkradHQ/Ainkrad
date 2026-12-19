@@ -94,7 +94,7 @@ pub const ASKPASS_FILE: &str = "password";
 /// The one program a terminal may run instead of the login shell.
 pub const EXEC_PROGRAM: &str = "ssh";
 /// The most files an [`Exec`] carries: the host's key, one key per jump host, and the config
-/// that names the jump hosts…
+/// that names the jump hosts (a stored password file comes only without jump hosts, so fewer)…
 pub const MAX_EXEC_FILES: usize = crate::api::MAX_JUMPS + 2;
 /// …and the biggest one, in bytes.
 pub const MAX_EXEC_FILE: usize = 64 * 1024;
