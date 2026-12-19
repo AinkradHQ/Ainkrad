@@ -30,7 +30,7 @@ struct MarkdownLine: Equatable, Sendable {
     let full: NSRange
     let kind: Kind
 
-    /// The length of the line's leading Markdown, hidden off the caret line (0 for none).
+    /// The length of the line's leading Markdown (0 for none).
     var markerLength: Int {
         switch kind {
         case .heading(_, let m), .bullet(_, let m), .task(_, _, let m), .quote(let m): m
@@ -130,8 +130,9 @@ enum MarkdownLines {
         guard line.hasPrefix("!["), line.hasSuffix(")"), let close = line.range(of: "](") else { return nil }
         let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<close.lowerBound])
         let url = String(line[close.upperBound..<line.index(before: line.endIndex)])
-        // Only what the cache can load is a picture; anything else (ftp, a typo) stays a line of text.
-        guard !url.isEmpty, !url.contains(" "), ImageCache.loads(url) else { return nil }
+        // Only a link a picture loads from is a picture; anything else (ftp, a typo) stays a line of text.
+        let scheme = URL(string: url)?.scheme?.lowercased() ?? ""
+        guard !url.contains(" "), ["https", "http", "file", "data"].contains(scheme) else { return nil }
         return (alt, url)
     }
 

@@ -1,32 +1,16 @@
 import Foundation
 
 /// A heading in a note, for the Outline.
-public struct LoreHeading: Hashable, Sendable {
-    public let level: Int
-    public let title: String
-    /// Where the heading's line starts (UTF-16), for `LoreEditorController.jump(toHeading:)`.
-    public let offset: Int
-
-    public init(level: Int, title: String, offset: Int) {
-        self.level = level
-        self.title = title
-        self.offset = offset
-    }
+struct LoreHeading: Hashable, Sendable {
+    let level: Int
+    let title: String
 }
 
 /// What the app reads from a note's Markdown without an editor: its title, outline, counts, links and card preview.
-public enum LoreMarkdown {
-    /// Where the title's words are (the first `# ` line after its marker, outside code), for Rename to select.
-    public static func titleRange(_ text: String) -> NSRange? {
-        MarkdownLines.parse(text).lazy.compactMap { line -> NSRange? in
-            guard case .heading(1, _) = line.kind else { return nil }
-            return body(of: line)
-        }.first
-    }
-
+enum LoreMarkdown {
     /// The title a note saves with: its first `# ` line, else its first line of text; Markdown markers stripped, never
     /// from inside a code block. Nil for a note with no text.
-    public static func saveTitle(_ text: String) -> String? {
+    static func saveTitle(_ text: String) -> String? {
         let lines = MarkdownLines.parse(text)
         func words(_ line: MarkdownLine) -> String? {
             let words = plain(substring(text, body(of: line))).trimmingCharacters(in: .whitespaces)
@@ -46,10 +30,10 @@ public enum LoreMarkdown {
     }
 
     /// Every heading 1–3 outside code, in order.
-    public static func headings(_ text: String) -> [LoreHeading] {
+    static func headings(_ text: String) -> [LoreHeading] {
         MarkdownLines.parse(text).compactMap { line in
             guard case .heading(let level, _) = line.kind else { return nil }
-            return LoreHeading(level: level, title: plain(substring(text, body(of: line))), offset: line.range.location)
+            return LoreHeading(level: level, title: plain(substring(text, body(of: line))))
         }
     }
 
@@ -59,7 +43,7 @@ public enum LoreMarkdown {
     }
 
     /// Words a reader sees: Markdown markers don't count.
-    public static func wordCount(_ text: String) -> Int {
+    static func wordCount(_ text: String) -> Int {
         var count = 0
         for line in MarkdownLines.parse(text) {
             switch line.kind {
@@ -75,7 +59,7 @@ public enum LoreMarkdown {
     }
 
     /// Checklist items done, of all.
-    public static func checklist(_ text: String) -> (done: Int, total: Int) {
+    static func checklist(_ text: String) -> (done: Int, total: Int) {
         var done = 0
         var total = 0
         for line in MarkdownLines.parse(text) {
@@ -88,7 +72,7 @@ public enum LoreMarkdown {
     }
 
     /// Up to `lines` lines of plain text after the title, markers stripped: a card's preview.
-    public static func preview(_ text: String, lines limit: Int) -> [String] {
+    static func preview(_ text: String, lines limit: Int) -> [String] {
         var out: [String] = []
         for line in MarkdownLines.parse(text) where out.count < limit {
             switch line.kind {
@@ -103,7 +87,7 @@ public enum LoreMarkdown {
     }
 
     /// The first `limit` checklist items: done or not, and their plain text.
-    public static func tasks(_ text: String, limit: Int) -> [(done: Bool, text: String)] {
+    static func tasks(_ text: String, limit: Int) -> [(done: Bool, text: String)] {
         var out: [(Bool, String)] = []
         for line in MarkdownLines.parse(text) where out.count < limit {
             if case .task(_, let done, let marker) = line.kind {

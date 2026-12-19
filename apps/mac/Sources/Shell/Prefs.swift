@@ -173,8 +173,6 @@ enum Prefs {
     /// The page's text size: small, medium or large.
     static let loreFontSize = Pref(key: "mac.lore.fontSize", initial: "medium")
     static let loreSpellCheck = Pref(key: "mac.lore.spellCheck", initial: false)
-    /// The line with the caret shows its Markdown; off, Markdown stays hidden everywhere.
-    static let loreShowMarkers = Pref(key: "mac.lore.showMarkers", initial: true)
     /// The drawer stays docked beside the page.
     static let loreDrawerPinned = Pref(key: "mac.lore.drawerPinned", initial: false)
     /// A note goes to Core this long after the typing pauses.

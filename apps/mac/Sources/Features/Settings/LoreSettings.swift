@@ -10,7 +10,6 @@ struct LoreSettings: View {
     @AppStorage(Prefs.loreOpenOnToday) private var openOnToday: Bool
     @AppStorage(Prefs.loreFontSize) private var fontSize: String
     @AppStorage(Prefs.loreSpellCheck) private var spellCheck: Bool
-    @AppStorage(Prefs.loreShowMarkers) private var showMarkers: Bool
 
     var body: some View {
         VStack(spacing: Space.s4) {
@@ -57,9 +56,6 @@ struct LoreSettings: View {
                         selection: $fontSize, small: true)
                 }
                 SwitchLine(title: "Check spelling while typing", isOn: $spellCheck)
-                SwitchLine(
-                    title: "Show Markdown on the line you are editing", sub: "Off: Markdown stays hidden everywhere.",
-                    isOn: $showMarkers)
             }
         }
     }

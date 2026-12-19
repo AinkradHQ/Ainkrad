@@ -1,10 +1,10 @@
 import Foundation
 import Testing
 
-@testable import AinkradEditor
+@testable import AinkradMac
 
-/// Lines, inline spans and what the app reads from a note.
-struct ParsingTests {
+/// Lines, inline spans and what the app reads from a note's Markdown without an editor: its title, outline, counts.
+struct LoreMarkdownTests {
     private func kinds(_ text: String) -> [MarkdownLine.Kind] { MarkdownLines.parse(text).map(\.kind) }
 
     @Test func linesAreClassified() {
@@ -69,17 +69,11 @@ struct ParsingTests {
         #expect(LoreMarkdown.saveTitle(note) == "Release")
         #expect(LoreMarkdown.headings(note).map(\.title) == ["Release", "Before", "After"])
         #expect(LoreMarkdown.headings(note)[1].level == 2)
-        #expect(LoreMarkdown.headings(note)[1].offset == (note as NSString).range(of: "## Before").location)
         #expect(LoreMarkdown.checklist(note) == (1, 2))
         #expect(LoreMarkdown.wordCount(note) == 11)
         #expect(LoreMarkdown.preview(note, lines: 2) == ["Ship it Harbor deploy.", "Before"])
         let tasks = LoreMarkdown.tasks(note, limit: 3)
         #expect(tasks.map(\.done) == [true, false])
         #expect(tasks.map(\.text) == ["one", "two Harbor deploy"])
-    }
-
-    @Test func dataURLsDecode() {
-        #expect(ImageCache.decodeDataURL("data:text/plain;base64,aGk=") == Data("hi".utf8))
-        #expect(ImageCache.decodeDataURL("data:image/svg+xml;utf8,%3Csvg%3E") == Data("<svg>".utf8))
     }
 }

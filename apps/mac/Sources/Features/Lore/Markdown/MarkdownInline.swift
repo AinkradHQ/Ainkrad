@@ -1,6 +1,6 @@
 import Foundation
 
-/// A piece of inline Markdown inside one line: its whole range, the markers hidden off the caret line, and the text
+/// A piece of inline Markdown inside one line: its whole range, its markers, and the text
 /// that stays. Offsets are absolute UTF-16.
 struct InlineSpan: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
