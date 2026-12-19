@@ -8,7 +8,7 @@ import Foundation
 extension LoreModel {
     /// The page's text changed (typing, a tool, a checkbox).
     func edit(_ new: String) {
-        guard new != text, let id = currentID else { return }
+        guard new != text, let id = currentID, !coreLacksLore else { return }
         setText(new)
         lastEditAt = .now
         firstRun = false

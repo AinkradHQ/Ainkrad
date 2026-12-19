@@ -120,6 +120,9 @@ final class LoreModel {
     var opening: String?
     /// Bumped when a new filter shows: the cards rise once more.
     private(set) var rise = 0
+    /// This Core is older than Lore (its Lore routes answer 404): Lore shows one state with Retry, and nothing is made,
+    /// opened or saved until a retry finds them.
+    private(set) var coreLacksLore = false
     /// The today note opened for the first time: the page shows its one hint line.
     var firstRun = false
     private(set) var todayID: String?
@@ -229,9 +232,7 @@ final class LoreModel {
 
     /// The first show: today's note, or the last one open when Settings says so.
     func start() {
-        guard currentID == nil else { return }
-        // What a crash or a quit left unsaved goes to Core first.
-        saver.flushAll()
+        guard currentID == nil, !coreLacksLore else { return }
         let last = Prefs.loreLastNote.read(defaults)
         if !Prefs.loreOpenOnToday.read(defaults), !last.isEmpty {
             open(last, remember: false)
@@ -241,6 +242,7 @@ final class LoreModel {
     }
 
     func openToday() {
+        guard !coreLacksLore else { return }
         let template = todayTemplate?.id
         Task {
             do throws(CoreError) {
@@ -248,11 +250,44 @@ final class LoreModel {
                 let fresh = todayID == nil && today.version == 1 && !Prefs.loreHintShown.read(defaults)
                 todayID = today.id
                 show(today, remember: currentID != nil)
+                // Core has Lore: what a crash or a quit left unsaved goes to it now.
+                saver.flushAll()
                 firstRun = fresh
                 // The hint is for the first run only, never again on a later launch or day.
                 if fresh { defaults.set(true, forKey: Prefs.loreHintShown.key) }
             } catch {
-                showToast(ToastItem("Unable to open today’s note. \(error.line)", kind: .error))
+                if Self.meansNoLore(error) {
+                    coreLacksLore = true
+                } else {
+                    showToast(ToastItem("Unable to open today’s note. \(error.line)", kind: .error))
+                }
+            }
+        }
+    }
+
+    /// A 404 from a Lore route that always exists (today, folders): the Core predates Lore.
+    static func meansNoLore(_ error: CoreError) -> Bool {
+        switch error {
+        case .notFound, .unexpected(status: 404): true
+        default: false
+        }
+    }
+
+    /// Retry on the "doesn't have Lore yet" state: today's note again; the state stays until it answers.
+    func retryLore() {
+        guard coreLacksLore else { return }
+        let template = todayTemplate?.id
+        Task {
+            do throws(CoreError) {
+                let today = try await source.today(template: template)
+                coreLacksLore = false
+                todayID = today.id
+                show(today, remember: false)
+                saver.flushAll()
+            } catch {
+                if !Self.meansNoLore(error) {
+                    showToast(ToastItem("Still unable to reach Lore. \(error.line)", kind: .error))
+                }
             }
         }
     }

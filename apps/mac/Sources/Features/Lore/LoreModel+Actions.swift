@@ -10,6 +10,7 @@ extension LoreModel {
     /// New Note: blank (⌘N) or from a template, in `folder` (`topLevel` for no folder) or where New Note puts it.
     /// Daily holds only day notes: a note asked for there goes where New Note puts it.
     func newNote(template: String? = nil, in folder: String? = nil, title: String? = nil) {
+        guard !coreLacksLore else { return }
         let asked = folder == Self.topLevel ? nil : folder ?? newNoteFolder
         let place = self.folder(asked)?.isDaily == true ? newNoteFolder : asked
         let name = title ?? templateTitle(template)
@@ -37,6 +38,7 @@ extension LoreModel {
     /// The `[[` picker's and the missing-link popover's Create: the note is made in the open note's folder while the
     /// page stays on the note being written; the link turns solid once it exists.
     func createLinked(_ title: String) {
+        guard !coreLacksLore else { return }
         let clean = LoreModel.cleanTitle(title)
         guard !clean.isEmpty else { return }
         let place = newNoteFolder

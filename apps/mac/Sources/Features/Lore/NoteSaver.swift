@@ -169,6 +169,9 @@ final class NoteSaver {
         case .unreachable:
             states[id] = .offline
             retryLater(id)
+        case .unexpected(status: 404):
+            // A Core without this route (older than Lore): trying again changes nothing.
+            stop(id, error.line)
         case .unexpected, .runnerOffline, .runnerTimeout, .rateLimited:
             states[id] = .failed
             retryLater(id)

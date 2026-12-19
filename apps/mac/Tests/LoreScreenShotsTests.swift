@@ -170,6 +170,13 @@ struct LoreScreenShotsTests {
             try await draw(
                 ScrollView { LoreSettings().environment(m).padding(Space.s6) }.coreIsland(), "51-settings", width: 900,
                 night: night)
+            // A Core older than Lore: one state with Retry.
+            let old = FakeLoreSource()
+            old.failNext = .unexpected(status: 404)
+            let lacking = LoreModel(source: old, defaults: Scratch().defaults, pending: .memory)
+            lacking.start()
+            await until { lacking.coreLacksLore }
+            try await draw(screen(lacking), "60-core-without-lore", width: 1400, night: night)
         }
     }
 }

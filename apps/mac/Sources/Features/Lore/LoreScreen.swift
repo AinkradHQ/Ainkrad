@@ -59,6 +59,21 @@ struct LoreScreen: View {
     private var focused: Bool { shell.takesKeys(.lore) }
 
     @ViewBuilder private func main(_ width: LoreWidth, page: CGFloat) -> some View {
+        if model.coreLacksLore {
+            CoreStateCard(
+                symbol: LoreSymbol.note, title: "This Core doesn’t have Lore yet",
+                line: "Update Core, then reopen Lore.", primary: CoreAction("Retry") { model.retryLore() },
+                framed: false
+            )
+            .frame(maxWidth: LoreLayout.emptyCard)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .coreIsland()
+        } else {
+            place(width, page: page)
+        }
+    }
+
+    @ViewBuilder private func place(_ width: LoreWidth, page: CGFloat) -> some View {
         switch model.place {
         case .page: LorePage(width: width, pageWidth: page).transition(.opacity)
         case .all: LoreShelf(width: width).transition(.opacity)

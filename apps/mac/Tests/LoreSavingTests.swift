@@ -274,6 +274,42 @@ struct LoreSavingTests {
         #expect(model.hidden.isEmpty && model.trash.contains { $0.id == "rb" })
     }
 
+    // MARK: A Core older than Lore
+
+    /// Today's note answers 404 (a Core without Lore's routes): one clear state, nothing made or queued, until Retry
+    /// finds Lore.
+    @Test func aCoreWithoutLoreSaysSoAndMakesNothingUntilRetry() async {
+        for missing in [CoreError.unexpected(status: 404), .notFound(message: "Not found.")] {
+            let source = FakeLoreSource()
+            source.failNext = missing
+            let model = LoreModel(source: source, defaults: Scratch().defaults, pending: .memory)
+            model.start()
+            #expect(await until { model.coreLacksLore })
+            model.newNote()
+            model.createLinked("Load test results")
+            model.edit("typed anyway")
+            model.openToday()
+            try? await Task.sleep(for: .milliseconds(50))
+            #expect(!source.asked.contains { $0.hasPrefix("create") || $0.hasPrefix("save") })
+            #expect(source.asked.filter { $0.hasPrefix("today") }.count == 1, "no second try on its own")
+            #expect(model.saver.pending.isEmpty && model.currentID == nil)
+            model.retryLore()
+            #expect(await until { !model.coreLacksLore && model.currentID == "today" })
+        }
+    }
+
+    @Test func aSaveTo404IsNotRetried() async {
+        let source = FakeLoreSource()
+        let model = await model(source)
+        source.saves = [.fail(.unexpected(status: 404))]
+        model.edit(model.text + "\nx")
+        model.flush()
+        #expect(await until { model.problem != nil })
+        let asked = source.asked.count
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(source.asked.count == asked)
+    }
+
     // MARK: Core's answer, mapped
 
     @Test func coresSaveAnswersMapToLoresOutcomes() {
