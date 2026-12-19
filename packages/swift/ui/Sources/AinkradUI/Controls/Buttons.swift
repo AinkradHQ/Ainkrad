@@ -28,7 +28,7 @@ public struct CoreButtonStyle: ButtonStyle {
     let busy: Bool
     let segment: ButtonSegment
     let selected: Bool
-    /// `selected` lights a plain or secondary button with the selection fill, for one that is on (a dock's open panel).
+    /// `selected` lights a plain or secondary button with the selection fill, for one that is on (an open panel's icon).
     public init(
         _ kind: CoreButtonKind = .secondary, size: CoreButtonSize = .medium, busy: Bool = false, selected: Bool = false
     ) {

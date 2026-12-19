@@ -4,10 +4,10 @@ import Testing
 
 @testable import AinkradUI
 
-/// The parts Lore added (a dock, a slide-over, a palette row with a matched line, a selected button) leave every other
+/// The parts Lore added (a slide-over, a palette row with a matched line, a selected button) leave every other
 /// caller as it was.
 @MainActor
-struct DockAndSlideOverTests {
+struct SlideOverAndCommandRowTests {
     private func png<V: View>(_ view: V, size: CGSize) throws -> Data {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.frame = CGRect(origin: .zero, size: size)
@@ -172,18 +172,5 @@ struct DockAndSlideOverTests {
         #expect(lit.count == 1 && String(marked[lit.first!.range].characters) == "back")
         let link = CoreCommandRow.marked("See Harbor", [4..<10], style: .underline)
         #expect(link.runs.contains { $0.underlineStyle == .single && $0.backgroundColor == nil })
-    }
-
-    /// A dock is as wide as its controls, on one row.
-    @Test func aDockHugsItsControls() throws {
-        let dock = NSHostingView(
-            rootView: CoreDock("Tools") {
-                CoreIconButton(symbol: "bold", label: "Bold") {}
-                CoreDockGap()
-                CoreIconButton(symbol: "list.bullet", label: "List") {}
-            })
-        let size = dock.fittingSize
-        #expect(size.height == MacSize.controlMd + Space.s1 * 2)
-        #expect(size.width == MacSize.controlMd * 2 + Space.s3 + Space.s1 * 4)
     }
 }
