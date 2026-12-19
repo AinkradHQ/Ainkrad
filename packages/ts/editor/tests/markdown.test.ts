@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { getSchema } from '@tiptap/core'
 import { extensions } from '../src/extensions'
-import { canonicalMarkdown, parseMarkdown, readMeta, serializeMarkdown, writeMeta } from '../src/markdown'
+import { canonicalMarkdown, parseMarkdown, serializeMarkdown } from '../src/markdown'
 
 const schema = getSchema(extensions())
 const parse = (md: string) => parseMarkdown(schema, md)
@@ -72,6 +72,13 @@ describe('mapping', () => {
     })
     expect(colour).toBe('red')
   })
+  test('a note\'s own pictures load: data and file URLs, never scripts', () => {
+    const srcs: string[] = []
+    parse('![a](data:image/svg+xml;base64,PHN2Zy8+) ![b](file:///tmp/b.png) ![c](javascript:alert(1))\n').doc.descendants((n) => {
+      if (n.type.name === 'image') srcs.push(n.attrs.src)
+    })
+    expect(srcs).toEqual(['data:image/svg+xml;base64,PHN2Zy8+', 'file:///tmp/b.png'])
+  })
   test('code language', () => expect(parse(blocks['code with language']).doc.firstChild!.attrs.language).toBe('swift'))
   test('table shape', () => {
     const t = parse(blocks.table).doc.firstChild!
@@ -88,8 +95,9 @@ describe('mapping', () => {
 // has no block for, odd spacing, and non-canonical spellings.
 const note = `---
 title: Spike
-icon: 📚
-cover: covers/tide.jpg
+aliases:
+  - spike note
+pinned: true # a comment
 tags: [lore, spike]
 ---
 # Every block
@@ -164,15 +172,11 @@ describe('lossless note', () => {
 })
 
 describe('front-matter', () => {
-  test('reads icon and cover', () => expect(readMeta(parse(note).front)).toEqual({ icon: '📚', cover: 'covers/tide.jpg' }))
-  test('writes them and keeps the other keys', () => {
-    const front = writeMeta('title: x\nicon: a', { icon: '🦊', cover: 'covers/a b: c.png' })
-    expect(front).toBe('title: x\nicon: 🦊\ncover: "covers/a b: c.png"')
-    expect(readMeta(front)).toEqual({ icon: '🦊', cover: 'covers/a b: c.png' })
+  test('is kept as text', () => expect(parse(note).front).toBe('---\ntitle: Spike\naliases:\n  - spike note\npinned: true # a comment\ntags: [lore, spike]\n---\n'))
+  test('survives an edit to the body', () => {
+    const n = parse('---\nkey: value\n---\ntext\n')
+    const doc = n.doc.copy(n.doc.content.replaceChild(0, schema.nodes.paragraph.create(null, schema.text('new'))))
+    expect(serializeMarkdown({ ...n, doc })).toBe('---\nkey: value\n---\nnew\n')
   })
-  test('removing the last key drops the front-matter', () => expect(writeMeta('icon: a', { icon: null })).toBeNull())
-  test('a note gains front-matter', () => {
-    const n = parse('text\n')
-    expect(serializeMarkdown({ ...n, front: writeMeta(n.front, { icon: '⭐' }) })).toBe('---\nicon: ⭐\n---\ntext\n')
-  })
+  test('an empty block', () => expect(serializeMarkdown(parse('---\n---\ntext\n'))).toBe('---\n---\ntext\n'))
 })

@@ -161,6 +161,9 @@ function inlineHtmlRule(state: StateCore) {
 
 function tokenizer(): MarkdownIt {
   const md = new MarkdownIt('default', { html: true, linkify: false })
+  // markdown-it refuses `file:` and most `data:` links; a note's own pictures may be either (an SVG, a local file).
+  // Scripts stay out: the page's CSP is the second wall.
+  md.validateLink = (url) => !/^\s*(javascript|vbscript):/i.test(url) && !/^\s*data:(?!image\/)/i.test(url)
   md.inline.ruler.before('link', 'noteLink', noteLinkRule)
   md.core.ruler.after('block', 'details', detailsRule)
   md.core.ruler.after('details', 'tableCells', tableCellRule)
@@ -365,52 +368,8 @@ function backticks(text: string, open: boolean): string {
 
 // --- front-matter -----------------------------------------------------------------------------------------------
 
-const frontRe = /^---\n([\s\S]*?)\n?---(?:\n|$)/
-
-export interface PageMeta {
-  icon: string | null
-  cover: string | null
-}
-
-function unquote(v: string): string {
-  const s = v.trim()
-  if (s.startsWith('"') && s.endsWith('"')) {
-    try {
-      return JSON.parse(s)
-    } catch {
-      return s.slice(1, -1)
-    }
-  }
-  if (s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'")
-  return s
-}
-
-// ponytail: reads and writes only top-level `key: value` lines; the rest of the YAML is kept verbatim, never parsed.
-// A YAML library comes in when Lore needs nested front-matter.
-export function readMeta(front: string | null): PageMeta {
-  const get = (key: string) => {
-    const m = front?.match(new RegExp(`^${key}:(.*)$`, 'm'))
-    return m && m[1].trim() ? unquote(m[1]) : null
-  }
-  return { icon: get('icon'), cover: get('cover') }
-}
-
-/** A value YAML reads back as the same string without quotes. */
-const plainYaml = (v: string) =>
-  v === v.trim() && !/^[-?:,[\]{}#&*!|>'"%@`]/.test(v) && !/: | #|:$/.test(v) && !/^(true|false|null|~|[\d.+-]+)$/i.test(v)
-
-export function writeMeta(front: string | null, meta: Partial<PageMeta>): string | null {
-  let lines = front ? front.split('\n') : []
-  for (const key of ['icon', 'cover'] as const) {
-    if (!(key in meta)) continue
-    const value = meta[key]
-    const at = lines.findIndex((l) => l.startsWith(`${key}:`))
-    const line = value == null ? null : `${key}: ${plainYaml(value) ? value : JSON.stringify(value)}`
-    if (at >= 0) lines = line ? lines.map((l, i) => (i === at ? line : l)) : lines.filter((_, i) => i !== at)
-    else if (line) lines.push(line)
-  }
-  return lines.length ? lines.join('\n') : null
-}
+// A note's YAML front-matter, if it has any, is the editor's to keep, not to read: held as text and written back as is.
+const frontRe = /^---\n[\s\S]*?\n?---(?:\n|$)/
 
 // --- whole notes ------------------------------------------------------------------------------------------------
 
@@ -462,7 +421,7 @@ function groups(tokens: Token[]): [number, number][] {
 export function parseMarkdown(schema: Schema, markdown: string, origins = new WeakMap<PMNode, Origin>()): Note {
   const text = markdown.replace(/\r\n?/g, '\n')
   const fm = frontRe.exec(text)
-  const front = fm ? fm[1] : null
+  const front = fm ? fm[0] : null
   const body = fm ? text.slice(fm[0].length) : text
   const t = tools(schema)
   const tokens = (t.feed.tokens = t.md.parse(body, {}))
@@ -494,7 +453,7 @@ export function serializeMarkdown(note: Note): string {
       }
     })
   const out = [...pieces, ...note.tail].join('\n')
-  return note.front == null ? out : `---\n${note.front}\n---\n${out}`
+  return (note.front ?? '') + out
 }
 
 /** The canonical Markdown of a document, ignoring where it came from: what an edited block is written as. */
