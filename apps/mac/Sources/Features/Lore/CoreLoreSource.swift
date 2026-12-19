@@ -7,9 +7,9 @@ import Observation
 /// `note_folder.*` event), and the calls of the contract's Lore routes. Each answer goes into its store at once, before
 /// its event arrives.
 @MainActor @Observable
-final class CoreLoreSource: LoreSource {
+final class CoreLoreSource: LoreSource, CoreSourced {
     @ObservationIgnored let stores: CoreStores
-    @ObservationIgnored private let core: () -> CoreConnection?
+    @ObservationIgnored let core: () -> CoreConnection?
 
     init(stores: CoreStores, core: @escaping () -> CoreConnection?) {
         self.stores = stores
@@ -20,11 +20,6 @@ final class CoreLoreSource: LoreSource {
     var trash: [NoteItem] { stores.trashedNotes.records.map { NoteItem($0) } }
     var folders: [NoteFolder] { stores.noteFolders.records.map(NoteFolder.init) }
     var loaded: Bool { stores.notes.loaded }
-
-    private func connection() throws(CoreError) -> CoreConnection {
-        guard let core = core() else { throw .unreachable }
-        return core
-    }
 
     /// A note Core answered with: into the live list at once (a trashed one leaves it).
     private func took(_ note: Note) -> NoteItem {
@@ -51,21 +46,33 @@ final class CoreLoreSource: LoreSource {
 
     func save(_ id: String, body: String, baseVersion: Int) async throws(CoreError) -> SaveOutcome {
         let title = LoreModel.cleanTitle(LoreMarkdown.saveTitle(body) ?? "")
-        switch try await connection().saveNote(
+        let answer = try await connection().saveNote(
             id, title: title.isEmpty ? "Untitled" : title, body: body, base: baseVersion)
-        {
+        if case .saved(let note) = answer, note.summary.deletedAt == nil { stores.notes.upsert(note.summary) }
+        return Self.outcome(answer)
+    }
+
+    /// Core's answer to a save, in Lore's terms: saved, merged (who, when, how many lines, under which heading), or an
+    /// overlap with Core's text and its regions.
+    static func outcome(_ answer: NoteSaved) -> SaveOutcome {
+        switch answer {
         case .saved(let note):
-            let item = took(note)
+            let item = NoteItem(note.summary, body: note.body)
             guard let from = note.mergedFrom else { return .saved(item) }
             return .merged(
                 item,
                 SaveOutcome.Merge(
                     device: from.device, at: from.at, lines: from.lines, heading: from.section, version: from.version))
-        case .overlap(let head, _):
+        case .overlap(let head, let regions, let title):
             return .conflict(
-                NoteConflict(
-                    noteID: id, mine: body, theirs: head.body, device: head.summary.updatedBy ?? "another device",
-                    at: head.summary.updatedAt, version: head.summary.version))
+                Overlap(
+                    theirs: head.body, version: head.summary.version,
+                    device: head.summary.updatedBy ?? "another device",
+                    at: head.summary.updatedAt,
+                    regions: regions.map {
+                        Overlap.Region(line: $0.line, base: $0.base, head: $0.head, yours: $0.yours)
+                    },
+                    title: title.map { Overlap.Titles(base: $0.base, head: $0.head, yours: $0.yours) }))
         }
     }
 
@@ -143,8 +150,6 @@ final class CoreLoreSource: LoreSource {
         stores.noteFolders.upsert(try await connection().restoreNoteFolder(id))
     }
 
-    /// The lists reload on their own (`CoreStores.follow`); nothing else is kept here.
-    func heard(_ event: Event) {}
 }
 
 extension NoteItem {
@@ -152,7 +157,7 @@ extension NoteItem {
         self.init(
             id: s.id, folderID: s.folderId, title: s.title, preview: s.preview, pinned: s.pinned, version: s.version,
             wordCount: s.wordCount, tasks: s.tasks.map { Tasks(done: $0.done, total: $0.total) },
-            linkedCount: s.linkedCount, day: s.day, updatedBy: s.updatedBy, createdAt: s.createdAt,
+            linkedCount: s.linkedCount, day: s.day,
             updatedAt: s.updatedAt, deletedAt: s.deletedAt, body: body)
     }
 }
@@ -160,8 +165,7 @@ extension NoteItem {
 extension NoteFolder {
     init(_ f: NoteFolderRecord) {
         self.init(
-            id: f.id, name: f.name, kind: f.kind.flatMap { Kind(rawValue: $0.rawValue) }, position: f.position,
-            noteCount: f.noteCount)
+            id: f.id, name: f.name, kind: f.kind.flatMap { Kind(rawValue: $0.rawValue) }, position: f.position)
     }
 }
 

@@ -8,7 +8,6 @@ struct HostShelfView: View {
     let morph: Namespace.ID?
     var findFocused: FocusState<Bool>.Binding
     @Environment(HostsModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduce
     @Namespace private var glide
 
     /// The whole width, shelf and quick view together: it doesn't change when the quick view opens.

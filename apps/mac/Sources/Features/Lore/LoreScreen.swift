@@ -41,6 +41,9 @@ struct LoreScreen: View {
         }
         .onAppear { model.start() }
         .onChange(of: model.source.notes.first { $0.id == model.currentID }?.version) { model.heardChange() }
+        .onChange(of: model.source.notes.count + model.source.trash.count + model.source.folders.count) {
+            model.reconcile()
+        }
         .onKeyPress(.delete, phases: .down) { press in
             guard press.modifiers.held == .command, focused, !(NSApp.keyWindow?.firstResponder is NSText) else {
                 return .ignored
@@ -140,7 +143,7 @@ enum LoreLayout {
 
 /// Lore's own keys: the Note menu binds them (it acts only while Lore is in front).
 enum LoreKey {
-    case today, drawer, back, forward, linked, history, findAll, trash
+    case today, drawer, back, forward, linked, history, findAll
 
     var combo: KeyCombo {
         switch self {
@@ -151,7 +154,6 @@ enum LoreKey {
         case .linked: KeyCombo("l", [.command, .shift])
         case .history: KeyCombo("h", [.command, .option])
         case .findAll: KeyCombo("f", [.command, .option])
-        case .trash: KeyCombo("delete")
         }
     }
 

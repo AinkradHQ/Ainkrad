@@ -226,7 +226,7 @@ struct LoreNoteRow: View {
             CoreDropdownItem(note.pinned ? "Unpin" : "Pin", symbol: LoreSymbol.pin) { model.togglePin(note.id) },
             CoreDropdownItem("Duplicate", symbol: "plus.square.on.square") { model.duplicate(note.id) },
             CoreDropdownItem("Copy Link", symbol: "link", note: "[[\(note.title)]]") { model.copyLink(note.id) },
-            CoreDropdownItem("Move to Trash", symbol: LoreSymbol.trash, destructive: true, note: "⌘⌫") {
+            CoreDropdownItem("Move to Trash", symbol: LoreSymbol.trash, destructive: true) {
                 model.trashNote(note.id)
             },
         ]

@@ -64,7 +64,7 @@ extension LoreModel {
             .replacingOccurrences(of: "|", with: " ")
             .unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
         let words = String(String.UnicodeScalarView(flat)).split(whereSeparator: \.isWhitespace)
-        return words.joined(separator: " ").prefixString(200)
+        return String(words.joined(separator: " ").prefix(200))
     }
 
     /// Edit Templates…: All Notes on the Templates folder.
@@ -81,12 +81,13 @@ extension LoreModel {
         hidden.insert(note.id)
         leavingTrash.remove(note.id)
         if note.id == currentID {
-            flush()
             let back = backStack.last { $0 != note.id && self.note($0) != nil }
             if let back { open(back, remember: false) } else { openToday() }
         }
         Task {
             do throws(CoreError) {
+                // Its last words reach Core first: a note in Trash takes no saves.
+                await saver.flushAndWait(note.id)
                 try await source.trash(note.id)
                 undoToast("Moved “\(note.title)” to Trash") { $0.restore(note.id, open: true) }
             } catch {
@@ -162,7 +163,9 @@ extension LoreModel {
                 openFolders.insert(folder ?? Self.unfiledID)
                 let name = folder.map { self.folder($0)?.name ?? "the folder" } ?? "Notes"
                 undoToast("Moved “\(note.title)” to \(name)") { model in
-                    Task { _ = try? await model.source.move(id, to: from) }
+                    model.undo("Unable to move “\(note.title)” back") { source throws(CoreError) in
+                        _ = try await source.move(id, to: from)
+                    }
                 }
             } catch {
                 showToast(ToastItem("Unable to move the note. \(error.line)", kind: .error))
@@ -222,18 +225,19 @@ extension LoreModel {
     func restoreVersion(_ n: Int) {
         sheet = nil
         guard let id = currentID else { return }
-        let before = baseVersion
+        let before = coreVersion
         Task {
             do throws(CoreError) {
+                // Unsaved text reaches Core first, so it stays in History behind the restored version.
+                await saver.flushAndWait(id)
                 let note = try await source.restore(id, version: n)
                 show(note, remember: false)
                 closeSlide()
                 let when = versions.first { $0.n == n }.map { LoreWords.versionTime($0.at) } ?? "then"
                 undoToast("Restored the version from \(when)") { model in
-                    Task {
-                        if let back = try? await model.source.restore(id, version: before) {
-                            model.show(back, remember: false)
-                        }
+                    model.undo("Unable to put back the version before") { source throws(CoreError) in
+                        let back = try await source.restore(id, version: before)
+                        model.show(back, remember: false)
                     }
                 }
             } catch {
@@ -263,7 +267,9 @@ extension LoreModel {
                 } else if let old = folder(id)?.name, old != clean {
                     try await source.renameFolder(id, to: clean)
                     undoToast("Renamed “\(old)” to “\(clean)”") { model in
-                        Task { try? await model.source.renameFolder(id, to: old) }
+                        model.undo("Unable to rename “\(clean)” back") { source throws(CoreError) in
+                            try await source.renameFolder(id, to: old)
+                        }
                     }
                 }
             } catch {
@@ -282,8 +288,8 @@ extension LoreModel {
             do throws(CoreError) {
                 try await source.deleteFolder(id)
                 undoToast("Deleted the folder “\(folder.name)”") { model in
-                    Task {
-                        try? await model.source.restoreFolder(id)
+                    model.undo("Unable to bring “\(folder.name)” back") { source throws(CoreError) in
+                        try await source.restoreFolder(id)
                         model.hidden.remove(id)
                     }
                 }
@@ -348,6 +354,24 @@ extension LoreModel {
     }
 }
 
-extension String {
-    fileprivate func prefixString(_ n: Int) -> String { String(prefix(n)) }
+extension LoreModel {
+    /// An Undo that asks Core: its failure says so in a toast, never silently.
+    func undo(_ failure: String, _ run: @escaping @MainActor (any LoreSource) async throws(CoreError) -> Void) {
+        Task {
+            do throws(CoreError) {
+                try await run(source)
+            } catch {
+                showToast(ToastItem("\(failure). \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// Drops what is hidden locally once Core's lists agree: a trashed note gone from the live list, a restored or
+    /// deleted one gone from Trash, a deleted folder gone from the folders.
+    func reconcile() {
+        let live = Set(source.notes.map(\.id)).union(source.folders.map(\.id))
+        let trashed = Set(source.trash.map(\.id))
+        hidden = hidden.filter { live.contains($0) }
+        leavingTrash = leavingTrash.filter { trashed.contains($0) }
+    }
 }

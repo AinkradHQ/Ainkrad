@@ -20,8 +20,6 @@ struct NoteItem: Identifiable, Equatable, Sendable {
     var linkedCount = 0
     /// Only a today note's: its day, `yyyy-MM-dd`.
     var day: String?
-    var updatedBy: String?
-    var createdAt = Date.now
     var updatedAt = Date.now
     var deletedAt: Date?
     /// Markdown; the first `# ` line is the title. Nil in a list.
@@ -30,7 +28,7 @@ struct NoteItem: Identifiable, Equatable, Sendable {
     /// A note made from its body, as the preview and the tests write one: the counts are worked out from it.
     init(
         id: String, folderID: String?, body: String, pinned: Bool = false, version: Int = 1, linkedCount: Int = 0,
-        day: String? = nil, updatedBy: String? = nil, updatedAt: Date = .now, deletedAt: Date? = nil
+        day: String? = nil, updatedAt: Date = .now, deletedAt: Date? = nil
     ) {
         self.id = id
         self.folderID = folderID
@@ -43,8 +41,6 @@ struct NoteItem: Identifiable, Equatable, Sendable {
         self.tasks = tasks.total > 0 ? Tasks(done: tasks.done, total: tasks.total) : nil
         self.linkedCount = linkedCount
         self.day = day
-        self.updatedBy = updatedBy
-        self.createdAt = updatedAt
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
         self.body = body
@@ -52,7 +48,7 @@ struct NoteItem: Identifiable, Equatable, Sendable {
 
     init(
         id: String, folderID: String?, title: String, preview: String, pinned: Bool, version: Int, wordCount: Int,
-        tasks: Tasks?, linkedCount: Int, day: String?, updatedBy: String?, createdAt: Date, updatedAt: Date,
+        tasks: Tasks?, linkedCount: Int, day: String?, updatedAt: Date,
         deletedAt: Date?, body: String?
     ) {
         self.id = id
@@ -65,8 +61,6 @@ struct NoteItem: Identifiable, Equatable, Sendable {
         self.tasks = tasks
         self.linkedCount = linkedCount
         self.day = day
-        self.updatedBy = updatedBy
-        self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
         self.body = body
@@ -84,7 +78,6 @@ struct NoteFolder: Identifiable, Equatable, Sendable {
     var name: String
     var kind: Kind?
     var position: Int
-    var noteCount = 0
 
     var isDaily: Bool { kind == .daily }
     var isTemplates: Bool { kind == .templates }
@@ -124,7 +117,7 @@ struct Backlink: Identifiable, Equatable, Sendable {
 enum SaveOutcome: Equatable, Sendable {
     case saved(NoteItem)
     case merged(NoteItem, Merge)
-    case conflict(NoteConflict)
+    case conflict(Overlap)
 
     /// Another device's change that Core merged in: who, when, how many lines, under which heading, and its version.
     struct Merge: Equatable, Sendable {
@@ -136,42 +129,105 @@ enum SaveOutcome: Equatable, Sendable {
     }
 }
 
-/// Both devices changed the same line: Core keeps its text (`theirs`, at `version`) and this Mac keeps `mine`.
-struct NoteConflict: Equatable, Sendable, Identifiable {
-    let noteID: String
-    var mine: String
-    var theirs: String
-    var device: String
-    var at: Date
-    var version: Int
-    var id: String { noteID }
-
-    /// The first line each side changed, for the sheet.
-    var lines: (mine: String, theirs: String) {
-        let a = mine.components(separatedBy: "\n")
-        let b = theirs.components(separatedBy: "\n")
-        let start = zip(a, b).prefix { $0 == $1 }.count
-        let mineLine = a.indices.contains(start) ? a[start] : ""
-        let theirLine = b.indices.contains(start) ? b[start] : ""
-        return (mineLine, theirLine)
+/// Core's answer to a save whose lines overlap another device's (a 409 with a conflict): its current text and version,
+/// who saved it, and where both changed the same lines (`regions`, line numbers in `theirs` from 1). Nothing was saved.
+struct Overlap: Equatable, Sendable {
+    struct Region: Equatable, Sendable {
+        var line: Int
+        var base: String
+        var head: String
+        var yours: String
     }
 
-    /// Keep Both: every line of `theirs`, and after the differing line, this Mac's version of it too.
-    var both: String {
-        let a = mine.components(separatedBy: "\n")
-        var b = theirs.components(separatedBy: "\n")
-        let start = zip(a, b).prefix { $0 == $1 }.count
-        if a.indices.contains(start) {
-            b.insert(a[start], at: min(start + 1, b.count))
+    /// Two different renames from a stale base: the title at the base, Core's now, and this Mac's.
+    struct Titles: Equatable, Sendable {
+        var base: String
+        var head: String
+        var yours: String
+    }
+
+    var theirs: String
+    var version: Int
+    var device: String
+    var at: Date
+    var regions: [Region] = []
+    /// Set when the titles clashed; `regions` is empty when only they did.
+    var title: Titles?
+
+    /// One region from line 1 over the whole of Core's text: a side changed past what Core merges line by line, so the
+    /// choice is between whole notes.
+    var wholeNote: Bool {
+        guard regions.count == 1, let region = regions.first, region.line == 1 else { return false }
+        return region.head == theirs
+            || region.head.trimmingCharacters(in: .newlines) == theirs.trimmingCharacters(in: .newlines)
+    }
+}
+
+/// An overlap on one note, with the text this Mac edited from (`base`): the sheet's choices are built from the page's
+/// text *now* (keystrokes after the send included), merged line by line with Core's, every other edit of this Mac kept.
+struct NoteConflict: Equatable, Sendable, Identifiable {
+    let noteID: String
+    /// The note's text at the version this Mac edited from.
+    var base: String
+    var overlap: Overlap
+    var id: String { noteID }
+
+    func pieces(_ current: String) -> [LineMerge.Piece] {
+        LineMerge.merge(base: base, ours: current, theirs: overlap.theirs)
+    }
+
+    /// The lines each side wrote where they overlap, for the sheet: from the merge of the page now, else Core's first
+    /// region, else the first line that differs.
+    func lines(_ current: String) -> (mine: String, theirs: String) {
+        if overlap.wholeNote { return (current, overlap.theirs) }
+        for case .conflict(let ours, let theirs) in pieces(current) {
+            return (ours.joined(separator: "\n"), theirs.joined(separator: "\n"))
         }
-        return b.joined(separator: "\n")
+        if let region = overlap.regions.first {
+            return (Self.trimmed(region.yours), Self.trimmed(region.head))
+        }
+        if let title = overlap.title { return (title.yours, title.head) }
+        let a = LineMerge.lines(current)
+        let b = LineMerge.lines(overlap.theirs)
+        let at = zip(a, b).prefix { $0 == $1 }.count
+        return (a.indices.contains(at) ? a[at] : "", b.indices.contains(at) ? b[at] : "")
+    }
+
+    /// The note after picking: the overlapping lines kept as asked (Keep Selected: this Mac's or Core's; Keep Both:
+    /// Core's, then this Mac's), and everything else either side changed.
+    func resolved(_ current: String, keep: LineMerge.Keep) -> String {
+        if overlap.wholeNote {
+            switch keep {
+            case .ours: return current
+            case .theirs: return overlap.theirs
+            case .both: return overlap.theirs + (overlap.theirs.hasSuffix("\n") ? "\n" : "\n\n") + current
+            }
+        }
+        let merged = LineMerge.text(pieces(current), keep: keep) ?? current
+        guard let title = overlap.title else { return merged }
+        // The title is the note's first heading: the one picked goes there (Keep Both: Core's, with this Mac's after).
+        let picked = keep == .ours ? title.yours : keep == .theirs ? title.head : "\(title.head) · \(title.yours)"
+        return Self.retitled(merged, picked)
+    }
+
+    /// The text with its first `# ` line naming `title`, or the title added on top when it has none.
+    static func retitled(_ text: String, _ title: String) -> String {
+        var lines = LineMerge.lines(text)
+        if let at = lines.firstIndex(where: { $0.hasPrefix("# ") }) {
+            lines[at] = "# \(title)"
+            return lines.joined(separator: "\n")
+        }
+        return "# \(title)\n" + text
+    }
+
+    private static func trimmed(_ lines: String) -> String {
+        lines.hasSuffix("\n") ? String(lines.dropLast()) : lines
     }
 }
 
 /// Lore's words and symbols, one place.
 enum LoreWords {
     static let daily = "Daily"
-    static let templates = "Templates"
     static let topLevel = "Notes (top level)"
 
     /// "Saturday 19 December": the today note's title.
@@ -218,7 +274,6 @@ enum LoreWords {
 }
 
 enum LoreSymbol {
-    static let app = "book.closed"
     static let today = "calendar"
     static let template = "rectangle.split.2x1"
     static let note = "doc"

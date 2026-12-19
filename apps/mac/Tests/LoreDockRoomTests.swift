@@ -15,7 +15,7 @@ struct LoreDockRoomTests {
 
     @Test(arguments: [CGFloat(1400), 900, 640])
     func theLastLineEndsAboveTheDock(width: CGFloat) async throws {
-        let model = LoreModel(source: PreviewLoreSource(), defaults: Scratch().defaults)
+        let model = LoreModel(source: PreviewLoreSource(), defaults: Scratch().defaults, pending: .memory)
         model.open("rel")
         try await Task.sleep(for: .milliseconds(100))
         let root = LoreScreen().environment(model).environment(ShellModel(defaults: Scratch().defaults)).coreTheme()

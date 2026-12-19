@@ -22,7 +22,7 @@ struct AinkradMacApp: App {
     @ObservedObject private var keys = ShortcutStore.shared
 
     /// Under unit tests the app is only the test host: no window, no full screen.
-    private static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     init() {
         let shell = ShellModel()

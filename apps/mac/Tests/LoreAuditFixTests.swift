@@ -13,23 +13,24 @@ import Testing
 /// today template is kept by id.
 @MainActor
 struct LoreAuditFixTests {
-    private func settle(_ ms: Int = 60) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    /// Lets a window draw (an animation-free wait for its layout to settle; only the render tests use it).
+    private func draw(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
 
-    private func model(_ source: PreviewLoreSource = PreviewLoreSource(), defaults: UserDefaults = Scratch().defaults)
+    private func model(_ source: FakeLoreSource = FakeLoreSource(), defaults: UserDefaults = Scratch().defaults)
         async -> LoreModel
     {
-        let model = LoreModel(source: source, defaults: defaults)
+        let model = LoreModel(source: source, defaults: defaults, pending: .memory)
         model.start()
-        await settle()
+        await until { model.currentID != nil }
         return model
     }
 
     /// L-2.
     @Test func notesInNoFolderHaveAHomeAndTheCountsAddUp() async {
-        let source = PreviewLoreSource()
+        let source = FakeLoreSource()
         let model = await model(source)
         model.newNote(in: LoreModel.topLevel, title: "Loose idea")
-        await settle()
+        await until { !model.unfiled.isEmpty }
         #expect(model.unfiled.map(\.title) == ["Loose idea"])
         #expect(source.all.first { $0.title == "Loose idea" }?.folderID == nil)
         let folders = model.folders.filter { !$0.isTemplates }.map { model.notes(in: $0.id).count }.reduce(0, +)
@@ -77,61 +78,61 @@ struct LoreAuditFixTests {
         resized.open("rel")
         let fresh = await model()
         fresh.open("rel")
-        await settle(100)
+        await until { resized.currentID == "rel" && fresh.currentID == "rel" }
         let (big, bigHost) = window(width: 1400, model: resized)
         defer { big.close() }
-        await settle(500)
+        await draw(500)
         big.setContentSize(CGSize(width: 556, height: 700))
-        await settle(700)
+        await draw(700)
         let (small, smallHost) = window(width: 556, model: fresh, page: 556)
         defer { small.close() }
-        await settle(700)
+        await draw(700)
         #expect(bigHost.bounds.width == 556)
         #expect(try topBar(bigHost) == topBar(smallHost))
     }
 
     /// Move to Notes: a note leaves its folder (dragged onto Notes, or Move to Folder → Notes), with Undo.
     @Test func aNoteMovesOutOfEveryFolderAndBack() async {
-        let source = PreviewLoreSource()
+        let source = FakeLoreSource()
         let model = await model(source)
         var toast: ToastItem?
         model.showToast = { toast = $0 }
         model.move("rb", to: nil)
-        await settle()
+        await until { toast != nil }
         #expect(source.asked.last == "move rb -" && model.unfiled.map(\.id) == ["rb"])
         #expect(toast?.message == "Moved “Rollback runbook” to Notes")
         if case .undo(let undo)? = toast?.action { undo() }
-        await settle()
-        #expect(source.asked.last == "move rb harbor" && model.unfiled.isEmpty)
+        #expect(await until { source.asked.last == "move rb harbor" })
+        #expect(model.unfiled.isEmpty)
     }
 
     /// L-6.
     @Test func aTemplateNoteIsNamedForTheDayAndTheTemplate() async {
-        let source = PreviewLoreSource()
+        let source = FakeLoreSource()
         let model = await model(source)
         let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
         #expect(model.templateTitle("tmeet") == "\(day) Meeting")
         model.newNote(template: "tmeet")
-        await settle()
+        await until { model.text.hasPrefix("# \(day) Meeting") }
         #expect(source.asked.last == "create \(day) Meeting")
         #expect(model.text.hasPrefix("# \(day) Meeting"))
     }
 
     /// L-12.
     @Test func dailyTakesDayNotesOnly() async {
-        let source = PreviewLoreSource()
+        let source = FakeLoreSource()
         let model = await model(source)
         model.newNote(in: "daily", title: "Plain")
-        await settle()
+        #expect(await until { source.all.contains { $0.title == "Plain" } })
         #expect(source.all.first { $0.title == "Plain" }?.folderID != "daily")
     }
 
     /// L-13, L-15, L-16.
     @Test func theOverlapsTimeThePickersRowsAndCreateStayingOnThePage() async {
-        let source = PreviewLoreSource()
+        let source = FakeLoreSource()
         let model = await model(source)
         let before = model.lastEditAt
-        await settle(20)
+        await until { Date.now > before.addingTimeInterval(0.01) }
         model.edit(model.text + "x")
         #expect(model.lastEditAt > before)
         let candidates = model.linkCandidates("rec")
@@ -139,17 +140,17 @@ struct LoreAuditFixTests {
         #expect(candidates.contains { $0.title == "Lentil soup" && $0.folder == "Recipes" })
         let page = model.currentID
         model.createLinked("Load test results")
-        await settle()
+        #expect(await until { source.all.contains { $0.title == "Load test results" } })
         #expect(model.currentID == page && source.all.contains { $0.title == "Load test results" })
     }
 
     /// L-21.
     @Test func theFirstRunHintShowsOnce() async {
         let defaults = Scratch().defaults
-        let first = PreviewLoreSource()
+        let first = FakeLoreSource()
         first.all.removeAll { $0.day != nil }
         #expect(await model(first, defaults: defaults).firstRun)
-        let again = PreviewLoreSource()
+        let again = FakeLoreSource()
         again.all.removeAll { $0.day != nil }
         #expect(await !model(again, defaults: defaults).firstRun)
     }
@@ -164,17 +165,16 @@ struct LoreAuditFixTests {
 
     /// L-32.
     @Test func aFolderRenameCanBeUndone() async {
-        let source = PreviewLoreSource()
+        let source = FakeLoreSource()
         let model = await model(source)
         var toast: ToastItem?
         model.showToast = { toast = $0 }
         model.renamingFolder = "ideas"
         model.commitFolderName("Someday")
-        await settle()
+        #expect(await until { toast != nil })
         #expect(model.folder("ideas")?.name == "Someday")
         if case .undo(let undo)? = toast?.action { undo() }
-        await settle()
-        #expect(model.folder("ideas")?.name == "Ideas")
+        #expect(await until { model.folder("ideas")?.name == "Ideas" })
     }
 
     /// L-33.

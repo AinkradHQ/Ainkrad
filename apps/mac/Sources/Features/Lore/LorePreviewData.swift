@@ -179,7 +179,7 @@ enum PreviewLoreData {
             NoteItem(id: "today", folderID: "daily", body: today(now), version: 3, day: "today", updatedAt: ago(2)),
             NoteItem(
                 id: "rel", folderID: "harbor", body: release, pinned: true, version: 14, linkedCount: 3,
-                updatedBy: "studio-mac", updatedAt: ago(30)),
+                updatedAt: ago(30)),
             NoteItem(id: "qw", folderID: "harbor", body: queueWorker, updatedAt: ago(14_500)),
             NoteItem(id: "tmeet", folderID: "tpl", body: meeting, updatedAt: ago(26_000)),
         ]

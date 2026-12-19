@@ -47,7 +47,4 @@ protocol LoreSource: AnyObject {
     /// Removes the folder; its notes move to Trash. `restoreFolder` is its Undo.
     func deleteFolder(_ id: String) async throws(CoreError)
     func restoreFolder(_ id: String) async throws(CoreError)
-
-    /// One of Core's events (`note.*`, `note_folder.*`).
-    func heard(_ event: Event)
 }

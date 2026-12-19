@@ -106,13 +106,13 @@ enum Launcher {
         let words = ["lore", "notes"]
         var rows = [
             LauncherEntry(
-                id: "lore.new", title: "New Note", symbol: "plus", group: .lore, key: "⌘N", keywords: words,
+                id: "lore.new", title: "New Note", symbol: "plus", group: .lore, keywords: words,
                 target: .action(.lore(.newNote))),
             LauncherEntry(
-                id: "lore.today", title: "Today’s Note", symbol: "calendar", group: .lore, key: LoreKey.today.keys,
+                id: "lore.today", title: "Today’s Note", symbol: LoreSymbol.today, group: .lore,
                 keywords: words + ["daily"], target: .action(.lore(.today))),
             LauncherEntry(
-                id: "lore.all", title: "All Notes", symbol: "square.grid.2x2", group: .lore, keywords: words,
+                id: "lore.all", title: "All Notes", symbol: LoreSymbol.all, group: .lore, keywords: words,
                 target: .action(.lore(.allNotes))),
         ]
         let typed = query.trimmingCharacters(in: .whitespaces)

@@ -10,6 +10,8 @@ import Observation
 @MainActor @Observable
 final class LoreModel {
     let source: any LoreSource
+    /// Every edit until Core has it (on disk too), one save in flight per note.
+    let saver: NoteSaver
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// The page's editor: tools, the outline jump, focus.
@@ -41,19 +43,45 @@ final class LoreModel {
     /// The note on the page.
     private(set) var currentID: String?
     /// What the page holds now: the note's body plus what was typed since.
-    var text = ""
+    private(set) var text = ""
+    /// The page's words, counted once per change (the save status says them).
+    private(set) var wordCount = 0
+    /// Core's version and text of the open note, as last loaded: where a new edit starts from.
+    @ObservationIgnored var coreVersion = 0
+    @ObservationIgnored var coreBody = ""
+    /// The note asked for last: an older open that answers late doesn't take the page.
+    @ObservationIgnored private var requested: String?
     /// The open note as last loaded (with its body), so the page draws at once while lists change.
     var current: NoteItem?
     private(set) var backStack: [String] = []
     private(set) var forwardStack: [String] = []
 
-    var save = SaveState.saved
+    /// The open note's save state, beside the breadcrumb.
+    var save: SaveState {
+        get { currentID.flatMap { saver.states[$0] } ?? .saved }
+        set { if let currentID { saver.show(newValue, merge: merged, for: currentID) } }
+    }
+    /// Core's words when it refused the open note's save.
+    var problem: String? { currentID.flatMap { saver.problems[$0] } }
     /// When this Mac last changed the page's text (the overlap sheet's time for "This Mac").
     var lastEditAt = Date.now
-    /// Core merged another device's change into the last save: the quiet notice.
-    var merged: SaveOutcome.Merge?
-    /// Both devices changed the same line: the sheet's two sides.
-    var conflict: NoteConflict?
+    /// Core merged another device's change into the open note's last save: the quiet notice.
+    var merged: SaveOutcome.Merge? {
+        get { currentID.flatMap { saver.merges[$0] } }
+        set {
+            guard let currentID else { return }
+            if newValue == nil {
+                saver.dismissMerge(currentID)
+            } else {
+                saver.show(save, merge: newValue, for: currentID)
+            }
+        }
+    }
+    /// Both devices changed the same line of the open note: the sheet's two sides.
+    var conflict: NoteConflict? {
+        get { currentID.flatMap { saver.conflicts[$0] } }
+        set { if let currentID, let newValue { saver.show(.failed, conflict: newValue, for: currentID) } }
+    }
 
     var drawerShown = false
     var drawerPinned: Bool { didSet { defaults.set(drawerPinned, forKey: Prefs.loreDrawerPinned.key) } }
@@ -98,19 +126,21 @@ final class LoreModel {
 
     /// The bodies of notes opened, to draw a card's checklist and to open a note again at once.
     var bodies: [String: String] = [:]
-    @ObservationIgnored var saveTask: Task<Void, Never>?
-    @ObservationIgnored var retryTask: Task<Void, Never>?
     @ObservationIgnored var searchTask: Task<Void, Never>?
     @ObservationIgnored var shelfSearchTask: Task<Void, Never>?
-    /// The version the page's text was edited from.
-    @ObservationIgnored var baseVersion = 0
-
     static let newFolderID = "new-folder"
 
-    init(source: any LoreSource, defaults: UserDefaults = .standard) {
+    init(source: any LoreSource, defaults: UserDefaults = .standard, pending: PendingStore = .standard) {
         self.source = source
         self.defaults = defaults
+        saver = NoteSaver(source: source, store: pending)
         drawerPinned = Prefs.loreDrawerPinned.read(defaults)
+        saver.landed = { [weak self] id, note, text in self?.landed(id, note: note, text: text) }
+        saver.overlapped = { [weak self] id in if self?.currentID == id { self?.sheet = .conflict } }
+        saver.unkept = { [weak self] _ in
+            self?.showToast(
+                ToastItem("Unable to keep your changes on this Mac. They're kept until Lore quits.", kind: .warn))
+        }
     }
 
     // MARK: What shows
@@ -195,14 +225,13 @@ final class LoreModel {
         return (folder?.symbol ?? "folder", folder?.name ?? "Notes", note.title)
     }
 
-    /// The words of the page's text now (the save status says them).
-    var wordCount: Int { LoreMarkdown.wordCount(text) }
-
     // MARK: Opening
 
     /// The first show: today's note, or the last one open when Settings says so.
     func start() {
         guard currentID == nil else { return }
+        // What a crash or a quit left unsaved goes to Core first.
+        saver.flushAll()
         let last = Prefs.loreLastNote.read(defaults)
         if !Prefs.loreOpenOnToday.read(defaults), !last.isEmpty {
             open(last, remember: false)
@@ -235,6 +264,7 @@ final class LoreModel {
             closeDrawerUnlessPinned()
             return
         }
+        requested = id
         if let listed = notes.first(where: { $0.id == id }), let body = bodies[id] {
             var note = listed
             note.body = body
@@ -243,9 +273,14 @@ final class LoreModel {
         Task {
             do throws(CoreError) {
                 let note = try await source.note(id)
-                // Another note was opened meanwhile, or this one is being edited: keep what is on the page.
-                if currentID == id, save != .saved { return }
-                if currentID == id || currentID == nil || bodies[id] == nil { show(note, remember: remember) }
+                // Only the note asked for last takes the page; a page with unsaved text keeps it.
+                guard requested == id else { return }
+                if currentID == id, saver.pending[id] != nil || saver.isSending(id) {
+                    coreVersion = note.version
+                    coreBody = note.body ?? ""
+                    return
+                }
+                show(note, remember: remember && currentID != id)
             } catch {
                 showToast(ToastItem("Unable to open the note. \(error.line)", kind: .error))
             }
@@ -254,8 +289,9 @@ final class LoreModel {
 
     /// Puts a note (with its body) on the page.
     func show(_ note: NoteItem, remember: Bool) {
+        requested = note.id
         if note.id != currentID {
-            flush()
+            if let currentID { saver.flushWaiting(currentID) }
             if remember, let currentID {
                 backStack.append(currentID)
                 forwardStack.removeAll()
@@ -267,15 +303,23 @@ final class LoreModel {
         }
         currentID = note.id
         current = note
-        text = note.body ?? ""
-        bodies[note.id] = text
-        baseVersion = note.version
-        save = .saved
+        coreVersion = note.version
+        coreBody = note.body ?? ""
+        bodies[note.id] = coreBody
+        // Text this Mac hasn't got into Core yet wins over Core's.
+        setText(saver.pending[note.id]?.body ?? coreBody)
+        if saver.conflicts[note.id] != nil { sheet = .conflict }
         place = .page
         defaults.set(note.id, forKey: Prefs.loreLastNote.key)
         if let folder = note.folderID { openFolders.insert(folder) }
         closeDrawerUnlessPinned()
         refreshSlide()
+    }
+
+    /// The page's text, and its word count with it.
+    func setText(_ new: String) {
+        text = new
+        wordCount = LoreMarkdown.wordCount(new)
     }
 
     /// Loads a note's body for a card that shows it (today's checklist), once.

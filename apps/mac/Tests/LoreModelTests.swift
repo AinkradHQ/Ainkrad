@@ -10,15 +10,16 @@ import Testing
 /// with Undo, Move, Back, ⌘K, folders) reach the source.
 @MainActor
 struct LoreModelTests {
-    private func settle(_ ms: Int = 60) async { try? await Task.sleep(for: .milliseconds(ms)) }
-
-    private func model() async -> (LoreModel, PreviewLoreSource) {
-        let source = PreviewLoreSource()
-        let model = LoreModel(source: source, defaults: Scratch().defaults)
+    private func model() async -> (LoreModel, FakeLoreSource) {
+        let source = FakeLoreSource()
+        let model = LoreModel(source: source, defaults: Scratch().defaults, pending: .memory)
+        model.saver.settle = .milliseconds(30)
         model.start()
-        await settle()
+        await until { model.currentID == "today" }
         return (model, source)
     }
+
+    private func saves(_ source: FakeLoreSource) -> [String] { source.asked.filter { $0.hasPrefix("save") } }
 
     @Test func itOpensOnTodaysNote() async {
         let (model, _) = await model()
@@ -32,58 +33,44 @@ struct LoreModelTests {
         model.edit(model.text + "\nOne")
         model.edit(model.text + " two")
         #expect(model.save == .saving)
-        try? await Task.sleep(for: Prefs.loreSaveSettle + .milliseconds(200))
-        #expect(source.asked.filter { $0.hasPrefix("save") } == ["save today 3"])
-        #expect(model.save == .saved)
+        #expect(await until { model.save == .saved })
+        #expect(saves(source) == ["save today 3"])
         // The next save goes against the version Core answered with.
         model.edit(model.text + " three")
         model.flush()
-        await settle()
-        #expect(source.asked.last == "save today 4")
+        #expect(await until { saves(source).count == 2 })
+        #expect(saves(source).last == "save today 4")
     }
 
     @Test func aMergeIsSaidAndTheMergedTextLands() async {
         let (model, source) = await model()
         let theirs = model.text + "\nFrom the air"
-        source.nextSave = .merged(
-            NoteItem(id: "today", folderID: "daily", body: theirs, version: 9, day: "today"),
-            SaveOutcome.Merge(device: "air-mac", at: .now, lines: 1, heading: "Notes", version: 8))
+        source.saves = [
+            .answer(
+                .merged(
+                    NoteItem(id: "today", folderID: "daily", body: theirs, version: 9, day: "today"),
+                    SaveOutcome.Merge(device: "air-mac", at: .now, lines: 1, heading: "Notes", version: 8)))
+        ]
         model.edit(model.text + "\nMine")
         model.flush()
-        await settle()
+        #expect(await until { model.merged != nil })
         #expect(model.merged?.device == "air-mac" && model.text == theirs && model.save == .saved)
         #expect(LoreWords.merged(model.merged!).hasPrefix("1 line in “Notes”"))
     }
 
-    @Test func anOverlapAsksAndKeepSelectedSavesOnTopOfCores() async {
-        let (model, source) = await model()
-        source.nextSave = .conflict(
-            NoteConflict(noteID: "today", mine: "a\nmine", theirs: "a\ntheirs", device: "air-mac", at: .now, version: 7)
-        )
-        model.edit("a\nmine")
-        model.flush()
-        await settle()
-        #expect(model.sheet == .conflict && model.conflict?.lines.theirs == "theirs")
-        #expect(model.conflict?.both == "a\ntheirs\nmine")
-        model.keep(mine: false)
-        await settle()
-        #expect(source.asked.last == "save today 7" && model.text == "a\ntheirs" && model.sheet == nil)
-    }
-
     @Test func offlineKeepsTheTextAndRetrySendsIt() async {
         let (model, source) = await model()
-        source.failNext = .unreachable
+        source.saves = [.fail(.unreachable), .fail(.invalid(message: "Too long.", fields: [:]))]
         model.edit(model.text + "\nOffline")
         model.flush()
-        await settle()
-        #expect(model.save == .offline && model.text.hasSuffix("Offline"))
-        source.failNext = .invalid(message: "Too long", fields: [:])
+        #expect(await until { model.save == .offline })
+        #expect(model.text.hasSuffix("Offline") && model.saver.pending["today"] != nil)
         model.retry()
-        await settle()
-        #expect(model.save == .failed)
+        #expect(await until { model.save == .failed })
+        #expect(model.problem == "Too long.")
         model.retry()
-        await settle()
-        #expect(model.save == .saved)
+        #expect(await until { model.save == .saved })
+        #expect(model.saver.pending.isEmpty)
     }
 
     @Test func trashLeavesAtOnceAndUndoBringsItBack() async {
@@ -91,32 +78,31 @@ struct LoreModelTests {
         var toast: ToastItem?
         model.showToast = { toast = $0 }
         model.open("rel")
-        await settle()
+        await until { model.currentID == "rel" }
         model.trashNote()
         #expect(model.note("rel") == nil)
-        await settle()
-        #expect(source.asked.contains("trash rel") && model.currentID == "today")
+        #expect(await until { source.asked.contains("trash rel") && toast != nil })
+        #expect(model.currentID == "today")
         guard case .undo(let undo)? = toast?.action else {
             Issue.record("no Undo")
             return
         }
         undo()
-        await settle()
-        #expect(model.note("rel") != nil && model.currentID == "rel")
+        #expect(await until { model.currentID == "rel" })
+        #expect(model.note("rel") != nil)
     }
 
     @Test func backAndForwardWalkTheNotesOpened() async {
         let (model, _) = await model()
         model.open("rel")
-        await settle()
+        await until { model.currentID == "rel" }
         model.open("qw")
-        await settle()
+        await until { model.currentID == "qw" }
         model.goBack()
-        await settle()
-        #expect(model.currentID == "rel" && model.canGoForward)
+        #expect(await until { model.currentID == "rel" })
+        #expect(model.canGoForward)
         model.goForward()
-        await settle()
-        #expect(model.currentID == "qw")
+        #expect(await until { model.currentID == "qw" })
     }
 
     @Test func movingANoteToAFolderOffersUndo() async {
@@ -124,25 +110,24 @@ struct LoreModelTests {
         var toast: ToastItem?
         model.showToast = { toast = $0 }
         model.move("rb", to: "ideas")
-        await settle()
+        #expect(await until { toast != nil })
         #expect(source.asked.last == "move rb ideas" && toast?.message.contains("Ideas") == true)
         if case .undo(let undo)? = toast?.action { undo() }
-        await settle()
-        #expect(source.asked.last == "move rb harbor")
+        #expect(await until { source.asked.last == "move rb harbor" })
     }
 
     @Test func paletteSearchesAndCreatesInTheOpenNotesFolder() async {
         let (model, source) = await model()
         model.open("rel")
-        await settle()
+        await until { model.currentID == "rel" }
         model.openPalette()
         model.searchPalette("rollback")
-        await settle(300)
+        #expect(await until { !model.paletteHits.isEmpty })
         #expect(model.paletteHits.map(\.id) == ["rb", "rel", "dep", "su"])
         #expect(model.paletteHits.first?.marks == [0..<9])
         model.create(titled: "Load [[test]] | results")
-        await settle()
-        #expect(source.asked.last == "create Load test results" && model.paletteQuery == nil)
+        #expect(await until { model.note(model.currentID)?.title == "Load test results" })
+        #expect(source.asked.contains("create Load test results") && model.paletteQuery == nil)
         #expect(model.note(model.currentID)?.folderID == "harbor")
     }
 
@@ -151,19 +136,18 @@ struct LoreModelTests {
         #expect(model.folders.first?.isDaily == true && model.folders.last?.isTemplates == true)
         #expect(!model.openFolders.contains("harbor"))
         model.open("rel")
-        await settle()
-        #expect(model.openFolders.contains("harbor"))
+        #expect(await until { model.openFolders.contains("harbor") })
         #expect(model.templates.map(\.title) == ["Checklist", "Daily", "Meeting"])
     }
 
     @Test func historyShowsWhatAVersionChanged() async {
         let (model, _) = await model()
         model.open("rel")
-        await settle()
+        await until { model.currentID == "rel" }
         model.toggle(.history)
-        await settle()
+        await until { !model.versions.isEmpty }
         model.pickVersion(13)
-        await settle()
+        await until { model.historyBody != nil }
         let lines = model.historyLines
         #expect(lines.contains { $0.kind == .removed && $0.text == "- The queue worker moves to a new host" })
         #expect(lines.contains { $0.kind == .added && $0.text == "- Postgres 16, with the migration below" })

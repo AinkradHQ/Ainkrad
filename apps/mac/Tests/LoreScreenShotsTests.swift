@@ -14,7 +14,7 @@ struct LoreScreenShotsTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
 
     private func model() async -> LoreModel {
-        let model = LoreModel(source: PreviewLoreSource(), defaults: Scratch().defaults)
+        let model = LoreModel(source: PreviewLoreSource(), defaults: Scratch().defaults, pending: .memory)
         model.openToday()
         await settle()
         return model
@@ -41,7 +41,11 @@ struct LoreScreenShotsTests {
         let host = NSHostingView(rootView: root)
         window.contentView = host
         window.orderFrontRegardless()
-        defer { window.close() }
+        defer {
+            // The view goes with the window, so a closed window never redraws while the next scene is set up.
+            window.contentView = nil
+            window.close()
+        }
         try await Task.sleep(for: .milliseconds(900))
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
@@ -143,9 +147,17 @@ struct LoreScreenShotsTests {
             m.drawerShown = false
             try await draw(screen(m), "47-trash-empty", width: 1400, night: night)
             // The sheets, on their own (a window's sheet isn't in its view).
+            m.open("rel")
+            await until { m.currentID == "rel" }
+            let original = m.text
+            let line = "- [ ] Tell the ops channel the window"
+            m.edit(original.replacingOccurrences(of: line, with: "- [ ] Tell #harbor-ops the window by Friday noon"))
             m.conflict = NoteConflict(
-                noteID: "rel", mine: "- [ ] Tell #harbor-ops the window by Friday noon",
-                theirs: "- [x] Tell the ops channel the window (done, Mira)", device: "air-mac", at: .now, version: 15)
+                noteID: "rel", base: original,
+                overlap: Overlap(
+                    theirs: original.replacingOccurrences(
+                        of: line, with: "- [x] Tell the ops channel the window (done, Mira)"),
+                    version: 15, device: "air-mac", at: .now))
             for (sheet, name) in [
                 (LoreModel.Sheet.conflict, "43-conflict"), (.shortcuts, "52-shortcuts"),
                 (.restoreVersion(13), "41-restore"),

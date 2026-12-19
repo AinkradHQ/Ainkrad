@@ -182,15 +182,7 @@ enum LoreMarks {
 
     static func underlined(_ raw: String, _ rawMarks: [Range<Int>]) -> AttributedString {
         let (line, marks) = unbracketed(raw, rawMarks)
-        var text = AttributedString(line)
-        let count = text.characters.count
-        for mark in marks where mark.lowerBound >= 0 && mark.upperBound <= count && !mark.isEmpty {
-            let start = text.characters.index(text.startIndex, offsetBy: mark.lowerBound)
-            let end = text.characters.index(text.startIndex, offsetBy: mark.upperBound)
-            text[start..<end].underlineStyle = .single
-            text[start..<end].foregroundColor = GlassInk.secondary
-            text[start..<end].inlinePresentationIntent = .stronglyEmphasized
-        }
-        return text
+        return CoreCommandRow.marked(line, marks, style: .underline)
     }
+
 }

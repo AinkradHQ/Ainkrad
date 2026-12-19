@@ -58,11 +58,21 @@ private struct LoreConflictSheet: View {
 
     var body: some View {
         let conflict = model.conflict
-        let lines = conflict?.lines ?? (mine: "", theirs: "")
+        // From the page's text now: what was typed after the save that overlapped counts too.
+        let lines = conflict?.lines(model.text) ?? (mine: "", theirs: "")
+        let whole = conflict?.overlap.wholeNote == true
+        let titleOnly = conflict?.overlap.title != nil && conflict?.overlap.regions.isEmpty == true
+        let name = model.note(model.currentID)?.title ?? "this note"
         CoreSheet(
-            "Both Macs changed the same line", symbol: nil,
-            subtitle:
-                "Lore merged everything else in “\(model.note(model.currentID)?.title ?? "this note")” on its own. Pick which version of this line to keep.",
+            whole
+                ? "The whole note changed on both sides"
+                : titleOnly ? "Both Macs renamed this note" : "Both Macs changed the same line",
+            symbol: nil,
+            subtitle: whole
+                ? "“\(name)” changed too much on both sides to merge line by line. Keep one version, or both one after the other."
+                : titleOnly
+                    ? "Everything else in “\(name)” merged on its own. Pick which title to keep."
+                    : "Lore merged everything else in “\(name)” on its own. Pick which version of this line to keep.",
             width: CoreSheetWidth.wide
         ) {
             HStack(alignment: .top, spacing: Space.s3) {
@@ -73,7 +83,8 @@ private struct LoreConflictSheet: View {
                     mine = true
                 }
                 side(
-                    conflict?.device ?? "Core", detail: conflict?.at.formatted(.dateTime.hour().minute()) ?? "",
+                    conflict?.overlap.device ?? "Core",
+                    detail: conflict?.overlap.at.formatted(.dateTime.hour().minute()) ?? "",
                     text: lines.theirs, on: !mine
                 ) { mine = false }
             }
@@ -82,8 +93,14 @@ private struct LoreConflictSheet: View {
             Spacer(minLength: Space.s3)
             Button("Decide Later") { model.decideLater() }.buttonStyle(CoreButtonStyle(.secondary))
                 .coreShortcut(.cancel)
-            Button("Keep Selected") { model.keep(mine: mine) }.buttonStyle(CoreButtonStyle(.prominent))
-                .coreShortcut(.primary)
+            if whole {
+                Button("Keep the Other") { model.keep(mine: false) }.buttonStyle(CoreButtonStyle(.secondary))
+                Button("Keep This Mac") { model.keep(mine: true) }.buttonStyle(CoreButtonStyle(.prominent))
+                    .coreShortcut(.primary)
+            } else {
+                Button("Keep Selected") { model.keep(mine: mine) }.buttonStyle(CoreButtonStyle(.prominent))
+                    .coreShortcut(.primary)
+            }
         }
     }
 
@@ -95,8 +112,9 @@ private struct LoreConflictSheet: View {
                     Text(who).fontWeight(.semibold).foregroundStyle(GlassInk.primary)
                     Text(detail).foregroundStyle(GlassInk.tertiary)
                 }
+                // A whole note shows its first lines; the choice is about which note, not every line of it.
                 Text(text).coreFont(size: MacTextSize.body, design: .monospaced).foregroundStyle(GlassInk.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(10).fixedSize(horizontal: false, vertical: true)
             }
             .coreFont(size: MacTextSize.detail)
             .padding(Space.s3)
@@ -119,7 +137,7 @@ private struct LoreShortcutsSheet: View {
             [
                 ("⌘N", "New note"), (LoreKey.today.keys, "Today’s note"), ("⌘K", "Go to a note or search"),
                 (LoreKey.drawer.keys, "Show or hide the drawer"), ("⌘[  ⌘]", "Back · Forward"),
-                ("⌘⌫", "Move to Trash"), (LoreKey.findAll.keys, "Search in All Notes"),
+                ("⌘⌫", "Move to Trash (in the drawer, All Notes)"), (LoreKey.findAll.keys, "Search in All Notes"),
             ]
         ),
         (

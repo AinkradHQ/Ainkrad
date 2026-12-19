@@ -12,6 +12,8 @@ struct LorePage: View {
     let pageWidth: CGFloat
     @Environment(LoreModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduce
+    /// The read-only diff's own controller, kept across redraws.
+    @State private var diffController = LoreEditorController()
     @AppStorage(Prefs.loreFontSize) private var fontSize: String
     @AppStorage(Prefs.loreSpellCheck) private var spellCheck: Bool
     @AppStorage(Prefs.loreShowMarkers) private var showMarkers: Bool
@@ -56,7 +58,7 @@ struct LorePage: View {
         if model.historyPick != nil, model.historyBody != nil {
             let lines = model.historyLines
             LoreEditor(
-                text: .constant(lines.map(\.text).joined(separator: "\n")), controller: LoreEditorController(),
+                text: .constant(lines.map(\.text).joined(separator: "\n")), controller: diffController,
                 settings: diffSettings(lines)
             )
             .id(model.historyPick)
@@ -90,6 +92,8 @@ struct LorePage: View {
             open: { [model] in model.openLink($0) },
             create: { [model] in model.createLinked($0) })
         links.folder = model.folder(model.newNoteFolder)?.name
+        // A note made, renamed or trashed changes which links are solid.
+        links.revision = model.writing.map(\.title).hashValue
         return links
     }
 
@@ -117,7 +121,9 @@ struct LorePage: View {
             } else if model.save == .failed {
                 CoreNotice(
                     symbol: "exclamationmark.triangle", title: "Couldn’t save to Core",
-                    text: "Your changes are kept on this Mac. Lore tries again every 30 seconds.", tone: .critical
+                    text: model.problem.map { "Core said: \($0) Your changes are kept on this Mac." }
+                        ?? "Your changes are kept on this Mac. Lore tries again every 30 seconds.",
+                    tone: .critical
                 ) {
                     Button("Retry") { model.retry() }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
                     Button("Copy Note") { model.copyNote() }.buttonStyle(CoreButtonStyle(.plain, size: .small))
