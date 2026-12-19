@@ -136,6 +136,11 @@ public final class CoreStores {
     public let terminals = LiveStore(.terminals)
     public let hosts = LiveStore(.hosts)
     public let sshKeys = LiveStore(.sshKeys)
+    /// Lore: live notes (summaries), Trash and folders. Their events carry no records, so a `note.*` or
+    /// `note_folder.*` reloads all three (`follow`).
+    public let notes = LiveStore(.notes)
+    public let trashedNotes = LiveStore(.trashedNotes)
+    public let noteFolders = LiveStore(.noteFolders)
     /// Each terminal's last printed line, live.
     public let terminalLines = TerminalLines()
     /// The threads of the sessions opened so far.
@@ -149,7 +154,14 @@ public final class CoreStores {
     public init() {}
 
     /// The stores, one per kind of record, for loading each on its own.
-    enum Part: CaseIterable, Sendable { case sessions, projects, runners, logins, github, terminals, hosts, sshKeys }
+    enum Part: CaseIterable, Sendable {
+        case sessions, projects, runners, logins, github, terminals, hosts, sshKeys, notes, trashedNotes, noteFolders
+
+        /// The parts an event changes without carrying the record: they are loaded again.
+        static func reloaded(by kind: String) -> [Part] {
+            kind.hasPrefix("note.") || kind.hasPrefix("note_folder.") ? [.notes, .trashedNotes, .noteFolders] : []
+        }
+    }
 
     /// Loads every store from REST, side by side; the first failure is thrown (the others still load).
     public func reload(using connection: CoreConnection) async throws(CoreError) {
@@ -173,6 +185,9 @@ public final class CoreStores {
                         terminalLines.seed(terminals.records)
                     case .hosts: try await hosts.reload(using: connection)
                     case .sshKeys: try await sshKeys.reload(using: connection)
+                    case .notes: try await notes.reload(using: connection)
+                    case .trashedNotes: try await trashedNotes.reload(using: connection)
+                    case .noteFolders: try await noteFolders.reload(using: connection)
                     }
                     return (part, nil)
                 } catch {
@@ -219,14 +234,19 @@ public final class CoreStores {
         // asked again at the next event, so one that fails doesn't reload the others every time.
         var pending: [Part]?
         for try await message in connection.events() {
+            var reload: [Part] = []
             switch message {
             case .resync:
                 pending = Part.allCases
                 histories.reset()
-            case .event(let event): apply(event)
+            case .event(let event):
+                apply(event)
+                reload = Part.reloaded(by: event.kind)
             case .link(let up): reachable = up
             }
             if pending == nil { pending = await first.value }
+            // ponytail: one reload per Lore event; coalesce them if a busy note makes the lists lag.
+            if !reload.isEmpty { pending = (pending ?? []) + reload.filter { !(pending ?? []).contains($0) } }
             if let parts = pending, !parts.isEmpty { pending = await load(parts, using: connection).map(\.part) }
         }
     }

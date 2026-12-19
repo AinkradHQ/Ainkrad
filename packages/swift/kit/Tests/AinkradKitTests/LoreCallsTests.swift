@@ -1,0 +1,67 @@
+import Foundation
+import Testing
+
+@testable import AinkradKit
+
+/// Lore's calls: a save answers saved, merged or an overlap (a 409 the app acts on, not an error); search ranges come
+/// as UTF-16 and are marked as characters; a Lore event reloads the Lore lists.
+struct LoreCallsTests {
+    private static let note = """
+        {"id":"not_1","folder_id":"nfd_1","title":"Release","preview":"","pinned":false,"version":VERSION,
+        "word_count":2,"linked_count":0,"updated_by":"air-mac","created_at":"2026-12-19T09:00:00Z",
+        "updated_at":"2026-12-19T10:41:00Z","body":"BODY","links_out":[]MERGED}
+        """
+
+    private func note(version: Int, body: String, merged: String = "") -> String {
+        Self.note.replacingOccurrences(of: "VERSION", with: "\(version)").replacingOccurrences(of: "BODY", with: body)
+            .replacingOccurrences(of: "MERGED", with: merged)
+    }
+
+    @Test func aCleanSaveAndAMergeAreSaved() async throws {
+        let merged =
+            #","merged_from":{"version":15,"device":"air-mac","at":"2026-12-19T10:41:00Z","lines":2,"section":"What is new"}"#
+        let core = try connection(
+            ScriptedTransport([
+                .json(200, note(version: 15, body: "# Release")),
+                .json(200, note(version: 16, body: "# R", merged: merged)),
+            ]))
+        guard case .saved(let first) = try await core.saveNote("not_1", title: "Release", body: "# Release", base: 14)
+        else { throw Failure() }
+        #expect(first.summary.version == 15 && first.mergedFrom == nil)
+        guard case .saved(let second) = try await core.saveNote("not_1", title: "R", body: "# R", base: 14)
+        else { throw Failure() }
+        #expect(second.mergedFrom?.device == "air-mac" && second.mergedFrom?.lines == 2)
+        #expect(second.mergedFrom?.section == "What is new")
+    }
+
+    @Test func anOverlapComesBackWithCoresNoteAndAPlainConflictStaysAnError() async throws {
+        let overlap = """
+            {"error":{"code":"conflict","message":"air-mac changed the same lines."},"conflict":{"base_version":14,
+            "head":\(note(version: 15, body: "- [ ] by Friday")),"yours":"- [ ] noon",
+            "regions":[{"line":1,"base":"- [ ]","head":"- [ ] by Friday","yours":"- [ ] noon"}]}}
+            """
+        let plain = #"{"error":{"code":"conflict","message":"Restore it first."}}"#
+        let core = try connection(ScriptedTransport([.json(409, overlap), .json(409, plain)]))
+        guard case .overlap(let head, let regions) = try await core.saveNote("not_1", title: "R", body: "x", base: 14)
+        else { throw Failure() }
+        #expect(head.summary.version == 15 && head.body == "- [ ] by Friday" && regions == 1)
+        await #expect(throws: CoreError.conflict(message: "Restore it first.")) {
+            _ = try await core.saveNote("not_1", title: "R", body: "x", base: 14)
+        }
+    }
+
+    @Test func utf16RangesBecomeCharacterRanges() {
+        // "🙂" is two UTF-16 units and one character.
+        let text = "🙂 roll back now"
+        #expect(NoteHitRecord.characters(text, [[3, 7], [8, 12]]) == [2..<6, 7..<11])
+        #expect(NoteHitRecord.characters(text, [[3, 99], [5, 5], [1]]).isEmpty)
+    }
+
+    @Test func loreEventsReloadTheLoreLists() {
+        #expect(CoreStores.Part.reloaded(by: "note.updated") == [.notes, .trashedNotes, .noteFolders])
+        #expect(CoreStores.Part.reloaded(by: "note_folder.deleted").count == 3)
+        #expect(CoreStores.Part.reloaded(by: "host.updated").isEmpty)
+    }
+
+    private struct Failure: Error {}
+}

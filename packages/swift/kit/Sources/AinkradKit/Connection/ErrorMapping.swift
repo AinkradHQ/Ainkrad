@@ -7,6 +7,9 @@ import OpenAPIRuntime
 struct ErrorMapping: ClientMiddleware {
     /// Error bodies are one short sentence; anything bigger isn't one.
     private static let maxBodyBytes = 64 * 1024
+    /// A note's overlap holds the current note and the text sent: two bodies of up to 1 MB each.
+    private static let maxConflictBytes = 3 * 1024 * 1024
+    private static let noteSave = "updateNote"
 
     func intercept(
         _ request: HTTPRequest,
@@ -18,7 +21,15 @@ struct ErrorMapping: ClientMiddleware {
         let (response, responseBody) = try await next(request, body, baseURL)
         guard response.status.kind != .successful else { return (response, responseBody) }
         var data = Data()
-        if let responseBody { data = (try? await Data(collecting: responseBody, upTo: Self.maxBodyBytes)) ?? data }
+        // A note save's overlap is an answer the app acts on (both texts, to pick from), not a failure: its 409 goes
+        // on to the generated client, which reads it as `UpdateNote.Output.conflict`. Its body carries two whole notes.
+        let limit = operationID == Self.noteSave ? Self.maxConflictBytes : Self.maxBodyBytes
+        if let responseBody { data = (try? await Data(collecting: responseBody, upTo: limit)) ?? data }
+        if operationID == Self.noteSave, response.status.code == 409,
+            (try? JSONDecoder().decode(ConflictProbe.self, from: data)) != nil
+        {
+            return (response, HTTPBody(data))
+        }
         throw CoreError(status: response.status.code, body: data)
     }
 }
@@ -65,4 +76,13 @@ private struct Envelope: Decodable {
         let fields: [String: [String]]?
     }
     let error: Body
+}
+
+/// Just enough of a `NoteConflict` to tell it from a plain 409 error.
+private struct ConflictProbe: Decodable {
+    struct Conflict: Decodable {
+        let baseVersion: Int
+        enum CodingKeys: String, CodingKey { case baseVersion = "base_version" }
+    }
+    let conflict: Conflict
 }
