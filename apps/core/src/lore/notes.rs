@@ -42,15 +42,12 @@ async fn version_text(id: &str, n: i64) -> laravel::Result<Option<Version>> {
 
 /// The heading above line `at` of `text`.
 fn section(text: &str, at: usize) -> Option<String> {
-    (text
+    let heading = text
         .lines()
         .take(at + 1)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev())
-    .find(|l| l.starts_with('#'))
-    .map(|l| l.trim_start_matches('#').trim().to_owned())
-    .filter(|s| !s.is_empty())
+        .filter(|l| l.starts_with('#'))
+        .last()?;
+    Some(heading.trim_start_matches('#').trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 /// Saves an edit under the note's row lock. A stale `base_version` merges; overlapping lines
@@ -80,11 +77,26 @@ pub async fn edit(id: &str, edit: Edit, by: &By) -> laravel::Result<Saved> {
                 let base_text = version_text(&note.id, base)
                     .await?
                     .ok_or_else(|| problem(409, "This note changed since: reload it."))?;
+                // Both renamed it, differently: the head's name must not vanish unseen.
+                let mut renamed = None;
                 if let Some(sent) = edit.title.clone().filter(|t| *t != base_text.title) {
+                    if note.title != base_text.title && note.title != sent {
+                        renamed = Some(api::TitleConflict {
+                            base: base_text.title.clone(),
+                            head: note.title.clone(),
+                            yours: sent.clone(),
+                        });
+                    }
                     title = sent;
                 }
+                let mut regions = Vec::new();
                 if let Some(sent) = &edit.body {
-                    match ainkrad_lore::merge(&base_text.body, &note.body, sent) {
+                    // A diff is CPU work, bounded by ainkrad_lore::EDIT_BUDGET: off the runtime.
+                    let (b, h, y) = (base_text.body.clone(), note.body.clone(), sent.clone());
+                    let merged =
+                        laravel::task::spawn_blocking(move || ainkrad_lore::merge(&b, &h, &y))
+                            .await?;
+                    match merged {
                         Merge::Clean {
                             text,
                             head_lines,
@@ -101,12 +113,13 @@ pub async fn edit(id: &str, edit: Edit, by: &By) -> laravel::Result<Saved> {
                             }
                             body = text;
                         }
-                        Merge::Overlap(regions) => {
-                            return Ok(Saved::Conflict(Box::new(
-                                conflict(&note, base, sent, regions, &by.name).await?,
-                            )));
-                        }
+                        Merge::Overlap(overlap) => regions = overlap,
                     }
+                }
+                if renamed.is_some() || !regions.is_empty() {
+                    let yours = edit.body.as_deref().unwrap_or(&note.body);
+                    let clash = conflict(&note, base, yours, regions, renamed, &by.name).await?;
+                    return Ok(Saved::Conflict(Box::new(clash)));
                 }
             }
         }
@@ -162,12 +175,18 @@ async fn conflict(
     base: i64,
     yours: &str,
     regions: Vec<ainkrad_lore::Region>,
+    title: Option<api::TitleConflict>,
     me: &str,
 ) -> laravel::Result<api::NoteConflict> {
     let who = note.updated_by.as_deref().filter(|w| *w != me);
+    let what = if regions.is_empty() {
+        "renamed this note too: pick a title"
+    } else {
+        "changed the same lines: pick which to keep"
+    };
     let message = match who {
-        Some(who) => format!("{who} changed the same lines: pick which to keep."),
-        None => "This note's same lines were changed elsewhere: pick which to keep.".into(),
+        Some(who) => format!("{who} {what}."),
+        None => format!("Another save {what}."),
     };
     Ok(api::NoteConflict {
         error: ErrorBody {
@@ -179,6 +198,7 @@ async fn conflict(
             base_version: base.unsigned_abs(),
             head: full(note).await?,
             yours: yours.to_owned(),
+            title,
             regions: regions
                 .into_iter()
                 .map(|r| api::ConflictRegion {
@@ -244,7 +264,7 @@ pub async fn restore(mut note: Note) -> laravel::Result<api::Note> {
         if db::is_unique_violation(&error) {
             problem(
                 409,
-                "A live folder has its folder's name now: rename that folder, then restore.",
+                "Its folder can't come back while another live folder has the same name.",
             )
         } else {
             error
@@ -294,6 +314,7 @@ pub async fn duplicate(note: &Note, by: &By) -> laravel::Result<Note> {
         folder_id: note.folder_id.clone(),
         pinned: false,
         day: None,
+        role: None,
     };
     super::create(draft, by).await
 }

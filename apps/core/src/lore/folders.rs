@@ -133,6 +133,12 @@ pub async fn delete(mut folder: NoteFolder) -> laravel::Result<()> {
         return Ok(());
     }
     db::transaction(async |_| {
+        // Under the folder's lock, a note moved into it meanwhile can't escape the trash.
+        NoteFolder::query()
+            .filter(NoteFolder::id.eq(&folder.id))
+            .lock_for_update()
+            .first()
+            .await?;
         let at = laravel::now().timestamp();
         let notes = Note::query()
             .filter(Note::folder_id.eq(&folder.id) & Note::deleted_at.is_null())

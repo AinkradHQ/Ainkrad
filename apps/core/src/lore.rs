@@ -106,6 +106,8 @@ pub struct Draft {
     pub folder_id: Option<String>,
     pub pinned: bool,
     pub day: Option<Date>,
+    /// `daily` for the seeded Daily template.
+    pub role: Option<String>,
 }
 
 /// Saves a new note at version 1, with its links, and says `note.created`.
@@ -124,6 +126,7 @@ pub async fn create(draft: Draft, by: &By) -> laravel::Result<Note> {
             tasks_done: derived.tasks_done,
             tasks_total: derived.tasks_total,
             day: draft.day,
+            role: draft.role.clone(),
             updated_by: by.name.clone(),
         })
         .await?;
@@ -150,28 +153,38 @@ async fn record(note: &Note, kind: &str, by: &By, before: &str) -> laravel::Resu
     Ok(())
 }
 
-/// Re-reads the note's wikilinks: each title once, in order, with the line that links.
+/// Re-reads the note's wikilinks: each title once (as Postgres lowercases it), in order, with
+/// the line that links.
 async fn index_links(note: &Note) -> laravel::Result<()> {
+    struct Row {
+        from_id: String,
+        title: String,
+        line: String,
+        position: i64,
+    }
     db::table("note_links")
         .filter(db::col("from_id").eq(&note.id))
         .delete()
         .await?;
-    let mut seen = Vec::new();
-    let mut rows = Vec::new();
-    for link in ainkrad_lore::links(&note.body) {
-        let key = link.title.to_lowercase();
-        if link.title.chars().count() > MAX_NOTE_TITLE || seen.contains(&key) {
-            continue;
-        }
-        let line: String = link.text.trim().chars().take(PREVIEW).collect();
-        let position = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-        rows.push(db::values! {
-            from_id: note.id.clone(), title: link.title, title_key: key.clone(), line: line, position: position
-        });
-        seen.push(key);
-    }
-    if !rows.is_empty() {
-        db::table("note_links").insert(rows).await?;
+    let rows: Vec<Row> = ainkrad_lore::links(&note.body)
+        .into_iter()
+        .filter(|link| link.title.chars().count() <= MAX_NOTE_TITLE)
+        .enumerate()
+        .map(|(n, link)| Row {
+            from_id: note.id.clone(),
+            title: link.title.to_owned(),
+            line: link.text.trim().chars().take(PREVIEW).collect(),
+            position: i64::try_from(n).unwrap_or(i64::MAX),
+        })
+        .collect();
+    // Four parameters a row, well under Postgres's 65 535 a statement.
+    for rows in rows.chunks(10_000) {
+        db::query!(
+            "INSERT INTO note_links (from_id, title, line, position) VALUES {...rows(from_id, title, line, position)}
+             ON CONFLICT (from_id, title_key) DO NOTHING"
+        )
+        .insert()
+        .await?;
     }
     Ok(())
 }

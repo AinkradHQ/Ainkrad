@@ -7,6 +7,7 @@ use ainkrad_lore::utf16_len;
 use ainkrad_protocol::api;
 use laravel::db;
 use regex::Regex;
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::summaries;
 use crate::models::Note;
@@ -16,9 +17,11 @@ const START: char = '\u{1}';
 const STOP: char = '\u{2}';
 /// The longest snippet line, in characters.
 const LINE: usize = 200;
-/// How much of a body the snippet reads.
-const HEADLINE: i32 = 200_000;
-/// How close a title must be to a full-text query to match without its words (a typo).
+/// How much of a body the snippet reads: as much as `notes.search` indexes (its migration).
+const INDEXED: i32 = 100_000;
+/// How close a title must be to the query, as `pg_trgm` word similarity, to match by likeness:
+/// a typo or two, or the `[[` picker's first letters. The one threshold both searches use; `<%`
+/// (0.6 by default) only lets the trigram index find the candidates.
 const FUZZY: f64 = 0.7;
 /// The most links or mentions shown.
 const MOST: usize = 50;
@@ -37,13 +40,14 @@ pub async fn search(
     limit: u64,
 ) -> laravel::Result<Vec<api::NoteHit>> {
     let limit = i64::try_from(limit).unwrap_or(100);
-    let like = format!("%{}%", like_escaped(&q.to_lowercase()));
+    let like = format!("%{}%", like_escaped(q));
     let options = format!("StartSel={START},StopSel={STOP},HighlightAll=true");
     let hits = if titles {
         db::query!(
             "SELECT id, NULL AS snippet FROM notes
              WHERE ({trashed} OR deleted_at IS NULL)
-               AND (lower(title) LIKE {like} OR lower({q}) <% lower(title))
+               AND (lower(title) LIKE lower({like})
+                    OR (lower({q}) <% lower(title) AND word_similarity(lower({q}), lower(title)) >= {FUZZY}))
              ORDER BY lower(title) = lower({q}) DESC, starts_with(lower(title), lower({q})) DESC,
                       word_similarity(lower({q}), lower(title)) DESC, updated_at DESC
              LIMIT {limit}"
@@ -56,17 +60,16 @@ pub async fn search(
              best AS (
                SELECT n.id, n.title, n.body, n.updated_at,
                       (lower(n.title) = lower({q})) AS exact,
-                      ts_rank(setweight(to_tsvector('english', n.title), 'A') || setweight(to_tsvector('english', n.body), 'B'), q.query)
-                        + word_similarity(lower({q}), lower(n.title)) AS score
+                      ts_rank(n.search, q.query) + word_similarity(lower({q}), lower(n.title)) AS score
                FROM notes n, q
                WHERE ({trashed} OR n.deleted_at IS NULL)
-                 AND ((setweight(to_tsvector('english', n.title), 'A') || setweight(to_tsvector('english', n.body), 'B')) @@ q.query
-                      OR lower(n.title) LIKE {like}
+                 AND (n.search @@ q.query
+                      OR lower(n.title) LIKE lower({like})
                       OR (lower({q}) <% lower(n.title) AND word_similarity(lower({q}), lower(n.title)) >= {FUZZY}))
                ORDER BY exact DESC, score DESC, n.updated_at DESC
                LIMIT {limit})
              SELECT best.id, ts_headline('english',
-                      best.title || E'\\n' || regexp_replace(left(best.body, {HEADLINE}), '^[ \\t]*(#{{1,6}}[ \\t]+|[-*][ \\t]+\\[[ xX]\\][ \\t]+|[-*][ \\t]+|>[ \\t]+)', '', 'gn'),
+                      best.title || E'\\n' || regexp_replace(left(best.body, {INDEXED}), '^[ \\t]*(#{{1,6}}[ \\t]+|[-*][ \\t]+\\[[ xX]\\][ \\t]+|[-*][ \\t]+|>[ \\t]+)', '', 'gn'),
                       q.query, {options}) AS snippet
              FROM best, q ORDER BY best.exact DESC, best.score DESC, best.updated_at DESC"
         )
@@ -74,21 +77,25 @@ pub async fn search(
         .await?
     };
     let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
-    let notes = in_order(&ids).await?;
-    let shown = summaries(&notes).await?;
+    // A note deleted between the two queries just drops out: hits are matched by id.
+    let mut shown: HashMap<String, api::NoteSummary> = summaries(&in_order(&ids).await?)
+        .await?
+        .into_iter()
+        .map(|n| (n.id.to_string(), n))
+        .collect();
     Ok(hits
         .iter()
-        .zip(shown)
-        .map(|(hit, note)| {
+        .filter_map(|hit| {
+            let note = shown.remove(&hit.id)?;
             let (snippet, ranges) = match hit.snippet.as_deref() {
                 Some(raw) => matched_line(raw, &note.title),
                 None => (note.preview.clone(), Vec::new()),
             };
-            api::NoteHit {
+            Some(api::NoteHit {
                 note,
                 snippet,
                 ranges,
-            }
+            })
         })
         .collect())
 }
@@ -106,15 +113,18 @@ fn matched_line(raw: &str, title: &str) -> (String, Vec<[u32; 2]>) {
             _ => Some(l),
         })
         .unwrap_or(first);
-    let chars: Vec<char> = best.chars().collect();
-    let at = chars.iter().position(|c| *c == START).unwrap_or(0);
+    // Cut on grapheme boundaries, so an accent or an emoji is never split.
+    let graphemes: Vec<&str> = best.graphemes(true).collect();
+    let at = (graphemes.iter())
+        .position(|g| g.contains(START))
+        .unwrap_or(0);
     let from = at.saturating_sub(LINE / 3);
-    let to = (from + LINE).min(chars.len());
-    let mut cut: String = chars[from..to].iter().collect();
+    let to = (from + LINE).min(graphemes.len());
+    let mut cut = graphemes[from..to].concat();
     if from > 0 {
         cut.insert(0, '…');
     }
-    if to < chars.len() {
+    if to < graphemes.len() {
         cut.push('…');
     }
     let (text, ranges) = marked(&cut);
@@ -213,7 +223,11 @@ struct Linking {
 
 /// The live notes that link to `note`, and those that mention its title without a link.
 pub async fn links(note: &Note) -> laravel::Result<api::NoteLinks> {
-    let key = note.title.to_lowercase();
+    // Postgres lowercases the key, as it does `note_links.title_key`.
+    let key = db::query!("SELECT lower({note.title})")
+        .scalar::<String>()
+        .await?
+        .unwrap_or_default();
     let linking = db::query!(
         "SELECT DISTINCT ON (l.from_id) l.from_id, l.line FROM note_links l
          JOIN notes f ON f.id = l.from_id
@@ -241,6 +255,8 @@ pub async fn links(note: &Note) -> laravel::Result<api::NoteLinks> {
         })
         .collect();
 
+    // ponytail: a LIKE over every live body, no index; fine for one person's notes. Add a
+    // trigram index on lower(body) when Linked gets slow.
     let like = format!("%{}%", like_escaped(&key));
     let mentioning = Note::query()
         .filter(
@@ -311,5 +327,21 @@ mod tests {
         .unwrap();
         assert_eq!(ranges, vec![[11, 32]]);
         assert!(line_hit("prerelease 2.4 checklists", "release 2.4 checklist", false).is_none());
+    }
+
+    #[test]
+    fn snippets_are_cut_between_graphemes() {
+        let accented = "e\u{301}".repeat(150);
+        let raw = format!("Title\n{accented} {START}word{STOP} {accented}");
+        let (text, ranges) = matched_line(&raw, "Title");
+        let after = text.trim_start_matches('…');
+        assert!(!after.starts_with('\u{301}'), "{text:?}");
+        assert!(!text.trim_end_matches('…').ends_with('e'), "{text:?}");
+        let [s, e] = ranges[0];
+        let units: Vec<u16> = text.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16_lossy(&units[s as usize..e as usize]),
+            "word"
+        );
     }
 }

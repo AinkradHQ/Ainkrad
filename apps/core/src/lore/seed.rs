@@ -4,7 +4,7 @@
 
 use ainkrad_protocol::ids::NoteFolderId;
 use laravel::db;
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::time::civil::Date;
 use laravel::validation::InvalidInput;
 
@@ -46,14 +46,9 @@ pub async fn seed() -> laravel::Result<()> {
                 folder_id: Some(templates.id.clone()),
                 pinned: false,
                 day: None,
+                role: (title == "Daily").then(|| "daily".to_owned()),
             };
-            let mut note = super::create(draft, &By::core()).await?;
-            if title == "Daily" {
-                update!(note {
-                    role: Some("daily".to_owned())
-                })
-                .await?;
-            }
+            super::create(draft, &By::core()).await?;
         }
         Ok(())
     })
@@ -131,6 +126,7 @@ pub async fn today(day: Date, template_id: Option<&str>, by: &By) -> laravel::Re
         folder_id: folder("daily").await?.map(|f| f.id),
         pinned: false,
         day: Some(day),
+        role: None,
     };
     match super::create(draft, by).await {
         // Another device made it first.
