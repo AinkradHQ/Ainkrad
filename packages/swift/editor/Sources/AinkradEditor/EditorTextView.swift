@@ -23,6 +23,8 @@ final class EditorTextView: NSTextView {
     private(set) var lines: [MarkdownLine] = []
     /// The text `lines` were parsed from.
     private var parsed = ""
+    /// A restyle is queued for right after the storage's edit.
+    private var restylePending = false
 
     /// The lines of the text now, parsed once per change.
     var currentLines: [MarkdownLine] {
@@ -107,6 +109,14 @@ final class EditorTextView: NSTextView {
     /// Restyles from the lines already parsed.
     func styleParsed() {
         guard let style, let storage = textStorage else { return }
+        // Never restyle inside the storage's own edit (AppKit fixes the selection while it tells the layout manager of
+        // a change, and the selection lands here): attributes changed then leave the layout manager's ranges behind the
+        // text, and a draw later reads past its end. Restyle right after instead.
+        guard storage.editedMask.isEmpty else { return restyleAfterEdit() }
+        // The lines always come from the text as it is now, never from the text before a change.
+        let lines = currentLines
+        restylePending = false
+        reveal = reveal.filter { $0 < lines.count }
         var input = StyleInput()
         input.reveal = reveal
         input.hover = hover
@@ -124,14 +134,19 @@ final class EditorTextView: NSTextView {
 
     private func applyLineWells(_ s: EditorStyle) {
         lineWellDecorations = []
-        guard let storage = textStorage else { return }
+        guard let storage = textStorage, !settings.lineWells.isEmpty else { return }
+        storage.beginEditing()
+        defer { storage.endEditing() }
         for (index, kind) in settings.lineWells where index < lines.count {
             let line = lines[index]
             let indent: CGFloat = line.isList ? -Space.s1 : -Space.s2h
             lineWellDecorations.append((line.range, kind, indent))
             guard kind == .removed, line.range.length > 0 else { continue }
-            let body = NSRange(
-                location: line.range.location + line.markerLength, length: line.range.length - line.markerLength)
+            let body = NSIntersectionRange(
+                NSRange(
+                    location: line.range.location + line.markerLength, length: line.range.length - line.markerLength),
+                NSRange(location: 0, length: storage.length))
+            guard body.length > 0 else { continue }
             storage.addAttributes(
                 [
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue, .strikethroughColor: s.red,
@@ -147,14 +162,30 @@ final class EditorTextView: NSTextView {
         let selection = selectedRange()
         let end = selection.length > 0 ? NSMaxRange(selection) - 1 : selection.location
         var out: Set<Int> = []
-        for (i, line) in lines.enumerated()
+        for (i, line) in currentLines.enumerated()
         where line.range.location <= end && NSMaxRange(line.range) >= selection.location {
             out.insert(i)
         }
         return out
     }
 
+    /// Restyles once the edit in progress has been processed (coalesced).
+    private func restyleAfterEdit() {
+        guard !restylePending else { return }
+        restylePending = true
+        DispatchQueue.main.async { [weak self] in
+            // A restyle since (the change's own, in `didChangeText`) already covered it.
+            guard let self, restylePending else { return }
+            restyle()
+        }
+    }
+
     func selectionMoved() {
+        // Mid-edit, the lines describe the old text: the restyle after the edit reveals the right ones.
+        if let storage = textStorage, !storage.editedMask.isEmpty {
+            restyleAfterEdit()
+            return
+        }
         let now = revealedLines()
         if now != reveal {
             reveal = now
@@ -303,7 +334,8 @@ final class EditorTextView: NSTextView {
         let glyph = layoutManager.glyphIndex(for: local, in: textContainer)
         let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
         guard rect.insetBy(dx: -1, dy: 0).contains(local) else { return nil }
-        return layoutManager.characterIndexForGlyph(at: glyph)
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        return index < storage.length ? index : nil
     }
 
     private func linkRange(at point: NSPoint) -> NSRange? {

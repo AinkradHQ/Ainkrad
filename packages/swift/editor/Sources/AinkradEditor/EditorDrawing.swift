@@ -156,8 +156,11 @@ extension EditorTextView {
 
     /// The tight rects of the glyphs in `range`, one per line, in view coordinates.
     func glyphRects(of range: NSRange) -> [NSRect] {
-        guard let layoutManager, let textContainer else { return [] }
-        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        guard let layoutManager, let textContainer, let storage = textStorage else { return [] }
+        // Decorations can be one change behind the text until the next restyle: only what is still there is drawn.
+        let chars = NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
+        guard chars.length > 0 else { return [] }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
         var out: [NSRect] = []
         layoutManager.enumerateEnclosingRects(
             forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: textContainer
