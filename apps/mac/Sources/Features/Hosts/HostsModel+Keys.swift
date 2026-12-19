@@ -46,13 +46,14 @@ extension HostsModel {
     // MARK: Keys
 
     /// Generate New Key: an ed25519 key named as asked; nil when Core refused (it says why in a toast).
-    func generateKey(named name: String) async -> SshKeyItem? {
+    /// `nameShown`: a name field is on screen to say a refused name under; else it is a toast too.
+    func generateKey(named name: String, nameShown: Bool = true) async -> SshKeyItem? {
         do throws(CoreError) {
             let key = try await source.generateKey(named: name)
             showToast(ToastItem("Made \(key.name)"))
             return key
         } catch {
-            showToast(ToastItem("Unable to make the key. \(error.line)", kind: .error))
+            refused(error, "Unable to make the key.", nameShown: nameShown)
             return nil
         }
     }
@@ -65,7 +66,7 @@ extension HostsModel {
             showToast(ToastItem("Imported \(key.name)"))
             return key
         } catch {
-            showToast(ToastItem("Unable to import the key. \(error.line)", kind: .error))
+            refused(error, "Unable to import the key.")
             return nil
         }
     }
@@ -74,6 +75,15 @@ extension HostsModel {
     func importKey(_ draft: KeyImportDraft) async -> SshKeyItem? {
         guard draft.ready, let key = draft.key else { return nil }
         return await importKey(named: draft.name.trimmingCharacters(in: .whitespaces), privateKey: key.text)
+    }
+
+    /// Core's refusal: a name it won't take is said under the name field, anything else in a toast.
+    private func refused(_ error: CoreError, _ what: String, nameShown: Bool = true) {
+        if nameShown, case .invalid(_, let fields) = error, let words = fields["name"], !words.isEmpty {
+            keyNameProblem = words.joined(separator: " ")
+        } else {
+            showToast(ToastItem("\(what) \(error.line)", kind: .error))
+        }
     }
 
     /// Delete is refused in words while hosts still sign in with it.

@@ -37,23 +37,23 @@ struct HostsScreen: View {
         .onAppear { focusedHere = true }
         // ⌘↓ is a key that moves in text, so it is caught here, never as a shortcut that a text field would lose.
         .onKeyPress(.downArrow, phases: .down) { press in
-            guard press.modifiers == .command else { return .ignored }
+            guard press.modifiers.held == .command else { return .ignored }
             return shelfKey { model.openPage() }
         }
         .onKeyPress(.leftArrow, phases: .down) { press in
-            press.modifiers.isEmpty ? shelfKey { model.move(-1) } : .ignored
+            press.modifiers.held.isEmpty ? shelfKey { model.move(-1) } : .ignored
         }
         .onKeyPress(.rightArrow, phases: .down) { press in
-            press.modifiers.isEmpty ? shelfKey { model.move(1) } : .ignored
+            press.modifiers.held.isEmpty ? shelfKey { model.move(1) } : .ignored
         }
         .onKeyPress(.return, phases: .down) { press in
-            guard focused, !(NSApp.keyWindow?.firstResponder is NSText), press.modifiers.isEmpty
+            guard focused, !(NSApp.keyWindow?.firstResponder is NSText), press.modifiers.held.isEmpty
             else { return .ignored }
             model.connect()
             return .handled
         }
         .onKeyPress(.delete, phases: .down) { press in
-            guard press.modifiers == .command, focused,
+            guard press.modifiers.held == .command, focused,
                 !(NSApp.keyWindow?.firstResponder is NSText),
                 model.host(model.pageID ?? model.quickID ?? model.selection) != nil
             else { return .ignored }
@@ -74,6 +74,7 @@ struct HostsScreen: View {
         }
         .background { keys }
         .onChange(of: model.hosts.map(\.id)) { model.dropStale() }
+        .onChange(of: model.filterGone, initial: true) { model.repairFilter() }
         .onChange(of: shell.addHostRequest, initial: true) { model.answerAddHost(shell.addHostRequest) }
         .onChange(of: findFocused) { model.searching = findFocused }
         .sheet(item: $model.draft) { _ in HostSheet() }

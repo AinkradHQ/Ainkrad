@@ -201,8 +201,8 @@ extension HostItem {
                     HostForward(localPort: $0.localPort, remoteHost: $0.remoteHost, remotePort: $0.remotePort)
                 },
                 options: pairs.compactMap { name, value in value.map { HostOption(name: name, value: $0) } },
-                projects: host.projects, notes: host.notes ?? ""),
-            os: host.os, lastConnectedAt: host.lastConnectedAt,
+                projects: host.projects, notes: host.notes ?? "", os: host.os ?? ""),
+            lastConnectedAt: host.lastConnectedAt,
             reach: reach, checkedAt: host.checkedAt, hasPassword: host.hasPassword ?? false)
     }
 }
@@ -238,7 +238,7 @@ extension Components.Schemas.NewHost {
         self.init(
             name: f.name, group: text(f.group), user: text(f.user), hostname: f.hostname, port: f.port,
             auth: f.wireAuth, jumpHostId: text(f.jumpHostID), forwards: f.wireForwards, options: f.wireOptions,
-            projects: f.projects, notes: text(f.notes))
+            projects: f.projects, notes: text(f.notes), os: text(f.os))
         if case .set(let typed) = password { self.password = typed }
     }
 }
@@ -250,7 +250,7 @@ extension Components.Schemas.EditHost {
         self.init(
             name: f.name, group: f.group, user: f.user, hostname: f.hostname, port: f.port, auth: f.wireAuth,
             jumpHostId: f.jumpHostID ?? "", forwards: f.wireForwards, options: f.wireOptions, projects: f.projects,
-            notes: f.notes)
+            notes: f.notes, os: f.os)
         switch password {
         case .keep: break
         case .set(let typed): self.password = typed

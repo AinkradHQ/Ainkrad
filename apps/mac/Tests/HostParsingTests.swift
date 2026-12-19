@@ -65,12 +65,9 @@ struct HostParsingTests {
         #expect(draft.fields.port == 2200)
     }
 
-    /// Typed a character at a time, Host never splits on `:` (the port field keeps its own), but `@` splits at once.
-    @Test func typingIntoHostSplitsOnlyOnAt() {
+    /// Typed a character at a time, `@` splits at once (a typed `:port` is HostAuditTests' H-3).
+    @Test func typingIntoHostSplitsOnAt() {
         var draft = HostDraft()
-        for text in ["w", "we", "web", "web:", "web:2"] { draft.host(text, hosts: []) }
-        #expect(draft.fields.hostname == "web:2" && draft.fields.port == 22 && draft.addressProblem == .host)
-        draft = HostDraft()
         for text in ["d", "de", "de@", "de@w"] { draft.host(text, hosts: []) }
         #expect(draft.fields.user == "de" && draft.fields.hostname == "w")
         // A paste it can't read stays as typed and says why under Host; the name waits.

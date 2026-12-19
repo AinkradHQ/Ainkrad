@@ -40,3 +40,23 @@ private struct GlassModifier: ViewModifier {
         content.environment(\.colorScheme, palette.colorScheme).background(AppSurfaceFill(look, radius: radius))
     }
 }
+
+extension View {
+    /// A row that scrolls sideways and is cut at its trailing edge (a filter strip wider than its window) fades out
+    /// there instead, so it reads as "more this way". `cut` says whether it is cut now; when it isn't, nothing fades.
+    /// The fade spans `Space.s8`; the mask reaches `Space.s4` past the other edges, so a shadow there stays whole.
+    public func coreTrailingFade(_ cut: Bool) -> some View {
+        mask {
+            GeometryReader { box in
+                let fade = cut ? Space.s8 / max(box.size.width, 1) : 0
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0), .init(color: .black, location: 1 - fade),
+                        .init(color: cut ? .clear : .black, location: 1),
+                    ],
+                    startPoint: .leading, endPoint: .trailing)
+            }
+            .padding([.leading, .vertical], -Space.s4)
+        }
+    }
+}

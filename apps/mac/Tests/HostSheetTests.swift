@@ -15,7 +15,8 @@ struct HostSheetTests: TerminalFixtures {
         let stores = CoreStores()
         stores.runners.load([
             Runner(
-                id: "m1", name: "studio-mac", platform: "macos-arm64", online: true, agents: [], version: "1",
+                id: "m1", name: "Ahmeds-MacBook-Pro-dev", platform: "macos-arm64", online: true, agents: [],
+                version: "1",
                 lastSeenAt: now)
         ])
         stores.projects.load(
@@ -82,6 +83,12 @@ struct HostSheetTests: TerminalFixtures {
             try draw(model, "add-empty", night: night)
             model.editDraft { $0.host("deploy@web 3.example.dev", hosts: model.hosts) }
             try draw(model, "add-bad-host", night: night)
+            // A `:port` typed by hand: no red line, the port moves to Port.
+            model.add(group: "Harbor")
+            for text in (1..."web-3:2222".count).map({ String("web-3:2222".prefix($0)) }) {
+                model.editDraft { $0.host(text, hosts: model.hosts) }
+            }
+            try draw(model, "add-typed-port", night: night)
             model.editDraft {
                 $0.host("deploy@web-3.example.dev:2222", hosts: model.hosts)
                 $0.fields.auth = .key(id: "k1")
@@ -97,6 +104,7 @@ struct HostSheetTests: TerminalFixtures {
                 $0.advanced = true
                 $0.fields.projects = ["p1"]
                 $0.fields.jumpHostID = "h2"
+                $0.fields.os = "ubuntu"
                 $0.fields.forwards = [HostForward(localPort: 5433, remoteHost: "localhost", remotePort: 5432)]
             }
             try draw(model, "edit-advanced", night: night)

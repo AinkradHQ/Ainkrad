@@ -45,6 +45,9 @@ struct HostFields: Hashable, Sendable {
     var options: [HostOption] = []
     var projects: [String] = []
     var notes = ""
+    /// What it runs, as a hint for its mark ("linux", "macos", "windows", "raspberry-pi"; Core may hold others, like
+    /// "ubuntu"); empty when unknown. Set in Edit Host's Advanced until it is detected.
+    var os = ""
 }
 
 /// What a save does to a host's saved password: leaves it, sets it, or clears it. The password itself is never kept
@@ -59,8 +62,6 @@ enum PasswordChange: Equatable, Sendable {
 struct HostItem: Identifiable, Hashable, Sendable {
     let id: String
     var fields: HostFields
-    /// What the host runs, as a hint for its mark ("ubuntu", "macos").
-    var os: String?
     var lastConnectedAt: Date?
     var reach: HostReach = .unknown
     var checkedAt: Date?
@@ -69,6 +70,8 @@ struct HostItem: Identifiable, Hashable, Sendable {
 
     var name: String { fields.name }
     var group: String { fields.group }
+    /// What the host runs, as a hint for its mark ("ubuntu", "macos").
+    var os: String? { fields.os.isEmpty ? nil : fields.os }
 }
 
 /// A key kept in Ainkrad: its private half is encrypted on Core and sent to a machine only while connected.
@@ -174,6 +177,36 @@ enum HostWords {
     }
 
     /// A mark for what the host runs: SF Symbols have no distro marks, so a system's kind of computer stands in.
+    /// A key name Core takes (1 to 64 letters, digits, `.`, `_`, `-` and `@`, not starting with `-`), made from any
+    /// text: spaces become `-`, other characters are left out, no `-` at either end; nil when nothing is left.
+    static func keyName(_ text: String) -> String? {
+        let kept = text.unicodeScalars.compactMap { c -> Character? in
+            if CharacterSet.whitespaces.contains(c) { return "-" }
+            return c.isASCII && (CharacterSet.alphanumerics.contains(c) || "._@-".unicodeScalars.contains(c))
+                ? Character(c) : nil
+        }
+        var name = Substring(String(kept).drop { $0 == "-" }.prefix(keyNameMost))
+        while name.hasSuffix("-") { name = name.dropLast() }
+        return name.isEmpty ? nil : String(name)
+    }
+
+    static let keyNameMost = 64
+
+    /// Edit Host's System choices, as the `os` value each saves ("" is Other: unknown).
+    static let osChoices: [(title: String, value: String)] = [
+        ("Linux", "linux"), ("macOS", "macos"), ("Windows", "windows"), ("Raspberry Pi", "raspberry-pi"), ("Other", ""),
+    ]
+
+    /// The choice an `os` value shows as: its mark decides, so "ubuntu" reads as Linux; anything else unknown is Other.
+    static func osChoice(_ os: String) -> String {
+        switch symbol(os: os) {
+        case "laptopcomputer": "macos"
+        case "cpu": "raspberry-pi"
+        case "pc": "windows"
+        default: os.isEmpty ? "" : "linux"
+        }
+    }
+
     static func symbol(os: String?) -> String {
         // Whole words, so "alpine" isn't a Raspberry Pi.
         let words = Set((os ?? "").lowercased().split { !$0.isLetter }.map(String.init))

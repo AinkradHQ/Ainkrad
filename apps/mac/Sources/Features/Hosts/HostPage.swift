@@ -54,7 +54,9 @@ struct HostPage: View {
                 HStack(spacing: Space.s3) {
                     Text(HostWords.fullTarget(host.fields)).coreFont(size: MacTextSize.detail, design: .monospaced)
                         .foregroundStyle(GlassInk.secondary).textSelection(.enabled)
-                    StateBadge(state.word, tone: state.tone)
+                        // One line: a long address is cut in its middle, the whole one in its help.
+                        .lineLimit(1).truncationMode(.middle).help(HostWords.fullTarget(host.fields))
+                    StateBadge(state.word, tone: state.tone).fixedSize()
                 }
                 CoreFlow(spacing: Space.s1h) { chips }.padding(.top, Space.s2)
             }

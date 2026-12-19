@@ -9,6 +9,7 @@ import SwiftUI
 /// put in undo words.
 struct KeyImportForm: View {
     @Binding var draft: KeyImportDraft
+    @Environment(HostsModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
@@ -27,7 +28,9 @@ struct KeyImportForm: View {
             }
             CoreTextField(
                 "Key name", placeholder: "laptop-ed25519",
-                text: Binding(get: { draft.name }, set: { name in draft.type(name) }))
+                text: Binding(get: { draft.name }, set: { name in draft.type(name) }), error: model.keyNameProblem
+            )
+            .onChange(of: draft.name) { model.keyNameProblem = nil }
         }
     }
 

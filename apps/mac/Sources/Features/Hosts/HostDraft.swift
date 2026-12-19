@@ -7,6 +7,9 @@ struct HostDraft: Identifiable, Equatable {
     /// The host being edited; nil adds one.
     var editing: String?
     var fields: HostFields
+    /// The Host field as it reads: what was typed (a `:port` at its end included, and spaces, trimmed on save), or the
+    /// host alone once a paste or an `@` split it.
+    var hostText = ""
     /// The person typed a name: the host no longer fills it.
     var namedByHand = false
     /// Edit Host's Advanced is open (it opens by itself when something in it is set).
@@ -22,6 +25,7 @@ struct HostDraft: Identifiable, Equatable {
 
     init(fields: HostFields = HostFields(), editing: String? = nil, passwordSaved: Bool = false) {
         self.fields = fields
+        hostText = fields.hostname
         self.editing = editing
         self.passwordSaved = passwordSaved
         if editing != nil {
@@ -30,18 +34,41 @@ struct HostDraft: Identifiable, Equatable {
         }
     }
 
-    /// The Host field changed. A paste (more than one character at once), an `@` or an `ssh …` line is read whole and
-    /// split into User, Host and Port (a `-J` names a host Ainkrad has, when it can); anything else is the host as
-    /// typed. A host typed a character at a time never splits on `:`, so the port field keeps its own value.
+    /// The Host field changed. A paste (more than one character at once) or an `ssh …` line is read whole and split
+    /// into User, Host and Port (a `-J` names a host Ainkrad has, when it can); a paste whose port isn't a number still
+    /// splits, so the port says so under Port. Typed a key at a time, an `@` moves what is before it to User at once,
+    /// and a `:` with digits at the end is the port (moved to Port, kept on view in Host), so nothing turns red on the
+    /// way. Typed text is kept as it is, spaces too: it is trimmed on paste and on save.
     mutating func host(_ text: String, hosts: [HostItem]) {
+        let pasted = text.count - hostText.count > 1
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pasted = text.count - fields.hostname.count > 1
+        let hadPort = Self.split(hostText).port != nil
         pasteProblem = nil
-        guard pasted || trimmed.contains("@") || trimmed.hasPrefix("ssh "), let read = HostAddress.parse(trimmed) else {
-            fields.hostname = trimmed
-            if !namedByHand { fields.name = fields.hostname }
+        if pasted || trimmed.hasPrefix("ssh "), let read = HostAddress.parse(trimmed) {
+            paste(read, trimmed, hosts: hosts)
             return
         }
+        let parts = Self.split(text)
+        if let user = parts.user {
+            fields.user = user.trimmingCharacters(in: .whitespaces)
+            hostText = String(text[text.index(after: text.lastIndex(of: "@")!)...])
+        } else {
+            hostText = text
+        }
+        if let port = parts.port, port.allSatisfy(\.isASCII), port.allSatisfy(\.isNumber) {
+            fields.hostname = parts.host
+            if let number = Int(port.prefix(5)) { fields.port = number }
+        } else {
+            fields.hostname = parts.host + (parts.port.map { ":" + $0 } ?? "")
+            // The `:port` went away: Port goes back to its own value.
+            if hadPort { fields.port = HostAddress.defaultPort }
+        }
+        if !namedByHand { fields.name = fields.hostname }
+    }
+
+    private mutating func paste(
+        _ read: Result<HostAddress, HostAddress.Problem>, _ trimmed: String, hosts: [HostItem]
+    ) {
         switch read {
         case .success(let address):
             if !address.user.isEmpty { fields.user = address.user }
@@ -51,11 +78,41 @@ struct HostDraft: Identifiable, Equatable {
                 fields.jumpHostID = host.id
             }
             if !namedByHand { fields.name = fields.hostname }
+        case .failure(.port) where !trimmed.hasPrefix("ssh "):
+            // `host:abc`: split all the same, so fixing Port is enough.
+            let parts = Self.split(trimmed)
+            if let user = parts.user { fields.user = user }
+            fields.hostname = parts.host
+            fields.port = 0
+            if !namedByHand { fields.name = fields.hostname }
         case .failure(let problem):
             // Kept as typed, so it can be fixed in place; the name waits for an address it can read.
             fields.hostname = trimmed
             pasteProblem = problem == .noHost ? nil : problem
         }
+        hostText = fields.hostname
+    }
+
+    /// The Port field changed: a paste's problem goes, and a `:port` typed in Host gives way to it.
+    mutating func port(_ text: String) {
+        fields.port = Int(text.filter(\.isNumber).prefix(5)) ?? 0
+        pasteProblem = nil
+        if Self.split(hostText).port != nil { hostText = fields.hostname }
+    }
+
+    /// `user@host:port` as typed, split without judging it: the user (with an `@`), the host, and what follows its one
+    /// `:` (nil without one, and for an IPv6 address, which has more).
+    static func split(_ text: String) -> (user: String?, host: String, port: String?) {
+        var rest = Substring(text)
+        var user: String?
+        if let at = rest.lastIndex(of: "@") {
+            user = String(rest[..<at])
+            rest = rest[rest.index(after: at)...]
+        }
+        if rest.filter({ $0 == ":" }).count == 1, let colon = rest.firstIndex(of: ":") {
+            return (user, String(rest[..<colon]), String(rest[rest.index(after: colon)...]))
+        }
+        return (user, String(rest), nil)
     }
 
     mutating func name(_ text: String) {
@@ -66,7 +123,10 @@ struct HostDraft: Identifiable, Equatable {
 
     /// What is wrong with the address, by Core's rules; each is said under its own field.
     var addressProblem: HostAddress.Problem? {
-        pasteProblem ?? HostAddress.problem(user: fields.user, hostname: fields.hostname, port: fields.port)
+        pasteProblem
+            ?? HostAddress.problem(
+                user: fields.user, hostname: fields.hostname.trimmingCharacters(in: .whitespacesAndNewlines),
+                port: fields.port)
     }
 
     /// A forward with a port out of range or no far host, said under the forwards.
@@ -113,6 +173,7 @@ struct HostDraft: Identifiable, Equatable {
     /// Ready to send: a name (the host's, when none was typed) and a group.
     var ready: HostFields {
         var f = fields
+        f.hostname = f.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         f.name = f.name.trimmingCharacters(in: .whitespaces)
         if f.name.isEmpty { f.name = f.hostname }
         f.group = f.group.trimmingCharacters(in: .whitespaces)

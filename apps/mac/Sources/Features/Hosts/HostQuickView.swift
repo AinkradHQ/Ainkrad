@@ -23,17 +23,17 @@ struct HostQuickView: View {
                 Spacer(minLength: 0)
                 CoreIconButton(symbol: "xmark", label: "Close (esc)") { model.closeQuickView() }
             }
-            CoreCommand(model.command(host), truncates: true)
+            // Copy Command below copies it: no second Copy here.
+            CoreCommand(model.command(host), truncates: true, copies: false)
             facts
             Text("Recent sessions").coreFont(size: MacTextSize.body, weight: .semibold)
-            // Its room is kept from the start: the list loading in never resizes the panel.
+            // Its room is kept from the start, so the list loading in never resizes the panel; a host never connected
+            // to has none to load, and keeps no empty band.
             HostSessions(host: host, limit: HostsLayout.quickSessionRows)
-                .frame(height: HostsLayout.quickSessions, alignment: .top)
-            if width != .narrow { Spacer(minLength: 0) }
+                .frame(height: host.lastConnectedAt == nil ? nil : HostsLayout.quickSessions, alignment: .top)
             actions
         }
         .padding(Space.s4)
-        .frame(maxHeight: width == .narrow ? nil : .infinity, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(host.name) quick view")
     }
@@ -64,7 +64,7 @@ struct HostQuickView: View {
                 } label: {
                     fill(Label("Connect", systemImage: Route.terminals.symbol))
                 }
-                .buttonStyle(CoreButtonStyle(.prominent, size: .large, busy: model.connecting.contains(host.id)))
+                .buttonStyle(CoreButtonStyle(.prominent, size: .medium, busy: model.connecting.contains(host.id)))
                 .environment(\.coreKeycap, HostKey.connect.keys)
                 .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
                 Button {
@@ -72,7 +72,7 @@ struct HostQuickView: View {
                 } label: {
                     fill(Text("Open Page"))
                 }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .large))
+                .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
                 .environment(\.coreKeycap, HostKey.openPage.keys)
                 .help("The full host page: access, forwards, projects, notes and more" + HostKey.openPage.help)
             }
@@ -80,16 +80,16 @@ struct HostQuickView: View {
                 Button {
                     model.copyCommand(host.id)
                 } label: {
-                    fill(Label("Copy SSH Command", systemImage: "doc.on.doc"))
+                    fill(Text("Copy Command"))
                 }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                .help("Copy SSH Command")
+                .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
+                .help("Copy the ssh command above")
                 Button {
                     model.edit(host.id)
                 } label: {
-                    fill(Label("Edit…", systemImage: "pencil"))
+                    fill(Text("Edit…"))
                 }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
                 .help("Edit this host" + HostKey.edit.help)
             }
         }

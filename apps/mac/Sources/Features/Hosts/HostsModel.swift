@@ -32,6 +32,8 @@ final class HostsModel {
     var draft: HostDraft?
     var importing: ImportDraft?
     var keysShown = false
+    /// Core refused the name a key was to be made or imported under: said under the name field until it changes.
+    var keyNameProblem: String?
     /// Hosts being connected to (Connect shows busy).
     var connecting: Set<String> = []
     /// Deleted here, waiting out the Undo toast before Core is told.
@@ -66,6 +68,17 @@ final class HostsModel {
     /// The filter row: All, each project, Not in a project.
     var filters: [(filter: HostFilter, title: String)] {
         [(.all, "All")] + stores.projects.records.map { (.project($0.id), $0.name) } + [(.none, "Not in a project")]
+    }
+
+    /// The filter is on a project this Core no longer has (deleted, or another Core's): known once projects load.
+    var filterGone: Bool {
+        guard case .project(let id) = filter, stores.projects.loaded else { return false }
+        return stores.projects[id] == nil
+    }
+
+    /// A gone project's filter falls back to All, and the saved filter with it.
+    func repairFilter() {
+        if filterGone { filter = .all }
     }
 
     func title(of filter: HostFilter) -> String { filters.first { $0.filter == filter }?.title ?? "All" }
@@ -279,6 +292,10 @@ final class HostsModel {
         Task {
             do throws(CoreError) {
                 selection = try await source.create(fields, password: .keep).id
+                // A saved password never leaves Core, so the copy has none: said, not left to be found at connect.
+                if host.fields.auth == .password, host.hasPassword {
+                    showToast(ToastItem("Duplicated \(host.name) — its password wasn’t copied: add it in Edit."))
+                }
             } catch {
                 showToast(ToastItem("Unable to duplicate \(host.name). \(error.line)", kind: .error))
             }

@@ -35,6 +35,13 @@ struct ControlTests {
         #expect(CoreInputMode.navigating(after: .otherKey, was: was) == was)
     }
 
+    /// An arrow's press carries numericPad and function (and Caps Lock its own flag): none of them is a held modifier.
+    @Test func heldModifiersLeaveOutTheFlagsTheSystemAdds() {
+        #expect(EventModifiers([.numericPad, .function, .capsLock]).held.isEmpty)
+        #expect(EventModifiers([.command, .numericPad, .function]).held == .command)
+        #expect(EventModifiers([.shift, .option]).held == [.shift, .option])
+    }
+
     @Test func sendKeyDecidesWhatSends() {
         #expect(CoreSendKey.return.sends([]) && !CoreSendKey.return.sends(.shift))
         #expect(CoreSendKey.commandReturn.sends(.command) && !CoreSendKey.commandReturn.sends([]))

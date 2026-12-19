@@ -15,6 +15,13 @@ enum KeyCode: UInt16 {
 }
 #endif
 
+extension EventModifiers {
+    /// The modifiers a person holds (⌘ ⇧ ⌥ ⌃), without the flags the system adds itself: an arrow key's press carries
+    /// `.numericPad` and `.function`, and Caps Lock adds `.capsLock`. Compare `press.modifiers.held`, never
+    /// `press.modifiers`, or a plain arrow never reads as plain.
+    public var held: EventModifiers { intersection([.command, .shift, .option, .control]) }
+}
+
 extension KeyEquivalent {
     /// The keypad's Enter, which `onKeyPress` reports apart from Return.
     static let keypadEnter = KeyEquivalent("\u{3}")

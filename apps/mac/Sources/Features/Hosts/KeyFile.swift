@@ -32,7 +32,10 @@ struct KeyFile: Equatable, Sendable {
         if trimmed.hasPrefix("-----BEGIN"), !trimmed.hasPrefix(Self.header) { return .failure(.oldFormat) }
         guard trimmed.hasPrefix(Self.header) else { return .failure(.notAKey) }
         let preview = KeyPreview(openSSH: trimmed)
-        let name = preview?.comment.flatMap { $0.isEmpty ? nil : $0 } ?? fileName
+        // A name Core takes: the comment's or the file's, other characters left out, else "imported-<type>".
+        let name =
+            [preview?.comment ?? "", fileName].lazy.compactMap(HostWords.keyName).first
+            ?? "imported-\(preview?.type.lowercased() ?? "key")"
         return .success(KeyFile(text: trimmed + "\n", name: name, preview: preview))
     }
 
@@ -55,9 +58,6 @@ struct KeyImportDraft: Equatable {
     var targeted = false
     /// The name this draft filled in itself: replaced by the next key's, unlike one the person typed.
     private var prefilled = ""
-
-    /// Core's longest name.
-    static let longestName = 100
 
     /// What would be imported: the file's key, or the pasted one when it reads as a private key.
     var key: KeyFile? { pasting ? (try? KeyFile.read(pasted).get()) : file }
@@ -102,7 +102,7 @@ struct KeyImportDraft: Equatable {
 
     private mutating func prefill(_ suggested: String) {
         guard name.isEmpty || name == prefilled, !suggested.isEmpty else { return }
-        name = String(suggested.prefix(Self.longestName))
+        name = suggested
         prefilled = name
     }
 }

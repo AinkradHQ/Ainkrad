@@ -13,6 +13,9 @@ struct HostShelfView: View {
 
     /// The whole width, shelf and quick view together: it doesn't change when the quick view opens.
     @State private var fullWidth: CGFloat = 0
+    /// The filter strip's own width, and the room it has: wider, it fades at its cut edge.
+    @State private var stripWidth: CGFloat = 0
+    @State private var stripRoom: CGFloat = 0
     @Environment(\.coreMotionProbe) private var probe
 
     var body: some View {
@@ -118,9 +121,21 @@ struct HostShelfView: View {
             }
             .padding(Space.s1)
             .coreIsland(radius: Radius.cardMac)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                stripWidth = $0
+            }
         }
         .scrollIndicators(.never)
         .scrollClipDisabled()
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            stripRoom = $0
+        }
+        // Cut at the window's edge, the strip fades there, a cue that it scrolls.
+        .coreTrailingFade(stripWidth > stripRoom + 1)
     }
 
     // MARK: Content

@@ -117,8 +117,9 @@ struct HostSheet: View {
         let state: CoreStepLinkState = problem == nil ? .done : draft.fields.hostname.isEmpty ? .idle : .cut
         return HStack(spacing: Space.s2) {
             IconTile(machine?.symbol ?? "laptopcomputer", hue: .slate)
+            // The machine's name gives way first: the host side is what is being typed.
             Text(machine?.name ?? "This Mac").coreFont(size: MacTextSize.body, weight: .semibold).lineLimit(1)
-                .fixedSize()
+                .truncationMode(.tail)
             CoreStepLink(state: state).frame(width: Space.s8)
             IconTile("server.rack", hue: .slate)
             VStack(alignment: .leading, spacing: Space.half) {
@@ -128,13 +129,14 @@ struct HostSheet: View {
                         .foregroundStyle(GlassInk.secondary)
                 } else if draft.fields.hostname.isEmpty {
                     Text("Your host").coreFont(size: MacTextSize.body, weight: .semibold)
-                    Text("Type its address below").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                    Text("Type its address").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 } else {
                     Text("Can’t read that yet").coreFont(size: MacTextSize.body, weight: .semibold)
                     Text("Check the address below").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.redInk)
                 }
             }
             .lineLimit(1)
+            .layoutPriority(1)
             Spacer(minLength: Space.s2)
             CoreChip(
                 HostWords.keyChip(f.auth, keys: model.keys, savedPassword: draft.savesPassword),
@@ -153,18 +155,18 @@ struct HostSheet: View {
         let problem = draft.addressProblem
         let shown = !draft.fields.hostname.isEmpty
         let host = Binding(
-            get: { model.draft?.fields.hostname ?? "" },
+            get: { model.draft?.hostText ?? "" },
             set: { text in model.editDraft { $0.host(text, hosts: model.hosts) } })
         let port = Binding(
             get: { model.draft.map { $0.fields.port == 0 ? "" : String($0.fields.port) } ?? "" },
-            set: { text in model.editDraft { $0.fields.port = Int(text.filter(\.isNumber).prefix(5)) ?? 0 } })
+            set: { text in model.editDraft { $0.port(text) } })
         let user = Binding(
             get: { model.draft?.fields.user ?? "" },
             set: { text in model.editDraft { $0.fields.user = text.trimmingCharacters(in: .whitespaces) } })
         let name = Binding(get: { model.draft?.fields.name ?? "" }, set: { text in model.editDraft { $0.name(text) } })
         return VStack(alignment: .leading, spacing: Space.s3) {
             CoreTextField(
-                "Name", placeholder: problem == nil ? draft.fields.hostname : "Prod web", text: name)
+                "Name", placeholder: problem == nil ? draft.ready.hostname : "Same as the host", text: name)
             HStack(alignment: .top, spacing: Space.s2) {
                 CoreTextField(
                     "Host", placeholder: "example.com", text: host,
@@ -268,7 +270,9 @@ struct HostSheet: View {
                 set: { choice in
                     switch choice {
                     case Self.generateTag: generate(draft)
-                    case Self.importTag: importingKey = KeyImportDraft()
+                    case Self.importTag:
+                        model.keyNameProblem = nil
+                        importingKey = KeyImportDraft()
                     case Self.agentTag: model.editDraft { $0.fields.auth = .agent }
                     default: model.editDraft { $0.fields.auth = .key(id: choice) }
                     }
@@ -285,11 +289,22 @@ struct HostSheet: View {
     private func generate(_ draft: HostDraft) {
         guard !making else { return }
         making = true
-        let name = (draft.fields.name.isEmpty ? draft.fields.hostname : draft.fields.name) + "-ed25519"
+        let name = Self.keyName(draft, machine: model.connectMachine?.name)
         Task {
-            if let key = await model.generateKey(named: name) { model.editDraft { $0.fields.auth = .key(id: key.id) } }
+            if let key = await model.generateKey(named: name, nameShown: false) {
+                model.editDraft { $0.fields.auth = .key(id: key.id) }
+            }
             making = false
         }
+    }
+
+    /// Generate…'s name, one Core takes: the host's name, else its address, else the machine's, then "-ed25519"
+    /// (never a bare "-ed25519").
+    static func keyName(_ draft: HostDraft, machine: String?) -> String {
+        let f = draft.ready
+        let suffix = "-ed25519"
+        let base = [f.name, f.hostname, machine ?? ""].lazy.compactMap(HostWords.keyName).first ?? "ainkrad"
+        return String(base.prefix(HostWords.keyNameMost - suffix.count)) + suffix
     }
 
     // MARK: Advanced (Edit Host)
@@ -313,7 +328,20 @@ struct HostSheet: View {
             VStack(alignment: .leading, spacing: Space.s3) {
                 row("Group") { group(draft) }
                 if !model.stores.projects.records.isEmpty { row("Projects") { projects(draft) } }
+                row("System") { system(draft) }
                 HostAdvancedFields()
+            }
+        }
+    }
+
+    /// What the host runs, for its mark: set by hand until Ainkrad learns it. Other leaves it unknown (the rack).
+    private func system(_ draft: HostDraft) -> some View {
+        let picked = HostWords.osChoice(draft.fields.os)
+        return CoreFlow(spacing: Space.s1h) {
+            ForEach(HostWords.osChoices, id: \.value) { choice in
+                CoreTokenChip(choice.title, on: picked == choice.value) {
+                    model.editDraft { $0.fields.os = choice.value }
+                }
             }
         }
     }

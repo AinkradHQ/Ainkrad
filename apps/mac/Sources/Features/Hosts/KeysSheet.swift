@@ -57,6 +57,7 @@ struct KeysSheet: View {
 
     private func start(_ what: Asking) {
         name = ""
+        model.keyNameProblem = nil
         importing = KeyImportDraft()
         asking = what
     }
@@ -91,7 +92,8 @@ struct KeysSheet: View {
     /// Generate's name, in place of the buttons.
     private func ask() -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            CoreTextField("Name", placeholder: "laptop-ed25519", text: $name)
+            CoreTextField("Name", placeholder: "laptop-ed25519", text: $name, error: model.keyNameProblem)
+                .onChange(of: name) { model.keyNameProblem = nil }
             HStack(spacing: Space.s2) {
                 Spacer()
                 Button("Cancel") { asking = nil }.buttonStyle(CoreButtonStyle(.secondary))
