@@ -104,6 +104,7 @@ pub fn add(
         }
     };
     let mut body = json!({ "hostname": hostname, "user": user, "port": port, "name": name, "group": group, "auth": auth });
+    let sent_password = password.is_some();
     if let Some(password) = password {
         body["password"] = password.into();
     }
@@ -116,6 +117,18 @@ pub fn add(
             h.name
         )]
     });
+    password_kept(sent_password, &host)
+}
+
+/// A Core from before stored passwords drops the field and answers as if all went well: say
+/// so, and fail, rather than let "Added" stand for a password that isn't there.
+fn password_kept(sent: bool, host: &Host) -> Result<()> {
+    if sent && !host.has_password {
+        return Err(Error::Cli(format!(
+            "This Core didn't keep {}'s password: update Core, then set the password again.",
+            host.name
+        )));
+    }
     Ok(())
 }
 
@@ -276,5 +289,32 @@ mod tests {
             "--key",
             "k"
         ]));
+    }
+
+    #[test]
+    fn a_password_core_dropped_is_said_and_fails() {
+        // An older Core answers without `has_password`.
+        let older: Host = serde_json::from_value(json!({
+            "id": "hst_1", "name": "web", "hostname": "web", "port": 22,
+            "auth": { "kind": "password" }, "status": "unknown",
+            "created_at": "2026-12-19T10:00:00Z", "updated_at": "2026-12-19T10:00:00Z"
+        }))
+        .unwrap();
+        let Err(Error::Cli(said)) = password_kept(true, &older) else {
+            panic!("a dropped password must fail")
+        };
+        assert_eq!(
+            said,
+            "This Core didn't keep web's password: update Core, then set the password again."
+        );
+        assert!(
+            password_kept(false, &older).is_ok(),
+            "none sent, nothing to say"
+        );
+        let kept = Host {
+            has_password: true,
+            ..older
+        };
+        assert!(password_kept(true, &kept).is_ok());
     }
 }
