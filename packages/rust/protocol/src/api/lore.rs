@@ -122,7 +122,8 @@ pub struct NoteLink {
 pub struct MergedFrom {
     /// The version merged with: the newest before this save.
     pub version: u64,
-    /// The device that made it, by name.
+    /// The device that saved the newest version merged with, by name (the latest by, when
+    /// several devices saved since the base).
     pub device: String,
     /// When it was made.
     pub at: Timestamp,
@@ -151,8 +152,22 @@ pub struct Conflict {
     pub head: Note,
     /// The body as sent.
     pub yours: String,
-    /// Where both sides changed the same lines, in order.
+    /// Where both sides changed the same lines, in order; empty when only the title clashed.
     pub regions: Vec<ConflictRegion>,
+    /// Both sides renamed the note, differently.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<TitleConflict>,
+}
+
+/// A rename on both sides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TitleConflict {
+    /// The title at the base.
+    pub base: String,
+    /// The title now.
+    pub head: String,
+    /// The title as sent.
+    pub yours: String,
 }
 
 /// Lines both sides changed.

@@ -1771,9 +1771,11 @@ paths:
         - It is older: Core merges line by line (base → current, base → sent). If the two sides changed different
           lines, the merge is saved and the answer carries `merged_from` (the device and lines merged in, for "Merged
           changes from air-mac"). The title follows the same rule: a title the client didn't change keeps the current one.
-        - Both sides changed the same lines: **409** with a `NoteConflict` body: the current note (with its body and
-          `updated_by`), the text the client sent, and the overlapping regions. Nothing is saved; to resolve, send the
-          chosen text with `base_version` set to `conflict.head.version`.
+        - Both sides changed the same lines, or both renamed it differently: **409** with a `NoteConflict` body: the
+          current note (with its body and `updated_by`), the text the client sent, the overlapping regions and the
+          title clash. Nothing is saved; to resolve, send the chosen text and title with `base_version` set to
+          `conflict.head.version`. When either side is more than 2,000 line edits from the base, Core doesn't diff
+          it: the whole note comes back as one region (line 1).
 
         A body without a change saves nothing and answers the note. Line endings are stored as `\n`. Says `note.updated`.
       requestBody:
@@ -2627,7 +2629,7 @@ components:
       description: "Only in a save's answer, when Core merged another device's changes into it."
       properties:
         version: { type: integer, description: "The version merged with (the newest before this save)" }
-        device: { type: string, description: "The device that made it, by name" }
+        device: { type: string, description: "The device that saved the version merged with (the latest by, when several saved since the base), by name" }
         at: { type: string, format: date-time }
         lines: { type: integer, description: "How many lines of theirs came in" }
         section: { type: string, description: "The heading above the first of them, when there is one" }
@@ -2667,10 +2669,18 @@ components:
           properties:
             base_version: { type: integer, description: "As sent" }
             head: { $ref: "#/components/schemas/Note" }
-            yours: { type: string, description: "The body as sent" }
+            yours: { type: string, description: "The body as sent (the current body when none was sent)" }
+            title:
+              type: object
+              required: [base, head, yours]
+              description: "Only when both sides renamed the note, differently"
+              properties:
+                base: { type: string }
+                head: { type: string }
+                yours: { type: string }
             regions:
               type: array
-              description: "Where both sides changed the same lines, in order; everything else merged cleanly"
+              description: "Where both sides changed the same lines, in order; everything else merged cleanly. Empty when only the title clashed"
               items:
                 type: object
                 required: [line, base, head, yours]
