@@ -112,7 +112,8 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             name,
             group,
             key,
-        }) => hosts::add(&address, name, group, key.as_deref(), json),
+            password,
+        }) => hosts::add(&address, name, group, key.as_deref(), password, json),
         Command::Keys => hosts::keys(json),
         Command::Machines => machine::list(json),
         Command::Machine(command) => match command {

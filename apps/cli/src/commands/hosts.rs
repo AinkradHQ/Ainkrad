@@ -83,6 +83,7 @@ pub fn add(
     name: Option<String>,
     group: Option<String>,
     key: Option<&str>,
+    password: bool,
     json: bool,
 ) -> Result<()> {
     let (user, hostname, port) = parse(target).ok_or_else(|| {
@@ -91,7 +92,9 @@ pub fn add(
         ))
     })?;
     let connection = Connection::load()?;
+    let password = password.then(read_password).transpose()?;
     let auth = match key {
+        None if password.is_some() => json!({ "kind": "password" }),
         None => json!({ "kind": "agent" }),
         Some(wanted) => {
             let keys: Vec<SshKey> = connection.get("/api/ssh-keys")?;
@@ -100,7 +103,10 @@ pub fn add(
             json!({ "kind": "key", "key_id": found.id })
         }
     };
-    let body = json!({ "hostname": hostname, "user": user, "port": port, "name": name, "group": group, "auth": auth });
+    let mut body = json!({ "hostname": hostname, "user": user, "port": port, "name": name, "group": group, "auth": auth });
+    if let Some(password) = password {
+        body["password"] = password.into();
+    }
     let host: Host = connection.send("POST", "/api/hosts", Some(&body))?;
     show(json, &host, |h| {
         vec![format!(
@@ -111,6 +117,56 @@ pub fn add(
         )]
     });
     Ok(())
+}
+
+/// The host's password: at a prompt that doesn't show it, or one line of stdin.
+fn read_password() -> Result<String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let stdin = std::io::stdin();
+    let hidden = stdin.is_terminal().then(|| Hidden::new(&stdin)).flatten();
+    if hidden.is_some() {
+        eprint!("Password: ");
+        let _ = std::io::stderr().flush();
+    }
+    let mut line = String::new();
+    let read = stdin.lock().read_line(&mut line);
+    if hidden.is_some() {
+        eprintln!();
+    }
+    drop(hidden);
+    read.map_err(|e| Error::Cli(format!("Couldn't read the password: {e}")))?;
+    let password = line.strip_suffix('\n').unwrap_or(&line);
+    let password = password.strip_suffix('\r').unwrap_or(password);
+    if password.is_empty() {
+        return Err(Error::Cli(
+            "Give the password: type it, or pipe it in.".into(),
+        ));
+    }
+    Ok(password.to_owned())
+}
+
+/// The terminal doesn't show what is typed, until dropped.
+struct Hidden(rustix::termios::Termios);
+
+impl Hidden {
+    fn new(stdin: &std::io::Stdin) -> Option<Self> {
+        use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+        let saved = tcgetattr(stdin).ok()?;
+        let mut quiet = saved.clone();
+        quiet.local_modes.remove(LocalModes::ECHO);
+        tcsetattr(stdin, OptionalActions::Now, &quiet).ok()?;
+        Some(Self(saved))
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        let _ = rustix::termios::tcsetattr(
+            std::io::stdin(),
+            rustix::termios::OptionalActions::Now,
+            &self.0,
+        );
+    }
 }
 
 /// `[user@]host[:port]`, with `[…]` around an IPv6 address that has a port.
@@ -200,5 +256,25 @@ mod tests {
             "2026-12-17 16:17",
             "the zone's clock, not UTC"
         );
+    }
+
+    #[test]
+    fn a_password_is_never_an_argument() {
+        use clap::Parser;
+        let parse = |args: &[&str]| crate::cli::Cli::try_parse_from(args).is_ok();
+        assert!(parse(&["ainkrad", "host", "add", "web", "--password"]));
+        assert!(
+            !parse(&["ainkrad", "host", "add", "web", "--password", "s3cret"]),
+            "no value"
+        );
+        assert!(!parse(&[
+            "ainkrad",
+            "host",
+            "add",
+            "web",
+            "--password",
+            "--key",
+            "k"
+        ]));
     }
 }

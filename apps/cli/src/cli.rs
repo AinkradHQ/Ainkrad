@@ -301,8 +301,8 @@ pub enum TerminalCommand {
 
 #[derive(Subcommand)]
 pub enum HostCommand {
-    /// Add a host by its address. It logs in with the machine's own keys and ssh-agent, or
-    /// with a key Core holds (--key).
+    /// Add a host by its address. It logs in with the machine's own keys and ssh-agent, with
+    /// a key Core holds (--key), or with a password Core keeps encrypted (--password).
     ///
     /// Example: ainkrad host add deploy@web.example.com:2222 --name web --group Production
     Add {
@@ -315,8 +315,12 @@ pub enum HostCommand {
         #[arg(long)]
         group: Option<String>,
         /// A key Core holds, by name (see `ainkrad keys`).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "password")]
         key: Option<String>,
+        /// Sign in with a password, which Core keeps encrypted and ssh gets once at its prompt:
+        /// typed at a hidden prompt, or read from stdin. Never an argument.
+        #[arg(long)]
+        password: bool,
     },
 }
 
