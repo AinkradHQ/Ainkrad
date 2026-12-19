@@ -280,12 +280,15 @@ banner() { python3 -c 'import socket, sys; s = socket.create_connection(("127.0.
 key_id="$("$A" api POST /ssh-keys '{"name":"e2e"}' | py 'd["id"]')" || fail "couldn't make a key"
 public_key="$("$A" keys --json | py "[k for k in d if k['id'] == '$key_id'][0]['public_key']")"
 ssh_port="$(free_port)"; fwd_port="$(free_port)"; sshd="ainkrad-e2e-sshd-$$"
-docker run -d -q --rm --name "$sshd" -p "127.0.0.1:$ssh_port:22" -e KEY="$public_key" alpine:3 sh -c '
+# A throwaway password, spaces and all, for the user `pw`.
+pw_secret="e2e pass $(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+docker run -d -q --rm --name "$sshd" -p "127.0.0.1:$ssh_port:22" -e KEY="$public_key" -e PW="$pw_secret" alpine:3 sh -c '
   apk add -q --no-cache openssh-server >/dev/null && ssh-keygen -A >/dev/null \
   && adduser -D e2e && echo "e2e:$(head -c 18 /dev/urandom | base64)" | chpasswd >/dev/null \
   && mkdir -m 700 /home/e2e/.ssh && echo "$KEY" > /home/e2e/.ssh/authorized_keys \
   && chmod 600 /home/e2e/.ssh/authorized_keys && chown -R e2e /home/e2e/.ssh \
-  && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=yes -o PasswordAuthentication=no' >/dev/null \
+  && adduser -D pw && echo "pw:$PW" | chpasswd >/dev/null \
+  && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=yes -o PasswordAuthentication=yes' >/dev/null \
   || fail "couldn't start sshd in Docker"
 until_ 120 banner "$ssh_port" || fail "sshd didn't come up: $(docker logs "$sshd" 2>&1 | tail -5)"
 # ssh finds ~ from the user database, not HOME: a wrapper first on the machine's PATH keeps
@@ -299,7 +302,8 @@ kill "$machine_pid"; wait "$machine_pid" 2>/dev/null || true
 env -u SSH_AUTH_SOCK PATH="$T/bin:$PATH" "$A" machine run >> "$T/machine.log" 2>&1 & machine_pid=$!
 until_ 60 online || fail "the machine didn't come back"
 "$A" host add "e2e@127.0.0.1:$ssh_port" --name box --key e2e >/dev/null || fail "host add failed"
-box_id="$("$A" hosts --json | py "[h for h in d if h['name'] == 'box'][0]['id']")"
+host_id() { "$A" hosts --json | py "[h for h in d if h['name'] == '$1'][0]['id']"; }
+box_id="$(host_id box)"
 "$A" api PATCH "/hosts/$box_id" "{\"options\":{\"StrictHostKeyChecking\":\"accept-new\"},\"forwards\":[{\"local_port\":$fwd_port,\"remote_host\":\"127.0.0.1\",\"remote_port\":22}]}" >/dev/null \
   || fail "couldn't set box's options"
 # host_terminal <host id> <field>: the field of that host's newest terminal.
@@ -346,5 +350,41 @@ docker exec ainkrad-pg pg_dump -U postgres "$db" | grep -q "PRIVATE KEY" && fail
 ssh-keygen -F "[127.0.0.1]:$ssh_port" -f "$T/known_hosts" >/dev/null \
   || fail "ssh didn't keep this run's host keys in $T/known_hosts"
 pass "inner logged in through box; no private key in the logs or the database"
+
+# A stored password: ssh's first password prompt is answered from a private file, once.
+printf '%s\n' "$pw_secret" | "$A" host add "pw@127.0.0.1:$ssh_port" --name pwbox --password > "$T/pwadd.out" \
+  || fail "host add --password failed"
+pw_id="$(host_id pwbox)"
+[ "$(host_field "$pw_id" has_password)" = True ] || fail "pwbox has no stored password"
+"$A" ssh pwbox -m e2e-machine < "$T/one.in" > "$T/pw.out" 2> "$T/pw.err" & term_pids="$!"
+exec 3> "$T/one.in"
+printf "printf 'e2e-pw:%%s\\\\n' \"\$(whoami)\"\n" >&3
+until_ 60 grep -q 'e2e-pw:pw' "$T/pw.out" || fail "the stored password didn't log in: $(cat "$T/pw.out" "$T/pw.err")"
+files="$AINKRAD_MACHINE_DIR/term-files/$(host_terminal "$pw_id" id)"
+[ -e "$files/password" ] && fail "the password file outlived its one answer"
+printf 'exit\n' >&3
+exec 3>&-
+done_with "$term_pids"; term_pids=""
+[ -e "$files" ] && fail "the password's folder is still in $files"
+pass "pwbox logged in with its stored password; the file went after one answer"
+
+# A wrong stored password: ssh asks again in the terminal, and the typed one logs in.
+"$A" api PATCH "/hosts/$pw_id" '{"password":"not it"}' >/dev/null || fail "couldn't change the password"
+"$A" ssh pwbox -m e2e-machine < "$T/one.in" > "$T/pw2.out" 2> "$T/pw2.err" & term_pids="$!"
+exec 3> "$T/one.in"
+until_ 60 grep -q "password: " "$T/pw2.out" || fail "no second password prompt: $(cat "$T/pw2.out" "$T/pw2.err")"
+printf '%s\n' "$pw_secret" >&3
+printf "printf 'e2e-pw2:%%s\\\\n' \"\$(whoami)\"\n" >&3
+until_ 60 grep -q 'e2e-pw2:pw' "$T/pw2.out" || fail "the typed password didn't log in: $(cat "$T/pw2.out" "$T/pw2.err")"
+grep -qF "$pw_secret" "$T/pw2.out" && fail "the typed password was shown"
+printf 'exit\n' >&3
+exec 3>&-
+done_with "$term_pids"; term_pids=""
+for where in "$T/core.log" "$T/machine.log" "$T/pwadd.out" "$T/pw.out" "$T/pw.err"; do
+  grep -qF "$pw_secret" "$where" && fail "the password is in $where"
+done
+docker exec ainkrad-pg pg_dump -U postgres "$db" | grep -qF "$pw_secret" && fail "the password is in the database unencrypted"
+"$A" hosts --json | grep -qF "$pw_secret" && fail "the password is in ainkrad hosts"
+pass "a wrong stored password asks again; the password is in no log, answer or dump"
 
 ok "e2e passed"
