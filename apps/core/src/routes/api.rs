@@ -122,7 +122,7 @@ pub fn routes(route: &mut Router) {
             route.delete("/lore/folders/{note_folder}", lore_folders::destroy);
             route.post("/lore/folders/{note_folder}/restore", lore_folders::restore);
             route.get("/lore/notes", lore_notes::index);
-            // A body is up to 1 MB of text, which JSON escaping can nearly double.
+            // A body is up to 1 MB of text; JSON escaping can grow it, so 4x is allowed.
             route
                 .post("/lore/notes", lore_notes::store)
                 .middleware(LimitBody::bytes(crate::lore::MAX_REQUEST));

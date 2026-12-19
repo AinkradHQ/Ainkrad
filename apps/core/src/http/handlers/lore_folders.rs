@@ -2,6 +2,7 @@ use ainkrad_protocol::api;
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
+use crate::http::present;
 use crate::lore::folders;
 use crate::models::NoteFolder;
 
@@ -39,15 +40,10 @@ pub async fn update(
     folder: NoteFolder,
     Valid(input): Valid<EditFolder>,
 ) -> laravel::Result<Json<api::NoteFolder>> {
-    let name = match input.name {
-        Sometimes::Present(name) => Some(name.trim().to_owned()),
-        Sometimes::Missing => None,
-    };
-    let position = match input.position {
-        Sometimes::Present(position) => Some(position),
-        Sometimes::Missing => None,
-    };
-    Ok(Json(folders::edit(folder, name, position).await?))
+    let name = present(input.name).map(|name| name.trim().to_owned());
+    Ok(Json(
+        folders::edit(folder, name, present(input.position)).await?,
+    ))
 }
 
 /// `DELETE /api/lore/folders/{note_folder}`: its notes go to Trash.

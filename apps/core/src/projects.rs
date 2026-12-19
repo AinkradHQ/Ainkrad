@@ -51,20 +51,14 @@ pub async fn create(mut input: NewProject) -> laravel::Result<api::Project> {
 pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Result<api::Project> {
     project.load(Project::repos_in_order()).await?;
     let first = project.repos.first();
-    let url = match &input.repo_url {
-        Sometimes::Present(url) => url.clone(),
-        Sometimes::Missing => first.map(|repo| repo.repo_url.clone()),
-    };
+    let url = (input.repo_url.present().cloned())
+        .unwrap_or_else(|| first.map(|repo| repo.repo_url.clone()));
     // The same URL sent again (a whole form saved) isn't a new repo: its branch stays.
     let new_repo = input
         .repo_url
         .present()
         .is_some_and(|url| url.as_ref() != first.map(|repo| &repo.repo_url));
-    let branch = match &input.default_branch {
-        Sometimes::Present(branch) => Some(branch.clone()),
-        Sometimes::Missing if new_repo => Some(None),
-        Sometimes::Missing => None,
-    };
+    let branch = (input.default_branch.present().cloned()).or(new_repo.then_some(None));
     if let (Some(url), Some(branch)) = (url, branch)
         && let Some(found) = github::branch_for(&url, branch.as_deref()).await?
     {

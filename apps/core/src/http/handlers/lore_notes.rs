@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::{InvalidInput, Sometimes};
 
+use crate::http::present;
 use crate::lore::notes::{self, Edit, Saved};
 use crate::lore::{self, By, Draft, seed};
 use serde::{Deserialize, Serialize};
@@ -55,18 +56,11 @@ pub struct EditNote {
     base_version: Option<u64>,
     #[validate(required.message("Give the note a title."), max_length(200), not_regex(r"[\x00-\x1f\x7f]|\[\[|\]\]|\|").message("A title can't hold control characters, [[, ]] or |."))]
     title: Sometimes<String>,
-    /// `""` arrives as null: an empty body.
+    /// Never trimmed (see `app.rs`); null is an empty body.
     body: Sometimes<Option<String>>,
     #[validate(exists(NoteFolder::id, filter = NoteFolder::deleted_at.is_null()).message("Pick a folder that still exists."))]
     folder_id: Sometimes<Option<String>>,
     pinned: Sometimes<bool>,
-}
-
-fn present<T>(field: Sometimes<T>) -> Option<T> {
-    match field {
-        Sometimes::Present(value) => Some(value),
-        Sometimes::Missing => None,
-    }
 }
 
 /// `GET /api/lore/notes`: without bodies, newest change first.
@@ -133,6 +127,7 @@ pub async fn store(
         folder_id: input.folder_id,
         pinned: input.pinned.unwrap_or(false),
         day: None,
+        role: None,
     };
     let note = lore::create(draft, &By::from(&device)).await?;
     Ok((StatusCode::CREATED, Json(lore::full(&note).await?)))
