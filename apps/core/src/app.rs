@@ -1,5 +1,6 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::{ConvertEmptyStringsToNull, TrimStrings};
 
 use crate::{http, routes};
 
@@ -11,6 +12,11 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        // A note's body is kept exactly as typed: never trimmed, and "" stays "".
+        .with_middleware(|middleware, _| {
+            middleware.replace(TrimStrings::except(["body"]));
+            middleware.replace(ConvertEmptyStringsToNull::except(["body"]));
+        })
         .with_errors(|errors, _| {
             errors.respond(http::errors::envelope);
         })

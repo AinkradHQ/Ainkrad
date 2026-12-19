@@ -1,0 +1,279 @@
+//! Search (Postgres full text with `websearch_to_tsquery` and `ts_headline`, `pg_trgm` for titles),
+//! and the notes that link to a note or mention its title.
+
+use std::collections::HashMap;
+
+use ainkrad_lore::utf16_len;
+use ainkrad_protocol::api;
+use laravel::db;
+use regex::Regex;
+
+use super::summaries;
+use crate::models::Note;
+
+/// Marks around a match in `ts_headline`'s answer: control characters never stored in a note.
+const START: char = '\u{1}';
+const STOP: char = '\u{2}';
+/// The most links or mentions shown.
+const MOST: usize = 50;
+
+#[derive(db::FromRow)]
+struct Hit {
+    id: String,
+    snippet: Option<String>,
+}
+
+/// Notes matching `q`, best first: exact titles, then rank plus title likeness.
+pub async fn search(
+    q: &str,
+    titles: bool,
+    trashed: bool,
+    limit: u64,
+) -> laravel::Result<Vec<api::NoteHit>> {
+    let limit = i64::try_from(limit).unwrap_or(100);
+    let like = format!("%{}%", like_escaped(&q.to_lowercase()));
+    let options = format!(
+        "StartSel={START},StopSel={STOP},MaxFragments=1,MaxWords=24,MinWords=8,ShortWord=2,FragmentDelimiter=\" … \""
+    );
+    let hits = if titles {
+        db::query!(
+            "SELECT id, NULL AS snippet FROM notes
+             WHERE ({trashed} OR deleted_at IS NULL)
+               AND (lower(title) LIKE {like} OR lower({q}) <% lower(title))
+             ORDER BY lower(title) = lower({q}) DESC, starts_with(lower(title), lower({q})) DESC,
+                      word_similarity(lower({q}), lower(title)) DESC, updated_at DESC
+             LIMIT {limit}"
+        )
+        .select_as::<Hit>()
+        .await?
+    } else {
+        db::query!(
+            "WITH q AS (SELECT websearch_to_tsquery('english', {q}) AS query),
+             best AS (
+               SELECT n.id, n.body, n.updated_at,
+                      (lower(n.title) = lower({q})) AS exact,
+                      ts_rank(setweight(to_tsvector('english', n.title), 'A') || setweight(to_tsvector('english', n.body), 'B'), q.query)
+                        + word_similarity(lower({q}), lower(n.title)) AS score
+               FROM notes n, q
+               WHERE ({trashed} OR n.deleted_at IS NULL)
+                 AND ((setweight(to_tsvector('english', n.title), 'A') || setweight(to_tsvector('english', n.body), 'B')) @@ q.query
+                      OR lower(n.title) LIKE {like} OR lower({q}) <% lower(n.title))
+               ORDER BY exact DESC, score DESC, n.updated_at DESC
+               LIMIT {limit})
+             SELECT best.id, ts_headline('english',
+                      regexp_replace(best.body, '^[ \\t]*(#{{1,6}}[ \\t]+|[-*][ \\t]+\\[[ xX]\\][ \\t]+|[-*][ \\t]+|>[ \\t]+)', '', 'gn'),
+                      q.query, {options}) AS snippet
+             FROM best, q ORDER BY best.exact DESC, best.score DESC, best.updated_at DESC"
+        )
+        .select_as::<Hit>()
+        .await?
+    };
+    let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
+    let notes = in_order(&ids).await?;
+    let shown = summaries(&notes).await?;
+    Ok(hits
+        .iter()
+        .zip(shown)
+        .map(|(hit, note)| {
+            let (snippet, ranges) = match hit.snippet.as_deref().map(marked) {
+                Some((text, ranges)) if !ranges.is_empty() => (text, ranges),
+                _ => (note.preview.clone(), Vec::new()),
+            };
+            api::NoteHit {
+                note,
+                snippet,
+                ranges,
+            }
+        })
+        .collect())
+}
+
+/// The notes with these ids, in this order.
+async fn in_order(ids: &[&str]) -> laravel::Result<Vec<Note>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_id: HashMap<String, Note> = Note::query()
+        .filter(Note::id.is_in(ids.iter().copied()))
+        .get()
+        .await?
+        .into_iter()
+        .map(|n| (n.id.clone(), n))
+        .collect();
+    Ok(ids.iter().filter_map(|id| by_id.remove(*id)).collect())
+}
+
+fn like_escaped(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// `ts_headline`'s text on one line, without inline Markdown, and where its marks were (UTF-16).
+fn marked(raw: &str) -> (String, Vec<[u32; 2]>) {
+    let chars: Vec<char> = raw.chars().collect();
+    let (mut out, mut ranges, mut start) = (String::new(), Vec::new(), None);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let pair = chars.get(i + 1).copied();
+        i += 1;
+        match c {
+            START => start = Some(utf16_len(&out)),
+            STOP => {
+                if let Some(s) = start.take() {
+                    ranges.push([s, utf16_len(&out)]);
+                }
+            }
+            '[' | ']' | '*' if pair == Some(c) => i += 1,
+            '`' => {}
+            c if c.is_whitespace() => {
+                if !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    let trimmed = out.trim_end().to_owned();
+    let end = utf16_len(&trimmed);
+    for r in &mut ranges {
+        r[1] = r[1].min(end);
+    }
+    ranges.retain(|r| r[0] < r[1]);
+    (trimmed, ranges)
+}
+
+/// A line on its own, trimmed, with where it holds `title`: as `[[title]]` links, or as words.
+fn line_hit(line: &str, title_key: &str, linked: bool) -> Option<(String, Vec<[u32; 2]>)> {
+    let line = line.trim();
+    let spans: Vec<std::ops::Range<usize>> = if linked {
+        ainkrad_lore::links(line)
+            .into_iter()
+            .filter(|l| l.title.to_lowercase() == title_key)
+            .map(|l| l.range)
+            .collect()
+    } else {
+        let pattern = format!(r"(?i)(?:^|\W)({})(?:\W|$)", regex::escape(title_key));
+        let re = Regex::new(&pattern).ok()?;
+        re.captures_iter(line)
+            .filter_map(|c| c.get(1))
+            .map(|m| m.range())
+            .collect()
+    };
+    if spans.is_empty() {
+        return None;
+    }
+    let at = |byte: usize| utf16_len(&line[..byte]);
+    let ranges = spans.iter().map(|r| [at(r.start), at(r.end)]).collect();
+    Some((line.to_owned(), ranges))
+}
+
+#[derive(db::FromRow)]
+struct Linking {
+    from_id: String,
+    line: String,
+}
+
+/// The live notes that link to `note`, and those that mention its title without a link.
+pub async fn links(note: &Note) -> laravel::Result<api::NoteLinks> {
+    let key = note.title.to_lowercase();
+    let linking = db::query!(
+        "SELECT DISTINCT ON (l.from_id) l.from_id, l.line FROM note_links l
+         JOIN notes f ON f.id = l.from_id
+         WHERE l.title_key = {key} AND f.deleted_at IS NULL AND f.id <> {note.id}
+         ORDER BY l.from_id, l.position"
+    )
+    .select_as::<Linking>()
+    .await?;
+    let ids: Vec<&str> = linking.iter().map(|l| l.from_id.as_str()).collect();
+    let mut from = in_order(&ids).await?;
+    from.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    from.truncate(MOST);
+    let shown = summaries(&from).await?;
+    let linked = from
+        .iter()
+        .zip(shown)
+        .filter_map(|(n, summary)| {
+            let line = &linking.iter().find(|l| l.from_id == n.id)?.line;
+            let (snippet, ranges) = line_hit(line, &key, true)?;
+            Some(api::NoteHit {
+                note: summary,
+                snippet,
+                ranges,
+            })
+        })
+        .collect();
+
+    let like = format!("%{}%", like_escaped(&key));
+    let mentioning = Note::query()
+        .filter(
+            Note::deleted_at.is_null()
+                & Note::id.ne(&note.id)
+                & db::raw!("lower(body) LIKE {like}")
+                & Note::id.is_not_in(
+                    db::table("note_links")
+                        .select(["from_id"])
+                        .filter(db::col("title_key").eq(&key)),
+                ),
+        )
+        .latest(Note::updated_at)
+        .limit(200)
+        .get()
+        .await?;
+    let mut hits = Vec::new();
+    let mut mentioned_notes = Vec::new();
+    for n in mentioning {
+        let found = (n.body.lines()).find_map(|l| line_hit(l, &key, false));
+        if let Some(hit) = found {
+            hits.push(hit);
+            mentioned_notes.push(n);
+            if hits.len() == MOST {
+                break;
+            }
+        }
+    }
+    let shown = summaries(&mentioned_notes).await?;
+    let mentioned = hits
+        .into_iter()
+        .zip(shown)
+        .map(|((snippet, ranges), note)| api::NoteHit {
+            note,
+            snippet,
+            ranges,
+        })
+        .collect();
+    Ok(api::NoteLinks { linked, mentioned })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headlines_lose_markdown_and_keep_their_marks() {
+        let raw = "\u{1}Roll\u{2} \u{1}back\u{2} with [[the runbook]] **now**\n`x`  ok";
+        let (text, ranges) = marked(raw);
+        assert_eq!(text, "Roll back with the runbook now x ok");
+        assert_eq!(ranges, vec![[0, 4], [5, 9]]);
+        let (line, ranges) = line_hit(
+            "  See [[Release 2.4 checklist]].",
+            "release 2.4 checklist",
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (line.as_str(), ranges),
+            ("See [[Release 2.4 checklist]].", vec![[4, 29]])
+        );
+        let (_, ranges) = line_hit(
+            "During the Release 2.4 checklist window",
+            "release 2.4 checklist",
+            false,
+        )
+        .unwrap();
+        assert_eq!(ranges, vec![[11, 32]]);
+        assert!(line_hit("prerelease 2.4 checklists", "release 2.4 checklist", false).is_none());
+    }
+}

@@ -14,6 +14,7 @@ name = "app"
 [workspace]
 
 [dependencies]
+ainkrad-lore = { path = "../../packages/rust/lore" }
 ainkrad-protocol = { path = "../../packages/rust/protocol" }
 # The machine link is a raw WebSocket (spike M0-5); the framework serves axum handlers.
 axum = { version = "0.8", features = ["ws"] }
