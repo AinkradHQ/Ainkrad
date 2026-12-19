@@ -62,9 +62,13 @@ pub struct Host {
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+    /// A password is stored for it (`auth: password`); the password itself is never sent back.
+    #[serde(default)]
+    pub has_password: bool,
 }
 
-/// How a host logs in. Passwords are never stored: `password` is typed at ssh's prompt.
+/// How a host logs in. With `password`, a stored password answers ssh's prompt once (see
+/// [`Host::has_password`]); otherwise, or when it is wrong, the person types it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HostAuth {
