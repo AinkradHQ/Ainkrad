@@ -13,7 +13,9 @@ struct LoreDrawer: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    row(LoreSymbol.all, "All Notes", on: model.place == .all) { model.showAll(.all) }
+                    row(LoreSymbol.all, "All Notes", on: model.place == .all && model.shelfFilter == .all) {
+                        model.showAll(.all)
+                    }
                     if let today = model.writing.first(where: \.isToday) {
                         row(
                             LoreSymbol.today, "Today", trailing: Date.now.formatted(.dateTime.weekday().day()),
@@ -76,6 +78,7 @@ struct LoreDrawer: View {
                 .scaleEffect(0.86)
                 .padding(.top, Space.s2)
         }
+        if !model.unfiled.isEmpty { unfiled }
         ForEach(model.folders) { folder in
             LoreFolderRow(folder: folder)
             if model.openFolders.contains(folder.id), !folder.isDaily {
@@ -96,6 +99,25 @@ struct LoreDrawer: View {
         }
         if model.renamingFolder == LoreModel.newFolderID {
             LoreFolderField(symbol: "folder", initial: "Untitled folder")
+        }
+    }
+
+    /// The notes in no folder, as a group that opens like a folder.
+    @ViewBuilder private var unfiled: some View {
+        let open = model.openFolders.contains(LoreModel.unfiledID)
+        Button {
+            model.toggleFolder(LoreModel.unfiledID)
+        } label: {
+            LoreRowLabel(
+                symbol: "tray", title: "Notes", trailing: "\(model.unfiled.count)", chevron: open)
+        }
+        .buttonStyle(.plain)
+        .help("Notes in no folder")
+        .coreContextMenu {
+            [CoreDropdownItem("New Note Here", symbol: "plus") { model.newNote(in: LoreModel.topLevel) }]
+        }
+        if open {
+            ForEach(model.unfiled) { note in LoreNoteRow(note: note, symbol: nil) }
         }
     }
 
@@ -220,10 +242,11 @@ struct LoreFolderRow: View {
             LoreFolderField(symbol: folder.symbol, initial: folder.name)
         } else {
             Button {
-                if folder.isDaily { model.showAll(.folder(folder.id)) } else { model.toggleFolder(folder.id) }
+                if folder.isDaily { model.showAll(.today) } else { model.toggleFolder(folder.id) }
             } label: {
                 LoreRowLabel(
                     symbol: folder.symbol, title: folder.name, trailing: count,
+                    on: folder.isDaily && model.place == .all && model.shelfFilter == .today,
                     chevron: folder.isDaily ? nil : model.openFolders.contains(folder.id),
                     drop: model.dropTarget == folder.id)
             }
@@ -246,8 +269,13 @@ struct LoreFolderRow: View {
     }
 
     private var menu: [CoreDropdownItem] {
+        // Daily holds day notes only: Today's Note there, not a plain note.
         var items = [
-            CoreDropdownItem("New Note in “\(folder.name)”", symbol: "plus") { model.newNote(in: folder.id) },
+            folder.isDaily
+                ? CoreDropdownItem("Today’s Note", symbol: LoreSymbol.today, note: LoreKey.today.keys) {
+                    model.openToday()
+                }
+                : CoreDropdownItem("New Note in “\(folder.name)”", symbol: "plus") { model.newNote(in: folder.id) },
             CoreDropdownItem("New Folder", symbol: "folder.badge.plus") { model.startNewFolder() },
             CoreDropdownItem("Rename", symbol: "pencil") { model.renamingFolder = folder.id },
         ]

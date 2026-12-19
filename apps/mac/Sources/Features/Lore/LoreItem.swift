@@ -34,7 +34,7 @@ struct NoteItem: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.folderID = folderID
-        self.title = LoreMarkdown.title(body) ?? "Untitled"
+        self.title = LoreMarkdown.saveTitle(body) ?? "Untitled"
         self.preview = LoreMarkdown.preview(body, lines: 3).joined(separator: " ")
         self.pinned = pinned
         self.version = version

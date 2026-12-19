@@ -1,3 +1,4 @@
+import AinkradEditor
 import AinkradKit
 import Foundation
 import Observation
@@ -47,7 +48,7 @@ final class CoreLoreSource: LoreSource {
     }
 
     func save(_ id: String, body: String, baseVersion: Int) async throws(CoreError) -> SaveOutcome {
-        let title = LoreModel.cleanTitle(LoreMarkdownTitle.of(body))
+        let title = LoreModel.cleanTitle(LoreMarkdown.saveTitle(body) ?? "")
         switch try await connection().saveNote(
             id, title: title.isEmpty ? "Untitled" : title, body: body, base: baseVersion)
         {
@@ -141,16 +142,6 @@ final class CoreLoreSource: LoreSource {
 
     /// The lists reload on their own (`CoreStores.follow`); nothing else is kept here.
     func heard(_ event: Event) {}
-}
-
-/// The title a body gives a note: its first heading, else its first line.
-enum LoreMarkdownTitle {
-    static func of(_ body: String) -> String {
-        if let first = body.components(separatedBy: "\n").first(where: { $0.hasPrefix("# ") }) {
-            return String(first.dropFirst(2))
-        }
-        return body.components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-    }
 }
 
 extension NoteItem {

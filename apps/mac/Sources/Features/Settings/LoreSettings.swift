@@ -35,11 +35,11 @@ struct LoreSettings: View {
                 hue: .accent, index: 1
             ) {
                 CoreSettingLine("Template", sub: "Edit it in the Templates folder.") {
+                    // By id, so renaming the template keeps it (an older setting by title still finds it).
                     CoreSelect(
-                        nil, selection: $template,
-                        options: (lore.templates.isEmpty ? [LoreWords.daily] : lore.templates.map(\.title)).map {
-                            CoreSelectOption($0, $0)
-                        },
+                        nil, selection: Binding(get: { lore.todayTemplate?.id ?? "" }, set: { template = $0 }),
+                        options: [CoreSelectOption("", "Daily (built in)")]
+                            + lore.templates.map { CoreSelectOption($0.id, $0.title) },
                         accessibilityLabel: "Today note template"
                     )
                     .frame(width: LoreLayout.settingsSelect)

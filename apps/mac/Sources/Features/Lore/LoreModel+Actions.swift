@@ -7,13 +7,15 @@ import Foundation
 extension LoreModel {
     // MARK: New
 
-    /// New Note: blank (⌘N) or from a template, in `folder` or where New Note puts it.
+    /// New Note: blank (⌘N) or from a template, in `folder` (`topLevel` for no folder) or where New Note puts it.
+    /// Daily holds only day notes: a note asked for there goes where New Note puts it.
     func newNote(template: String? = nil, in folder: String? = nil, title: String? = nil) {
-        let where_ = folder ?? newNoteFolder
-        let name = title ?? (template == nil ? "Untitled" : nil)
+        let asked = folder == Self.topLevel ? nil : folder ?? newNoteFolder
+        let place = self.folder(asked)?.isDaily == true ? newNoteFolder : asked
+        let name = title ?? templateTitle(template)
         Task {
             do throws(CoreError) {
-                let note = try await source.create(title: name ?? "Untitled", folder: where_, template: template)
+                let note = try await source.create(title: name, folder: place, template: template)
                 show(note, remember: true)
                 editor.focus()
             } catch {
@@ -22,7 +24,33 @@ extension LoreModel {
         }
     }
 
-    /// ⌘K's and a missing link's Create: a note titled `title`, in the open note's folder.
+    /// `newNote(in:)`'s word for no folder.
+    static let topLevel = ""
+
+    /// A template note's title, which Core puts in its `{{title}}`: today's date and the template's name
+    /// ("2026-12-19 Meeting"), so the heading reads as a note, never "Untitled".
+    func templateTitle(_ template: String?, now: Date = .now) -> String {
+        guard let template, let name = note(template)?.title else { return "Untitled" }
+        return "\(now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())) \(name)"
+    }
+
+    /// The `[[` picker's and the missing-link popover's Create: the note is made in the open note's folder while the
+    /// page stays on the note being written; the link turns solid once it exists.
+    func createLinked(_ title: String) {
+        let clean = LoreModel.cleanTitle(title)
+        guard !clean.isEmpty else { return }
+        let place = newNoteFolder
+        Task {
+            do throws(CoreError) {
+                let note = try await source.create(title: clean, folder: place, template: nil)
+                showToast(ToastItem("Made “\(note.title)” in \(folder(place)?.name ?? LoreWords.topLevel)"))
+            } catch {
+                showToast(ToastItem("Unable to make “\(clean)”. \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// ⌘K's Create: a note titled `title`, in the open note's folder, opened.
     func create(titled title: String) {
         let clean = LoreModel.cleanTitle(title)
         guard !clean.isEmpty else { return }
@@ -160,10 +188,14 @@ extension LoreModel {
         showToast(ToastItem("Copied [[\(note.title)]]"))
     }
 
-    /// Rename: the title is the note's first heading, so the page opens with it selected to type over.
+    /// Rename: the title is the note's first heading, so the page opens with its words selected to type over.
     func rename(_ id: String) {
         open(id)
-        editor.focus()
+        Task {
+            // The note's editor is in place once the page shows it.
+            try? await Task.sleep(for: .milliseconds(150))
+            editor.selectTitle()
+        }
     }
 
     /// Link on an unlinked mention: the mentioning note gets `[[title]]` where it said the title.
@@ -228,8 +260,11 @@ extension LoreModel {
                 if id == Self.newFolderID {
                     let folder = try await source.createFolder(named: clean)
                     openFolders.insert(folder.id)
-                } else {
+                } else if let old = folder(id)?.name, old != clean {
                     try await source.renameFolder(id, to: clean)
+                    undoToast("Renamed “\(old)” to “\(clean)”") { model in
+                        Task { try? await model.source.renameFolder(id, to: old) }
+                    }
                 }
             } catch {
                 showToast(ToastItem("Unable to name the folder. \(error.line)", kind: .error))

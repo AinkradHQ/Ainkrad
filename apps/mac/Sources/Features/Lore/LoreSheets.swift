@@ -66,7 +66,10 @@ private struct LoreConflictSheet: View {
             width: CoreSheetWidth.wide
         ) {
             HStack(alignment: .top, spacing: Space.s3) {
-                side("This Mac", detail: Date.now.formatted(.dateTime.hour().minute()), text: lines.mine, on: mine) {
+                side(
+                    "This Mac", detail: model.lastEditAt.formatted(.dateTime.hour().minute()), text: lines.mine,
+                    on: mine
+                ) {
                     mine = true
                 }
                 side(

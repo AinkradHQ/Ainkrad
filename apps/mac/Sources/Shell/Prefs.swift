@@ -163,8 +163,10 @@ enum Prefs {
 
     /// The folder New Note and ⌘K's Create note use outside a folder, by id; "" is the top level.
     static let loreDefaultFolder = Pref(key: "mac.lore.defaultFolder", initial: "")
-    /// The template the today note is made from, by its title.
-    static let loreTodayTemplate = Pref(key: "mac.lore.todayTemplate", initial: "Daily")
+    /// The template the today note is made from, by id ("" or an unknown one: Core's Daily; an older title still works).
+    static let loreTodayTemplate = Pref(key: "mac.lore.todayTemplate", initial: "")
+    /// The first-run hint under today's note was shown once.
+    static let loreHintShown = Pref(key: "mac.lore.hintShown", initial: false)
     /// Lore opens on today's note; off, on the last note open.
     static let loreOpenOnToday = Pref(key: "mac.lore.openOnToday", initial: true)
     static let loreLastNote = Pref(key: "mac.lore.lastNote", initial: "")

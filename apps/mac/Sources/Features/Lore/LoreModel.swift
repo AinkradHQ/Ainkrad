@@ -20,6 +20,8 @@ final class LoreModel {
     /// All Notes' filter tiles.
     enum ShelfFilter: Hashable, Sendable {
         case all, today, pinned
+        /// The notes in no folder (made with the default folder at the top level).
+        case unfiled
         case folder(String)
     }
     /// The page's save state, beside the breadcrumb.
@@ -46,6 +48,8 @@ final class LoreModel {
     private(set) var forwardStack: [String] = []
 
     var save = SaveState.saved
+    /// When this Mac last changed the page's text (the overlap sheet's time for "This Mac").
+    var lastEditAt = Date.now
     /// Core merged another device's change into the last save: the quiet notice.
     var merged: SaveOutcome.Merge?
     /// Both devices changed the same line: the sheet's two sides.
@@ -124,6 +128,12 @@ final class LoreModel {
         let templates = Set(folders.filter(\.isTemplates).map(\.id))
         return notes.filter { !templates.contains($0.folderID ?? "") }
     }
+    /// The today note's template (Settings, by id; an older setting by title), or nil for Core's Daily.
+    var todayTemplate: NoteItem? {
+        let chosen = Prefs.loreTodayTemplate.read(defaults)
+        return templates.first { $0.id == chosen } ?? templates.first { $0.title == chosen }
+    }
+
     var templates: [NoteItem] {
         guard let folder = folders.first(where: \.isTemplates) else { return [] }
         return notes.filter { $0.folderID == folder.id }.sorted { $0.title < $1.title }
@@ -148,7 +158,21 @@ final class LoreModel {
     }
 
     func folder(_ id: String?) -> NoteFolder? { id.flatMap { id in folders.first { $0.id == id } } }
-    func notes(in folder: String) -> [NoteItem] { notes.filter { $0.folderID == folder } }
+    /// A folder's notes; the templates by name, the others newest first.
+    func notes(in folder: String) -> [NoteItem] {
+        let list = notes.filter { $0.folderID == folder }
+        return self.folder(folder)?.isTemplates == true ? list.sorted { $0.title < $1.title } : list
+    }
+
+    /// Notes in no folder (or in one that is gone): their own shelf in All Notes and group in the drawer, so every
+    /// note has a home and the counts add up.
+    var unfiled: [NoteItem] {
+        let live = Set(folders.map(\.id))
+        return writing.filter { note in note.folderID.map { !live.contains($0) } ?? true }
+    }
+
+    /// The drawer's key for the unfiled group (it opens and closes like a folder).
+    static let unfiledID = "unfiled"
 
     var dailyFolder: NoteFolder? { folders.first(where: \.isDaily) }
 
@@ -186,14 +210,16 @@ final class LoreModel {
     }
 
     func openToday() {
-        let template = templates.first { $0.title == Prefs.loreTodayTemplate.read(defaults) }?.id
+        let template = todayTemplate?.id
         Task {
             do throws(CoreError) {
                 let today = try await source.today(template: template)
-                let fresh = todayID == nil && today.version == 1
+                let fresh = todayID == nil && today.version == 1 && !Prefs.loreHintShown.read(defaults)
                 todayID = today.id
                 show(today, remember: currentID != nil)
                 firstRun = fresh
+                // The hint is for the first run only, never again on a later launch or day.
+                if fresh { defaults.set(true, forKey: Prefs.loreHintShown.key) }
             } catch {
                 showToast(ToastItem("Unable to open today’s note. \(error.line)", kind: .error))
             }
@@ -284,12 +310,8 @@ final class LoreModel {
 
     /// The `[[` picker's rows: the notes whose titles match, best first.
     func linkCandidates(_ query: String) -> [LoreLinkCandidate] {
-        let pool = writing.filter { $0.id != currentID }
-        let ranked: [(NoteItem, Double)] =
-            query.isEmpty
-            ? pool.map { ($0, 0) }
-            : pool.compactMap { note in Fuzzy.score(note.title, query).map { (note, $0.score) } }
-        return ranked.sorted { $0.1 > $1.1 }.prefix(6).map { note, _ in
+        // Every note: the picker ranks them itself, by title, then by folder ("Title · Recipes").
+        writing.filter { $0.id != currentID }.map { note in
             LoreLinkCandidate(id: note.id, title: note.title, folder: folder(note.folderID)?.name)
         }
     }

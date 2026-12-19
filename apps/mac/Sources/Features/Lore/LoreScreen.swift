@@ -20,7 +20,8 @@ struct LoreScreen: View {
                     LoreDrawer(width: width).frame(width: width == .wide ? LoreLayout.drawer : LoreLayout.drawerMedium)
                         .transition(.opacity)
                 }
-                main(width).frame(maxWidth: .infinity, maxHeight: .infinity)
+                main(width, page: LoreLayout.pageWidth(proxy.size.width, pinned: pinned, width: width))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .overlay(alignment: .topLeading) {
                 if model.drawerShown && !pinned {
@@ -54,9 +55,9 @@ struct LoreScreen: View {
 
     private var focused: Bool { shell.takesKeys(.lore) }
 
-    @ViewBuilder private func main(_ width: LoreWidth) -> some View {
+    @ViewBuilder private func main(_ width: LoreWidth, page: CGFloat) -> some View {
         switch model.place {
-        case .page: LorePage(width: width).transition(.opacity)
+        case .page: LorePage(width: width, pageWidth: page).transition(.opacity)
         case .all: LoreShelf(width: width).transition(.opacity)
         case .trash: LoreTrash(width: width).transition(.opacity)
         }
@@ -113,6 +114,15 @@ enum LoreLayout {
     static let cardHeight: CGFloat = 156
     /// The page narrower than this drops the folder name, ⌘K's words and the word count from the top bar.
     static let compactTop: CGFloat = 760
+    /// Narrower than this, ⌘K's field is shorter, so the breadcrumb keeps its words.
+    static let mediumTop: CGFloat = 1000
+    static let fieldMedium: CGFloat = 200
+
+    /// The page's width in a window `window` wide: the window, less the pinned drawer and its gap.
+    static func pageWidth(_ window: CGFloat, pinned: Bool, width: LoreWidth) -> CGFloat {
+        guard pinned else { return window }
+        return window - (width == .wide ? drawer : drawerMedium) - Space.s3
+    }
     /// The dock's own height (its controls and padding; the compact one is the same) and its margin from the page's
     /// bottom: the text never ends under it.
     static let dock: CGFloat = MacSize.controlMd + Space.s1 * 2

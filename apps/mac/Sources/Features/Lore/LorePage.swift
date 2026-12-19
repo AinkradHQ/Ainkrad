@@ -7,17 +7,20 @@ import SwiftUI
 /// dock, and the slide-over beside it (a bottom sheet at 640). History's diff draws in the page.
 struct LorePage: View {
     let width: LoreWidth
+    /// The page's own width, from the window's (never measured from the content, which follows it): the top bar drops
+    /// words under 760 pt, and follows a live resize.
+    let pageWidth: CGFloat
     @Environment(LoreModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage(Prefs.loreFontSize) private var fontSize: String
     @AppStorage(Prefs.loreSpellCheck) private var spellCheck: Bool
     @AppStorage(Prefs.loreShowMarkers) private var showMarkers: Bool
-    @State private var pageWidth: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
             LoreTopBar(
-                compact: pageWidth < LoreLayout.compactTop, drawerButton: !model.drawerPinned || width == .narrow
+                compact: pageWidth < LoreLayout.compactTop, medium: pageWidth < LoreLayout.mediumTop,
+                drawerButton: !model.drawerPinned || width == .narrow
             )
             .padding(.horizontal, Space.s3).padding(.top, Space.s2)
             CoreSlideOver(
@@ -38,11 +41,6 @@ struct LorePage: View {
             }
         }
         .coreIsland()
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: {
-            pageWidth = $0
-        }
         .scaleEffect(model.opening == nil ? 1 : 0.985)
         .animation(Motion.calm(Motion.expo(0.32), reduce), value: model.currentID)
     }
@@ -90,7 +88,7 @@ struct LorePage: View {
             candidates: { [model] in model.linkCandidates($0) },
             exists: { [model] in model.noteTitled($0) != nil },
             open: { [model] in model.openLink($0) },
-            create: { [model] in model.create(titled: $0) })
+            create: { [model] in model.createLinked($0) })
         links.folder = model.folder(model.newNoteFolder)?.name
         return links
     }

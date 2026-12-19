@@ -154,7 +154,34 @@ struct LoreSlidePanel: View {
 
 /// Marked words in a line of text: a link underlined, a search match on the selection fill.
 enum LoreMarks {
-    static func underlined(_ line: String, _ marks: [Range<Int>]) -> AttributedString {
+    /// The line without its links' `[[`, `]]` and `|alias` markers, as the page shows it, and the marks moved to match.
+    static func unbracketed(_ line: String, _ marks: [Range<Int>]) -> (String, [Range<Int>]) {
+        let chars = Array(line)
+        var out: [Character] = []
+        var map: [Int] = []  // map[i]: where character i of `line` lands in `out`
+        var i = 0
+        while i < chars.count {
+            map.append(out.count)
+            if i + 1 < chars.count, (chars[i] == "[" && chars[i + 1] == "[") || (chars[i] == "]" && chars[i + 1] == "]")
+            {
+                map.append(out.count)
+                i += 2
+                continue
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        map.append(out.count)
+        let moved = marks.compactMap { mark -> Range<Int>? in
+            guard mark.lowerBound >= 0, mark.upperBound < map.count else { return nil }
+            let range = map[mark.lowerBound]..<map[mark.upperBound]
+            return range.isEmpty ? nil : range
+        }
+        return (String(out), moved)
+    }
+
+    static func underlined(_ raw: String, _ rawMarks: [Range<Int>]) -> AttributedString {
+        let (line, marks) = unbracketed(raw, rawMarks)
         var text = AttributedString(line)
         let count = text.characters.count
         for mark in marks where mark.lowerBound >= 0 && mark.upperBound <= count && !mark.isEmpty {

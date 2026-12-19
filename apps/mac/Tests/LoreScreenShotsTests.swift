@@ -113,6 +113,17 @@ struct LoreScreenShotsTests {
             await settle(300)
             try await draw(screen(m), "36-palette-nothing", width: 1400, night: night)
             m.paletteQuery = nil
+            // A note in no folder: its own shelf and drawer group (audit L-2).
+            m.newNote(in: LoreModel.topLevel, title: "Packing list")
+            await settle()
+            m.showAll(.all)
+            try await draw(screen(m), "28b-all-notes-unfiled", width: 1400, night: night, height: 1100)
+            m.openFolders.insert(LoreModel.unfiledID)
+            m.drawerShown = true
+            try await draw(screen(m), "17b-drawer-unfiled", width: 1400, night: night)
+            m.drawerShown = false
+            m.showAll(.today)
+            try await draw(screen(m), "29b-all-today", width: 1400, night: night)
             m.showAll(.folder("harbor"))
             try await draw(screen(m), "29-all-harbor", width: 1400, night: night)
             m.showAll(.folder("travel"))

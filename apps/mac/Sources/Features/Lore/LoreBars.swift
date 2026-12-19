@@ -6,6 +6,8 @@ import SwiftUI
 /// New Note. Narrower than 760 pt, the folder name, ⌘K's words and the word count go.
 struct LoreTopBar: View {
     let compact: Bool
+    /// ⌘K's field is shorter, so the breadcrumb keeps its words.
+    var medium = false
     let drawerButton: Bool
     @Environment(LoreModel.self) private var model
 
@@ -21,7 +23,7 @@ struct LoreTopBar: View {
             crumb
             LoreSaveStatus(words: !compact)
             Spacer(minLength: Space.s2)
-            LorePaletteButton(compact: compact)
+            LorePaletteButton(compact: compact, width: medium ? LoreLayout.fieldMedium : LoreLayout.field)
             NewNoteButton()
         }
         .frame(minHeight: MacSize.controlLg + Space.s3)
@@ -44,12 +46,27 @@ struct LoreTopBar: View {
     }
 }
 
-/// "Saved · 412 words", "Saving…", "Offline · saved on this Mac" (amber), "Couldn’t save" (red).
+/// "Saved · 412 words", "Saving…", "Offline · saved on this Mac" (amber), "Couldn’t save" (red). Offline or failed,
+/// a click tries again at once (Lore also tries every 30 seconds).
 struct LoreSaveStatus: View {
     let words: Bool
     @Environment(LoreModel.self) private var model
 
     var body: some View {
+        if model.save == .offline || model.save == .failed {
+            Button {
+                model.retry()
+            } label: {
+                status
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Try saving again now")
+        } else {
+            status
+        }
+    }
+
+    private var status: some View {
         HStack(spacing: Space.s1h) {
             switch model.save {
             case .saved:
@@ -80,8 +97,9 @@ struct LoreSaveStatus: View {
 
     private var help: String {
         switch model.save {
-        case .offline: "Lore keeps every change on this Mac and sends it to Core when you are back online"
-        case .failed: "Lore tries again every 30 seconds"
+        case .offline:
+            "Lore keeps every change on this Mac and sends it to Core when you are back online. Click to try now."
+        case .failed: "Lore tries again every 30 seconds. Click to try now."
         default: "Saved in Core: on every Mac, the CLI and AI Sessions"
         }
     }
@@ -100,6 +118,7 @@ struct LoreDrawerButton: View {
 /// "Go to a note or search ⌘K": looks like a field, opens ⌘K.
 struct LorePaletteButton: View {
     let compact: Bool
+    var width = LoreLayout.field
     @Environment(LoreModel.self) private var model
 
     var body: some View {
@@ -116,7 +135,7 @@ struct LorePaletteButton: View {
             }
             .coreFont(size: MacTextSize.body)
             .padding(.horizontal, Space.s2h)
-            .frame(width: compact ? nil : LoreLayout.field, height: MacSize.controlLg)
+            .frame(width: compact ? nil : width, height: MacSize.controlLg)
             .coreFieldSurface()
             .contentShape(coreShape(Radius.control))
         }
@@ -132,7 +151,7 @@ struct NewNoteButton: View {
 
     var body: some View {
         CoreSplitButton(
-            "New Note", symbol: "plus", kind: .prominent, size: .large, menu: menu, menuLabel: "New from a template"
+            "New Note", symbol: "plus", kind: .create, size: .large, menu: menu, menuLabel: "New from a template"
         ) { model.newNote() }
         .environment(\.coreKeycap, "⌘N")
         .help("A blank note (⌘N)")
@@ -168,9 +187,7 @@ struct LoreDock: View {
                 .help("Format")
             } else {
                 ForEach(tools, id: \.title) { tool in
-                    CoreIconButton(
-                        symbol: tool.symbol, label: tool.help, selected: model.editor.activeTools.contains(tool.tool)
-                    ) { apply(tool) }
+                    CoreIconButton(symbol: tool.symbol, label: tool.help, selected: lit(tool.tool)) { apply(tool) }
                 }
             }
             CoreDockGap()
@@ -195,7 +212,20 @@ struct LoreDock: View {
         }
     }
 
+    /// The caret's heading level, any of 1–3.
+    private var heading: Int? {
+        model.editor.activeTools.lazy.compactMap { if case .heading(let level) = $0 { level } else { nil } }.first
+    }
+
+    /// Heading lights on any heading; the others on themselves.
+    private func lit(_ tool: LoreTool) -> Bool {
+        if case .heading = tool { return heading != nil }
+        return model.editor.activeTools.contains(tool)
+    }
+
+    /// Heading on a heading takes its marker off, whatever its level; elsewhere it makes `## `.
     private func apply(_ tool: DockTool) {
+        if case .heading = tool.tool, let level = heading { return model.editor.apply(.heading(level)) }
         model.editor.apply(tool.tool)
     }
 

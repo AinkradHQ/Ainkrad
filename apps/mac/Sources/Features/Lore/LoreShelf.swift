@@ -52,9 +52,11 @@ struct LoreShelf: View {
     private var filters: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Space.half) {
+                // All counts every note once: Today (the Daily folder), Notes (no folder) and each folder add up to it.
                 tile("All", count: model.writing.count, .all)
-                tile("Today", count: -1, .today)
+                tile("Today", count: model.notes(in: model.dailyFolder?.id ?? "").count, .today)
                 tile("Pinned", count: model.pinned.count, .pinned)
+                if !model.unfiled.isEmpty { tile("Notes", count: model.unfiled.count, .unfiled) }
                 ForEach(model.folders.filter { !$0.isDaily }) { folder in
                     tile(folder.name, count: model.notes(in: folder.id).count, .folder(folder.id))
                 }
@@ -82,6 +84,12 @@ struct LoreShelf: View {
                 shelf(
                     "Today", sub: "\(Date.now.formatted(.dateTime.weekday().day().month())) · and pinned",
                     cards: (today.map { [($0, true)] } ?? []) + model.pinned.map { ($0, false) }, add: nil)
+                let loose = model.unfiled.filter { !$0.pinned && !$0.isToday }
+                if !loose.isEmpty {
+                    shelf(
+                        "Notes", sub: "\(LoreWords.notes(model.unfiled.count)) · in no folder",
+                        cards: loose.map { ($0, false) }, add: LoreModel.topLevel)
+                }
                 ForEach(model.folders.filter { $0.kind == nil && !model.notes(in: $0.id).isEmpty }) { folder in
                     let notes = model.notes(in: folder.id).filter { !$0.pinned }
                     if !notes.isEmpty {
@@ -95,6 +103,12 @@ struct LoreShelf: View {
                 shelf("Today", sub: LoreWords.notes(days.count), cards: days.map { ($0, $0.isToday) }, add: nil)
             case .pinned:
                 filtered("Pinned", model.pinned, folder: nil)
+            case .unfiled:
+                filtered("Notes", model.unfiled, folder: LoreModel.topLevel)
+            case .folder(let id) where model.folder(id)?.isDaily == true:
+                // Daily is Today's tile; it makes day notes only, so it offers no +.
+                let days = model.notes(in: id)
+                shelf("Today", sub: LoreWords.notes(days.count), cards: days.map { ($0, $0.isToday) }, add: nil)
             case .folder(let id):
                 filtered(model.folder(id)?.name ?? "Folder", model.notes(in: id), folder: id)
             }

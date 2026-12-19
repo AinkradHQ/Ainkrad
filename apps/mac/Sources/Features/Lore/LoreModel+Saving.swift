@@ -11,6 +11,7 @@ extension LoreModel {
     func edit(_ new: String) {
         guard new != text, currentID != nil else { return }
         text = new
+        lastEditAt = .now
         firstRun = false
         save = .saving
         retryTask?.cancel()
