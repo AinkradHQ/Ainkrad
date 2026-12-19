@@ -2,11 +2,22 @@
 //! `head` what Core holds now, `yours` what the client sent. Changes to different lines merge;
 //! changes to the same lines (or two insertions at one place) are regions to pick from. The line
 //! diff is `diffy`'s (Myers); the merge over it is ours, so the regions can be handed back.
+//!
+//! Notes are private text: `Merge` and `Region` print only sizes in `Debug`, and nothing here
+//! should be logged with its contents.
 
-use diffy::{DiffOptions, Line};
+use std::collections::HashMap;
+use std::fmt;
+
+use diffy::DiffOptions;
+
+/// The most line edits (lines inserted plus lines deleted) either side may be from the base.
+/// Myers' diff costs O((N + M) · D), so past this the merge hands back the whole note as one
+/// region instead of spending seconds of CPU under the note's lock.
+pub const EDIT_BUDGET: usize = 2000;
 
 /// What a merge came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Merge {
     /// Every change kept.
     Clean {
@@ -17,12 +28,29 @@ pub enum Merge {
         /// The line of `text` (from 0) where the first of `head`'s changes landed.
         head_at: Option<usize>,
     },
-    /// Both sides changed the same lines; nothing was merged.
+    /// Both sides changed the same lines (or too much to tell); nothing was merged.
     Overlap(Vec<Region>),
 }
 
+impl fmt::Debug for Merge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clean {
+                text,
+                head_lines,
+                head_at,
+            } => write!(
+                f,
+                "Clean {{ text: <{} bytes>, head_lines: {head_lines}, head_at: {head_at:?} }}",
+                text.len()
+            ),
+            Self::Overlap(regions) => f.debug_tuple("Overlap").field(regions).finish(),
+        }
+    }
+}
+
 /// Lines both sides changed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Region {
     /// Where it starts in `head`, from 1.
     pub line: usize,
@@ -32,6 +60,19 @@ pub struct Region {
     pub head: String,
     /// Those lines in `yours`.
     pub yours: String,
+}
+
+impl fmt::Debug for Region {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Region {{ line: {}, base: <{} bytes>, head: <{} bytes>, yours: <{} bytes> }}",
+            self.line,
+            self.base.len(),
+            self.head.len(),
+            self.yours.len()
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,13 +172,81 @@ pub fn merge(base: &str, head: &str, yours: &str) -> Merge {
             }
             clean(&text, head_lines, head_at)
         }
-        overlap => overlap,
+        Merge::Overlap(mut regions) => {
+            // Only the last region can reach the end: give it back each text's own ending.
+            if let Some(last) = regions.last_mut() {
+                for (text, source) in [
+                    (&mut last.base, base),
+                    (&mut last.head, head),
+                    (&mut last.yours, yours),
+                ] {
+                    if !ends(source)
+                        && text.ends_with('\n')
+                        && full(source).ends_with(text.as_str())
+                    {
+                        text.pop();
+                    }
+                }
+            }
+            Merge::Overlap(regions)
+        }
     }
+}
+
+/// Whether `a` becomes `b` in at most `budget` line edits: Myers' greedy forward pass over what
+/// is left without the common start and end, in O((N + M) · budget) time and O(budget) memory.
+/// A move off the grid only ever grows past `n` or `m`, so it never lands on `(n, m)`.
+fn within(a: &[&str], b: &[&str], budget: usize) -> bool {
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    let end = (a.iter().rev().zip(b.iter().rev()))
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (a, b) = (&a[..a.len() - end], &b[..b.len() - end]);
+    if a.len().abs_diff(b.len()) > budget {
+        return false;
+    }
+    let to = |n: usize| isize::try_from(n).unwrap_or(isize::MAX);
+    let (n, m) = (to(a.len()), to(b.len()));
+    let max = to(budget.min(a.len() + b.len()));
+    let mut v = vec![0isize; usize::try_from(2 * max + 3).unwrap_or(0)];
+    for d in 0..=max {
+        for k in (-d..=d).step_by(2) {
+            let i = usize::try_from(k + max + 1).unwrap_or(0);
+            let mut x = if k == -d || (k != d && v[i - 1] < v[i + 1]) {
+                v[i + 1]
+            } else {
+                v[i - 1] + 1
+            };
+            let mut y = x - k;
+            while x < n && y >= 0 && y < m && a[x.unsigned_abs()] == b[y.unsigned_abs()] {
+                x += 1;
+                y += 1;
+            }
+            v[i] = x;
+            if x == n && y == m {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The merge of three texts that each end in `\n` (or are empty).
 fn merge_lines(base: &str, head: &str, yours: &str) -> Merge {
     let lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let (head_lines, yours_lines): (Vec<&str>, Vec<&str>) = (
+        head.split_inclusive('\n').collect(),
+        yours.split_inclusive('\n').collect(),
+    );
+    if !within(&lines, &head_lines, EDIT_BUDGET) || !within(&lines, &yours_lines, EDIT_BUDGET) {
+        return Merge::Overlap(vec![Region {
+            line: 1,
+            base: base.to_owned(),
+            head: head.to_owned(),
+            yours: yours.to_owned(),
+        }]);
+    }
     let mut all = changes(base, head, Side::Head);
     all.extend(changes(base, yours, Side::Yours));
     all.sort_by_key(|c| (c.start, c.end, c.side == Side::Yours));
@@ -197,22 +306,24 @@ fn clean(text: &str, head_lines: u32, head_at: Option<usize>) -> Merge {
     }
 }
 
-/// Words added and removed from `old` to `new`, word by word.
+/// Words added and removed from `old` to `new`, as a multiset difference: O(n), never a diff.
+/// A word moved counts as neither.
 #[must_use]
 pub fn words_changed(old: &str, new: &str) -> (u32, u32) {
-    let words = |s: &str| {
-        s.split_whitespace()
-            .map(|w| format!("{w}\n"))
-            .collect::<String>()
-    };
-    let (old, new) = (words(old), words(new));
-    let patch = diffy::create_patch(&old, &new);
+    let mut count: HashMap<&str, i64> = HashMap::new();
+    for word in new.split_whitespace() {
+        *count.entry(word).or_default() += 1;
+    }
+    for word in old.split_whitespace() {
+        *count.entry(word).or_default() -= 1;
+    }
     let (mut added, mut removed) = (0u32, 0u32);
-    for line in patch.hunks().iter().flat_map(|h| h.lines()) {
-        match line {
-            Line::Insert(_) => added += 1,
-            Line::Delete(_) => removed += 1,
-            Line::Context(_) => {}
+    for n in count.into_values() {
+        let n32 = u32::try_from(n.unsigned_abs()).unwrap_or(u32::MAX);
+        if n > 0 {
+            added = added.saturating_add(n32);
+        } else {
+            removed = removed.saturating_add(n32);
         }
     }
     (added, removed)

@@ -5,5 +5,5 @@
 mod merge;
 mod text;
 
-pub use merge::{Merge, Region, merge, words_changed};
-pub use text::{Link, Tasks, links, plain, preview, tasks, utf16_len, word_count};
+pub use merge::{EDIT_BUDGET, Merge, Region, merge, words_changed};
+pub use text::{Link, Tasks, links, preview, tasks, utf16_len, word_count};

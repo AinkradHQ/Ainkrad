@@ -129,7 +129,7 @@ fn trivial_merges_take_the_changed_side() {
 /// either side inserted, and each region's `head` is what the head holds at its line.
 #[test]
 fn merges_are_symmetric_lose_nothing_and_point_at_the_head() {
-    let (mut cleans, mut overlaps) = (0, 0);
+    let (mut cleans, mut overlaps, mut through) = (0, 0, 0);
     for seed in 0..10_000u64 {
         let mut rng = Rng(seed);
         let base: Vec<String> = (0..rng.below(10)).map(|i| format!("l{i}")).collect();
@@ -144,6 +144,9 @@ fn merges_are_symmetric_lose_nothing_and_point_at_the_head() {
         let one = merge(&b, &h, &y);
         let other = merge(&b, &y, &h);
         assert_eq!(text(&one), text(&other), "seed {seed}");
+        if b != h && b != y && h != y {
+            through += 1;
+        }
         match &one {
             Merge::Clean { text, .. } => {
                 cleans += 1;
@@ -157,6 +160,26 @@ fn merges_are_symmetric_lose_nothing_and_point_at_the_head() {
                     assert!(
                         known.into_iter().any(|l| l == line),
                         "seed {seed}: glued {line:?} in {text:?}"
+                    );
+                }
+                // A base line either side deleted stays gone.
+                for line in &base {
+                    if !head.contains(line) || !yours.contains(line) {
+                        assert!(
+                            !lines.contains(&line.as_str()),
+                            "seed {seed}: {line} came back"
+                        );
+                    }
+                }
+                // Order holds: base lines, and each side's own lines, keep their order.
+                for side in [&base, &head, &yours] {
+                    let kept: Vec<&str> = (lines.iter().copied())
+                        .filter(|l| side.iter().any(|s| s == l))
+                        .collect();
+                    let mut want = side.iter().map(String::as_str).filter(|l| kept.contains(l));
+                    assert!(
+                        kept.iter().all(|l| want.next() == Some(*l)),
+                        "seed {seed}: order of {text:?}"
                     );
                 }
                 // The ending follows the side that changed it.
@@ -190,17 +213,171 @@ fn merges_are_symmetric_lose_nothing_and_point_at_the_head() {
         }
     }
     assert!(
-        cleans > 1000 && overlaps > 1000,
-        "{cleans} clean, {overlaps} overlaps"
+        cleans > 1000 && overlaps > 1000 && through > 5000,
+        "{cleans} clean, {overlaps} overlaps, {through} past the shortcuts"
     );
+}
+
+/// Edits to separate ranges (a kept line between them) always merge to both edits applied.
+#[test]
+fn edits_to_separate_ranges_merge_to_both() {
+    for seed in 0..5000u64 {
+        let mut rng = Rng(seed);
+        let n = 3 + rng.below(12);
+        let base: Vec<String> = (0..n).map(|i| format!("l{i}")).collect();
+        // [a1, b1) for one side, [a2, b2) for the other, with b1 < a2.
+        let a1 = rng.below(n - 2);
+        let b1 = a1 + rng.below(n - 2 - a1);
+        let a2 = b1 + 1 + rng.below(n - b1 - 1);
+        let b2 = a2 + rng.below(n - a2 + 1);
+        let swap = |range: (usize, usize), tag: &str, rng: &mut Rng| {
+            let new: Vec<String> = (0..rng.below(3)).map(|k| format!("{tag}-{k}")).collect();
+            let mut lines = base.clone();
+            lines.splice(range.0..range.1, new.clone());
+            (lines, new)
+        };
+        let (first, first_new) = swap((a1, b1), "p", &mut rng);
+        let (second, second_new) = swap((a2, b2), "q", &mut rng);
+        let mut want = base.clone();
+        want.splice(a2..b2, second_new);
+        want.splice(a1..b1, first_new);
+        let (b, x, y, w) = (join(&base), join(&first), join(&second), join(&want));
+        assert_eq!(
+            text(&merge(&b, &x, &y)),
+            Some(w.as_str()),
+            "seed {seed}: {b:?} {x:?} {y:?}"
+        );
+        assert_eq!(text(&merge(&b, &y, &x)), Some(w.as_str()), "seed {seed}");
+    }
+}
+
+/// Lines from a small repeating set, where the diff has many equal choices: merges stay
+/// symmetric, and a clean one holds only lines either side has.
+#[test]
+fn repeating_lines_merge_the_same_either_way() {
+    let words = ["", "-", "a"];
+    for seed in 0..5000u64 {
+        let mut rng = Rng(seed);
+        let n = rng.below(8);
+        let base: Vec<String> = (0..n).map(|_| words[rng.below(3)].to_owned()).collect();
+        let edited = |rng: &mut Rng| {
+            let mut lines = base.clone();
+            for _ in 0..1 + rng.below(3) {
+                let at = rng.below(lines.len() + 1);
+                if rng.below(2) == 0 && at < lines.len() {
+                    lines.remove(at);
+                } else {
+                    lines.insert(at, words[rng.below(3)].to_owned());
+                }
+            }
+            lines
+        };
+        let (head, yours) = (edited(&mut rng), edited(&mut rng));
+        let (b, h, y) = (join(&base), join(&head), join(&yours));
+        let one = merge(&b, &h, &y);
+        assert_eq!(text(&one), text(&merge(&b, &y, &h)), "seed {seed}");
+        if let Some(t) = text(&one) {
+            assert!(t.lines().all(|l| words.contains(&l)), "seed {seed}: {t:?}");
+            assert!(t.is_empty() || t.ends_with('\n'));
+        }
+    }
+}
+
+/// The budget check agrees with the edit distance from the longest common subsequence.
+#[test]
+fn the_edit_budget_counts_edits_exactly() {
+    for seed in 0..3000u64 {
+        let mut rng = Rng(seed);
+        let lines = |rng: &mut Rng| -> Vec<&str> {
+            (0..rng.below(9))
+                .map(|_| ["a", "b", "c"][rng.below(3)])
+                .collect()
+        };
+        let (a, b) = (lines(&mut rng), lines(&mut rng));
+        let mut lcs = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+        for i in 0..a.len() {
+            for j in 0..b.len() {
+                lcs[i + 1][j + 1] = if a[i] == b[j] {
+                    lcs[i][j] + 1
+                } else {
+                    lcs[i][j + 1].max(lcs[i + 1][j])
+                };
+            }
+        }
+        let d = a.len() + b.len() - 2 * lcs[a.len()][b.len()];
+        for budget in 0..12 {
+            assert_eq!(
+                super::within(&a, &b, budget),
+                d <= budget,
+                "seed {seed}: {a:?} {b:?} d {d} budget {budget}"
+            );
+        }
+    }
+}
+
+/// A full rewrite of a 1 MB note is handed back whole, fast, instead of diffed for minutes;
+/// a small edit on each side of the same note still merges.
+#[test]
+fn a_one_megabyte_rewrite_is_bounded() {
+    let note = |tag: &str| -> String {
+        (0..20_000)
+            .map(|i| format!("{tag} line {i} of a long note, with some words in it\n"))
+            .collect()
+    };
+    let (base, head, yours) = (note("b"), note("h"), note("y"));
+    assert!(base.len() > 1_000_000);
+    let started = std::time::Instant::now();
+    let Merge::Overlap(regions) = merge(&base, &head, &yours) else {
+        panic!("a rewrite on both sides can't merge");
+    };
+    assert_eq!((regions.len(), regions[0].line), (1, 1));
+    assert_eq!(words_changed(&base, &head), (20_000, 20_000));
+    let mut small_head = base.clone();
+    small_head.insert_str(0, "first\n");
+    let mut small_yours = base.clone();
+    small_yours.push_str("last\n");
+    let Merge::Clean { text, .. } = merge(&base, &small_head, &small_yours) else {
+        panic!("edits at both ends merge");
+    };
+    assert!(text.starts_with("first\n") && text.ends_with("last\n"));
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
 }
 
 #[test]
 fn words_changed_counts_words_not_lines() {
+    assert_eq!(
+        words_changed("a b c", "c b a"),
+        (0, 0),
+        "a move is no change"
+    );
     assert_eq!(
         words_changed("the old box keeps", "the new box keeps it"),
         (2, 1)
     );
     assert_eq!(words_changed("", "one two"), (2, 0));
     assert_eq!(words_changed("same", "same"), (0, 0));
+}
+
+/// A region at the end of a text without a final newline keeps that text's own ending, and a
+/// merge never prints note text in `Debug`.
+#[test]
+fn regions_keep_endings_and_debug_hides_text() {
+    let Merge::Overlap(regions) = merge("a\nb", "a\nsecret", "a\nC") else {
+        panic!("expected an overlap");
+    };
+    assert_eq!(
+        (
+            regions[0].base.as_str(),
+            regions[0].head.as_str(),
+            regions[0].yours.as_str()
+        ),
+        ("b", "secret", "C")
+    );
+    let shown = format!(
+        "{:?} {:?}",
+        Merge::Overlap(regions),
+        merge("a\n", "secret\n", "a\n")
+    );
+    assert!(!shown.contains("secret"), "{shown}");
 }

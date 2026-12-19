@@ -149,8 +149,7 @@ pub fn tasks(body: &str) -> Tasks {
 }
 
 /// A line as plain text: no block marker, `**`, backticks or link brackets (an alias shows).
-#[must_use]
-pub fn plain(line: &str) -> String {
+fn plain(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = unmarked(line);
     while let Some(open) = rest.find("[[") {
