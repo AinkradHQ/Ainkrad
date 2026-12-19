@@ -42,9 +42,12 @@ struct LoreCallsTests {
             """
         let plain = #"{"error":{"code":"conflict","message":"Restore it first."}}"#
         let core = try connection(ScriptedTransport([.json(409, overlap), .json(409, plain)]))
-        guard case .overlap(let head, let regions) = try await core.saveNote("not_1", title: "R", body: "x", base: 14)
+        guard
+            case .overlap(let head, let regions, let title) = try await core.saveNote(
+                "not_1", title: "R", body: "x", base: 14)
         else { throw Failure() }
-        #expect(head.summary.version == 15 && head.body == "- [ ] by Friday" && regions == 1)
+        #expect(head.summary.version == 15 && head.body == "- [ ] by Friday" && regions.map(\.line) == [1])
+        #expect(regions.first?.yours == "- [ ] noon" && regions.first?.head == "- [ ] by Friday" && title == nil)
         await #expect(throws: CoreError.conflict(message: "Restore it first.")) {
             _ = try await core.saveNote("not_1", title: "R", body: "x", base: 14)
         }
@@ -65,6 +68,21 @@ struct LoreCallsTests {
         #expect(bodies[1]["folder_id"] as? String == "" && bodies[1]["base_version"] == nil)
     }
 
+    /// Two renames from a stale base: no regions, the three titles.
+    @Test func aTitleClashComesWithItsThreeTitles() async throws {
+        let clash = """
+            {"error":{"code":"conflict","message":"Both renamed it."},"conflict":{"base_version":14,
+            "head":\(note(version: 15, body: "# Theirs")),"yours":"# Mine","regions":[],
+            "title":{"base":"Release","head":"Theirs","yours":"Mine"}}}
+            """
+        let core = try connection(ScriptedTransport([.json(409, clash)]))
+        guard
+            case .overlap(_, let regions, let title) = try await core.saveNote(
+                "not_1", title: "Mine", body: "# Mine", base: 14)
+        else { throw Failure() }
+        #expect(regions.isEmpty && title?.base == "Release" && title?.head == "Theirs" && title?.yours == "Mine")
+    }
+
     @Test func utf16RangesBecomeCharacterRanges() {
         // "🙂" is two UTF-16 units and one character.
         let text = "🙂 roll back now"
@@ -73,8 +91,10 @@ struct LoreCallsTests {
     }
 
     @Test func loreEventsReloadTheLoreLists() {
-        #expect(CoreStores.Part.reloaded(by: "note.updated") == [.notes, .trashedNotes, .noteFolders])
-        #expect(CoreStores.Part.reloaded(by: "note_folder.deleted").count == 3)
+        #expect(CoreStores.Part.reloaded(by: "note.updated") == [.notes])
+        #expect(CoreStores.Part.reloaded(by: "note.trashed") == [.notes, .trashedNotes])
+        #expect(CoreStores.Part.reloaded(by: "note.deleted") == [.trashedNotes])
+        #expect(CoreStores.Part.reloaded(by: "note_folder.deleted") == [.noteFolders])
         #expect(CoreStores.Part.reloaded(by: "host.updated").isEmpty)
     }
 

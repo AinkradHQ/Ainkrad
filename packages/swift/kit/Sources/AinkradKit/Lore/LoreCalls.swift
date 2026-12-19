@@ -8,6 +8,10 @@ public typealias NoteFolderRecord = Components.Schemas.NoteFolder
 public typealias NoteVersionRecord = Components.Schemas.NoteVersion
 public typealias NoteHitRecord = Components.Schemas.NoteHit
 public typealias MergedFrom = Components.Schemas.MergedFrom
+/// Where both sides changed the same lines: `line` in head's body (from 1), and those lines at the base, now, and as sent.
+public typealias OverlapRegion = Components.Schemas.NoteConflict.ConflictPayload.RegionsPayloadPayload
+/// Two different renames from a stale base: the title at the base, now, and as sent.
+public typealias TitleClash = Components.Schemas.NoteConflict.ConflictPayload.TitlePayload
 
 extension NoteSummary: Identifiable {}
 extension NoteFolderRecord: Identifiable {}
@@ -46,7 +50,8 @@ public enum NoteSaved: Sendable, Equatable {
     case saved(Note)
     /// Nothing was saved: Core's current note (`head`) and the overlapping regions. Resolve by saving the chosen text
     /// with `head`'s version as the base.
-    case overlap(head: Note, regions: Int)
+    /// `regions` is empty when only the title clashed (`title`).
+    case overlap(head: Note, regions: [OverlapRegion], title: TitleClash? = nil)
 }
 
 extension LiveStore.Rules where Record == NoteSummary {
@@ -112,7 +117,7 @@ extension CoreConnection {
             case .ok(let ok): return .saved(try ok.body.json)
             case .conflict(let conflict):
                 let answer = try conflict.body.json.conflict
-                return .overlap(head: answer.head, regions: answer.regions.count)
+                return .overlap(head: answer.head, regions: answer.regions, title: answer.title)
             case let other: return .saved(try other.ok.body.json)
             }
         }

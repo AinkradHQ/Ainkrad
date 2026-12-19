@@ -157,9 +157,15 @@ public final class CoreStores {
     enum Part: CaseIterable, Sendable {
         case sessions, projects, runners, logins, github, terminals, hosts, sshKeys, notes, trashedNotes, noteFolders
 
-        /// The parts an event changes without carrying the record: they are loaded again.
+        /// The lists an event changes without carrying the record: only those are loaded again.
         static func reloaded(by kind: String) -> [Part] {
-            kind.hasPrefix("note.") || kind.hasPrefix("note_folder.") ? [.notes, .trashedNotes, .noteFolders] : []
+            switch kind {
+            case "note.created", "note.updated": [.notes]
+            case "note.trashed", "note.restored": [.notes, .trashedNotes]
+            case "note.deleted": [.trashedNotes]
+            case _ where kind.hasPrefix("note_folder."): [.noteFolders]
+            default: []
+            }
         }
     }
 
