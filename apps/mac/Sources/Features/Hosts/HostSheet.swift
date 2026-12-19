@@ -88,6 +88,8 @@ struct HostSheet: View {
             CoreChip(HostWords.keyChip(f.auth, keys: model.keys), compact: true)
         }
         .padding(Space.s3)
+        // The names in the primary ink, not the sheet's quiet tint: they are what was typed.
+        .foregroundStyle(GlassInk.primary)
         .background(GlassInk.well, in: coreShape(Radius.cardMac))
         .accessibilityElement(children: .combine)
     }
@@ -134,7 +136,8 @@ struct HostSheet: View {
         let auth = draft.fields.auth
         return VStack(alignment: .leading, spacing: Space.s2) {
             CoreFieldLabel("Sign in")
-            HStack(spacing: Space.s2) {
+            // Side by side at one height, the taller's: the selected tile never stands out by size.
+            HStack(alignment: .top, spacing: Space.s2) {
                 tile("key", symbol: "key", detail: "This Mac’s keys, or one kept in Ainkrad", on: auth != .password) {
                     $0.fields.auth = .agent
                 }
@@ -142,6 +145,7 @@ struct HostSheet: View {
                     $0.fields.auth = .password
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             if auth == .password {
                 Label("ssh asks for it when you connect; Ainkrad never stores it.", systemImage: "info.circle")
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
@@ -157,7 +161,7 @@ struct HostSheet: View {
         Button {
             if !on { model.editDraft(pick) }
         } label: {
-            ScopeTile(symbol: symbol, name: name, detail: detail, hue: .accent, on: on)
+            ScopeTile(symbol: symbol, name: name, detail: detail, hue: .accent, on: on, fillsHeight: true)
         }
         .buttonStyle(CoreQuietPressStyle())
         .accessibilityLabel(name.capitalized)
