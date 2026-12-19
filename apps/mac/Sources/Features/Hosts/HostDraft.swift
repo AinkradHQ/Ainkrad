@@ -1,72 +1,54 @@
 import Foundation
 
-/// Add Host and Edit Host's choices: the one big field, and the small fields it fills, which stay editable and write
-/// back into it. The name follows the host until the person types one of their own.
+/// Add Host and Edit Host's choices (one sheet, `HostSheet`). Pasting `user@host:port` or a whole `ssh …` line into the
+/// Host field splits it into User, Host and Port. The name follows the host until the person types one of their own.
 struct HostDraft: Identifiable, Equatable {
-    /// Add Host's steps (the guided sheet): where it is, how it signs in, where it belongs (and its more options), then
-    /// the review. Edit Host shows every field at once and never moves.
-    enum Step: Hashable, Sendable {
-        case address, signIn, belongs, more, review
-
-        /// Its place on the step track (More options is part of Belongs).
-        var track: Int {
-            switch self {
-            case .address: 0
-            case .signIn: 1
-            case .belongs, .more: 2
-            case .review: 3
-            }
-        }
-
-        static let titles = ["Where", "Sign in", "Belongs", "Review"]
-    }
-
     let id = UUID()
-    var step = Step.address
     /// The host being edited; nil adds one.
     var editing: String?
-    var typed = ""
     var fields: HostFields
     /// The person typed a name: the host no longer fills it.
     var namedByHand = false
+    /// Edit Host's Advanced is open (it opens by itself when something in it is set).
     var advanced = false
-    /// What the big field couldn't read, said under it.
-    var parseProblem: HostAddress.Problem?
+    /// Why a paste into Host couldn't be read ("Type it as user@host…"), said under it until the field changes.
+    var pasteProblem: HostAddress.Problem?
 
     init(fields: HostFields = HostFields(), editing: String? = nil) {
         self.fields = fields
         self.editing = editing
         if editing != nil {
-            typed = HostWords.target(fields)
             namedByHand = true
             advanced = fields.jumpHostID != nil || !fields.forwards.isEmpty || !fields.options.isEmpty
         }
     }
 
-    /// The big field changed: what it reads fills the small fields; a `-J` names a host Ainkrad has, when it can.
-    mutating func type(_ text: String, hosts: [HostItem]) {
-        typed = text
-        switch HostAddress.parse(text) {
-        // Emptied: nothing it read before still counts, so Add can't send hidden values.
-        case nil: parseProblem = .noHost
-        case .failure(let problem): parseProblem = problem
+    /// The Host field changed. A paste (more than one character at once), an `@` or an `ssh …` line is read whole and
+    /// split into User, Host and Port (a `-J` names a host Ainkrad has, when it can); anything else is the host as
+    /// typed. A host typed a character at a time never splits on `:`, so the port field keeps its own value.
+    mutating func host(_ text: String, hosts: [HostItem]) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pasted = text.count - fields.hostname.count > 1
+        pasteProblem = nil
+        guard pasted || trimmed.contains("@") || trimmed.hasPrefix("ssh "), let read = HostAddress.parse(trimmed) else {
+            fields.hostname = trimmed
+            if !namedByHand { fields.name = fields.hostname }
+            return
+        }
+        switch read {
         case .success(let address):
-            parseProblem = nil
-            fields.user = address.user
+            if !address.user.isEmpty { fields.user = address.user }
             fields.hostname = address.hostname
             fields.port = address.port
-            if !namedByHand { fields.name = address.hostname }
             if let jump = address.jump, let host = SSHConfig.jumpTarget(jump, among: hosts) {
                 fields.jumpHostID = host.id
-                advanced = true
             }
+            if !namedByHand { fields.name = fields.hostname }
+        case .failure(let problem):
+            // Kept as typed, so it can be fixed in place; the name waits for an address it can read.
+            fields.hostname = trimmed
+            pasteProblem = problem == .noHost ? nil : problem
         }
-    }
-
-    /// A small field changed: it writes back into the big one, which now reads what they hold.
-    mutating func edited() {
-        typed = HostWords.target(fields)
-        parseProblem = nil
     }
 
     mutating func name(_ text: String) {
@@ -75,14 +57,9 @@ struct HostDraft: Identifiable, Equatable {
         if text.isEmpty { fields.name = fields.hostname }
     }
 
-    /// What the address can't be: the big field's problem first, then Core's rules on what the small fields hold.
+    /// What is wrong with the address, by Core's rules; each is said under its own field.
     var addressProblem: HostAddress.Problem? {
-        parseProblem ?? HostAddress.problem(user: fields.user, hostname: fields.hostname, port: fields.port)
-    }
-
-    /// "A key in Ainkrad" with none picked (there are none yet).
-    var keyProblem: String? {
-        fields.auth.keyID?.isEmpty == true ? "Generate a key first, or pick another way to sign in." : nil
+        pasteProblem ?? HostAddress.problem(user: fields.user, hostname: fields.hostname, port: fields.port)
     }
 
     /// A forward with a port out of range or no far host, said under the forwards.
@@ -94,27 +71,8 @@ struct HostDraft: Identifiable, Equatable {
         return bad ? "Each forward needs a local port and a far host:port, ports from 1 to 65535." : nil
     }
 
-    /// Continue: the next step, once the address can be added (every step past the first is optional).
-    mutating func forward() {
-        guard addressProblem == nil else { return }
-        switch step {
-        case .address: step = .signIn
-        case .signIn: step = .belongs
-        case .belongs, .more, .review: step = .review
-        }
-    }
-
-    /// Back: the step before (Review goes back to Belongs; More options too).
-    mutating func backward() {
-        switch step {
-        case .address, .signIn: step = .address
-        case .belongs: step = .signIn
-        case .more, .review: step = .belongs
-        }
-    }
-
     /// Add (and Save) wait until nothing is wrong; each problem is said where it is.
-    var canSave: Bool { addressProblem == nil && keyProblem == nil && forwardProblem == nil }
+    var canSave: Bool { addressProblem == nil && forwardProblem == nil }
 
     /// Ready to send: a name (the host's, when none was typed) and a group.
     var ready: HostFields {

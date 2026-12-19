@@ -132,7 +132,7 @@ struct HostsModelTests: TerminalFixtures {
         model.openTerminal = { opened = $0 }
         model.add()
         var draft = try #require(model.draft)
-        draft.type("ops@new-box:2201", hosts: model.hosts)
+        draft.host("ops@new-box:2201", hosts: model.hosts)
         model.draft = draft
         model.save(connecting: true)
         try await until { opened != nil }

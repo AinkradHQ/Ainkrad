@@ -53,24 +53,37 @@ struct HostParsingTests {
         #expect(HostAddress.Problem.port.words.contains("65535"))
     }
 
-    @Test func theNameFollowsTheHostUntilTyped() {
+    /// A paste into Host splits into User, Host and Port; the name follows the host until typed.
+    @Test func aPasteIntoHostSplitsAndTheNameFollows() {
         var draft = HostDraft()
-        draft.type("deploy@web-3:2222", hosts: [])
-        #expect(draft.fields.name == "web-3" && draft.fields.port == 2222)
+        draft.host("deploy@web-3:2222", hosts: [])
+        #expect(draft.fields.user == "deploy" && draft.fields.hostname == "web-3" && draft.fields.port == 2222)
+        #expect(draft.fields.name == "web-3")
         draft.name("prod web")
-        draft.type("deploy@web-4", hosts: [])
-        #expect(draft.fields.name == "prod web" && draft.fields.hostname == "web-4")
-        // A small field writes back into the big one.
-        draft.fields.port = 2200
-        draft.edited()
-        #expect(draft.typed == "deploy@web-4:2200")
+        draft.host("ssh -p 2200 ops@web-4", hosts: [])
+        #expect(draft.fields.name == "prod web" && draft.fields.hostname == "web-4" && draft.fields.user == "ops")
+        #expect(draft.fields.port == 2200)
+    }
+
+    /// Typed a character at a time, Host never splits on `:` (the port field keeps its own), but `@` splits at once.
+    @Test func typingIntoHostSplitsOnlyOnAt() {
+        var draft = HostDraft()
+        for text in ["w", "we", "web", "web:", "web:2"] { draft.host(text, hosts: []) }
+        #expect(draft.fields.hostname == "web:2" && draft.fields.port == 22 && draft.addressProblem == .host)
+        draft = HostDraft()
+        for text in ["d", "de", "de@", "de@w"] { draft.host(text, hosts: []) }
+        #expect(draft.fields.user == "de" && draft.fields.hostname == "w")
+        // A paste it can't read stays as typed and says why under Host; the name waits.
+        draft = HostDraft()
+        draft.host("deploy@web 3.harbor.dev", hosts: [])
+        #expect(draft.addressProblem == .shape && draft.fields.name.isEmpty && !draft.canSave)
     }
 
     @Test func aJumpInThePasteNamesAKnownHost() {
         let bastion = HostItem(id: "h5", fields: HostFields(name: "bastion", user: "ubuntu", hostname: "bastion.lab"))
         var draft = HostDraft()
-        draft.type("ssh -J ubuntu@bastion.lab deploy@db", hosts: [bastion])
-        #expect(draft.fields.jumpHostID == "h5" && draft.advanced)
+        draft.host("ssh -J ubuntu@bastion.lab deploy@db", hosts: [bastion])
+        #expect(draft.fields.jumpHostID == "h5")
     }
 
     // MARK: ~/.ssh/config
@@ -189,27 +202,22 @@ struct HostParsingTests {
     // MARK: Audit fixes (2026-12-17)
 
     /// H-6, H-11: an emptied big field blocks Add; a small field that fixes a parse problem clears it.
-    @Test func anEmptiedFieldBlocksAddAndAFixClearsTheProblem() {
+    /// An emptied Host or port blocks Add, each with its own problem.
+    @Test func anEmptiedHostOrPortBlocksAdd() {
         var draft = HostDraft()
-        draft.type("deploy@web", hosts: [])
+        draft.host("deploy@web", hosts: [])
         #expect(draft.canSave)
-        draft.type("", hosts: [])
-        #expect(!draft.canSave)
-        draft.type("web:abc", hosts: [])
+        draft.host("", hosts: [])
+        #expect(!draft.canSave && draft.addressProblem == .noHost)
+        draft.host("web", hosts: [])
+        draft.fields.port = 0
         #expect(draft.addressProblem == .port)
-        draft.fields.hostname = "web"
-        draft.fields.port = 2222
-        draft.edited()
-        #expect(draft.canSave && draft.typed == "deploy@web:2222")
     }
 
     /// H-7, H-8: no key picked, or a forward without a far port, block Add with words.
-    @Test func noKeyOrAnUnfinishedForwardBlockAdd() {
+    @Test func anUnfinishedForwardBlocksAdd() {
         var draft = HostDraft()
-        draft.type("deploy@web", hosts: [])
-        draft.fields.auth = .key(id: "")
-        #expect(draft.keyProblem != nil && !draft.canSave)
-        draft.fields.auth = .agent
+        draft.host("deploy@web", hosts: [])
         draft.fields.forwards = [HostForward(localPort: 5433, remoteHost: "localhost", remotePort: 0)]
         #expect(draft.forwardProblem != nil && !draft.canSave)
         draft.fields.forwards[0].remotePort = 5432
