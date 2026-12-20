@@ -11,6 +11,8 @@ final class SettingsModel {
     let thisMac: ThisMacModel
     let logins: LoginsModel
     let gitHub: GitHubModel
+    /// General → Backups: Core's database backups.
+    let backups: BackupsModel
     /// The row that just changed, on any page.
     let flash: RowFlash
     /// A sheet asked for from outside Logins (Machines' Log In…, the debug walk), opened by Logins once it shows.
@@ -34,6 +36,7 @@ final class SettingsModel {
         thisMac = ThisMacModel(context: context, setup: setup)
         logins = LoginsModel(context: context)
         gitHub = GitHubModel(context: context)
+        backups = BackupsModel(context: context)
         logins.deviceID = { [thisMac] in thisMac.me?.id }
         thisMac.onLeave = { [logins, gitHub, flash] in
             logins.reset()

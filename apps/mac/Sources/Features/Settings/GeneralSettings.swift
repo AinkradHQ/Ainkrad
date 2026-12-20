@@ -2,11 +2,15 @@ import AinkradUI
 import ServiceManagement
 import SwiftUI
 
-/// General: This Core, Startup, Notifications and Updates, each with its live picture (the mockup's `generalHTML`).
+/// General: This Core, its Backups, Startup, Notifications and Updates; most with a live picture (the mockup's
+/// `generalHTML`).
 struct GeneralSettings: View {
+    @Environment(SettingsModel.self) private var model
+
     var body: some View {
         VStack(spacing: Space.s4) {
             ThisCoreSection()
+            BackupsSection(model: model.backups)
             StartupSection()
             NotificationsSection()
             UpdatesSection()
@@ -147,7 +151,7 @@ private struct StartupSection: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        GlassSection("Startup", sub: "When Ainkrad opens", symbol: "power", hue: .accent, index: 1) {
+        GlassSection("Startup", sub: "When Ainkrad opens", symbol: "power", hue: .accent, index: 2) {
             CorePreviewSplit {
                 SwitchLine(
                     title: "Open Ainkrad at login", sub: "It opens in the background, ready when you are.",
@@ -179,7 +183,7 @@ private struct StartupSection: View {
 private struct NotificationsSection: View {
     var body: some View {
         GlassSection(
-            "Notifications", sub: "When Ainkrad tells you about an AI Session", symbol: "bell", hue: .accent, index: 2
+            "Notifications", sub: "When Ainkrad tells you about an AI Session", symbol: "bell", hue: .accent, index: 3
         ) {
             VStack(alignment: .leading, spacing: Space.s1) {
                 AlertSwitches(kinds: [.needsYou, .finished, .failed])
@@ -257,7 +261,7 @@ private struct UpdatesSection: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        GlassSection("Updates", sub: "New versions of the app", symbol: "arrow.down.to.line", hue: .accent, index: 3) {
+        GlassSection("Updates", sub: "New versions of the app", symbol: "arrow.down.to.line", hue: .accent, index: 4) {
             CorePreviewSplit {
                 // Kept for Sparkle, which reads it from the first release (E4).
                 SwitchLine(
