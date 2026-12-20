@@ -13,8 +13,10 @@ import Testing
 @MainActor
 struct LoreEditorShotsTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
-    /// Only the scenes whose names hold these words (`AINKRAD_SHOTS_ONLY=17`), to look again at one.
-    nonisolated static let only = ProcessInfo.processInfo.environment["AINKRAD_SHOTS_ONLY"]
+    /// Only the scenes whose names start with one of these (`AINKRAD_SHOTS_ONLY=00,07`), to look again at some.
+    nonisolated static let only = ProcessInfo.processInfo.environment["AINKRAD_SHOTS_ONLY"]?.split(separator: ",")
+
+    nonisolated static func wanted(_ name: String) -> Bool { only?.contains { name.hasPrefix($0) } ?? true }
 
     /// What each scene does on the page before its picture: the page's own events, as a person's would be.
     static let prelude = """
@@ -148,7 +150,7 @@ struct LoreEditorShotsTests {
     @Test(.enabled(if: folder != nil)) func everyEditorSceneAtEachWidth() async throws {
         for night in [true, false] {
             for width: CGFloat in [1400, 900, 640] {
-                for (name, setup, _) in Self.scenes where Self.only.map(name.contains) ?? true {
+                for (name, setup, _) in Self.scenes where Self.wanted(name) {
                     let model = LoreModel(source: PreviewLoreSource(), defaults: Scratch().defaults, pending: .memory)
                     model.open("kick")
                     await settle()
@@ -157,7 +159,7 @@ struct LoreEditorShotsTests {
                     try await picture(model, name, width: width, night: night)
                 }
                 // History's diff: a version of the Release checklist, its changes on green and red wells.
-                guard Self.only.map("22-history-diff".contains) ?? true else { continue }
+                guard Self.wanted("22-history-diff") else { continue }
                 let model = LoreModel(source: PreviewLoreSource(), defaults: Scratch().defaults, pending: .memory)
                 model.open("rel")
                 await settle()
