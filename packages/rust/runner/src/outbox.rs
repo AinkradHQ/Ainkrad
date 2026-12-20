@@ -74,6 +74,9 @@ pub struct Meta {
     pub acp_id: String,
     /// Where it stands.
     pub state: SessionState,
+    /// The agent gets the notes tools (`SessionStart::notes`).
+    #[serde(default)]
+    pub notes: bool,
 }
 
 /// The sessions' rows on their way to Core.

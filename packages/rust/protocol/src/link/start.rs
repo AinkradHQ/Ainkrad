@@ -53,6 +53,10 @@ pub struct SessionStart {
     /// Put before every branch name the agent makes, like `ahmed/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_prefix: Option<String>,
+    /// The owner lets AI Sessions use their notes: the machine gives the agent the notes tools
+    /// (`ainkrad mcp`) in `session/new`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notes: bool,
 }
 
 /// One repo of a session across repos.

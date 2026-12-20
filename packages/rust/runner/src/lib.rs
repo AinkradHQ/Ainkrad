@@ -14,6 +14,7 @@ pub mod join;
 pub mod link;
 pub mod logins;
 pub mod machine;
+pub mod mcp;
 pub mod outbox;
 mod requests;
 pub mod service;

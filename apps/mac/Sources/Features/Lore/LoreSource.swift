@@ -49,4 +49,9 @@ protocol LoreSource: AnyObject {
     /// Removes the folder; its notes move to Trash. `restoreFolder` is its Undo.
     func deleteFolder(_ id: String) async throws(CoreError)
     func restoreFolder(_ id: String) async throws(CoreError)
+
+    /// Whether AI Sessions may search, read and write notes, as Core keeps it.
+    func aiAccess() async throws(CoreError) -> Bool
+    /// Turns AI Sessions' notes tools on or off; returns the setting as it now is.
+    func setAIAccess(_ on: Bool) async throws(CoreError) -> Bool
 }

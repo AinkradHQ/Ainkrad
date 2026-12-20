@@ -56,6 +56,7 @@ fn start(agent: &str) -> (SessionId, Down) {
         github: None,
         resume: None,
         branch_prefix: None,
+        notes: false,
     };
     (id, Down::SessionStart(Box::new(start)))
 }
@@ -388,6 +389,7 @@ async fn saves_at_once_each_land_whole() {
         mode: Some(mode),
         acp_id: "acp".into(),
         state: SessionState::Waiting,
+        notes: false,
     };
     let logs = Logs::default();
     std::thread::scope(|scope| {

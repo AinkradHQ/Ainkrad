@@ -10,24 +10,8 @@
 [[ "${1:-}" =~ ^(-h|--help|help)$ ]] && { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 cd "$ROOT" || exit 1
 
-free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
-# until_ <seconds> <command…>: retries the command every half second until it succeeds.
-until_() {
-  local tries=$(($1 * 2)); shift
-  for _ in $(seq 1 "$tries"); do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done
-  return 1
-}
-fail() {
-  miss "$*"
-  for log in core machine; do [ -f "$T/$log.log" ] && { hint "--- $log.log (last 30 lines)"; tail -30 "$T/$log.log"; }; done
-  exit 1
-}
-pass() { ok "$*"; }
-# done_with <pid>: waits up to 30 s for a command to end, then stops it.
-done_with() {
-  until_ 30 bash -c "! kill -0 $1" || kill "$1" 2>/dev/null
-  wait "$1" 2>/dev/null || true
-}
+# shellcheck source=e2e/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/e2e/lib.sh"
 
 step "Postgres"
 "$ROOT/scripts/run.sh" db >/dev/null
@@ -44,31 +28,7 @@ T="$(mktemp -d)"; db="ainkrad_e2e_$$"; port="$(free_port)"; repo_port="$(free_po
 url="http://127.0.0.1:$port"
 export AINKRAD_CLI_CONFIG="$T/cli.json" AINKRAD_MACHINE_DIR="$T/machine"
 core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid="" term_pids="" sshd=""
-cleanup() {
-  # shellcheck disable=SC2086 # unset pids drop out
-  kill $term_pids $run_pid $second_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
-  [ -n "$sshd" ] && docker rm -f "$sshd" >/dev/null 2>&1
-  docker exec ainkrad-pg dropdb --if-exists -U postgres "$db" >/dev/null 2>&1
-  rm -rf "$T"
-}
 trap cleanup EXIT
-core_env() { env DATABASE_URL="postgres://postgres@127.0.0.1/$db" SERVER_PORT="$port" APP_URL="$url" "$@"; }
-start_core() {
-  # One subshell that becomes Core, so $! is Core itself and kill -9 reaches it.
-  (cd apps/core && exec env DATABASE_URL="postgres://postgres@127.0.0.1/$db" SERVER_PORT="$port" APP_URL="$url" "$core_bin") \
-    >> "$T/core.log" 2>&1 & core_pid=$!
-  until_ 60 curl -sf "$url/api/health" || fail "Core didn't start"
-}
-# py <expression>: evaluates it with `d` = the JSON on stdin, and prints it.
-py() { python3 -c "import json, sys; d = json.load(sys.stdin); print($1)"; }
-online() { [ "$("$A" machines --json | py 'any(m["name"] == "e2e-machine" and m["online"] for m in d)')" = True ]; }
-start_machine() {
-  "$A" machine run >> "$T/machine.log" 2>&1 & machine_pid=$!
-  until_ 60 online || fail "the machine didn't come online"
-}
-session() { "$A" api GET "/sessions/$1"; }
-state_is() { [ "$(session "$1" | py 'd["state"]')" = "$2" ]; }
-asking() { [ "$(session "$1" | py '(d.get("pending_ask") or {}).get("tool_call", {}).get("title")')" = "$2" ]; }
 
 step "1. Core on an empty database; ainkrad core pair prints a code"
 docker exec ainkrad-pg createdb -U postgres "$db" || fail "couldn't create $db"
@@ -409,99 +369,7 @@ done_with "$term_pids"; term_pids=""
 ssh-keygen -F "[127.0.0.1]:$ssh_port" -f "$T/known_hosts" >/dev/null || fail "the accepted host key wasn't kept in $T/known_hosts"
 pass "a new host key is asked in the terminal; the stored password logs in after it"
 
-step "12. lore: two devices edit one note (merge, then a 409), search, a backlink, Trash, versions"
-# call_to <file> <token> <METHOD> <path> [json]: prints the status; the answer goes to <file>.
-call_to() {
-  curl -s -o "$1" -w '%{http_code}' -X "$3" -H "authorization: Bearer $2" \
-    -H 'content-type: application/json' "$url/api$4" ${5:+--data "$5"}
-}
-# lore_call <token> <METHOD> <path> [json]: call_to $T/lore.json.
-lore_call() { call_to "$T/lore.json" "$@"; }
-# race <a.status> <a args…> -- <b.status> <b args…>: two calls at once, each to its own files.
-race() {
-  local a=() b=()
-  while [ "$1" != -- ]; do a+=("$1"); shift; done; shift
-  b=("$@")
-  call_to "${a[0]%.status}.json" "${a[@]:1}" > "${a[0]}" & local pa=$!
-  call_to "${b[0]%.status}.json" "${b[@]:1}" > "${b[0]}" & local pb=$!
-  wait "$pa" "$pb"
-}
-# body <base_version> <lines…>: a save's JSON, one line each.
-body() { python3 -c 'import json, sys; print(json.dumps({"base_version": int(sys.argv[1]), "body": "".join(l + "\n" for l in sys.argv[2:])}))' "$@"; }
-laptop_token="$(py 'd["token"]' < "$AINKRAD_CLI_CONFIG")"
-air_code="$(cd apps/core && core_env "$core_bin" pair 2>/dev/null | head -1)"
-air_token="$(curl -sf -H 'content-type: application/json' "$url/api/pair/claim" \
-  --data "{\"code\":\"$air_code\",\"name\":\"air-mac\",\"kind\":\"app\",\"platform\":\"macos-arm64\"}" | py 'd["token"]')" \
-  || fail "couldn't pair a second app"
-# Both devices' first Lore calls at once: one set of seeded folders and templates.
-race "$T/s1.status" "$laptop_token" GET /lore/folders -- "$T/s2.status" "$air_token" GET /lore/notes
-[ "$(cat "$T/s1.status")$(cat "$T/s2.status")" = 200200 ] \
-  || fail "a first seed at once failed: $(cat "$T/s1.json" "$T/s2.json")"
-templates_id="$("$A" api GET /lore/folders | py '",".join(f["id"] for f in d if f.get("kind") == "templates")')"
-[ "$("$A" api GET /lore/folders | py 'sorted(f["kind"] for f in d if f.get("kind"))')" = "['daily', 'templates']" ] \
-  && [ "$("$A" api GET "/lore/notes?folder=$templates_id" | py 'sorted(n["title"] for n in d)')" = "['Checklist', 'Daily', 'Meeting']" ] \
-  || fail "two first seeds at once seeded twice: $("$A" api GET /lore/folders)"
-"$A" notes | grep -q "^No notes" || fail "a fresh Core lists notes: $("$A" notes)"
-# Today's note asked by both at once: one note.
-race "$T/t1.status" "$laptop_token" GET "/lore/today?date=2031-01-02" -- "$T/t2.status" "$air_token" GET "/lore/today?date=2031-01-02"
-[ "$(py 'd["id"]' < "$T/t1.json")" = "$(py 'd["id"]' < "$T/t2.json")" ] \
-  && [ "$("$A" api GET /lore/notes | py 'sum(1 for n in d if n.get("day") == "2031-01-02")')" = 1 ] \
-  || fail "two todays at once made two notes: $(cat "$T/t1.json" "$T/t2.json")"
-pass "two first seeds at once seed once; two todays at once make one note"
-note_id="$(printf '# Release\n## Before\n- one\n## What is new\n- two\n' | "$A" note new "Release 2.4" --json | py 'd["id"]')" \
-  || fail "note new failed"
-"$A" note new "Harbor deploy" --json < <(printf 'Follow the [[Release 2.4]] list.\n') >/dev/null || fail "note new failed"
-status="$(lore_call "$laptop_token" PATCH "/lore/notes/$note_id" "$(body 1 '# Release' '## Before' '- one' '## What is new' '- two' '- three')")"
-[ "$status" = 200 ] || fail "the laptop's save answered $status: $(cat "$T/lore.json")"
-status="$(lore_call "$air_token" PATCH "/lore/notes/$note_id" "$(body 1 '# Release' '## Before' '- ONE' '## What is new' '- two')")"
-[ "$status" = 200 ] || fail "air-mac's stale save answered $status: $(cat "$T/lore.json")"
-[ "$(py '(d["merged_from"]["device"], "- ONE\n" in d["body"] and "- three\n" in d["body"], d["version"])' < "$T/lore.json")" = "('e2e-laptop', True, 3)" ] \
-  || fail "no clean merge: $(cat "$T/lore.json")"
-lore_call "$laptop_token" PATCH "/lore/notes/$note_id" "$(body 3 '# Release' '## Before' '- 1' '## What is new' '- two' '- three')" >/dev/null
-status="$(lore_call "$air_token" PATCH "/lore/notes/$note_id" "$(body 3 '# Release' '## Before' '- uno' '## What is new' '- two' '- three')")"
-[ "$status" = 409 ] || fail "the same line on both answered $status: $(cat "$T/lore.json")"
-[ "$(py '(d["conflict"]["regions"][0]["head"], d["conflict"]["regions"][0]["yours"], d["conflict"]["head"]["version"])' < "$T/lore.json")" = "('- 1\n', '- uno\n', 4)" ] \
-  || fail "the 409 doesn't carry both sides: $(cat "$T/lore.json")"
-# Texts without a final newline: a line added after the last one stays its own line.
-raw() { python3 -c 'import json, sys; print(json.dumps({"base_version": int(sys.argv[1]), "body": sys.argv[2]}))' "$1" "$(printf '%b' "$2")"; }
-glue_id="$(printf 'a\nb' | "$A" note new "Glue" --json | py 'd["id"]')" || fail "note new failed"
-lore_call "$laptop_token" PATCH "/lore/notes/$glue_id" "$(raw 1 'a\nb\nc')" >/dev/null
-status="$(lore_call "$air_token" PATCH "/lore/notes/$glue_id" "$(raw 1 'A\nb')")"
-[ "$status" = 200 ] && [ "$(py 'd["body"]' < "$T/lore.json")" = "$(printf 'A\nb\nc')" ] \
-  || fail "a merge without final newlines glued lines ($status): $(cat "$T/lore.json")"
-# Two saves from one base at the same moment: the second waits for the first, then merges.
-race_id="$(printf 'a\nb\nc\n' | "$A" note new "Race" --json | py 'd["id"]')" || fail "note new failed"
-race "$T/r1.status" "$laptop_token" PATCH "/lore/notes/$race_id" "$(body 1 A b c)" \
-  -- "$T/r2.status" "$air_token" PATCH "/lore/notes/$race_id" "$(body 1 a b C)"
-[ "$(cat "$T/r1.status")$(cat "$T/r2.status")" = 200200 ] \
-  || fail "two saves at once: $(cat "$T/r1.status" "$T/r1.json" "$T/r2.status" "$T/r2.json")"
-[ "$("$A" api GET "/lore/notes/$race_id" | py '(d["version"], d["body"])')" = "(3, 'A\\nb\\nC\\n')" ] \
-  || fail "two saves at once lost a line: $("$A" api GET "/lore/notes/$race_id")"
-pass "a stale save from air-mac merged the laptop's line; the same line on both is a 409 with both; no glued lines; two saves at once keep both"
-
-[ "$("$A" notes --search three --json | py '(d[0]["note"]["title"], d[0]["snippet"])')" = "('Release 2.4', 'three')" ] \
-  || fail "search didn't find 'three' on its own line: $("$A" notes --search three)"
-[ "$("$A" api GET "/lore/notes/$note_id/links" | py 'd["linked"][0]["note"]["title"]')" = "Harbor deploy" ] \
-  || fail "no backlink from Harbor deploy"
-"$A" note show "release 2.4" | grep -q '^- 1$' || fail "note show didn't print the body"
-"$A" note today | grep -q '^## Plan$' || fail "note today didn't print the Daily template"
-# Search uses the GIN index on notes.search (seq scans off, as on a big table).
-docker exec ainkrad-pg psql -U postgres -d "$db" -At \
-  -c "SET enable_seqscan = off" \
-  -c "EXPLAIN SELECT id FROM notes WHERE search @@ websearch_to_tsquery('english', 'three')" \
-  | grep -q notes_search_index || fail "search doesn't use notes_search_index"
-pass "search, a backlink, note show and note today; search uses its index"
-
-"$A" api DELETE "/lore/notes/$note_id" >/dev/null || fail "couldn't trash the note"
-"$A" notes --json | grep -qF "$note_id" && fail "a trashed note is still listed"
-"$A" api GET "/lore/notes?trashed=true" | grep -qF "$note_id" || fail "the note isn't in Trash"
-"$A" api POST "/lore/notes/$note_id/restore" >/dev/null || fail "couldn't restore the note"
-"$A" notes --json | grep -qF "$note_id" || fail "the restored note isn't listed"
-[ "$("$A" api GET "/lore/notes/$note_id/versions" | py '[(v["n"], v["kind"], v["device"]) for v in d]')" \
-  = "[(4, 'edited', 'e2e-laptop'), (3, 'merged', 'air-mac'), (2, 'edited', 'e2e-laptop'), (1, 'created', 'e2e-laptop')]" ] \
-  || fail "versions: $("$A" api GET "/lore/notes/$note_id/versions")"
-"$A" events | python3 -c 'import json, sys; bad = [e for e in map(json.loads, sys.stdin) if e["kind"].startswith("note") and "body" in e["data"]]; sys.exit(1 if bad else 0)' \
-  || fail "a note event carries a body"
-pass "Trash and restore; every version with its device; no body in any event"
+# shellcheck source=e2e/lore.sh
+. "$(dirname "${BASH_SOURCE[0]}")/e2e/lore.sh"
 
 ok "e2e passed"

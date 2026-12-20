@@ -20,6 +20,9 @@ pub struct Search {
     q: String,
     #[default = false]
     titles: bool,
+    /// With `titles`: only notes titled exactly `q`, in any case.
+    #[default = false]
+    exact: bool,
     #[default = false]
     trashed: bool,
     #[default = 30]
@@ -54,7 +57,7 @@ pub async fn restore_version(
     Params(params): Params<VersionParams>,
     Authenticated(device): Authenticated<Device>,
 ) -> laravel::Result<Json<api::Note>> {
-    let by = By::from(&device);
+    let by = By::of(&device);
     Ok(Json(notes::restore_version(&note.id, params.n, &by).await?))
 }
 
@@ -65,7 +68,14 @@ pub async fn links(note: Note) -> laravel::Result<Json<api::NoteLinks>> {
 
 /// `GET /api/lore/search?q&titles&trashed&limit`.
 pub async fn search(Query(input): Query<Search>) -> laravel::Result<Json<Vec<api::NoteHit>>> {
-    let hits = search::search(&input.q, input.titles, input.trashed, input.limit).await?;
+    let hits = search::search(
+        &input.q,
+        input.titles,
+        input.exact,
+        input.trashed,
+        input.limit,
+    )
+    .await?;
     Ok(Json(hits))
 }
 
@@ -79,7 +89,7 @@ pub async fn today(
     if !errors.is_empty() {
         return Err(errors.into());
     }
-    let note = seed::today(day, input.template_id.as_deref(), &By::from(&device)).await?;
+    let note = seed::today(day, input.template_id.as_deref(), &By::of(&device)).await?;
     Ok(Json(full(&note).await?))
 }
 

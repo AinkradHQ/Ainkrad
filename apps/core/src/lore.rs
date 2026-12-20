@@ -19,10 +19,18 @@ use crate::event_log;
 use crate::http::errors::problem;
 use crate::models::{Device, Note};
 
+pub mod ai;
 pub mod folders;
 pub mod notes;
 pub mod search;
 pub mod seed;
+pub mod settings;
+
+// The handlers' validation rules take literals, which must stay the protocol's limits (the notes
+// tools, `ainkrad mcp`, check them too): a change to a constant fails the build here, a change to
+// a rule fails `tests/lore_ai.rs` (each limit, and one past it, on each route).
+const _: () = assert!(api::MAX_QUERY == 200 && api::MAX_ID == 64 && api::MAX_FOLDER_NAME == 100);
+const _: () = assert!(MAX_NOTE_TITLE == 200);
 
 /// The largest note write a request may carry: a full body, JSON-escaped.
 pub const MAX_REQUEST: usize = 4 * MAX_NOTE_BODY;

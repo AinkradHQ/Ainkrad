@@ -194,6 +194,7 @@ pub(super) async fn resume(
             }),
             // A resumed agent already has its instructions.
             branch_prefix: None,
+            notes: meta.notes,
         };
         let queued = std::mem::take(&mut pending);
         match serve(Arc::clone(&shared), start, commands, prompt.images, queued).await {

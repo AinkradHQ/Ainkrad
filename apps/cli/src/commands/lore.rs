@@ -2,6 +2,7 @@
 //! print their Markdown, so they pipe into other tools.
 
 use ainkrad_protocol::api::{FolderKind, Note, NoteFolder, NoteHit, NoteSummary};
+use ainkrad_runner::join::encoded;
 use ainkrad_runner::{Error, Result};
 use serde_json::json;
 
@@ -157,27 +158,4 @@ fn local_day() -> jiff::civil::Date {
     jiff::Timestamp::now()
         .to_zoned_datetime(jiff::tz::TimeZone::system())
         .date()
-}
-
-/// `s` for a query string: everything but unreserved characters percent-encoded.
-fn encoded(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn queries_are_encoded() {
-        assert_eq!(
-            super::encoded("roll back \"now\"&é"),
-            "roll%20back%20%22now%22%26%C3%A9"
-        );
-    }
 }

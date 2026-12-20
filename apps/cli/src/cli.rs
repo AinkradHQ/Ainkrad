@@ -235,6 +235,10 @@ pub enum Command {
     /// This computer as a machine that runs AI sessions for a Core.
     #[command(display_order = 30, subcommand)]
     Machine(Machine),
+    /// An AI Session's notes tools: a stdio MCP server the machine gives the agent. It reads
+    /// Core's address, the token and the session from its environment.
+    #[command(hide = true)]
+    Mcp,
     /// git's credential helper for sessions: answers github.com with Core's GitHub token.
     #[command(hide = true)]
     GitCredential {

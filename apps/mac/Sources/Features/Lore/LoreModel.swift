@@ -71,6 +71,15 @@ final class LoreModel {
     /// The merged notice's Dismiss.
     func dismissMerged() { if let currentID { saver.dismissMerge(currentID) } }
 
+    /// Whether AI Sessions may use the notes (Settings → Apps → Lore); nil until Core said.
+    var aiAccess: Bool?
+    /// Core couldn't say how it is set: the switch says so, and it loads again when the page opens.
+    var aiAccessFailed = false
+    /// The last of the switch's changes on their way to Core, sent one at a time, in order.
+    @ObservationIgnored var aiAccessChange: Task<Void, Never>?
+    /// Counts the switch's changes: only the newest one's reply is shown.
+    @ObservationIgnored var aiAccessChanges = 0
+
     var drawerShown = false
     var drawerPinned: Bool { didSet { defaults.set(drawerPinned, forKey: Prefs.loreDrawerPinned.key) } }
     /// Folders open in the drawer; they start closed, and the open note's folder opens.

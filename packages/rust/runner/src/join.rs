@@ -251,27 +251,12 @@ impl Core {
         token: Option<&str>,
         body: Option<&impl Serialize>,
     ) -> Result<T> {
+        let (status, text) = self.send(method, path, token, &[], body)?;
         let unreachable = |reason: String| Error::Unreachable {
             url: self.url.clone(),
             reason,
         };
-        let uri = format!("{}{path}", self.url);
-        let mut response = match (method, body) {
-            ("GET", _) => with_token(self.agent.get(&uri), token).call(),
-            ("DELETE", _) => with_token(self.agent.delete(&uri), token).call(),
-            ("PUT", Some(body)) => with_token(self.agent.put(&uri), token).send_json(body),
-            ("PATCH", Some(body)) => with_token(self.agent.patch(&uri), token).send_json(body),
-            (_, Some(body)) => with_token(self.agent.post(&uri), token).send_json(body),
-            (_, None) => with_token(self.agent.post(&uri), token).send_empty(),
-        }
-        .map_err(|e| unreachable(e.to_string()))?;
-
-        let status = response.status();
-        let text = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| unreachable(e.to_string()))?;
-        if status.is_success() {
+        if (200..300).contains(&status) {
             // 204 has no body.
             let text = if text.is_empty() { "null" } else { &text };
             return serde_json::from_str(text).map_err(|_| {
@@ -293,13 +278,67 @@ impl Core {
             ))),
         }
     }
+
+    /// Sends `body` as JSON, with `headers`, and returns the status and the answer's text,
+    /// whatever the status.
+    pub fn send(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        headers: &[(&str, &str)],
+        body: Option<&impl Serialize>,
+    ) -> Result<(u16, String)> {
+        let unreachable = |reason: String| Error::Unreachable {
+            url: self.url.clone(),
+            reason,
+        };
+        let uri = format!("{}{path}", self.url);
+        let mut response = match (method, body) {
+            ("GET", _) => with_headers(self.agent.get(&uri), token, headers).call(),
+            ("DELETE", _) => with_headers(self.agent.delete(&uri), token, headers).call(),
+            ("PUT", Some(body)) => {
+                with_headers(self.agent.put(&uri), token, headers).send_json(body)
+            }
+            ("PATCH", Some(body)) => {
+                with_headers(self.agent.patch(&uri), token, headers).send_json(body)
+            }
+            (_, Some(body)) => with_headers(self.agent.post(&uri), token, headers).send_json(body),
+            (_, None) => with_headers(self.agent.post(&uri), token, headers).send_empty(),
+        }
+        .map_err(|e| unreachable(e.to_string()))?;
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| unreachable(e.to_string()))?;
+        Ok((response.status().as_u16(), text))
+    }
 }
 
-fn with_token<B>(request: ureq::RequestBuilder<B>, token: Option<&str>) -> ureq::RequestBuilder<B> {
-    match token {
+/// `s` for a query string: everything but unreserved characters percent-encoded.
+pub fn encoded(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn with_headers<B>(
+    request: ureq::RequestBuilder<B>,
+    token: Option<&str>,
+    headers: &[(&str, &str)],
+) -> ureq::RequestBuilder<B> {
+    let request = match token {
         Some(token) => request.header("authorization", format!("Bearer {token}")),
         None => request,
-    }
+    };
+    headers.iter().fold(request, |request, (name, value)| {
+        request.header(*name, *value)
+    })
 }
 
 #[cfg(test)]
@@ -318,6 +357,14 @@ mod tests {
         );
         assert!(core_url("core.example").is_err());
         assert!(core_url("https://").is_err());
+    }
+
+    #[test]
+    fn queries_are_encoded() {
+        assert_eq!(
+            encoded("roll back \"now\"&é"),
+            "roll%20back%20%22now%22%26%C3%A9"
+        );
     }
 
     #[test]

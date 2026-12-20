@@ -292,6 +292,8 @@ struct Session {
     written: Option<crate::logins::Written>,
     /// The account to run on from the next turn.
     switch: Option<Login>,
+    /// The notes tools' token file, removed when the agent goes.
+    notes: Option<crate::mcp::TokenFile>,
 }
 
 /// What a session waits on.

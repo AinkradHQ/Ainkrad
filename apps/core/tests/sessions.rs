@@ -136,6 +136,10 @@ async fn a_start_waits_for_an_offline_machine_and_goes_out_on_its_hello(app: App
         Some("https://github.com/example/demo.git")
     );
     assert_eq!((start.branch, start.base.as_str()), (None, "main"));
+    assert!(
+        start.notes,
+        "AI access is on by default: the notes tools go along"
+    );
 }
 
 #[laravel::test]
