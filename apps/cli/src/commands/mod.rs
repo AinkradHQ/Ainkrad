@@ -1,6 +1,7 @@
 //! One module per group of commands, as `ainkrad help` lists them.
 
 pub mod account;
+pub mod backups;
 pub mod debug;
 pub mod devices;
 pub mod follow;

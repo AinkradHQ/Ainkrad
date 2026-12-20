@@ -49,7 +49,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::Connect { url, code, name } => account::connect(&url, &code, name, json),
         Command::Status => account::status(json),
         Command::Disconnect => account::disconnect(),
-        Command::Core { args } => account::core(&args),
+        Command::Core { args } => account::core(&args, json),
         Command::Run {
             prompt,
             project,
