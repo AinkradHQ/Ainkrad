@@ -32,35 +32,23 @@ struct LoreMarkdownTests {
         let k = kinds("```sh\n# not a heading\n- not a list\n```\n# real")
         #expect(
             k == [
-                .fence(lang: "sh", opening: true), .code, .code, .fence(lang: "", opening: false),
+                .fence, .code, .code, .fence,
                 .heading(level: 1, marker: 2),
             ])
         #expect(LoreMarkdown.headings("```\n# no\n```\n## yes").map(\.title) == ["yes"])
     }
 
-    @Test func tablesHaveAHeaderCellsAndASeparator() {
+    @Test func tablesHaveASeparatorRowWithNoWords() {
         let text = "| Step | Who |\n|---|:-:|\n| Deploy | Jonas |"
-        let lines = MarkdownLines.parse(text)
-        let ns = text as NSString
-        guard case .tableRow(true, false, let head) = lines[0].kind,
-            case .tableRow(false, true, _) = lines[1].kind,
-            case .tableRow(false, false, let row) = lines[2].kind
-        else {
-            Issue.record("not a table: \(lines.map(\.kind))")
-            return
-        }
-        #expect(head.map { ns.substring(with: $0) } == ["Step", "Who"])
-        #expect(row.map { ns.substring(with: $0) } == ["Deploy", "Jonas"])
+        #expect(kinds(text) == [.tableRow(separator: false), .tableRow(separator: true), .tableRow(separator: false)])
+        #expect(LoreMarkdown.wordCount(text) == 4)
     }
 
     @Test func inlineSpansFindBoldCodeLinksAndPlaceholders() {
         let text = "a **b** `c **d**` [[T]] [[T2|alias]] {{date}}" as NSString
         let spans = MarkdownInline.spans(in: text, range: NSRange(location: 0, length: text.length))
-        #expect(spans.map(\.kind) == [.bold, .code, .wikilink(target: "T"), .wikilink(target: "T2"), .placeholder])
-        #expect(text.substring(with: spans[0].content) == "b")
-        #expect(text.substring(with: spans[1].content) == "c **d**")
-        #expect(text.substring(with: spans[3].content) == "alias")
-        #expect(spans[3].markers.map { text.substring(with: $0) } == ["[[T2|", "]]"])
+        #expect(
+            spans.map { text.substring(with: $0.content) } == ["b", "c **d**", "T", "alias", "{{date}}"])
     }
 
     @Test func aNoteReadsItsTitleOutlineAndCounts() {

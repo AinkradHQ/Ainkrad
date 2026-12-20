@@ -1,7 +1,7 @@
 import Foundation
 
-/// One line of a note, classified for the live preview. Offsets are UTF-16 (NSString), the text view's units; `range`
-/// leaves out the line break, `full` keeps it.
+/// One line of a note, classified for what the app reads without an editor (title, outline, counts, card preview).
+/// Offsets are UTF-16 (NSString); `range` leaves out the line break.
 struct MarkdownLine: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case blank
@@ -12,14 +12,13 @@ struct MarkdownLine: Equatable, Sendable {
         /// `- [ ] ` / `- [x] `.
         case task(indent: Int, done: Bool, marker: Int)
         case quote(marker: Int)
-        /// A fence line; `opening` is false for the closing one.
-        case fence(lang: String, opening: Bool)
+        /// A fence line, opening or closing.
+        case fence
         /// A line inside a fence.
         case code
-        /// `| a | b |`: each cell's text range, absolute; the first row of a table is its header; a `|---|` row is
-        /// the separator (drawn as nothing).
-        case tableRow(header: Bool, separator: Bool, cells: [NSRange])
-        /// `---`, drawn as three small squares.
+        /// `| a | b |`; a `|---|` row is the separator (no words).
+        case tableRow(separator: Bool)
+        /// `---`.
         case rule
         /// `![alt](url)` alone on its line.
         case image(alt: String, url: String)
@@ -27,7 +26,6 @@ struct MarkdownLine: Equatable, Sendable {
     }
 
     let range: NSRange
-    let full: NSRange
     let kind: Kind
 
     /// The length of the line's leading Markdown (0 for none).
@@ -35,22 +33,6 @@ struct MarkdownLine: Equatable, Sendable {
         switch kind {
         case .heading(_, let m), .bullet(_, let m), .task(_, _, let m), .quote(let m): m
         default: 0
-        }
-    }
-
-    /// Whether inline Markdown (bold, code, links) is styled in it.
-    var hasInline: Bool {
-        switch kind {
-        case .fence, .code, .rule, .image, .blank: false
-        case .tableRow(_, let separator, _): !separator
-        default: true
-        }
-    }
-
-    var isList: Bool {
-        switch kind {
-        case .bullet, .task: true
-        default: false
         }
     }
 }
@@ -62,38 +44,34 @@ enum MarkdownLines {
         var lines: [MarkdownLine] = []
         var location = 0
         var inFence = false
-        var previousWasTable = false
         let length = ns.length
         repeat {
             var end = 0
             var contentsEnd = 0
             ns.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
             let range = NSRange(location: location, length: contentsEnd - location)
-            let full = NSRange(location: location, length: end - location)
             let line = ns.substring(with: range)
             let kind: MarkdownLine.Kind
             if line.hasPrefix("```") {
-                kind = .fence(lang: String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces), opening: !inFence)
+                kind = .fence
                 inFence.toggle()
             } else if inFence {
                 kind = .code
             } else {
-                kind = classify(line, at: location, afterTable: previousWasTable)
+                kind = classify(line)
             }
-            if case .tableRow = kind { previousWasTable = true } else { previousWasTable = false }
-            lines.append(MarkdownLine(range: range, full: full, kind: kind))
+            lines.append(MarkdownLine(range: range, kind: kind))
             location = end
         } while location < length
         // A note that ends in a line break has one more, empty, line: the caret can sit on it.
         if length > 0, ns.character(at: length - 1) == 0x0A {
             let empty = NSRange(location: length, length: 0)
-            lines.append(MarkdownLine(range: empty, full: empty, kind: inFence ? .code : .blank))
+            lines.append(MarkdownLine(range: empty, kind: inFence ? .code : .blank))
         }
         return lines
     }
 
-    private static func classify(_ line: String, at start: Int, afterTable: Bool) -> MarkdownLine.Kind {
-        let ns = line as NSString
+    private static func classify(_ line: String) -> MarkdownLine.Kind {
         if line.trimmingCharacters(in: .whitespaces).isEmpty { return .blank }
         let spaces = line.prefix { $0 == " " }.count
         let rest = line.dropFirst(spaces)
@@ -108,14 +86,9 @@ enum MarkdownLines {
         if trimmed == "---" || trimmed == "***" { return .rule }
         if let image = image(trimmed) { return .image(alt: image.alt, url: image.url) }
         if trimmed.hasPrefix("|") {
-            let cells = tableCells(ns, at: start)
-            let separator =
-                !cells.isEmpty
-                && cells.allSatisfy { cell in
-                    let text = ns.substring(with: NSRange(location: cell.location - start, length: cell.length))
-                    return !text.isEmpty && text.allSatisfy { "-:".contains($0) }
-                }
-            return .tableRow(header: !afterTable, separator: separator, cells: cells)
+            let cells = trimmed.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+            let separator = !cells.isEmpty && cells.allSatisfy { !$0.isEmpty && $0.allSatisfy { "-:".contains($0) } }
+            return .tableRow(separator: separator)
         }
         return .paragraph
     }
@@ -134,23 +107,5 @@ enum MarkdownLines {
         let scheme = URL(string: url)?.scheme?.lowercased() ?? ""
         guard !url.contains(" "), ["https", "http", "file", "data"].contains(scheme) else { return nil }
         return (alt, url)
-    }
-
-    /// The cells between the pipes, trimmed, as absolute ranges.
-    private static func tableCells(_ line: NSString, at start: Int) -> [NSRange] {
-        var pipes: [Int] = []
-        for i in 0..<line.length where line.character(at: i) == 0x7C { pipes.append(i) }
-        // A row without its closing pipe still has a last cell.
-        let trailing = line.substring(from: (pipes.last ?? 0) + 1).trimmingCharacters(in: .whitespaces)
-        if !trailing.isEmpty { pipes.append(line.length) }
-        var cells: [NSRange] = []
-        for (a, b) in zip(pipes, pipes.dropFirst()) {
-            var lo = a + 1
-            var hi = b
-            while lo < hi, line.character(at: lo) == 0x20 { lo += 1 }
-            while hi > lo, line.character(at: hi - 1) == 0x20 { hi -= 1 }
-            cells.append(NSRange(location: start + lo, length: hi - lo))
-        }
-        return cells
     }
 }

@@ -49,7 +49,7 @@ enum LoreMarkdown {
             switch line.kind {
             case .fence, .rule, .blank: continue
             case .image(let alt, _): count += words(alt)
-            case .tableRow(_, true, _): continue
+            case .tableRow(true): continue
             default:
                 let body = substring(text, body(of: line))
                 count += words(plain(body).replacingOccurrences(of: "|", with: " "))
