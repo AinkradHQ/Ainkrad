@@ -315,6 +315,18 @@ impl Core {
     }
 }
 
+/// `s` for a query string: everything but unreserved characters percent-encoded.
+pub fn encoded(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 fn with_headers<B>(
     request: ureq::RequestBuilder<B>,
     token: Option<&str>,
@@ -345,6 +357,14 @@ mod tests {
         );
         assert!(core_url("core.example").is_err());
         assert!(core_url("https://").is_err());
+    }
+
+    #[test]
+    fn queries_are_encoded() {
+        assert_eq!(
+            encoded("roll back \"now\"&é"),
+            "roll%20back%20%22now%22%26%C3%A9"
+        );
     }
 
     #[test]

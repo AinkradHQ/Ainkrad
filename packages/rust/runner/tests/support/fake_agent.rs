@@ -17,7 +17,7 @@
 //! gets its `newText`, at its recorded path moved from the recorded `cwd` to the client's.
 //!
 //! The MCP servers of `session/new` (or `session/load`), if any, are told on stderr (the session's log),
-//! by name, command and env names, never values. A prompt `notes: <title>` runs the first one,
+//! by name, command and env (`NAME=value`), as an agent might log them. A prompt `notes: <title>` runs the first one,
 //! the notes tools: `notes_search` for the title, `notes_read` of it and a `notes_write` that
 //! adds a line, then ends the turn saying what each did.
 //!
@@ -119,7 +119,9 @@ impl Agent {
         if matches!(method, "session/new" | "session/load") {
             self.mcp = msg["params"]["mcpServers"].clone();
             let told: Vec<Value> = self.mcp.as_array().into_iter().flatten().map(|server| {
-                let env: Vec<&Value> = server["env"].as_array().into_iter().flatten().map(|e| &e["name"]).collect();
+                let env: Vec<String> = server["env"].as_array().into_iter().flatten().map(|e| {
+                    format!("{}={}", e["name"].as_str().unwrap_or_default(), e["value"].as_str().unwrap_or_default())
+                }).collect();
                 json!({ "name": server["name"], "command": server["command"], "args": server["args"], "env": env })
             }).collect();
             // None says nothing: a probe's error is the log's last line.

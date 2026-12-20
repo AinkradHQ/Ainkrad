@@ -388,6 +388,7 @@ async fn the_notes_tools_are_offered_only_when_the_owner_allows_them() {
         })
         .unwrap();
     let mut told = Vec::new();
+    let mut ids = Vec::new();
     for notes in [true, false] {
         let (id, mut frame) = start("codex", "Go");
         if let Down::SessionStart(start) = &mut frame {
@@ -396,16 +397,46 @@ async fn the_notes_tools_are_offered_only_when_the_owner_allows_them() {
         machine.sessions.handle(frame);
         machine.turn_of(&id).await;
         let log = std::fs::read_to_string(dir.join(format!("logs/{id}.log"))).unwrap();
+        assert!(
+            !log.contains("ak_run_machine_secret"),
+            "the token is in the agent's log"
+        );
         let line = log.lines().find_map(|l| l.strip_prefix("mcpServers: "));
         told.push(line.map_or(serde_json::json!([]), |l| serde_json::from_str(l).unwrap()));
+        ids.push(id);
     }
     let exe = std::env::current_exe().unwrap();
+    let id = &ids[0];
+    let file = dir.join(format!("mcp/{id}.token"));
     assert_eq!(
         told[0],
         serde_json::json!([{
             "name": "lore", "command": exe, "args": ["mcp"],
-            "env": ["AINKRAD_MCP_CORE_URL", "AINKRAD_MCP_TOKEN", "AINKRAD_MCP_SESSION"],
+            "env": [
+                "AINKRAD_MCP_CORE_URL=http://127.0.0.1:7420",
+                format!("AINKRAD_MCP_TOKEN_FILE={}", file.display()),
+                format!("AINKRAD_MCP_SESSION={id}"),
+            ],
         }])
     );
     assert_eq!(told[1], serde_json::json!([]), "off: no notes tools");
+
+    // The token is in a file only the machine's user reads, while the agent runs.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "ak_run_machine_secret"
+    );
+    machine.sessions.handle(Down::SessionEnd {
+        session_id: id.clone(),
+    });
+    for _ in 0..100 {
+        if !file.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the token file outlived its session");
 }

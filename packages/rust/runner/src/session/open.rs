@@ -85,6 +85,7 @@ impl Session {
             root: format!("{}/", work.display()),
             written: applied.written,
             switch: None,
+            notes: None,
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;
@@ -92,14 +93,22 @@ impl Session {
         session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
         let mut cwd = json!({ "cwd": work, "mcpServers": [] });
         // The notes tools, when the owner allows AI access: this binary's `mcp`. The machine's
-        // token in its environment is already one the redactor masks.
+        // token goes in a 0600 file the session removes, never in the agent's environment, which
+        // an agent may print to its log.
         if start.notes {
             let dir = State::at(&session.shared.dir);
             match crate::mcp::server(&dir, start.session_id.as_str(), &exe) {
-                Some(server) => cwd["mcpServers"] = json!([server]),
-                None => tracing::warn!(
+                Ok(Some((server, file))) => {
+                    cwd["mcpServers"] = json!([server]);
+                    session.notes = Some(file);
+                }
+                Ok(None) => tracing::warn!(
                     session = %start.session_id,
                     "no notes tools for this session: the machine's credentials couldn't be read"
+                ),
+                Err(error) => tracing::warn!(
+                    session = %start.session_id, %error,
+                    "no notes tools for this session: their token file couldn't be written"
                 ),
             }
         }

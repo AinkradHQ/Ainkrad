@@ -217,7 +217,7 @@ fn read_by_title_takes_the_newest_exact_match() {
         match path {
             "/api/runner/lore/folders" => (200, folders()),
             "/api/runner/lore/notes/not_new" => (200, note("not_new", "Plan", 2, "new")),
-            "/api/runner/lore/search?q=plan&titles=true&limit=50" => (
+            "/api/runner/lore/search?q=plan&titles=true&exact=true&limit=50" => (
                 200,
                 json!([
                     { "note": summary("not_old", "Plan", 1, None, "2026-12-01T10:00:00Z"), "snippet": "", "ranges": [] },
@@ -396,4 +396,42 @@ fn a_request_without_a_method_or_a_batch_is_invalid() {
     assert_eq!(replies[1]["id"], 4);
     assert_eq!(replies[2]["error"]["code"], -32600);
     assert_eq!(replies[2]["id"], Value::Null);
+}
+
+#[test]
+fn a_message_that_isnt_a_json_rpc_2_object_is_invalid() {
+    let input = "5\n\"ping\"\n{\"id\":1,\"method\":\"ping\"}\n{\"jsonrpc\":\"1.0\",\"id\":2,\"method\":\"ping\"}\n";
+    let mut out = Vec::new();
+    serve(
+        input.as_bytes(),
+        &mut out,
+        |_: &str, _: &str, _: Option<&Value>| Err("no Core".to_owned()),
+    )
+    .unwrap();
+    let replies: Vec<Value> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let got: Vec<(Value, Value)> = replies
+        .iter()
+        .map(|r| (r["id"].clone(), r["error"]["code"].clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Value::Null, json!(-32600)),
+            (Value::Null, json!(-32600)),
+            (json!(1), json!(-32600)),
+            (json!(2), json!(-32600)),
+        ]
+    );
+}
+
+#[test]
+fn a_bad_id_is_echoed_short() {
+    let id = format!("{}/x", "a".repeat(500));
+    let (text, failed, _) = use_tool("notes_read", json!({ "id": id }), no_core);
+    assert!(failed);
+    assert!(text.chars().count() < 100, "{text}");
 }

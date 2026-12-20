@@ -118,7 +118,14 @@ for where in "$T/core.log" "$T/machine.log" "$AINKRAD_MACHINE_DIR/logs/$ai_id.lo
   grep -qF "$machine_token" "$where" && fail "the machine token is in $where"
   grep -qF "added by an AI Session" "$where" && fail "a note body is in $where"
 done
-pass "searched, read and wrote; version 5 by AI Session · demo; no token or body in a log"
+token_file="$AINKRAD_MACHINE_DIR/mcp/$ai_id.token"
+grep -qF "AINKRAD_MCP_TOKEN_FILE=$token_file" "$AINKRAD_MACHINE_DIR/logs/$ai_id.log" \
+  || fail "the notes tools didn't get their token as a file: $(cat "$AINKRAD_MACHINE_DIR/logs/$ai_id.log")"
+[ "$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$token_file")" = 0o600 ] \
+  || fail "$token_file isn't 0600"
+"$A" end "$ai_id" >/dev/null || fail "couldn't end $ai_id"
+until_ 30 test ! -e "$token_file" || fail "the token file outlived its session"
+pass "searched, read and wrote; version 5 by AI Session · demo; the token only in a 0600 file, gone with the session; no token or body in a log"
 
 "$A" api PATCH /lore/settings '{"ai_access":false}' >/dev/null || fail "couldn't turn AI access off"
 status="$(curl -s -o "$T/off.json" -w '%{http_code}' -H "authorization: Bearer $machine_token" \
