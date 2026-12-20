@@ -75,10 +75,13 @@ struct LoreScreen: View {
         } else if model.place == .page, model.currentID == nil {
             // No note yet: today's is on its way, or Core can't be reached (it opens once Core is back).
             Group {
-                if model.todayFailed {
+                if let failure = model.todayFailure {
+                    let offline = failure == .unreachable
                     CoreStateCard(
-                        symbol: "bolt.horizontal", title: "Unable to reach Core",
-                        line: "Your notes live in Core. Today’s note opens as soon as it’s back.",
+                        symbol: offline ? "bolt.horizontal" : LoreSymbol.today,
+                        title: offline ? "Unable to reach Core" : "Unable to open today’s note",
+                        line: offline
+                            ? "Your notes live in Core. Today’s note opens as soon as it’s back." : failure.line,
                         primary: CoreAction("Try Again") { model.openToday() }, framed: false
                     )
                     .frame(maxWidth: LoreLayout.emptyCard)
@@ -101,8 +104,11 @@ struct LoreScreen: View {
 }
 
 extension LoreModel {
-    /// Esc closes the top layer: ⌘K, an unpinned drawer, a slide-over, History's diff, All Notes' search.
+    /// Esc closes the top layer: ⌘K, an unpinned drawer, a slide-over, History's diff, All Notes' search; while the page
+    /// has the keyboard, it is the page's.
     func escape() -> Bool {
+        // Typing in the page: Esc goes to it (an input method, the `/` menu, the `[[` picker close on it).
+        if editorFocused, paletteQuery == nil { return false }
         if paletteQuery != nil {
             paletteQuery = nil
         } else if drawerShown, !drawerPinned {

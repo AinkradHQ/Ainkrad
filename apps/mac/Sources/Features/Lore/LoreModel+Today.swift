@@ -36,7 +36,7 @@ extension LoreModel {
                 let today = try await source.today(template: template)
                 let fresh = todayID == nil && today.version == 1 && !Prefs.loreHintShown.read(defaults)
                 todayID = today.id
-                todayFailed = false
+                todayFailure = nil
                 show(today, remember: currentID != nil)
                 // Core has Lore: what a crash or a quit left unsaved goes to it now.
                 saver.flushAll()
@@ -47,8 +47,8 @@ extension LoreModel {
                 if Self.meansNoLore(error) {
                     coreLacksLore = true
                 } else if currentID == nil {
-                    // Nothing on the page: the offline state says it, no toast on top.
-                    todayFailed = true
+                    // Nothing on the page: its state says it (offline, or Core's words), no toast on top.
+                    todayFailure = error
                 } else {
                     showToast(ToastItem("Unable to open today’s note. \(error.line)", kind: .error))
                 }
@@ -79,7 +79,7 @@ extension LoreModel {
             do throws(CoreError) {
                 let today = try await source.today(template: template)
                 coreLacksLore = false
-                todayFailed = false
+                todayFailure = nil
                 todayID = today.id
                 show(today, remember: false)
                 saver.flushAll()

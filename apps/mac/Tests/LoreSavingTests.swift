@@ -155,15 +155,22 @@ struct LoreSavingTests {
         #expect(titleOnly.resolved("# A\nx", keep: .ours) == "# C\nx")
     }
 
+    /// Past Core's edit budget the overlap is one region at line 1 with empty texts: the choice is between Core's note
+    /// and this Mac's, never the empty texts.
     @Test func aWholeNoteOverlapChoosesBetweenWholeNotes() {
         let theirs = "# Release\nall new"
         let conflict = NoteConflict(
             noteID: "n", base: "# Release\nold",
             overlap: Overlap(
                 theirs: theirs, version: 7, device: "air-mac", at: .now,
-                regions: [.init(line: 1, base: "# Release\nold", head: theirs, yours: "# Mine\nmine")]))
+                regions: [.init(line: 1, base: "", head: "", yours: "")]))
         let current = "# Mine\nmine"
         #expect(conflict.overlap.wholeNote)
+        // A real one-line overlap at line 1 is not the whole note.
+        let oneLine = Overlap(
+            theirs: theirs, version: 7, device: "air-mac", at: .now,
+            regions: [.init(line: 1, base: "# Release", head: "# Released", yours: "# Mine")])
+        #expect(!oneLine.wholeNote)
         #expect(conflict.lines(current) == (current, theirs))
         #expect(conflict.resolved(current, keep: .ours) == current)
         #expect(conflict.resolved(current, keep: .theirs) == theirs)
@@ -341,6 +348,46 @@ struct LoreSavingTests {
         #expect(o.theirs == "a\ntheirs" && o.version == 16 && o.device == "air-mac")
         #expect(o.regions == [Overlap.Region(line: 2, base: "x\n", head: "theirs\n", yours: "mine\n")])
         #expect(o.title == Overlap.Titles(base: "A", head: "B", yours: "C"))
+    }
+
+    private func opened(_ source: FakeLoreSource) async -> LoreModel { await model(source, open: nil) }
+
+    /// L-25: "Couldn't save" says it retries only when it does.
+    @Test func theFailedHoverMatchesWhetherLoreRetries() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        source.saves = [.fail(.invalid(message: "Too long.", fields: [:]))]
+        model.edit(model.text + "\nx")
+        model.flush()
+        #expect(await until { model.save == .failed })
+        #expect(!model.saveRetries)
+        model.saver.retryEvery = .seconds(60)
+        source.saves = [.fail(.unexpected(status: 500))]
+        model.retry()
+        #expect(await until { model.save == .failed && model.problem == nil })
+        #expect(model.saveRetries)
+    }
+
+    /// L-38: text kept for one Core never goes to another, nor to another app copy.
+    @Test func unsavedTextIsKeptPerCore() async {
+        let a = PendingStore.standard(core: "http://127.0.0.1:7420", bundle: "com.ainkrad.mac")
+        let b = PendingStore.standard(core: "http://10.0.0.2:7420", bundle: "com.ainkrad.mac")
+        let copy = PendingStore.standard(core: "http://127.0.0.1:7420", bundle: "com.ainkrad.mac.loreaudit2")
+        #expect(Set([a.folder, b.folder, copy.folder]).count == 3)
+        #expect(PendingStore.standard(core: nil).folder == nil)
+
+        let scratch = Scratch()
+        let old = PendingStore(folder: scratch.folder.appending(path: "old"))
+        let new = PendingStore(folder: scratch.folder.appending(path: "new"))
+        old.write(.init(id: "rel", body: "for the old Core", base: 1, baseBody: "", editedAt: .now))
+        let source = FakeLoreSource()
+        let model = LoreModel(source: source, defaults: Scratch().defaults, pending: old)
+        model.currentPending = { new }
+        model.start()
+        #expect(await until { model.currentID == "today" })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(!source.asked.contains { $0.hasPrefix("save rel") })
+        #expect(old.load()["rel"]?.body == "for the old Core", "kept for when this Mac talks to that Core again")
     }
 }
 

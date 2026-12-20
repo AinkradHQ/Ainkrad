@@ -13,16 +13,22 @@ final class NoteEditorHost: NSObject {
     let webView: NoteWebView
     /// Every page event, on the main actor. The editor view on screen sets it.
     var onEvent: ((NoteEditorEvent) -> Void)?
-    /// From `init` to the page's `ready`: the cost of the first load.
-    private(set) var loadTime: Duration?
     private(set) var isReady = false
+    /// The bridge version the page said it speaks (`ready`); nil until it has.
+    private(set) var pageProtocol: Int?
+    /// The page speaks another bridge version than this build: Lore takes no edits from it (`LoreModel.pageMismatch`).
+    var incompatible: Bool { pageProtocol.map { $0 != NoteEditorBridge.protocolVersion } ?? false }
+    /// Opens a link outside the app (the person's browser or mail).
+    var openOutside: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
-    private let started = ContinuousClock.now
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private let page: URL?
     /// Commands go in order, one after the other.
     private var queue: Task<Void, Never>?
-    /// What to show again if WebKit's content process dies: the theme, the notes and the document last sent.
+    /// The note whose document was sent last, and commands waiting for another note's document to be sent first.
+    private(set) var documentID: String?
+    private var waitingFor: [String: [NoteEditorCommand]] = [:]
+    /// What to show again if WebKit's content process dies: the theme, the notes, the document and History's diff.
     private var restore: [String: NoteEditorCommand] = [:]
 
     init(bundle: Bundle = .main) {
@@ -43,6 +49,7 @@ final class NoteEditorHost: NSObject {
         webView.allowsMagnification = false
         webView.allowsLinkPreview = false
         webView.navigationDelegate = self
+        webView.commands = { [weak self] in self?.enqueue([$0]) }
         load()
     }
 
@@ -66,6 +73,8 @@ final class NoteEditorHost: NSObject {
         case .setDocument: restore["document"] = command
         case .setTheme: restore["theme"] = command
         case .setNotes: restore["notes"] = command
+        case .showDiff: restore["diff"] = command
+        case .clearDiff: restore["diff"] = nil
         default: break
         }
         await ready()
@@ -73,8 +82,27 @@ final class NoteEditorHost: NSObject {
             "return window.lore.receive(json)", arguments: ["json": command.json], in: nil, contentWorld: .page)
     }
 
+    /// Sends `command` right behind note `id`'s document: at once when that document is the page's already, else as
+    /// soon as it is sent (a new note's focus, before SwiftUI has drawn its page). Nil: at once.
+    func enqueue(_ command: NoteEditorCommand, afterDocument id: String?) {
+        if let id, id != documentID {
+            waitingFor[id, default: []].append(command)
+        } else {
+            enqueue([command])
+        }
+    }
+
     /// Sends commands after every one queued before them, without waiting.
-    func enqueue(_ commands: [NoteEditorCommand]) {
+    func enqueue(_ batch: [NoteEditorCommand]) {
+        var commands: [NoteEditorCommand] = []
+        for command in batch {
+            commands.append(command)
+            guard case .setDocument(let id, _) = command else { continue }
+            documentID = id
+            // What waited for this note goes right behind it; what waited for a note left behind never goes.
+            commands += waitingFor[id] ?? []
+            waitingFor = [:]
+        }
         guard !commands.isEmpty else { return }
         let before = queue
         queue = Task {
@@ -83,14 +111,25 @@ final class NoteEditorHost: NSObject {
         }
     }
 
+    /// The page's Markdown as it is now, typing not yet sent included (before Ainkrad quits).
     func markdown() async throws -> String { try await send(.getMarkdown) as? String ?? "" }
 
-    fileprivate func received(_ body: Any) {
+    /// Links that leave the app: the web, and mail. Everything else a page link names stays put.
+    static func opensOutside(_ url: URL) -> Bool { ["http", "https", "mailto"].contains(url.scheme?.lowercased()) }
+
+    /// What the page may load: only its own file. A link clicked in it opens outside when it may (`opensOutside`).
+    static func policy(for url: URL?, clicked: Bool, page: URL?) -> (allow: Bool, outside: URL?) {
+        if let url, url.isFileURL, url.path == page?.path { return (true, nil) }
+        if clicked, let url, opensOutside(url) { return (false, url) }
+        return (false, nil)
+    }
+
+    func received(_ body: Any) {
         guard let event = NoteEditorEvent(body: body) else { return }
         switch event {
-        case .ready where !isReady:
+        case .ready(let version) where !isReady:
             isReady = true
-            loadTime = ContinuousClock.now - started
+            pageProtocol = version
             waiting.forEach { $0.resume() }
             waiting = []
         case .history(let undo, let redo):
@@ -105,25 +144,23 @@ final class NoteEditorHost: NSObject {
 extension NoteEditorHost: WKNavigationDelegate {
     /// Only the editor's own page loads. A link the page didn't handle opens in the person's browser.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        if let url = action.request.url, url.isFileURL, url.path == page?.path { return .allow }
-        if action.navigationType == .linkActivated, let url = action.request.url,
-            ["http", "https"].contains(url.scheme)
-        {
-            NSWorkspace.shared.open(url)
-        }
-        return .cancel
+        let decision = Self.policy(
+            for: action.request.url, clicked: action.navigationType == .linkActivated, page: page)
+        if let outside = decision.outside { openOutside(outside) }
+        return decision.allow ? .allow : .cancel
     }
 
     /// WebKit's content process can be killed under memory pressure: load the page again and put the note back.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isReady = false
         load()
-        enqueue(["theme", "notes", "document"].compactMap { restore[$0] })
+        enqueue(["theme", "notes", "document", "diff"].compactMap { restore[$0] })
     }
 }
 
 /// Holds the host weakly: WebKit keeps its message handlers for the web view's life.
-private final class WeakHandler: NSObject, WKScriptMessageHandler {
+@MainActor
+final class WeakHandler: NSObject, WKScriptMessageHandler {
     weak var host: NoteEditorHost?
     init(_ host: NoteEditorHost) { self.host = host }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -165,14 +202,13 @@ final class NoteWebView: WKWebView {
     var canUndo = false
     var canRedo = false
 
+    /// Where Edit ▸ Undo and Redo go: the page's command queue (`NoteEditorHost.enqueue`).
+    var commands: (NoteEditorCommand) -> Void = { _ in }
+
     // Edit ▸ Undo and Redo run the editor's own history, never WebKit's: WebKit's would rewrite the page behind
     // ProseMirror's back. (⌘Z and ⇧⌘Z typed in the page never get here: the page takes them first.)
-    @objc func undo(_ sender: Any?) {
-        evaluateJavaScript("window.lore.editor.commands.undo()", completionHandler: nil)
-    }
-    @objc func redo(_ sender: Any?) {
-        evaluateJavaScript("window.lore.editor.commands.redo()", completionHandler: nil)
-    }
+    @objc func undo(_ sender: Any?) { commands(.undo) }
+    @objc func redo(_ sender: Any?) { commands(.redo) }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {

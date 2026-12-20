@@ -27,7 +27,7 @@ struct LorePage: View {
             .padding(.horizontal, Space.s3).padding(.top, Space.s2)
             CoreSlideOver(
                 id: model.slide, compact: width == .narrow,
-                width: width == .wide ? LoreLayout.slide : LoreLayout.slideMedium, inset: Space.s2
+                width: width == .wide ? LoreLayout.slide : LoreLayout.slideMedium, inset: Space.s2, nested: true
             ) {
                 ZStack(alignment: .bottom) {
                     VStack(spacing: 0) {
@@ -45,12 +45,11 @@ struct LorePage: View {
         .scaleEffect(model.opening == nil ? 1 : 0.985)
         .animation(Motion.calm(Motion.expo(0.32), reduce), value: model.currentID)
         .onAppear {
-            // After the page has drawn what the model just changed (a new note's document goes first, then its focus).
-            model.toEditor = { command in
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(50))
-                    NoteEditorHost.shared.enqueue([command])
-                }
+            // The page loads at launch, before this view listens: its version was kept.
+            if NoteEditorHost.shared.incompatible { model.pageMismatch = true }
+            // Behind the open note's document: a new note's focus waits for its document to reach the page.
+            model.toEditor = { [weak lore = model] command in
+                NoteEditorHost.shared.enqueue(command, afterDocument: lore?.currentID)
             }
         }
     }
@@ -62,7 +61,15 @@ struct LorePage: View {
     }
 
     @ViewBuilder private var page: some View {
-        if let id = model.currentID {
+        if model.pageMismatch {
+            CoreStateCard(
+                symbol: "exclamationmark.triangle", title: "Unable to edit notes in this build",
+                line: "Lore’s page and the app don’t match, so nothing typed would be kept. Build Ainkrad again.",
+                framed: false
+            )
+            .frame(maxWidth: LoreLayout.emptyCard)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let id = model.currentID {
             NoteWebEditor(
                 noteID: id, markdown: model.text, theme: theme, notes: model.linkNotes, diff: diff, onEvent: handle,
                 afterDocument: model.afterDocument
@@ -82,23 +89,24 @@ struct LorePage: View {
             removed: lines.indices.filter { lines[$0].kind == .removed })
     }
 
-    private func handle(_ event: NoteEditorEvent) {
+    private func handle(_ event: NoteEditorEvent) { Self.handle(event, model: model) }
+
+    /// One page event. Typing is kept by the note it was typed in, whichever note is open by the time it arrives.
+    static func handle(_ event: NoteEditorEvent, model: LoreModel) {
         switch event {
-        case .changed(let id, let markdown, _):
-            // Typing in the open note; a version on the page is read-only.
-            if id == model.currentID, model.historyPick == nil { model.edit(markdown) }
+        case .changed(let id, let markdown): model.edit(id: id, markdown: markdown)
         case .openNote(let title): model.openLink(title)
         case .createNote(let title): model.createLinked(title)
         case .openURL(let link):
-            if let url = URL(string: link), ["http", "https", "mailto"].contains(url.scheme) {
-                NSWorkspace.shared.open(url)
-            }
+            if let url = URL(string: link), NoteEditorHost.opensOutside(url) { NSWorkspace.shared.open(url) }
         case .copy(let text, let toast):
             CoreClipboard.copy(text)
             model.showToast(ToastItem(toast))
         case .toast(let text, let undo):
             model.showToast(ToastItem(text, action: undo ? .undo { NoteEditorHost.shared.enqueue([.undo]) } : nil))
-        case .ready, .history, .focus: break
+        case .ready(let version): model.pageMismatch = version != NoteEditorBridge.protocolVersion
+        case .focus(let focused): model.editorFocused = focused
+        case .history: break
         }
     }
 
@@ -120,7 +128,7 @@ struct LorePage: View {
                 ) {
                     Button("See Changes") { model.seeMergedChanges() }
                         .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                    CoreIconButton(symbol: "xmark", label: "Dismiss") { model.merged = nil }
+                    CoreIconButton(symbol: "xmark", label: "Dismiss") { model.dismissMerged() }
                 }
             } else if model.save == .failed {
                 CoreNotice(

@@ -7,12 +7,12 @@ import WebKit
 
 /// The web note editor through its bridge, in a real WKWebView off the screen: Markdown in and out unchanged, the caret
 /// and Undo kept across an outside change, typing through the input method (Japanese marked text, Arabic), ⌘Z and the
-/// Edit menu's Undo. With `AINKRAD_EDITOR_SHOTS` set, also pictures of a note with every block, night and day, and the
+/// Edit menu's Undo. With `AINKRAD_SHOTS` set, also pictures of a note with every block, night and day, and the
 /// load timings, in that folder.
 @MainActor
 @Suite(.serialized)
 struct NoteWebEditorTests {
-    nonisolated static let shots = ProcessInfo.processInfo.environment["AINKRAD_EDITOR_SHOTS"]
+    nonisolated static let shots = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
 
     static let picture =
         "data:image/svg+xml;base64,"
@@ -91,12 +91,26 @@ struct NoteWebEditorTests {
     private func makeHost() -> NoteEditorHost {
         let host = NoteEditorHost()
         if Self.coldLoad == nil {
+            let start = ContinuousClock.now
             Task {
                 await host.ready()
-                Self.coldLoad = host.loadTime
+                Self.coldLoad = ContinuousClock.now - start
             }
         }
         return host
+    }
+
+    /// The caret at the end of the note, as a click there would put it.
+    private func end(_ host: NoteEditorHost) async throws {
+        _ = try await js(
+            host,
+            "const e = window.lore.editor; e.view.focus(); e.commands.setTextSelection(e.state.doc.content.size - 1)")
+    }
+
+    /// Typed, through the input method as keys are.
+    private func type(_ host: NoteEditorHost, _ text: String) throws {
+        let input = try #require(host.webView as Any as? any NSTextInputClient)
+        input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
     private func settle(_ ms: Int = 150) async { try? await Task.sleep(for: .milliseconds(ms)) }
@@ -137,8 +151,8 @@ struct NoteWebEditorTests {
         let win = window(host)
         defer { win.close() }
         try await host.send(.setDocument(noteID: "n", markdown: "# Title\n\nFirst paragraph.\n"))
-        try await host.send(.focus(atEnd: true))
-        try await host.send(.insertText(" Typed."))
+        try await end(host)
+        _ = try await js(host, "window.lore.editor.commands.insertContent(' Typed.')")
         // Sent to Swift (the page waits 250 ms after the last key).
         await settle(400)
         let caret = try await js(host, "return window.lore.editor.state.selection.from") as? Int
@@ -148,13 +162,14 @@ struct NoteWebEditorTests {
         #expect(try await js(host, "return window.lore.editor.state.selection.from") as? Int == caret)
         // Undo takes back the typing, not the outside change.
         _ = try await js(host, "window.lore.editor.commands.undo()")
-        #expect(try await host.markdown() == "# Title\n\nFirst paragraph.\n\nFrom elsewhere.\n")
+        let undone = try await host.markdown()
+        #expect(undone == "# Title\n\nFirst paragraph.\n\nFrom elsewhere.\n")
         // Typing the app hasn't had yet is never replaced by a change from elsewhere: it goes to the app first
         // (Core merges the two), and the page keeps it.
         var sent: String?
-        host.onEvent = { if case .changed(_, let md, _) = $0 { sent = md } }
-        try await host.send(.focus(atEnd: true))
-        try await host.send(.insertText(" More."))
+        host.onEvent = { if case .changed(_, let md) = $0 { sent = md } }
+        try await end(host)
+        _ = try await js(host, "window.lore.editor.commands.insertContent(' More.')")
         try await host.send(.setDocument(noteID: "n", markdown: "# Title\n\nReplaced elsewhere.\n"))
         #expect(try await host.markdown().contains("More."))
         #expect(sent?.contains("More.") == true)
@@ -170,10 +185,10 @@ struct NoteWebEditorTests {
         let win = window(host)
         defer { win.close() }
         var changes: [(String, String)] = []
-        host.onEvent = { if case .changed(let id, let md, _) = $0 { changes.append((id, md)) } }
+        host.onEvent = { if case .changed(let id, let md) = $0 { changes.append((id, md)) } }
         try await host.send(.setDocument(noteID: "a", markdown: "# A\n\nFirst.\n"))
-        try await host.send(.focus(atEnd: true))
-        try await host.send(.insertText(" Typed in A."))
+        try await end(host)
+        try type(host, " Typed in A.")
         try await host.send(.setDocument(noteID: "b", markdown: "# B\n\nSecond.\n"))
         await settle(400)
         #expect(changes.count == 1)
@@ -186,7 +201,7 @@ struct NoteWebEditorTests {
         let win = window(host)
         defer { win.close() }
         try await host.send(.setDocument(noteID: "ime", markdown: "Start\n"))
-        try await host.send(.focus(atEnd: true))
+        try await end(host)
         await settle()
         let input = try #require(host.webView as Any as? any NSTextInputClient)
         let none = NSRange(location: NSNotFound, length: 0)
@@ -196,7 +211,7 @@ struct NoteWebEditorTests {
         input.insertText("日本", replacementRange: none)
         await settle()
         // Arabic, right to left, in its own paragraph.
-        try await host.send(.insertMarkdown("\n\nمرحبا"))
+        _ = try await js(host, "window.lore.editor.chain().splitBlock().insertContent('مرحبا').run()")
         input.insertText(" بالعالم", replacementRange: none)
         await settle()
         let md = try await host.markdown()
@@ -210,7 +225,7 @@ struct NoteWebEditorTests {
         let win = window(host)
         defer { win.close() }
         try await host.send(.setDocument(noteID: "u", markdown: "Start\n"))
-        try await host.send(.focus(atEnd: true))
+        try await end(host)
         await settle()
         let input = try #require(host.webView as Any as? any NSTextInputClient)
         input.insertText(" one", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -296,5 +311,91 @@ struct NoteWebEditorTests {
         }
         try (log.joined(separator: "\n") + "\n").write(
             to: folder.appending(path: "timings.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// The right-click menu keeps no browser item, Open Link included: run on a real menu with WebKit's identifiers.
+    @Test func theContextMenuDropsTheBrowsersItems() throws {
+        let host = makeHost()
+        let menu = NSMenu()
+        for id in ["WKMenuItemIdentifierOpenLink", "WKMenuItemIdentifierReload", "WKMenuItemIdentifierCopy"] {
+            let item = NSMenuItem(title: id, action: nil, keyEquivalent: "")
+            item.identifier = NSUserInterfaceItemIdentifier(id)
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+        host.webView.willOpenMenu(menu, with: event)
+        #expect(menu.items.map(\.title) == ["WKMenuItemIdentifierCopy"])
+    }
+
+    /// Only the page itself loads; a clicked web or mail link opens outside, anything else nowhere.
+    @Test func navigationStaysOnThePage() {
+        let page = URL(fileURLWithPath: "/app/LoreEditor/editor.html")
+        #expect(NoteEditorHost.policy(for: page, clicked: false, page: page) == (true, nil))
+        let web = URL(string: "https://example.com/a")!
+        #expect(NoteEditorHost.policy(for: web, clicked: true, page: page) == (false, web))
+        let mail = URL(string: "mailto:a@example.com")!
+        #expect(NoteEditorHost.policy(for: mail, clicked: true, page: page) == (false, mail))
+        #expect(NoteEditorHost.policy(for: web, clicked: false, page: page) == (false, nil))
+        #expect(
+            NoteEditorHost.policy(for: URL(fileURLWithPath: "/etc/hosts"), clicked: true, page: page) == (false, nil))
+        #expect(
+            NoteEditorHost.policy(for: URL(string: "javascript:alert(1)"), clicked: true, page: page) == (false, nil))
+    }
+
+    /// WebKit keeps its message handler for the web view's life: the handler must not keep the host alive.
+    @Test func theMessageHandlerDoesNotKeepTheHost() {
+        weak var gone: NoteEditorHost?
+        var handler: WeakHandler?
+        do {
+            let host = NoteEditorHost()
+            handler = WeakHandler(host)
+            gone = host
+        }
+        #expect(gone == nil)
+        #expect(handler?.host == nil)
+    }
+
+    /// WebKit's content process can be killed: the page comes back with the theme, the note and History's diff.
+    @Test func aKilledPageComesBackAsItWas() async throws {
+        let host = makeHost()
+        try await host.send(.setDocument(noteID: "k", markdown: "# Kept\n\nBody.\n"))
+        try await host.send(.showDiff(markdown: "# Kept\n\nOld.\n", added: [], removed: [2]))
+        host.webViewWebContentProcessDidTerminate(host.webView)
+        #expect(!host.isReady)
+        await host.ready()
+        await settle(300)
+        #expect(try await js(host, "return document.body.classList.contains('diffing')") as? Bool == true)
+        try await host.send(.clearDiff)
+        #expect(try await host.markdown() == "# Kept\n\nBody.\n")
+    }
+
+    /// A page that speaks another bridge version is said so (Lore then takes no edits from it).
+    @Test func anotherBridgeVersionIsNoticed() {
+        let host = makeHost()
+        host.received(["type": "ready", "protocol": NoteEditorBridge.protocolVersion + 1])
+        #expect(host.incompatible)
+    }
+
+    /// A command for a note whose document isn't on the page yet waits for it, then goes right behind it; one for a
+    /// note left behind never goes.
+    @Test func aCommandForTheNextNoteWaitsForItsDocument() async throws {
+        let host = makeHost()
+        let win = window(host)
+        defer { win.close() }
+        host.enqueue([.setDocument(noteID: "a", markdown: "# Ay\n\nFirst.\n")])
+        host.enqueue(.selectTitle, afterDocument: "c")
+        host.enqueue(.selectTitle, afterDocument: "b")
+        await settle()
+        #expect(try await js(host, "return window.getSelection().toString()") as? String == "")
+        host.enqueue([.setDocument(noteID: "b", markdown: "# Bee\n\nSecond.\n")])
+        await settle(300)
+        #expect(try await js(host, "return window.getSelection().toString()") as? String == "Bee")
+        host.enqueue([.setDocument(noteID: "c", markdown: "# Sea\n")])
+        await settle(300)
+        #expect(try await js(host, "return window.getSelection().toString()") as? String != "Sea")
     }
 }

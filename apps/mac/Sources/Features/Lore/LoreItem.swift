@@ -153,12 +153,12 @@ struct Overlap: Equatable, Sendable {
     /// Set when the titles clashed; `regions` is empty when only they did.
     var title: Titles?
 
-    /// One region from line 1 over the whole of Core's text: a side changed past what Core merges line by line, so the
-    /// choice is between whole notes.
+    /// A side changed past what Core diffs (2,000 line edits): one region at line 1 with all three texts empty, the
+    /// only region ever sent so. The choice is between whole notes: Core's (`theirs`) and this Mac's; the empty texts
+    /// are never content.
     var wholeNote: Bool {
         guard regions.count == 1, let region = regions.first, region.line == 1 else { return false }
-        return region.head == theirs
-            || region.head.trimmingCharacters(in: .newlines) == theirs.trimmingCharacters(in: .newlines)
+        return region.base.isEmpty && region.head.isEmpty && region.yours.isEmpty
     }
 }
 

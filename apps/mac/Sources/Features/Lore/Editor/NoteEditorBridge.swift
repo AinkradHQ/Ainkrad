@@ -6,16 +6,16 @@ import SwiftUI
 // The typed messages between Swift and the web note editor (`packages/ts/editor/src/bridge.ts`). Change both sides
 // together, and bump `NoteEditorBridge.protocolVersion` with the page's `protocolVersion`.
 enum NoteEditorBridge {
-    static let protocolVersion = 2
+    static let protocolVersion = 3
     /// The script message handler's name: `window.webkit.messageHandlers.lore`.
     static let handlerName = "lore"
 }
 
 /// Page → Swift.
 enum NoteEditorEvent: Equatable, Sendable {
-    case ready(protocolVersion: Int, loadMs: Int)
-    /// Debounced. `version` counts edits since the note was set, so a stale save can be dropped.
-    case changed(noteID: String, markdown: String, version: Int)
+    case ready(protocolVersion: Int)
+    /// Debounced (250 ms), so it may come after the page moved on to another note: it says which note it is.
+    case changed(noteID: String, markdown: String)
     /// For the Edit menu's Undo and Redo.
     case history(canUndo: Bool, canRedo: Bool)
     case openNote(title: String)
@@ -26,15 +26,14 @@ enum NoteEditorEvent: Equatable, Sendable {
     case copy(text: String, toast: String)
     /// A word for the app's toast; `undo` offers Undo (the `.undo` command).
     case toast(text: String, undo: Bool)
+    /// The page took or lost the keyboard: while it has it, Esc is the page's (its menus, pickers, an input method).
     case focus(Bool)
 
     private struct Wire: Decodable {
         var type: String
         var `protocol`: Int?
-        var loadMs: Int?
         var noteId: String?
         var markdown: String?
-        var version: Int?
         var canUndo: Bool?
         var canRedo: Bool?
         var title: String?
@@ -52,10 +51,10 @@ enum NoteEditorEvent: Equatable, Sendable {
             let w = try? JSONDecoder().decode(Wire.self, from: data)
         else { return nil }
         switch w.type {
-        case "ready": self = .ready(protocolVersion: w.protocol ?? 0, loadMs: w.loadMs ?? 0)
+        case "ready": self = .ready(protocolVersion: w.protocol ?? 0)
         case "changed":
             guard let id = w.noteId, let md = w.markdown else { return nil }
-            self = .changed(noteID: id, markdown: md, version: w.version ?? 0)
+            self = .changed(noteID: id, markdown: md)
         case "state": self = .history(canUndo: w.canUndo ?? false, canRedo: w.canRedo ?? false)
         case "openNote": self = .openNote(title: w.title ?? "")
         case "createNote": self = .createNote(title: w.title ?? "")
@@ -114,19 +113,18 @@ enum NoteEditorCommand: Sendable {
     case setDocument(noteID: String, markdown: String)
     case setTheme(NoteEditorTheme)
     case setNotes([NoteEditorNote])
-    /// The caret where a note is written (its empty title, else its first empty line); `atEnd` for the end.
-    case focus(atEnd: Bool = false)
+    /// The caret where a note is written (its empty title, else its first empty line).
+    case focus
     /// Rename: the title's words, selected to type over.
     case selectTitle
     /// The Outline: the `nth` (from 0) heading with these words, scrolled to and flashed once.
     case jumpToHeading(text: String, nth: Int)
-    case insertMarkdown(String)
-    case insertText(String)
     case undo
+    case redo
     /// History: a version read-only, its added and removed lines (from 0) marked.
     case showDiff(markdown: String, added: [Int], removed: [Int])
     case clearDiff
-    /// Answers at once with the Markdown as it is now, pending edits included.
+    /// Answers at once with the Markdown as it is now, typing not yet sent included.
     case getMarkdown
 
     @MainActor var json: String {
@@ -143,12 +141,11 @@ enum NoteEditorCommand: Sendable {
                     "type": "setNotes",
                     "notes": notes.map { ["title": $0.title, "folder": $0.folder as Any? ?? NSNull()] },
                 ]
-            case .focus(let atEnd): atEnd ? ["type": "focus", "at": "end"] : ["type": "focus"]
+            case .focus: ["type": "focus"]
             case .selectTitle: ["type": "selectTitle"]
             case .jumpToHeading(let text, let nth): ["type": "jumpToHeading", "text": text, "nth": nth]
-            case .insertMarkdown(let md): ["type": "insert", "markdown": md]
-            case .insertText(let text): ["type": "insert", "text": text]
             case .undo: ["type": "undo"]
+            case .redo: ["type": "redo"]
             case .showDiff(let md, let added, let removed):
                 ["type": "showDiff", "markdown": md, "added": added, "removed": removed]
             case .clearDiff: ["type": "clearDiff"]

@@ -37,6 +37,10 @@ final class NoteSaver {
     @ObservationIgnored private var retryable: Set<String> = []
     @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// Notes in Trash or deleted: nothing is sent for them (their text stays kept until Restore, or goes with them).
+    @ObservationIgnored private var parked: Set<String> = []
+    /// `flushAndWait`s, per note, until nothing of it is in flight.
+    @ObservationIgnored private var idleWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
     init(source: any LoreSource, store: PendingStore) {
         self.source = source
@@ -71,6 +75,7 @@ final class NoteSaver {
     /// A note's text changed on this Mac: kept on disk at once, sent a moment after the typing pauses. `base` and
     /// `baseBody` are Core's version and text as the page loaded them (used only when nothing was pending).
     func edit(_ id: String, body: String, base: Int, baseBody: String) {
+        guard !parked.contains(id) else { return }
         var entry = pending[id] ?? Entry(id: id, body: body, base: base, baseBody: baseBody, editedAt: .now)
         guard entry.body != body || pending[id] == nil else { return }
         entry.body = body
@@ -104,7 +109,9 @@ final class NoteSaver {
     func flush(_ id: String) {
         timers[id]?.cancel()
         timers[id] = nil
-        guard let entry = pending[id], conflicts[id] == nil, !inFlight.contains(id) else { return }
+        guard let entry = pending[id], conflicts[id] == nil, !inFlight.contains(id), !parked.contains(id) else {
+            return
+        }
         inFlight.insert(id)
         retryable.remove(id)
         if states[id] != .offline { states[id] = .saving }
@@ -122,7 +129,39 @@ final class NoteSaver {
     /// Sends and waits until the note has nothing in flight (before moving it to Trash).
     func flushAndWait(_ id: String) async {
         flush(id)
-        while inFlight.contains(id) { try? await Task.sleep(for: .milliseconds(10)) }
+        guard inFlight.contains(id) else { return }
+        await withCheckedContinuation { idleWaiters[id, default: []].append($0) }
+    }
+
+    /// A save of `id` finished: whoever waits for the note to be idle goes on, unless another save of it went out.
+    private func settled(_ id: String) {
+        guard !inFlight.contains(id) else { return }
+        idleWaiters.removeValue(forKey: id)?.forEach { $0.resume() }
+    }
+
+    // MARK: Trash
+
+    /// The note went to Trash: nothing more is sent for it (no timer, no retry, no flush), its text kept for Restore.
+    func park(_ id: String) {
+        parked.insert(id)
+        timers.removeValue(forKey: id)?.cancel()
+        retryable.remove(id)
+    }
+
+    /// Restored: what it kept goes to Core again.
+    func unpark(_ id: String) {
+        guard parked.remove(id) != nil else { return }
+        if pending[id] != nil { flush(id) }
+    }
+
+    /// Deleted for good: its kept text goes too, on disk and in memory.
+    func discard(_ id: String) {
+        park(id)
+        forget(id)
+        states[id] = nil
+        problems[id] = nil
+        conflicts[id] = nil
+        merges[id] = nil
     }
 
     private func send(_ sent: Entry) async {
@@ -132,10 +171,13 @@ final class NoteSaver {
             outcome = try await source.save(id, body: sent.body, baseVersion: sent.base)
         } catch {
             inFlight.remove(id)
-            await failed(sent, error)
+            // A note sent to Trash or deleted meanwhile: its answer (a 404, a 409) says nothing about this Core.
+            if !parked.contains(id) { await failed(sent, error) }
+            settled(id)
             return
         }
         inFlight.remove(id)
+        defer { settled(id) }
         switch outcome {
         case .saved(let note): saved(sent, note, merge: nil)
         case .merged(let note, let merge): saved(sent, note, merge: merge)
@@ -252,13 +294,4 @@ final class NoteSaver {
     }
 
     func dismissMerge(_ id: String) { merges[id] = nil }
-
-    /// For previews and the shots: a state as it would come from a save.
-    func show(
-        _ state: LoreModel.SaveState, merge: SaveOutcome.Merge? = nil, conflict: NoteConflict? = nil, for id: String
-    ) {
-        states[id] = state
-        merges[id] = merge
-        if let conflict { conflicts[id] = conflict }
-    }
 }

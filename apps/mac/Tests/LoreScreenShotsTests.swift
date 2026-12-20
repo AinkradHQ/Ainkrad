@@ -93,9 +93,27 @@ struct LoreScreenShotsTests {
         }
     }
 
+    /// Lore on the made-up notes through the scripted source: save states come from real (scripted) saves.
+    private func scripted() async -> (LoreModel, FakeLoreSource) {
+        let source = FakeLoreSource()
+        let model = LoreModel(source: source, defaults: Scratch().defaults, pending: .memory)
+        model.saver.settle = .milliseconds(10)
+        model.saver.retryEvery = .seconds(600)
+        model.openToday()
+        await settle()
+        return (model, source)
+    }
+
+    /// One edit of the open note, saved now, answered by `step`.
+    private func save(_ m: LoreModel, _ source: FakeLoreSource, _ step: FakeLoreSource.Step, edit: String? = nil) {
+        source.saves = [step]
+        m.edit(edit ?? m.text + " ")
+        m.flush()
+    }
+
     @Test(.enabled(if: folder != nil)) func theOtherScenesAt1400() async throws {
         for night in [true, false] {
-            let m = await model()
+            let (m, source) = await scripted()
             m.firstRun = true
             try await draw(screen(m), "16-today", width: 1400, night: night)
             m.open("rel")
@@ -103,14 +121,22 @@ struct LoreScreenShotsTests {
             m.toggle(.outline)
             try await draw(screen(m), "37-outline", width: 1400, night: night)
             m.closeSlide()
-            m.merged = SaveOutcome.Merge(device: "air-mac", at: .now, lines: 2, heading: "What is new", version: 13)
+            let rel = try await source.note("rel")
+            let merge = SaveOutcome.Merge(device: "air-mac", at: .now, lines: 2, heading: "What is new", version: 13)
+            save(m, source, .answer(.merged(rel, merge)))
+            await until { m.merged != nil }
             try await draw(screen(m), "42-merged", width: 1400, night: night)
-            m.merged = nil
-            m.save = .failed
+            m.dismissMerged()
+            save(m, source, .fail(.unexpected(status: 500)))
+            await until { m.save == .failed }
             try await draw(screen(m), "12-couldnt-save", width: 1400, night: night)
-            m.save = .offline
+            source.saves = [.fail(.unreachable)]
+            m.retry()
+            await until { m.save == .offline }
             try await draw(screen(m), "11-offline", width: 1400, night: night)
-            m.save = .saved
+            source.saves = []
+            m.retry()
+            await until { m.save == .saved }
             m.openPalette()
             try await draw(screen(m), "34-palette-empty", width: 1400, night: night)
             m.searchPalette("zebra")
@@ -151,13 +177,12 @@ struct LoreScreenShotsTests {
             await until { m.currentID == "rel" }
             let original = m.text
             let line = "- [ ] Tell the ops channel the window"
-            m.edit(original.replacingOccurrences(of: line, with: "- [ ] Tell #harbor-ops the window by Friday noon"))
-            m.conflict = NoteConflict(
-                noteID: "rel", base: original,
-                overlap: Overlap(
-                    theirs: original.replacingOccurrences(
-                        of: line, with: "- [x] Tell the ops channel the window (done, Mira)"),
-                    version: 15, device: "air-mac", at: .now))
+            let theirs = original.replacingOccurrences(
+                of: line, with: "- [x] Tell the ops channel the window (done, Mira)")
+            save(
+                m, source, .answer(.conflict(Overlap(theirs: theirs, version: 15, device: "air-mac", at: .now))),
+                edit: original.replacingOccurrences(of: line, with: "- [ ] Tell #harbor-ops the window by Friday noon"))
+            await until { m.conflict != nil }
             for (sheet, name) in [
                 (LoreModel.Sheet.conflict, "43-conflict"), (.shortcuts, "52-shortcuts"),
                 (.restoreVersion(13), "41-restore"),

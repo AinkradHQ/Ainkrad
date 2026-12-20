@@ -5,9 +5,9 @@ import Testing
 
 @testable import AinkradMac
 
-/// Lore's model against the made-up notes: it opens today's note, saves a moment after typing with the version it
-/// edited from, says so when Core merged or both changed a line, keeps the text when offline, and its actions (Trash
-/// with Undo, Move, Back, ⌘K, folders) reach the source.
+/// Lore's model against the made-up notes: it opens today's note (and gets back to it when Core does), saves a moment
+/// after typing with the version it edited from, says so when Core merged or both changed a line, keeps the text when
+/// offline, and its actions (Trash with Undo, Move, Back, ⌘K, folders, templates, Rename, ⌘⌫) reach the source.
 @MainActor
 struct LoreModelTests {
     private func model() async -> (LoreModel, FakeLoreSource) {
@@ -220,5 +220,249 @@ struct LoreModelTests {
         #expect(rows.first?.entry.target == .route(.lore))
         #expect(rows.contains { $0.entry.target == .action(.lore(.search("lore"))) })
         #expect(Route.lore.key == "⇧⌘O")
+    }
+
+    /// A model on the made-up notes, its first note open.
+    private func opened(
+        _ source: FakeLoreSource = FakeLoreSource(), defaults: UserDefaults = Scratch().defaults,
+        pending: PendingStore = .memory
+    ) async -> LoreModel {
+        let model = LoreModel(source: source, defaults: defaults, pending: pending)
+        model.start()
+        await until { model.currentID != nil }
+        return model
+    }
+
+    /// L-2.
+    @Test func notesInNoFolderHaveAHomeAndTheCountsAddUp() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        model.newNote(in: LoreModel.topLevel, title: "Loose idea")
+        await until { !model.unfiled.isEmpty }
+        #expect(model.unfiled.map(\.title) == ["Loose idea"])
+        #expect(source.all.first { $0.title == "Loose idea" }?.folderID == nil)
+        let folders = model.folders.filter { !$0.isTemplates }.map { model.notes(in: $0.id).count }.reduce(0, +)
+        #expect(model.writing.count == folders + model.unfiled.count)
+    }
+
+    /// L-3: the page's width comes from the window's, less a pinned drawer.
+    @Test func thePageWidthFollowsTheWindow() {
+        #expect(LoreLayout.pageWidth(556, pinned: false, width: .narrow) == 556)
+        #expect(LoreLayout.pageWidth(1400, pinned: true, width: .wide) == 1400 - LoreLayout.drawer - Space.s3)
+        #expect(LoreLayout.pageWidth(900, pinned: true, width: .medium) == 900 - LoreLayout.drawerMedium - Space.s3)
+    }
+
+    /// Move to Notes: a note leaves its folder (dragged onto Notes, or Move to Folder → Notes), with Undo.
+    @Test func aNoteMovesOutOfEveryFolderAndBack() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.move("rb", to: nil)
+        await until { toast != nil }
+        #expect(source.asked.last == "move rb -" && model.unfiled.map(\.id) == ["rb"])
+        #expect(toast?.message == "Moved “Rollback runbook” to Notes")
+        if case .undo(let undo)? = toast?.action { undo() }
+        #expect(await until { source.asked.last == "move rb harbor" })
+        #expect(model.unfiled.isEmpty)
+    }
+
+    /// L-6.
+    @Test func aTemplateNoteIsNamedForTheDayAndTheTemplate() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        #expect(model.templateTitle("tmeet") == "\(day) Meeting")
+        model.newNote(template: "tmeet")
+        await until { model.text.hasPrefix("# \(day) Meeting") }
+        #expect(source.asked.last == "create \(day) Meeting")
+        #expect(model.text.hasPrefix("# \(day) Meeting"))
+    }
+
+    /// L-12.
+    @Test func dailyTakesDayNotesOnly() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        model.newNote(in: "daily", title: "Plain")
+        #expect(await until { source.all.contains { $0.title == "Plain" } })
+        #expect(source.all.first { $0.title == "Plain" }?.folderID != "daily")
+    }
+
+    /// L-13, L-15, L-16.
+    @Test func theOverlapsTimeThePickersRowsAndCreateStayingOnThePage() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        let before = model.lastEditAt
+        await until { Date.now > before.addingTimeInterval(0.01) }
+        model.edit(model.text + "x")
+        #expect(model.lastEditAt > before)
+        let candidates = model.linkNotes
+        // Every note, the open one too: a link to itself reads as solid (audit 2, L-17).
+        #expect(candidates.count == model.writing.count)
+        #expect(candidates.contains { $0.title == model.note(model.currentID)?.title })
+        #expect(candidates.contains { $0.title == "Lentil soup" && $0.folder == "Recipes" })
+        let page = model.currentID
+        model.createLinked("Load test results")
+        #expect(await until { source.all.contains { $0.title == "Load test results" } })
+        #expect(model.currentID == page && source.all.contains { $0.title == "Load test results" })
+    }
+
+    /// L-21.
+    @Test func theFirstRunHintShowsOnce() async {
+        let defaults = Scratch().defaults
+        let first = FakeLoreSource()
+        first.all.removeAll { $0.day != nil }
+        #expect(await opened(first, defaults: defaults).firstRun)
+        let again = FakeLoreSource()
+        again.all.removeAll { $0.day != nil }
+        #expect(await !opened(again, defaults: defaults).firstRun)
+    }
+
+    /// L-26, L-27.
+    @Test func templatesSortByNameAndLinksReadAsThePage() async {
+        let model = await opened()
+        #expect(model.notes(in: "tpl").map(\.title) == ["Checklist", "Daily", "Meeting"])
+        let (line, marks) = LoreMarks.unbracketed("See [[Release 2.4]] now", [4..<19])
+        #expect(line == "See Release 2.4 now" && marks == [4..<15])
+    }
+
+    /// L-32.
+    @Test func aFolderRenameCanBeUndone() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.renamingFolder = "ideas"
+        model.commitFolderName("Someday")
+        #expect(await until { toast != nil })
+        #expect(model.folder("ideas")?.name == "Someday")
+        if case .undo(let undo)? = toast?.action { undo() }
+        #expect(await until { model.folder("ideas")?.name == "Ideas" })
+    }
+
+    /// L-33.
+    @Test func theTodayTemplateIsKeptByIdAndAnOldTitleStillWorks() async {
+        let defaults = Scratch().defaults
+        let model = await opened(defaults: defaults)
+        defaults.set("tcheck", forKey: Prefs.loreTodayTemplate.key)
+        #expect(model.todayTemplate?.title == "Checklist")
+        defaults.set("Meeting", forKey: Prefs.loreTodayTemplate.key)
+        #expect(model.todayTemplate?.id == "tmeet")
+        // Daily is Core's own (its stored role): `/today` is asked without a template.
+        defaults.set("Daily", forKey: Prefs.loreTodayTemplate.key)
+        #expect(model.todayTemplate == nil)
+        defaults.set("", forKey: Prefs.loreTodayTemplate.key)
+        #expect(model.todayTemplate == nil)
+    }
+
+    /// L-2: Core unreachable when Lore opens: no lone top bar (the offline state), and today's note once it is back.
+    @Test func loreOpensTodayOnItsOwnOnceCoreIsBack() async {
+        let source = FakeLoreSource()
+        source.failNext = .unreachable
+        let model = LoreModel(source: source, defaults: Scratch().defaults, pending: .memory)
+        var toasts: [String] = []
+        model.showToast = { toasts.append($0.message) }
+        model.start()
+        #expect(await until { model.todayFailed })
+        #expect(model.currentID == nil && toasts.isEmpty)
+        // The live link is back (LoreScreen follows `source.reachable`).
+        model.recover()
+        #expect(await until { model.currentID == "today" })
+        #expect(!model.todayFailed)
+    }
+
+    /// L-8: reopening Lore (or Core coming back) asks again; Retry stays.
+    @Test func reopeningLoreChecksForLoreAgain() async {
+        let source = FakeLoreSource()
+        source.failNext = .unexpected(status: 404)
+        let model = LoreModel(source: source, defaults: Scratch().defaults, pending: .memory)
+        model.start()
+        #expect(await until { model.coreLacksLore })
+        // Core was updated meanwhile; Lore is opened again.
+        model.start()
+        #expect(await until { !model.coreLacksLore && model.currentID == "today" })
+    }
+
+    /// L-9: ⌘⌫ never moves a note out of sight to Trash.
+    @Test func commandDeleteActsOnlyOnWhatIsOnScreen() async {
+        let model = await opened()
+        model.open("rel")
+        await until { model.currentID == "rel" }
+        #expect(model.trashTarget == "rel")
+        model.showAll()
+        #expect(model.trashTarget == nil, "the open note isn't on screen in All Notes")
+        model.focus("qw", true)
+        #expect(model.trashTarget == "qw")
+        model.focus("qw", false)
+        #expect(model.trashTarget == nil)
+        model.showTrash()
+        model.focus("qw", true)
+        #expect(model.trashTarget == nil)
+    }
+
+    /// L-27: every editor key the guide relies on is on the sheet.
+    @Test func theShortcutSheetListsTheEditorsKeys() {
+        let keys = LoreShortcutsSheet.groups.flatMap(\.1).map(\.0).joined(separator: " ")
+        for key in ["⌘I", "⇧⌘X", "⌘E", "⇧⌘8", "⌘D", "/", "⇧↩", "⇥", "⇧⌘9", "⌥⌘C"] {
+            #expect(keys.contains(key), "missing \(key)")
+        }
+        #expect(LoreShortcutsSheet.groups.flatMap(\.1).contains { $0.0 == "⌘K" && $0.1.hasPrefix("Link") })
+    }
+
+    /// L-28: Rename's selection goes with the note's document, however slowly it loads, and stops once typed over.
+    @Test func renameSelectsTheTitleWhenTheDocumentArrives() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        source.holdNotes = ["qw"]
+        model.rename("qw")
+        #expect(await until { source.isHoldingNote("qw") })
+        try? await Task.sleep(for: .milliseconds(200))
+        source.releaseNote("qw")
+        #expect(await until { model.currentID == "qw" })
+        #expect(selectsTitle(model.afterDocument("qw")))
+        #expect(model.afterDocument("today").isEmpty)
+        model.edit(model.text + "!")
+        #expect(model.afterDocument("qw").isEmpty)
+    }
+
+    private func selectsTitle(_ commands: [NoteEditorCommand]) -> Bool {
+        guard commands.count == 1, case .selectTitle = commands[0] else { return false }
+        return true
+    }
+
+    /// L-30: All Notes filtered to Daily lights the Daily row.
+    @Test func theDrawerLightsTheFolderTheShelfShows() async {
+        let model = await opened()
+        guard let daily = model.dailyFolder else {
+            Issue.record("no Daily folder")
+            return
+        }
+        model.showAll(.folder(daily.id))
+        #expect(model.shelfShows(daily))
+        model.showAll(.today)
+        #expect(model.shelfShows(daily))
+        model.place = .page
+        #expect(!model.shelfShows(daily))
+    }
+
+    /// L-31.
+    @Test func oneWordIsSingular() {
+        let one = NoteVersion(n: 2, kind: .edited, at: .now, device: "mac", wordsAdded: 1, wordsRemoved: 0)
+        #expect(LoreWords.changed(one, first: false) == "+1 word")
+        var both = one
+        both.wordsAdded = 3
+        both.wordsRemoved = 1
+        #expect(LoreWords.changed(both, first: false) == "+3, −1 word")
+    }
+
+    /// A bad date is Core refusing a field (422): Lore says Core's words, never "offline" or "no Lore".
+    @Test func aRefusedTodayIsNeitherOfflineNorNoLore() async {
+        let source = FakeLoreSource()
+        source.todayFails = .invalid(message: "Check the date.", fields: ["date": ["Give the date as YYYY-MM-DD."]])
+        let model = LoreModel(source: source, defaults: Scratch().defaults, pending: .memory)
+        model.start()
+        #expect(await until { model.todayFailure != nil })
+        #expect(model.todayFailure != .unreachable && !model.coreLacksLore)
+        #expect(model.currentID == nil)
     }
 }

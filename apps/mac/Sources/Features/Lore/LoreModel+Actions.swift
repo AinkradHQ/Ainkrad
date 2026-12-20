@@ -18,7 +18,7 @@ extension LoreModel {
             do throws(CoreError) {
                 let note = try await source.create(title: name, folder: place, template: template)
                 show(note, remember: true)
-                toEditor(.focus())
+                toEditor(.focus)
             } catch {
                 showToast(ToastItem("Unable to make the note. \(error.line)", kind: .error))
             }
@@ -138,6 +138,7 @@ extension LoreModel {
                 // Its last words reach Core first: a note in Trash takes no saves.
                 await saver.flushAndWait(note.id)
                 try await source.trash(note.id)
+                saver.park(note.id)
                 if currentID == note.id { openToday() }
                 undoToast("Moved “\(note.title)” to Trash") { $0.restore(note.id, open: true) }
             } catch {
@@ -153,6 +154,7 @@ extension LoreModel {
         Task {
             do throws(CoreError) {
                 let note = try await source.restore(id)
+                saver.unpark(id)
                 hidden.remove(id)
                 if open { self.open(note.id) } else { showToast(ToastItem("Restored “\(note.title)”")) }
             } catch {
@@ -168,6 +170,7 @@ extension LoreModel {
         Task {
             do throws(CoreError) {
                 try await source.deleteForever(id)
+                saver.discard(id)
             } catch {
                 leavingTrash.remove(id)
                 showToast(ToastItem("Unable to delete the note. \(error.line)", kind: .error))
@@ -183,6 +186,7 @@ extension LoreModel {
         Task {
             do throws(CoreError) {
                 try await source.emptyTrash()
+                ids.forEach(saver.discard)
             } catch {
                 leavingTrash.subtract(ids)
                 showToast(ToastItem("Unable to empty Trash. \(error.line)", kind: .error))
@@ -436,5 +440,8 @@ extension LoreModel {
         }
         hidden = hidden.filter { live.contains($0) }
         leavingTrash = leavingTrash.filter { trashed.contains($0) }
+        // In Trash (from any device) nothing is sent for a note; back out of it (restored anywhere), its text goes again.
+        trashed.forEach(saver.park)
+        for id in live where !trashed.contains(id) && !hidden.contains(id) { saver.unpark(id) }
     }
 }

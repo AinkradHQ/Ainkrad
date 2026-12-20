@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct AinkradMacApp: App {
+    @NSApplicationDelegateAdaptor(QuitGate.self) private var quitGate
     @State private var shell: ShellModel
     @State private var account: CoreAccount
     @State private var setup: SetupModel
@@ -102,6 +103,12 @@ struct AinkradMacApp: App {
             [account] in account.connection
         }
         let lore = LoreModel.wired(shell: shell, stores: account.stores) { [account] in account.connection }
+        // Before Ainkrad quits, the page's last typing and every save on its way reach Core.
+        QuitGate.beforeQuit = { [lore] in
+            await lore.saveBeforeQuit {
+                NoteEditorHost.shared.isReady ? try? await NoteEditorHost.shared.markdown() : nil
+            }
+        }
         shell.detachTerminal = { [terminals] in
             guard terminals.openID != nil else { return false }
             terminals.detach()

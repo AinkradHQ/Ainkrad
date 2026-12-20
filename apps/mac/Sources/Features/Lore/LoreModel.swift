@@ -59,31 +59,17 @@ final class LoreModel {
     private(set) var forwardStack: [String] = []
 
     /// The open note's save state, beside the breadcrumb.
-    var save: SaveState {
-        get { currentID.flatMap { saver.states[$0] } ?? .saved }
-        set { if let currentID { saver.show(newValue, merge: merged, for: currentID) } }
-    }
+    var save: SaveState { currentID.flatMap { saver.states[$0] } ?? .saved }
     /// Core's words when it refused the open note's save.
     var problem: String? { currentID.flatMap { saver.problems[$0] } }
     /// When this Mac last changed the page's text (the overlap sheet's time for "This Mac").
     var lastEditAt = Date.now
     /// Core merged another device's change into the open note's last save: the quiet notice.
-    var merged: SaveOutcome.Merge? {
-        get { currentID.flatMap { saver.merges[$0] } }
-        set {
-            guard let currentID else { return }
-            if newValue == nil {
-                saver.dismissMerge(currentID)
-            } else {
-                saver.show(save, merge: newValue, for: currentID)
-            }
-        }
-    }
+    var merged: SaveOutcome.Merge? { currentID.flatMap { saver.merges[$0] } }
     /// Both devices changed the same line of the open note: the sheet's two sides.
-    var conflict: NoteConflict? {
-        get { currentID.flatMap { saver.conflicts[$0] } }
-        set { if let currentID, let newValue { saver.show(.failed, conflict: newValue, for: currentID) } }
-    }
+    var conflict: NoteConflict? { currentID.flatMap { saver.conflicts[$0] } }
+    /// The merged notice's Dismiss.
+    func dismissMerged() { if let currentID { saver.dismissMerge(currentID) } }
 
     var drawerShown = false
     var drawerPinned: Bool { didSet { defaults.set(drawerPinned, forKey: Prefs.loreDrawerPinned.key) } }
@@ -118,6 +104,10 @@ final class LoreModel {
     var hidden: Set<String> = []
     /// Notes gone from Trash at once (restored, deleted forever), while Core is told.
     var leavingTrash: Set<String> = []
+    /// The page has the keyboard: Esc is the page's then (its `/` menu, `[[` picker, an input method), not Lore's.
+    @ObservationIgnored var editorFocused = false
+    /// The editor page speaks another bridge version than this build: no edit is taken from it, and the page says so.
+    var pageMismatch = false
     /// The note card (All Notes) or drawer row that has keyboard focus: what ⌘⌫ acts on there (`trashTarget`).
     var focusedNote: String?
     /// Rename's title selection, sent with this note's document once the page has it (`afterDocument`).
@@ -129,15 +119,19 @@ final class LoreModel {
     /// This Core is older than Lore (its Lore routes answer 404): Lore shows one state with Retry, and nothing is made,
     /// opened or saved until a retry finds them (Retry, reopening Lore, or Core coming back). Set in `LoreModel+Today`.
     var coreLacksLore = false
-    /// Today's note couldn't be opened (Core unreachable) and no note is on the page: Lore says so, and opens it once
-    /// Core is back. Set in `LoreModel+Today`.
-    var todayFailed = false
+    /// Why today's note couldn't be opened while no note is on the page: Lore says so (unreachable: it opens once Core
+    /// is back). Set in `LoreModel+Today`.
+    var todayFailure: CoreError?
+    var todayFailed: Bool { todayFailure != nil }
     /// The today note opened for the first time: the page shows its one hint line.
     var firstRun = false
     var todayID: String?
 
     /// The bodies of notes opened, to draw a card's checklist and to open a note again at once.
     var bodies: [String: String] = [:]
+    /// The Core version each opened note's body (`bodies`) is from: the base of an edit that arrives for a note after
+    /// the page moved on (`edit(id:markdown:)`).
+    @ObservationIgnored var bases: [String: Int] = [:]
     @ObservationIgnored var searchTask: Task<Void, Never>?
     @ObservationIgnored var shelfSearchTask: Task<Void, Never>?
     static let newFolderID = "new-folder"
@@ -272,7 +266,7 @@ final class LoreModel {
             }
             historyPick = nil
             historyBody = nil
-            merged = nil
+            dismissMerged()
             firstRun = false
             if selectTitleOf != note.id { selectTitleOf = nil }
         }
@@ -281,6 +275,7 @@ final class LoreModel {
         coreVersion = note.version
         coreBody = note.body ?? ""
         bodies[note.id] = coreBody
+        bases[note.id] = note.version
         // Text this Mac hasn't got into Core yet wins over Core's.
         setText(saver.pending[note.id]?.body ?? coreBody)
         if saver.conflicts[note.id] != nil { sheet = .conflict }
