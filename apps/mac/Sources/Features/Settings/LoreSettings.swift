@@ -62,8 +62,9 @@ struct LoreSettings: View {
             ) {
                 SwitchLine(
                     title: "AI Sessions can read and write notes",
-                    sub:
-                        "For AI Sessions started from now on; off also stops the ones running. History names each session.",
+                    sub: lore.aiAccessFailed
+                        ? "Unable to load it from Core. It loads again when this page opens."
+                        : "For AI Sessions started from now on; off also stops the ones running. History names each session.",
                     isOn: Binding(get: { lore.aiAccess ?? true }, set: { lore.setAIAccess($0) })
                 )
                 // Until Core says how it is set.

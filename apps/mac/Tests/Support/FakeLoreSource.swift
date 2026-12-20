@@ -202,7 +202,7 @@ final class FakeLoreSource: LoreSource {
 
     func setAIAccess(_ on: Bool) async throws(CoreError) -> Bool {
         try calls.call("ai access \(on)")
-        // Core takes changes in the order sent; only the replies are held.
+        // Core takes the change as it arrives; only its reply is held.
         let answer = try await data.setAIAccess(on)
         if holdAIAccess { await withCheckedContinuation { aiGates.append($0) } }
         return answer
