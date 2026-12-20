@@ -96,6 +96,50 @@ paths:
                 expires_at: "2026-12-04T10:10:00Z"
                 install: "curl -fsSL https://core.example/j/ABCD-1234 | sh"
 
+  /core/backups:
+    get:
+      operationId: listCoreBackups
+      tags: [System and pairing]
+      summary: Core's database backups, newest first, and how the last run went (app tokens only)
+      description: |
+        Core backs its database up once a day (`pg_dump --format=custom`) into `folder`, keeping the newest `keep`.
+        `before-restore-*` files are the safety copies `ainkrad core restore` makes; they are never deleted by Core.
+        Only names, sizes and times: a backup's contents never leave the Core box over the API.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CoreBackups" }
+              example:
+                folder: "/opt/ainkrad/storage/backups"
+                keep: 7
+                hour: 3
+                backups: [{ name: "core-2026-12-20-030000Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" }]
+                last: { at: "2026-12-20T03:00:00Z", ok: true, backup: { name: "core-2026-12-20-030000Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      operationId: createCoreBackup
+      tags: [System and pairing]
+      summary: Back the database up now; answers when it is written (app tokens only)
+      description: |
+        Runs one backup like the daily one, then deletes the oldest past `keep`. A failure keeps every backup there
+        is and is kept as `last` in `GET /core/backups`.
+      responses:
+        "201":
+          description: Written
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CoreBackup" }
+              example: { name: "core-2026-12-20-141502Z.dump", size: 482133, created_at: "2026-12-20T14:15:03Z" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "500":
+          description: The backup failed; the message says why (pg_dump missing or failing, the folder not writable)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "Couldn't back up: pg_dump isn't installed on the Core box. Install the PostgreSQL client tools, or set PG_DUMP." } }
+
   /devices:
     get:
       operationId: listDevices
@@ -2191,6 +2235,32 @@ components:
         api: { type: integer }
         version: { type: string }
         name: { type: string }
+    CoreBackup:
+      type: object
+      required: [name, size, created_at]
+      description: "A backup file in Core's backups folder: `core-<UTC time>.dump`, or `before-restore-<UTC time>.dump`."
+      properties:
+        name: { type: string }
+        size: { type: integer, format: int64, description: "Bytes" }
+        created_at: { type: string, format: date-time }
+    BackupRun:
+      type: object
+      required: [at, ok]
+      description: "How the last backup run went, kept across restarts."
+      properties:
+        at: { type: string, format: date-time, description: "When it started" }
+        ok: { type: boolean }
+        error: { type: string, description: "Only when it failed: why, in a sentence" }
+        backup: { $ref: "#/components/schemas/CoreBackup" }
+    CoreBackups:
+      type: object
+      required: [folder, keep, hour, backups]
+      properties:
+        folder: { type: string, description: "Where the backups are kept, on the Core box" }
+        keep: { type: integer, description: "How many daily backups are kept" }
+        hour: { type: integer, description: "The UTC hour of the daily backup; 24 or more: no daily backup" }
+        backups: { type: array, items: { $ref: "#/components/schemas/CoreBackup" }, description: "Newest first" }
+        last: { $ref: "#/components/schemas/BackupRun" }
     Error:
       type: object
       required: [error]
