@@ -336,11 +336,14 @@ public struct CoreDialogFooter: View {
     let alternate: CoreAction?
     let danger: Bool
     let busy: Bool
+    let centered: Bool
     /// `alternate` is a second, quieter action just left of the primary (for example "Try again" beside the real fix).
+    /// `centered` keeps the buttons together in the middle, under centred words (a state card).
     public init(
         cancel: CoreAction?, primary: CoreAction?, alternate: CoreAction? = nil, danger: Bool = false,
-        busy: Bool = false
+        busy: Bool = false, centered: Bool = false
     ) {
+        self.centered = centered
         self.alternate = alternate
         self.cancel = cancel
         self.primary = primary
@@ -353,7 +356,7 @@ public struct CoreDialogFooter: View {
                 Button(cancel.title, action: cancel.run).buttonStyle(CoreButtonStyle(.secondary))
                     .modifier(OptionalKey(key: cancel.key)).disabled(!cancel.enabled)
             }
-            Spacer(minLength: Space.s3)
+            if !centered { Spacer(minLength: Space.s3) }
             if let alternate {
                 Button(alternate.title) { if !busy { alternate.run() } }.buttonStyle(CoreButtonStyle(.secondary))
                     .modifier(OptionalKey(key: alternate.key)).disabled(!alternate.enabled)
