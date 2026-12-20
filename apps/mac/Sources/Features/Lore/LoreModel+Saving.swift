@@ -8,27 +8,39 @@ extension LoreModel {
     /// The open note's failed save will be tried again on its own ("Couldn't save"'s hover says which).
     var saveRetries: Bool { currentID.map(saver.retries) ?? false }
 
-    /// The page's text changed (typing, a tool, a checkbox).
-    func edit(_ new: String) {
+    /// The Core version the page's text derives from: what this Mac kept unsaved, else Core's as loaded. Sent with the
+    /// document, so the page's typing comes back with it as its base.
+    var textVersion: Int { currentID.flatMap { saver.pending[$0]?.base } ?? coreVersion }
+
+    /// The page's text changed (typing, a tool, a checkbox). `baseVersion` is the version the page typed on, when it
+    /// says: a change from elsewhere may have reached this Mac (and moved `coreVersion`) while that typing was unsent.
+    func edit(_ new: String, baseVersion: Int? = nil) {
         // A note on its way to Trash takes no more edits: the page's last words for it were saved before the trash.
         guard new != text, let id = currentID, !coreLacksLore, !pageMismatch, !hidden.contains(id) else { return }
         selectTitleOf = nil
         setText(new)
         lastEditAt = .now
         firstRun = false
-        saver.edit(id, body: new, base: coreVersion, baseBody: coreBody)
+        keep(id, new, base: baseVersion ?? coreVersion, fromPage: baseVersion != nil)
     }
 
     /// The page's text for note `id`, which may no longer be the open one: the page holds typing a moment (250 ms)
-    /// and sends it after a switch or a History pick, so it is kept by its note, from that note's base. A note on its
-    /// way to Trash, or in it, takes nothing.
-    func edit(id: String, markdown new: String) {
-        guard id != currentID else { return edit(new) }
+    /// and sends it after a switch or a History pick, so it is kept by its note, from the version the page typed on
+    /// (else that note's base). A note on its way to Trash, or in it, takes nothing.
+    func edit(id: String, markdown new: String, baseVersion: Int? = nil) {
+        guard id != currentID else { return edit(new, baseVersion: baseVersion) }
         guard !coreLacksLore, !pageMismatch, !hidden.contains(id), !source.trash.contains(where: { $0.id == id }),
-            let base = bases[id] ?? notes.first(where: { $0.id == id })?.version
+            let base = baseVersion ?? saver.pending[id]?.base ?? bases[id]
+                ?? notes.first(where: { $0.id == id })?.version
         else { return }
-        let baseBody = saver.pending[id]?.baseBody ?? bodies[id] ?? ""
-        saver.edit(id, body: new, base: base, baseBody: baseBody)
+        keep(id, new, base: base, fromPage: baseVersion != nil)
+    }
+
+    /// Hands text to the saver from `base`, with that version's text as the merge base when this Mac has seen it.
+    private func keep(_ id: String, _ new: String, base: Int, fromPage: Bool) {
+        let baseBody =
+            seen[id]?[base] ?? saver.pending[id]?.baseBody ?? (bases[id] == base ? bodies[id] : nil) ?? coreBody
+        saver.edit(id, body: new, base: base, baseBody: baseBody, rebase: fromPage)
     }
 
     /// Before Ainkrad quits: the page's text as it is now (`page`, typing it still holds included) goes to the open
@@ -48,6 +60,7 @@ extension LoreModel {
         if let note {
             bodies[id] = note.body ?? bodies[id]
             bases[id] = note.version
+            sawText(id, note.version, note.body)
             if id == currentID {
                 current = note
                 coreVersion = note.version

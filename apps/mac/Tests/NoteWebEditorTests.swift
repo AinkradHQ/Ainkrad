@@ -167,7 +167,7 @@ struct NoteWebEditorTests {
         // Typing the app hasn't had yet is never replaced by a change from elsewhere: it goes to the app first
         // (Core merges the two), and the page keeps it.
         var sent: String?
-        host.onEvent = { if case .changed(_, let md) = $0 { sent = md } }
+        host.onEvent = { if case .changed(_, let md, _) = $0 { sent = md } }
         try await end(host)
         _ = try await js(host, "window.lore.editor.commands.insertContent(' More.')")
         try await host.send(.setDocument(noteID: "n", markdown: "# Title\n\nReplaced elsewhere.\n"))
@@ -185,7 +185,7 @@ struct NoteWebEditorTests {
         let win = window(host)
         defer { win.close() }
         var changes: [(String, String)] = []
-        host.onEvent = { if case .changed(let id, let md) = $0 { changes.append((id, md)) } }
+        host.onEvent = { if case .changed(let id, let md, _) = $0 { changes.append((id, md)) } }
         try await host.send(.setDocument(noteID: "a", markdown: "# A\n\nFirst.\n"))
         try await end(host)
         try type(host, " Typed in A.")

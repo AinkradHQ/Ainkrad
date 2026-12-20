@@ -97,7 +97,7 @@ final class NoteEditorHost: NSObject {
         var commands: [NoteEditorCommand] = []
         for command in batch {
             commands.append(command)
-            guard case .setDocument(let id, _) = command else { continue }
+            guard case .setDocument(let id, _, _) = command else { continue }
             documentID = id
             // What waited for this note goes right behind it; what waited for a note left behind never goes.
             commands += waitingFor[id] ?? []
@@ -231,6 +231,8 @@ struct NoteEditorDiff: Equatable {
 struct NoteWebEditor: NSViewRepresentable {
     let noteID: String
     let markdown: String
+    /// The Core version `markdown` derives from.
+    var version = 0
     var theme: NoteEditorTheme
     var notes: [NoteEditorNote] = []
     /// History's version, read-only, instead of the note.
@@ -241,7 +243,7 @@ struct NoteWebEditor: NSViewRepresentable {
     var afterDocument: (String) -> [NoteEditorCommand] = { _ in [] }
 
     final class Coordinator {
-        var document: (id: String, markdown: String)?
+        var document: (id: String, markdown: String, version: Int)?
         var theme: NoteEditorTheme?
         var notes: [NoteEditorNote]?
         var diff: NoteEditorDiff?
@@ -276,9 +278,9 @@ struct NoteWebEditor: NSViewRepresentable {
             commands.append(.setNotes(notes))
         }
         let newDocument = c.document?.id != noteID || c.document?.markdown != markdown
-        if newDocument {
-            c.document = (noteID, markdown)
-            commands.append(.setDocument(noteID: noteID, markdown: markdown))
+        if newDocument || c.document?.version != version {
+            c.document = (noteID, markdown, version)
+            commands.append(.setDocument(noteID: noteID, markdown: markdown, version: version))
             commands += afterDocument(noteID)
         }
         // A new document puts the note back on the page: a version being looked at goes on top again.

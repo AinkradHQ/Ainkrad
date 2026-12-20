@@ -95,7 +95,7 @@ struct LoreEditorShotsTests {
         ("17-note-link-picker", { _ in }, "newLine('If the load test fails, follow [[har')"),
         (
             "18-empty-note", { _ in },
-            "window.lore.receive(JSON.stringify({ type: 'setDocument', noteId: 'empty', markdown: '' })); window.lore.receive(JSON.stringify({ type: 'focus' }))"
+            "window.lore.receive(JSON.stringify({ type: 'setDocument', noteId: 'empty', markdown: '', version: 0 })); window.lore.receive(JSON.stringify({ type: 'focus' }))"
         ),
         ("19-top-bar-outline", { $0.toggle(.outline) }, ""),
         ("20-top-bar-linked", { $0.toggle(.linked) }, ""),

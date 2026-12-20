@@ -71,7 +71,8 @@ struct LorePage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let id = model.currentID {
             NoteWebEditor(
-                noteID: id, markdown: model.text, theme: theme, notes: model.linkNotes, diff: diff, onEvent: handle,
+                noteID: id, markdown: model.text, version: model.textVersion, theme: theme, notes: model.linkNotes,
+                diff: diff, onEvent: handle,
                 afterDocument: model.afterDocument
             )
             .mask(fade)
@@ -94,7 +95,7 @@ struct LorePage: View {
     /// One page event. Typing is kept by the note it was typed in, whichever note is open by the time it arrives.
     static func handle(_ event: NoteEditorEvent, model: LoreModel) {
         switch event {
-        case .changed(let id, let markdown): model.edit(id: id, markdown: markdown)
+        case .changed(let id, let markdown, let base): model.edit(id: id, markdown: markdown, baseVersion: base)
         case .openNote(let title): model.openLink(title)
         case .createNote(let title): model.createLinked(title)
         case .openURL(let link):

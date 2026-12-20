@@ -132,6 +132,8 @@ final class LoreModel {
     /// The Core version each opened note's body (`bodies`) is from: the base of an edit that arrives for a note after
     /// the page moved on (`edit(id:markdown:)`).
     @ObservationIgnored var bases: [String: Int] = [:]
+    /// The last few versions' texts this Mac saw, per note: the merge base of typing the page did on an older one.
+    @ObservationIgnored var seen: [String: [Int: String]] = [:]
     @ObservationIgnored var searchTask: Task<Void, Never>?
     @ObservationIgnored var shelfSearchTask: Task<Void, Never>?
     static let newFolderID = "new-folder"
@@ -276,6 +278,7 @@ final class LoreModel {
         coreBody = note.body ?? ""
         bodies[note.id] = coreBody
         bases[note.id] = note.version
+        sawText(note.id, note.version, note.body)
         // Text this Mac hasn't got into Core yet wins over Core's.
         setText(saver.pending[note.id]?.body ?? coreBody)
         if saver.conflicts[note.id] != nil { sheet = .conflict }
@@ -284,6 +287,15 @@ final class LoreModel {
         if let folder = note.folderID { openFolders.insert(folder) }
         closeDrawerUnlessPinned()
         refreshSlide()
+    }
+
+    /// Keeps a version's text (the newest four per note), for typing that arrives based on it.
+    func sawText(_ id: String, _ version: Int, _ body: String?) {
+        guard let body else { return }
+        var texts = seen[id] ?? [:]
+        texts[version] = body
+        if texts.count > 4, let oldest = texts.keys.min() { texts[oldest] = nil }
+        seen[id] = texts
     }
 
     /// The page's text, and its word count with it.

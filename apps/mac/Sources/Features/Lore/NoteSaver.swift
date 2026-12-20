@@ -74,9 +74,15 @@ final class NoteSaver {
 
     /// A note's text changed on this Mac: kept on disk at once, sent a moment after the typing pauses. `base` and
     /// `baseBody` are Core's version and text as the page loaded them (used only when nothing was pending).
-    func edit(_ id: String, body: String, base: Int, baseBody: String) {
+    /// `rebase`: the page said which version it typed on, so that is the base even over what was kept (the page took a
+    /// newer text since).
+    func edit(_ id: String, body: String, base: Int, baseBody: String, rebase: Bool = false) {
         guard !parked.contains(id) else { return }
         var entry = pending[id] ?? Entry(id: id, body: body, base: base, baseBody: baseBody, editedAt: .now)
+        if rebase, entry.base != base, !inFlight.contains(id) {
+            entry.base = base
+            entry.baseBody = baseBody
+        }
         guard entry.body != body || pending[id] == nil else { return }
         entry.body = body
         entry.editedAt = .now

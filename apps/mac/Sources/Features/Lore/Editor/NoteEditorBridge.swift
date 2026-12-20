@@ -6,7 +6,7 @@ import SwiftUI
 // The typed messages between Swift and the web note editor (`packages/ts/editor/src/bridge.ts`). Change both sides
 // together, and bump `NoteEditorBridge.protocolVersion` with the page's `protocolVersion`.
 enum NoteEditorBridge {
-    static let protocolVersion = 3
+    static let protocolVersion = 4
     /// The script message handler's name: `window.webkit.messageHandlers.lore`.
     static let handlerName = "lore"
 }
@@ -14,8 +14,10 @@ enum NoteEditorBridge {
 /// Page → Swift.
 enum NoteEditorEvent: Equatable, Sendable {
     case ready(protocolVersion: Int)
-    /// Debounced (250 ms), so it may come after the page moved on to another note: it says which note it is.
-    case changed(noteID: String, markdown: String)
+    /// Debounced (250 ms), so it may come after the page moved on to another note: it says which note it is, and the
+    /// Core version its text derives from (`baseVersion`, the save's base: a change from elsewhere that arrived while it
+    /// was typed is merged by Core, never written over).
+    case changed(noteID: String, markdown: String, baseVersion: Int?)
     /// For the Edit menu's Undo and Redo.
     case history(canUndo: Bool, canRedo: Bool)
     case openNote(title: String)
@@ -34,6 +36,7 @@ enum NoteEditorEvent: Equatable, Sendable {
         var `protocol`: Int?
         var noteId: String?
         var markdown: String?
+        var baseVersion: Int?
         var canUndo: Bool?
         var canRedo: Bool?
         var title: String?
@@ -54,7 +57,7 @@ enum NoteEditorEvent: Equatable, Sendable {
         case "ready": self = .ready(protocolVersion: w.protocol ?? 0)
         case "changed":
             guard let id = w.noteId, let md = w.markdown else { return nil }
-            self = .changed(noteID: id, markdown: md)
+            self = .changed(noteID: id, markdown: md, baseVersion: w.baseVersion)
         case "state": self = .history(canUndo: w.canUndo ?? false, canRedo: w.canRedo ?? false)
         case "openNote": self = .openNote(title: w.title ?? "")
         case "createNote": self = .createNote(title: w.title ?? "")
@@ -110,7 +113,8 @@ struct NoteEditorTheme: Equatable, Sendable {
 /// Swift → page.
 enum NoteEditorCommand: Sendable {
     /// The same `noteID` keeps the caret and Undo (only what differs is replaced); another note starts fresh.
-    case setDocument(noteID: String, markdown: String)
+    /// `version`: the Core version the text derives from (the page's `baseVersion` for what is typed on it).
+    case setDocument(noteID: String, markdown: String, version: Int = 0)
     case setTheme(NoteEditorTheme)
     case setNotes([NoteEditorNote])
     /// The caret where a note is written (its empty title, else its first empty line).
@@ -130,7 +134,8 @@ enum NoteEditorCommand: Sendable {
     @MainActor var json: String {
         let object: [String: Any] =
             switch self {
-            case .setDocument(let id, let md): ["type": "setDocument", "noteId": id, "markdown": md]
+            case .setDocument(let id, let md, let version):
+                ["type": "setDocument", "noteId": id, "markdown": md, "version": version]
             case .setTheme(let t):
                 [
                     "type": "setTheme", "tokens": t.tokens, "night": t.night, "fontSize": Double(t.fontSize),
