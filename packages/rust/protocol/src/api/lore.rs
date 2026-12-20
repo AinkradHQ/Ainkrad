@@ -17,6 +17,12 @@ use crate::ids::{DeviceId, NoteFolderId, NoteId};
 pub const MAX_NOTE_BODY: usize = 1_000_000;
 /// The most characters a note's title holds.
 pub const MAX_NOTE_TITLE: usize = 200;
+/// The longest search (`q`).
+pub const MAX_QUERY: usize = 200;
+/// The longest note or folder id a request may name.
+pub const MAX_ID: usize = 64;
+/// The longest folder name.
+pub const MAX_FOLDER_NAME: usize = 100;
 
 /// A folder of notes (`GET /api/lore/folders`). One level: no folders inside.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -354,6 +360,13 @@ impl fmt::Debug for NoteHit {
     }
 }
 
+/// Lore's settings kept in Core (`GET /api/lore/settings`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreSettings {
+    /// AI Sessions can search, read and write notes (the tools of `ainkrad mcp`).
+    pub ai_access: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,11 +435,4 @@ mod tests {
         let shown = format!("{note:?} {conflict:?} {hit:?}");
         assert!(!shown.contains("secret"), "{shown}");
     }
-}
-
-/// Lore's settings kept in Core (`GET /api/lore/settings`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LoreSettings {
-    /// AI Sessions can search, read and write notes (the tools of `ainkrad mcp`).
-    pub ai_access: bool,
 }

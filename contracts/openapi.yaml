@@ -2040,7 +2040,8 @@ paths:
       summary: "AI access (machine token): the folders, as `GET /lore/folders`"
       description: |
         The `/runner/lore/*` routes are the only Lore a machine token reaches: what `ainkrad mcp` (the notes tools of
-        an AI Session) needs. Each needs `X-Ainkrad-Session`, one of this machine's sessions, and `ai_access` on;
+        an AI Session) needs. Each needs `X-Ainkrad-Session`, one of this machine's sessions that hasn't ended, failed
+        or been deleted, and `ai_access` on;
         otherwise 403.
       responses:
         "200":

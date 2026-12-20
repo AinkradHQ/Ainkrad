@@ -4,7 +4,7 @@
 
 use ainkrad_protocol::ids::SessionId;
 use app::models::{Kind, Session, State};
-use laravel::db::Json;
+use laravel::db::{self, Json, col};
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -280,4 +280,63 @@ async fn an_ai_save_on_the_same_lines_is_a_conflict_with_both(app: Application) 
         .token(&owner)
         .await
         .assert_json(json!({ "version": 2, "body": "- 1\n- two\n" }));
+}
+
+#[laravel::test]
+async fn an_ended_failed_or_deleted_session_gets_no_notes(app: Application) {
+    let (_, ai, _) = setup(&app).await;
+    ai.get("/search?q=x").await.assert_ok();
+    for (state, deleted) in [
+        (State::Ended, false),
+        (State::Failed, false),
+        (State::Working, true),
+    ] {
+        let deleted_at = deleted.then(|| laravel::now().timestamp());
+        db::table("sessions")
+            .filter(col("id").eq(ai.session.as_str()))
+            .update(db::values! { "state": state, "deleted_at": deleted_at })
+            .await
+            .unwrap();
+        ai.get("/search?q=x").await.assert_status(403);
+    }
+    // Resumed: back at work, its notes tools work again.
+    db::table("sessions")
+        .filter(col("id").eq(ai.session.as_str()))
+        .update(db::values! { "state": State::Interrupted, "deleted_at": None::<laravel::time::Timestamp> })
+        .await
+        .unwrap();
+    ai.get("/search?q=x").await.assert_ok();
+}
+
+#[laravel::test]
+async fn an_ai_save_from_a_stale_base_merges_and_says_so(app: Application) {
+    let (owner, ai, _) = setup(&app).await;
+    let note = new_note(
+        &app,
+        &owner,
+        json!({ "title": "Plan", "body": "- one\n- two\n" }),
+    )
+    .await;
+    let id = note["id"].as_str().unwrap();
+    save(
+        &app,
+        &owner,
+        &note["id"],
+        json!({ "base_version": 1, "body": "- 1\n- two\n" }),
+    )
+    .await
+    .assert_ok();
+    let merged = ai
+        .send(
+            "PATCH",
+            &format!("/notes/{id}"),
+            json!({ "base_version": 1, "body": "- one\n- two\n- three\n" }),
+        )
+        .await;
+    merged.assert_ok().assert_json(json!({
+        "version": 3,
+        "body": "- 1\n- two\n- three\n",
+        "updated_by": "AI Session · Harbor",
+        "merged_from": { "version": 2, "device": "Box", "lines": 1 },
+    }));
 }

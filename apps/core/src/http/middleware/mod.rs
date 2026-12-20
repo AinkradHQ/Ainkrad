@@ -1,5 +1,8 @@
+use laravel::auth::Authenticated;
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
+
+use crate::models::Device;
 
 #[middleware]
 pub async fn example_middleware(request: Request, next: Next) -> Response {
@@ -7,10 +10,10 @@ pub async fn example_middleware(request: Request, next: Next) -> Response {
 }
 
 /// AI access: a machine's notes call names one of its sessions (`X-Ainkrad-Session`), and the
-/// owner allows it (`crate::lore::settings::admit`).
+/// owner allows it (`crate::lore::ai::admit`).
 #[middleware]
 pub async fn ai_session(
-    laravel::auth::Authenticated(machine): laravel::auth::Authenticated<crate::models::Device>,
+    Authenticated(machine): Authenticated<Device>,
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
@@ -18,6 +21,6 @@ pub async fn ai_session(
         .header("x-ainkrad-session")
         .unwrap_or_default()
         .to_owned();
-    crate::lore::settings::admit(&machine, &id).await?;
+    crate::lore::ai::admit(&machine, &id).await?;
     Ok(next.run(request).await)
 }
