@@ -138,7 +138,7 @@ fn an_unknown_version_gets_the_newest_and_bad_json_is_a_parse_error() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-11-25");
     assert_eq!(replies[1]["error"]["code"], -32700);
     assert_eq!(replies[1]["id"], Value::Null);
 }
@@ -217,7 +217,7 @@ fn read_by_title_takes_the_newest_exact_match() {
         match path {
             "/api/runner/lore/folders" => (200, folders()),
             "/api/runner/lore/notes/not_new" => (200, note("not_new", "Plan", 2, "new")),
-            p if p.starts_with("/api/runner/lore/search?q=plan&titles=true") => (
+            "/api/runner/lore/search?q=plan&titles=true&limit=50" => (
                 200,
                 json!([
                     { "note": summary("not_old", "Plan", 1, None, "2026-12-01T10:00:00Z"), "snippet": "", "ranges": [] },
@@ -348,7 +348,6 @@ fn write_checks_its_input_and_core_refusals_are_tool_errors() {
         json!({ "id": "not_1", "base_version": 0, "body": "x" }),
         json!({ "id": "not_1", "base_version": 2, "body": "x", "folder": "Work" }),
         json!({ "body": "x".repeat(1_000_001) }),
-        json!({ "title": "t".repeat(201), "body": "x" }),
         json!({ "id": "a/b", "base_version": 1, "body": "x" }),
     ] {
         let (text, failed, _) = use_tool("notes_write", args, no_core);
@@ -372,4 +371,29 @@ fn write_checks_its_input_and_core_refusals_are_tool_errors() {
         text,
         "Check the highlighted fields. body: A note can't hold control characters."
     );
+}
+
+#[test]
+fn a_request_without_a_method_or_a_batch_is_invalid() {
+    let input = "{\"jsonrpc\":\"2.0\",\"id\":3}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":5}\n[{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\"}]\n{\"jsonrpc\":\"2.0\",\"result\":{}}\n";
+    let mut out = Vec::new();
+    serve(
+        input.as_bytes(),
+        &mut out,
+        |_: &str, _: &str, _: Option<&Value>| Err("no Core".to_owned()),
+    )
+    .unwrap();
+    let replies: Vec<Value> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    // A reply (no id, no method) gets nothing back.
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    assert_eq!(replies[0]["error"]["code"], -32600);
+    assert_eq!(replies[0]["id"], 3);
+    assert_eq!(replies[1]["error"]["code"], -32600);
+    assert_eq!(replies[1]["id"], 4);
+    assert_eq!(replies[2]["error"]["code"], -32600);
+    assert_eq!(replies[2]["id"], Value::Null);
 }

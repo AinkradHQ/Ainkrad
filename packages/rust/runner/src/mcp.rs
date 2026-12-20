@@ -10,7 +10,8 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 use ainkrad_protocol::api::{
-    MAX_NOTE_BODY, MAX_NOTE_TITLE, Note, NoteConflict, NoteFolder, NoteHit,
+    MAX_FOLDER_NAME, MAX_ID, MAX_NOTE_BODY, MAX_NOTE_TITLE, MAX_QUERY, Note, NoteConflict,
+    NoteFolder, NoteHit,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -27,11 +28,9 @@ pub const TOKEN_ENV: &str = "AINKRAD_MCP_TOKEN";
 pub const SESSION_ENV: &str = "AINKRAD_MCP_SESSION";
 
 /// The MCP versions spoken, newest first.
-const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// The most hits `notes_search` returns.
 const MAX_HITS: u64 = 50;
-/// The longest search, as Core takes it.
-const MAX_QUERY: usize = 200;
 
 /// A call to Core: method, path and JSON body in; status and JSON answer out (`null` without
 /// one), or why it couldn't be made.
@@ -108,8 +107,19 @@ pub fn serve(
 
 /// The reply to one message: none for a notification or a response.
 fn answer(msg: &Value, core: &mut impl Caller) -> Option<Value> {
-    let method = msg["method"].as_str()?;
-    let id = msg.get("id")?.clone();
+    if msg.is_array() {
+        let why = "Batches aren't taken: send one message a line.";
+        return Some(failure(Value::Null, -32600, why));
+    }
+    let id = msg.get("id").cloned();
+    let Some(method) = msg["method"].as_str() else {
+        // A response to this server needs nothing; a request without a method is invalid.
+        let response = msg.get("result").is_some() || msg.get("error").is_some();
+        return id
+            .filter(|_| !response)
+            .map(|id| failure(id, -32600, "A request needs a method."));
+    };
+    let id = id?;
     let result = match method {
         "initialize" => Ok(initialize(&msg["params"])),
         "ping" => Ok(json!({})),
@@ -165,7 +175,7 @@ pub fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "maxLength": 64, "description": "A note id from notes_search, like not_01JF…" },
+                    "id": { "type": "string", "maxLength": MAX_ID, "description": "A note id from notes_search, like not_01JF…" },
                     "title": { "type": "string", "minLength": 1, "maxLength": MAX_NOTE_TITLE, "description": "The note's exact title." },
                 },
                 "additionalProperties": false,
@@ -179,11 +189,11 @@ pub fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "maxLength": 64, "description": "The note to change; leave out to add a note." },
+                    "id": { "type": "string", "maxLength": MAX_ID, "description": "The note to change; leave out to add a note." },
                     "base_version": { "type": "integer", "minimum": 1, "description": "The version you read (notes_read); needed with id." },
                     "title": { "type": "string", "minLength": 1, "maxLength": MAX_NOTE_TITLE, "description": "A new note's title, or a new title for the note." },
                     "body": { "type": "string", "maxLength": MAX_NOTE_BODY, "description": "The whole note in Markdown." },
-                    "folder": { "type": "string", "maxLength": 100, "description": "A new note's folder, by name; top level when left out." },
+                    "folder": { "type": "string", "maxLength": MAX_FOLDER_NAME, "description": "A new note's folder, by name; top level when left out." },
                 },
                 "required": ["body"],
                 "additionalProperties": false,
@@ -232,21 +242,10 @@ fn number(args: &Value, key: &str) -> std::result::Result<Option<u64>, String> {
     }
 }
 
-/// A title as Core takes it.
-fn title_ok(title: &str) -> std::result::Result<(), String> {
-    match title.chars().count() {
-        0 => Err("A title can't be empty.".into()),
-        n if n > MAX_NOTE_TITLE => Err(format!(
-            "A title holds at most {MAX_NOTE_TITLE} characters."
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// A note id, before it goes into a path.
 fn id_ok(id: &str) -> std::result::Result<(), String> {
     let fine = !id.is_empty()
-        && id.len() <= 64
+        && id.len() <= MAX_ID
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     if fine {
         Ok(())
@@ -366,11 +365,10 @@ fn read(args: &Value, core: &mut impl Caller) -> Told {
 
 /// The id of the newest live note titled `title`, in any case.
 fn titled(core: &mut impl Caller, title: &str) -> Told {
-    title_ok(title)?;
     let hits: Vec<NoteHit> = get(
         core,
         &format!(
-            "/api/runner/lore/search?q={}&titles=true&limit=20",
+            "/api/runner/lore/search?q={}&titles=true&limit={MAX_HITS}",
             encoded(title)
         ),
     )?;
@@ -388,10 +386,8 @@ fn write(args: &Value, core: &mut impl Caller) -> Told {
     if body.len() > MAX_NOTE_BODY {
         return Err(format!("A note holds at most {MAX_NOTE_BODY} bytes."));
     }
+    // Core checks the title and says what is wrong with it.
     let title = text(args, "title")?.map(|t| t.trim().to_owned());
-    if let Some(title) = &title {
-        title_ok(title)?;
-    }
     let folder = text(args, "folder")?;
     let base = number(args, "base_version")?;
     match text(args, "id")? {

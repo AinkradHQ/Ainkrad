@@ -93,14 +93,15 @@ impl Session {
         let mut cwd = json!({ "cwd": work, "mcpServers": [] });
         // The notes tools, when the owner allows AI access: this binary's `mcp`. The machine's
         // token in its environment is already one the redactor masks.
-        if start.notes
-            && let Some(server) = crate::mcp::server(
-                &State::at(&session.shared.dir),
-                start.session_id.as_str(),
-                &exe,
-            )
-        {
-            cwd["mcpServers"] = json!([server]);
+        if start.notes {
+            let dir = State::at(&session.shared.dir);
+            match crate::mcp::server(&dir, start.session_id.as_str(), &exe) {
+                Some(server) => cwd["mcpServers"] = json!([server]),
+                None => tracing::warn!(
+                    session = %start.session_id,
+                    "no notes tools for this session: the machine's credentials couldn't be read"
+                ),
+            }
         }
         // ACP's `systemPrompt` (unstable): agents that offer it learn to branch like a developer.
         let system_prompt = &init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"];
