@@ -105,6 +105,8 @@ final class ShellModel {
     @ObservationIgnored var openSession: (@MainActor (String) -> Void)?
     /// Connects to a host; set by the app.
     @ObservationIgnored var connectHost: (@MainActor (String) -> Void)?
+    /// Does something in Lore (it is in front by then); set by the app.
+    @ObservationIgnored var loreAction: (@MainActor (ShellAction.Lore) -> Void)?
     var link: CoreLink = .notConnected
     /// The Core's name, address and version for the Core menu; each row hides while unknown.
     var coreName: String?
@@ -236,16 +238,18 @@ final class ShellModel {
             return
         }
         switch command {
-        case .goTo: launcherOpen.toggle()
-        // ⌘N in Hosts adds a host (the mockup), and File's item says so there.
-        case .newSession: perform(takesKeys(.hosts) ? .addHost : .newSession)
+        // In Lore, ⌘K is its own: go to a note, search, create one.
+        case .goTo: if takesKeys(.lore) { loreAction?(.palette) } else { launcherOpen.toggle() }
+        // ⌘N in Hosts adds a host (the mockup), in Lore a note; File's item says so there.
+        case .newSession:
+            if takesKeys(.lore) { loreAction?(.newNote) } else { perform(takesKeys(.hosts) ? .addHost : .newSession) }
         case .newSessionAdvanced: perform(.newSessionAdvanced)
         case .newProject: perform(.newProject)
         case .addMachine: perform(.addMachine)
         case .newTerminal: perform(.newTerminal)
         case .newTerminalAdvanced: perform(.newTerminalAdvanced)
         case .addHost: perform(.addHost)
-        case .keyboardShortcuts: showKeyboardShortcuts()
+        case .keyboardShortcuts: if takesKeys(.lore) { loreAction?(.shortcuts) } else { showKeyboardShortcuts() }
         case .showMachines: toggleMenu(.machines)
         case .showRunning: toggleMenu(.running)
         case .showNotifications: toggleMenu(.asks)
@@ -265,7 +269,7 @@ final class ShellModel {
         case .moveToNextScreen: moveToScreen(1)
         case .moveToPreviousScreen: moveToScreen(-1)
         case .moveToNewScreen: moveToNewScreen()
-        case .settings, .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts: break
+        case .settings, .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore: break
         }
     }
 
@@ -362,6 +366,9 @@ final class ShellModel {
         case .connectHost(let id):
             // Connecting opens the terminal in Terminals: Hosts never comes in front on the way.
             connectHost?(id)
+        case .lore(let what):
+            go(.lore)
+            loreAction?(what)
         }
     }
 

@@ -66,6 +66,8 @@ actor ScriptedTransport: ClientTransport {
 
     private var replies: [Reply]
     private(set) var requests: [HTTPRequest] = []
+    /// Each request's body, as text ("" for none).
+    private(set) var bodies: [String] = []
 
     init(_ replies: [Reply]) { self.replies = replies }
 
@@ -76,6 +78,11 @@ actor ScriptedTransport: ClientTransport {
         operationID: String
     ) async throws -> (HTTPResponse, HTTPBody?) {
         requests.append(request)
+        var text = ""
+        if let body, let data = try? await Data(collecting: body, upTo: 1 << 20) {
+            text = String(decoding: data, as: UTF8.self)
+        }
+        bodies.append(text)
         guard !replies.isEmpty else { throw URLError(.notConnectedToInternet) }
         switch replies.removeFirst() {
         case .response(let status, let body):

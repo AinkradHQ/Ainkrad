@@ -32,7 +32,7 @@ private struct LauncherPanel: View {
     @Namespace private var glide
     @FocusState private var typing: Bool
 
-    private var rows: [LauncherRow] { Launcher.rank(Launcher.entries(shell), query: query) }
+    private var rows: [LauncherRow] { Launcher.rank(Launcher.entries(shell, query: query), query: query) }
 
     var body: some View {
         let rows = rows
@@ -181,31 +181,21 @@ private struct GroupTitle: View {
     }
 }
 
-/// One row: its icon tile in the group's hue, the title with the matched letters in the accent, its keys.
+/// One row: the shared command row in the group's hue, selected by a pointer that really moves.
 private struct Item: View {
-    static let height: CGFloat = MacSize.controlLg + Space.s3
+    static let height: CGFloat = CoreCommandRow.height
     let row: LauncherRow
     let on: Bool
     let glide: Namespace.ID
     let hover: () -> Void
     let action: () -> Void
-    @Environment(\.corePalette) private var palette
     @State private var lastPoint: CGPoint?
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Space.s3) {
-                IconTile(row.entry.symbol, hue: hue, size: MacSize.controlLg - Space.s1, bounce: false)
-                title.lineLimit(1)
-                Spacer(minLength: Space.s2)
-                if !row.entry.key.isEmpty { CoreKeycap(row.entry.key) }
-            }
-            .foregroundStyle(GlassInk.primary)
-            .padding(.horizontal, Space.s2)
-            .frame(height: Self.height)
-            // One quiet fill that glides between rows, no outline.
-            .background { CoreSelectionFill(selected: on, id: "selection", glide: glide) }
-            .contentShape(coreShape(Radius.control))
+            CoreCommandRow(
+                symbol: row.entry.symbol, hue: hue, title: row.entry.title, matched: row.matched, key: row.entry.key,
+                on: on, glide: glide)
         }
         .buttonStyle(.plain)
         // Only a pointer that really moves selects: rows scrolling under a still one must not.
@@ -225,18 +215,5 @@ private struct Item: View {
     private var hue: Hue {
         if case .action(.answer) = row.entry.target { return .amber }
         return row.entry.group == .act ? .slate : .accent
-    }
-
-    /// The matched letters in bold, in the accent.
-    private var title: some View {
-        var text = AttributedString(row.entry.title)
-        let count = text.characters.count
-        for i in Set(row.matched) where i < count {
-            let at = text.characters.index(text.startIndex, offsetBy: i)
-            let range = at..<text.characters.index(after: at)
-            text[range].inlinePresentationIntent = .stronglyEmphasized
-            text[range].foregroundColor = palette.accent.ink
-        }
-        return Text(text).coreFont(size: MacTextSize.headline, weight: .medium)
     }
 }

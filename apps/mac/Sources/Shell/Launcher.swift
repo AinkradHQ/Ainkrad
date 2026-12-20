@@ -3,7 +3,7 @@ import Foundation
 /// One launcher row: where it goes or what it does.
 struct LauncherEntry: Identifiable, Equatable {
     enum Group: Int, CaseIterable, Comparable {
-        case goTo, act, sessions, projects, hosts
+        case goTo, act, sessions, projects, hosts, lore
 
         var title: String {
             switch self {
@@ -12,6 +12,7 @@ struct LauncherEntry: Identifiable, Equatable {
             case .sessions: "AI Sessions"
             case .projects: "Projects"
             case .hosts: "Hosts"
+            case .lore: "Lore"
             }
         }
 
@@ -59,7 +60,7 @@ struct LauncherRow: Identifiable, Equatable {
 enum Launcher {
     /// Everything the launcher offers right now, in group order: Go to · Do · AI Sessions · Projects · Hosts (Return
     /// connects).
-    @MainActor static func entries(_ shell: ShellModel) -> [LauncherEntry] {
+    @MainActor static func entries(_ shell: ShellModel, query: String = "") -> [LauncherEntry] {
         var all = Route.allCases.map { route in
             LauncherEntry(
                 id: "go.\(route.rawValue)", title: route.title, symbol: route.symbol, group: .goTo, key: route.key,
@@ -96,7 +97,32 @@ enum Launcher {
                     id: "host.\(host.id)", title: host.title, symbol: Route.hosts.symbol, group: .hosts,
                     keywords: ["ssh", "connect", host.detail], target: .action(.connectHost(id: host.id))))
         }
+        all += lore(query)
         return all
+    }
+
+    /// Lore from anywhere: New Note, Today's Note, All Notes, and a full-text search for what was typed.
+    private static func lore(_ query: String) -> [LauncherEntry] {
+        let words = ["lore", "notes"]
+        var rows = [
+            LauncherEntry(
+                id: "lore.new", title: "New Note", symbol: "plus", group: .lore, keywords: words,
+                target: .action(.lore(.newNote))),
+            LauncherEntry(
+                id: "lore.today", title: "Today’s Note", symbol: LoreSymbol.today, group: .lore,
+                keywords: words + ["daily"], target: .action(.lore(.today))),
+            LauncherEntry(
+                id: "lore.all", title: "All Notes", symbol: LoreSymbol.all, group: .lore, keywords: words,
+                target: .action(.lore(.allNotes))),
+        ]
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        if !typed.isEmpty {
+            rows.append(
+                LauncherEntry(
+                    id: "lore.search", title: "Search notes for “\(typed)”", symbol: "magnifyingglass", group: .lore,
+                    keywords: [typed], target: .action(.lore(.search(typed)))))
+        }
+        return rows
     }
 
     /// Extra words that find a command.

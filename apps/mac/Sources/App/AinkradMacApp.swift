@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct AinkradMacApp: App {
+    @NSApplicationDelegateAdaptor(QuitGate.self) private var quitGate
     @State private var shell: ShellModel
     @State private var account: CoreAccount
     @State private var setup: SetupModel
@@ -13,6 +14,7 @@ struct AinkradMacApp: App {
     @State private var machines: MachinesModel
     @State private var terminals: TerminalsModel
     @State private var hosts: HostsModel
+    @State private var lore: LoreModel
     @State private var settingsModel: SettingsModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
@@ -21,9 +23,11 @@ struct AinkradMacApp: App {
     @ObservedObject private var keys = ShortcutStore.shared
 
     /// Under unit tests the app is only the test host: no window, no full screen.
-    private static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     init() {
+        // Before any request: Core's answers an older build cached on disk (the device token, note bodies) go.
+        CachePurge.atLaunch()
         let shell = ShellModel()
         // A login's settings file a crash or quit left behind holds this Mac's token: it goes first.
         CLILoginProcess.sweepLeftovers()
@@ -98,6 +102,13 @@ struct AinkradMacApp: App {
         let hosts = HostsModel.wired(shell: shell, stores: account.stores, terminals: terminals) {
             [account] in account.connection
         }
+        let lore = LoreModel.wired(shell: shell, stores: account.stores) { [account] in account.connection }
+        // Before Ainkrad quits, the page's last typing and every save on its way reach Core.
+        QuitGate.beforeQuit = { [lore] in
+            await lore.saveBeforeQuit {
+                NoteEditorHost.shared.isReady ? try? await NoteEditorHost.shared.markdown() : nil
+            }
+        }
         shell.detachTerminal = { [terminals] in
             guard terminals.openID != nil else { return false }
             terminals.detach()
@@ -148,18 +159,21 @@ struct AinkradMacApp: App {
         #if DEBUG
         DebugSnapshot.listen(
             shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals, hosts: hosts,
-            settings: settingsModel)
+            lore: lore, settings: settingsModel)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
         _terminals = State(initialValue: terminals)
         _hosts = State(initialValue: hosts)
+        _lore = State(initialValue: lore)
         _settingsModel = State(initialValue: settingsModel)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
         _setup = State(initialValue: setup)
+        // Lore's editor page loads now, so the first note opens at once (a test host has no page to show).
+        if !Self.isTesting { NoteEditorHost.preload() }
     }
 
     var body: some Scene {
@@ -175,6 +189,7 @@ struct AinkradMacApp: App {
                     .environment(machines)
                     .environment(terminals)
                     .environment(hosts)
+                    .environment(lore)
                     .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
@@ -195,7 +210,8 @@ struct AinkradMacApp: App {
                 shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
                 terminalMenu: TerminalMenuState(
                     terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
-                hostMenu: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)), hosts: hosts)
+                hostMenu: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)), hosts: hosts,
+                loreMenu: LoreMenuState(lore, inFront: shell.takesKeys(.lore)), lore: lore)
         }
     }
 }
@@ -214,11 +230,15 @@ struct ShellCommands: Commands {
     let terminalMenu: TerminalMenuState
     let hostMenu: HostMenuState
     let hosts: HostsModel
+    let loreMenu: LoreMenuState
+    let lore: LoreModel
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
         CommandGroup(replacing: .newItem) {
-            item(.newSession, title: hostMenu.inFront ? ShellShortcut.addHost.title : nil)
+            item(
+                .newSession,
+                title: hostMenu.inFront ? ShellShortcut.addHost.title : loreMenu.inFront ? "New Note" : nil)
             item(.newSessionAdvanced)
             Divider()
             item(.newProject)
@@ -262,6 +282,19 @@ struct ShellCommands: Commands {
                 .disabled(!terminalMenu.open)
         }
         HostCommands(hosts: hosts, state: hostMenu)
+        LoreCommands(lore: lore, state: loreMenu)
+        // ⌥⌘H is Lore's History while Lore is in front (macOS's Hide Others otherwise).
+        CommandGroup(replacing: .appVisibility) {
+            Button("Hide Ainkrad") { NSApp.hide(nil) }.keyboardShortcut("h")
+            Button("Hide Others") { NSApp.hideOtherApplications(nil) }
+                .keyboardShortcut(loreMenu.inFront ? nil : KeyboardShortcut("h", modifiers: [.command, .option]))
+            Button("Show All") { NSApp.unhideAllApplications(nil) }
+        }
+    }
+
+    /// A shell key Lore takes while it is in front: ⌥⌘T is its Today's Note there (New Terminal… elsewhere).
+    private func yields(_ command: ShellShortcut) -> Bool {
+        loreMenu.inFront && keys.combo(command) == LoreKey.today.combo
     }
 
     @ViewBuilder private func items(_ group: ShellShortcut.Group, except: [ShellShortcut] = []) -> some View {
@@ -270,7 +303,7 @@ struct ShellCommands: Commands {
 
     private func item(_ command: ShellShortcut, title: String? = nil) -> some View {
         Button(title ?? command.title) { shell.run(command) }
-            .keyboardShortcut(command.outsideText ? nil : keys.combo(command)?.shortcut)
+            .keyboardShortcut(command.outsideText || yields(command) ? nil : keys.combo(command)?.shortcut)
             .disabled(locked)
     }
 }

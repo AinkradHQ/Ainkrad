@@ -157,11 +157,11 @@ private struct ToastHost: ViewModifier {
                 }
             }
             .background {
-                // ⌘Z undoes the toast that is showing; in a text field it stays the field's own undo.
+                // ⌘Z undoes the toast that is showing; in a text editor (a field, a web page) it stays the editor's undo.
                 if let action = item?.action, action.undoes {
                     Button("Undo") {
                         #if canImport(AppKit)
-                        if NSApp.keyWindow?.firstResponder is NSTextView {
+                        if CoreEscape.isTextEditor(NSApp.keyWindow?.firstResponder) {
                             NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
                             return
                         }

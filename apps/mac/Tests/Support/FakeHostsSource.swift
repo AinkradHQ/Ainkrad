@@ -12,11 +12,15 @@ final class FakeHostsSource: HostsSource {
     var keys: [SshKeyItem]
     let loaded = true
     /// What was asked, in order ("connect h1 m1", "delete h2"). Never a password.
-    private(set) var asked: [String] = []
+    let calls = FakeCalls()
+    var asked: [String] { calls.asked }
     /// What each create and update did to the password, in order.
     private(set) var passwords: [PasswordChange] = []
     /// The next call fails with this, once.
-    var failNext: CoreError?
+    var failNext: CoreError? {
+        get { calls.failNext }
+        set { calls.failNext = newValue }
+    }
     @ObservationIgnored private var nextID = 0
 
     init(hosts: [HostItem] = [], keys: [SshKeyItem] = []) {
@@ -24,13 +28,7 @@ final class FakeHostsSource: HostsSource {
         self.keys = keys
     }
 
-    private func call(_ words: String) throws(CoreError) {
-        asked.append(words)
-        if let failure = failNext {
-            failNext = nil
-            throw failure
-        }
-    }
+    private func call(_ words: String) throws(CoreError) { try calls.call(words) }
 
     private func newID(_ prefix: String) -> String {
         nextID += 1
@@ -79,7 +77,7 @@ final class FakeHostsSource: HostsSource {
 
     func sessions(of id: String) -> [HostSession] { [] }
 
-    func loadSessions(of id: String) async { asked.append("sessions \(id)") }
+    func loadSessions(of id: String) async { calls.record("sessions \(id)") }
 
     func heard(_ event: Event) {}
 

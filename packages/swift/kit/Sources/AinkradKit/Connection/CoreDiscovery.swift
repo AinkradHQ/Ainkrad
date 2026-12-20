@@ -77,7 +77,7 @@ public enum CoreDiscovery {
     @Sendable public static func health(_ endpoint: CoreEndpoint) async -> String? {
         var request = URLRequest(url: endpoint.apiURL.appending(path: "health"), timeoutInterval: 1.5)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await URLSession.core.data(for: request),
             (response as? HTTPURLResponse)?.statusCode == 200
         else { return nil }
         struct Health: Decodable { let name: String }

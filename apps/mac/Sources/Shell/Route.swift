@@ -3,7 +3,7 @@ import SwiftUI
 /// Every screen the shell can show. Features link to each other only through this enum: a feature folder never
 /// imports another feature's types.
 enum Route: String, CaseIterable, Hashable, Sendable {
-    case home, sessions, projects, machines, terminals, hosts, settings
+    case home, sessions, projects, machines, terminals, hosts, lore, settings
 
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .machines: "Machines"
         case .terminals: "Terminals"
         case .hosts: "Hosts"
+        case .lore: "Lore"
         case .settings: "Settings"
         }
     }
@@ -25,6 +26,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .machines: "rectangle.split.1x2"
         case .terminals: "terminal"
         case .hosts: "point.3.connected.trianglepath.dotted"
+        case .lore: "book.closed"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -38,6 +40,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .machines: .goMachines
         case .terminals: .goTerminals
         case .hosts: .goHosts
+        case .lore: .goLore
         case .settings: .settings
         }
     }
@@ -66,4 +69,11 @@ enum ShellAction: Hashable, Sendable {
     case openSession(id: String)
     /// Connect to a host (the launcher's Return on a host).
     case connectHost(id: String)
+    /// Something in Lore, from the launcher anywhere or the shell's keys while Lore is in front.
+    case lore(Lore)
+
+    enum Lore: Hashable, Sendable {
+        case newNote, today, allNotes, palette, shortcuts
+        case search(String)
+    }
 }

@@ -5,9 +5,9 @@ import Observation
 /// Hosts from Core: the live host and key stores (loaded once, then kept by `host.*` and `ssh_key.*` events), and the
 /// calls of the contract's Hosts routes. Each answer goes into its store at once, before its event arrives.
 @MainActor @Observable
-final class CoreHostsSource: HostsSource {
+final class CoreHostsSource: HostsSource, CoreSourced {
     @ObservationIgnored let stores: CoreStores
-    @ObservationIgnored private let core: () -> CoreConnection?
+    @ObservationIgnored let core: () -> CoreConnection?
     /// Each host's key and jump host as last heard, so a connect's `host.updated` doesn't reload every key.
     @ObservationIgnored private var signsWith: [String: KeyUse] = [:]
 
@@ -29,11 +29,6 @@ final class CoreHostsSource: HostsSource {
     }
 
     var loaded: Bool { stores.hosts.loaded }
-
-    private func connection() throws(CoreError) -> CoreConnection {
-        guard let core = core() else { throw .unreachable }
-        return core
-    }
 
     func create(_ fields: HostFields, password: PasswordChange) async throws(CoreError) -> HostItem {
         let body = Components.Schemas.NewHost(fields, password: password)

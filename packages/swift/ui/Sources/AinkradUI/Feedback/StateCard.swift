@@ -31,7 +31,7 @@ public struct CoreStateCard: View {
             Text(line).foregroundStyle(palette.text2).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if secondary != nil || primary != nil {
-                CoreDialogFooter(cancel: secondary, primary: primary)
+                CoreDialogFooter(cancel: secondary, primary: primary, centered: true)
             }
         }
         .padding(Space.s5)

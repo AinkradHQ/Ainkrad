@@ -1,4 +1,6 @@
+import AppKit
 import Testing
+import WebKit
 
 @testable import AinkradUI
 
@@ -68,5 +70,19 @@ struct EscapeTests {
         esc.remove(b)
         #expect(esc.handle())
         #expect(log == ["a"])
+    }
+
+    /// A web page is a text editor too: ⌘Z there is its undo, and its input method keeps Esc while composing.
+    @Test func aWebPageIsATextEditorAndItsCompositionKeepsEsc() {
+        #expect(CoreEscape.isTextEditor(WKWebView()))
+        #expect(CoreEscape.isTextEditor(NSTextView()))
+        #expect(!CoreEscape.isTextEditor(NSView()))
+        #expect(!CoreEscape.isTextEditor(nil))
+        let text = NSTextView()
+        #expect(!CoreEscape.composing(text))
+        text.setMarkedText(
+            "にほん", selectedRange: NSRange(location: 3, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(CoreEscape.composing(text))
     }
 }
