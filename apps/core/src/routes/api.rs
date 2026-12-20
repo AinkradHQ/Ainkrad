@@ -4,9 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    devices, events, github, health, host_connections, hosts, link, logins, me, pair, project_page,
-    project_repos, projects, runners, session_actions, session_history, sessions, ssh_keys,
-    terminals,
+    devices, events, github, health, host_connections, hosts, link, logins, lore_folders,
+    lore_notes, lore_pages, me, pair, project_page, project_repos, projects, runners,
+    session_actions, session_history, sessions, ssh_keys, terminals,
 };
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
@@ -116,6 +116,34 @@ pub fn routes(route: &mut Router) {
             route.get("/ssh-keys", ssh_keys::index);
             route.post("/ssh-keys", ssh_keys::store);
             route.delete("/ssh-keys/{id}", ssh_keys::destroy);
+            route.get("/lore/folders", lore_folders::index);
+            route.post("/lore/folders", lore_folders::store);
+            route.patch("/lore/folders/{note_folder}", lore_folders::update);
+            route.delete("/lore/folders/{note_folder}", lore_folders::destroy);
+            route.post("/lore/folders/{note_folder}/restore", lore_folders::restore);
+            route.get("/lore/notes", lore_notes::index);
+            // A body is up to 1 MB of text; JSON escaping can grow it, so 4x is allowed.
+            route
+                .post("/lore/notes", lore_notes::store)
+                .middleware(LimitBody::bytes(crate::lore::MAX_REQUEST));
+            route.get("/lore/notes/{note}", lore_notes::show);
+            route
+                .patch("/lore/notes/{note}", lore_notes::update)
+                .middleware(LimitBody::bytes(crate::lore::MAX_REQUEST));
+            route.delete("/lore/notes/{note}", lore_notes::destroy);
+            route.post("/lore/notes/{note}/restore", lore_notes::restore);
+            route.post("/lore/notes/{note}/duplicate", lore_notes::duplicate);
+            route.get("/lore/notes/{note}/versions", lore_pages::versions);
+            route.get("/lore/notes/{note}/versions/{n}", lore_pages::version);
+            route.post(
+                "/lore/notes/{note}/versions/{n}/restore",
+                lore_pages::restore_version,
+            );
+            route.get("/lore/notes/{note}/links", lore_pages::links);
+            route.get("/lore/search", lore_pages::search);
+            route.get("/lore/today", lore_pages::today);
+            route.delete("/lore/trash", lore_pages::empty_trash);
+            route.delete("/lore/trash/{note}", lore_pages::delete_forever);
         });
 
     route

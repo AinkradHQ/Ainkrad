@@ -5,7 +5,7 @@ info:
   description: |
     The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
     for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
-    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`, `hst_`, `key_`, `hcn_`); events use their integer `seq`. Times are RFC 3339
+    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`, `hst_`, `key_`, `hcn_`, `not_`, `nfd_`); events use their integer `seq`. Times are RFC 3339
     UTC. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
     `packages/rust/protocol/src/link.rs`, not here; the terminal attach socket's frames are described
     on `/terminals/{id}/attach`.
@@ -23,6 +23,7 @@ tags:
   - name: Sessions
   - name: Terminals
   - name: Hosts
+  - name: Lore
   - name: Events
 
 paths:
@@ -1606,6 +1607,396 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /lore/folders:
+    get:
+      operationId: listNoteFolders
+      tags: [Lore]
+      summary: Every live folder, by position
+      description: |
+        One level only. Core seeds the `daily` and `templates` folders (and the Daily, Meeting and Checklist
+        templates) the first time any Lore route is used, a read included, so a fresh Core lists three notes: the
+        templates. Those two folders can be renamed but not deleted. Clients show Daily first and Templates last,
+        whatever their position.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteFolder" } }
+              example:
+                - { id: "nfd_01JFB0…", name: Daily, kind: daily, position: 0, note_count: 12, created_at: "2026-12-19T09:00:00Z" }
+                - { id: "nfd_01JFB1…", name: Harbor, position: 1, note_count: 6, created_at: "2026-12-19T09:00:00Z" }
+                - { id: "nfd_01JFB2…", name: Templates, kind: templates, position: 2, note_count: 3, created_at: "2026-12-19T09:00:00Z" }
+    post:
+      operationId: createNoteFolder
+      tags: [Lore]
+      summary: Add a folder
+      description: "Says `note_folder.created`. Names are trimmed and unique among live folders (any case)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100, description: "No control characters" }
+                position: { type: integer, description: "Last when left out" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteFolder" }
+              example: { id: "nfd_01JFB3…", name: Travel, position: 3, note_count: 0, created_at: "2026-12-19T10:00:00Z" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /lore/folders/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: updateNoteFolder
+      tags: [Lore]
+      summary: Rename or reorder a folder; only the fields sent change
+      description: "Says `note_folder.updated`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                position: { type: integer }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteFolder" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteNoteFolder
+      tags: [Lore]
+      summary: Delete a folder; its notes move to Trash (409 for Daily and Templates)
+      description: |
+        The folder is kept, hidden, so Undo works: `POST /lore/folders/{id}/restore`. Says `note.trashed` for each of
+        its notes, then `note_folder.deleted` ({id, name}).
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/folders/{id}/restore:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: restoreNoteFolder
+      tags: [Lore]
+      summary: Undo a folder delete; the notes trashed with it come back too
+      description: "Says `note_folder.restored`, then `note.restored` for each note. 409 if a live folder took its name."
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteFolder" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/notes:
+    get:
+      operationId: listNotes
+      tags: [Lore]
+      summary: Notes without their bodies, newest change first
+      parameters:
+        - { name: folder, in: query, description: "A folder id, or `none` for the notes in no folder", schema: { type: string } }
+        - { name: pinned, in: query, description: "Only pinned notes", schema: { type: boolean } }
+        - { name: trashed, in: query, description: "The Trash instead of live notes (newest deleted first)", schema: { type: boolean, default: false } }
+        - { name: sort, in: query, schema: { type: string, enum: [updated, title], default: updated } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 5000, default: 1000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteSummary" } }
+              example:
+                - { id: "not_01JFB5…", folder_id: "nfd_01JFB1…", title: "Release 2.4 checklist", preview: "Harbor 2.4 ships on Monday 21 Dec. Follow Harbor deploy step by step…", pinned: true, version: 14, word_count: 412, tasks: { done: 2, total: 4 }, linked_count: 3, updated_by: studio-mac, created_at: "2026-12-16T16:30:00Z", updated_at: "2026-12-19T10:12:00Z" }
+                - { id: "not_01JFB6…", folder_id: "nfd_01JFB0…", title: "Saturday 19 December", preview: "Finish the Release 2.4 checklist, buy lentils, reply to Mira…", pinned: false, version: 3, word_count: 46, tasks: { done: 1, total: 4 }, linked_count: 0, day: "2026-12-19", updated_by: studio-mac, created_at: "2026-12-19T08:02:00Z", updated_at: "2026-12-19T10:40:00Z" }
+    post:
+      operationId: createNote
+      tags: [Lore]
+      summary: Add a note, blank or from a template
+      description: |
+        Version 1, saved with this device's name. From a template, the body is the template's with `{{title}}` (the
+        `title` sent, else "Untitled") and `{{date}}` (`date`, else Core's UTC date) filled in; other `{{placeholders}}`
+        stay for the person. Says `note.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewNote" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+              example: { id: "not_01JFB7…", folder_id: "nfd_01JFB1…", title: "Queue worker split", preview: "", pinned: false, version: 1, word_count: 0, linked_count: 0, updated_by: studio-mac, created_at: "2026-12-19T10:50:00Z", updated_at: "2026-12-19T10:50:00Z", body: "", links_out: [] }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /lore/notes/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getNote
+      tags: [Lore]
+      summary: One note with its body (a trashed one too)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+              example: { id: "not_01JFB6…", folder_id: "nfd_01JFB0…", title: "Saturday 19 December", preview: "Finish the Release 2.4 checklist, buy lentils, reply to Mira…", pinned: false, version: 3, word_count: 46, tasks: { done: 1, total: 4 }, linked_count: 0, day: "2026-12-19", updated_by: studio-mac, created_at: "2026-12-19T08:02:00Z", updated_at: "2026-12-19T10:40:00Z", body: "# Saturday 19 December\n## Plan\n- [x] Finish the [[Release 2.4 checklist]]\n- [ ] Buy lentils for the [[Lentil soup]]\n", links_out: [{ title: "Release 2.4 checklist", note_id: "not_01JFB5…" }, { title: "Lentil soup" }] }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateNote
+      tags: [Lore]
+      summary: Save a note; only the fields sent change
+      description: |
+        `title` or `body` need `base_version`: the version the client edited from. Each save that changes the title
+        or body makes a new version, kept in History with this device's name; pinning and moving don't.
+
+        - `base_version` is the current version: saved as sent.
+        - It is older: Core merges line by line (base → current, base → sent). If the two sides changed different
+          lines, the merge is saved and the answer carries `merged_from` (the device and lines merged in, for "Merged
+          changes from air-mac"). The title follows the same rule: a title the client didn't change keeps the current one.
+        - Both sides changed the same lines, or both renamed it differently: **409** with a `NoteConflict` body: the
+          current note (with its body and `updated_by`), the text the client sent, the overlapping regions and the
+          title clash. Nothing is saved; to resolve, send the chosen text and title with `base_version` set to
+          `conflict.head.version`. When either side is more than 2,000 line edits from the base, Core doesn't diff
+          it: `regions` is one region at line 1 with empty `base`, `head` and `yours` (the whole note); pick between
+          `conflict.head.body` and `conflict.yours`. Only this case sends a region with all three texts empty.
+
+        A body without a change saves nothing and answers the note. Line endings are stored as `\n`. Says `note.updated`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditNote" }
+      responses:
+        "200":
+          description: Saved (maybe merged)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+              example: { id: "not_01JFB5…", folder_id: "nfd_01JFB1…", title: "Release 2.4 checklist", preview: "Harbor 2.4 ships on Monday 21 Dec.", pinned: true, version: 16, word_count: 418, tasks: { done: 2, total: 4 }, linked_count: 3, updated_by: studio-mac, created_at: "2026-12-16T16:30:00Z", updated_at: "2026-12-19T10:42:00Z", body: "# Release 2.4 checklist\n…", links_out: [{ title: "Harbor deploy", note_id: "not_01JFB8…" }], merged_from: { version: 15, device: air-mac, at: "2026-12-19T10:41:00Z", lines: 2, section: "What is new" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            Both sides changed the same lines (a `NoteConflict`, `error.code` conflict), or `base_version` is newer than
+            the note (an `Error`: reload it). A trashed note can't be edited (an `Error`): restore it first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteConflict" }
+              example:
+                error: { code: conflict, message: "air-mac changed the same lines: pick which to keep." }
+                conflict:
+                  base_version: 14
+                  head: { id: "not_01JFB5…", folder_id: "nfd_01JFB1…", title: "Release 2.4 checklist", preview: "Harbor 2.4 ships on Monday 21 Dec.", pinned: true, version: 15, word_count: 414, linked_count: 3, updated_by: air-mac, created_at: "2026-12-16T16:30:00Z", updated_at: "2026-12-19T10:41:00Z", body: "# Release 2.4 checklist\n- [ ] Tell the ops channel the window by Friday\n", links_out: [] }
+                  yours: "# Release 2.4 checklist\n- [ ] Tell #harbor-ops the window by Friday noon\n"
+                  regions: [{ line: 2, base: "- [ ] Tell the ops channel the window\n", head: "- [ ] Tell the ops channel the window by Friday\n", yours: "- [ ] Tell #harbor-ops the window by Friday noon\n" }]
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: trashNote
+      tags: [Lore]
+      summary: Move a note to Trash
+      description: "Kept until Trash is emptied; restore it with `POST /lore/notes/{id}/restore` (Undo). Says `note.trashed`."
+      responses:
+        "204": { description: In Trash }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/restore:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: restoreNote
+      tags: [Lore]
+      summary: Take a note out of Trash, back into its folder
+      description: "A deleted folder comes back with it. A today note whose day another live note holds now comes back as an ordinary note (without `day`): Today stays the newer one. 409 when a live folder took its deleted folder's name. Says `note.restored` (and `note_folder.restored`)."
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/notes/{id}/duplicate:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: duplicateNote
+      tags: [Lore]
+      summary: Copy a note into the same folder, titled "… copy", at version 1
+      description: "Says `note.created`."
+      responses:
+        "201":
+          description: Copied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/versions:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listNoteVersions
+      tags: [Lore]
+      summary: Every version of a note, newest first, without bodies
+      description: "Every save from every device is kept. No event of its own: refresh it on `note.updated`."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteVersion" } }
+              example:
+                - { n: 3, at: "2026-12-19T10:12:00Z", device: studio-mac, device_id: "dev_01JF8Z…", kind: merged, title: "Release 2.4 checklist", words_added: 2, words_removed: 0 }
+                - { n: 2, at: "2026-12-18T18:40:00Z", device: build-box, device_id: "dev_01JF90…", kind: edited, title: "Release 2.4 checklist", words_added: 38, words_removed: 0 }
+                - { n: 1, at: "2026-12-16T16:30:00Z", device: studio-mac, device_id: "dev_01JF8Z…", kind: created, title: "Release 2.4 checklist", words_added: 120, words_removed: 0 }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/versions/{n}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: getNoteVersion
+      tags: [Lore]
+      summary: One version with its title and body (for the diff in History)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteVersionBody" }
+              example: { n: 2, at: "2026-12-18T18:40:00Z", device: build-box, device_id: "dev_01JF90…", kind: edited, title: "Release 2.4 checklist", words_added: 38, words_removed: 0, body: "# Release 2.4 checklist\n…" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/versions/{n}/restore:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      operationId: restoreNoteVersion
+      tags: [Lore]
+      summary: Put an old version back, as a new version (the current one stays in History)
+      description: "Says `note.updated`. 409 for a trashed note."
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/notes/{id}/links:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getNoteLinks
+      tags: [Lore]
+      summary: The live notes that link here (`[[Title]]`), and those that mention the title without a link
+      description: |
+        Links match the title in any case; each hit carries the line that links or mentions it, with `ranges` over
+        the `[[…]]` or the mention. At most 50 of each, newest change first.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteLinks" }
+              example:
+                linked:
+                  - { note: { id: "not_01JFB8…", folder_id: "nfd_01JFB1…", title: "Harbor deploy", preview: "How we ship Harbor to production.", pinned: false, version: 9, word_count: 640, linked_count: 5, updated_by: air-mac, created_at: "2026-11-02T09:00:00Z", updated_at: "2026-12-18T17:00:00Z" }, snippet: "This release: see [[Release 2.4 checklist]].", ranges: [[18, 43]] }
+                mentioned:
+                  - { note: { id: "not_01JFB9…", folder_id: "nfd_01JFB1…", title: "On-call handbook", preview: "Who to page, which dashboards.", pinned: false, version: 4, word_count: 210, linked_count: 0, updated_by: studio-mac, created_at: "2026-11-12T09:00:00Z", updated_at: "2026-12-12T09:00:00Z" }, snippet: "During the release 2.4 checklist window, page the platform crew first.", ranges: [[11, 32]] }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/search:
+    get:
+      operationId: searchNotes
+      tags: [Lore]
+      summary: Full-text search over titles and bodies, best first
+      description: |
+        `q` is read as a web search (`websearch_to_tsquery`, English stemming: words, "quoted phrases", `-word`, `or`).
+        Title matches rank first; a title within a typo or two (trigram word similarity of 0.7) also matches. Each
+        hit's `snippet` is the one line that matched best (a body line over the title), cut to about 200 characters
+        around its first match with `…`, and Markdown markers removed; `ranges` cover the matched words. A hit on the
+        title alone shows the title. With `titles=true`, only titles are searched, more loosely (for the `[[` picker,
+        prefixes included), and `snippet` is the preview.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: titles, in: query, schema: { type: boolean, default: false } }
+        - { name: trashed, in: query, description: "Search Trash too", schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteHit" } }
+              example:
+                - { note: { id: "not_01JFBA…", folder_id: "nfd_01JFB1…", title: "Rollback runbook", preview: "Roll back in under five minutes: pin the previous tag, then…", pinned: false, version: 6, word_count: 300, linked_count: 2, updated_by: studio-mac, created_at: "2026-11-20T09:00:00Z", updated_at: "2026-12-15T09:00:00Z" }, snippet: "Roll back in under five minutes: pin the previous tag, then…", ranges: [[0, 4], [5, 9]] }
+        "400": { description: "q is missing or too long (an Error, code bad_request, with fields)" }
+
+  /lore/today:
+    get:
+      operationId: getTodayNote
+      tags: [Lore]
+      summary: Today's note, made from the Daily template the first time it is asked for
+      description: |
+        The live note of the Daily folder whose `day` is `date`. When there is none, Core makes it: titled like
+        "Saturday 19 December", in the Daily folder, from `template_id` or else the seeded Daily template (found by
+        what it is, so renaming it keeps it; Core's own text when it was deleted), and says `note.created`. Ask with
+        the client's own date: Core can't know the person's time zone.
+      parameters:
+        - { name: date, in: query, description: "YYYY-MM-DD; Core's UTC date when left out. Anything else, malformed or not a day on the calendar, is a 422 at `date`", schema: { type: string, format: date } }
+        - { name: template_id, in: query, description: "A note of the Templates folder (Settings → Lore → Today note)", schema: { type: string } }
+      responses:
+        "200":
+          description: Today's note
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /lore/trash:
+    delete:
+      operationId: emptyTrash
+      tags: [Lore]
+      summary: Delete every note in Trash forever, with its versions
+      description: "Says `note.deleted` ({id, title}) for each."
+      responses:
+        "200":
+          description: Emptied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrashEmptied" }
+              example: { deleted: 3 }
+
+  /lore/trash/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      operationId: deleteNoteForever
+      tags: [Lore]
+      summary: Delete one note in Trash forever, with its versions (409 for a live note)
+      description: "Says `note.deleted` ({id, title})."
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /events:
     get:
       operationId: listEvents
@@ -2021,7 +2412,10 @@ components:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
-            ssh_key.created (data: SshKey, never a private key), ssh_key.deleted (data: {id}). Clients skip kinds they don't know.
+            ssh_key.created (data: SshKey, never a private key), ssh_key.deleted (data: {id}),
+            note.created, note.updated, note.trashed, note.restored, note.deleted (data: {id, title, folder_id?, version, device?}:
+            never a body; device is the saving device's name, on created and updated), note_folder.created, note_folder.updated,
+            note_folder.deleted, note_folder.restored (data: {id, name}). Clients skip kinds they don't know.
         subject: { type: string }
         data: { type: object }
 
@@ -2176,6 +2570,166 @@ components:
         encrypted: { type: boolean, default: false, description: "It has a passphrase, which ssh asks for in the terminal" }
         created_at: { type: string, format: date-time }
         used_by: { type: array, items: { type: string }, description: "Hosts that log in with it, or jump through a host that does" }
+    NoteFolder:
+      type: object
+      required: [id, name, position, note_count, created_at]
+      description: "A folder of Lore notes; one level, no folders inside."
+      properties:
+        id: { type: string, example: "nfd_01JFB1…" }
+        name: { type: string }
+        kind: { type: string, enum: [daily, templates], description: "Absent for an ordinary folder. Daily holds the today notes; Templates holds the templates (its notes are the New Note ⌄ menu). Neither can be deleted. Clients skip kinds they don't know" }
+        position: { type: integer, description: "Ascending" }
+        note_count: { type: integer, description: "Its live notes" }
+        created_at: { type: string, format: date-time }
+    NoteSummary:
+      type: object
+      required: [id, title, preview, pinned, version, word_count, linked_count, created_at, updated_at]
+      description: "A note without its body: lists, search hits, links."
+      properties:
+        id: { type: string, example: "not_01JFB5…" }
+        folder_id: { type: string, description: "Absent: in no folder" }
+        title: { type: string, description: "1 to 200 characters, no control characters, no `[[`, `]]` or `|` (so it can be linked). Not unique: a link goes to the newest-changed live note of that title" }
+        preview: { type: string, description: "The first lines of text after the first heading, Markdown markers removed, up to 300 characters" }
+        pinned: { type: boolean }
+        version: { type: integer, description: "The newest version's n; send it back as `base_version`" }
+        word_count: { type: integer }
+        tasks: { $ref: "#/components/schemas/NoteTasks" }
+        linked_count: { type: integer, description: "Live notes that link here" }
+        day: { type: string, format: date, description: "Only on a today note: its day" }
+        updated_by: { type: string, description: "The device that saved the newest version, by name" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        deleted_at: { type: string, format: date-time, description: "In Trash since" }
+    NoteTasks:
+      type: object
+      required: [done, total]
+      description: "Its checklist (`- [ ]` and `- [x]` lines); absent when it has none."
+      properties:
+        done: { type: integer }
+        total: { type: integer }
+    Note:
+      description: "A note with its body (GET, and every write's answer)."
+      allOf:
+        - { $ref: "#/components/schemas/NoteSummary" }
+        - type: object
+          required: [body, links_out]
+          properties:
+            body: { type: string, description: "Markdown, up to 1,000,000 bytes, `\\n` line endings; tabs and newlines are the only control characters" }
+            links_out: { type: array, items: { $ref: "#/components/schemas/NoteLink" }, description: "Its wikilinks in order, each title once (`[[Title]]`, `[[Title|alias]]`; not inside code)" }
+            merged_from: { $ref: "#/components/schemas/MergedFrom" }
+    NoteLink:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, description: "As written" }
+        note_id: { type: string, description: "The live note it opens; absent when there is none yet (draw it as a missing link)" }
+    MergedFrom:
+      type: object
+      required: [version, device, at, lines]
+      description: "Only in a save's answer, when Core merged another device's changes into it."
+      properties:
+        version: { type: integer, description: "The version merged with (the newest before this save)" }
+        device: { type: string, description: "The device that saved the version merged with (the latest by, when several saved since the base), by name" }
+        at: { type: string, format: date-time }
+        lines: { type: integer, description: "How many lines of theirs came in" }
+        section: { type: string, description: "The heading above the first of them, when there is one" }
+    NewNote:
+      type: object
+      description: "POST /lore/notes. Send `body` or `template_id`, not both."
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200, description: "Trimmed. `Untitled` when left out (a template's own title names the template and is not used)" }
+        body: { type: string, maxLength: 1000000 }
+        folder_id: { type: string, description: "A live folder; none when left out" }
+        template_id: { type: string, description: "A note of the Templates folder" }
+        date: { type: string, format: date, description: "The client's own date (YYYY-MM-DD), for a template's `{{date}}`; Core's UTC date when left out. Anything else is a 422 at `date`, as on `/lore/today`" }
+        pinned: { type: boolean, default: false }
+    EditNote:
+      type: object
+      description: "PATCH /lore/notes/{id}. `base_version` is required with `title` or `body`."
+      properties:
+        base_version: { type: integer, minimum: 1 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 1000000 }
+        folder_id: { type: [string, "null"], description: "A live folder; \"\" (or null) for none. Clients whose generated code drops a null send \"\"" }
+        pinned: { type: boolean }
+    NoteConflict:
+      type: object
+      required: [error, conflict]
+      description: "The 409 of a save whose lines overlap another device's: an Error with the conflict beside it."
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [conflict] }
+            message: { type: string }
+        conflict:
+          type: object
+          required: [base_version, head, yours, regions]
+          properties:
+            base_version: { type: integer, description: "As sent" }
+            head: { $ref: "#/components/schemas/Note" }
+            yours: { type: string, description: "The body as sent (the current body when none was sent)" }
+            title:
+              type: object
+              required: [base, head, yours]
+              description: "Only when both sides renamed the note, differently"
+              properties:
+                base: { type: string }
+                head: { type: string }
+                yours: { type: string }
+            regions:
+              type: array
+              description: "Where both sides changed the same lines, in order; everything else merged cleanly. Empty when only the title clashed"
+              items:
+                type: object
+                required: [line, base, head, yours]
+                properties:
+                  line: { type: integer, description: "Where it starts in head.body, from 1" }
+                  base: { type: string, description: "The lines as they were at base_version (may be empty: both inserted here)" }
+                  head: { type: string, description: "Those lines now" }
+                  yours: { type: string, description: "Those lines as sent" }
+    NoteVersion:
+      type: object
+      required: [n, at, device, kind, title, words_added, words_removed]
+      properties:
+        n: { type: integer, description: "1 is the first; one per save that changed the title or body" }
+        at: { type: string, format: date-time }
+        device: { type: string, description: "The device that saved it, by name as it was then (an app, a laptop's CLI, a machine)" }
+        device_id: { type: string, description: "Absent when that device is gone" }
+        kind: { type: string, enum: [created, edited, merged, restored], description: "merged: a save Core merged with another device's; restored: an old version put back. Clients show kinds they don't know as edited" }
+        title: { type: string }
+        words_added: { type: integer, description: "Against the version before" }
+        words_removed: { type: integer }
+    NoteVersionBody:
+      allOf:
+        - { $ref: "#/components/schemas/NoteVersion" }
+        - type: object
+          required: [body]
+          properties:
+            body: { type: string }
+    NoteHit:
+      type: object
+      required: [note, snippet, ranges]
+      description: "A search hit, a backlink or a mention."
+      properties:
+        note: { $ref: "#/components/schemas/NoteSummary" }
+        snippet: { type: string, description: "One line, up to about 200 characters (… where it was cut)" }
+        ranges:
+          type: array
+          description: "What matched, as [start, end) offsets into snippet in UTF-16 code units (NSRange, JavaScript)"
+          items: { type: array, items: { type: integer }, minItems: 2, maxItems: 2 }
+    NoteLinks:
+      type: object
+      required: [linked, mentioned]
+      properties:
+        linked: { type: array, items: { $ref: "#/components/schemas/NoteHit" }, description: "Notes with a [[link]] here; snippet is the linking line" }
+        mentioned: { type: array, items: { $ref: "#/components/schemas/NoteHit" }, description: "Notes whose text holds the title (any case, as whole words) without linking it" }
+    TrashEmptied:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer }
   examples:
     Project:
       value:

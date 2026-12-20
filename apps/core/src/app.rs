@@ -1,5 +1,6 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::{ConvertEmptyStringsToNull, TrimStrings};
 
 use crate::{http, routes};
 
@@ -11,6 +12,12 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        // App-wide: a top-level `body` field (a Lore note's) is kept exactly as sent, never
+        // trimmed, and "" stays "". No other Core input has a top-level `body`.
+        .with_middleware(|middleware, _| {
+            middleware.replace(TrimStrings::except(["body"]));
+            middleware.replace(ConvertEmptyStringsToNull::except(["body"]));
+        })
         .with_errors(|errors, _| {
             errors.respond(http::errors::envelope);
         })

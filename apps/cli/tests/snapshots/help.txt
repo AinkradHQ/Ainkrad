@@ -27,6 +27,8 @@ Commands:
   host         Add a host
   machine      This computer as a machine that runs AI sessions for a Core
   machines     List machines, online or not, with the agents ready on each
+  notes        List Lore notes, newest change first, or search them
+  note         Show, add or open today's Lore note
   devices      List the apps and computers connected to Core
   device       Connect or remove an app or computer
   core         Run a command of Core itself, on the Core box: pair, backup, serve, migrate, …
@@ -89,6 +91,21 @@ Usage: ainkrad host [OPTIONS] <COMMAND>
 Commands:
   add   Add a host by its address. It logs in with the machine's own keys and ssh-agent, with a key Core holds (--key), or with a password Core keeps encrypted (--password)
   help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print JSON instead of text (lists and show commands)
+  -h, --help  Print help
+
+== note
+Show, add or open today's Lore note
+
+Usage: ainkrad note [OPTIONS] <COMMAND>
+
+Commands:
+  show   Print a note's Markdown
+  new    Add a note; its text comes from stdin when piped
+  today  Print today's note, made from the Daily template the first time
+  help   Print this message or the help of the given subcommand(s)
 
 Options:
       --json  Print JSON instead of text (lists and show commands)

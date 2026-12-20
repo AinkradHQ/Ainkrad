@@ -4,7 +4,7 @@
 # rust-toolchain.toml beside it pins Rust: `ak` and CI apply it through RUSTUP_TOOLCHAIN.
 [workspace]
 resolver = "3"
-members = ["../../apps/cli", "../../packages/rust/protocol", "../../packages/rust/redact", "../../packages/rust/runner"]
+members = ["../../apps/cli", "../../packages/rust/lore", "../../packages/rust/protocol", "../../packages/rust/redact", "../../packages/rust/runner"]
 
 [workspace.package]
 version = "0.0.0"
@@ -19,6 +19,8 @@ aho-corasick = "1"
 base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
+# Lore: the line diff under its 3-way merge.
+diffy = "0.4"
 futures-util = "0.3"
 jiff = { version = "1", features = ["serde"] }
 # Terminals on a machine: a login shell on its own pseudo-terminal, as session leader.

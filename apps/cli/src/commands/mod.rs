@@ -6,6 +6,7 @@ pub mod devices;
 pub mod follow;
 pub mod hosts;
 pub mod logins;
+pub mod lore;
 pub mod machine;
 pub mod projects;
 pub mod sessions;

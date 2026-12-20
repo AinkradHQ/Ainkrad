@@ -19,10 +19,10 @@ use ainkrad_runner::Error;
 use clap::{CommandFactory, Parser};
 
 use crate::cli::{
-    Cli, Command, DeviceCommand, HostCommand, Machine, ProjectCommand, TerminalCommand,
+    Cli, Command, DeviceCommand, HostCommand, Machine, NoteCommand, ProjectCommand, TerminalCommand,
 };
 use crate::commands::{
-    account, debug, devices, hosts, logins, machine, projects, sessions, terminals,
+    account, debug, devices, hosts, logins, lore, machine, projects, sessions, terminals,
 };
 
 fn main() -> ExitCode {
@@ -115,6 +115,14 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             password,
         }) => hosts::add(&address, name, group, key.as_deref(), password, json),
         Command::Keys => hosts::keys(json),
+        Command::Notes { folder, search } => lore::list(folder.as_deref(), search.as_deref(), json),
+        Command::Note(NoteCommand::Show { note }) => lore::show(&note, json),
+        Command::Note(NoteCommand::New {
+            title,
+            folder,
+            template,
+        }) => lore::new(&title, folder.as_deref(), template.as_deref(), json),
+        Command::Note(NoteCommand::Today) => lore::today(json),
         Command::Machines => machine::list(json),
         Command::Machine(command) => match command {
             Machine::Add => devices::add(DeviceKind::Runner, json),

@@ -174,6 +174,21 @@ pub enum Command {
     /// List the SSH keys Core holds for hosts (never their private halves).
     #[command(display_order = 23)]
     Keys,
+    /// List Lore notes, newest change first, or search them.
+    ///
+    /// Example: ainkrad notes --search "roll back"
+    #[command(display_order = 32)]
+    Notes {
+        /// Only the notes of this folder, by name.
+        #[arg(long)]
+        folder: Option<String>,
+        /// Search titles and text instead (words, "a phrase", -word).
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// Show, add or open today's Lore note.
+    #[command(subcommand, display_order = 33)]
+    Note(NoteCommand),
     /// List machines, online or not, with the agents ready on each.
     #[command(display_order = 31)]
     Machines,
@@ -322,6 +337,30 @@ pub enum HostCommand {
         #[arg(long)]
         password: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum NoteCommand {
+    /// Print a note's Markdown.
+    Show {
+        /// Its title (any case) or id.
+        note: String,
+    },
+    /// Add a note; its text comes from stdin when piped.
+    ///
+    /// Example: echo "- [ ] buy lentils" | ainkrad note new "Shopping" --folder Recipes
+    New {
+        /// Its title.
+        title: String,
+        /// The folder it goes in, by name.
+        #[arg(long)]
+        folder: Option<String>,
+        /// Start from a template of the Templates folder, by name (Daily, Meeting, Checklist).
+        #[arg(long)]
+        template: Option<String>,
+    },
+    /// Print today's note, made from the Daily template the first time.
+    Today,
 }
 
 #[derive(Subcommand)]

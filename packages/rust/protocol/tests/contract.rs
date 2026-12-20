@@ -67,6 +67,15 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "Host" => parses::<api::Host>(example),
         "SshKey" => parses::<api::SshKey>(example),
         "HostConnection" => parses::<api::HostConnection>(example),
+        "NoteFolder" => parses::<api::NoteFolder>(example),
+        "NoteSummary" => parses::<api::NoteSummary>(example),
+        "Note" => parses::<api::Note>(example),
+        "NoteConflict" => parses::<api::NoteConflict>(example),
+        "NoteVersion" => parses::<api::NoteVersion>(example),
+        "NoteVersionBody" => parses::<api::NoteVersionBody>(example),
+        "NoteHit" => parses::<api::NoteHit>(example),
+        "NoteLinks" => parses::<api::NoteLinks>(example),
+        "TrashEmptied" => parses::<api::TrashEmptied>(example),
         _ => return None,
     })
 }
