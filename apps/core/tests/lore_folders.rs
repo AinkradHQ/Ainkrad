@@ -162,10 +162,18 @@ async fn templates_are_seeded_and_today_is_made_once(app: Application) {
         .await
         .json();
     assert_eq!(again["id"], today["id"]);
-    app.get("/api/lore/today?date=2026-02-30")
-        .token(&token)
-        .await
-        .assert_status(400);
+    // A bad date is one 422 at `date`, malformed or impossible, here and on note create.
+    for bad in ["2026-02-30", "19-12-2026", "2026-12-19T00:00"] {
+        let answer = app
+            .get(format!("/api/lore/today?date={bad}"))
+            .token(&token)
+            .await;
+        answer.assert_unprocessable();
+        assert_eq!(
+            answer.json()["error"]["fields"]["date"][0],
+            "Give the date as YYYY-MM-DD, a day on the calendar."
+        );
+    }
 
     let tid = templates["id"].as_str().unwrap();
     let meeting = app
@@ -276,7 +284,8 @@ async fn a_template_fills_in_the_clients_date(app: Application) {
         .token(&token)
         .json(json!({ "template_id": id_of["Meeting"], "date": "2026-13-01" }))
         .await
-        .assert_unprocessable();
+        .assert_unprocessable()
+        .assert_json(json!({ "error": { "fields": { "date": ["Give the date as YYYY-MM-DD, a day on the calendar."] } } }));
 }
 
 #[laravel::test]

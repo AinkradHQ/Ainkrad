@@ -272,7 +272,12 @@ async fn a_stale_megabyte_rewrite_is_bounded(app: Application) {
     clash.assert_status(409);
     let regions = clash.json()["conflict"]["regions"].clone();
     assert_eq!(regions.as_array().unwrap().len(), 1);
-    assert_eq!(regions[0]["line"], 1);
+    // The whole note: the texts are in head.body and yours, not repeated in the region.
+    assert_eq!(
+        regions[0],
+        json!({ "line": 1, "base": "", "head": "", "yours": "" })
+    );
+    assert_eq!(clash.json()["conflict"]["yours"], lines("y"));
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(30), "took {took:?}");
 }
