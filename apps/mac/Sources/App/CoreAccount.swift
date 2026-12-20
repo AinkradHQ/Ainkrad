@@ -29,7 +29,7 @@ final class CoreAccount {
 
     init(
         shell: ShellModel, defaults: UserDefaults = .standard, tokens: any TokenStore = KeychainTokenStore(),
-        transport: any ClientTransport = URLSessionTransport()
+        transport: any ClientTransport = URLSessionTransport.core
     ) {
         self.shell = shell
         self.defaults = defaults

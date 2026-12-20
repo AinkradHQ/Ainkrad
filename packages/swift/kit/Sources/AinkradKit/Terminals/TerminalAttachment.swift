@@ -300,7 +300,7 @@ extension CoreConnection {
             guard let url = parts?.url else { throw CoreError.unexpected(status: nil) }
             var request = URLRequest(url: url)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            let socket = WebSocket(URLSession.shared.webSocketTask(with: request))
+            let socket = WebSocket(URLSession.core.webSocketTask(with: request))
             try await socket.opened()
             return socket
         }

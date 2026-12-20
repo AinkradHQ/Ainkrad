@@ -16,7 +16,7 @@ public actor CoreConnection {
 
     /// `transport` is for tests; the app uses `URLSession`, which streams response bodies, as
     /// the event stream needs.
-    public init(endpoint: CoreEndpoint, token: String, transport: any ClientTransport = URLSessionTransport()) {
+    public init(endpoint: CoreEndpoint, token: String, transport: any ClientTransport = URLSessionTransport.core) {
         self.init(
             endpoint: endpoint, token: token, middlewares: [BearerAuthentication(token: token), ErrorMapping()],
             transport: transport)
@@ -49,7 +49,7 @@ public actor CoreConnection {
         code: String,
         name: String,
         platform: String,
-        transport: any ClientTransport = URLSessionTransport()
+        transport: any ClientTransport = URLSessionTransport.core
     ) async throws(CoreError) -> Pairing {
         // No token yet: claiming is open, and the health check never needs one.
         let core = CoreConnection(endpoint: endpoint, token: "", middlewares: [ErrorMapping()], transport: transport)
