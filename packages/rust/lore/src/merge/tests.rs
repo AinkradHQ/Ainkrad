@@ -381,3 +381,66 @@ fn regions_keep_endings_and_debug_hides_text() {
     );
     assert!(!shown.contains("secret"), "{shown}");
 }
+
+/// The costly case: 20 000 lines with exactly `EDIT_BUDGET` scattered edits on each side still
+/// merges, and one more edit on a side hands the whole note back as one region. Both stay
+/// within a bound (time them in release: `cargo test --release costly`).
+#[test]
+fn the_costly_case_at_and_past_the_budget() {
+    let base: Vec<String> = (0..20_000).map(|i| format!("line {i}")).collect();
+    // `n` insertions (one edit each), every 9 lines; the other side's sit 4 lines further on.
+    let inserted = |n: usize, offset: usize, tag: &str| {
+        let mut lines = base.clone();
+        for k in (0..n).rev() {
+            lines.insert(k * 9 + offset, format!("{tag} {k}"));
+        }
+        lines
+    };
+    let b = join(&base);
+    for (n, clean) in [(EDIT_BUDGET, true), (EDIT_BUDGET + 1, false)] {
+        let (h, y) = (join(&inserted(n, 0, "h")), join(&inserted(n, 4, "y")));
+        let started = std::time::Instant::now();
+        let merged = merge(&b, &h, &y);
+        let took = started.elapsed();
+        eprintln!("{n} edits a side: {took:?}");
+        assert!(
+            took < std::time::Duration::from_secs(20),
+            "{n}: took {took:?}"
+        );
+        match (merged, clean) {
+            (Merge::Clean { text, .. }, true) => {
+                assert_eq!(text.lines().count(), 20_000 + 2 * n);
+                assert!(text.contains("h 0\n") && text.contains(&format!("y {}\n", n - 1)));
+            }
+            (Merge::Overlap(regions), false) => {
+                assert_eq!(regions.len(), 1);
+                let r = &regions[0];
+                assert_eq!((r.line, &r.base, &r.head, &r.yours), (1, &b, &h, &y));
+            }
+            (other, _) => panic!("{n} edits: {other:?}"),
+        }
+    }
+}
+
+/// Past the budget with both texts the same length, the budget check can't stop early on the
+/// length difference: it runs its whole loop, and still stays fast.
+#[test]
+fn past_the_budget_at_the_same_length_is_bounded() {
+    let base: Vec<String> = (0..20_000).map(|i| format!("line {i}")).collect();
+    let mut head = base.clone();
+    // Each rewritten line is two edits (a delete and an insert).
+    for k in 0..=EDIT_BUDGET / 2 {
+        head[k * 9] = format!("h {k}");
+    }
+    let (b, h) = (join(&base), join(&head));
+    let y = b.replace("line 5\n", "line five\n");
+    let started = std::time::Instant::now();
+    let merged = merge(&b, &h, &y);
+    let took = started.elapsed();
+    eprintln!("same length, past the budget: {took:?}");
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+    let Merge::Overlap(regions) = merged else {
+        panic!("past the budget is one whole region");
+    };
+    assert_eq!((regions.len(), &regions[0].head), (1, &h));
+}
