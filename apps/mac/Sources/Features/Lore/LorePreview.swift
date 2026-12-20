@@ -160,5 +160,15 @@ final class PreviewLoreSource: LoreSource {
     func restoreFolder(_ id: String) async throws(CoreError) {
     }
 
+    /// AI Sessions' notes tools, on as Core starts.
+    var aiAccessOn = true
+
+    func aiAccess() async throws(CoreError) -> Bool { aiAccessOn }
+
+    func setAIAccess(_ on: Bool) async throws(CoreError) -> Bool {
+        aiAccessOn = on
+        return on
+    }
+
 }
 #endif

@@ -190,6 +190,16 @@ final class FakeLoreSource: LoreSource {
         try calls.call("restore folder \(id)")
         try await data.restoreFolder(id)
     }
+
+    func aiAccess() async throws(CoreError) -> Bool {
+        try calls.call("ai access")
+        return try await data.aiAccess()
+    }
+
+    func setAIAccess(_ on: Bool) async throws(CoreError) -> Bool {
+        try calls.call("ai access \(on)")
+        return try await data.setAIAccess(on)
+    }
 }
 
 /// Waits until `condition` holds (at most `seconds`), instead of a fixed sleep; false when it never did.

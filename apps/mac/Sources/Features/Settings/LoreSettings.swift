@@ -1,8 +1,8 @@
 import AinkradUI
 import SwiftUI
 
-/// Settings → Apps → Lore: where New Note puts a note, the template of the today note and whether Lore opens on it, and
-/// how the page looks while you write.
+/// Settings → Apps → Lore: where New Note puts a note, the template of the today note and whether Lore opens on it, how
+/// the page looks while you write, and whether AI Sessions may use the notes.
 struct LoreSettings: View {
     @Environment(LoreModel.self) private var lore
     @AppStorage(Prefs.loreDefaultFolder) private var folder: String
@@ -57,7 +57,16 @@ struct LoreSettings: View {
                 }
                 SwitchLine(title: "Check spelling while typing", isOn: $spellCheck)
             }
+            GlassSection(
+                "AI Sessions", sub: "What agents may do with your notes", symbol: "sparkles", hue: .accent, index: 3
+            ) {
+                SwitchLine(
+                    title: "AI Sessions can read and write notes",
+                    sub: "They search, read and change notes with their notes tools; History names the session.",
+                    isOn: Binding(get: { lore.aiAccess ?? true }, set: { lore.setAIAccess($0) }))
+            }
         }
+        .task { await lore.loadAIAccess() }
     }
 }
 

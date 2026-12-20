@@ -71,6 +71,9 @@ final class LoreModel {
     /// The merged notice's Dismiss.
     func dismissMerged() { if let currentID { saver.dismissMerge(currentID) } }
 
+    /// Whether AI Sessions may use the notes (Settings → Apps → Lore); nil until Core said.
+    var aiAccess: Bool?
+
     var drawerShown = false
     var drawerPinned: Bool { didSet { defaults.set(drawerPinned, forKey: Prefs.loreDrawerPinned.key) } }
     /// Folders open in the drawer; they start closed, and the open note's folder opens.

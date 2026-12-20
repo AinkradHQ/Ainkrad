@@ -191,6 +191,16 @@ extension CoreConnection {
         _ = try await call { try await $0.deleteNoteFolder(path: .init(id: id)).noContent }
     }
 
+    /// Whether AI Sessions may search, read and write notes (Settings → Apps → Lore).
+    public func loreAIAccess() async throws(CoreError) -> Bool {
+        try await call { try await $0.getLoreSettings().ok.body.json.aiAccess }
+    }
+
+    /// Turns AI Sessions' notes tools on or off; Core answers with the setting as it now is.
+    public func setLoreAIAccess(_ on: Bool) async throws(CoreError) -> Bool {
+        try await call { try await $0.updateLoreSettings(body: .json(.init(aiAccess: on))).ok.body.json.aiAccess }
+    }
+
     public func restoreNoteFolder(_ id: String) async throws(CoreError) -> NoteFolderRecord {
         try await call { try await $0.restoreNoteFolder(path: .init(id: id)).ok.body.json }
     }

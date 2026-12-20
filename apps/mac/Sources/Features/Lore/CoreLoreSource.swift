@@ -150,6 +150,10 @@ final class CoreLoreSource: LoreSource, CoreSourced {
         stores.noteFolders.upsert(try await connection().restoreNoteFolder(id))
     }
 
+    func aiAccess() async throws(CoreError) -> Bool { try await connection().loreAIAccess() }
+
+    func setAIAccess(_ on: Bool) async throws(CoreError) -> Bool { try await connection().setLoreAIAccess(on) }
+
 }
 
 extension NoteItem {

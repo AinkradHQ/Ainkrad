@@ -93,6 +93,15 @@ struct LoreScreenShotsTests {
         }
     }
 
+    @Test(.enabled(if: folder != nil)) func theSettingsPage() async throws {
+        for night in [true, false] {
+            let m = await model()
+            await m.loadAIAccess()
+            try await draw(
+                ScrollView { LoreSettings().environment(m) }, "50-settings", width: 900, night: night, height: 1000)
+        }
+    }
+
     /// Lore on the made-up notes through the scripted source: save states come from real (scripted) saves.
     private func scripted() async -> (LoreModel, FakeLoreSource) {
         let source = FakeLoreSource()
