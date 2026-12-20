@@ -423,3 +423,10 @@ mod tests {
         assert!(!shown.contains("secret"), "{shown}");
     }
 }
+
+/// Lore's settings kept in Core (`GET /api/lore/settings`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreSettings {
+    /// AI Sessions can search, read and write notes (the tools of `ainkrad mcp`).
+    pub ai_access: bool,
+}

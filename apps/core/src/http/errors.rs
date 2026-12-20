@@ -37,6 +37,7 @@ pub fn envelope(response: Response, error: &laravel::Error, _request: &Request) 
             ErrorCode::Unauthenticated,
             "Pair this device again: its token is missing or was revoked.",
         ),
+        403 => (ErrorCode::Forbidden, "This token may not do that."),
         404 => (ErrorCode::NotFound, "Not found."),
         409 => (ErrorCode::Conflict, "That can't be done now."),
         410 => (

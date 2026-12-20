@@ -23,6 +23,7 @@ pub mod folders;
 pub mod notes;
 pub mod search;
 pub mod seed;
+pub mod settings;
 
 /// The largest note write a request may carry: a full body, JSON-escaped.
 pub const MAX_REQUEST: usize = 4 * MAX_NOTE_BODY;

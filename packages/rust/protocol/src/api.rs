@@ -65,6 +65,8 @@ pub enum ErrorCode {
     BadRequest,
     /// 401: missing or revoked token.
     Unauthenticated,
+    /// 403: this token may not do that now (a machine's notes tools when the owner turned them off).
+    Forbidden,
     /// 404.
     NotFound,
     /// 409: the current state does not allow it.

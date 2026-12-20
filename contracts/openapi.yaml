@@ -1997,6 +1997,137 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /lore/settings:
+    get:
+      operationId: getLoreSettings
+      tags: [Lore]
+      summary: Lore's settings kept in Core (Settings → Apps → Lore)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoreSettings" }
+              example: { ai_access: true }
+    patch:
+      operationId: updateLoreSettings
+      tags: [Lore]
+      summary: Change Lore's settings; only the fields sent change
+      description: |
+        `ai_access` off: sessions started from now on get no notes tools, and every `/runner/lore/*` call is refused
+        with 403 at once, sessions already running included.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ai_access: { type: boolean }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoreSettings" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /runner/lore/folders:
+    parameters: [{ $ref: "#/components/parameters/AiSession" }]
+    get:
+      operationId: listRunnerNoteFolders
+      tags: [Lore]
+      summary: "AI access (machine token): the folders, as `GET /lore/folders`"
+      description: |
+        The `/runner/lore/*` routes are the only Lore a machine token reaches: what `ainkrad mcp` (the notes tools of
+        an AI Session) needs. Each needs `X-Ainkrad-Session`, one of this machine's sessions, and `ai_access` on;
+        otherwise 403.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteFolder" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /runner/lore/search:
+    parameters: [{ $ref: "#/components/parameters/AiSession" }]
+    get:
+      operationId: searchRunnerNotes
+      tags: [Lore]
+      summary: "AI access (machine token): search, as `GET /lore/search`"
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: titles, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteHit" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /runner/lore/notes:
+    parameters: [{ $ref: "#/components/parameters/AiSession" }]
+    post:
+      operationId: createRunnerNote
+      tags: [Lore]
+      summary: "AI access (machine token): add a note, as `POST /lore/notes`"
+      description: "Version 1 is saved as \"AI Session · <its project>\" (the session's title when it has no project)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewNote" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /runner/lore/notes/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/AiSession" }]
+    get:
+      operationId: getRunnerNote
+      tags: [Lore]
+      summary: "AI access (machine token): one note with its body, as `GET /lore/notes/{id}`"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateRunnerNote
+      tags: [Lore]
+      summary: "AI access (machine token): save a note, as `PATCH /lore/notes/{id}` (merge, or 409 with both sides)"
+      description: "The version is saved as \"AI Session · <its project>\", so History says which session wrote it."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditNote" }
+      responses:
+        "200":
+          description: Saved (maybe merged)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Both sides changed the same lines (a `NoteConflict`), or the note changed or is in Trash (an `Error`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteConflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
   /events:
     get:
       operationId: listEvents
@@ -2046,6 +2177,7 @@ components:
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: string } }
     Agent: { name: agent, in: path, required: true, schema: { type: string, example: claude } }
+    AiSession: { name: X-Ainkrad-Session, in: header, required: true, description: "The AI Session the call is for: one of this machine's sessions", schema: { type: string, example: "ses_01JFC2…" } }
 
   schemas:
     Health:
@@ -2064,7 +2196,7 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string, enum: [bad_request, unauthenticated, not_found, conflict, cursor_expired, invalid, rate_limited, runner_offline, runner_timeout] }
+            code: { type: string, enum: [bad_request, unauthenticated, forbidden, not_found, conflict, cursor_expired, invalid, rate_limited, runner_offline, runner_timeout] }
             message: { type: string }
             fields: { type: object, additionalProperties: { type: array, items: { type: string } } }
     DeviceKind: { type: string, enum: [app, runner] }
@@ -2708,6 +2840,11 @@ components:
           required: [body]
           properties:
             body: { type: string }
+    LoreSettings:
+      type: object
+      required: [ai_access]
+      properties:
+        ai_access: { type: boolean, description: "AI Sessions can search, read and write notes (the notes tools of `ainkrad mcp`). On by default" }
     NoteHit:
       type: object
       required: [note, snippet, ranges]
@@ -2772,6 +2909,12 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: { code: unauthenticated, message: "Log in again: this device's token was revoked." } }
+    Forbidden:
+      description: Not allowed for this token or right now
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: forbidden, message: "The owner turned off notes for AI Sessions." } }
     NotFound:
       description: Not found
       content:

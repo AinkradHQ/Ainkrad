@@ -54,7 +54,7 @@ pub async fn restore_version(
     Params(params): Params<VersionParams>,
     Authenticated(device): Authenticated<Device>,
 ) -> laravel::Result<Json<api::Note>> {
-    let by = By::from(&device);
+    let by = By::of(&device);
     Ok(Json(notes::restore_version(&note.id, params.n, &by).await?))
 }
 
@@ -79,7 +79,7 @@ pub async fn today(
     if !errors.is_empty() {
         return Err(errors.into());
     }
-    let note = seed::today(day, input.template_id.as_deref(), &By::from(&device)).await?;
+    let note = seed::today(day, input.template_id.as_deref(), &By::of(&device)).await?;
     Ok(Json(full(&note).await?))
 }
 

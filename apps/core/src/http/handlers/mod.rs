@@ -10,6 +10,7 @@ pub mod logins;
 pub mod lore_folders;
 pub mod lore_notes;
 pub mod lore_pages;
+pub mod lore_settings;
 pub mod me;
 pub mod pair;
 pub mod project_page;

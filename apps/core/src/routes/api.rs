@@ -5,9 +5,10 @@ use laravel::prelude::*;
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
     devices, events, github, health, host_connections, hosts, link, logins, lore_folders,
-    lore_notes, lore_pages, me, pair, project_page, project_repos, projects, runners,
-    session_actions, session_history, sessions, ssh_keys, terminals,
+    lore_notes, lore_pages, lore_settings, me, pair, project_page, project_repos, projects,
+    runners, session_actions, session_history, sessions, ssh_keys, terminals,
 };
+use crate::http::middleware::ai_session;
 
 /// Every API route, under `/api` (contracts/openapi.yaml).
 pub fn routes(route: &mut Router) {
@@ -144,6 +145,8 @@ pub fn routes(route: &mut Router) {
             route.get("/lore/today", lore_pages::today);
             route.delete("/lore/trash", lore_pages::empty_trash);
             route.delete("/lore/trash/{note}", lore_pages::delete_forever);
+            route.get("/lore/settings", lore_settings::show);
+            route.patch("/lore/settings", lore_settings::update);
         });
 
     route
@@ -154,6 +157,18 @@ pub fn routes(route: &mut Router) {
                 .middleware(Timeout::none());
             route.post("/runner/logins", logins::store);
             route.put("/runner/logins/{id}", logins::runner_update);
+            // AI access: only what an AI Session's notes tools need, the same handlers as the app's.
+            route.middleware(ai_session).group(|route| {
+                route.get("/runner/lore/folders", lore_folders::index);
+                route.get("/runner/lore/search", lore_pages::search);
+                route
+                    .post("/runner/lore/notes", lore_notes::store)
+                    .middleware(LimitBody::bytes(crate::lore::MAX_REQUEST));
+                route.get("/runner/lore/notes/{note}", lore_notes::show);
+                route
+                    .patch("/runner/lore/notes/{note}", lore_notes::update)
+                    .middleware(LimitBody::bytes(crate::lore::MAX_REQUEST));
+            });
         });
 
     route.fallback(async || laravel::abort(404));

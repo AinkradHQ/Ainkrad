@@ -114,7 +114,7 @@ pub async fn store(
         day: None,
         role: None,
     };
-    let note = lore::create(draft, &By::from(&device)).await?;
+    let note = lore::create(draft, &By::of(&device)).await?;
     Ok((StatusCode::CREATED, Json(lore::full(&note).await?)))
 }
 
@@ -147,12 +147,10 @@ pub async fn update(
     if !errors.is_empty() {
         return Err(errors.into());
     }
-    Ok(
-        match notes::edit(&note.id, edit, &By::from(&device)).await? {
-            Saved::Note(note) => Json(*note).into_response(),
-            Saved::Conflict(conflict) => (StatusCode::CONFLICT, Json(*conflict)).into_response(),
-        },
-    )
+    Ok(match notes::edit(&note.id, edit, &By::of(&device)).await? {
+        Saved::Note(note) => Json(*note).into_response(),
+        Saved::Conflict(conflict) => (StatusCode::CONFLICT, Json(*conflict)).into_response(),
+    })
 }
 
 /// `DELETE /api/lore/notes/{note}`: to Trash.
@@ -171,6 +169,6 @@ pub async fn duplicate(
     note: Note,
     Authenticated(device): Authenticated<Device>,
 ) -> laravel::Result<(StatusCode, Json<api::Note>)> {
-    let copy = notes::duplicate(&note, &By::from(&device)).await?;
+    let copy = notes::duplicate(&note, &By::of(&device)).await?;
     Ok((StatusCode::CREATED, Json(lore::full(&copy).await?)))
 }
