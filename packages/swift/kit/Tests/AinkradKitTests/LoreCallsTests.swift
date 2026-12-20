@@ -99,4 +99,29 @@ struct LoreCallsTests {
     }
 
     private struct Failure: Error {}
+
+    /// A bad date is a 422 at `date` on today's note (no 400 any more): an invalid field, never "no Lore" or offline.
+    @Test func aBadDateIsAnInvalidField() async throws {
+        let invalid = """
+            {"error":{"code":"invalid","message":"Check the date.","fields":{"date":["Give the date as YYYY-MM-DD, \
+            a day on the calendar."]}}}
+            """
+        let core = try connection(ScriptedTransport([.json(422, invalid), .json(422, invalid)]))
+        for call in 0..<2 {
+            do {
+                if call == 0 {
+                    _ = try await core.todayNote(date: "2026-02-30")
+                } else {
+                    _ = try await core.createNote(title: nil, folder: nil, template: "not_t", date: "20261220")
+                }
+                Issue.record("a bad date was taken")
+            } catch {
+                guard case .invalid(_, let fields) = error else {
+                    Issue.record("not an invalid field: \(error)")
+                    continue
+                }
+                #expect(fields["date"]?.first?.hasPrefix("Give the date as YYYY-MM-DD") == true)
+            }
+        }
+    }
 }
