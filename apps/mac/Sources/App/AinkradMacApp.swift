@@ -25,6 +25,8 @@ struct AinkradMacApp: App {
     static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     init() {
+        // Before any request: Core's answers an older build cached on disk (the device token, note bodies) go.
+        CachePurge.atLaunch()
         let shell = ShellModel()
         // A login's settings file a crash or quit left behind holds this Mac's token: it goes first.
         CLILoginProcess.sweepLeftovers()
