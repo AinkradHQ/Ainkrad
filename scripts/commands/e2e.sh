@@ -504,4 +504,37 @@ pass "search, a backlink, note show and note today; search uses its index"
   || fail "a note event carries a body"
 pass "Trash and restore; every version with its device; no body in any event"
 
+step "13. AI access: a session's notes tools search, read and write; History names the session"
+ai_session() { # ai_session <out file>: runs "notes: Release 2.4" on demo; sets ai_sid once its turn ended.
+  "$A" run -p demo "notes: Release 2.4" < /dev/null > "$1" 2>&1 & run_pid=$!
+  until_ 60 grep -qE 'ses_[0-9A-Z]+' "$1" || fail "no session: $(cat "$1")"
+  ai_sid="$(grep -oE 'ses_[0-9A-Z]+' "$1" | head -1)"
+  until_ 60 state_is "$ai_sid" waiting || fail "the notes turn didn't end: $(session "$ai_sid")"
+  done_with "$run_pid"; run_pid=""
+}
+ai_session "$T/ai.out"; ai_id="$ai_sid"
+"$A" api GET "/sessions/$ai_id/updates?limit=500" > "$T/ai.json"
+grep -q "Tools: notes_search, notes_read, notes_write. Found [1-9][0-9]* note(s). Read version 4. Saved .Release 2.4. as version 5." "$T/ai.json" \
+  || fail "the notes tools didn't search, read and write: $(cat "$T/ai.json")"
+[ "$("$A" api GET "/lore/notes/$note_id/versions" | py '(d[0]["n"], d[0]["device"])')" = "(5, 'AI Session · demo')" ] \
+  || fail "History doesn't name the AI Session: $("$A" api GET "/lore/notes/$note_id/versions")"
+"$A" note show "Release 2.4" | grep -q '^- added by an AI Session$' || fail "the AI Session's line isn't in the note"
+machine_token="$(py 'd["token"]' < "$AINKRAD_MACHINE_DIR/credentials.json")"
+grep -q '"name":"lore"' "$AINKRAD_MACHINE_DIR/logs/$ai_id.log" || fail "the agent got no notes tools: $(cat "$AINKRAD_MACHINE_DIR/logs/$ai_id.log")"
+for where in "$T/core.log" "$T/machine.log" "$AINKRAD_MACHINE_DIR/logs/$ai_id.log" "$T/ai.json"; do
+  grep -qF "$machine_token" "$where" && fail "the machine token is in $where"
+  grep -qF "added by an AI Session" "$where" && fail "a note body is in $where"
+done
+pass "searched, read and wrote; version 5 by AI Session · demo; no token or body in a log"
+
+"$A" api PATCH /lore/settings '{"ai_access":false}' >/dev/null || fail "couldn't turn AI access off"
+status="$(curl -s -o "$T/off.json" -w '%{http_code}' -H "authorization: Bearer $machine_token" \
+  -H "x-ainkrad-session: $ai_id" "$url/api/runner/lore/search?q=release")"
+[ "$status" = 403 ] || fail "AI access off still answered $status: $(cat "$T/off.json")"
+ai_session "$T/ai-off.out"; off_id="$ai_sid"
+grep -q '^mcpServers: ' "$AINKRAD_MACHINE_DIR/logs/$off_id.log" \
+  && fail "AI access off still gave the notes tools: $(cat "$AINKRAD_MACHINE_DIR/logs/$off_id.log")"
+"$A" api PATCH /lore/settings '{"ai_access":true}' >/dev/null || fail "couldn't turn AI access back on"
+pass "off: the machine's notes calls are refused and new sessions get no notes tools"
+
 ok "e2e passed"
