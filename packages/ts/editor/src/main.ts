@@ -124,12 +124,14 @@ function flush(now = false) {
   base()
   if (markdown === lastSent) return
   lastSent = markdown
-  post({ type: 'changed', noteId, markdown, version })
+  post({ type: 'changed', noteId, markdown, version, baseVersion })
 }
 
 /** The document Swift has now (set or sent), and this Mac's changes since: a change from elsewhere is made on that
  *  text, and is carried over the typing not sent yet. */
 let baseDoc = editor.state.doc
+/** The note's version in Core this page's text derives from (see `changed`'s `baseVersion`). */
+let baseVersion = 0
 let localMaps = new Mapping()
 let lastSent = ''
 function base() {
@@ -143,12 +145,13 @@ function changed() {
   timer = setTimeout(flush, 250)
 }
 
-function setDocument(id: string, markdown: string) {
+function setDocument(id: string, markdown: string, at: number) {
   if (diff.showing) diff.clear()
   if (id === noteId) {
-    if (markdown === synced) return
-    if (markdown === current()) {
+    // The text the page has already, now at this version (this Mac's own save came back).
+    if (markdown === synced || markdown === current()) {
       synced = markdown
+      if (!timer) baseVersion = at
       return
     }
     // The same note changed elsewhere, on the text Swift had: that change, made on `baseDoc`, is carried over this
@@ -159,7 +162,8 @@ function setDocument(id: string, markdown: string) {
     const change = remoteStep(baseDoc, next.doc)
     const step = change?.map(localMaps)
     if (step === null || (change && pending && touchesLocal(change))) {
-      // Both changed the same place: this Mac's words go now, and Core's merge (base_version) sorts it out.
+      // Both changed the same place: this Mac's words go now, still on the version they started from, so Core's
+      // three-way merge (base_version) sees the overlap and asks, rather than one side overwriting the other.
       return flush(true)
     }
     if (step) {
@@ -172,6 +176,8 @@ function setDocument(id: string, markdown: string) {
     adoptOrigins(editor.state.doc, next, note.origins)
     note = { ...next, doc: editor.state.doc, origins: note.origins }
     synced = markdown
+    // Taken in cleanly: the page's text now derives from this version.
+    baseVersion = at
     base()
     // The merge (the other device's change and this Mac's typing) goes to Swift at once: what it saves next holds both.
     if (pending) {
@@ -184,6 +190,7 @@ function setDocument(id: string, markdown: string) {
     note = parseMarkdown(editor.schema, markdown)
     noteId = id
     version = 0
+    baseVersion = at
     // A new state: this note's own Undo, the caret at the start.
     editor.view.updateState(EditorState.create({ doc: note.doc, plugins: editor.state.plugins }))
     window.scrollTo(0, 0)
@@ -332,7 +339,7 @@ function receive(json: string): unknown {
   if (!m) return console.warn('Lore editor: ignored a message it doesn’t know', json.slice(0, 200))
   switch (m.type) {
     case 'setDocument':
-      return setDocument(m.noteId, m.markdown)
+      return setDocument(m.noteId, m.markdown, m.version)
     case 'setTheme': {
       const root = document.documentElement
       for (const [k, v] of Object.entries(m.tokens)) if (k.startsWith('--')) root.style.setProperty(k, v)

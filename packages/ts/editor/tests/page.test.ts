@@ -13,7 +13,7 @@ const posted: any[] = []
 const send = (m: unknown) => L.receive(JSON.stringify(m))
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 let n = 0
-const load = (markdown: string) => send({ type: 'setDocument', noteId: `n${++n}`, markdown })
+const load = (markdown: string) => send({ type: 'setDocument', noteId: `n${++n}`, markdown, version: 1 })
 const markdown = () => send({ type: 'getMarkdown' }) as string
 const at = (text: string) => {
   let p = -1

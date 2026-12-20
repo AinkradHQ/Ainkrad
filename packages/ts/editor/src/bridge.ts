@@ -2,13 +2,15 @@
 // bump `protocolVersion` when a message changes shape.
 import type { NoteRef } from './hooks'
 
-export const protocolVersion = 3
+export const protocolVersion = 4
 
 /** Page -> Swift, through `window.webkit.messageHandlers.lore`. */
 export type ToSwift =
   | { type: 'ready'; protocol: number; loadMs: number }
-  /** Debounced. `version` counts edits since the note was set, so Swift can drop a stale save. */
-  | { type: 'changed'; noteId: string; markdown: string; version: number }
+  /** Debounced. `version` counts edits since the note was set, so Swift can drop a stale save. `baseVersion` is the
+   *  note's version in Core that this text derives from: the save's base_version, so Core's three-way merge sees
+   *  exactly what this Mac started from (and flags an overlap with a change it didn't take in). */
+  | { type: 'changed'; noteId: string; markdown: string; version: number; baseVersion: number }
   | { type: 'state'; canUndo: boolean; canRedo: boolean }
   | { type: 'openNote'; title: string }
   | { type: 'createNote'; title: string }
@@ -21,8 +23,8 @@ export type ToSwift =
 
 /** Swift -> page, through `window.lore.receive(json)`. */
 export type FromSwift =
-  /** The same `noteId` keeps the caret and Undo; another note starts fresh. */
-  | { type: 'setDocument'; noteId: string; markdown: string }
+  /** The same `noteId` keeps the caret and Undo; another note starts fresh. `version` is that text's version in Core. */
+  | { type: 'setDocument'; noteId: string; markdown: string; version: number }
   /** CSS custom properties (`--ink`, `--well`, …), the scheme, the body size in points and spell checking. */
   | { type: 'setTheme'; tokens: Record<string, string>; night: boolean; fontSize: number; spellCheck: boolean }
   | { type: 'setNotes'; notes: NoteRef[] }
@@ -48,7 +50,7 @@ const lines = (v: unknown) => Array.isArray(v) && v.every((n) => Number.isIntege
 
 /** What each message must hold, by its type. */
 const shapes: Record<FromSwift['type'], (m: Fields) => boolean> = {
-  setDocument: (m) => str(m.noteId) && str(m.markdown),
+  setDocument: (m) => str(m.noteId) && str(m.markdown) && Number.isInteger(m.version) && (m.version as number) >= 0,
   setTheme: (m) =>
     !!m.tokens &&
     typeof m.tokens === 'object' &&

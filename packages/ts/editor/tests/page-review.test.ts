@@ -10,7 +10,7 @@ const posted: any[] = []
 const send = (m: unknown) => L.receive(JSON.stringify(m))
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 let n = 0
-const load = (markdown: string, id = `n${++n}`) => send({ type: 'setDocument', noteId: id, markdown })
+const load = (markdown: string, id = `n${++n}`, version = 1) => send({ type: 'setDocument', noteId: id, markdown, version })
 const markdown = () => send({ type: 'getMarkdown' }) as string
 const at = (text: string) => {
   let p = -1
@@ -70,13 +70,13 @@ describe('the bridge (review 9, Mac round)', () => {
     send({ type: 'redo' })
     expect(markdown()).toContain('xy')
   })
-  test('the insert command and focus’s `at` are gone (protocol 3)', () => {
+  test('the insert command and focus’s `at` are gone (protocol 3, now 4)', () => {
     load('# T\n\nx\n')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     send({ type: 'insert', text: 'z' })
     warn.mockRestore()
     expect(markdown()).toBe('# T\n\nx\n')
-    expect(posted.find((m) => m.type === 'ready')?.protocol).toBe(3)
+    expect(posted.find((m) => m.type === 'ready')?.protocol).toBe(4)
   })
 })
 
@@ -109,7 +109,7 @@ describe('Undo after a change from another device (Mac lane)', () => {
     type(' typed here')
     await tick(300)
     // Core merged this Mac's save with the other device's: the text comes back with both.
-    send({ type: 'setDocument', noteId: 'undo-sent', markdown: markdown() + '\nFrom the other Mac\n' })
+    send({ type: 'setDocument', noteId: 'undo-sent', markdown: markdown() + '\nFrom the other Mac\n', version: 2 })
     send({ type: 'undo' })
     expect(markdown()).toBe('# T\n\nMine\n\nFrom the other Mac\n')
   })
@@ -119,7 +119,7 @@ describe('Undo after a change from another device (Mac lane)', () => {
     type(' typed here')
     posted.length = 0
     // The other device's change, made on the text Swift has (without this Mac's unsent typing).
-    send({ type: 'setDocument', noteId: 'undo-pending', markdown: '# T\n\nMine\n\nFrom the other Mac\n' })
+    send({ type: 'setDocument', noteId: 'undo-pending', markdown: '# T\n\nMine\n\nFrom the other Mac\n', version: 2 })
     expect(markdown()).toBe('# T\n\nMine typed here\n\nFrom the other Mac\n')
     expect(posted.filter((m) => m.type === 'changed').at(-1)?.markdown).toBe(markdown())
     send({ type: 'undo' })
@@ -131,9 +131,60 @@ test('both changed the same paragraph while typing waits: this Mac’s words are
   load('# T\n\nShared line\n', 'overlap')
   E.chain().focus().setTextSelection(at('line') + 4).insertContent(' mine').run()
   posted.length = 0
-  send({ type: 'setDocument', noteId: 'overlap', markdown: '# T\n\nShared line theirs\n' })
+  send({ type: 'setDocument', noteId: 'overlap', markdown: '# T\n\nShared line theirs\n', version: 2 })
   expect(markdown()).toBe('# T\n\nShared line mine\n')
   expect(posted.filter((m) => m.type === 'changed').at(-1)?.markdown).toBe('# T\n\nShared line mine\n')
+})
+
+describe('the version this Mac’s text derives from (baseVersion, protocol 4)', () => {
+  const lastChanged = () => posted.filter((m) => m.type === 'changed').at(-1)
+  const typeAt = (text: string, after: string) =>
+    E.chain().focus().setTextSelection(at(after) + after.length).insertContent(text).run()
+
+  test('a change from elsewhere taken in cleanly: the next save is based on its version', () => {
+    load('# T\n\nMine\n', 'bv-clean', 4)
+    typeAt(' typed', 'Mine')
+    posted.length = 0
+    send({ type: 'setDocument', noteId: 'bv-clean', markdown: '# T\n\nMine\n\nTheirs\n', version: 5 })
+    expect(lastChanged()).toMatchObject({ noteId: 'bv-clean', markdown: '# T\n\nMine typed\n\nTheirs\n', baseVersion: 5 })
+  })
+
+  test('both changed the same place: the save keeps the version this Mac started from, so Core flags it', () => {
+    load('# T\n\nShared line\n', 'bv-overlap', 4)
+    typeAt(' mine', 'line')
+    posted.length = 0
+    send({ type: 'setDocument', noteId: 'bv-overlap', markdown: '# T\n\nShared line theirs\n', version: 5 })
+    expect(lastChanged()).toMatchObject({ markdown: '# T\n\nShared line mine\n', baseVersion: 4 })
+  })
+
+  test('another note: its saves are based on its own version', async () => {
+    load('# One\n\na\n', 'bv-one', 9)
+    load('# Two\n\nb\n', 'bv-two', 7)
+    typeAt('c', 'b')
+    posted.length = 0
+    await tick(300)
+    expect(lastChanged()).toMatchObject({ noteId: 'bv-two', baseVersion: 7 })
+  })
+
+  test('this Mac’s own save coming back at a new version moves the base too', async () => {
+    load('# T\n\nx\n', 'bv-echo', 1)
+    typeAt('y', 'x')
+    await tick(300)
+    const saved = lastChanged()!.markdown
+    send({ type: 'setDocument', noteId: 'bv-echo', markdown: saved, version: 2 })
+    typeAt('z', 'xy')
+    posted.length = 0
+    await tick(300)
+    expect(lastChanged()).toMatchObject({ baseVersion: 2 })
+  })
+
+  test('a setDocument without its version is refused', () => {
+    load('# Kept\n', 'bv-none', 1)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    L.receive(JSON.stringify({ type: 'setDocument', noteId: 'other', markdown: '# Gone\n' }))
+    warn.mockRestore()
+    expect(markdown()).toBe('# Kept\n')
+  })
 })
 
 describe('an input method across a note switch (Mac round)', () => {
