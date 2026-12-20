@@ -181,6 +181,7 @@ async fn start_frame(session: &Session) -> laravel::Result<Down> {
         github: crate::github::for_start(owner.as_deref()).await?,
         resume: None,
         branch_prefix: session.branch_prefix.clone(),
+        notes: crate::lore::settings::get().await?.ai_access,
     })))
 }
 

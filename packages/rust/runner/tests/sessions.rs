@@ -72,6 +72,7 @@ fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
         github: None,
         resume: None,
         branch_prefix: None,
+        notes: false,
     };
     (id, Down::SessionStart(Box::new(start)))
 }
@@ -372,4 +373,39 @@ impl Said for SessionUpdateRow {
             other => panic!("expected the prompt first, got {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn the_notes_tools_are_offered_only_when_the_owner_allows_them() {
+    let mut machine = machine(4);
+    let dir = machine._dir.path().to_owned();
+    ainkrad_runner::state::State::at(&dir)
+        .save_credentials(&ainkrad_runner::state::Credentials {
+            core_url: "http://127.0.0.1:7420".into(),
+            device_id: ainkrad_protocol::ids::DeviceId::generate(),
+            token: "ak_run_machine_secret".into(),
+            fingerprint: None,
+        })
+        .unwrap();
+    let mut told = Vec::new();
+    for notes in [true, false] {
+        let (id, mut frame) = start("codex", "Go");
+        if let Down::SessionStart(start) = &mut frame {
+            start.notes = notes;
+        }
+        machine.sessions.handle(frame);
+        machine.turn_of(&id).await;
+        let log = std::fs::read_to_string(dir.join(format!("logs/{id}.log"))).unwrap();
+        let line = log.lines().find_map(|l| l.strip_prefix("mcpServers: "));
+        told.push(line.map_or(serde_json::json!([]), |l| serde_json::from_str(l).unwrap()));
+    }
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(
+        told[0],
+        serde_json::json!([{
+            "name": "lore", "command": exe, "args": ["mcp"],
+            "env": ["AINKRAD_MCP_CORE_URL", "AINKRAD_MCP_TOKEN", "AINKRAD_MCP_SESSION"],
+        }])
+    );
+    assert_eq!(told[1], serde_json::json!([]), "off: no notes tools");
 }

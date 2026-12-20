@@ -13,6 +13,7 @@ use super::turn::{instructions, mode_ids};
 use super::{Command, Session, Shared, Stop};
 use crate::acp::Agent;
 use crate::outbox::Meta;
+use crate::state::State;
 
 impl Session {
     /// Prepares everything the session needs and opens its agent's session.
@@ -67,6 +68,7 @@ impl Session {
             mode: start.mode.clone(),
             acp_id: String::new(),
             state: SessionState::Working,
+            notes: start.notes,
         };
         let mut session = Self {
             id: start.session_id.clone(),
@@ -89,6 +91,17 @@ impl Session {
         let resumable = init["agentCapabilities"]["loadSession"] == true;
         session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
         let mut cwd = json!({ "cwd": work, "mcpServers": [] });
+        // The notes tools, when the owner allows AI access: this binary's `mcp`. The machine's
+        // token in its environment is already one the redactor masks.
+        if start.notes
+            && let Some(server) = crate::mcp::server(
+                &State::at(&session.shared.dir),
+                start.session_id.as_str(),
+                &exe,
+            )
+        {
+            cwd["mcpServers"] = json!([server]);
+        }
         // ACP's `systemPrompt` (unstable): agents that offer it learn to branch like a developer.
         let system_prompt = &init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"];
         let takes_prompt = system_prompt.is_object() || *system_prompt == true;

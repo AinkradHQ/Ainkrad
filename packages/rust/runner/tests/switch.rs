@@ -81,6 +81,7 @@ async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
         github: None,
         resume: None,
         branch_prefix: None,
+        notes: false,
     })));
 
     let first = turn(&mut from).await;

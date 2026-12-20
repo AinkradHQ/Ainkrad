@@ -140,6 +140,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             Machine::Leave => machine::leave(),
             Machine::Run => machine::run(),
         },
+        Command::Mcp => ainkrad_runner::mcp::run(),
         Command::GitCredential { token_file, action } => {
             machine::git_credential(token_file, &action)
         }

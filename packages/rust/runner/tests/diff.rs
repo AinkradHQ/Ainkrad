@@ -102,6 +102,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
         github: None,
         resume: None,
         branch_prefix: None,
+        notes: false,
     };
     sessions.handle(Down::SessionStart(Box::new(start)));
     loop {
