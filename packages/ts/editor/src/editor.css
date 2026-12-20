@@ -17,9 +17,10 @@
   --wellh: rgba(255, 255, 255, 0.12);
   --sel: rgba(255, 255, 255, 0.16);
   --field: rgba(255, 255, 255, 0.06);
-  --pop: rgba(30, 32, 38, 0.98);
+  /* AinkradUI's surface tint, solid (AppSurfaceFill), as CoreDropdown's panel draws it with the Solid look. */
+  --pop: #0e0f11;
+  --popshadow: 0 6px 18px rgba(0, 0, 0, 0.22), 0 8px 24px rgba(0, 0, 0, 0.3);
   --rim: rgba(255, 255, 255, 0.12);
-  --shadow: 0 24px 64px rgba(0, 0, 0, 0.42);
   --btn: #d6d9df;
   --btnh: #e4e6ea;
   --btnink: #17191e;
@@ -47,9 +48,9 @@
   --wellh: rgba(15, 23, 42, 0.075);
   --sel: rgba(15, 23, 42, 0.08);
   --field: rgba(255, 255, 255, 0.55);
-  --pop: rgba(250, 251, 253, 0.98);
+  --pop: #eeeff2;
+  --popshadow: 0 6px 18px rgba(0, 0, 0, 0.11), 0 8px 24px rgba(0, 0, 0, 0.15);
   --rim: rgba(255, 255, 255, 0.75);
-  --shadow: 0 24px 64px rgba(15, 23, 42, 0.16);
   --btn: #2b2f36;
   --btnh: #3a3f48;
   --btnink: #fff;
@@ -156,10 +157,12 @@ input::placeholder {
   white-space: pre-wrap;
   word-break: break-word;
 }
-.doc > * {
+/* One spacing scale, the mockup's (each block 3 px above and below): 6 px between any two blocks and between list
+   items, headings with more space above than below, 16 px under the title. Resets carry no weight, so these win. */
+.doc :where(p, h1, h2, h3, ul, ol, li, blockquote, pre, figure, table, .tsum) {
   margin: 0;
 }
-.doc > * + * {
+.doc > :not(:first-child) {
   margin-top: 6px;
 }
 .doc p,
@@ -173,7 +176,6 @@ input::placeholder {
   /* Each paragraph finds its own direction: Arabic lines run right to left beside English ones. */
   unicode-bidi: plaintext;
   text-align: start;
-  margin: 0;
 }
 .doc .title {
   font-size: 2.4em;
@@ -247,7 +249,6 @@ input::placeholder {
   font: 0.867em/1.6 var(--mono);
   background: none;
   white-space: pre-wrap;
-  margin: 0;
 }
 .tc-default,
 [data-color='default'] {
@@ -382,7 +383,6 @@ input::placeholder {
 /* --- lists ----------------------------------------------------------------------------------------------------- */
 .doc ul,
 .doc ol {
-  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -459,12 +459,11 @@ input::placeholder {
 .doc .tgl {
   flex: none;
   width: 22px;
-  height: 24px;
+  height: 1.6em;
   border-radius: var(--r6);
   display: grid;
   place-items: center;
   color: var(--ink2);
-  margin-top: 1px;
 }
 .doc .tgl:hover {
   background: var(--well);
@@ -493,7 +492,6 @@ input::placeholder {
 }
 .doc blockquote {
   position: relative;
-  margin: 0;
   padding-inline-start: 28px;
   font-size: 1.133em;
   color: var(--ink2);
@@ -502,8 +500,8 @@ input::placeholder {
   content: '“';
   position: absolute;
   inset-inline-start: 4px;
-  top: -6px;
-  font: 30px Georgia, serif;
+  top: calc(0.8em - 17px);
+  font: 30px/1 Georgia, serif;
   color: var(--ink3);
 }
 .doc .cal {
@@ -561,7 +559,6 @@ input::placeholder {
   overflow-x: auto;
   scrollbar-width: none;
   padding: 4px 12px 0;
-  margin: 0;
 }
 .doc pre.code code {
   font: inherit;
@@ -659,9 +656,6 @@ input::placeholder {
 }
 .doc .selectedCell {
   background: var(--sel);
-}
-.doc .imgb {
-  margin: 0;
 }
 .doc .imgb img {
   display: block;
@@ -894,8 +888,8 @@ body.diffing .tadd {
   position: absolute;
   z-index: 45;
   background: var(--pop);
-  box-shadow: inset 0 0 0 1px var(--rim), var(--shadow);
-  border-radius: var(--r12);
+  box-shadow: inset 0 0 0 1px var(--rim), var(--popshadow);
+  border-radius: 16px;
   font-size: 13px;
   line-height: 1.4;
   white-space: normal;

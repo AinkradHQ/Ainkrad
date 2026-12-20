@@ -201,7 +201,8 @@ export class Gutter {
     box.querySelector('[data-i="0"]')!.addEventListener('mouseenter', () => this.openTurn(unit))
     this.menuKeys = (e) => (e.key === 'Escape' ? (this.menu?.close(), true) : rows.key(e))
     const g = rectOf(this.grip)
-    this.menu.place({ ...g, left: g.left - 4 }, 4)
+    // A DOMRect's sides are getters: spelled out, not spread.
+    this.menu.place({ left: g.left - 4, top: g.top, right: g.right, bottom: g.bottom }, 4)
   }
 
   menuKeys: ((e: KeyboardEvent) => boolean) | null = null
