@@ -410,10 +410,21 @@ ssh-keygen -F "[127.0.0.1]:$ssh_port" -f "$T/known_hosts" >/dev/null || fail "th
 pass "a new host key is asked in the terminal; the stored password logs in after it"
 
 step "12. lore: two devices edit one note (merge, then a 409), search, a backlink, Trash, versions"
-# lore_call <token> <METHOD> <path> [json]: prints the status; the answer goes to $T/lore.json.
-lore_call() {
-  curl -s -o "$T/lore.json" -w '%{http_code}' -X "$2" -H "authorization: Bearer $1" \
-    -H 'content-type: application/json' "$url/api$3" ${4:+--data "$4"}
+# call_to <file> <token> <METHOD> <path> [json]: prints the status; the answer goes to <file>.
+call_to() {
+  curl -s -o "$1" -w '%{http_code}' -X "$3" -H "authorization: Bearer $2" \
+    -H 'content-type: application/json' "$url/api$4" ${5:+--data "$5"}
+}
+# lore_call <token> <METHOD> <path> [json]: call_to $T/lore.json.
+lore_call() { call_to "$T/lore.json" "$@"; }
+# race <a.status> <a args…> -- <b.status> <b args…>: two calls at once, each to its own files.
+race() {
+  local a=() b=()
+  while [ "$1" != -- ]; do a+=("$1"); shift; done; shift
+  b=("$@")
+  call_to "${a[0]%.status}.json" "${a[@]:1}" > "${a[0]}" & local pa=$!
+  call_to "${b[0]%.status}.json" "${b[@]:1}" > "${b[0]}" & local pb=$!
+  wait "$pa" "$pb"
 }
 # body <base_version> <lines…>: a save's JSON, one line each.
 body() { python3 -c 'import json, sys; print(json.dumps({"base_version": int(sys.argv[1]), "body": "".join(l + "\n" for l in sys.argv[2:])}))' "$@"; }
@@ -422,7 +433,21 @@ air_code="$(cd apps/core && core_env "$core_bin" pair 2>/dev/null | head -1)"
 air_token="$(curl -sf -H 'content-type: application/json' "$url/api/pair/claim" \
   --data "{\"code\":\"$air_code\",\"name\":\"air-mac\",\"kind\":\"app\",\"platform\":\"macos-arm64\"}" | py 'd["token"]')" \
   || fail "couldn't pair a second app"
+# Both devices' first Lore calls at once: one set of seeded folders and templates.
+race "$T/s1.status" "$laptop_token" GET /lore/folders -- "$T/s2.status" "$air_token" GET /lore/notes
+[ "$(cat "$T/s1.status")$(cat "$T/s2.status")" = 200200 ] \
+  || fail "a first seed at once failed: $(cat "$T/s1.json" "$T/s2.json")"
+templates_id="$("$A" api GET /lore/folders | py '",".join(f["id"] for f in d if f.get("kind") == "templates")')"
+[ "$("$A" api GET /lore/folders | py 'sorted(f["kind"] for f in d if f.get("kind"))')" = "['daily', 'templates']" ] \
+  && [ "$("$A" api GET "/lore/notes?folder=$templates_id" | py 'sorted(n["title"] for n in d)')" = "['Checklist', 'Daily', 'Meeting']" ] \
+  || fail "two first seeds at once seeded twice: $("$A" api GET /lore/folders)"
 "$A" notes | grep -q "^No notes" || fail "a fresh Core lists notes: $("$A" notes)"
+# Today's note asked by both at once: one note.
+race "$T/t1.status" "$laptop_token" GET "/lore/today?date=2031-01-02" -- "$T/t2.status" "$air_token" GET "/lore/today?date=2031-01-02"
+[ "$(py 'd["id"]' < "$T/t1.json")" = "$(py 'd["id"]' < "$T/t2.json")" ] \
+  && [ "$("$A" api GET /lore/notes | py 'sum(1 for n in d if n.get("day") == "2031-01-02")')" = 1 ] \
+  || fail "two todays at once made two notes: $(cat "$T/t1.json" "$T/t2.json")"
+pass "two first seeds at once seed once; two todays at once make one note"
 note_id="$(printf '# Release\n## Before\n- one\n## What is new\n- two\n' | "$A" note new "Release 2.4" --json | py 'd["id"]')" \
   || fail "note new failed"
 "$A" note new "Harbor deploy" --json < <(printf 'Follow the [[Release 2.4]] list.\n') >/dev/null || fail "note new failed"
@@ -444,7 +469,15 @@ lore_call "$laptop_token" PATCH "/lore/notes/$glue_id" "$(raw 1 'a\nb\nc')" >/de
 status="$(lore_call "$air_token" PATCH "/lore/notes/$glue_id" "$(raw 1 'A\nb')")"
 [ "$status" = 200 ] && [ "$(py 'd["body"]' < "$T/lore.json")" = "$(printf 'A\nb\nc')" ] \
   || fail "a merge without final newlines glued lines ($status): $(cat "$T/lore.json")"
-pass "a stale save from air-mac merged the laptop's line; the same line on both is a 409 with both; no glued lines"
+# Two saves from one base at the same moment: the second waits for the first, then merges.
+race_id="$(printf 'a\nb\nc\n' | "$A" note new "Race" --json | py 'd["id"]')" || fail "note new failed"
+race "$T/r1.status" "$laptop_token" PATCH "/lore/notes/$race_id" "$(body 1 A b c)" \
+  -- "$T/r2.status" "$air_token" PATCH "/lore/notes/$race_id" "$(body 1 a b C)"
+[ "$(cat "$T/r1.status")$(cat "$T/r2.status")" = 200200 ] \
+  || fail "two saves at once: $(cat "$T/r1.status" "$T/r1.json" "$T/r2.status" "$T/r2.json")"
+[ "$("$A" api GET "/lore/notes/$race_id" | py '(d["version"], d["body"])')" = "(3, 'A\\nb\\nC\\n')" ] \
+  || fail "two saves at once lost a line: $("$A" api GET "/lore/notes/$race_id")"
+pass "a stale save from air-mac merged the laptop's line; the same line on both is a 409 with both; no glued lines; two saves at once keep both"
 
 [ "$("$A" notes --search three --json | py '(d[0]["note"]["title"], d[0]["snippet"])')" = "('Release 2.4', 'three')" ] \
   || fail "search didn't find 'three' on its own line: $("$A" notes --search three)"
@@ -452,7 +485,12 @@ pass "a stale save from air-mac merged the laptop's line; the same line on both 
   || fail "no backlink from Harbor deploy"
 "$A" note show "release 2.4" | grep -q '^- 1$' || fail "note show didn't print the body"
 "$A" note today | grep -q '^## Plan$' || fail "note today didn't print the Daily template"
-pass "search, a backlink, note show and note today"
+# Search uses the GIN index on notes.search (seq scans off, as on a big table).
+docker exec ainkrad-pg psql -U postgres -d "$db" -At \
+  -c "SET enable_seqscan = off" \
+  -c "EXPLAIN SELECT id FROM notes WHERE search @@ websearch_to_tsquery('english', 'three')" \
+  | grep -q notes_search_index || fail "search doesn't use notes_search_index"
+pass "search, a backlink, note show and note today; search uses its index"
 
 "$A" api DELETE "/lore/notes/$note_id" >/dev/null || fail "couldn't trash the note"
 "$A" notes --json | grep -qF "$note_id" && fail "a trashed note is still listed"
