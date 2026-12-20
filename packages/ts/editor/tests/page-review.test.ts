@@ -94,6 +94,48 @@ describe('the open note changed elsewhere (review 4)', () => {
   })
 })
 
+describe('Undo after a change from another device (Mac lane)', () => {
+  /** Types as the keyboard does: one text input per character, through ProseMirror's input path. */
+  const type = (text: string) => {
+    for (const ch of text) {
+      const { from, to } = E.state.selection
+      if (!E.view.someProp('handleTextInput', (f: any) => f(E.view, from, to, ch)))
+        E.view.dispatch(E.state.tr.insertText(ch, from, to))
+    }
+  }
+  test('Undo takes back only the typing; the block from the other device stays', async () => {
+    load('# T\n\nMine\n', 'undo-sent')
+    E.chain().focus().setTextSelection(at('Mine') + 4).run()
+    type(' typed here')
+    await tick(300)
+    // Core merged this Mac's save with the other device's: the text comes back with both.
+    send({ type: 'setDocument', noteId: 'undo-sent', markdown: markdown() + '\nFrom the other Mac\n' })
+    send({ type: 'undo' })
+    expect(markdown()).toBe('# T\n\nMine\n\nFrom the other Mac\n')
+  })
+  test('while the typing is still waiting to be sent: both kept, the merge sent at once, Undo only the typing', async () => {
+    load('# T\n\nMine\n', 'undo-pending')
+    E.chain().focus().setTextSelection(at('Mine') + 4).run()
+    type(' typed here')
+    posted.length = 0
+    // The other device's change, made on the text Swift has (without this Mac's unsent typing).
+    send({ type: 'setDocument', noteId: 'undo-pending', markdown: '# T\n\nMine\n\nFrom the other Mac\n' })
+    expect(markdown()).toBe('# T\n\nMine typed here\n\nFrom the other Mac\n')
+    expect(posted.filter((m) => m.type === 'changed').at(-1)?.markdown).toBe(markdown())
+    send({ type: 'undo' })
+    expect(markdown()).toBe('# T\n\nMine\n\nFrom the other Mac\n')
+  })
+})
+
+test('both changed the same paragraph while typing waits: this Mac’s words are sent, nothing typed is replaced', () => {
+  load('# T\n\nShared line\n', 'overlap')
+  E.chain().focus().setTextSelection(at('line') + 4).insertContent(' mine').run()
+  posted.length = 0
+  send({ type: 'setDocument', noteId: 'overlap', markdown: '# T\n\nShared line theirs\n' })
+  expect(markdown()).toBe('# T\n\nShared line mine\n')
+  expect(posted.filter((m) => m.type === 'changed').at(-1)?.markdown).toBe('# T\n\nShared line mine\n')
+})
+
 describe('an input method across a note switch (Mac round)', () => {
   test('the old note’s composing words are sent for the old note, at once', () => {
     load('# Old\n\nx\n', 'old')

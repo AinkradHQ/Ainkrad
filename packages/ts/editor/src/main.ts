@@ -4,7 +4,8 @@ import { Editor } from '@tiptap/core'
 import { EditorState, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
-import { undoDepth, redoDepth } from '@tiptap/pm/history'
+import { closeHistory, undoDepth, redoDepth } from '@tiptap/pm/history'
+import { Mapping, ReplaceStep } from '@tiptap/pm/transform'
 import { extensions, paintNoteLink } from './extensions'
 import { adoptOrigins, canonicalMarkdown, parseMarkdown, serializeMarkdown, type Note } from './markdown'
 import { post, protocolVersion, readMessage } from './bridge'
@@ -119,9 +120,21 @@ function flush(now = false) {
     return
   }
   const markdown = current()
-  if (markdown === synced) return
   synced = markdown
+  base()
+  if (markdown === lastSent) return
+  lastSent = markdown
   post({ type: 'changed', noteId, markdown, version })
+}
+
+/** The document Swift has now (set or sent), and this Mac's changes since: a change from elsewhere is made on that
+ *  text, and is carried over the typing not sent yet. */
+let baseDoc = editor.state.doc
+let localMaps = new Mapping()
+let lastSent = ''
+function base() {
+  baseDoc = editor.state.doc
+  localMaps = new Mapping()
 }
 
 function changed() {
@@ -138,27 +151,34 @@ function setDocument(id: string, markdown: string) {
       synced = markdown
       return
     }
-    // Typing here that Swift hasn't had yet goes first: Core merges it with the change from elsewhere
-    // (base_version), and the merged text comes back here once nothing is pending. Nothing typed is replaced.
-    if (timer) return flush()
-    // The same note changed elsewhere: replace only what differs, so the caret and Undo stay.
+    // The same note changed elsewhere, on the text Swift had: that change, made on `baseDoc`, is carried over this
+    // Mac's typing not sent yet (nothing typed is replaced), so the caret and Undo stay. It never joins Undo (Undo
+    // takes back only this Mac's typing) and closes the typing's Undo group.
     const next = parseMarkdown(editor.schema, markdown)
-    const doc = editor.state.doc
-    const start = doc.content.findDiffStart(next.doc.content)
-    if (start != null) {
-      let { a: endA, b: endB } = doc.content.findDiffEnd(next.doc.content)!
-      const overlap = start - Math.min(endA, endB)
-      if (overlap > 0) {
-        endA += overlap
-        endB += overlap
-      }
-      const tr = editor.state.tr.replace(start, endA, next.doc.slice(start, endB))
-      editor.view.dispatch(tr.setMeta('addToHistory', false).setMeta(external, true))
+    const pending = !!timer
+    const change = remoteStep(baseDoc, next.doc)
+    const step = change?.map(localMaps)
+    if (step === null || (change && pending && touchesLocal(change))) {
+      // Both changed the same place: this Mac's words go now, and Core's merge (base_version) sorts it out.
+      return flush(true)
+    }
+    if (step) {
+      const tr = editor.state.tr
+      if (!tr.maybeStep(step).failed)
+        editor.view.dispatch(closeHistory(tr.setMeta('addToHistory', false).setMeta(external, true)))
     }
     // Every block now carries the source it has in the new text: the ones the page kept (equal content) included, or
     // the next save would write this Mac's old spelling back over the change made elsewhere (review 4).
     adoptOrigins(editor.state.doc, next, note.origins)
     note = { ...next, doc: editor.state.doc, origins: note.origins }
+    synced = markdown
+    base()
+    // The merge (the other device's change and this Mac's typing) goes to Swift at once: what it saves next holds both.
+    if (pending) {
+      lastSent = markdown
+      flush(true)
+    }
+    return reportState()
   } else {
     leaveNote()
     note = parseMarkdown(editor.schema, markdown)
@@ -174,8 +194,30 @@ function setDocument(id: string, markdown: string) {
     gutter.hide()
     toolbar.reset()
   }
-  synced = markdown
+  synced = lastSent = markdown
+  base()
   reportState()
+}
+
+/** The change from `from` to `to`, as one replace step over the range that differs (none: no difference). */
+function remoteStep(from: PMNode, to: PMNode): ReplaceStep | undefined {
+  const start = from.content.findDiffStart(to.content)
+  if (start == null) return undefined
+  let { a: endA, b: endB } = from.content.findDiffEnd(to.content)!
+  const overlap = start - Math.min(endA, endB)
+  if (overlap > 0) {
+    endA += overlap
+    endB += overlap
+  }
+  return new ReplaceStep(start, endA, to.slice(start, endB))
+}
+
+/** Whether this Mac's unsent changes touch the range (on `baseDoc`) a change from elsewhere replaces: a side of it
+ *  deleted, or text typed inside it. */
+function touchesLocal(change: ReplaceStep): boolean {
+  const from = localMaps.mapResult(change.from, 1)
+  const to = localMaps.mapResult(change.to, -1)
+  return from.deleted || to.deleted || to.pos - from.pos !== change.to - change.from
 }
 
 /** The page's note is going (another note, or a version of it on top): what was typed goes now, for this note, even
@@ -187,7 +229,10 @@ function leaveNote() {
 }
 
 editor.on('transaction', ({ transaction }) => {
-  if (transaction.docChanged && !transaction.getMeta(external) && !diff.showing) changed()
+  if (transaction.docChanged && !transaction.getMeta(external) && !diff.showing) {
+    localMaps.appendMapping(transaction.mapping)
+    changed()
+  }
   slash.update()
   pickers.update()
   toolbar.update()
