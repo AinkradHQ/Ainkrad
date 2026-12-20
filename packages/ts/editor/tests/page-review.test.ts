@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+// The senior review's page items: no markup from a note or the bridge, malformed messages ignored, edits made
+// elsewhere kept on the open note, input methods across a note switch, Redo, the toolbar built once.
+import { beforeAll, describe, expect, test, vi } from 'vitest'
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+let L: any
+let E: any
+const posted: any[] = []
+const send = (m: unknown) => L.receive(JSON.stringify(m))
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+let n = 0
+const load = (markdown: string, id = `n${++n}`) => send({ type: 'setDocument', noteId: id, markdown })
+const markdown = () => send({ type: 'getMarkdown' }) as string
+const at = (text: string) => {
+  let p = -1
+  E.state.doc.descendants((node: any, pos: number) => {
+    if (p < 0 && node.isText && node.text.includes(text)) p = pos + node.text.indexOf(text)
+  })
+  return p
+}
+
+beforeAll(async () => {
+  document.body.innerHTML =
+    '<main id="page"><div id="column"><div id="editor"></div></div><div id="end"></div></main><div id="pops"></div>'
+  const rect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 10, bottom: 10, width: 10, height: 10, toJSON() {} })
+  Range.prototype.getBoundingClientRect = rect as any
+  Range.prototype.getClientRects = (() => [rect()]) as any
+  document.elementFromPoint = () => null
+  window.scrollTo = () => {}
+  Element.prototype.scrollIntoView = () => {}
+  ;(window as any).webkit = { messageHandlers: { lore: { postMessage: (m: unknown) => posted.push(m) } } }
+  await import('../src/main')
+  L = (window as any).lore
+  E = L.editor
+})
+
+describe('no markup from a note (review 1, 2)', () => {
+  test('a code block’s language is drawn as text', () => {
+    E.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'title' }, { type: 'codeBlock', attrs: { language: '<img src=x onerror=alert(1)>' } }],
+    })
+    expect(document.querySelector('.cbk img')).toBeNull()
+  })
+  test('a colour name is a house colour, never markup', () => {
+    load('# T\n\nwords\n')
+    E.chain().setTextSelection({ from: at('words'), to: at('words') + 5 }).setMark('textColor', { color: '"><img src=x>' }).run()
+    expect(document.querySelector('.doc img, .seltb img')).toBeNull()
+    expect(document.querySelector('.doc span[data-color]')!.getAttribute('data-color')).toBe('grey')
+  })
+})
+
+describe('the bridge (review 9, Mac round)', () => {
+  test('a malformed message is ignored, and said so', () => {
+    load('# Kept\n')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const bad of [{ type: 'setDocument', noteId: 3 }, { type: 'nope' }, { type: 'setTheme', tokens: 'x' }, 'x', null])
+      expect(() => L.receive(JSON.stringify(bad))).not.toThrow()
+    expect(L.receive('{not json')).toBeUndefined()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+    expect(markdown()).toBe('# Kept\n')
+  })
+  test('Redo comes back through the bridge', () => {
+    load('# T\n\nx\n')
+    E.chain().focus().setTextSelection(at('x') + 1).insertContent('y').run()
+    send({ type: 'undo' })
+    expect(markdown()).toBe('# T\n\nx\n')
+    send({ type: 'redo' })
+    expect(markdown()).toContain('xy')
+  })
+  test('the insert command and focus’s `at` are gone (protocol 3)', () => {
+    load('# T\n\nx\n')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    send({ type: 'insert', text: 'z' })
+    warn.mockRestore()
+    expect(markdown()).toBe('# T\n\nx\n')
+    expect(posted.find((m) => m.type === 'ready')?.protocol).toBe(3)
+  })
+})
+
+describe('the open note changed elsewhere (review 4)', () => {
+  test('a formatting-only change from Core is what the page writes next', async () => {
+    load('# T\n\nSome *words* here.\n', 'same')
+    load('# T\n\nSome _words_ here.\n', 'same')
+    expect(markdown()).toBe('# T\n\nSome _words_ here.\n')
+  })
+  test('an edit elsewhere in another block stays when this Mac types', async () => {
+    load('# T\n\nOne\n\nTwo\n', 'same2')
+    load('# T\n\nOne\n\nTwo changed\n', 'same2')
+    E.chain().focus().setTextSelection(at('One') + 3).insertContent('!').run()
+    expect(markdown()).toBe('# T\n\nOne!\n\nTwo changed\n')
+  })
+})
+
+describe('an input method across a note switch (Mac round)', () => {
+  test('the old note’s composing words are sent for the old note, at once', () => {
+    load('# Old\n\nx\n', 'old')
+    E.chain().focus().setTextSelection(at('x') + 1).run()
+    E.view.dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    E.commands.insertContent('日本')
+    posted.length = 0
+    load('# New\n', 'new')
+    const sent = posted.find((m) => m.type === 'changed')
+    expect(sent?.noteId).toBe('old')
+    expect(sent?.markdown).toContain('x日本')
+  })
+})
+
+describe('the toolbar (review 11)', () => {
+  test('is built once: its buttons stay the same elements across selections', () => {
+    load('# T\n\nalpha beta\n')
+    E.chain().setTextSelection({ from: at('alpha'), to: at('alpha') + 5 }).run()
+    const bold = document.querySelector('.seltb [data-t=bold]')
+    E.chain().setTextSelection({ from: at('beta'), to: at('beta') + 4 }).toggleBold().run()
+    expect(document.querySelector('.seltb [data-t=bold]')).toBe(bold)
+    expect(bold!.classList.contains('on')).toBe(true)
+  })
+})

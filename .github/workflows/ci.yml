@@ -115,7 +115,8 @@ jobs:
         if: contains(fromJson('["web", "ts-lib", "swift"]'), matrix.kind)
         uses: pnpm/action-setup@v6
         with:
-          version: 10
+          # The same pnpm as packages/ts/editor's packageManager.
+          version: 11.8.0
 
       - name: Install XcodeGen
         if: matrix.kind == 'swift'

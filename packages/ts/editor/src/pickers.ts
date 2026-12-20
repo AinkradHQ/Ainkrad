@@ -49,8 +49,7 @@ export class Pickers {
     const place = this.open('emo', rectOf(anchor))
     const box = this.pop!.box
     box.innerHTML =
-      `<div class="emh"><div class="tabs"><button class="on">Callout icon</button></div></div>` +
-      `<label class="field">${icon('search')}<input placeholder="Search emoji"></label><div class="mh">Recent</div><div class="eg"></div>`
+      `<label class="field">${icon('search')}<input placeholder="Search emoji"></label><div class="eg"></div>`
     const grid = box.querySelector<HTMLElement>('.eg')!
     const input = box.querySelector('input')!
     let shown = EMOJI

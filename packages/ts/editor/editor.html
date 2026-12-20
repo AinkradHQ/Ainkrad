@@ -2,10 +2,11 @@
 <html lang="en" data-theme="night">
   <head>
     <meta charset="utf-8" />
-    <!-- Nothing but pictures comes from outside the bundle: no scripts, styles or fonts. Pictures are https links or data. -->
+    <!-- Nothing but pictures comes from outside the bundle. The one script runs by its hash (the build puts it in the
+         slot), styles may be inline, pictures are https links or data, and nothing may set a <base>. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:"
+      content="default-src 'none'; base-uri 'none'; script-src 'script-hash'; style-src 'unsafe-inline'; img-src data: https:"
     />
     <meta name="color-scheme" content="dark light" />
     <title>Lore editor</title>

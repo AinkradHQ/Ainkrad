@@ -1,6 +1,8 @@
 // The message protocol between the page and the Mac app. Mirrors `NoteEditorBridge.swift`: change both together, and
 // bump `protocolVersion` when a message changes shape.
-export const protocolVersion = 2
+import type { NoteRef } from './hooks'
+
+export const protocolVersion = 3
 
 /** Page -> Swift, through `window.webkit.messageHandlers.lore`. */
 export type ToSwift =
@@ -17,12 +19,6 @@ export type ToSwift =
   | { type: 'toast'; text: string; undo: boolean }
   | { type: 'focus'; focused: boolean }
 
-/** A note the page can link to: `[[` and the toolbar's Link search them; a link to a title not here shows missing. */
-export interface NoteRef {
-  title: string
-  folder: string | null
-}
-
 /** Swift -> page, through `window.lore.receive(json)`. */
 export type FromSwift =
   /** The same `noteId` keeps the caret and Undo; another note starts fresh. */
@@ -30,19 +26,62 @@ export type FromSwift =
   /** CSS custom properties (`--ink`, `--well`, …), the scheme, the body size in points and spell checking. */
   | { type: 'setTheme'; tokens: Record<string, string>; night: boolean; fontSize: number; spellCheck: boolean }
   | { type: 'setNotes'; notes: NoteRef[] }
-  /** The caret: where a new note is written (the empty title, else the first empty line), or the end. */
-  | { type: 'focus'; at?: 'start' | 'end' }
+  /** The caret where a note is written: its empty title, else its first empty line, else its end. */
+  | { type: 'focus' }
   /** Rename: the title's words, selected to type over. */
   | { type: 'selectTitle' }
   /** The Outline: scroll to the `nth` (from 0) heading with these words, and flash it once. */
   | { type: 'jumpToHeading'; text: string; nth: number }
-  | { type: 'insert'; markdown?: string; text?: string }
+  /** Edit ▸ Undo and Redo, and a toast's Undo. */
   | { type: 'undo' }
+  | { type: 'redo' }
   /** History: a version read-only, its added and removed lines (from 0, front-matter included) marked. */
   | { type: 'showDiff'; markdown: string; added: number[]; removed: number[] }
   | { type: 'clearDiff' }
-  /** Answers at once with the Markdown as it is now, pending edits included. */
+  /** Answers at once with the Markdown as it is now, pending edits included (the app asks on quit). */
   | { type: 'getMarkdown' }
+
+type Fields = Record<string, unknown>
+const str = (v: unknown) => typeof v === 'string'
+const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+const lines = (v: unknown) => Array.isArray(v) && v.every((n) => Number.isInteger(n) && n >= 0)
+
+/** What each message must hold, by its type. */
+const shapes: Record<FromSwift['type'], (m: Fields) => boolean> = {
+  setDocument: (m) => str(m.noteId) && str(m.markdown),
+  setTheme: (m) =>
+    !!m.tokens &&
+    typeof m.tokens === 'object' &&
+    Object.values(m.tokens as object).every(str) &&
+    typeof m.night === 'boolean' &&
+    num(m.fontSize) &&
+    typeof m.spellCheck === 'boolean',
+  setNotes: (m) =>
+    Array.isArray(m.notes) &&
+    m.notes.every((n: Fields) => !!n && str(n.title) && (n.folder === null || str(n.folder))),
+  focus: () => true,
+  selectTitle: () => true,
+  jumpToHeading: (m) => str(m.text) && Number.isInteger(m.nth),
+  undo: () => true,
+  redo: () => true,
+  showDiff: (m) => str(m.markdown) && lines(m.added) && lines(m.removed),
+  clearDiff: () => true,
+  getMarkdown: () => true,
+}
+
+/** A message from Swift, checked against its type's shape; nil for anything else (unknown, malformed, not JSON). */
+export function readMessage(json: string): FromSwift | null {
+  let m: unknown
+  try {
+    m = JSON.parse(json)
+  } catch {
+    return null
+  }
+  if (!m || typeof m !== 'object') return null
+  const type = (m as Fields).type
+  const shape = typeof type === 'string' && Object.hasOwn(shapes, type) ? shapes[type as FromSwift['type']] : null
+  return shape?.(m as Fields) ? (m as FromSwift) : null
+}
 
 interface WebKitWindow {
   webkit?: { messageHandlers?: { lore?: { postMessage(m: unknown): void } } }

@@ -3,9 +3,6 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
-  },
   "scripts": {
     "build": "vite build",
     "test": "vitest run",
@@ -30,5 +27,6 @@
     "typescript": "5.9.3",
     "vite": "8.4.4",
     "vitest": "5.1.2"
-  }
+  },
+  "packageManager": "pnpm@11.8.0"
 }

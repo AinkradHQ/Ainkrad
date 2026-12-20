@@ -2,8 +2,6 @@
 // The page as a person drives it: the second Lore audit's editor rows (Docs/Audits/2026-12-20-lore-e2e-audit.md),
 // each pinned by the behaviour it asks for. jsdom has no layout: rectangles are stubbed, so positions are tested
 // only where the rule is arithmetic (the toolbar stays inside the page).
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { insertBlock, unitAt } from '../src/blocks'
 import { hooks } from '../src/hooks'
@@ -203,13 +201,13 @@ describe('blocks', () => {
 })
 
 test('L-6: a to-do among a bulleted list’s items is drawn as a to-do (its box, no bullet)', () => {
-  const css = readFileSync(resolve(process.cwd(), 'src/editor.css'), 'utf8')
   load('# T\n\n- [ ] a\n- b\n')
-  const todo = document.querySelector('.doc li[data-checked]')!
+  const [todo, bullet] = [...document.querySelectorAll('.doc li')] as HTMLElement[]
   expect(todo.querySelector('input[type=checkbox]')).not.toBeNull()
-  // The bullet rule leaves to-dos out by what TipTap's view really sets on them.
-  expect(css).toContain("li:not([data-checked])::before")
-  expect(todo.hasAttribute('data-checked')).toBe(true)
+  // The to-do is laid out as one (box beside words), the plain item as a bullet (room for its marker).
+  expect(getComputedStyle(todo).display).toBe('flex')
+  expect(getComputedStyle(bullet).paddingInlineStart || getComputedStyle(bullet).paddingLeft).toBe('24px')
+  expect(getComputedStyle(todo).paddingLeft).not.toBe('24px')
 })
 
 describe('keys', () => {
@@ -293,14 +291,18 @@ describe('pop-ups and the bridge', () => {
 })
 
 describe('styles', () => {
-  const css = readFileSync(resolve(process.cwd(), 'src/editor.css'), 'utf8')
   test('L-33: a small picture keeps its own size, up to the column', () => {
-    const rule = /\.doc \.imgb img \{([^}]*)\}/.exec(css)![1]
-    expect(rule).toMatch(/max-width: 100%/)
-    expect(rule).not.toMatch(/(^|[^-])width: 100%/)
+    load('# T\n\n![a](https://example.com/a.png)\n')
+    const img = document.querySelector('.imgb img') as HTMLElement
+    expect(getComputedStyle(img).maxWidth).toBe('100%')
+    expect(getComputedStyle(img).width).not.toBe('100%')
   })
   test('L-35: the checkbox follows the text size', () => {
-    const rule = /\.doc li\[data-checked\] input \{([^}]*)\}/.exec(css)![1]
-    expect(rule).toMatch(/width: [\d.]+em/)
+    load('# T\n\n- [ ] a\n')
+    const box = () => parseFloat(getComputedStyle(document.querySelector('.doc li input')!).width)
+    const medium = box()
+    document.documentElement.style.setProperty('--fs', '20px')
+    expect(box()).toBeGreaterThan(medium * 1.2)
+    document.documentElement.style.setProperty('--fs', '15px')
   })
 })

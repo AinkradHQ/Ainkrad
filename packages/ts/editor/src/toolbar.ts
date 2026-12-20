@@ -4,7 +4,7 @@
 import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { kindOf, turnInto, unitAt } from './blocks'
-import { blockName, COLORS, TURN } from './catalog'
+import { blockName, COLORS, houseColor, TURN } from './catalog'
 import { hooks } from './hooks'
 import { el, escapeHTML, icon, type Icon } from './icons'
 import { Pop, Rows } from './pop'
@@ -17,7 +17,7 @@ const tools: [string, Icon, string][] = [
   ['link', 'link', 'Link (⌘K)'],
 ]
 
-export const isURL = (s: string) => /^(https?:\/\/|mailto:)\S+$|^www\.\S+\.\S+$/i.test(s.trim())
+const isURL = (s: string) => /^(https?:\/\/|mailto:)\S+$|^www\.\S+\.\S+$/i.test(s.trim())
 
 /** Notes whose titles hold the words, best first: starts-with, then contains; `<mark>`s the match. */
 export function matchNotes(query: string, limit = 6, open = '') {
@@ -44,8 +44,26 @@ export class SelectionToolbar {
   private mode: string | null = null
   private keys: ((e: KeyboardEvent) => boolean) | null = null
 
+  private turn: HTMLElement
+  private turnName = document.createTextNode('Text')
+  private buttons = new Map<string, HTMLElement>()
+  private dot = el('span', 'cdot tc-default')
+
+  // Built once; each paint only sets words and classes.
   constructor(private editor: Editor) {
     this.bar.hidden = true
+    this.turn = el('button', 'btn plain sm')
+    this.turn.dataset.t = 'turn'
+    this.turn.append(this.turnName, el('span', '', icon('chev')).firstChild!)
+    this.bar.append(this.turn, el('span', 'gap'))
+    for (const [k, ic, help] of [...tools, ['color', 'color', 'Colour'] as const]) {
+      const b = el('button', k === 'color' ? 'ib cbtn' : 'ib', icon(ic))
+      b.dataset.t = k
+      b.title = help
+      if (k === 'color') b.append(this.dot)
+      this.buttons.set(k, b)
+      this.bar.append(b)
+    }
     this.bar.addEventListener('mousedown', (e) => e.preventDefault())
     this.bar.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]')
@@ -81,18 +99,11 @@ export class SelectionToolbar {
   private paint() {
     const e = this.editor
     const unit = unitAt(e.state.doc, e.state.selection.from)
-    const colour = e.getAttributes('textColor').color as string | undefined
+    const colour = e.getAttributes('textColor').color
     this.bar.hidden = false
-    this.bar.innerHTML =
-      `<button class="btn plain sm" data-t="turn">${unit ? blockName(kindOf(unit, e.state.doc)) : 'Text'}${icon('chev')}</button><span class="gap"></span>` +
-      tools
-        .map(
-          ([k, ic, help]) =>
-            `<button class="ib${e.isActive(k) || this.mode === k ? ' on' : ''}" data-t="${k}" title="${help}">${icon(ic)}</button>`,
-        )
-        .join('') +
-      `<button class="ib cbtn${this.mode === 'color' ? ' on' : ''}" data-t="color" title="Colour">${icon('color')}` +
-      `<span class="cdot tc-${colour ?? 'default'}"></span></button>`
+    this.turnName.data = unit ? blockName(kindOf(unit, e.state.doc)) : 'Text'
+    for (const [k, b] of this.buttons) b.classList.toggle('on', (k !== 'color' && e.isActive(k)) || this.mode === k)
+    this.dot.className = `cdot tc-${colour ? houseColor(colour) : 'default'}`
   }
 
   hide() {

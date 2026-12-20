@@ -6,8 +6,8 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import { undoDepth, redoDepth } from '@tiptap/pm/history'
 import { extensions, paintNoteLink } from './extensions'
-import { canonicalMarkdown, parseMarkdown, serializeMarkdown, type Note } from './markdown'
-import { post, protocolVersion, type FromSwift } from './bridge'
+import { adoptOrigins, canonicalMarkdown, parseMarkdown, serializeMarkdown, type Note } from './markdown'
+import { post, protocolVersion, readMessage } from './bridge'
 import { hooks } from './hooks'
 import { SlashMenu } from './slash'
 import { Gutter } from './gutter'
@@ -15,7 +15,9 @@ import { SelectionToolbar } from './toolbar'
 import { Pickers } from './pickers'
 import { DiffView } from './diff'
 import { duplicate, unitAt } from './blocks'
-import './editor.css'
+import './styles/base.css'
+import './styles/blocks.css'
+import './styles/menus.css'
 
 const external = 'lore-external'
 const column = document.getElementById('column')!
@@ -107,11 +109,12 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 const current = () => serializeMarkdown({ ...note, doc: diff.noteDoc })
 
-function flush() {
+/** Sends the note's Markdown if it changed. Mid-word in an input method (Japanese, Chinese) it waits (audit L-21),
+ *  unless `now`: the note is leaving the page, and its words go with it. */
+function flush(now = false) {
   clearTimeout(timer)
   timer = undefined
-  // Never mid-word in an input method (Japanese, Chinese): the composing text isn't the note yet (audit L-21).
-  if (editor.view.composing) {
+  if (editor.view.composing && !now) {
     timer = setTimeout(flush, 250)
     return
   }
@@ -139,7 +142,7 @@ function setDocument(id: string, markdown: string) {
     // (base_version), and the merged text comes back here once nothing is pending. Nothing typed is replaced.
     if (timer) return flush()
     // The same note changed elsewhere: replace only what differs, so the caret and Undo stay.
-    const next = parseMarkdown(editor.schema, markdown, note.origins)
+    const next = parseMarkdown(editor.schema, markdown)
     const doc = editor.state.doc
     const start = doc.content.findDiffStart(next.doc.content)
     if (start != null) {
@@ -152,9 +155,12 @@ function setDocument(id: string, markdown: string) {
       const tr = editor.state.tr.replace(start, endA, next.doc.slice(start, endB))
       editor.view.dispatch(tr.setMeta('addToHistory', false).setMeta(external, true))
     }
+    // Every block now carries the source it has in the new text: the ones the page kept (equal content) included, or
+    // the next save would write this Mac's old spelling back over the change made elsewhere (review 4).
+    adoptOrigins(editor.state.doc, next, note.origins)
     note = { ...next, doc: editor.state.doc, origins: note.origins }
   } else {
-    if (timer) flush()
+    leaveNote()
     note = parseMarkdown(editor.schema, markdown)
     noteId = id
     version = 0
@@ -170,6 +176,14 @@ function setDocument(id: string, markdown: string) {
   }
   synced = markdown
   reportState()
+}
+
+/** The page's note is going (another note, or a version of it on top): what was typed goes now, for this note, even
+ *  mid-word in an input method, whose composition ends (a deferred send would go out under the next note's id). */
+function leaveNote() {
+  const composing = editor.view.composing
+  if (timer || composing) flush(true)
+  if (composing) (editor.view.dom as HTMLElement).blur()
 }
 
 editor.on('transaction', ({ transaction }) => {
@@ -268,18 +282,9 @@ editor.registerPlugin(
   }),
 )
 
-function insert(markdown?: string, text?: string) {
-  const { state } = editor
-  if (text != null) editor.view.dispatch(state.tr.insertText(text))
-  else if (markdown != null) {
-    const doc = parseMarkdown(editor.schema, markdown).doc
-    const blocks = childrenOf(doc.content).filter((b) => b.type.name !== 'title' || b.content.size)
-    editor.view.dispatch(state.tr.replaceSelection(Slice.maxOpen(Fragment.from(blocks))).scrollIntoView())
-  }
-}
-
 function receive(json: string): unknown {
-  const m = JSON.parse(json) as FromSwift
+  const m = readMessage(json)
+  if (!m) return console.warn('Lore editor: ignored a message it doesn’t know', json.slice(0, 200))
   switch (m.type) {
     case 'setDocument':
       return setDocument(m.noteId, m.markdown)
@@ -295,11 +300,9 @@ function receive(json: string): unknown {
       hooks.notes = new Map(m.notes.map((n) => [n.title.toLowerCase(), n]))
       document.querySelectorAll<HTMLElement>('.pchip').forEach(paintNoteLink)
       return
-    case 'focus': {
-      const sel: Selection = m.at === 'end' ? TextSelection.atEnd(editor.state.doc) : m.at === 'start' ? TextSelection.atStart(editor.state.doc) : writingPlace(editor.state.doc)
-      editor.view.dispatch(editor.state.tr.setSelection(sel).scrollIntoView())
+    case 'focus':
+      editor.view.dispatch(editor.state.tr.setSelection(writingPlace(editor.state.doc)).scrollIntoView())
       return editor.view.focus()
-    }
     case 'selectTitle': {
       const title = editor.state.doc.firstChild!
       editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, 1 + title.content.size)))
@@ -308,12 +311,12 @@ function receive(json: string): unknown {
     }
     case 'jumpToHeading':
       return jumpToHeading(m.text, m.nth)
-    case 'insert':
-      return insert(m.markdown, m.text)
     case 'undo':
       return editor.commands.undo()
+    case 'redo':
+      return editor.commands.redo()
     case 'showDiff':
-      if (timer) flush()
+      leaveNote()
       gutter.hide()
       return diff.show(m.markdown, m.added, m.removed)
     case 'clearDiff':
@@ -323,6 +326,7 @@ function receive(json: string): unknown {
   }
 }
 
-// `ui` is for tests: the page's parts, driven as a person would.
-Object.assign(window, { lore: { receive, editor, ui: { gutter, slash, toolbar, pickers } } })
+Object.assign(window, { lore: { receive, editor } })
+// The page's parts, for tests to drive as a person would; never in the app's build.
+if (import.meta.env.MODE !== 'production') Object.assign((window as unknown as { lore: object }).lore, { ui: { gutter, slash, toolbar, pickers } })
 post({ type: 'ready', protocol: protocolVersion, loadMs: Math.round(performance.now()) })

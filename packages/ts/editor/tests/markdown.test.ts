@@ -174,12 +174,12 @@ describe('mapping', () => {
     })
     expect(colour).toBe('red')
   })
-  test('a note\'s own pictures load: data and file URLs, never scripts', () => {
+  test('a note\'s own pictures: data images and https, never files or scripts (review 3)', () => {
     const srcs: string[] = []
-    parse('![a](data:image/svg+xml;base64,PHN2Zy8+) ![b](file:///tmp/b.png) ![c](javascript:alert(1))\n').doc.descendants((n) => {
+    parse('![a](data:image/svg+xml;base64,PHN2Zy8+) ![b](file:///tmp/b.png) ![c](javascript:alert(1)) ![d](https://x.io/d.png)\n').doc.descendants((n) => {
       if (n.type.name === 'image') srcs.push(n.attrs.src)
     })
-    expect(srcs).toEqual(['data:image/svg+xml;base64,PHN2Zy8+', 'file:///tmp/b.png'])
+    expect(srcs).toEqual(['data:image/svg+xml;base64,PHN2Zy8+', 'https://x.io/d.png'])
   })
   test('code language', () => expect(body(blocks['code with language']).attrs.language).toBe('swift'))
   test('table shape', () => {

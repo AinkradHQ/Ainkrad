@@ -29,7 +29,8 @@ export class Pop {
       if (!(e.target as HTMLElement).closest('input')) e.preventDefault()
     })
     layer().append(this.box)
-    setTimeout(() => document.addEventListener('mousedown', this.outside, true))
+    // Only while still open: a pop-up closed in the same turn never leaves a listener behind.
+    setTimeout(() => this.box.isConnected && document.addEventListener('mousedown', this.outside, true))
   }
 
   /** Below `at` (or above it when there's no room), its left edge at `at.left`, inside the window. */

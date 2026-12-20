@@ -1,4 +1,4 @@
-// The mockup's icons (Designs/rebuild/lore, `IC`): 24-unit strokes, drawn by CSS (`svg` in editor.css).
+// The mockup's icons (Designs/rebuild/lore, `IC`): 24-unit strokes, drawn by CSS (`svg` in styles/base.css).
 const paths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   grip:
