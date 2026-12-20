@@ -391,11 +391,11 @@ input::placeholder {
 .doc li > ol {
   margin-top: 6px;
 }
-.doc ul:not([data-type='taskList']) > li {
+.doc ul:not([data-type='taskList']) > li:not([data-checked]) {
   position: relative;
   padding-inline-start: 24px;
 }
-.doc ul:not([data-type='taskList']) > li::before {
+.doc ul:not([data-type='taskList']) > li:not([data-checked])::before {
   content: '';
   position: absolute;
   inset-inline-start: 6.5px;
@@ -416,30 +416,32 @@ input::placeholder {
   color: var(--ink2);
   font-variant-numeric: tabular-nums;
 }
-.doc ul[data-type='taskList'] > li {
+/* A to-do, in a to-do list or among a bulleted list's items (TipTap's view marks it with data-checked). */
+.doc li[data-checked] {
   display: flex;
   gap: 10px;
   align-items: flex-start;
 }
-.doc ul[data-type='taskList'] > li > label {
+.doc li[data-checked] > label {
   flex: none;
   display: grid;
-  margin-top: calc(0.8em - 8px);
+  margin-top: calc(0.8em - 0.533em);
   margin-left: 2px;
 }
-.doc ul[data-type='taskList'] > li > div {
+.doc li[data-checked] > div {
   flex: 1;
   min-width: 0;
 }
-.doc ul[data-type='taskList'] input {
+.doc li[data-checked] input {
   all: unset;
-  width: 16px;
-  height: 16px;
+  /* 16 pt at the 15 pt body, following the text size (audit L-35). */
+  width: 1.067em;
+  height: 1.067em;
   border-radius: 4px;
   background: var(--track);
   cursor: default;
 }
-.doc ul[data-type='taskList'] input:checked {
+.doc li[data-checked] input:checked {
   background: var(--acc)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
     center / 11px no-repeat;
@@ -511,6 +513,18 @@ input::placeholder {
   padding: 12px 14px;
   border-radius: var(--r8);
   background: var(--well);
+}
+.doc .cal[data-kind='tip'] {
+  background: var(--addf);
+}
+.doc .cal[data-kind='important'] {
+  background: var(--livefill);
+}
+.doc .cal[data-kind='warning'] {
+  background: var(--amberfill);
+}
+.doc .cal[data-kind='caution'] {
+  background: var(--redfill);
 }
 .doc .calic {
   font-size: 20px;
@@ -658,8 +672,9 @@ input::placeholder {
   background: var(--sel);
 }
 .doc .imgb img {
+  /* Its own size, up to the column: a small picture isn't stretched and blurred (audit L-33). */
   display: block;
-  width: 100%;
+  max-width: 100%;
   border-radius: var(--r12);
 }
 .doc .imgb figcaption {
@@ -674,6 +689,35 @@ input::placeholder {
   float: left;
   height: 0;
   pointer-events: none;
+}
+.doc .imgerr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 24px 16px;
+  border-radius: var(--r12);
+  background: var(--well);
+  color: var(--ink2);
+  text-align: center;
+  white-space: normal;
+}
+.doc .imgerr svg {
+  width: 22px;
+  height: 22px;
+  color: var(--ink3);
+}
+.doc .imgerr b {
+  font-weight: 600;
+}
+.doc .imgerr small {
+  font-size: 12px;
+  color: var(--ink3);
+  word-break: break-all;
+}
+.doc .drop .derr {
+  font-size: 12px;
+  color: var(--amber);
 }
 .doc .drop {
   display: flex;

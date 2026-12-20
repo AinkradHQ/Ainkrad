@@ -48,6 +48,8 @@ export class SlashMenu {
     this.list = matchBlocks(query)
     if (!this.pop?.open) {
       this.pop = new Pop('slash', () => {
+        // Closed by a click outside (the range is still here): it stays closed for this `/`.
+        if (this.range) this.dismissed = this.range.from
         this.pop = null
         this.rows = null
       })
@@ -95,5 +97,11 @@ export class SlashMenu {
   close() {
     this.range = null
     this.pop?.close()
+  }
+
+  /** The page lost focus: closed, and stays closed for this `/`. */
+  dismiss() {
+    if (this.range) this.dismissed = this.range.from
+    this.close()
   }
 }

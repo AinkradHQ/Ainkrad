@@ -20,9 +20,10 @@ const tools: [string, Icon, string][] = [
 export const isURL = (s: string) => /^(https?:\/\/|mailto:)\S+$|^www\.\S+\.\S+$/i.test(s.trim())
 
 /** Notes whose titles hold the words, best first: starts-with, then contains; `<mark>`s the match. */
-export function matchNotes(query: string, limit = 6) {
+export function matchNotes(query: string, limit = 6, open = '') {
   const q = query.trim().toLowerCase()
-  const all = [...hooks.notes.values()]
+  // Never the note being written (a link to itself, audit L-17).
+  const all = [...hooks.notes.values()].filter((n) => n.title.toLowerCase() !== open.toLowerCase())
   const hits = q ? all.filter((n) => n.title.toLowerCase().includes(q)) : all
   hits.sort((a, b) => Number(!a.title.toLowerCase().startsWith(q)) - Number(!b.title.toLowerCase().startsWith(q)))
   return hits.slice(0, limit).map((n) => {
@@ -71,7 +72,10 @@ export class SelectionToolbar {
     const w = this.bar.offsetWidth
     const left = Math.max(8, Math.min((a.left + b.right) / 2 - w / 2, document.documentElement.clientWidth - w - 8))
     this.bar.style.left = `${left + window.scrollX}px`
-    this.bar.style.top = `${Math.min(a.top, b.top) + window.scrollY - 46}px`
+    // Above the words; under them when the page's top edge leaves no room (it was cut off there, audit L-14).
+    const above = Math.min(a.top, b.top) - 46
+    const top = above >= 8 ? above : Math.max(a.bottom, b.bottom) + 8
+    this.bar.style.top = `${top + window.scrollY}px`
   }
 
   private paint() {
@@ -93,6 +97,13 @@ export class SelectionToolbar {
 
   hide() {
     if (this.pop?.open) return
+    this.bar.hidden = true
+    this.mode = null
+  }
+
+  /** Another note: the toolbar and its pop-up go, whatever was open. */
+  reset() {
+    this.pop?.close()
     this.bar.hidden = true
     this.mode = null
   }
@@ -206,7 +217,7 @@ export class SelectionToolbar {
     const rows = new Rows(list, () => picks.length, (i) => picks[i]())
     const render = () => {
       const q = input.value.trim()
-      const notes = isURL(q) ? [] : matchNotes(q, 5)
+      const notes = isURL(q) ? [] : matchNotes(q, 5, e.state.doc.firstChild?.textContent ?? '')
       picks = []
       let html = ''
       if (notes.length) {

@@ -166,7 +166,7 @@ export class Pickers {
     this.query = query
     const box = this.pop!.box
     box.style.width = '340px'
-    const notes = matchNotes(query.q, 5)
+    const notes = matchNotes(query.q, 5, this.editor.state.doc.firstChild?.textContent ?? '')
     const picks: (() => void)[] = notes.map((n) => () => this.insertLink(n.title))
     let html = '<div class="mh">Link to a note</div>'
     html += notes

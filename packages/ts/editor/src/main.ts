@@ -1,7 +1,8 @@
 // The page the Mac app hosts in a WKWebView: one editor, reused for every note (the app swaps documents, not pages).
 // Notion-style: the title, blocks with gutter handles, the / menu, the selection toolbar and the pickers.
 import { Editor } from '@tiptap/core'
-import { EditorState, TextSelection, type Selection } from '@tiptap/pm/state'
+import { EditorState, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import { undoDepth, redoDepth } from '@tiptap/pm/history'
 import { extensions, paintNoteLink } from './extensions'
@@ -109,6 +110,11 @@ const current = () => serializeMarkdown({ ...note, doc: diff.noteDoc })
 function flush() {
   clearTimeout(timer)
   timer = undefined
+  // Never mid-word in an input method (Japanese, Chinese): the composing text isn't the note yet (audit L-21).
+  if (editor.view.composing) {
+    timer = setTimeout(flush, 250)
+    return
+  }
   const markdown = current()
   if (markdown === synced) return
   synced = markdown
@@ -158,8 +164,9 @@ function setDocument(id: string, markdown: string) {
     // Another note: no menu or picker of the last one stays open.
     slash.close()
     pickers.close()
+    gutter.closeMenu()
     gutter.hide()
-    toolbar.hide()
+    toolbar.reset()
   }
   synced = markdown
   reportState()
@@ -178,6 +185,7 @@ editor.on('focus', () => {
 })
 editor.on('blur', () => {
   if (timer) flush()
+  slash.dismiss()
   // Leaving the page hides the toolbar, unless the focus went into one of its own pickers.
   setTimeout(() => !document.getElementById('pops')!.contains(document.activeElement) && toolbar.hide())
   post({ type: 'focus', focused: false })
@@ -228,13 +236,37 @@ function jumpToHeading(text: string, nth: number) {
   if (found < 0) return
   const dom = editor.view.nodeDOM(found) as HTMLElement | null
   if (!dom) return
-  dom.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-  window.scrollBy(0, -24)
-  dom.classList.remove('jump')
-  void dom.offsetWidth
-  dom.classList.add('jump')
-  setTimeout(() => dom.classList.remove('jump'), 1300)
+  // One scroll, to 24 pt above the heading (a smooth scrollIntoView then a scrollBy cancelled the first, audit L-34).
+  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  window.scrollTo({ top: dom.getBoundingClientRect().top + window.scrollY - 24, behavior: still ? 'auto' : 'smooth' })
+  // The flash is a decoration: a class set on ProseMirror's own DOM went at its next redraw.
+  editor.view.dispatch(editor.state.tr.setMeta(jumpKey, found))
+  clearTimeout(jumpTimer)
+  jumpTimer = setTimeout(() => editor.view.dispatch(editor.state.tr.setMeta(jumpKey, null)), 1300)
 }
+
+const jumpKey = new PluginKey<number | null>('jump')
+let jumpTimer: ReturnType<typeof setTimeout> | undefined
+editor.registerPlugin(
+  new Plugin<number | null>({
+    key: jumpKey,
+    state: {
+      init: () => null,
+      apply: (tr, pos) => {
+        const meta = tr.getMeta(jumpKey) as number | null | undefined
+        if (meta !== undefined) return meta
+        return pos == null ? null : tr.mapping.map(pos)
+      },
+    },
+    props: {
+      decorations: (state) => {
+        const pos = jumpKey.getState(state)
+        const node = pos == null ? null : state.doc.nodeAt(pos)
+        return node ? DecorationSet.create(state.doc, [Decoration.node(pos!, pos! + node.nodeSize, { class: 'jump' })]) : null
+      },
+    },
+  }),
+)
 
 function insert(markdown?: string, text?: string) {
   const { state } = editor
@@ -291,5 +323,6 @@ function receive(json: string): unknown {
   }
 }
 
-Object.assign(window, { lore: { receive, editor } })
+// `ui` is for tests: the page's parts, driven as a person would.
+Object.assign(window, { lore: { receive, editor, ui: { gutter, slash, toolbar, pickers } } })
 post({ type: 'ready', protocol: protocolVersion, loadMs: Math.round(performance.now()) })

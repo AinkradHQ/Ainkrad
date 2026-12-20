@@ -1,11 +1,11 @@
 // The editor's schema: the title, TipTap's blocks, and Lore's own (toggle, callout, code with a language, divider,
 // image, note link, colours, raw Markdown), with their views. Shared by the page (main.ts) and the serializer tests.
 import { Extension, InputRule, Mark, Node, mergeAttributes, type AnyExtension } from '@tiptap/core'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
 import CodeBlock from '@tiptap/extension-code-block'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
+import { BulletList, TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import Image from '@tiptap/extension-image'
 import { Placeholder } from '@tiptap/extensions'
@@ -54,6 +54,10 @@ export const Title = Node.create({
 /** Which toggles are open: view state, never in the note (opening one is no edit). */
 export const toggleKey = new PluginKey<DecorationSet>('toggles')
 
+/** Whether the toggle at `pos` is open. */
+export const isOpen = (state: EditorState, pos: number) =>
+  !!toggleKey.getState(state)?.find(pos, pos + 1).some((d) => d.from === pos)
+
 export const Details = Node.create({
   name: 'details',
   group: 'block',
@@ -83,6 +87,23 @@ export const Details = Node.create({
         update: (node, decos) => node.type.name === 'details' && (paint(decos), true),
         ignoreMutation: (m) => m.type !== 'characterData' && !body.contains(m.target as globalThis.Node),
       }
+    }
+  },
+  addKeyboardShortcuts() {
+    return {
+      // ↩ in a toggle's title opens it and goes inside, to its first line (audit L-4).
+      Enter: ({ editor }) => {
+        const { state } = editor
+        const { $from } = state.selection
+        if ($from.parent.type.name !== 'detailsSummary') return false
+        const at = $from.before($from.depth - 1)
+        const details = state.doc.nodeAt(at)!
+        const tr = state.tr
+        if (!isOpen(state, at)) tr.setMeta(toggleKey, at)
+        tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1 + details.child(0).nodeSize + 1)))
+        editor.view.dispatch(tr.scrollIntoView())
+        return true
+      },
     }
   },
   addProseMirrorPlugins() {
@@ -151,8 +172,12 @@ export const Callout = Node.create({
       button.title = 'Change the icon'
       const body = el('div', 'calb')
       dom.append(button, body)
-      const paint = (icon: string | null) => (button.textContent = icon || DEFAULT_CALLOUT_ICON)
-      paint(node.attrs.icon)
+      // Each kind its own tone (CSS) and, until one is picked, its own icon (audit L-12).
+      const paint = (n: typeof node) => {
+        dom.dataset.kind = n.attrs.kind
+        button.textContent = n.attrs.icon || calloutIcons[n.attrs.kind] || DEFAULT_CALLOUT_ICON
+      }
+      paint(node)
       button.addEventListener('mousedown', (e) => {
         e.preventDefault()
         const pos = getPos()
@@ -161,12 +186,15 @@ export const Callout = Node.create({
       return {
         dom,
         contentDOM: body,
-        update: (n) => n.type.name === 'callout' && (paint(n.attrs.icon), true),
+        update: (n) => n.type.name === 'callout' && (paint(n), true),
         ignoreMutation: (m) => !body.contains(m.target as globalThis.Node),
       }
     }
   },
 })
+
+/** A callout's icon by its kind (GitHub's five), until the person picks one. */
+const calloutIcons: Record<string, string> = { note: '💡', tip: '✅', important: '📌', warning: '⚠️', caution: '🛑' }
 
 // --- code ----------------------------------------------------------------------------------------------------------
 
@@ -240,8 +268,21 @@ export const ImageBlock = Node.create({
   content: 'text*',
   marks: '',
   defining: true,
+  // The caption is plain words: no Markdown shortcuts, chips or menus run in it (audit L-16).
+  code: true,
   addAttributes() {
     return { src: { default: '' }, title: { default: null } }
+  },
+  addKeyboardShortcuts() {
+    return {
+      // ↩ in a caption goes on below the picture, never a line break in the caption.
+      Enter: ({ editor }) => {
+        const { $from } = editor.state.selection
+        if ($from.parent.type.name !== 'imageBlock') return false
+        const after = $from.after()
+        return editor.chain().insertContentAt(after, { type: 'paragraph' }).setTextSelection(after + 1).run()
+      },
+    }
   },
   parseHTML: () => [{ tag: 'figure[data-image]', contentElement: 'figcaption' }],
   renderHTML: ({ node }) => ['figure', { 'data-image': node.attrs.src }, ['img', { src: node.attrs.src }], ['figcaption', 0]],
@@ -258,10 +299,16 @@ export const ImageBlock = Node.create({
           img.src = current.attrs.src
           img.alt = current.textContent
           img.draggable = false
+          // A picture that can't load (gone, or an http link the page refuses) is a calm word, never a broken box.
+          img.addEventListener('error', () => img.replaceWith(unloaded(current.attrs.src)), { once: true })
+          caption.hidden = false
           caption.dataset.ph = 'Write a caption'
           caption.classList.toggle('empty', !current.content.size)
           dom.append(img, caption)
-        } else dom.append(dropZone(pos), Object.assign(caption, { hidden: true }))
+        } else {
+          caption.hidden = true
+          dom.append(dropZone(pos))
+        }
       }
       paint()
       return {
@@ -282,6 +329,14 @@ export const ImageBlock = Node.create({
   },
 })
 
+/** In place of a picture that didn't load: a quiet well with the link. */
+function unloaded(src: string): HTMLElement {
+  const box = el('div', 'imgerr', `${icon('image')}<b>Couldn’t load the picture</b><small></small>`)
+  box.contentEditable = 'false'
+  box.querySelector('small')!.textContent = src.startsWith('data:') ? 'The picture in this note is damaged.' : src
+  return box
+}
+
 function dropZone(pos: () => number): HTMLElement {
   const box = el('div', 'drop')
   box.contentEditable = 'false'
@@ -292,7 +347,18 @@ function dropZone(pos: () => number): HTMLElement {
     `<div class="drow"><label class="field">${icon('link')}<input placeholder="Paste the image link" value="https://"></label>` +
     `<button class="btn pro">Embed Image</button></div><small class="k">Works with any image link. The note keeps the link.</small>`
   const input = box.querySelector('input')!
-  const embed = () => input.value.trim().length > 8 && hooks.embedImage(pos(), input.value.trim())
+  const say = (words: string) => {
+    let line = box.querySelector<HTMLElement>('.derr')
+    if (!line) box.append((line = el('small', 'derr')))
+    line.textContent = words
+  }
+  const embed = () => {
+    const url = input.value.trim()
+    if (url.length <= 8) return
+    // Only https pictures load in the page (audit L-10): an http link would be an empty box.
+    if (!/^https:\/\/\S+$/i.test(url)) return say('Only https links load here. Use the picture’s https:// link.')
+    hooks.embedImage(pos(), url)
+  }
   box.querySelector('.btn.pro')!.addEventListener('click', embed)
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') embed()
@@ -366,7 +432,7 @@ export function paintNoteLink(dom: HTMLElement) {
   const info = hooks.notes.get(title.toLowerCase())
   const missing = hooks.notes.size > 0 && !info
   dom.classList.toggle('miss', missing)
-  dom.title = missing ? `No note called ${title} yet: click to create it` : `Open ${title}`
+  dom.title = missing ? `No note called “${title}” yet: click to create it` : `Open ${title}`
   dom.innerHTML = `${icon(missing ? 'plus' : 'note')}<b></b><span class="k"></span>${icon('open')}`
   dom.querySelector('b')!.textContent = title
   dom.querySelector('.k')!.textContent = info?.folder ?? ''
@@ -426,10 +492,11 @@ const ListTightness = Extension.create({
   ],
 })
 
-/** The spec's keys beyond TipTap's own: ⌘1–⌘3, ⇧⌘7 list, ⇧⌘X strike; Tab never leaves the page. */
+/** The spec's keys over TipTap's own (they ran first and swapped the lists, audit L-11): ⌘1–⌘3, ⇧⌘7 bullets,
+ *  ⇧⌘8 numbers, ⇧⌘X strike; ⌫ in an empty heading or quote line makes it text first (audit L-35). */
 const Keys = Extension.create({
   name: 'loreKeys',
-  priority: 50,
+  priority: 1000,
   addKeyboardShortcuts() {
     const c = () => this.editor.commands
     return {
@@ -439,10 +506,52 @@ const Keys = Extension.create({
       'Mod-Shift-7': () => c().toggleBulletList(),
       'Mod-Shift-8': () => c().toggleOrderedList(),
       'Mod-Shift-x': () => c().toggleStrike(),
-      Tab: () => true,
-      'Shift-Tab': () => true,
+      Backspace: ({ editor }) => {
+        const { $from, empty } = editor.state.selection
+        const block = $from.parent
+        if (!empty || $from.parentOffset > 0 || block.content.size || block.type.name !== 'heading') return false
+        return editor.commands.setParagraph()
+      },
     }
   },
+})
+
+/** Tab never leaves the page: in a list it indents (the list items' own keys run first), in code it is a tab
+ *  (audit L-39), elsewhere nothing. */
+const KeepTab = Extension.create({
+  name: 'keepTab',
+  priority: 50,
+  addKeyboardShortcuts: () => ({
+    Tab: ({ editor }) => {
+      if (editor.state.selection.$from.parent.type.name === 'codeBlock') editor.commands.insertContent('\t')
+      return true
+    },
+    'Shift-Tab': () => true,
+  }),
+})
+
+/** A list item takes the direction of its own words, so its marker sits on an Arabic line's start side (audit L-15).
+ *  Worked out here, not by `dir=auto`: a to-do's hidden label ("Task item checkbox for …") starts in English and
+ *  would win; and a `dir` on the paragraphs would hide their words from the item. Paragraphs find theirs in CSS. */
+const rtl = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u
+export const firstStrongIsRTL = (text: string) => rtl.test(/\p{L}/u.exec(text)?.[0] ?? '')
+const Direction = Extension.create({
+  name: 'direction',
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      props: {
+        decorations: (state) => {
+          const decos: Decoration[] = []
+          state.doc.descendants((node, pos) => {
+            if ((node.type.name === 'listItem' || node.type.name === 'taskItem') && firstStrongIsRTL(node.textContent))
+              decos.push(Decoration.node(pos, pos + node.nodeSize, { dir: 'rtl' }))
+            return !node.isTextblock
+          })
+          return DecorationSet.create(state.doc, decos)
+        },
+      },
+    }),
+  ],
 })
 
 const placeholders: Record<string, string> = {
@@ -464,9 +573,12 @@ export function extensions(): AnyExtension[] {
       // No Markdown for underline: ⌘U would make text the file can't keep.
       underline: false,
       heading: { levels: [1, 2, 3] },
+      bulletList: false,
       link: { openOnClick: false, autolink: true },
       trailingNode: false,
     }),
+    // A bulleted list may hold to-dos among its items (`- [ ] a` then `- b`), as Markdown writes them.
+    BulletList.extend({ content: '(listItem | taskItem)+' }),
     Code,
     Divider,
     TaskList,
@@ -485,6 +597,8 @@ export function extensions(): AnyExtension[] {
     RawInline,
     ListTightness,
     Keys,
+    KeepTab,
+    Direction,
     Placeholder.configure({
       includeChildren: true,
       showOnlyCurrent: true,

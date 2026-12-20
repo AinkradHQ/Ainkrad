@@ -4,6 +4,7 @@ import type { Editor } from '@tiptap/core'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import type { BlockKind } from './catalog'
+import { toggleKey } from './extensions'
 
 export interface Unit {
   /** Where the block starts (before it). */
@@ -36,6 +37,7 @@ export function unitAt(doc: PMNode, pos: number): Unit | null {
 export function kindOf(unit: Unit, doc: PMNode): BlockKind {
   const n = unit.node
   if (unit.depth === 2) {
+    if (n.type.name === 'taskItem') return 'todo'
     const list = doc.resolve(unit.pos).parent.type.name
     return list === 'taskList' ? 'todo' : list === 'orderedList' ? 'ol' : 'ul'
   }
@@ -81,6 +83,9 @@ export function turnInto(editor: Editor, unit: Unit, kind: BlockKind) {
   // First flatten to a paragraph: out of any list, quote, callout or toggle.
   const from = kindOf(unit, editor.state.doc)
   if (from === kind) return
+  // The caret goes into the block first: the commands below act where it is (from the ⋮⋮ menu it was elsewhere,
+  // and Turn into changed nothing, audit L-3).
+  editor.commands.setTextSelection(at)
   if (unit.depth === 2) {
     const item = unit.node.type.name
     for (let i = 0; i < 6 && chain().liftListItem(item).run(); i++);
@@ -134,6 +139,8 @@ export function turnInto(editor: Editor, unit: Unit, kind: BlockKind) {
         ])
         tr.replaceWith($f.before(), $f.after(), node)
         tr.setSelection(TextSelection.create(tr.doc, $f.before() + 2 + para.content.size))
+        // A new toggle is open, its body in reach (audit L-4).
+        tr.setMeta(toggleKey, $f.before())
         return true
       })
       break
@@ -183,6 +190,8 @@ export function insertBlock(editor: Editor, unit: Unit, kind: BlockKind) {
     }
     case 'img':
       after(schema.nodes.imageBlock.create()).run()
+      // The caret goes to the link field, never into the hidden caption or the title (audit L-18).
+      ;(editor.view.nodeDOM(from) as HTMLElement | null)?.querySelector('input')?.focus()
       return
     case 'link':
       editor.chain().focus().command(({ tr }) => {

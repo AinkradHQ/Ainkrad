@@ -2,13 +2,35 @@
 // (⌥-click: above). ⋮⋮ drags the block (it dims, a ghost follows, a thin blue line shows where it lands) or, clicked,
 // opens its menu: Turn into, Duplicate, Copy Link to Block, Delete. A hovered table also gets its + row and + column.
 import type { Editor } from '@tiptap/core'
-import { TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { duplicate, kindOf, move, remove, turnInto, unitAt, type Unit } from './blocks'
 import { blockName, TURN } from './catalog'
 import { hooks } from './hooks'
 import { el, icon } from './icons'
 import { Pop, rectOf, Rows } from './pop'
 import type { SlashMenu } from './slash'
+
+/** The block being dragged, dimmed: a decoration, since a class set on ProseMirror's own DOM goes at its next redraw. */
+const dragKey = new PluginKey<number | null>('dragging')
+const dragDim = new Plugin<number | null>({
+  key: dragKey,
+  state: {
+    init: () => null,
+    apply: (tr, pos) => {
+      const meta = tr.getMeta(dragKey) as number | null | undefined
+      if (meta !== undefined) return meta
+      return pos == null ? null : tr.mapping.map(pos)
+    },
+  },
+  props: {
+    decorations: (state) => {
+      const pos = dragKey.getState(state)
+      const node = pos == null ? null : state.doc.nodeAt(pos)
+      return node ? DecorationSet.create(state.doc, [Decoration.node(pos!, pos! + node.nodeSize, { class: 'dragging' })]) : null
+    },
+  },
+})
 
 export class Gutter {
   private handles = el('div', 'gut')
@@ -39,6 +61,7 @@ export class Gutter {
     this.grip.addEventListener('mousedown', (e) => this.startDrag(e))
     this.addRow.addEventListener('click', () => this.grow('row'))
     this.addCol.addEventListener('click', () => this.grow('column'))
+    editor.registerPlugin(dragDim)
     document.addEventListener('mousemove', (e) => this.hover(e))
     document.addEventListener('mouseup', (e) => this.endDrag(e))
     this.hide()
@@ -125,7 +148,7 @@ export class Gutter {
     const view = this.editor.view
     if (!d.moved) {
       d.moved = true
-      ;(view.nodeDOM(d.unit.pos) as HTMLElement)?.classList.add('dragging')
+      view.dispatch(view.state.tr.setMeta(dragKey, d.unit.pos))
       d.ghost = el('div', 'bghost popg', icon('grip'))
       d.ghost.append(document.createTextNode(d.unit.node.textContent.slice(0, 80) || blockName(kindOf(d.unit, view.state.doc))))
       document.getElementById('pops')!.append(d.ghost)
@@ -160,20 +183,21 @@ export class Gutter {
     this.line.classList.remove('on')
     d.ghost?.remove()
     document.body.classList.remove('dragging-block')
-    ;(this.editor.view.nodeDOM(d.unit.pos) as HTMLElement)?.classList.remove('dragging')
+    this.editor.view.dispatch(this.editor.state.tr.setMeta(dragKey, null))
     if (!d.moved) return this.openMenu(d.unit)
     if (d.target) move(this.editor, d.unit, d.target[0], d.target[1])
   }
 
   // --- the ⋮⋮ menu ---
 
-  private openMenu(unit: Unit) {
+  openMenu(unit: Unit) {
     const doc = this.editor.state.doc
     const kind = kindOf(unit, doc)
+    // A click in the Turn into submenu is no click outside this menu (closing both before it landed, audit L-3).
     this.menu = new Pop('menu blockmenu', () => {
       this.sub?.close()
       this.menu = null
-    }, (t) => this.grip.contains(t))
+    }, (t) => this.grip.contains(t) || !!this.sub?.box.contains(t))
     const box = this.menu.box
     const items: [string, string, string, string, () => void][] = [
       ['turn', icon('retry'), 'Turn into', `<span class="k">${icon('chevR')}</span>`, () => this.openTurn(unit)],
@@ -199,13 +223,30 @@ export class Gutter {
         .join('')
     const rows = new Rows(box, () => items.length, (i) => items[i][4]())
     box.querySelector('[data-i="0"]')!.addEventListener('mouseenter', () => this.openTurn(unit))
-    this.menuKeys = (e) => (e.key === 'Escape' ? (this.menu?.close(), true) : rows.key(e))
+    this.menuKeys = (e) => {
+      // In the submenu: ↑↓ ↩ there, ← or Esc back.
+      if (this.sub?.open && this.subKeys) {
+        if (e.key === 'ArrowLeft' || e.key === 'Escape') return (this.sub.close(), true)
+        return this.subKeys(e)
+      }
+      if (e.key === 'Escape') return (this.menu?.close(), true)
+      // ⌫ is Delete's key, as the menu shows.
+      if (e.key === 'Backspace' || e.key === 'Delete') return (items[3][4](), true)
+      if ((e.key === 'ArrowRight' || e.key === 'Enter') && rows.active === 0) return (this.openTurn(unit), true)
+      return rows.key(e)
+    }
     const g = rectOf(this.grip)
     // A DOMRect's sides are getters: spelled out, not spread.
     this.menu.place({ left: g.left - 4, top: g.top, right: g.right, bottom: g.bottom }, 4)
   }
 
   menuKeys: ((e: KeyboardEvent) => boolean) | null = null
+  private subKeys: ((e: KeyboardEvent) => boolean) | null = null
+
+  /** Closes the ⋮⋮ menu (another note came). */
+  closeMenu() {
+    this.menu?.close()
+  }
 
   key(e: KeyboardEvent): boolean {
     if (!this.menu?.open || !this.menuKeys) return false
@@ -222,18 +263,20 @@ export class Gutter {
           k === kind ? `<span class="ck">${icon('check')}</span>` : ''
         }</button>`,
     ).join('')
-    new Rows(this.sub.box, () => TURN.length, (i) => {
+    const rows = new Rows(this.sub.box, () => TURN.length, (i) => {
       this.menu?.close()
       turnInto(this.editor, unit, TURN[i][0])
     })
+    rows.set(0)
+    this.subKeys = (e) => rows.key(e)
     const m = this.menu!.box.getBoundingClientRect()
     this.sub.place({ left: m.right + 4, top: m.top + 30, right: m.right, bottom: m.top + 30 }, 0)
   }
 
-  /** `[[Note title]]`, or `[[Note title#Heading]]` for a heading. */
-  private blockLink(unit: Unit): string {
-    const title = this.editor.state.doc.firstChild?.textContent || 'Untitled'
-    return unit.node.type.name === 'heading' ? `[[${title}#${unit.node.textContent}]]` : `[[${title}]]`
+  /** `[[Note title]]`: a link that opens the note. Heading links come once a link can open a heading (audit L-19:
+   *  `[[Note#Heading]]` read as a missing note of that name). */
+  private blockLink(_unit: Unit): string {
+    return `[[${this.editor.state.doc.firstChild?.textContent || 'Untitled'}]]`
   }
 
   // --- tables ---

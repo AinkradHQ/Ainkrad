@@ -153,11 +153,16 @@ function taskAndCalloutRule(state: StateCore) {
       const items: number[] = []
       for (let j = i + 1; j < end; j = closing(ts, j) + 1) if (ts[j].type === 'list_item_open') items.push(j)
       const task = /^\[([ xX])\][ \t]/
-      const ok = items.every((j) => ts[j + 1]?.type === 'paragraph_open' && task.test(ts[j + 2]?.children?.[0]?.content ?? ''))
-      if (!items.length || !ok) continue
-      t.type = 'taskList_open'
-      ts[end].type = 'taskList_close'
-      for (const j of items) {
+      const isTask = (j: number) =>
+        ts[j + 1]?.type === 'paragraph_open' && task.test(ts[j + 2]?.children?.[0]?.content ?? '')
+      const tasks = items.filter(isTask)
+      if (!tasks.length) continue
+      // Every item a to-do: a to-do list. Some: a bulleted list holding those to-dos among its plain items.
+      if (tasks.length === items.length) {
+        t.type = 'taskList_open'
+        ts[end].type = 'taskList_close'
+      }
+      for (const j of tasks) {
         const m = stripLead(ts[j + 2], task)!
         ts[j].type = 'taskItem_open'
         ts[j].attrSet('checked', m[1] === ' ' ? '' : 'x')
@@ -315,6 +320,10 @@ function serializer(): MarkdownSerializer {
     const width = marker(node.childCount - 1, node).length
     state.renderList(node, ' '.repeat(width), (i) => marker(i, node))
   }
+  // A list at the page's top level takes the marker `markers` picked (nested ones keep the usual).
+  const top = (state: S) => (state as unknown as { delim: string }).delim === ''
+  const bullet = (state: S) => (top(state) ? markers.bullet : '-')
+  const ordered = (state: S) => (top(state) ? markers.ordered : '.')
   self = new MarkdownSerializer(
     {
       doc: (state, node) => state.renderContent(node),
@@ -339,9 +348,9 @@ function serializer(): MarkdownSerializer {
           state.ensureNewLine()
           state.renderContent(node)
         }),
-      bulletList: list(() => '- '),
-      orderedList: list((i, node) => `${(node.attrs.start ?? 1) + i}. `),
-      taskList: list(() => '- '),
+      bulletList: (state, node) => list(() => `${bullet(state)} `)(state, node),
+      orderedList: (state, node) => list((i, n) => `${(n.attrs.start ?? 1) + i}${ordered(state)} `)(state, node),
+      taskList: (state, node) => list(() => `${bullet(state)} `)(state, node),
       listItem: (state, node) => state.renderContent(node),
       taskItem: (state, node) => {
         state.write(node.attrs.checked ? '[x] ' : '[ ] ')
@@ -409,6 +418,20 @@ function serializer(): MarkdownSerializer {
     { escapeExtraCharacters: /[<]/g, hardBreakNodeName: 'hardBreak', strict: true },
   )
   return self
+}
+
+/** The markers the next top-level list is written with. Two lists in a row with the same marker are one list to
+ *  CommonMark (a to-do list after a bulleted one would merge, and its boxes turn to text), so a list right after
+ *  another of its kind takes the other marker: `-`/`*`, `.`/`)`. */
+const markers = { bullet: '-', ordered: '.' }
+
+const bulletKinds = new Set(['bulletList', 'taskList'])
+
+/** The marker a top-level list was written with: from its source, or the one picked for it. */
+function markerOf(block: PMNode, source: string | null): string | null {
+  if (bulletKinds.has(block.type.name)) return source ? (/^\s*([-*+])\s/.exec(source)?.[1] ?? '-') : markers.bullet
+  if (block.type.name === 'orderedList') return source ? (/^\s*\d+([.)])/.exec(source)?.[1] ?? '.') : markers.ordered
+  return null
 }
 
 function picture(alt: string, src: string | null, title: string | null): string {
@@ -520,8 +543,17 @@ export function serializeMarkdown(note: Note): string {
   const pieces: string[] = []
   let written = false
   let fromSource = false
+  let previous: { kind: string; marker: string } | null = null
   note.doc.forEach((block) => {
     const origin = note.origins.get(block)
+    // An empty block written fresh is nothing: the empty title of a note with none, a new note's first paragraph.
+    if (!origin && (block.type.name === 'title' || block.type.name === 'paragraph') && !block.content.size) return
+    const kind = bulletKinds.has(block.type.name) ? 'bullet' : block.type.name === 'orderedList' ? 'ordered' : null
+    const follows = kind && previous?.kind === kind ? previous.marker : null
+    markers.bullet = follows === '-' ? '*' : '-'
+    markers.ordered = follows === '.' ? ')' : '.'
+    const marker = markerOf(block, origin?.source ?? null)
+    previous = kind && marker ? { kind, marker } : null
     if (origin) {
       // A block from the source after a new one keeps a blank line between them, whatever its own gap was.
       const gap = written && !fromSource && !origin.gap.length ? [''] : origin.gap
@@ -529,13 +561,13 @@ export function serializeMarkdown(note: Note): string {
       written = fromSource = true
       return
     }
-    // An empty block written fresh is nothing: the empty title of a note with none, a new note's first paragraph.
-    if ((block.type.name === 'title' || block.type.name === 'paragraph') && !block.content.size) return
     const text = serializer.serialize(note.doc.type.create(null, block)).replace(/\n+$/, '')
     pieces.push(written ? '\n' + text : text)
     written = true
     fromSource = false
   })
+  markers.bullet = '-'
+  markers.ordered = '.'
   const out = [...pieces, ...note.tail].join('\n')
   return (note.front ?? '') + out
 }

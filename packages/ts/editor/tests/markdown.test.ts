@@ -56,6 +56,44 @@ describe('canonical round-trip', () => {
   for (const [name, md] of Object.entries(blocks)) test(name, () => expect(canonical(md)).toBe(md))
 })
 
+describe('to-do boxes survive (audit L-6, L-7)', () => {
+  const edited = (md: string) => {
+    // Every block written fresh, as after an edit: no source to fall back on.
+    const n = parse(md)
+    return serializeMarkdown({ ...n, origins: new WeakMap() })
+  }
+  test('L-6: a list mixing to-dos and plain items keeps its boxes', () => {
+    const md = '# T\n\n- [ ] a\n- b\n- [x] c\n'
+    const list = body(md)
+    expect([list.type.name, ...list.content.content.map((i) => i.type.name)]).toEqual([
+      'bulletList',
+      'taskItem',
+      'listItem',
+      'taskItem',
+    ])
+    expect(edited(md)).toBe(md)
+  })
+  test('L-7: a to-do list right after a bullet list stays two lists', () => {
+    const doc = schema.topNodeType.create(null, [
+      schema.nodes.title.create(null, schema.text('T')),
+      schema.nodes.bulletList.create(null, schema.nodes.listItem.create(null, schema.nodes.paragraph.create(null, schema.text('b')))),
+      schema.nodes.taskList.create(null, schema.nodes.taskItem.create({ checked: false }, schema.nodes.paragraph.create(null, schema.text('t')))),
+    ])
+    const md = canonicalMarkdown(doc)
+    expect(parse(md).doc.childCount).toBe(3)
+    expect(parse(md).doc.child(2).type.name).toBe('taskList')
+  })
+  test('L-7: a to-do list then a bullet list, saved and reloaded twice, keeps both', () => {
+    const md = '# T\n\n- [ ] t\n\n* b\n'
+    expect(edited(md)).toBe(md)
+    expect(parse(edited(md)).doc.childCount).toBe(3)
+  })
+  test('two numbered lists in a row stay two lists', () => {
+    const md = '# T\n\n1. a\n\n1) b\n'
+    expect(edited(md)).toBe(md)
+  })
+})
+
 describe('mapping', () => {
   test('the first # line is the title; a later one is a heading', () => {
     const doc = parse(blocks.title).doc
