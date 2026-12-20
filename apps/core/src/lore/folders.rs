@@ -125,20 +125,23 @@ pub async fn edit(
 }
 
 /// Hides a folder and trashes its live notes, with one time stamp so restore finds them.
-pub async fn delete(mut folder: NoteFolder) -> laravel::Result<()> {
+/// Retried on a deadlock.
+pub async fn delete(folder: NoteFolder) -> laravel::Result<()> {
     if folder.kind.is_some() {
         return Err(problem(409, "Daily and Templates can't be deleted."));
     }
-    if folder.deleted_at.is_some() {
-        return Ok(());
-    }
-    db::transaction(async |_| {
+    let id = folder.id;
+    db::transaction_with_attempts(3, async |_| {
         // Under the folder's lock, a note moved into it meanwhile can't escape the trash.
-        NoteFolder::query()
-            .filter(NoteFolder::id.eq(&folder.id))
+        let Some(mut folder) = NoteFolder::query()
+            .filter(NoteFolder::id.eq(&id))
             .lock_for_update()
             .first()
-            .await?;
+            .await?
+            .filter(|f| f.deleted_at.is_none())
+        else {
+            return Ok(());
+        };
         let at = laravel::now().timestamp();
         let notes = Note::query()
             .filter(Note::folder_id.eq(&folder.id) & Note::deleted_at.is_null())

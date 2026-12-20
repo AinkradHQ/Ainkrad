@@ -3,10 +3,9 @@
 use ainkrad_protocol::api;
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
-use laravel::time::civil::Date;
+use laravel::validation::InvalidInput;
 use serde::Deserialize;
 
-use crate::http::errors::problem;
 use crate::lore::{By, full, notes, search, seed};
 use crate::models::{Device, Note};
 
@@ -30,7 +29,7 @@ pub struct Search {
 
 #[laravel::query]
 pub struct Today {
-    #[validate(regex(r"\A\d{4}-\d{2}-\d{2}\z").message("A date is YYYY-MM-DD."))]
+    /// Checked in `seed::day_of`, so a bad date is the same 422 as on note create.
     date: Option<String>,
     #[validate(max_length(64))]
     template_id: Option<String>,
@@ -66,7 +65,7 @@ pub async fn links(note: Note) -> laravel::Result<Json<api::NoteLinks>> {
 
 /// `GET /api/lore/search?q&titles&trashed&limit`.
 pub async fn search(Query(input): Query<Search>) -> laravel::Result<Json<Vec<api::NoteHit>>> {
-    let hits = search::search(input.q.trim(), input.titles, input.trashed, input.limit).await?;
+    let hits = search::search(&input.q, input.titles, input.trashed, input.limit).await?;
     Ok(Json(hits))
 }
 
@@ -75,12 +74,11 @@ pub async fn today(
     Authenticated(device): Authenticated<Device>,
     Query(input): Query<Today>,
 ) -> laravel::Result<Json<api::Note>> {
-    let day = match input.date.as_deref() {
-        Some(date) => date
-            .parse::<Date>()
-            .map_err(|_| problem(400, "That date isn't a day on the calendar."))?,
-        None => seed::utc_today(),
-    };
+    let mut errors = InvalidInput::new();
+    let day = seed::day_of(input.date.as_deref(), "date", &mut errors);
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
     let note = seed::today(day, input.template_id.as_deref(), &By::from(&device)).await?;
     Ok(Json(full(&note).await?))
 }

@@ -12,7 +12,8 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
-        // A note's body is kept exactly as typed: never trimmed, and "" stays "".
+        // App-wide: a top-level `body` field (a Lore note's) is kept exactly as sent, never
+        // trimmed, and "" stays "". No other Core input has a top-level `body`.
         .with_middleware(|middleware, _| {
             middleware.replace(TrimStrings::except(["body"]));
             middleware.replace(ConvertEmptyStringsToNull::except(["body"]));

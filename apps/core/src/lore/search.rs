@@ -23,6 +23,9 @@ const INDEXED: i32 = 100_000;
 /// a typo or two, or the `[[` picker's first letters. The one threshold both searches use; `<%`
 /// (0.6 by default) only lets the trigram index find the candidates.
 const FUZZY: f64 = 0.7;
+/// The most hits that get a highlighted line; the rest show their preview. A headline reads up
+/// to [`INDEXED`] characters of each body.
+const HIGHLIGHTED: i64 = 30;
 /// The most links or mentions shown.
 const MOST: usize = 50;
 
@@ -55,23 +58,26 @@ pub async fn search(
         .select_as::<Hit>()
         .await?
     } else {
+        // The tsquery is written inline (not in a CTE) so the planner matches it to the GIN index
+        // on notes.search; e2e step 12 checks the plan.
         db::query!(
-            "WITH q AS (SELECT websearch_to_tsquery('english', {q}) AS query),
-             best AS (
+            "WITH best AS (
                SELECT n.id, n.title, n.body, n.updated_at,
                       (lower(n.title) = lower({q})) AS exact,
-                      ts_rank(n.search, q.query) + word_similarity(lower({q}), lower(n.title)) AS score
-               FROM notes n, q
+                      ts_rank(n.search, websearch_to_tsquery('english', {q}))
+                        + word_similarity(lower({q}), lower(n.title)) AS score
+               FROM notes n
                WHERE ({trashed} OR n.deleted_at IS NULL)
-                 AND (n.search @@ q.query
+                 AND (n.search @@ websearch_to_tsquery('english', {q})
                       OR lower(n.title) LIKE lower({like})
                       OR (lower({q}) <% lower(n.title) AND word_similarity(lower({q}), lower(n.title)) >= {FUZZY}))
                ORDER BY exact DESC, score DESC, n.updated_at DESC
-               LIMIT {limit})
-             SELECT best.id, ts_headline('english',
-                      best.title || E'\\n' || regexp_replace(left(best.body, {INDEXED}), '^[ \\t]*(#{{1,6}}[ \\t]+|[-*][ \\t]+\\[[ xX]\\][ \\t]+|[-*][ \\t]+|>[ \\t]+)', '', 'gn'),
-                      q.query, {options}) AS snippet
-             FROM best, q ORDER BY best.exact DESC, best.score DESC, best.updated_at DESC"
+               LIMIT {limit}),
+             placed AS (SELECT best.*, row_number() OVER (ORDER BY exact DESC, score DESC, updated_at DESC) AS place FROM best)
+             SELECT id, CASE WHEN place <= {HIGHLIGHTED} THEN ts_headline('english',
+                      title || E'\\n' || regexp_replace(left(body, {INDEXED}), '^[ \\t]*(#{{1,6}}[ \\t]+|[-*][ \\t]+\\[[ xX]\\][ \\t]+|[-*][ \\t]+|>[ \\t]+)', '', 'gn'),
+                      websearch_to_tsquery('english', {q}), {options}) END AS snippet
+             FROM placed ORDER BY place"
         )
         .select_as::<Hit>()
         .await?
@@ -190,29 +196,41 @@ fn marked(raw: &str) -> (String, Vec<[u32; 2]>) {
     (trimmed, ranges)
 }
 
-/// A line on its own, trimmed, with where it holds `title`: as `[[title]]` links, or as words.
-fn line_hit(line: &str, title_key: &str, linked: bool) -> Option<(String, Vec<[u32; 2]>)> {
-    let line = line.trim();
-    let spans: Vec<std::ops::Range<usize>> = if linked {
-        ainkrad_lore::links(line)
-            .into_iter()
-            .filter(|l| l.title.to_lowercase() == title_key)
-            .map(|l| l.range)
-            .collect()
-    } else {
-        let pattern = format!(r"(?i)(?:^|\W)({})(?:\W|$)", regex::escape(title_key));
-        let re = Regex::new(&pattern).ok()?;
-        re.captures_iter(line)
-            .filter_map(|c| c.get(1))
-            .map(|m| m.range())
-            .collect()
-    };
+/// A line on its own, trimmed, with `spans` (byte ranges of the untrimmed line's trimmed text)
+/// as UTF-16 ranges; `None` without a span.
+fn hit(line: &str, spans: Vec<std::ops::Range<usize>>) -> Option<(String, Vec<[u32; 2]>)> {
     if spans.is_empty() {
         return None;
     }
     let at = |byte: usize| utf16_len(&line[..byte]);
     let ranges = spans.iter().map(|r| [at(r.start), at(r.end)]).collect();
     Some((line.to_owned(), ranges))
+}
+
+/// The line, where it links to `title_key` as `[[…]]`.
+fn link_hit(line: &str, title_key: &str) -> Option<(String, Vec<[u32; 2]>)> {
+    let line = line.trim();
+    let spans = (ainkrad_lore::links(line).into_iter())
+        .filter(|l| l.title.to_lowercase() == title_key)
+        .map(|l| l.range)
+        .collect();
+    hit(line, spans)
+}
+
+/// The line, where `mention` (from [`mention_of`]) finds the title as whole words.
+fn mention_hit(line: &str, mention: &Regex) -> Option<(String, Vec<[u32; 2]>)> {
+    let line = line.trim();
+    let spans = (mention.captures_iter(line))
+        .filter_map(|c| c.get(1))
+        .map(|m| m.range())
+        .collect();
+    hit(line, spans)
+}
+
+/// The title as whole words, in any case.
+fn mention_of(title_key: &str) -> laravel::Result<Regex> {
+    let pattern = format!(r"(?i)(?:^|\W)({})(?:\W|$)", regex::escape(title_key));
+    Regex::new(&pattern).map_err(|error| laravel::Error::msg(error.to_string()))
 }
 
 #[derive(db::FromRow)]
@@ -246,7 +264,7 @@ pub async fn links(note: &Note) -> laravel::Result<api::NoteLinks> {
         .zip(shown)
         .filter_map(|(n, summary)| {
             let line = &linking.iter().find(|l| l.from_id == n.id)?.line;
-            let (snippet, ranges) = line_hit(line, &key, true)?;
+            let (snippet, ranges) = link_hit(line, &key)?;
             Some(api::NoteHit {
                 note: summary,
                 snippet,
@@ -273,10 +291,11 @@ pub async fn links(note: &Note) -> laravel::Result<api::NoteLinks> {
         .limit(200)
         .get()
         .await?;
+    let mention = mention_of(&key)?;
     let mut hits = Vec::new();
     let mut mentioned_notes = Vec::new();
     for n in mentioning {
-        let found = (n.body.lines()).find_map(|l| line_hit(l, &key, false));
+        let found = (n.body.lines()).find_map(|l| mention_hit(l, &mention));
         if let Some(hit) = found {
             hits.push(hit);
             mentioned_notes.push(n);
@@ -309,24 +328,16 @@ mod tests {
         let (text, ranges) = marked(raw);
         assert_eq!(text, "Roll back with the runbook now x ok");
         assert_eq!(ranges, vec![[0, 4], [5, 9]]);
-        let (line, ranges) = line_hit(
-            "  See [[Release 2.4 checklist]].",
-            "release 2.4 checklist",
-            true,
-        )
-        .unwrap();
+        let (line, ranges) =
+            link_hit("  See [[Release 2.4 checklist]].", "release 2.4 checklist").unwrap();
         assert_eq!(
             (line.as_str(), ranges),
             ("See [[Release 2.4 checklist]].", vec![[4, 29]])
         );
-        let (_, ranges) = line_hit(
-            "During the Release 2.4 checklist window",
-            "release 2.4 checklist",
-            false,
-        )
-        .unwrap();
+        let mention = mention_of("release 2.4 checklist").unwrap();
+        let (_, ranges) = mention_hit("During the Release 2.4 checklist window", &mention).unwrap();
         assert_eq!(ranges, vec![[11, 32]]);
-        assert!(line_hit("prerelease 2.4 checklists", "release 2.4 checklist", false).is_none());
+        assert!(mention_hit("prerelease 2.4 checklists", &mention).is_none());
     }
 
     #[test]

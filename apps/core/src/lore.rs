@@ -2,6 +2,9 @@
 //! write and its `note.*` or `note_folder.*` event commit together; events carry ids and titles,
 //! never a body. Every save that changes a title or body is a version, with the device that saved
 //! it. The pure logic (wikilinks, counts, the merge) is `ainkrad-lore`.
+//!
+//! Privacy rule: a note's title and body are the owner's private text. Never log a `Note` model,
+//! a body, a version or a link line (the model's derived `Debug` prints them); log ids only.
 
 use std::collections::HashMap;
 
@@ -57,7 +60,8 @@ pub fn normalized(body: &str) -> String {
     body.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Refuses a body over the cap, or with control characters other than tabs and newlines.
+/// Refuses a body over the cap, or with control characters other than tabs and newlines. Call it
+/// on a [`normalized`] body: a `\r` is gone by then.
 pub fn check_body(errors: &mut InvalidInput, field: &str, body: &str) {
     if body.len() > MAX_NOTE_BODY {
         errors.add(
@@ -66,7 +70,7 @@ pub fn check_body(errors: &mut InvalidInput, field: &str, body: &str) {
         );
     } else if body
         .chars()
-        .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
     {
         errors.add(
             field,

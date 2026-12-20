@@ -31,7 +31,7 @@ pub async fn index() -> laravel::Result<Json<Vec<api::NoteFolder>>> {
 pub async fn store(
     Valid(input): Valid<NewFolder>,
 ) -> laravel::Result<(StatusCode, Json<api::NoteFolder>)> {
-    let folder = folders::create(input.name.trim().to_owned(), input.position).await?;
+    let folder = folders::create(input.name, input.position).await?;
     Ok((StatusCode::CREATED, Json(folder)))
 }
 
@@ -40,9 +40,9 @@ pub async fn update(
     folder: NoteFolder,
     Valid(input): Valid<EditFolder>,
 ) -> laravel::Result<Json<api::NoteFolder>> {
-    let name = present(input.name).map(|name| name.trim().to_owned());
+    // Names arrive trimmed: TrimStrings runs app-wide.
     Ok(Json(
-        folders::edit(folder, name, present(input.position)).await?,
+        folders::edit(folder, present(input.name), present(input.position)).await?,
     ))
 }
 

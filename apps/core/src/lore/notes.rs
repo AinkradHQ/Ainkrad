@@ -13,6 +13,7 @@ use crate::http::errors::problem;
 use crate::models::{Note, NoteFolder};
 
 /// A save, as sent: `None` leaves a field as it is.
+#[derive(Clone)]
 pub struct Edit {
     pub base_version: Option<u64>,
     pub title: Option<String>,
@@ -50,19 +51,25 @@ fn section(text: &str, at: usize) -> Option<String> {
     Some(heading.trim_start_matches('#').trim().to_owned()).filter(|s| !s.is_empty())
 }
 
+/// The live note, locked for the rest of the transaction.
+async fn locked(id: &str) -> laravel::Result<Note> {
+    let note = Note::query()
+        .filter(Note::id.eq(id))
+        .lock_for_update()
+        .first()
+        .await?
+        .ok_or_else(|| problem(404, "Note not found."))?;
+    if note.deleted_at.is_some() {
+        return Err(problem(409, "This note is in Trash: restore it first."));
+    }
+    Ok(note)
+}
+
 /// Saves an edit under the note's row lock. A stale `base_version` merges; overlapping lines
-/// come back as a conflict, with nothing saved.
+/// come back as a conflict, with nothing saved. Retried on a deadlock.
 pub async fn edit(id: &str, edit: Edit, by: &By) -> laravel::Result<Saved> {
-    db::transaction(async |_| {
-        let mut note = Note::query()
-            .filter(Note::id.eq(id))
-            .lock_for_update()
-            .first()
-            .await?
-            .ok_or_else(|| problem(404, "Note not found."))?;
-        if note.deleted_at.is_some() {
-            return Err(problem(409, "This note is in Trash: restore it first."));
-        }
+    db::transaction_with_attempts(3, async |_| {
+        let mut note = locked(id).await?;
         let before = note.body.clone();
         let (mut title, mut body, mut merged_from) = (note.title.clone(), note.body.clone(), None);
         if edit.title.is_some() || edit.body.is_some() {
@@ -149,7 +156,7 @@ pub async fn edit(id: &str, edit: Edit, by: &By) -> laravel::Result<Saved> {
             }
             changed = true;
         }
-        if let Some(folder_id) = edit.folder_id.filter(|f| *f != note.folder_id) {
+        if let Some(folder_id) = edit.folder_id.clone().filter(|f| *f != note.folder_id) {
             update!(note {
                 folder_id: folder_id
             })
@@ -201,11 +208,20 @@ async fn conflict(
             title,
             regions: regions
                 .into_iter()
-                .map(|r| api::ConflictRegion {
-                    line: u32::try_from(r.line).unwrap_or(u32::MAX),
-                    base: r.base,
-                    head: r.head,
-                    yours: r.yours,
+                .map(|r| {
+                    // The whole note (past the edit budget): `head.body` and `yours` already
+                    // carry it, so the region doesn't send it twice more.
+                    let whole = r.head == note.body && r.yours == yours;
+                    let (base, head, yours) = match whole {
+                        true => (String::new(), String::new(), String::new()),
+                        false => (r.base, r.head, r.yours),
+                    };
+                    api::ConflictRegion {
+                        line: u32::try_from(r.line).unwrap_or(u32::MAX),
+                        base,
+                        head,
+                        yours,
+                    }
                 })
                 .collect(),
         },
@@ -385,15 +401,7 @@ pub async fn version(note: &Note, n: u64) -> laravel::Result<api::NoteVersionBod
 /// Puts version `n` back as a new version; the current one stays in History.
 pub async fn restore_version(id: &str, n: u64, by: &By) -> laravel::Result<api::Note> {
     db::transaction(async |_| {
-        let mut note = Note::query()
-            .filter(Note::id.eq(id))
-            .lock_for_update()
-            .first()
-            .await?
-            .ok_or_else(|| problem(404, "Note not found."))?;
-        if note.deleted_at.is_some() {
-            return Err(problem(409, "This note is in Trash: restore it first."));
-        }
+        let mut note = locked(id).await?;
         let old = version_text(&note.id, i64::try_from(n).unwrap_or(i64::MAX))
             .await?
             .ok_or_else(|| problem(404, "That version isn't kept."))?;

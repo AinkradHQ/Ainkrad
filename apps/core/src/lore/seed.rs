@@ -83,6 +83,21 @@ pub fn utc_today() -> Date {
         .date()
 }
 
+/// The client's day, sent as `YYYY-MM-DD`; Core's UTC date when it sent none. Anything else is
+/// a 422 at `field` on its errors: a malformed date and an impossible one say the same.
+pub fn day_of(sent: Option<&str>, field: &str, errors: &mut InvalidInput) -> Date {
+    let Some(sent) = sent else {
+        return utc_today();
+    };
+    match sent.parse::<Date>() {
+        Ok(day) if sent.len() == 10 => day,
+        _ => {
+            errors.add(field, "Give the date as YYYY-MM-DD, a day on the calendar.");
+            utc_today()
+        }
+    }
+}
+
 /// "Saturday 19 December".
 pub fn day_title(day: Date) -> String {
     day.strftime("%A %-d %B").to_string()
