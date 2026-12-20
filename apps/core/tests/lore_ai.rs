@@ -340,3 +340,74 @@ async fn an_ai_save_from_a_stale_base_merges_and_says_so(app: Application) {
         "merged_from": { "version": 2, "device": "Box", "lines": 1 },
     }));
 }
+
+/// The protocol's limits, which `ainkrad mcp` checks too, are the routes' own: one past each is
+/// refused, the limit itself is not.
+#[laravel::test]
+async fn each_limit_the_notes_tools_know_is_the_routes_limit(app: Application) {
+    use ainkrad_protocol::api::{MAX_FOLDER_NAME, MAX_ID, MAX_NOTE_TITLE, MAX_QUERY};
+    let (owner, ai, _) = setup(&app).await;
+    let long = |n: usize| "x".repeat(n);
+
+    ai.get(&format!("/search?q={}", long(MAX_QUERY)))
+        .await
+        .assert_ok();
+    // A query string's mistakes are a 400 (contract: searchNotes).
+    ai.get(&format!("/search?q={}", long(MAX_QUERY + 1)))
+        .await
+        .assert_status(400);
+
+    let made = ai
+        .send(
+            "POST",
+            "/notes",
+            json!({ "title": long(MAX_NOTE_TITLE), "body": "" }),
+        )
+        .await;
+    made.assert_created();
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    for body in [
+        json!({ "title": long(MAX_NOTE_TITLE + 1), "body": "" }),
+        json!({ "template_id": long(MAX_ID + 1) }),
+    ] {
+        ai.send("POST", "/notes", body).await.assert_unprocessable();
+    }
+    ai.send(
+        "PATCH",
+        &format!("/notes/{id}"),
+        json!({ "base_version": 1, "title": long(MAX_NOTE_TITLE + 1) }),
+    )
+    .await
+    .assert_unprocessable();
+
+    // Folders are named on the app's routes only.
+    for (name, ok) in [
+        (long(MAX_FOLDER_NAME), true),
+        (long(MAX_FOLDER_NAME + 1), false),
+    ] {
+        let made = app
+            .post("/api/lore/folders")
+            .token(&owner)
+            .json(json!({ "name": name }))
+            .await;
+        if ok {
+            made.assert_created();
+        } else {
+            made.assert_unprocessable();
+        }
+    }
+}
+
+#[laravel::test]
+async fn an_exact_title_search_finds_only_that_title(app: Application) {
+    let (owner, ai, _) = setup(&app).await;
+    for title in ["Plan", "Plans", "Plan B"] {
+        new_note(&app, &owner, json!({ "title": title, "body": "" })).await;
+    }
+    let hits = ai.get("/search?q=plan&titles=true&exact=true").await;
+    hits.assert_ok();
+    let titles: Vec<Value> = (hits.json().as_array().unwrap().iter())
+        .map(|h| h["note"]["title"].clone())
+        .collect();
+    assert_eq!(titles, ["Plan"]);
+}

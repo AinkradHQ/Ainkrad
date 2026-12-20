@@ -35,10 +35,12 @@ struct Hit {
     snippet: Option<String>,
 }
 
-/// Notes matching `q`, best first: exact titles, then rank plus title likeness.
+/// Notes matching `q`, best first: exact titles, then rank plus title likeness. With `titles`,
+/// `exact` keeps only notes titled `q` (any case), newest first.
 pub async fn search(
     q: &str,
     titles: bool,
+    exact: bool,
     trashed: bool,
     limit: u64,
 ) -> laravel::Result<Vec<api::NoteHit>> {
@@ -49,6 +51,7 @@ pub async fn search(
         db::query!(
             "SELECT id, NULL AS snippet FROM notes
              WHERE ({trashed} OR deleted_at IS NULL)
+               AND (NOT {exact} OR lower(title) = lower({q}))
                AND (lower(title) LIKE lower({like})
                     OR (lower({q}) <% lower(title) AND word_similarity(lower({q}), lower(title)) >= {FUZZY}))
              ORDER BY lower(title) = lower({q}) DESC, starts_with(lower(title), lower({q})) DESC,

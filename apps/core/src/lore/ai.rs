@@ -2,6 +2,11 @@
 //! its machine's token and its session id. Each call is checked here, and the versions it saves
 //! are named after the session. The session id names who saves; the boundary is the machine
 //! token's route group and the owner's switch.
+//!
+//! ponytail: the notes tools carry the machine's own token, which also reaches `/runner/link`
+//! and `/runner/logins`, and an agent on the machine can read it. Once sessions run sandboxed,
+//! Core issues a per-session token that reaches `/runner/lore/*` only, and the machine hands
+//! that one to `ainkrad mcp` instead.
 
 use laravel::context;
 
