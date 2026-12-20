@@ -1,5 +1,10 @@
 //! Lore notes, their folders and versions, as the REST API under `/api/lore` shows them. Events
 //! (`note.*`, `note_folder.*`) carry ids and titles only, never a body.
+//!
+//! A note's text is the owner's: the types that hold a body or a line of it print only sizes in
+//! `Debug`, so a log line or a panic message never carries one.
+
+use std::fmt;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -92,7 +97,7 @@ pub struct NoteTasks {
 }
 
 /// A note with its body (`GET /api/lore/notes/{id}`, and every write's answer).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Note {
     /// Everything but the body.
     #[serde(flatten)]
@@ -135,7 +140,7 @@ pub struct MergedFrom {
 }
 
 /// The 409 of a save whose lines overlap another device's: an error with the conflict beside it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct NoteConflict {
     /// `conflict`, with a sentence.
     pub error: ErrorBody,
@@ -144,7 +149,7 @@ pub struct NoteConflict {
 }
 
 /// Both sides of an overlapping save. Nothing was saved.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Conflict {
     /// As sent.
     pub base_version: u64,
@@ -171,7 +176,7 @@ pub struct TitleConflict {
 }
 
 /// Lines both sides changed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConflictRegion {
     /// Where it starts in the head's body, from 1.
     pub line: u32,
@@ -223,7 +228,7 @@ pub enum VersionKind {
 }
 
 /// A version with its body (`GET /api/lore/notes/{id}/versions/{n}`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct NoteVersionBody {
     /// Everything but the body.
     #[serde(flatten)]
@@ -233,7 +238,7 @@ pub struct NoteVersionBody {
 }
 
 /// A search hit, a backlink or a mention.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct NoteHit {
     /// The note.
     pub note: NoteSummary,
@@ -277,6 +282,78 @@ pub struct NoteRef {
     pub device: Option<String>,
 }
 
+/// A text in `Debug`: its size only.
+struct Size<'a>(&'a str);
+
+impl fmt::Debug for Size<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<{} bytes>", self.0.len())
+    }
+}
+
+impl fmt::Debug for Note {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Note")
+            .field("id", &self.summary.id)
+            .field("version", &self.summary.version)
+            .field("body", &Size(&self.body))
+            .field("links_out", &self.links_out.len())
+            .field("merged_from", &self.merged_from.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for NoteConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NoteConflict")
+            .field("code", &self.error.code)
+            .field("conflict", &self.conflict)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Conflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Conflict")
+            .field("base_version", &self.base_version)
+            .field("head", &self.head)
+            .field("yours", &Size(&self.yours))
+            .field("regions", &self.regions)
+            .field("title", &self.title.is_some())
+            .finish()
+    }
+}
+
+impl fmt::Debug for ConflictRegion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConflictRegion")
+            .field("line", &self.line)
+            .field("base", &Size(&self.base))
+            .field("head", &Size(&self.head))
+            .field("yours", &Size(&self.yours))
+            .finish()
+    }
+}
+
+impl fmt::Debug for NoteVersionBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NoteVersionBody")
+            .field("n", &self.version.n)
+            .field("body", &Size(&self.body))
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for NoteHit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NoteHit")
+            .field("note", &self.note.id)
+            .field("snippet", &Size(&self.snippet))
+            .field("ranges", &self.ranges)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,5 +384,42 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(hit.ranges, vec![[0, 1]]);
+    }
+
+    #[test]
+    fn bodies_never_show_in_debug() {
+        let note: Note = serde_json::from_value(json!({
+            "id": "not_1", "title": "Plan", "preview": "", "pinned": false, "version": 2,
+            "word_count": 1, "linked_count": 0,
+            "created_at": "2026-12-19T10:00:00Z", "updated_at": "2026-12-19T10:00:00Z",
+            "body": "secret\n", "links_out": []
+        }))
+        .unwrap();
+        let conflict = NoteConflict {
+            error: super::super::ErrorBody {
+                code: super::super::ErrorCode::Conflict,
+                message: "x".into(),
+                fields: None,
+            },
+            conflict: Conflict {
+                base_version: 1,
+                head: note.clone(),
+                yours: "secret".into(),
+                regions: vec![ConflictRegion {
+                    line: 1,
+                    base: "secret".into(),
+                    head: "secret".into(),
+                    yours: "secret".into(),
+                }],
+                title: None,
+            },
+        };
+        let hit = NoteHit {
+            note: note.summary.clone(),
+            snippet: "secret".into(),
+            ranges: vec![],
+        };
+        let shown = format!("{note:?} {conflict:?} {hit:?}");
+        assert!(!shown.contains("secret"), "{shown}");
     }
 }

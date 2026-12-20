@@ -1775,7 +1775,8 @@ paths:
           current note (with its body and `updated_by`), the text the client sent, the overlapping regions and the
           title clash. Nothing is saved; to resolve, send the chosen text and title with `base_version` set to
           `conflict.head.version`. When either side is more than 2,000 line edits from the base, Core doesn't diff
-          it: the whole note comes back as one region (line 1).
+          it: `regions` is one region at line 1 with empty `base`, `head` and `yours` (the whole note); pick between
+          `conflict.head.body` and `conflict.yours`. Only this case sends a region with all three texts empty.
 
         A body without a change saves nothing and answers the note. Line endings are stored as `\n`. Says `note.updated`.
       requestBody:
@@ -1960,7 +1961,7 @@ paths:
         what it is, so renaming it keeps it; Core's own text when it was deleted), and says `note.created`. Ask with
         the client's own date: Core can't know the person's time zone.
       parameters:
-        - { name: date, in: query, description: "YYYY-MM-DD; Core's UTC date when left out", schema: { type: string, format: date } }
+        - { name: date, in: query, description: "YYYY-MM-DD; Core's UTC date when left out. Anything else, malformed or not a day on the calendar, is a 422 at `date`", schema: { type: string, format: date } }
         - { name: template_id, in: query, description: "A note of the Templates folder (Settings → Lore → Today note)", schema: { type: string } }
       responses:
         "200":
@@ -1968,7 +1969,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Note" }
-        "400": { description: "date isn't a calendar day as YYYY-MM-DD (an Error, code bad_request)" }
         "422": { $ref: "#/components/responses/Invalid" }
 
   /lore/trash:
@@ -2641,7 +2641,7 @@ components:
         body: { type: string, maxLength: 1000000 }
         folder_id: { type: string, description: "A live folder; none when left out" }
         template_id: { type: string, description: "A note of the Templates folder" }
-        date: { type: string, format: date, description: "The client's own date (YYYY-MM-DD), for a template's `{{date}}`; Core's UTC date when left out" }
+        date: { type: string, format: date, description: "The client's own date (YYYY-MM-DD), for a template's `{{date}}`; Core's UTC date when left out. Anything else is a 422 at `date`, as on `/lore/today`" }
         pinned: { type: boolean, default: false }
     EditNote:
       type: object
