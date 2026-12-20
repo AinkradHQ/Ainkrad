@@ -73,6 +73,8 @@ final class LoreModel {
 
     /// Whether AI Sessions may use the notes (Settings → Apps → Lore); nil until Core said.
     var aiAccess: Bool?
+    /// The switch's change on its way to Core; a newer change cancels it, so its late reply is ignored.
+    @ObservationIgnored var aiAccessChange: Task<Void, Never>?
 
     var drawerShown = false
     var drawerPinned: Bool { didSet { defaults.set(drawerPinned, forKey: Prefs.loreDrawerPinned.key) } }

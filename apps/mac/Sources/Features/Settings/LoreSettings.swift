@@ -62,8 +62,12 @@ struct LoreSettings: View {
             ) {
                 SwitchLine(
                     title: "AI Sessions can read and write notes",
-                    sub: "They search, read and change notes with their notes tools; History names the session.",
-                    isOn: Binding(get: { lore.aiAccess ?? true }, set: { lore.setAIAccess($0) }))
+                    sub:
+                        "For AI Sessions started from now on; off also stops the ones running. History names each session.",
+                    isOn: Binding(get: { lore.aiAccess ?? true }, set: { lore.setAIAccess($0) })
+                )
+                // Until Core says how it is set.
+                .disabled(lore.aiAccess == nil)
             }
         }
         .task { await lore.loadAIAccess() }

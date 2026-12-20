@@ -27,6 +27,10 @@ final class FakeLoreSource: LoreSource {
     /// Opens of these notes wait until `releaseNote`.
     var holdNotes: Set<String> = []
     @ObservationIgnored private var noteGates: [String: CheckedContinuation<Void, Never>] = [:]
+    /// AI access replies wait until `releaseAIAccess`.
+    var holdAIAccess = false
+    @ObservationIgnored private var aiGates: [CheckedContinuation<Void, Never>] = []
+    var heldAIAccess: Int { aiGates.count }
     /// The bodies saved, in the order they reached the data.
     private(set) var saved: [(id: String, body: String, base: Int)] = []
 
@@ -198,8 +202,14 @@ final class FakeLoreSource: LoreSource {
 
     func setAIAccess(_ on: Bool) async throws(CoreError) -> Bool {
         try calls.call("ai access \(on)")
-        return try await data.setAIAccess(on)
+        // Core takes changes in the order sent; only the replies are held.
+        let answer = try await data.setAIAccess(on)
+        if holdAIAccess { await withCheckedContinuation { aiGates.append($0) } }
+        return answer
     }
+
+    /// Lets the held AI access reply at `index` go on.
+    func releaseAIAccess(_ index: Int) { aiGates.remove(at: index).resume() }
 }
 
 /// Waits until `condition` holds (at most `seconds`), instead of a fixed sleep; false when it never did.

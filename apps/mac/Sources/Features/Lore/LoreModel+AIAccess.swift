@@ -16,10 +16,13 @@ extension LoreModel {
     func setAIAccess(_ on: Bool) {
         let before = aiAccess
         aiAccess = on
-        Task {
+        aiAccessChange?.cancel()
+        aiAccessChange = Task {
             do throws(CoreError) {
-                aiAccess = try await source.setAIAccess(on)
+                let answer = try await source.setAIAccess(on)
+                if !Task.isCancelled { aiAccess = answer }
             } catch {
+                guard !Task.isCancelled else { return }
                 aiAccess = before
                 showToast(ToastItem("Unable to change notes for AI Sessions. \(error.line)", kind: .error))
             }
