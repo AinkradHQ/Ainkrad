@@ -4,7 +4,7 @@ import Testing
 
 @testable import AinkradUI
 
-/// The parts Lore added (a slide-over, a palette row with a matched line, a selected button) leave every other
+/// The parts Lore added (a slide-over, a palette row with a matched line) leave every other
 /// caller as it was.
 @MainActor
 struct SlideOverAndCommandRowTests {
@@ -16,22 +16,6 @@ struct SlideOverAndCommandRowTests {
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         return try #require(rep.representation(using: .png, properties: [:]))
-    }
-
-    /// A button that isn't selected draws as before; selected, a plain one lights; a prominent one never changes.
-    @Test func aSelectedButtonLightsOnlyWhenAsked() throws {
-        let size = CGSize(width: 160, height: MacSize.controlMd)
-        func button(_ kind: CoreButtonKind, _ selected: Bool? = nil) -> some View {
-            Button("Outline", systemImage: "list.bullet") {}
-                .buttonStyle(
-                    selected.map { CoreButtonStyle(kind, size: .small, selected: $0) }
-                        ?? CoreButtonStyle(kind, size: .small))
-        }
-        let plain = try png(button(.plain), size: size)
-        #expect(plain == (try png(button(.plain, false), size: size)))
-        #expect(plain != (try png(button(.plain, true), size: size)))
-        let prominent = try png(button(.prominent), size: size)
-        #expect(prominent == (try png(button(.prominent, true), size: size)))
     }
 
     /// The pixel 3 pt in from the left edge, halfway down, of a view at its own size: inside a button's fill, clear of
@@ -172,5 +156,26 @@ struct SlideOverAndCommandRowTests {
         #expect(lit.count == 1 && String(marked[lit.first!.range].characters) == "back")
         let link = CoreCommandRow.marked("See Harbor", [4..<10], style: .underline)
         #expect(link.runs.contains { $0.underlineStyle == .single && $0.backgroundColor == nil })
+    }
+
+    /// Inside an island the panel is a plain well: no second frame (rim, shadow) inside the first.
+    @Test func aNestedSlideOverIsAWellNotAnIsland() throws {
+        let size = CGSize(width: 400, height: 200)
+        func over(_ nested: Bool) -> some View {
+            CoreSlideOver(id: 1, width: 160, inset: Space.s2, nested: nested) {
+                Color.clear
+            } panel: { _ in
+                Color.clear
+            }
+        }
+        #expect(try png(over(true), size: size) != png(over(false), size: size))
+        #expect(
+            try png(over(false), size: size)
+                == png(
+                    CoreSlideOver(id: 1, width: 160, inset: Space.s2) {
+                        Color.clear
+                    } panel: { _ in
+                        Color.clear
+                    }, size: size))
     }
 }

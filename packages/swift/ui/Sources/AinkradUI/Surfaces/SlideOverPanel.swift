@@ -9,16 +9,20 @@ public struct CoreSlideOver<ID: Hashable, Content: View, Panel: View>: View {
     let compact: Bool
     let width: CGFloat
     let inset: CGFloat
+    let nested: Bool
     let content: Content
     let panel: (ID) -> Panel
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     /// `width` is the panel's beside the content; `inset` its margin from the edges it sits on (the content's gap too).
+    /// `nested`: the slide-over sits inside an island already (Lore's page), so the panel is a plain well, not a second
+    /// framed island (the glass frame is for outer surfaces only).
     public init(
-        id: ID?, compact: Bool = false, width: CGFloat, inset: CGFloat = Space.s4,
+        id: ID?, compact: Bool = false, width: CGFloat, inset: CGFloat = Space.s4, nested: Bool = false,
         @ViewBuilder content: () -> Content, @ViewBuilder panel: @escaping (ID) -> Panel
     ) {
         self.id = id
+        self.nested = nested
         self.compact = compact
         self.width = width
         self.inset = inset
@@ -49,6 +53,18 @@ public struct CoreSlideOver<ID: Hashable, Content: View, Panel: View>: View {
             panel(id).id(id).transition(.opacity)
         }
         .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: id)
-        .coreIsland()
+        .modifier(SlideOverSurface(nested: nested))
+    }
+}
+
+/// An island on its own, a well inside one.
+private struct SlideOverSurface: ViewModifier {
+    let nested: Bool
+    func body(content: Content) -> some View {
+        if nested {
+            content.clipShape(coreShape(Radius.pane)).coreWell(radius: Radius.pane)
+        } else {
+            content.coreIsland()
+        }
     }
 }

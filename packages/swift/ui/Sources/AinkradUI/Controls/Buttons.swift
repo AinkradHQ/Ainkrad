@@ -27,24 +27,18 @@ public struct CoreButtonStyle: ButtonStyle {
     let size: CoreButtonSize
     let busy: Bool
     let segment: ButtonSegment
-    let selected: Bool
-    /// `selected` lights a plain or secondary button with the selection fill, for one that is on (an open panel's icon).
-    public init(
-        _ kind: CoreButtonKind = .secondary, size: CoreButtonSize = .medium, busy: Bool = false, selected: Bool = false
-    ) {
-        self.init(kind, size: size, busy: busy, segment: .whole, selected: selected)
+    public init(_ kind: CoreButtonKind = .secondary, size: CoreButtonSize = .medium, busy: Bool = false) {
+        self.init(kind, size: size, busy: busy, segment: .whole)
     }
-    init(_ kind: CoreButtonKind, size: CoreButtonSize, busy: Bool, segment: ButtonSegment, selected: Bool = false) {
+    init(_ kind: CoreButtonKind, size: CoreButtonSize, busy: Bool, segment: ButtonSegment) {
         self.kind = kind
         self.size = size
         self.busy = busy
         self.segment = segment
-        self.selected = selected
     }
     public func makeBody(configuration: Configuration) -> some View {
         CoreControlStyle { label, state in
-            CoreButtonBody(
-                label: label, state: state, kind: kind, size: size, busy: busy, segment: segment, selected: selected)
+            CoreButtonBody(label: label, state: state, kind: kind, size: size, busy: busy, segment: segment)
         }
         .makeBody(configuration: configuration)
     }
@@ -65,7 +59,6 @@ private struct CoreButtonBody<Label: View>: View {
     let size: CoreButtonSize
     let busy: Bool
     let segment: ButtonSegment
-    var selected = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.coreKeycap) private var keycap
     @Environment(\.corePalette) private var palette
@@ -86,7 +79,7 @@ private struct CoreButtonBody<Label: View>: View {
         .frame(minHeight: size.height)
         .padding(.horizontal, size == .small ? Space.s2 : Space.s3)
         .background {
-            ButtonFill(kind: kind, radius: size.radius, hover: state.hover, segment: segment, selected: selected)
+            ButtonFill(kind: kind, radius: size.radius, hover: state.hover, segment: segment)
         }
         .modifier(SegmentStates(state: state, radius: size.radius, segment: segment))
         .coreDimWhenDisabled(enabled)
@@ -108,18 +101,9 @@ private struct ButtonFill: View {
     let radius: CGFloat
     let hover: Bool
     var segment = ButtonSegment.whole
-    var selected = false
 
     var body: some View {
         let shape = segment.shape(radius)
-        if selected && (kind == .plain || kind == .secondary) {
-            shape.fill(GlassInk.selection)
-        } else {
-            fill(shape)
-        }
-    }
-
-    @ViewBuilder private func fill(_ shape: AnyShape) -> some View {
         switch kind {
         case .prominent: shape.fill(palette.accent.buttonFill.opacity(hover ? 0.9 : 1))
         case .danger: shape.fill(GlassInk.red.opacity(hover ? 0.9 : 1))

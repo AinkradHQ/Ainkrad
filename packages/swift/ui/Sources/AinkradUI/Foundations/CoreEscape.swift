@@ -54,6 +54,16 @@ public final class CoreEscape {
         #endif
     }
 
+    #if os(macOS)
+    /// A text editor has the keyboard: a field, a text view, or a web page (all take text through the input method).
+    public static func isTextEditor(_ responder: NSResponder?) -> Bool { responder is any NSTextInputClient }
+
+    /// An input method is composing in it (Japanese, Chinese): Esc is the composition's until it is done.
+    static func composing(_ responder: NSResponder?) -> Bool {
+        (responder as? any NSTextInputClient)?.hasMarkedText() ?? false
+    }
+    #endif
+
     private func install() {
         #if os(macOS)
         guard monitor == nil else { return }
@@ -61,8 +71,7 @@ public final class CoreEscape {
             guard e.keyCode == KeyCode.escape.rawValue,
                 e.modifierFlags.intersection([.command, .option, .control]).isEmpty
             else { return e }
-            // IME composition owns Esc until it is done.
-            if let text = e.window?.firstResponder as? NSTextView, text.hasMarkedText() { return e }
+            if Self.composing(e.window?.firstResponder) { return e }
             let window = e.window?.windowNumber
             return MainActor.assumeIsolated { handle(in: window) } ? nil : e
         }
