@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    devices, events, github, health, host_connections, hosts, link, logins, lore_folders,
+    backups, devices, events, github, health, host_connections, hosts, link, logins, lore_folders,
     lore_notes, lore_pages, lore_settings, me, pair, project_page, project_repos, projects,
     runners, session_actions, session_history, sessions, ssh_keys, terminals,
 };
@@ -28,6 +28,11 @@ pub fn routes(route: &mut Router) {
         .middleware(Authenticate::via::<AppTokens>())
         .group(|route| {
             route.post("/pair/codes", pair::store);
+            route.get("/core/backups", backups::index);
+            // A dump takes as long as the database is big.
+            route
+                .post("/core/backups", backups::store)
+                .middleware(Timeout::none());
             route.get("/devices", devices::index);
             route.patch("/devices/{device}", devices::update);
             route.delete("/devices/{device}", devices::destroy);

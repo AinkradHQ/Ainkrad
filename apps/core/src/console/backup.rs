@@ -1,123 +1,149 @@
-//! `backup [path]`: the whole database in pg_dump's custom format, for `pg_restore`.
+//! `backup`, `backups` and `restore`: Core's database backups, on the Core box (`ainkrad core …`).
 
-use std::os::unix::fs::OpenOptionsExt;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 
-use laravel::config::database::Source;
 use laravel::console::{Console, command};
 
+use crate::backups::{self, Backups, Restore};
 use crate::config::core::Core;
 
-/// Back up the database with pg_dump (custom format; restore with pg_restore).
+/// Back up the database now (pg_dump, custom format), into the backups folder.
 #[command("backup")]
-async fn backup(
-    /// Where to write it. Default: storage/backups/core-<date-time>.dump
-    path: Option<PathBuf>,
-    console: &mut Console,
-) -> laravel::Result<u8> {
-    let config = laravel::config();
-    let database = &config.database;
-    let Some(Source::Url(url)) = database
-        .connections
-        .get(&database.default)
-        .map(|connection| &connection.source)
-    else {
-        console.error("The database isn't set by a URL (DATABASE_URL), so pg_dump can't reach it.");
-        return Ok(1);
-    };
-    let path = path.unwrap_or_else(|| {
-        let now = laravel::now().strftime("%Y-%m-%d-%H%M%S");
-        config.app.storage_path(format!("backups/core-{now}.dump"))
-    });
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    // It holds token hashes and the encrypted logins: made 0600 before pg_dump writes to it.
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)?;
-    let pg_dump = config.section::<Core>().pg_dump.clone();
-    let (url, password) = without_password(url);
-    let mut command = tokio::process::Command::new(&pg_dump);
-    command
-        .args(["--format=custom", "--no-owner", "--file"])
-        .arg(&path)
-        .arg(format!("--dbname={url}"));
-    // Not in the arguments, where any user on the box could read it with ps.
-    if let Some(password) = password {
-        command.env("PGPASSWORD", password);
-    }
-    let status = command.status().await;
-    if !status.as_ref().is_ok_and(std::process::ExitStatus::success) {
-        let _ = std::fs::remove_file(&path);
-    }
-    match status {
-        Ok(status) if status.success() => {
-            console.success(format!("Backed up to {}", path.display()));
+async fn backup(console: &mut Console) -> laravel::Result<u8> {
+    let backups = Backups::from_config();
+    match backups::run(&backups).await {
+        Ok(made) => {
+            console.success(format!(
+                "Backed up to {}",
+                backups.dir.join(&made.name).display()
+            ));
             console.note(
-                "Restore it with",
-                format!("pg_restore --clean --dbname=<url> {}", path.display()),
+                "Restore it on this box, with Core stopped",
+                format!("ainkrad core restore {}", made.name),
             );
             Ok(0)
         }
-        Ok(status) => {
-            console.error(format!("pg_dump failed ({status})."));
-            Ok(1)
-        }
         Err(error) => {
-            console.error(format!(
-                "`{pg_dump}` didn't run: {error}. Install the PostgreSQL client tools, or set PG_DUMP."
-            ));
+            console.error(format!("Couldn't back up: {error}"));
             Ok(1)
         }
     }
 }
 
-/// The URL without its password, and the password, decoded: `postgres://user:pass@host/db`.
-fn without_password(url: &str) -> (String, Option<String>) {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return (url.to_owned(), None);
-    };
-    let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(authority_end);
-    let Some((userinfo, host)) = authority.rsplit_once('@') else {
-        return (url.to_owned(), None);
-    };
-    let Some((user, password)) = userinfo.split_once(':') else {
-        return (url.to_owned(), None);
-    };
-    let password = percent_encoding::percent_decode_str(password)
-        .decode_utf8_lossy()
-        .into_owned();
-    (format!("{scheme}://{user}@{host}{tail}"), Some(password))
+/// List the backups in the backups folder, newest first.
+#[command("backups")]
+async fn list(console: &mut Console) -> laravel::Result<u8> {
+    let index = backups::index(&Backups::from_config());
+    if index.backups.is_empty() {
+        console.line(format!("No backups yet in {}.", index.folder));
+    } else {
+        console.table(
+            ["Name", "Size", "Made"],
+            index.backups.iter().map(|backup| {
+                [
+                    backup.name.clone(),
+                    size(backup.size),
+                    backup.created_at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
+                ]
+            }),
+        );
+    }
+    if let Some(last) = index.last.filter(|last| !last.ok) {
+        console.warn(format!(
+            "The last backup failed ({}): {}",
+            last.at.strftime("%Y-%m-%d %H:%M UTC"),
+            last.error.unwrap_or_default()
+        ));
+    }
+    console.note(
+        "Kept",
+        format!(
+            "the newest {} daily backups in {}; safety copies until you delete them",
+            index.keep, index.folder
+        ),
+    );
+    Ok(0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::without_password;
+/// Replace the database with a backup: Core must be stopped; a safety backup is made first.
+#[command("restore")]
+async fn restore(
+    /// The backup: a file, or a name in the backups folder (see `backups`).
+    file: PathBuf,
+    /// Don't ask for the typed confirmation.
+    #[arg(long)]
+    yes: bool,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let config = laravel::config();
+    let core = config.section::<Core>();
+    let backups = Backups::from_config();
+    let file = if file.is_file() {
+        file
+    } else {
+        backups.dir.join(&file)
+    };
+    console.warn(format!(
+        "This replaces everything in Core's database (notes, hosts, keys, logins, sessions) with {}.",
+        file.display()
+    ));
+    if !yes {
+        let answer = console.ask("Type restore to go on").default("").await?;
+        if answer.trim() != "restore" {
+            console.error(
+                "Nothing was changed. Type restore, or pass --yes, to replace the database.",
+            );
+            return Ok(1);
+        }
+    }
+    let plan = Restore {
+        backups,
+        pg_restore: core.pg_restore.clone(),
+        psql: core.psql.clone(),
+        core: serving_at(&config.server.host, config.server.port),
+    };
+    let safety = match backups::restore(&plan, &file).await {
+        Ok(safety) => safety,
+        Err(error) => {
+            console.error(error);
+            return Ok(1);
+        }
+    };
+    let safety = plan.backups.dir.join(&safety.name);
+    console.success(format!("Restored {}.", file.display()));
+    console.note("The database from before", safety.display().to_string());
+    // An older backup has an older schema: bring it up to this Core's now, not at the next start.
+    let migrated = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .args(["migrate", "--force"])
+            .status()
+    });
+    if !migrated.is_ok_and(|status| status.success()) {
+        console.error(format!(
+            "The migrations failed after the restore. To go back: ainkrad core restore {}",
+            safety.display()
+        ));
+        return Ok(1);
+    }
+    console.success("Migrated. Start Core again.");
+    Ok(0)
+}
 
-    #[test]
-    fn the_password_leaves_the_url() {
-        assert_eq!(
-            without_password("postgres://app:s%40cret:x@db.local:5432/ainkrad?sslmode=require"),
-            (
-                "postgres://app@db.local:5432/ainkrad?sslmode=require".to_owned(),
-                Some("s@cret:x".to_owned())
-            )
-        );
-        assert_eq!(
-            without_password("postgres://postgres@127.0.0.1/ainkrad"),
-            ("postgres://postgres@127.0.0.1/ainkrad".to_owned(), None)
-        );
-        assert_eq!(
-            without_password("postgres:///ainkrad?host=/var/run/postgresql"),
-            (
-                "postgres:///ainkrad?host=/var/run/postgresql".to_owned(),
-                None
-            )
-        );
+/// Where Core listens, as a client reaches it (0.0.0.0 and :: are reached on loopback).
+fn serving_at(host: &str, port: u16) -> Option<SocketAddr> {
+    let host = match host {
+        "0.0.0.0" | "" => "127.0.0.1",
+        "::" => "::1",
+        host => host,
+    };
+    (host, port).to_socket_addrs().ok()?.next()
+}
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => format!("{:.1} KB", bytes as f64 / 1e3),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
     }
 }
