@@ -1,8 +1,8 @@
 import Foundation
 
 /// Text typed in Lore and not yet saved in Core, one note per file: what "Saved on this Mac" means. Each edit is written
-/// at once (atomically) to `Application Support/Ainkrad/Lore/pending/<id>.json`, read back at launch, and removed once
-/// Core has it.
+/// at once (atomically) to `Application Support/Ainkrad/Lore/pending/<app>/<core>/<id>.json`, read back at launch, and
+/// removed once Core has it. One folder per app copy and per Core, so text typed for one Core never goes to another.
 struct PendingStore: Sendable {
     /// One note's unsaved text: the body, the version it was edited from, and that version's text (the merge base).
     struct Entry: Codable, Equatable, Sendable {
@@ -15,18 +15,23 @@ struct PendingStore: Sendable {
 
     let folder: URL?
 
-    /// The app's own folder; nil keeps nothing on disk (a preview).
-    static var standard: PendingStore {
+    /// This app copy's folder for the Core at `core` (its address); no Core keeps nothing on disk.
+    static func standard(core: String?, bundle: String? = Bundle.main.bundleIdentifier) -> PendingStore {
+        guard let core else { return PendingStore(folder: nil) }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        return PendingStore(folder: support?.appending(path: "Ainkrad/Lore/pending", directoryHint: .isDirectory))
+        let path = "Ainkrad/Lore/pending/\(safe(bundle ?? "app"))/\(safe(core))"
+        return PendingStore(folder: support?.appending(path: path, directoryHint: .isDirectory))
+    }
+
+    /// A name that can be one file or folder: as it is when it only has letters, digits, `_`, `-` and `.`; else its hex.
+    static func safe(_ name: String) -> String {
+        name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "." } && !name.hasPrefix(".")
+            ? name : Data(name.utf8).map { String(format: "%02x", $0) }.joined()
     }
 
     private func file(_ id: String) -> URL? {
-        // Ids are Core's (`not_…`); anything else that can't name a file is kept by its hex.
-        let safe =
-            id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
-            ? id : Data(id.utf8).map { String(format: "%02x", $0) }.joined()
-        return folder?.appending(path: "\(safe).json")
+        // Ids are Core's (`not_…`).
+        folder?.appending(path: "\(Self.safe(id)).json")
     }
 
     /// Writes one entry; a failure is returned, never thrown away (the caller says the text isn't kept).

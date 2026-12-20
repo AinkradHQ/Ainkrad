@@ -64,7 +64,8 @@ struct LorePage: View {
     @ViewBuilder private var page: some View {
         if let id = model.currentID {
             NoteWebEditor(
-                noteID: id, markdown: model.text, theme: theme, notes: model.linkNotes, diff: diff, onEvent: handle
+                noteID: id, markdown: model.text, theme: theme, notes: model.linkNotes, diff: diff, onEvent: handle,
+                afterDocument: model.afterDocument
             )
             .mask(fade)
         }

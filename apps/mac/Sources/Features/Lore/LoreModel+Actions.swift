@@ -97,14 +97,32 @@ extension LoreModel {
     }
 
     /// The notes a `[[` link can reach, with their folders: the page ranks them itself, and a link to a title not
-    /// among them shows as missing.
+    /// among them shows as missing. The open note is among them (a note may link to itself); the page leaves it out of
+    /// its pickers.
     var linkNotes: [NoteEditorNote] {
-        writing.filter { $0.id != currentID }.map { note in
+        writing.map { note in
             NoteEditorNote(title: note.title, folder: folder(note.folderID)?.name)
         }
     }
 
     // MARK: Trash
+
+    /// What ⌘⌫ moves to Trash: the focused card or drawer row; else, on the page, its note. In All Notes or Trash with
+    /// nothing focused, nothing: the open note isn't on screen there.
+    var trashTarget: String? {
+        if place == .trash { return nil }
+        if let focusedNote, note(focusedNote) != nil { return focusedNote }
+        return place == .page ? currentID : nil
+    }
+
+    /// A card or a drawer row took or lost keyboard focus.
+    func focus(_ id: String, _ focused: Bool) {
+        if focused {
+            focusedNote = id
+        } else if focusedNote == id {
+            focusedNote = nil
+        }
+    }
 
     /// Move to Trash (⌘⌫, the Note menu, the drawer's and All Notes' right-click): gone at once, with Undo. The open
     /// note leaves the page at once too (`leave`).
@@ -225,12 +243,18 @@ extension LoreModel {
 
     /// Rename: the title is the note's first heading, so the page opens with its words selected to type over.
     func rename(_ id: String) {
-        open(id)
-        Task {
-            // The note's editor is in place once the page shows it.
-            try? await Task.sleep(for: .milliseconds(150))
+        if id == currentID, place == .page {
             toEditor(.selectTitle)
+            return
         }
+        // Sent right behind the note's document (`afterDocument`), however long it takes to load.
+        selectTitleOf = id
+        open(id)
+    }
+
+    /// What the page sends right after a note's document: Rename's title selection, until the person types.
+    func afterDocument(_ id: String) -> [NoteEditorCommand] {
+        selectTitleOf == id ? [.selectTitle] : []
     }
 
     /// Link on an unlinked mention: the mentioning note gets `[[title]]` where it said the title.

@@ -19,6 +19,7 @@ final class CoreLoreSource: LoreSource, CoreSourced {
     var trash: [NoteItem] { stores.trashedNotes.records.map { NoteItem($0) } }
     var folders: [NoteFolder] { stores.noteFolders.records.map(NoteFolder.init) }
     var loaded: Bool { stores.notes.loaded }
+    var reachable: Bool? { stores.reachable }
 
     /// A note Core answered with: into the live list at once (a trashed one leaves it).
     private func took(_ note: Note) -> NoteItem {

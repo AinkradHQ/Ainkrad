@@ -12,7 +12,7 @@ final class NoteSaver {
     typealias Entry = PendingStore.Entry
 
     let source: any LoreSource
-    let store: PendingStore
+    private(set) var store: PendingStore
     /// Unsaved text per note, kept on disk too.
     private(set) var pending: [String: Entry]
     private(set) var states: [String: LoreModel.SaveState] = [:]
@@ -46,6 +46,25 @@ final class NoteSaver {
     }
 
     func isSending(_ id: String) -> Bool { inFlight.contains(id) }
+
+    /// Keeps text in `store` from now on (another Core's folder): what was kept for the old one stays in its folder,
+    /// for when this Mac talks to it again, and is never sent here.
+    func use(_ store: PendingStore) {
+        guard store.folder != self.store.folder else { return }
+        timers.values.forEach { $0.cancel() }
+        timers = [:]
+        retryable = []
+        self.store = store
+        pending = store.load()
+        states = [:]
+        problems = [:]
+        conflicts = [:]
+        merges = [:]
+        for id in pending.keys { states[id] = .saving }
+    }
+    /// A failed save of this note will be tried again on its own (offline, a server hiccup); a refusal or an overlap
+    /// won't.
+    func retries(_ id: String) -> Bool { retryable.contains(id) }
 
     // MARK: Editing
 

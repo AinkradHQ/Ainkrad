@@ -55,6 +55,10 @@ final class FakeLoreSource: LoreSource {
     var trash: [NoteItem] { data.trash }
     var folders: [NoteFolder] { data.folders }
     var loaded: Bool { data.loaded }
+    var reachable: Bool? {
+        get { data.reachable }
+        set { data.reachable = newValue }
+    }
 
     func note(_ id: String) async throws(CoreError) -> NoteItem {
         try calls.call("note \(id)")
@@ -73,8 +77,12 @@ final class FakeLoreSource: LoreSource {
     /// Whether an open of `id` is waiting.
     func isHoldingNote(_ id: String) -> Bool { noteGates[id] != nil }
 
+    /// Every today's-note call fails with this while set (a Core down, or without Lore, for as long as a shot needs).
+    var todayFails: CoreError?
+
     func today(template: String?) async throws(CoreError) -> NoteItem {
         try calls.call("today" + (template.map { " \($0)" } ?? ""))
+        if let todayFails { throw todayFails }
         return try await data.today(template: template)
     }
 

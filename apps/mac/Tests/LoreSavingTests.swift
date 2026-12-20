@@ -288,7 +288,6 @@ struct LoreSavingTests {
             model.newNote()
             model.createLinked("Load test results")
             model.edit("typed anyway")
-            model.openToday()
             try? await Task.sleep(for: .milliseconds(50))
             #expect(!source.asked.contains { $0.hasPrefix("create") || $0.hasPrefix("save") })
             #expect(source.asked.filter { $0.hasPrefix("today") }.count == 1, "no second try on its own")

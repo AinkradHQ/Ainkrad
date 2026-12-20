@@ -5,10 +5,14 @@ import Foundation
 /// The page and its saver (`NoteSaver`): typing hands the text over, the saver says when Core's text moved on, and the
 /// overlap sheet resolves against the page's text now.
 extension LoreModel {
+    /// The open note's failed save will be tried again on its own ("Couldn't save"'s hover says which).
+    var saveRetries: Bool { currentID.map(saver.retries) ?? false }
+
     /// The page's text changed (typing, a tool, a checkbox).
     func edit(_ new: String) {
         // A note on its way to Trash takes no more edits: the page's last words for it were saved before the trash.
         guard new != text, let id = currentID, !coreLacksLore, !hidden.contains(id) else { return }
+        selectTitleOf = nil
         setText(new)
         lastEditAt = .now
         firstRun = false

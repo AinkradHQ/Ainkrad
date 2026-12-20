@@ -14,8 +14,14 @@ extension LoreModel {
 
     /// Lore on any source (`-shellPreview` passes the made-up one).
     static func wired(shell: ShellModel, source: any LoreSource) -> LoreModel {
-        // The test host never touches the person's unsaved notes on disk.
-        let lore = LoreModel(source: source, pending: AinkradMacApp.isTesting ? PendingStore(folder: nil) : .standard)
+        // Unsaved text is kept per app copy and per Core; the test host never touches the person's notes on disk.
+        let pending = { () -> PendingStore in
+            AinkradMacApp.isTesting
+                ? PendingStore(folder: nil)
+                : .standard(core: UserDefaults.standard.string(forKey: CoreAccount.endpointKey))
+        }
+        let lore = LoreModel(source: source, pending: pending())
+        lore.currentPending = pending
         lore.showToast = { [shell] toast in shell.toast = toast }
         shell.loreAction = { [lore] action in lore.run(action) }
         return lore

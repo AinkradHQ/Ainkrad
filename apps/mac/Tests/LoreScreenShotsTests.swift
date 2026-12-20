@@ -172,11 +172,18 @@ struct LoreScreenShotsTests {
                 night: night)
             // A Core older than Lore: one state with Retry.
             let old = FakeLoreSource()
-            old.failNext = .unexpected(status: 404)
+            old.todayFails = .unexpected(status: 404)
             let lacking = LoreModel(source: old, defaults: Scratch().defaults, pending: .memory)
             lacking.start()
             await until { lacking.coreLacksLore }
             try await draw(screen(lacking), "60-core-without-lore", width: 1400, night: night)
+            // Core can't be reached when Lore opens: the offline state, never a lone top bar (audit 2, L-2).
+            let away = FakeLoreSource()
+            away.todayFails = .unreachable
+            let offline = LoreModel(source: away, defaults: Scratch().defaults, pending: .memory)
+            offline.start()
+            await until { offline.todayFailed }
+            try await draw(screen(offline), "61-core-unreachable", width: 1400, night: night)
         }
     }
 }

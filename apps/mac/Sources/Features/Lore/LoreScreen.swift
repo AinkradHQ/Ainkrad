@@ -40,6 +40,9 @@ struct LoreScreen: View {
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
         .onAppear { model.start() }
+        // Core back, or Lore back in front: what couldn't open before (today's note, a Core without Lore) is asked again.
+        .onChange(of: model.source.reachable) { if model.source.reachable == true { model.recover() } }
+        .onChange(of: focused) { if focused { model.recover() } }
         .onChange(of: model.source.notes.first { $0.id == model.currentID }?.version) { model.heardChange() }
         .onChange(of: model.source.notes.count + model.source.trash.count + model.source.folders.count) {
             model.reconcile()
@@ -48,8 +51,9 @@ struct LoreScreen: View {
             guard press.modifiers.held == .command, focused, !(NSApp.keyWindow?.firstResponder is NSText) else {
                 return .ignored
             }
-            if model.place == .trash { return .ignored }
-            model.trashNote()
+            // Only what is on screen: the selected card or row, or the page's note; never a note out of sight.
+            guard let id = model.trashTarget else { return .ignored }
+            model.trashNote(id)
             return .handled
         }
         .coreEscape(active: focused) { model.escape() }
@@ -66,6 +70,20 @@ struct LoreScreen: View {
                 framed: false
             )
             .frame(maxWidth: LoreLayout.emptyCard)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .coreIsland()
+        } else if model.place == .page, model.currentID == nil {
+            // No note yet: today's is on its way, or Core can't be reached (it opens once Core is back).
+            Group {
+                if model.todayFailed {
+                    CoreStateCard(
+                        symbol: "bolt.horizontal", title: "Unable to reach Core",
+                        line: "Your notes live in Core. Today’s note opens as soon as it’s back.",
+                        primary: CoreAction("Try Again") { model.openToday() }, framed: false
+                    )
+                    .frame(maxWidth: LoreLayout.emptyCard)
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .coreIsland()
         } else {

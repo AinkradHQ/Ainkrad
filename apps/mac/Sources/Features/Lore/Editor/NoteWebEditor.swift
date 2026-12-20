@@ -134,9 +134,11 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
 /// The web view as the app wants it: its own short context menu, and the Edit menu's Undo and Redo on the editor's
 /// history.
 final class NoteWebView: WKWebView {
-    /// WebKit's items that mean "a browser" (reload, open in a new window, download, inspect), never a note.
-    private static let browserItems: Set<String> = [
-        "WKMenuItemIdentifierReload", "WKMenuItemIdentifierGoBack", "WKMenuItemIdentifierGoForward",
+    /// WebKit's items that mean "a browser" (reload, open a link, open in a new window, download, inspect), never a
+    /// note. Open Link does nothing here (its navigation is cancelled): ⌘-click opens a link.
+    static let browserItems: Set<String> = [
+        "WKMenuItemIdentifierReload", "WKMenuItemIdentifierOpenLink", "WKMenuItemIdentifierGoBack",
+        "WKMenuItemIdentifierGoForward",
         "WKMenuItemIdentifierOpenLinkInNewWindow", "WKMenuItemIdentifierDownloadLinkedFile",
         "WKMenuItemIdentifierOpenImageInNewWindow", "WKMenuItemIdentifierDownloadImage",
         "WKMenuItemIdentifierOpenFrameInNewWindow", "WKMenuItemIdentifierOpenMediaInNewWindow",
@@ -199,6 +201,8 @@ struct NoteWebEditor: NSViewRepresentable {
     var diff: NoteEditorDiff?
     var host: NoteEditorHost = .shared
     var onEvent: (NoteEditorEvent) -> Void = { _ in }
+    /// Commands that go right behind a note's document, in the same queue (Rename's title selection).
+    var afterDocument: (String) -> [NoteEditorCommand] = { _ in [] }
 
     final class Coordinator {
         var document: (id: String, markdown: String)?
@@ -239,6 +243,7 @@ struct NoteWebEditor: NSViewRepresentable {
         if newDocument {
             c.document = (noteID, markdown)
             commands.append(.setDocument(noteID: noteID, markdown: markdown))
+            commands += afterDocument(noteID)
         }
         // A new document puts the note back on the page: a version being looked at goes on top again.
         if c.diff != diff || (newDocument && diff != nil) {

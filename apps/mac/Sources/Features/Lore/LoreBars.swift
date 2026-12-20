@@ -2,7 +2,8 @@ import AinkradUI
 import SwiftUI
 
 /// The page's top bar (the mockup's `.btop`): drawer, Back and Forward, `folder / note`, the save state, Outline ·
-/// Linked · History, the ⌘K field and New Note. Narrower than 760 pt, the folder name, ⌘K's words and the word count go.
+/// Linked · History, the ⌘K field and New Note. Narrower than 760 pt, or when the breadcrumb needs the room, the word
+/// count, ⌘K's words and the folder name go, in that order.
 struct LoreTopBar: View {
     let compact: Bool
     /// ⌘K's field is shorter, so the breadcrumb keeps its words.
@@ -13,6 +14,17 @@ struct LoreTopBar: View {
     @Environment(LoreModel.self) private var model
 
     var body: some View {
+        // The breadcrumb keeps its words longest: the word count goes first, then ⌘K's words, then the folder name;
+        // only then does the title truncate.
+        ViewThatFits(in: .horizontal) {
+            bar(folder: !compact, words: !compact, field: !compact)
+            bar(folder: !compact, words: false, field: !compact)
+            bar(folder: !compact, words: false, field: false)
+            bar(folder: false, words: false, field: false)
+        }
+    }
+
+    private func bar(folder: Bool, words: Bool, field: Bool) -> some View {
         HStack(spacing: Space.s2) {
             if drawerButton { LoreDrawerButton() }
             if !narrow {
@@ -25,11 +37,11 @@ struct LoreTopBar: View {
                     .disabled(!model.canGoForward)
                 }
             }
-            crumb
-            if !narrow || model.save == .offline || model.save == .failed { LoreSaveStatus(words: !compact) }
+            crumb(folder: folder)
+            if !narrow || model.save == .offline || model.save == .failed { LoreSaveStatus(words: words) }
             Spacer(minLength: Space.s2)
             panels
-            LorePaletteButton(compact: compact, width: medium ? LoreLayout.fieldMedium : LoreLayout.field)
+            LorePaletteButton(compact: !field, width: medium ? LoreLayout.fieldMedium : LoreLayout.field)
             NewNoteButton()
         }
         .frame(minHeight: MacSize.controlLg + Space.s3)
@@ -48,11 +60,11 @@ struct LoreTopBar: View {
         .padding(.trailing, Space.s1h)
     }
 
-    private var crumb: some View {
+    private func crumb(folder: Bool) -> some View {
         let crumb = model.crumb
         return HStack(spacing: Space.s1h) {
             Image(systemName: crumb.symbol).foregroundStyle(GlassInk.tertiary).accessibilityHidden(true)
-            if !compact {
+            if folder {
                 Text(crumb.folder).foregroundStyle(GlassInk.secondary)
                 Text("/").foregroundStyle(GlassInk.tertiary)
             }
@@ -118,7 +130,7 @@ struct LoreSaveStatus: View {
         switch model.save {
         case .offline:
             "Lore keeps every change on this Mac and sends it to Core when you are back online. Click to try now."
-        case .failed: "Lore tries again every 30 seconds. Click to try now."
+        case .failed: model.saveRetries ? "Lore tries again every 30 seconds. Click to try now." : LoreWords.refused
         default: "Saved in Core: on every Mac, the CLI and AI Sessions"
         }
     }

@@ -226,6 +226,8 @@ struct LoreCard: View {
     let wide: Bool
     let line: NoteHit?
     @Environment(LoreModel.self) private var model
+    /// Keyboard focus (Tab): the card ⌘⌫ moves to Trash.
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button {
@@ -264,6 +266,8 @@ struct LoreCard: View {
             .coreHoverLift(radius: Radius.pane)
         }
         .buttonStyle(CoreQuietPressStyle())
+        .focused($focused)
+        .onChange(of: focused) { model.focus(note.id, focused) }
         .scaleEffect(model.opening == note.id ? 0.97 : 1)
         .animation(Motion.out(0.16), value: model.opening)
         .accessibilityElement(children: .combine)

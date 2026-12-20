@@ -128,24 +128,28 @@ private struct LoreConflictSheet: View {
 }
 
 /// ⌘/ in Lore: its keys, in two columns.
-private struct LoreShortcutsSheet: View {
+struct LoreShortcutsSheet: View {
     @Environment(LoreModel.self) private var model
 
-    private let groups: [(String, [(String, String)])] = [
+    /// Lore's keys, then every key the editor binds (the editor guide's E3).
+    static let groups: [(String, [(String, String)])] = [
         (
             "Notes",
             [
                 ("⌘N", "New note"), (LoreKey.today.keys, "Today’s note"), ("⌘K", "Go to a note or search"),
                 (LoreKey.drawer.keys, "Show or hide the drawer"), ("⌘[  ⌘]", "Back · Forward"),
-                ("⌘⌫", "Move to Trash (in the drawer, All Notes)"), (LoreKey.findAll.keys, "Search in All Notes"),
+                ("⌘⌫", "Move to Trash"),
+                (LoreKey.findAll.keys, "Search in All Notes"), (LoreKey.linked.keys, "Linked notes"),
+                (LoreKey.history.keys, "History"), ("esc", "Close the top layer"),
             ]
         ),
         (
-            "Page",
+            "Writing",
             [
-                (LoreKey.linked.keys, "Linked notes"), (LoreKey.history.keys, "History"), ("⌘1 ⌘2 ⌘3", "Heading"),
-                ("⌘B", "Bold"), ("⇧⌘7 · ⇧⌘9", "List · Checklist"), ("⌥⌘C", "Code block"), ("[[", "Link to a note"),
-                ("esc", "Close the top layer"),
+                ("⌘B  ⌘I", "Bold · Italic"), ("⇧⌘X", "Strikethrough"), ("⌘E", "Inline code"),
+                ("⌘K", "Link (with text selected)"), ("⌘1 ⌘2 ⌘3", "Heading"), ("⇧⌘7 · ⇧⌘8", "Bulleted · Numbered list"),
+                ("⇧⌘9", "To-do list"), ("⌥⌘C", "Code block"), ("⌘D", "Duplicate the block"), ("/", "Insert a block"),
+                ("[[", "Link to a note"), ("⇧↩", "Line break"), ("⇥  ⇧⇥", "Indent · Outdent a list item"),
             ]
         ),
     ]
@@ -153,7 +157,7 @@ private struct LoreShortcutsSheet: View {
     var body: some View {
         CoreSheet("Keyboard shortcuts", symbol: nil, width: CoreSheetWidth.wide) {
             HStack(alignment: .top, spacing: Space.s6) {
-                ForEach(groups, id: \.0) { group, rows in
+                ForEach(Self.groups, id: \.0) { group, rows in
                     VStack(alignment: .leading, spacing: Space.s1h) {
                         Text(group).coreFont(size: MacTextSize.meta, weight: .semibold)
                             .foregroundStyle(GlassInk.tertiary)

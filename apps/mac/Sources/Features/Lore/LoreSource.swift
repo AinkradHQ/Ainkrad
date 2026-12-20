@@ -13,6 +13,8 @@ protocol LoreSource: AnyObject {
     var folders: [NoteFolder] { get }
     /// The first load finished: until then an empty list means "nobody knows yet".
     var loaded: Bool { get }
+    /// Whether Core can be reached: nil before the first try, false while the live link retries.
+    var reachable: Bool? { get }
 
     /// One note with its body.
     func note(_ id: String) async throws(CoreError) -> NoteItem

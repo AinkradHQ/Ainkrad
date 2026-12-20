@@ -11,6 +11,7 @@ final class PreviewLoreSource: LoreSource {
     var folders: [NoteFolder]
     var versionsByNote: [String: [(NoteVersion, String)]] = [:]
     let loaded = true
+    var reachable: Bool? = true
     @ObservationIgnored private var nextID = 0
     let now: Date
 

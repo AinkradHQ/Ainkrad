@@ -242,15 +242,17 @@ enum LoreWords {
 
     static func notes(_ n: Int) -> String { n == 1 ? "1 note" : "\(n) notes" }
     static func words(_ n: Int) -> String { n == 1 ? "1 word" : "\(n) words" }
+    /// "Couldn't save"'s hover when Core refused the save or it overlaps: nothing tries again on its own.
+    static let refused = "Core didn’t take this save, so Lore won’t try again on its own. Click to try now."
 
-    /// "+9, −4 words", "+2 words", "Created".
+    /// "+9, −4 words", "+2 words", "+1 word", "Created".
     static func changed(_ v: NoteVersion, first: Bool) -> String {
         if first || v.kind == .created { return "Created" }
         switch (v.wordsAdded, v.wordsRemoved) {
         case (0, 0): return "No change"
-        case (let a, 0): return "+\(a) words"
-        case (0, let r): return "−\(r) words"
-        case (let a, let r): return "+\(a), −\(r) words"
+        case (let a, 0): return "+" + words(a)
+        case (0, let r): return "−" + words(r)
+        case (let a, let r): return "+\(a), −" + words(r)
         }
     }
 

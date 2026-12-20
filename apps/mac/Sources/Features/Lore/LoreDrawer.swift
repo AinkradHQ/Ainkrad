@@ -78,7 +78,6 @@ struct LoreDrawer: View {
                 .scaleEffect(0.86)
                 .padding(.top, Space.s2)
         }
-        unfiled
         ForEach(model.folders) { folder in
             LoreFolderRow(folder: folder)
             if model.openFolders.contains(folder.id), !folder.isDaily {
@@ -100,6 +99,8 @@ struct LoreDrawer: View {
         if model.renamingFolder == LoreModel.newFolderID {
             LoreFolderField(symbol: "folder", initial: "Untitled folder")
         }
+        // The notes in no folder come after the folders (guide 2.3).
+        unfiled
     }
 
     /// The notes in no folder, as a group that opens like a folder.
@@ -110,7 +111,8 @@ struct LoreDrawer: View {
         } label: {
             LoreRowLabel(
                 symbol: "tray", title: "Notes", trailing: model.unfiled.isEmpty ? "" : "\(model.unfiled.count)",
-                chevron: open, drop: model.dropTarget == LoreModel.unfiledID)
+                on: model.place == .all && model.shelfFilter == .unfiled, chevron: open,
+                drop: model.dropTarget == LoreModel.unfiledID)
         }
         .buttonStyle(.plain)
         .help("Notes in no folder")
@@ -197,6 +199,8 @@ struct LoreNoteRow: View {
     let symbol: String?
     @Environment(LoreModel.self) private var model
     @State private var moving = false
+    /// Keyboard focus (Tab): the row ⌘⌫ moves to Trash.
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button {
@@ -206,6 +210,8 @@ struct LoreNoteRow: View {
                 symbol: symbol, title: note.title, on: model.place == .page && model.currentID == note.id)
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .onChange(of: focused) { model.focus(note.id, focused) }
         .draggable(note.id) {
             Label(note.title, systemImage: LoreSymbol.note).coreFont(size: MacTextSize.body)
                 .padding(.horizontal, Space.s2).frame(height: LoreLayout.row).coreFrame(radius: Radius.chip)
@@ -263,7 +269,7 @@ struct LoreFolderRow: View {
             } label: {
                 LoreRowLabel(
                     symbol: folder.symbol, title: folder.name, trailing: count,
-                    on: folder.isDaily && model.place == .all && model.shelfFilter == .today,
+                    on: model.shelfShows(folder),
                     chevron: folder.isDaily ? nil : model.openFolders.contains(folder.id),
                     drop: model.dropTarget == folder.id)
             }
@@ -328,5 +334,12 @@ struct LoreFolderField: View {
             name = initial
             focused = true
         }
+    }
+}
+
+extension LoreModel {
+    /// All Notes is showing this folder's notes: its drawer row is lit. Daily is Today's tile too.
+    func shelfShows(_ folder: NoteFolder) -> Bool {
+        place == .all && (shelfFilter == .folder(folder.id) || (folder.isDaily && shelfFilter == .today))
     }
 }

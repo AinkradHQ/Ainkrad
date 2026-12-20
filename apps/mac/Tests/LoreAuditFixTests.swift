@@ -135,7 +135,9 @@ struct LoreAuditFixTests {
         model.edit(model.text + "x")
         #expect(model.lastEditAt > before)
         let candidates = model.linkNotes
-        #expect(candidates.count == model.writing.count - 1)
+        // Every note, the open one too: a link to itself reads as solid (audit 2, L-17).
+        #expect(candidates.count == model.writing.count)
+        #expect(candidates.contains { $0.title == model.note(model.currentID)?.title })
         #expect(candidates.contains { $0.title == "Lentil soup" && $0.folder == "Recipes" })
         let page = model.currentID
         model.createLinked("Load test results")

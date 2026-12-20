@@ -15,6 +15,9 @@ final class LoreModel {
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Tells the page's editor (the web view, once the page shows): focus, Rename, the Outline's jump.
     @ObservationIgnored var toEditor: (NoteEditorCommand) -> Void = { _ in }
+    /// Where unsaved text is kept for the Core paired now (nil: keep the store as it is). Asked before Lore opens
+    /// today's note and sends what was left unsaved, so text typed for one Core never goes to another.
+    @ObservationIgnored var currentPending: () -> PendingStore? = { nil }
 
     enum Place: Equatable { case page, all, trash }
     enum Slide: String, CaseIterable, Sendable { case outline, linked, history }
@@ -115,16 +118,23 @@ final class LoreModel {
     var hidden: Set<String> = []
     /// Notes gone from Trash at once (restored, deleted forever), while Core is told.
     var leavingTrash: Set<String> = []
+    /// The note card (All Notes) or drawer row that has keyboard focus: what ⌘⌫ acts on there (`trashTarget`).
+    var focusedNote: String?
+    /// Rename's title selection, sent with this note's document once the page has it (`afterDocument`).
+    @ObservationIgnored var selectTitleOf: String?
     /// The card that was clicked, while it presses and the page rises in.
     var opening: String?
     /// Bumped when a new filter shows: the cards rise once more.
     private(set) var rise = 0
     /// This Core is older than Lore (its Lore routes answer 404): Lore shows one state with Retry, and nothing is made,
-    /// opened or saved until a retry finds them.
-    private(set) var coreLacksLore = false
+    /// opened or saved until a retry finds them (Retry, reopening Lore, or Core coming back). Set in `LoreModel+Today`.
+    var coreLacksLore = false
+    /// Today's note couldn't be opened (Core unreachable) and no note is on the page: Lore says so, and opens it once
+    /// Core is back. Set in `LoreModel+Today`.
+    var todayFailed = false
     /// The today note opened for the first time: the page shows its one hint line.
     var firstRun = false
-    private(set) var todayID: String?
+    var todayID: String?
 
     /// The bodies of notes opened, to draw a card's checklist and to open a note again at once.
     var bodies: [String: String] = [:]
@@ -132,7 +142,7 @@ final class LoreModel {
     @ObservationIgnored var shelfSearchTask: Task<Void, Never>?
     static let newFolderID = "new-folder"
 
-    init(source: any LoreSource, defaults: UserDefaults = .standard, pending: PendingStore = .standard) {
+    init(source: any LoreSource, defaults: UserDefaults = .standard, pending: PendingStore) {
         self.source = source
         self.defaults = defaults
         saver = NoteSaver(source: source, store: pending)
@@ -221,68 +231,6 @@ final class LoreModel {
 
     // MARK: Opening
 
-    /// The first show: today's note, or the last one open when Settings says so.
-    func start() {
-        guard currentID == nil, !coreLacksLore else { return }
-        let last = Prefs.loreLastNote.read(defaults)
-        if !Prefs.loreOpenOnToday.read(defaults), !last.isEmpty {
-            open(last, remember: false)
-        } else {
-            openToday()
-        }
-    }
-
-    func openToday() {
-        guard !coreLacksLore else { return }
-        let template = todayTemplate?.id
-        Task {
-            do throws(CoreError) {
-                let today = try await source.today(template: template)
-                let fresh = todayID == nil && today.version == 1 && !Prefs.loreHintShown.read(defaults)
-                todayID = today.id
-                show(today, remember: currentID != nil)
-                // Core has Lore: what a crash or a quit left unsaved goes to it now.
-                saver.flushAll()
-                firstRun = fresh
-                // The hint is for the first run only, never again on a later launch or day.
-                if fresh { defaults.set(true, forKey: Prefs.loreHintShown.key) }
-            } catch {
-                if Self.meansNoLore(error) {
-                    coreLacksLore = true
-                } else {
-                    showToast(ToastItem("Unable to open today’s note. \(error.line)", kind: .error))
-                }
-            }
-        }
-    }
-
-    /// A 404 from a Lore route that always exists (today, folders): the Core predates Lore.
-    static func meansNoLore(_ error: CoreError) -> Bool {
-        switch error {
-        case .notFound, .unexpected(status: 404): true
-        default: false
-        }
-    }
-
-    /// Retry on the "doesn't have Lore yet" state: today's note again; the state stays until it answers.
-    func retryLore() {
-        guard coreLacksLore else { return }
-        let template = todayTemplate?.id
-        Task {
-            do throws(CoreError) {
-                let today = try await source.today(template: template)
-                coreLacksLore = false
-                todayID = today.id
-                show(today, remember: false)
-                saver.flushAll()
-            } catch {
-                if !Self.meansNoLore(error) {
-                    showToast(ToastItem("Still unable to reach Lore. \(error.line)", kind: .error))
-                }
-            }
-        }
-    }
-
     /// Opens a note on the page; `remember` puts the one before it on Back.
     func open(_ id: String, remember: Bool = true) {
         if id == currentID {
@@ -326,6 +274,7 @@ final class LoreModel {
             historyBody = nil
             merged = nil
             firstRun = false
+            if selectTitleOf != note.id { selectTitleOf = nil }
         }
         currentID = note.id
         current = note
