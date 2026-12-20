@@ -219,14 +219,6 @@ final class LoreModel {
         return folder(chosen)?.id
     }
 
-    /// "Daily / Today", or the folder and the title.
-    var crumb: (symbol: String, folder: String, title: String) {
-        guard let note = note(currentID) else { return ("folder", "", "") }
-        if note.id == todayID { return (LoreSymbol.today, folder(note.folderID)?.name ?? LoreWords.daily, "Today") }
-        let folder = folder(note.folderID)
-        return (folder?.symbol ?? "folder", folder?.name ?? "Notes", note.title)
-    }
-
     // MARK: Opening
 
     /// The first show: today's note, or the last one open when Settings says so.
@@ -374,27 +366,25 @@ final class LoreModel {
         open(id, remember: false)
     }
 
-    var canGoBack: Bool { !backStack.isEmpty }
-    var canGoForward: Bool { !forwardStack.isEmpty }
-
-    /// A wikilink: the note of that title (the newest changed), or nil when it isn't a note yet.
-    func noteTitled(_ title: String) -> NoteItem? {
-        let key = title.lowercased()
-        return writing.first { $0.title.lowercased() == key }
-    }
-
-    func openLink(_ title: String) {
-        guard let note = noteTitled(title) else { return }
-        open(note.id)
-    }
-
-    /// The notes a `[[` link can reach, with their folders: the page ranks them itself, and a link to a title not
-    /// among them shows as missing.
-    var linkNotes: [NoteEditorNote] {
-        writing.filter { $0.id != currentID }.map { note in
-            NoteEditorNote(title: note.title, folder: folder(note.folderID)?.name)
+    /// The open note went to Trash (here, or on another device): the page shows the note before it in Back that still
+    /// exists, else the most recent note, else (`today`) today's. Back and Forward forget it.
+    func leave(_ id: String, today: Bool = true) {
+        guard id == currentID else { return }
+        backStack.removeAll { $0 == id }
+        forwardStack.removeAll { $0 == id }
+        if let back = backStack.lastIndex(where: { note($0) != nil }) {
+            let target = backStack[back]
+            backStack.removeSubrange(back...)
+            open(target, remember: false)
+        } else if let recent = writing.first(where: { $0.id != id }) {
+            open(recent.id, remember: false)
+        } else if today {
+            openToday()
         }
     }
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
 
     // MARK: Places
 

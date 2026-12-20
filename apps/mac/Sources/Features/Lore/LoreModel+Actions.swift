@@ -75,22 +75,52 @@ extension LoreModel {
         showAll(.folder(folder.id))
     }
 
+    // MARK: Links
+
+    /// "Daily / Today", or the folder and the title.
+    var crumb: (symbol: String, folder: String, title: String) {
+        guard let note = note(currentID) else { return ("folder", "", "") }
+        if note.id == todayID { return (LoreSymbol.today, folder(note.folderID)?.name ?? LoreWords.daily, "Today") }
+        let folder = folder(note.folderID)
+        return (folder?.symbol ?? "folder", folder?.name ?? "Notes", note.title)
+    }
+
+    /// A wikilink: the note of that title (the newest changed), or nil when it isn't a note yet.
+    func noteTitled(_ title: String) -> NoteItem? {
+        let key = title.lowercased()
+        return writing.first { $0.title.lowercased() == key }
+    }
+
+    func openLink(_ title: String) {
+        guard let note = noteTitled(title) else { return }
+        open(note.id)
+    }
+
+    /// The notes a `[[` link can reach, with their folders: the page ranks them itself, and a link to a title not
+    /// among them shows as missing.
+    var linkNotes: [NoteEditorNote] {
+        writing.filter { $0.id != currentID }.map { note in
+            NoteEditorNote(title: note.title, folder: folder(note.folderID)?.name)
+        }
+    }
+
     // MARK: Trash
 
-    /// Move to Trash (⌘⌫): gone at once, with Undo.
+    /// Move to Trash (⌘⌫, the Note menu, the drawer's and All Notes' right-click): gone at once, with Undo. The open
+    /// note leaves the page at once too (`leave`).
     func trashNote(_ id: String? = nil) {
         guard let note = note(id ?? currentID) else { return }
         hidden.insert(note.id)
         leavingTrash.remove(note.id)
-        if note.id == currentID {
-            let back = backStack.last { $0 != note.id && self.note($0) != nil }
-            if let back { open(back, remember: false) } else { openToday() }
-        }
+        // Today's note is the last resort, asked only once Core has the note in Trash: asked now, Core would answer
+        // with this very note (it is still today's), and the page would keep it.
+        if note.id == currentID { leave(note.id, today: false) }
         Task {
             do throws(CoreError) {
                 // Its last words reach Core first: a note in Trash takes no saves.
                 await saver.flushAndWait(note.id)
                 try await source.trash(note.id)
+                if currentID == note.id { openToday() }
                 undoToast("Moved “\(note.title)” to Trash") { $0.restore(note.id, open: true) }
             } catch {
                 hidden.remove(note.id)
@@ -285,10 +315,11 @@ extension LoreModel {
         sheet = nil
         guard let folder = folder(id) else { return }
         hidden.insert(id)
-        if let open = note(currentID), open.folderID == id { openToday() }
+        if let open = note(currentID), open.folderID == id { leave(open.id, today: false) }
         Task {
             do throws(CoreError) {
                 try await source.deleteFolder(id)
+                if let open = current, open.folderID == id, currentID == open.id { openToday() }
                 undoToast("Deleted the folder “\(folder.name)”") { model in
                     model.undo("Unable to bring “\(folder.name)” back") { source throws(CoreError) in
                         try await source.restoreFolder(id)
@@ -373,6 +404,12 @@ extension LoreModel {
     func reconcile() {
         let live = Set(source.notes.map(\.id)).union(source.folders.map(\.id))
         let trashed = Set(source.trash.map(\.id))
+        // The open note went to Trash on another device (this Mac's own trash hid it, and has left it already).
+        if let id = currentID, trashed.contains(id), !live.contains(id), !hidden.contains(id) {
+            let title = current?.title ?? "The note"
+            leave(id)
+            showToast(ToastItem("“\(title)” was moved to Trash on another device"))
+        }
         hidden = hidden.filter { live.contains($0) }
         leavingTrash = leavingTrash.filter { trashed.contains($0) }
     }

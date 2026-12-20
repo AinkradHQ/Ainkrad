@@ -7,7 +7,8 @@ import Foundation
 extension LoreModel {
     /// The page's text changed (typing, a tool, a checkbox).
     func edit(_ new: String) {
-        guard new != text, let id = currentID, !coreLacksLore else { return }
+        // A note on its way to Trash takes no more edits: the page's last words for it were saved before the trash.
+        guard new != text, let id = currentID, !coreLacksLore, !hidden.contains(id) else { return }
         setText(new)
         lastEditAt = .now
         firstRun = false

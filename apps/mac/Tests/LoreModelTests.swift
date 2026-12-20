@@ -92,6 +92,66 @@ struct LoreModelTests {
         #expect(model.note("rel") != nil)
     }
 
+    /// The open note goes to Trash: the page shows the note before it in Back, and Back no longer reaches it.
+    @Test func trashingTheOpenNoteOpensTheOneBeforeIt() async {
+        let (model, source) = await model()
+        model.open("rb")
+        await until { model.currentID == "rb" }
+        model.open("rel")
+        await until { model.currentID == "rel" }
+        model.trashNote()
+        #expect(await until { model.currentID == "rb" })
+        #expect(await until { source.asked.contains("trash rel") })
+        #expect(!model.canGoForward && model.text == model.note("rb")?.body)
+    }
+
+    /// Today's note itself, with nothing in Back: the most recent other note, never today's note again (asked before
+    /// Core had it in Trash, Core answered with the very note being trashed).
+    @Test func trashingTodaysNoteOpensTheMostRecentNote() async {
+        let (model, source) = await model()
+        model.trashNote()
+        #expect(await until { model.currentID != nil && model.currentID != "today" })
+        #expect(await until { source.asked.contains("trash today") })
+        #expect(!source.asked.dropFirst().contains { $0.hasPrefix("today") })
+    }
+
+    /// Trash a note that isn't open: the page stays as it is.
+    @Test func trashingAnotherNoteLeavesThePageAlone() async {
+        let (model, source) = await model()
+        let text = model.text
+        model.trashNote("rb")
+        #expect(await until { source.asked.contains("trash rb") })
+        #expect(model.currentID == "today" && model.text == text)
+    }
+
+    /// Typing that reaches the model after the trash (the page's last debounce) is never saved for the trashed note.
+    @Test func noSaveForANoteAfterItsTrash() async {
+        let (model, source) = await model()
+        model.open("rel")
+        await until { model.currentID == "rel" }
+        model.edit(model.text + "\nlast words")
+        model.trashNote()
+        model.edit(model.text + "\ntoo late")
+        #expect(await until { source.asked.contains("trash rel") })
+        try? await Task.sleep(for: .milliseconds(120))
+        let trash = source.asked.firstIndex(of: "trash rel")!
+        #expect(!source.asked[trash...].contains { $0.hasPrefix("save rel") })
+        #expect(source.asked[..<trash].contains { $0.hasPrefix("save rel") })
+    }
+
+    /// The open note goes to Trash on another device: the page leaves it too, with a quiet word and no Undo.
+    @Test func aNoteTrashedElsewhereLeavesThePage() async {
+        let (model, source) = await model()
+        var toast: ToastItem?
+        model.showToast = { toast = $0 }
+        model.open("rel")
+        await until { model.currentID == "rel" }
+        try? await source.data.trash("rel")
+        model.reconcile()
+        #expect(await until { model.currentID == "today" })
+        #expect(toast?.message.contains("another device") == true && toast?.action == nil)
+    }
+
     @Test func backAndForwardWalkTheNotesOpened() async {
         let (model, _) = await model()
         model.open("rel")
