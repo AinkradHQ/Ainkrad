@@ -1,5 +1,5 @@
-//! Core's own periodic work, started with the server (`app::serving`): the terminal sweep each
-//! tick (a minute) and event pruning every hour.
+//! Core's own periodic work, started with the server (`app::serving`): the terminal sweep and the
+//! daily backup's check each tick (a minute), and event pruning every hour.
 //!
 //! It lives here rather than in the framework's schedule (`console/mod.rs`) because scheduled
 //! tasks only run under `schedule:work` or `schedule:run`, and nothing starts those beside
@@ -21,6 +21,7 @@ pub fn start(every: Duration) {
             if let Err(error) = crate::terminals::sweep().await {
                 tracing::error!(%error, "the terminal sweep failed");
             }
+            crate::backups::tick();
             if n.is_multiple_of(per_hour)
                 && let Err(error) = crate::event_log::prune().await
             {

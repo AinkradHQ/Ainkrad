@@ -1,3 +1,4 @@
+pub mod backups;
 pub mod devices;
 pub mod events;
 pub mod github;

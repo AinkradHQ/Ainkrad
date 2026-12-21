@@ -110,9 +110,24 @@ pub fn disconnect() -> Result<()> {
 }
 
 /// `ainkrad core <command>`: runs `ainkrad-core`, installed in /opt/ainkrad/bin or beside this
-/// binary. Never returns on success: the process becomes `ainkrad-core`.
-pub fn core(args: &[String]) -> Result<()> {
+/// binary. Never returns on success: the process becomes `ainkrad-core`. `backup` and `backups`
+/// go through Core's API instead when this computer is connected to a Core, so they work from
+/// anywhere; `restore` always runs here, on the Core box.
+pub fn core(args: &[String], json: bool) -> Result<()> {
     use std::os::unix::process::CommandExt;
+    // `--json` after `core` lands in `args` (they are passed through as typed).
+    let json = json || args.iter().any(|arg| arg == "--json");
+    let asked: Vec<&str> = (args.iter().map(String::as_str))
+        .filter(|arg| *arg != "--json")
+        .collect();
+    if let [command @ ("backup" | "backups")] = asked.as_slice()
+        && let Ok(connection) = Connection::load()
+    {
+        return match *command {
+            "backup" => super::backups::backup(&connection, json),
+            _ => super::backups::list(&connection, json),
+        };
+    }
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("ainkrad-core")));

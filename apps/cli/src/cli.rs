@@ -223,7 +223,11 @@ pub enum Command {
     /// Which accounts Core holds, in the order sessions try them (never their values).
     #[command(display_order = 22)]
     Logins,
-    /// Run a command of Core itself, on the Core box: pair, backup, serve, migrate, …
+    /// Run a command of Core itself, on the Core box: pair, backup, backups, restore, migrate, …
+    ///
+    /// `backup` (one now) and `backups` (the list) ask Core over its API when this computer is
+    /// connected, so they work from anywhere. `restore <file>` replaces Core's database: run it on
+    /// the Core box with Core stopped; it makes a safety backup first and asks you to type restore.
     ///
     /// Example: ainkrad core pair
     #[command(display_order = 50)]

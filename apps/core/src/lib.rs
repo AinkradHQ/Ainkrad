@@ -3,6 +3,7 @@
 
 mod app;
 pub mod background;
+pub mod backups;
 pub mod config;
 mod console;
 pub mod discovery;

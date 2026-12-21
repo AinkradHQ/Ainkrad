@@ -167,7 +167,20 @@ jobs:
             apps/core
             config/rust
 
+      # Core's backups run pg_dump, pg_restore and psql: the same major version as the Postgres
+      # `scripts/run.sh db` starts (postgres:17), from the PostgreSQL apt repository.
+      - name: Install the PostgreSQL 17 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+
       - name: Run the acceptance list
+        env:
+          PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
+          PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
+          PSQL: /usr/lib/postgresql/17/bin/psql
         run: scripts/run.sh e2e
 
   # One stable check to require in branch protection, whatever parts ran.

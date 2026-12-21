@@ -13,6 +13,23 @@ pub fn configure() -> ApplicationBuilder {
         // The framework's own test fallbacks (memory cache, sync queue, …) cover the rest.
         .with_envs([
             ("CORE_NAME", "Test Core"),
+            // No daily backup from the tests' ticks; tests that back up name their own folder.
+            ("BACKUP_HOUR", "99"),
+            (
+                "PG_RESTORE",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/support/fake_pg_restore.sh"
+                ),
+            ),
+            (
+                "PSQL",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake_psql.sh"),
+            ),
+            (
+                "BACKUP_PATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-backups"),
+            ),
             (
                 "PG_DUMP",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake_pg_dump.sh"),

@@ -12,12 +12,14 @@ use serde_json::Value;
 
 use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 
+mod backups;
 mod hosts;
 mod logins;
 mod lore;
 mod project_page;
 mod session;
 mod terminal;
+pub use backups::*;
 pub use hosts::*;
 pub use logins::*;
 pub use lore::*;
