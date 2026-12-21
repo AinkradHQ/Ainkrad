@@ -31,7 +31,7 @@ Commands:
   note         Show, add or open today's Lore note
   devices      List the apps and computers connected to Core
   device       Connect or remove an app or computer
-  core         Run a command of Core itself, on the Core box: pair, backup, backups, restore, migrate, …
+  core         Core on its server: install, update, pair, back up, restore, …
   completions  Print the shell completion script
   help         Print this message or the help of the given subcommand(s)
 
@@ -110,6 +110,23 @@ Commands:
 Options:
       --json  Print JSON instead of text (lists and show commands)
   -h, --help  Print help
+
+== core
+Core on its server: install, update, pair, back up, restore, …
+
+Usage: ainkrad core [OPTIONS] <COMMAND>
+
+Commands:
+  install     Install Core on this Linux server, as a service that starts at boot, behind HTTPS
+  update      Move this server's Core to another build: backup, swap, migrate, restart, check
+  uninstall   Remove Core's service and binaries from this server; its data and key stay
+  status      Whether Core runs, and which build it is
+  key:import  Take over the APP_KEY of the Core a restored database came from
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print JSON instead of text (lists and show commands)
+  -h, --help  Print help (see more with '--help')
 
 == machine
 This computer as a machine that runs AI sessions for a Core

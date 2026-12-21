@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use ainkrad_protocol::api::{
     Claim, DeviceKind, GitHubConnection, Health, LoginInfo, Paired, Runner, Session, SessionState,
+    build_text,
 };
 use ainkrad_runner::join::{Core, core_url, host_name, platform};
 use ainkrad_runner::{Error, Result};
@@ -59,7 +60,10 @@ pub fn status(json: bool) -> Result<()> {
         })
         .count();
     let shown = json!({
-        "core": { "url": connection.core_url, "name": health.name, "version": health.version },
+        "core": {
+            "url": connection.core_url, "name": health.name,
+            "version": health.version, "commit": health.commit,
+        },
         "machines": machines, "sessions_running": running, "logins": logins, "github": github,
     });
     show(json, &shown, |_| {
@@ -79,10 +83,12 @@ pub fn status(json: bool) -> Result<()> {
             [] => "none yet: ainkrad login <agent>".to_owned(),
             names => names.join(", "),
         };
-        vec![
+        let mut lines = vec![
             format!(
                 "Core      {} {} at {}",
-                health.name, health.version, connection.core_url
+                health.name,
+                build_text(&health.version, health.commit.as_deref()),
+                connection.core_url
             ),
             format!(
                 "Machines  {} of {} online{listed}",
@@ -91,7 +97,9 @@ pub fn status(json: bool) -> Result<()> {
             ),
             format!("Sessions  {running} running"),
             format!("Logins    {logins}"),
-        ]
+        ];
+        lines.extend(super::server::other_build(&health));
+        lines
     });
     Ok(())
 }
@@ -112,7 +120,8 @@ pub fn disconnect() -> Result<()> {
 /// `ainkrad core <command>`: runs `ainkrad-core`, installed in /opt/ainkrad/bin or beside this
 /// binary. Never returns on success: the process becomes `ainkrad-core`. `backup` and `backups`
 /// go through Core's API instead when this computer is connected to a Core, so they work from
-/// anywhere; `restore` always runs here, on the Core box.
+/// anywhere; `restore` always runs here, on the Core box. Where Core is a service, its commands
+/// run as its user ([`super::server`]).
 pub fn core(args: &[String], json: bool) -> Result<()> {
     use std::os::unix::process::CommandExt;
     // `--json` after `core` lands in `args` (they are passed through as typed).
@@ -127,6 +136,9 @@ pub fn core(args: &[String], json: bool) -> Result<()> {
             "backup" => super::backups::backup(&connection, json),
             _ => super::backups::list(&connection, json),
         };
+    }
+    if super::server::installed() {
+        return super::server::passthrough(args);
     }
     let beside = std::env::current_exe()
         .ok()

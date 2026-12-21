@@ -23,6 +23,7 @@ version = "0.0.0"
 dependencies = [
  "ainkrad-protocol",
  "ainkrad-runner",
+ "base64",
  "clap",
  "clap_complete",
  "futures-util",
