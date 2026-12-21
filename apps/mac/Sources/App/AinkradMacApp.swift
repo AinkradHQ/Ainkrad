@@ -321,4 +321,3 @@ struct ShellCommands: Commands {
             .disabled(locked)
     }
 }
-
