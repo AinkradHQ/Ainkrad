@@ -43,11 +43,23 @@ extension LoreModel {
         saver.edit(id, body: new, base: base, baseBody: baseBody, rebase: fromPage)
     }
 
+    /// What must reach Core before Ainkrad quits, or nil when nothing waits, so quitting is instant: the typing the page
+    /// still holds for the open note (`pageHoldsTyping`; a page that holds none is never asked), and saves waiting out
+    /// the pause after typing or on their way. Text kept from an earlier failure doesn't hold the quit: it is on disk,
+    /// and goes at the next launch.
+    func workBeforeQuit(
+        pageHoldsTyping: Bool, page: @escaping @MainActor () async -> String?
+    ) -> (@MainActor () async -> Void)? {
+        let ask = pageHoldsTyping && currentID != nil
+        guard ask || saver.busy else { return nil }
+        return { [self] in await saveBeforeQuit(page: ask ? page : { nil }) }
+    }
+
     /// Before Ainkrad quits: the page's text as it is now (`page`, typing it still holds included) goes to the open
-    /// note, and every note with text kept is sent, waiting until Core has answered.
+    /// note, and every note typed in or being saved is sent, waiting until Core has answered.
     func saveBeforeQuit(page: @MainActor () async -> String?) async {
         if let id = currentID, let markdown = await page() { edit(id: id, markdown: markdown) }
-        for id in saver.pending.keys { await saver.flushAndWait(id) }
+        for id in saver.pending.keys where saver.isBusy(id) { await saver.flushAndWait(id) }
     }
 
     /// Sends the open note's unsaved text now.

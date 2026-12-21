@@ -31,6 +31,7 @@ struct AinkradMacApp: App {
         let shell = ShellModel()
         // A login's settings file a crash or quit left behind holds this Mac's token: it goes first.
         CLILoginProcess.sweepLeftovers()
+        if !Self.isTesting { Task.detached(priority: .utility) { CLILoginProcess.sweepOldPlaceOnce() } }
         // And when Ainkrad quits, whatever is still running.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
@@ -103,11 +104,24 @@ struct AinkradMacApp: App {
             [account] in account.connection
         }
         let lore = LoreModel.wired(shell: shell, stores: account.stores) { [account] in account.connection }
-        // Before Ainkrad quits, the page's last typing and every save on its way reach Core.
-        QuitGate.beforeQuit = { [lore] in
-            await lore.saveBeforeQuit {
-                NoteEditorHost.shared.isReady ? try? await NoteEditorHost.shared.markdown() : nil
+        // Before Ainkrad quits, the page's last typing and every save on its way reach Core; with none, it quits at once.
+        let quit = QuitGate.coordinator
+        quit.pendingWork = { [lore] in
+            let page = NoteEditorHost.made
+            return lore.workBeforeQuit(pageHoldsTyping: page?.isReady == true && page?.holdsTyping == true) {
+                try? await page?.markdown()
             }
+        }
+        if !Self.isTesting { QuitGate.handleTerminateSignal() }
+        let quitPanel = QuitPanel()
+        quit.show = { [quit] on in quitPanel.show(on, quit: quit, over: MainWindow.window) }
+        quit.canAsk = {
+            guard let window = MainWindow.window, window.isVisible, !window.isMiniaturized, !NSApp.isHidden else {
+                return false
+            }
+            // Logging out, restarting or shutting down: the Mac's quit says why, and never waits for an answer.
+            let event = NSAppleEventManager.shared().currentAppleEvent
+            return event?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) == nil
         }
         shell.detachTerminal = { [terminals] in
             guard terminals.openID != nil else { return false }

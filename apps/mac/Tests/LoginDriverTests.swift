@@ -123,6 +123,34 @@ struct LoginDriverTests {
             !FileManager.default.fileExists(atPath: file.path) && FileManager.default.fileExists(atPath: other.path))
     }
 
+    /// The settings files have a folder of their own: sweeping it at launch and quit never lists the whole
+    /// temporary folder (200,000 files took 1.7 s on the main thread: the quit's freeze).
+    @Test func theLoginSweepListsOnlyItsOwnFolder() {
+        let temp = FileManager.default.temporaryDirectory.standardizedFileURL
+        #expect(CLILoginProcess.folder.standardizedFileURL != temp)
+        #expect(CLILoginProcess.folder.deletingLastPathComponent().standardizedFileURL == temp)
+    }
+
+    /// Settings files an older build left in the temporary folder itself go once, matched by name, at most `cap`.
+    @Test func filesInTheOldPlaceGoOnceByNameOnly() throws {
+        let scratch = Scratch()
+        let fm = FileManager.default
+        try fm.createDirectory(at: scratch.folder, withIntermediateDirectories: true)
+        for name in [
+            "ainkrad-login-a.json", "ainkrad-login-b.json", "ainkrad-login-c.json", "keep.json",
+            "ainkrad-login-d.txt",
+        ] {
+            fm.createFile(atPath: scratch.folder.appending(path: name).path, contents: Data())
+        }
+        CLILoginProcess.sweepOldPlaceOnce(in: scratch.folder, defaults: scratch.defaults, cap: 2)
+        let left = Set(try fm.contentsOfDirectory(atPath: scratch.folder.path))
+        #expect(left.filter { $0.hasSuffix(".json") && $0.hasPrefix("ainkrad-login-") }.count == 1, "two at most")
+        #expect(left.contains("keep.json") && left.contains("ainkrad-login-d.txt"))
+        fm.createFile(atPath: scratch.folder.appending(path: "ainkrad-login-e.json").path, contents: Data())
+        CLILoginProcess.sweepOldPlaceOnce(in: scratch.folder, defaults: scratch.defaults, cap: 2)
+        #expect(fm.fileExists(atPath: scratch.folder.appending(path: "ainkrad-login-e.json").path), "once only")
+    }
+
     @Test func cancelStopsTheProcess() async {
         let fake = FakeProcess()
         let flow = LoginFlow(

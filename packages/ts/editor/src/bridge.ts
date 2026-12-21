@@ -20,6 +20,9 @@ export type ToSwift =
   /** A word for the app's toast; `undo` offers Undo, which comes back as the `undo` command. */
   | { type: 'toast'; text: string; undo: boolean }
   | { type: 'focus'; focused: boolean }
+  /** `holding`: the page started its pause with typing not sent yet (true), or the pause ended with nothing new to
+   *  send (false); `changed` ends it too. The app asks for the Markdown on quit only while the page holds typing. */
+  | { type: 'typing'; holding: boolean }
 
 /** Swift -> page, through `window.lore.receive(json)`. */
 export type FromSwift =

@@ -10,7 +10,7 @@ struct MainWindow: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { WindowHook() }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
-    @MainActor private static weak var window: NSWindow?
+    @MainActor private(set) static weak var window: NSWindow?
 
     @MainActor static var alwaysFullScreen: Bool { UserDefaults.standard.bool(forKey: alwaysFullScreenKey) }
 

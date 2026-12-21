@@ -107,7 +107,7 @@ struct LorePage: View {
             model.showToast(ToastItem(text, action: undo ? .undo { NoteEditorHost.shared.enqueue([.undo]) } : nil))
         case .ready(let version): model.pageMismatch = version != NoteEditorBridge.protocolVersion
         case .focus(let focused): model.editorFocused = focused
-        case .history: break
+        case .history, .typing: break
         }
     }
 

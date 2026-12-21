@@ -122,7 +122,7 @@ function flush(now = false) {
   const markdown = current()
   synced = markdown
   base()
-  if (markdown === lastSent) return
+  if (markdown === lastSent) return post({ type: 'typing', holding: false })
   lastSent = markdown
   post({ type: 'changed', noteId, markdown, version, baseVersion })
 }
@@ -141,6 +141,7 @@ function base() {
 
 function changed() {
   version++
+  if (!timer) post({ type: 'typing', holding: true })
   clearTimeout(timer)
   timer = setTimeout(flush, 250)
 }

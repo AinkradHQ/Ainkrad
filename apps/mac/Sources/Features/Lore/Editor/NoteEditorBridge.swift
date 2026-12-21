@@ -20,6 +20,9 @@ enum NoteEditorEvent: Equatable, Sendable {
     case changed(noteID: String, markdown: String, baseVersion: Int?)
     /// For the Edit menu's Undo and Redo.
     case history(canUndo: Bool, canRedo: Bool)
+    /// The page started holding typing for its pause (true), or its pause ended with nothing new to send (false);
+    /// `changed` ends it too. Quitting asks the page for its text only while it holds some.
+    case typing(Bool)
     case openNote(title: String)
     /// The `[[` picker's or a missing link's Create.
     case createNote(title: String)
@@ -45,6 +48,7 @@ enum NoteEditorEvent: Equatable, Sendable {
         var toast: String?
         var undo: Bool?
         var focused: Bool?
+        var holding: Bool?
     }
 
     /// Reads a `postMessage` body (a dictionary from WebKit). Nil for a message this build doesn't know.
@@ -65,6 +69,7 @@ enum NoteEditorEvent: Equatable, Sendable {
         case "copy": self = .copy(text: w.text ?? "", toast: w.toast ?? "Copied")
         case "toast": self = .toast(text: w.text ?? "", undo: w.undo ?? false)
         case "focus": self = .focus(w.focused ?? false)
+        case "typing": self = .typing(w.holding ?? true)
         default: return nil
         }
     }

@@ -7,13 +7,22 @@ import WebKit
 /// `packages/ts/editor`); the page reaches nothing outside it but https pictures.
 @MainActor
 final class NoteEditorHost: NSObject {
-    /// The one page every note shows. `preload()` it at launch so the first note opens at once.
-    static let shared = NoteEditorHost()
+    /// The one page every note shows, made on first use. `preload()` it at launch so the first note opens at once.
+    static var shared: NoteEditorHost {
+        if let made { return made }
+        let host = NoteEditorHost()
+        made = host
+        return host
+    }
+    /// The page, once made: quitting never makes one just to ask it.
+    private(set) static var made: NoteEditorHost?
 
     let webView: NoteWebView
     /// Every page event, on the main actor. The editor view on screen sets it.
     var onEvent: ((NoteEditorEvent) -> Void)?
     private(set) var isReady = false
+    /// The page holds typing it hasn't sent yet (its 250 ms pause): from its `typing` event until its `changed`.
+    private(set) var holdsTyping = false
     /// The bridge version the page said it speaks (`ready`); nil until it has.
     private(set) var pageProtocol: Int?
     /// The page speaks another bridge version than this build: Lore takes no edits from it (`LoreModel.pageMismatch`).
@@ -135,6 +144,8 @@ final class NoteEditorHost: NSObject {
         case .history(let undo, let redo):
             webView.canUndo = undo
             webView.canRedo = redo
+        case .typing(let holding): holdsTyping = holding
+        case .changed: holdsTyping = false
         default: break
         }
         onEvent?(event)
@@ -153,6 +164,7 @@ extension NoteEditorHost: WKNavigationDelegate {
     /// WebKit's content process can be killed under memory pressure: load the page again and put the note back.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isReady = false
+        holdsTyping = false
         load()
         enqueue(["theme", "notes", "document", "diff"].compactMap { restore[$0] })
     }

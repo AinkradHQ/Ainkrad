@@ -281,6 +281,28 @@ describe('pop-ups and the bridge', () => {
     expect(posted.some((m) => m.type === 'changed')).toBe(true)
   })
 
+  test('the page says while it holds typing, once per pause, so the app asks for it only then on quit', async () => {
+    load('# T\n\nx\n')
+    caret(at('x') + 1)
+    posted.length = 0
+    E.commands.insertContent('a')
+    E.commands.insertContent('b')
+    const typing = () => posted.filter((m) => m.type === 'typing')
+    expect(typing()).toEqual([{ type: 'typing', holding: true }])
+    await tick(400)
+    expect(posted.at(-1).type).toBe('changed')
+    // Typed and taken back within the pause: nothing to send, and the pause ends with holding: false.
+    posted.length = 0
+    E.commands.insertContent('c')
+    const p = E.state.selection.from
+    E.commands.deleteRange({ from: p - 1, to: p })
+    await tick(400)
+    expect(typing()).toEqual([
+      { type: 'typing', holding: true },
+      { type: 'typing', holding: false },
+    ])
+  })
+
   test('L-34: the Outline’s jump flashes the heading, and a redraw keeps the flash', async () => {
     load('# T\n\n## Goals\n\ntext\n')
     send({ type: 'jumpToHeading', text: 'Goals', nth: 0 })

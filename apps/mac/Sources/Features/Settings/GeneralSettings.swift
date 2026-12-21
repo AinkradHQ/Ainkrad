@@ -148,14 +148,18 @@ private struct ThisCoreSection: View {
 
 private struct StartupSection: View {
     @State private var atLogin = Self.registered
+    @AppStorage(Prefs.confirmQuit) private var confirmQuit: Bool
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        GlassSection("Startup", sub: "When Ainkrad opens", symbol: "power", hue: .accent, index: 2) {
+        GlassSection("Startup", sub: "When Ainkrad opens and quits", symbol: "power", hue: .accent, index: 2) {
             CorePreviewSplit {
                 SwitchLine(
                     title: "Open Ainkrad at login", sub: "It opens in the background, ready when you are.",
                     isOn: Binding(get: { atLogin }, set: { set($0) }))
+                SwitchLine(
+                    title: "Confirm before quitting", sub: "⌘Q asks first. Return quits, Esc stays.",
+                    isOn: $confirmQuit)
             } preview: {
                 StartupPreview(on: atLogin)
             }
