@@ -36,6 +36,8 @@ rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_norway = "0.9"
+# Stop signals recorded in the handler itself, for `ainkrad login --json` (tokio wakes a task later).
+signal-hook = "0.4"
 tempfile = "3"
 thiserror = "2"
 toml = "1"
