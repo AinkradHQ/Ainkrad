@@ -20,7 +20,7 @@ How to work in this repository, for people and AI agents. Read it before your fi
 | `contracts/` | the API schema — the single source every client follows |
 | `config/rust/` | the Cargo workspace (`Cargo.toml`, `Cargo.lock`, build output in `target/`) and `rust-toolchain.toml` |
 | `ak` → `scripts/run.sh` | the one entry point: `./ak setup` once, then `ak` from any folder in the repo; no arguments for help |
-| `scripts/commands/` | one file per command: `setup`, `new`, `check`, `ci-matrix` |
+| `scripts/commands/` | one file per command: `setup`, `new`, `check`, `ci-matrix`; `<app>-<command>.sh` adds one to an app (`ak core deploy`) |
 | `scripts/lib/common.sh` | shared helpers: messages, prompts, part lookup, templates |
 | `scripts/templates/` | `root/`: shared language config; `kinds/<kind>/`: what each new part starts with |
 
@@ -60,6 +60,9 @@ that an app only fronts, like the machine side (`runner`), is a package too, so 
 | `ak test <part> <filter>` | one test file (`tests/<filter>.rs`) or the tests whose name contains it |
 | `ak check` | the dependency rule |
 | `ak e2e` | the M1 acceptance list end to end: a throwaway Core, CLI and machine (fake agent); needs Docker |
+| `ak core deploy <ssh-host>` | put the last commit's Core on a Linux server: `--domain <name>` installs it, without it updates |
+| `ak core package [arch]` | only build that package for Linux (`arm64`, `x64`), in Docker |
+| `ak e2e-install` | Core's install, update, uninstall and restore on a throwaway server (systemd in Docker) |
 | `ak db` | start the dev Postgres (Docker) |
 | `ak env [part]` | write each app's `.env` from the root `.env` |
 
