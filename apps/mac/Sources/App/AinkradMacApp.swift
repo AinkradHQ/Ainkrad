@@ -189,8 +189,14 @@ struct AinkradMacApp: App {
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
         _setup = State(initialValue: setup)
-        // Lore's editor page loads now, so the first note opens at once (a test host has no page to show).
-        if !Self.isTesting { NoteEditorHost.preload() }
+        // Lore's editor page loads a moment after launch, so the first note opens at once without slowing the launch:
+        // making its web view takes about 250 ms on the main thread (a test host has no page to show).
+        if !Self.isTesting {
+            Task { @MainActor in
+                try? await Task.sleep(for: NoteEditorHost.preloadDelay)
+                NoteEditorHost.preload()
+            }
+        }
     }
 
     var body: some Scene {
