@@ -1,9 +1,10 @@
 import AinkradKit
 import AinkradUI
+import AppKit
 import SwiftUI
 
 /// A line of the map from `from` to `to`: live blue while the machine works, quiet while it idles, faint while it is
-/// offline. While it works, `packets` short stretches run along it, drawn from the clock (none under Reduce Motion).
+/// offline. While it works, `packets` short stretches run along it, on Core Animation (none under Reduce Motion).
 struct MapLine: View {
     enum Look { case live, idle, off, device, oldDevice, cut, ghost, dead, clear }
     let from: CGPoint
@@ -38,37 +39,21 @@ struct MapLine: View {
         }
     }
 
-    /// Pulses travelling along the line, drawn from the clock (TimelineView + Canvas), never animated through layout:
-    /// a PhaseAnimator moving `.position` here stacked a new animation every frame and froze the app (2026-12-13).
-    private struct Packets: View {
+    /// Pulses travelling along the line, on Core Animation (`PacketsView`): drawn from the clock (TimelineView + Canvas)
+    /// they re-rendered the whole window 15 times a second; a PhaseAnimator moving `.position` stacked a new animation
+    /// every frame and froze the app (2026-12-13).
+    private struct Packets: NSViewRepresentable {
         let from: CGPoint
         let to: CGPoint
         let count: Int
-        @Environment(\.mapMotion) private var moving
+        @Environment(\.coreLoopsPaused) private var paused
 
-        var body: some View {
-            TimelineView(.animation(minimumInterval: MapMotion.frame, paused: !moving)) { time in
-                Canvas { context, _ in
-                    let now = time.date.timeIntervalSinceReferenceDate
-                    let angle = atan2(to.y - from.y, to.x - from.x)
-                    for k in 0..<count {
-                        let t = (now / MapMotion.packetLap + Double(k) / Double(count)).truncatingRemainder(
-                            dividingBy: 1)
-                        let point = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
-                        var dot = context
-                        dot.translateBy(x: point.x, y: point.y)
-                        dot.rotate(by: .radians(angle))
-                        dot.opacity = 0.9 * min(1, t * 6, (1 - t) * 6)
-                        dot.fill(
-                            Path(
-                                roundedRect: CGRect(
-                                    x: -MapSize.packet.width / 2, y: -MapSize.packet.height / 2,
-                                    width: MapSize.packet.width, height: MapSize.packet.height),
-                                cornerRadius: MapSize.packet.height / 2),
-                            with: .color(GlassInk.live))
-                    }
-                }
-            }
+        func makeNSView(context: Context) -> PacketsView { PacketsView() }
+
+        func updateNSView(_ view: PacketsView, context: Context) {
+            view.set(
+                PacketsView.Run(from: from, to: to, count: count, moving: !paused),
+                color: GlassInk.live.resolve(in: context.environment).cgColor)
         }
     }
 
@@ -152,4 +137,82 @@ struct Tree<Content: View>: View {
                     .padding(.leading, trunk).padding(.bottom, tail)
             }
     }
+}
+
+/// A line's pulses: one rounded layer each, sliding from `from` to `to` once per `MapMotion.packetLap`, spaced evenly,
+/// fading in and out at the ends. Core Animation plays them; while the map rests they hold where they are.
+final class PacketsView: NSView {
+    struct Run: Equatable {
+        var from: CGPoint
+        var to: CGPoint
+        var count: Int
+        var moving: Bool
+    }
+
+    private var run: Run?
+    private var color: CGColor?
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    /// AppKit may drop a layer's animations when its view leaves a window: back in one, the pulses start again.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, let run, let color else { return }
+        self.run = nil
+        set(run, color: color)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    #if DEBUG
+    /// The pulses playing (for tests).
+    var playing: Int { layer?.sublayers?.filter { $0.animation(forKey: "lap") != nil }.count ?? 0 }
+    #endif
+
+    func set(_ run: Run, color: CGColor) {
+        guard run != self.run || color != self.color else { return }
+        self.run = run
+        self.color = color
+        layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        guard let layer else { return }
+        let angle = atan2(run.to.y - run.from.y, run.to.x - run.from.x)
+        let now = CACurrentMediaTime()
+        for k in 0..<run.count {
+            let start = (now / MapMotion.packetLap + Double(k) / Double(run.count)).truncatingRemainder(dividingBy: 1)
+            let packet = CALayer()
+            packet.bounds = CGRect(origin: .zero, size: MapSize.packet)
+            packet.cornerRadius = MapSize.packet.height / 2
+            packet.backgroundColor = color
+            packet.setAffineTransform(CGAffineTransform(rotationAngle: angle))
+            packet.position = Self.point(run, at: start)
+            packet.opacity = Float(Self.fade(start))
+            layer.addSublayer(packet)
+            guard run.moving else { continue }
+            let slide = CABasicAnimation(keyPath: "position")
+            slide.fromValue = NSValue(point: run.from)
+            slide.toValue = NSValue(point: run.to)
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, 0.9, 0.9, 0]
+            fade.keyTimes = [0, NSNumber(value: 1.0 / 6), NSNumber(value: 5.0 / 6), 1]
+            let lap = CAAnimationGroup()
+            lap.animations = [slide, fade]
+            lap.duration = MapMotion.packetLap
+            lap.repeatCount = .infinity
+            lap.timeOffset = start * MapMotion.packetLap
+            packet.add(lap, forKey: "lap")
+        }
+    }
+
+    static func point(_ run: Run, at t: Double) -> CGPoint {
+        CGPoint(x: run.from.x + (run.to.x - run.from.x) * t, y: run.from.y + (run.to.y - run.from.y) * t)
+    }
+
+    /// 0.9 along the middle, fading over the first and last sixth.
+    static func fade(_ t: Double) -> Double { 0.9 * min(1, t * 6, (1 - t) * 6) }
 }

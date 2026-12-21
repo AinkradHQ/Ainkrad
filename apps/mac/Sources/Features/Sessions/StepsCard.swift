@@ -57,8 +57,8 @@ struct StepsCard: View {
             if waitingForYou {
                 Text("Waiting for you")
             } else if live {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("Working for \(CoreFormat.span(worked(until: context.date)))")
+                CoreTicking { now in
+                    Text("Working for \(CoreFormat.span(worked(until: now)))")
                 }
             } else {
                 Text(

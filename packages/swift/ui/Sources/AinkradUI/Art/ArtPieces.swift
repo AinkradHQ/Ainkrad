@@ -18,8 +18,8 @@ extension View {
         }
     }
 
-    /// Rounded rings that spread from the view and fade, while `on`: something is being looked for or waited on. Reduce
-    /// Motion breathes the view instead.
+    /// Rounded rings that spread from the view and fade, while `on`: something is being looked for or waited on. Still under
+    /// Reduce Motion.
     public func coreRipple(_ on: Bool = true, radius: CGFloat = 15) -> some View {
         modifier(Ripple(on: on, radius: radius))
     }
@@ -38,7 +38,6 @@ private struct Ripple: ViewModifier {
                         .scaleEffect(spread ? 1.8 : 1).opacity(on && !reduce ? (spread ? 0 : 0.55) : 0)
                 }
             }
-            .coreBreathing(on && reduce)
     }
 }
 

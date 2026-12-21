@@ -178,6 +178,7 @@ public struct StatusDot: View {
     let size: CGFloat
     let breathe: Double?
     let state: String
+    @Environment(\.coreLoopsPaused) private var paused
 
     /// The smaller square, as in a header's quiet line or the top bar.
     public static let small: CGFloat = 7
@@ -190,29 +191,37 @@ public struct StatusDot: View {
     }
 
     public var body: some View {
-        // Breathing is drawn from the clock at a gentle rate: an endless opacity animation redrew the whole window at
-        // 120 Hz while anything worked (2026-12-13).
-        // A quick breath (the reconnecting dot's 0.9 s) needs more frames than the loop rate to stay smooth.
-        TimelineView(
-            .animation(minimumInterval: min(Motion.loopFrame, (breathe ?? 1) / 24), paused: breathe == nil)
-        ) { time in
-            coreShape(2).fill(color).frame(width: size, height: size)
-                .opacity(opacity(at: time.date))
-        }
-        .keyframeAnimator(initialValue: 1.0, trigger: state) { dot, scale in
-            dot.scaleEffect(scale)
-        } keyframes: { _ in
-            KeyframeTrack {
-                CubicKeyframe(1.6, duration: 0.16)
-                CubicKeyframe(1, duration: 0.24)
+        square
+            .frame(width: size, height: size)
+            .keyframeAnimator(initialValue: 1.0, trigger: state) { dot, scale in
+                dot.scaleEffect(scale)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    CubicKeyframe(1.6, duration: 0.16)
+                    CubicKeyframe(1, duration: 0.24)
+                }
             }
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var square: some View {
+        if let breathe, breathe > 0 {
+            #if os(macOS)
+            // On Core Animation: an endless SwiftUI animation redrew the whole window at 120 Hz (2026-12-13), and one
+            // drawn from the clock still re-rendered it 15 to 24 times a second (2026-12-20).
+            BreathingDot(color: color, radius: 2, period: breathe)
+            #else
+            TimelineView(.animation(minimumInterval: min(Motion.loopFrame, breathe / 24), paused: paused)) { time in
+                coreShape(2).fill(color).opacity(Self.opacity(at: time.date, breathe: breathe))
+            }
+            #endif
+        } else {
+            coreShape(2).fill(color)
         }
-        .accessibilityHidden(true)
     }
 
     /// Full, down to 0.3 and back once per `breathe` seconds.
-    private func opacity(at date: Date) -> Double {
-        guard let breathe, breathe > 0 else { return 1 }
+    static func opacity(at date: Date, breathe: Double) -> Double {
         let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: breathe) / breathe
         return 0.65 + 0.35 * cos(phase * 2 * .pi)
     }

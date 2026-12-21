@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// Progress with no end in sight: a rounded bar with a segment that slides, 30 frames a second. Reduce Motion: the whole
-/// bar breathes instead of sliding. Never a circle. The one busy bar; pass a
+/// Progress with no end in sight: a rounded bar with a segment that slides, 30 frames a second while it can be seen.
+/// Reduce Motion: the whole bar breathes instead of sliding. Never a circle. The one busy bar; pass a
 /// frame width from outside.
 public struct CoreBusyBar: View {
     @Environment(\.corePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.coreLoopsPaused) private var paused
     public init() {}
 
     public var body: some View {
@@ -13,7 +14,7 @@ public struct CoreBusyBar: View {
             if reduce {
                 coreShape(Space.s1 / 2).fill(palette.accent.ink).coreBreathing()
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate / (Motion.tick * 1.5)
                     let phase = t - t.rounded(.down)
                     GeometryReader { geo in

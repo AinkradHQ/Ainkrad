@@ -64,6 +64,8 @@ final class NoteEditorHost: NSObject {
 
     /// Starts the page loading, if `shared` hasn't been touched yet.
     static func preload() { _ = shared }
+    /// How long after launch `preload()` runs: after the window's first frames.
+    static let preloadDelay = Duration.seconds(3)
 
     private func load() {
         guard let page else { return assertionFailure("LoreEditor/editor.html is missing from the bundle") }

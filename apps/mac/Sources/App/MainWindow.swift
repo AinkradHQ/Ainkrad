@@ -121,6 +121,12 @@ struct MainWindow: NSViewRepresentable {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") {
             FileHandle.standardError.write(Data("ainkrad.window \(window.windowNumber)\n".utf8))
+            if Self.background {
+                // A measuring copy is never seen (`keepHidden`) and never goes full screen. Pictures come from the
+                // debug channel (`DebugSnapshot`), which draws the window without showing it.
+                Self.keepHidden(window)
+                return
+            }
             NSApp.activate()
         }
         if CommandLine.arguments.contains("-shellNoFullScreen") {
@@ -142,6 +148,32 @@ struct MainWindow: NSViewRepresentable {
         }
     }
 }
+
+#if DEBUG
+extension MainWindow {
+    /// `-shellPreview -shellBackground`: a copy for measuring or pictures, never on screen.
+    @MainActor static var background: Bool {
+        CommandLine.arguments.contains("-shellPreview") && CommandLine.arguments.contains("-shellBackground")
+    }
+
+    /// Kept hidden: the app hides at launch and again whenever anything unhides it, so no window, sheet, panel or menu of
+    /// it is ever on screen, and it never comes forward. A hidden app's views still update, so it
+    /// measures like a window in front. Sized as full screen sizes it, so the layout is the one the app shows.
+    @MainActor static func keepHidden(_ window: NSWindow?) {
+        NSApp.hide(nil)
+        if let window { window.setContentSize(NSScreen.main?.frame.size ?? ShellView.designSize) }
+        guard !hiding else { return }
+        hiding = true
+        NotificationCenter.default.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main)
+        {
+            _ in
+            MainActor.assumeIsolated { NSApp.hide(nil) }
+        }
+    }
+
+    @MainActor private static var hiding = false
+}
+#endif
 
 private final class WindowHook: NSView {
     private var attached = false

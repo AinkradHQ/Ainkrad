@@ -1,9 +1,12 @@
 #if DEBUG
 import AinkradUI
 import AppKit
+import Observation
 import SwiftUI
 
-/// Debug builds only: writes the main window to a PNG when asked, so a test copy left in the background (or on another
+/// Debug builds only. Launch a copy for measuring or pictures with `-shellPreview -shellBackground`: its window, and
+/// every sheet and panel on it, is never on screen (`MainWindow.keepHidden`). Writes the main window to a PNG
+/// when asked, so a test copy left in the background (or on another
 /// Space, where `screencapture -l` can't reach it) can still be looked at: post the distributed notification
 /// `io.ainkrad.snapshot.<pid>` with the PNG's path as its object: one copy answers when several run. An attached sheet
 /// goes beside it as `<path>-sheet.png`. Posting `io.ainkrad.run.<pid>` with a `ShellShortcut` name (`goProjects`,
@@ -25,7 +28,9 @@ import SwiftUI
 /// - Lore: `lore:` (the page; `lore:today`, `lore:all`, `lore:trash`, `lore:drawer`, `lore:pin`, `lore:palette`,
 ///   `lore:shortcuts`), `note:<title>` (opens it), `lorepanel:<outline|linked|history|>`, `loreversion:<n|>` (History's
 ///   diff), `loresearch:<words>` (⌘K with them), `lorefilter:<all|today|pinned|folder name>`.
-/// - Any screen: `theme:<night|day|system>`.
+/// - Any screen: `theme:<night|day|system>`; `hide:` and `unhide:` (a background copy's loops run as if hidden, or as
+///   if seen); `quit:` quits as ⌘Q does (through `applicationShouldTerminate`); `locked:<true|false>` locks the shell;
+///   `menus:<path>` writes the menu bar (titles, enabled) as JSON.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
@@ -114,6 +119,24 @@ enum DebugSnapshot {
                             UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
                             theme.apply()
                         }
+                    // From the run loop, as ⌘Q comes (inside a main-queue block AppKit's quit loop runs no tasks), in
+                    // every mode: a second `quit:` comes while "Quit Ainkrad?" holds AppKit's quit loop.
+                    case "hide":
+                        // A background copy is never on screen: its loops run as if hidden from now on.
+                        PreviewSeen.shared.hidden = true
+                    case "unhide":
+                        // And as if seen again.
+                        PreviewSeen.shared.hidden = false
+                    case "quit":
+                        // From the run loop, as ⌘Q comes (inside a main-queue block AppKit's quit loop runs no tasks), in
+                        // every mode: a second `quit:` comes while "Quit Ainkrad?" holds AppKit's quit loop.
+                        RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+                    case "locked":
+                        // Locks or unlocks the shell (what greys the menus out) without the lock screen.
+                        shell.locked = value == "true"
+                    case "menus":
+                        // Writes the menu bar's items, their titles and whether each is enabled, as JSON to `value`.
+                        writeMenus(to: value)
                     default: break
                     }
                 }
@@ -284,9 +307,25 @@ enum DebugSnapshot {
     }
 
     /// Writes the snapshot; a window busy redrawing (right after a theme change) gets a few more tries.
+    /// The menu bar as `{menu: [{title, enabled}]}`, after AppKit has validated it (what a person opening it sees).
+    @MainActor private static func writeMenus(to path: String) {
+        var out: [String: [[String: Any]]] = [:]
+        for top in NSApp.mainMenu?.items ?? [] {
+            guard let menu = top.submenu else { continue }
+            menu.update()
+            out[top.title] = menu.items.filter { !$0.isSeparatorItem }.map {
+                ["title": $0.title, "enabled": $0.isEnabled]
+            }
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .prettyPrinted]) {
+            try? data.write(to: URL(fileURLWithPath: path))
+        }
+    }
+
     @MainActor private static func write(to path: String, tries: Int = 5) {
-        // The main window: the largest one on screen (full screen and sheets bring others).
-        let shown = NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 }
+        // The main window: the largest one on screen (full screen and sheets bring others); a background copy's are
+        // never on screen, so any.
+        let shown = NSApp.windows.filter { ($0.isVisible || MainWindow.background) && $0.frame.height > 300 }
         guard let window = shown.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
             let view = window.contentView?.superview ?? window.contentView,
             view.bounds.width > 0,
@@ -312,5 +351,13 @@ enum DebugSnapshot {
         let base = path.hasSuffix(".png") ? String(path.dropLast(4)) : path
         try? sheetRep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: base + "-sheet.png"))
     }
+}
+
+/// Whether a background copy's loops run as if its window were seen (the default) or hidden (`hide:`): the copy itself is
+/// never on screen, so the window can't say.
+@MainActor @Observable
+final class PreviewSeen {
+    static let shared = PreviewSeen()
+    var hidden = false
 }
 #endif

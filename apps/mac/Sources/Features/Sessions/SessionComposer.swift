@@ -320,10 +320,10 @@ private struct StartingNotice: View {
     var body: some View {
         let name = runner?.name ?? "its machine"
         if runner?.online == true {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            CoreTicking { now in
                 CoreNotice(
                     symbol: "hourglass",
-                    title: "Starting on \(name)… \(CoreFormat.span(Int(context.date.timeIntervalSince(since))))",
+                    title: "Starting on \(name)… \(CoreFormat.span(Int(now.timeIntervalSince(since))))",
                     text: "The machine is getting the agent ready. The first start can take a minute.")
             }
         } else {

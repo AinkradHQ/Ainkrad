@@ -45,6 +45,7 @@ public struct CoreDropdown<Label: View>: View {
     @State private var monitor: Any?
     @FocusState private var focused: Bool
     @State private var triggerFrame = CGRect.zero
+    @State private var triggerWidth: CGFloat = 0
     @State private var panelFrame = CGRect.zero
     @State private var menuID = UUID()
     @State private var query = ""
@@ -95,10 +96,18 @@ public struct CoreDropdown<Label: View>: View {
         .buttonStyle(.plain)
         .focusable().focused($focused).focusEffectDisabled()
         .onKeyPress(keys: [.upArrow, .downArrow, .return, .keypadEnter]) { press in key(press) }
-        .coreWindowFrame($triggerFrame)
-        // The window's menu layer draws the panel above everything, below or above this button, wherever it fits.
-        .anchorPreference(key: MenuRequestKey.self, value: .bounds) { a in
-            open && host ? [MenuRequest(id: menuID, anchor: a, height: estimatedHeight, panel: AnyView(panel))] : []
+        .coreWindowFrame($triggerFrame, active: open)
+        // The width always (a menu is never narrower than its button): it changes with layout, not with every frame of
+        // the strip's glide.
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { triggerWidth = $0 }
+        // The window's menu layer draws the panel above everything, below or above this button, wherever it fits. Only
+        // an open menu hands its anchor up: a closed one's moved on every frame of a glide too.
+        .background {
+            if open && host {
+                Color.clear.anchorPreference(key: MenuRequestKey.self, value: .bounds) { a in
+                    [MenuRequest(id: menuID, anchor: a, height: estimatedHeight, panel: AnyView(panel))]
+                }
+            }
         }
         // No menu layer above (a view outside coreTheme): the panel opens in place, under the button.
         .overlay(alignment: .bottomTrailing) {
@@ -157,7 +166,7 @@ public struct CoreDropdown<Label: View>: View {
             }
         }
         .padding(Space.s1)
-        .frame(minWidth: max(Space.s8 * 6, triggerFrame.width), alignment: .leading)
+        .frame(minWidth: max(Space.s8 * 6, triggerWidth), alignment: .leading)
         .fixedSize()
         .coreMenuPanel()
         .coreWindowFrame($panelFrame)

@@ -23,7 +23,8 @@ struct MachinesScreen: View {
     var body: some View {
         // "last seen 2 min ago" and the like tick once a minute.
         TimelineView(.everyMinute) { _ in
-            content.environment(\.mapMotion, shell.route == .machines && shell.stripInFront)
+            // Pulses and lights move only while Machines is in front (and, as every loop, while it can be seen).
+            content.corePausesLoops(shell.route != .machines || !shell.stripInFront)
         }
         .onAppear {
             escape = CoreEscape.shared.push { [model, shell] in

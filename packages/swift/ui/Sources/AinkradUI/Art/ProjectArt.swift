@@ -74,10 +74,10 @@ public struct ProjectArt: View {
     public var body: some View {
         identity.stage
             .overlay {
-                LoopPhase(on: drifts, leg: .easeInOut(duration: Art.driftSeconds), reverses: true) { far in
-                    ArtShapes(identity: identity)
-                        .offset(x: far ? Art.drift : 0, y: far ? -Art.drift / 2 : 0)
-                        .scaleEffect(Art.overscan)
+                CoreLayerLoop(
+                    .drift(CGSize(width: Art.drift, height: -Art.drift / 2), seconds: Art.driftSeconds), on: drifts
+                ) {
+                    ArtShapes(identity: identity).scaleEffect(Art.overscan)
                 }
             }
             .clipped()

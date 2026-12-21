@@ -121,12 +121,13 @@ struct MiniLink: View {
 private struct MarchingDashes<Content: View>: View {
     @ViewBuilder let content: (CGFloat) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.coreLoopsPaused) private var paused
 
     var body: some View {
         if reduce {
             content(0)
         } else {
-            TimelineView(.animation(minimumInterval: MapMotion.frame)) { time in
+            TimelineView(.animation(minimumInterval: MapMotion.frame, paused: paused)) { time in
                 let t =
                     time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: MapMotion.dashPeriod)
                     / MapMotion.dashPeriod

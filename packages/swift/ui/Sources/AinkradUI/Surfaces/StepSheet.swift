@@ -142,6 +142,7 @@ private struct StepNodeView: View {
 public struct CoreStepLink: View {
     let state: CoreStepLinkState
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.coreLoopsPaused) private var paused
 
     static let packet = CGSize(width: Space.s2h, height: Space.s1)
     static let period: Double = 2.8
@@ -156,7 +157,7 @@ public struct CoreStepLink: View {
                 .stroke(GlassInk.tertiary, style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
                 .opacity(done || cut ? 0 : 0.8)
             if state == .running && !reduce {
-                TimelineView(.animation(minimumInterval: Motion.loopFrame, paused: false)) { time in
+                TimelineView(.animation(minimumInterval: Motion.loopFrame, paused: paused)) { time in
                     Canvas { context, size in
                         for start in [0, Self.period / 2] {
                             let (x, opacity) = Self.packet(at: time.date, offset: start, width: size.width)

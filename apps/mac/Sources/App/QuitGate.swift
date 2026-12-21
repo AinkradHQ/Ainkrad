@@ -7,6 +7,13 @@ import Observation
 final class QuitGate: NSObject, NSApplicationDelegate {
     @MainActor static let coordinator = QuitCoordinator()
 
+    #if DEBUG
+    /// A background copy hides before its first window can show (`MainWindow.keepHidden`).
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { if MainWindow.background { MainWindow.keepHidden(nil) } }
+    }
+    #endif
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated { Self.coordinator.shouldTerminate() }
     }

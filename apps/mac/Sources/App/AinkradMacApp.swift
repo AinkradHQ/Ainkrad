@@ -21,6 +21,8 @@ struct AinkradMacApp: App {
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
     /// Watched so the menu bar is rebuilt when a shortcut changes: `Commands` don't follow the store on their own.
     @ObservedObject private var keys = ShortcutStore.shared
+    /// What the menus show, published only when it changes (`MenuMirror`).
+    @ObservedObject private var menus: MenuMirror
 
     /// Under unit tests the app is only the test host: no window, no full screen.
     static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -182,12 +184,19 @@ struct AinkradMacApp: App {
         _hosts = State(initialValue: hosts)
         _lore = State(initialValue: lore)
         _settingsModel = State(initialValue: settingsModel)
+        menus = MenuMirror(shell: shell, terminals: terminals, hosts: hosts, lore: lore)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
         _setup = State(initialValue: setup)
-        // Lore's editor page loads now, so the first note opens at once (a test host has no page to show).
-        if !Self.isTesting { NoteEditorHost.preload() }
+        // Lore's editor page loads a moment after launch, so the first note opens at once without slowing the launch:
+        // making its web view takes about 250 ms on the main thread (a test host has no page to show).
+        if !Self.isTesting {
+            Task { @MainActor in
+                try? await Task.sleep(for: NoteEditorHost.preloadDelay)
+                NoteEditorHost.preload()
+            }
+        }
     }
 
     var body: some Scene {
@@ -207,6 +216,8 @@ struct AinkradMacApp: App {
                     .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
+                    // Loops rest while the window is hidden, minimised or covered.
+                    .modifier(LoopsFollow())
                     .onAppear { theme.apply() }
                     .onChange(of: theme) { theme.apply() }
                     .task { await account.restore() }
@@ -220,12 +231,7 @@ struct AinkradMacApp: App {
         .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
         .commands {
-            ShellCommands(
-                shell: shell, keys: keys, locked: shell.locked, terminals: terminals,
-                terminalMenu: TerminalMenuState(
-                    terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
-                hostMenu: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)), hosts: hosts,
-                loreMenu: LoreMenuState(lore, inFront: shell.takesKeys(.lore)), lore: lore)
+            ShellCommands(shell: shell, keys: keys, menus: menus.state, terminals: terminals, hosts: hosts, lore: lore)
         }
     }
 }
@@ -237,15 +243,18 @@ struct AinkradMacApp: App {
 struct ShellCommands: Commands {
     let shell: ShellModel
     @ObservedObject var keys: ShortcutStore
-    /// No Core yet: every item shows, greyed out, until Setup is done.
-    let locked: Bool
+    /// What the menus show (`MenuMirror`): the models are only for the items' actions.
+    let menus: MenuMirror.State
     let terminals: TerminalsModel
-    /// The Terminal menu, and whether ⌘W detaches.
-    let terminalMenu: TerminalMenuState
-    let hostMenu: HostMenuState
     let hosts: HostsModel
-    let loreMenu: LoreMenuState
     let lore: LoreModel
+
+    /// No Core yet: every item shows, greyed out, until Setup is done.
+    private var locked: Bool { menus.locked }
+    /// The Terminal menu, and whether ⌘W detaches.
+    private var terminalMenu: TerminalMenuState { menus.terminal }
+    private var hostMenu: HostMenuState { menus.host }
+    private var loreMenu: LoreMenuState { menus.lore }
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
@@ -319,5 +328,21 @@ struct ShellCommands: Commands {
         Button(title ?? command.title) { shell.run(command) }
             .keyboardShortcut(command.outsideText || yields(command) ? nil : keys.combo(command)?.shortcut)
             .disabled(locked)
+    }
+}
+
+/// Loops rest while the window can't be seen. A background copy is never on screen: its loops follow `hide:` and
+/// `unhide:` from the debug channel instead, so it measures like a window in front.
+private struct LoopsFollow: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if MainWindow.background {
+            content.corePausesLoops(PreviewSeen.shared.hidden)
+        } else {
+            content.coreLoopsFollowWindow()
+        }
+        #else
+        content.coreLoopsFollowWindow()
+        #endif
     }
 }

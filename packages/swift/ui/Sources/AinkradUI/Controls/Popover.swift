@@ -23,9 +23,14 @@ private struct CorePopover<Panel: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .coreWindowFrame($triggerFrame)
-            .anchorPreference(key: MenuRequestKey.self, value: .bounds) { a in
-                isPresented && host ? [MenuRequest(id: id, anchor: a, height: height, panel: AnyView(framed))] : []
+            .coreWindowFrame($triggerFrame, active: isPresented)
+            // Only while open: a closed popover's anchor moved on every frame of a glide too.
+            .background {
+                if isPresented && host {
+                    Color.clear.anchorPreference(key: MenuRequestKey.self, value: .bounds) { a in
+                        [MenuRequest(id: id, anchor: a, height: height, panel: AnyView(framed))]
+                    }
+                }
             }
             // No menu layer above: the panel opens in place, under the view.
             .overlay(alignment: .bottomLeading) {
