@@ -16,14 +16,13 @@ private struct ContextDropdown: ViewModifier {
     @State private var open = false
     @State private var frame = CGRect.zero
     @State private var monitor: Any?
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
         content
-            .background(
-                GeometryReader { g in
-                    Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in frame = f }
-                }
-            )
+            // The frame only while the pointer is over the view (when a right click can come): every row wrote it on
+            // every frame of the strip's glide otherwise.
+            .coreWindowFrame($frame, active: hovering)
             .overlay(alignment: .bottomTrailing) {
                 CoreDropdown(items: open ? items() : [], isPresented: $open) { Color.clear.frame(width: 1, height: 1) }
                     .allowsHitTesting(open)
@@ -32,7 +31,10 @@ private struct ContextDropdown: ViewModifier {
             // VoiceOver and other assistive tools open the same menu without a mouse.
             .accessibilityAction(named: "Show Menu") { open = true }
             // Watch right clicks only while the pointer is over the view, so a long list keeps no monitors.
-            .onHover { inside in inside ? watch() : stop() }
+            .onHover { inside in
+                hovering = inside
+                inside ? watch() : stop()
+            }
             .onDisappear { stop() }
     }
 

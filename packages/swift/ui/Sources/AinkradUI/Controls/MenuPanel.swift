@@ -13,13 +13,17 @@ extension View {
             .shadow(color: GlassInk.shade(0.3), radius: Space.s6, y: Space.s2)
     }
 
-    /// Keeps `frame` at this view's frame in window coordinates, for the click-outside test.
-    func coreWindowFrame(_ frame: Binding<CGRect>) -> some View {
-        background(
-            GeometryReader { g in
-                Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in frame.wrappedValue = f }
+    /// Keeps `frame` at this view's frame in window coordinates while `active`, for the click-outside test. Only
+    /// while it is needed: every dropdown wrote its frame on every frame of the strip's glide, re-running hundreds of
+    /// bodies per frame while apps switched (2026-12-21).
+    func coreWindowFrame(_ frame: Binding<CGRect>, active: Bool = true) -> some View {
+        background {
+            if active {
+                GeometryReader { g in
+                    Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in frame.wrappedValue = f }
+                }
             }
-        )
+        }
     }
 }
 
