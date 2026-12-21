@@ -41,8 +41,8 @@ final class BackupsModel {
     }
 
     var connected: Bool { backups != nil }
-    /// The newest backup of any kind.
-    var newest: CoreBackup? { backups?.backups.first }
+    /// The newest backup, daily or Back Up Now; a restore's safety copy isn't one the owner made.
+    var newest: CoreBackup? { backups?.backups.first { !$0.name.hasPrefix("before-restore-") } }
     /// The last run, when it failed.
     var failure: BackupRun? { backups?.last.flatMap { $0.ok ? nil : $0 } }
 
@@ -137,10 +137,14 @@ struct BackupsSection: View {
         return "\(RelativeAge.ago(newest.createdAt, now: now)) · \(size)"
     }
 
-    /// "Kept on the Core box in /srv/…: the newest 7, one each day at 04:00."
+    /// "Kept on the Core box in /srv/…: one a day for 7 days at 04:00, and the last 3 made with Back Up Now."
     static func keptLine(_ backups: CoreBackups) -> String {
-        let when = backups.hour < 24 ? ", one each day at \(clock(utcHour: backups.hour))" : ""
-        return "Kept on the Core box in \(backups.folder): the newest \(backups.keep)\(when)."
+        let daily =
+            backups.hour < 24
+            ? "one a day for \(backups.keep) days at \(clock(utcHour: backups.hour))"
+            : "no daily backup"
+        return
+            "Kept on the Core box in \(backups.folder): \(daily), and the last \(backups.manualKeep) made with Back Up Now."
     }
 
     /// Core's backup hour (UTC) on this Mac's clock.

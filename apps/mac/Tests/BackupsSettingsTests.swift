@@ -20,7 +20,7 @@ struct BackupsSettingsTests {
 
     static func backups(_ list: [CoreBackup] = [backup(12)], failed: String? = nil) -> CoreBackups {
         CoreBackups(
-            folder: "/opt/ainkrad/storage/backups", keep: 7, hour: 3, backups: list,
+            folder: "/opt/ainkrad/storage/backups", keep: 7, manualKeep: 3, hour: 3, backups: list,
             last: failed.map { BackupRun(at: now.addingTimeInterval(-7200), ok: false, error: $0) }
                 ?? list.first.map { BackupRun(at: $0.createdAt, ok: true, backup: $0) })
     }
@@ -77,6 +77,13 @@ struct BackupsSettingsTests {
         #expect(offline.toasts.first?.hasPrefix("Unable to back up.") == true)
     }
 
+    @Test func aSafetyCopyIsNotTheLastBackup() async {
+        let safety = CoreBackup(name: "before-restore-1.dump", size: 9, createdAt: Self.now)
+        let model = FakeCore([Self.backups([safety, Self.backup(12)])]).model()
+        await model.load()
+        #expect(model.newest?.name == "core-12.0.dump")
+    }
+
     @Test func withoutACoreNothingCanBeBackedUp() async {
         let model = FakeCore([nil]).model()
         await model.load()
@@ -85,7 +92,8 @@ struct BackupsSettingsTests {
 
     @Test func theKeptLineNamesTheFolderAndTheCount() {
         let line = BackupsSection.keptLine(Self.backups())
-        #expect(line.hasPrefix("Kept on the Core box in /opt/ainkrad/storage/backups: the newest 7, one each day at "))
+        #expect(line.hasPrefix("Kept on the Core box in /opt/ainkrad/storage/backups: one a day for 7 days at "))
+        #expect(line.hasSuffix(", and the last 3 made with Back Up Now."))
     }
 
     // MARK: Pictures
