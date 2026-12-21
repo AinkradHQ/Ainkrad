@@ -31,6 +31,7 @@ struct AinkradMacApp: App {
         let shell = ShellModel()
         // A login's settings file a crash or quit left behind holds this Mac's token: it goes first.
         CLILoginProcess.sweepLeftovers()
+        if !Self.isTesting { Task.detached(priority: .utility) { CLILoginProcess.sweepOldPlaceOnce() } }
         // And when Ainkrad quits, whatever is still running.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main

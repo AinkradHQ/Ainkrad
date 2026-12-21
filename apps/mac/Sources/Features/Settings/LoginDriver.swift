@@ -158,8 +158,9 @@ final class CLILoginProcess: LoginProcess {
         throws(LoginLaunchError)
     {
         self.ended = ended
-        let file = FileManager.default.temporaryDirectory.appending(
-            path: "\(Self.configPrefix)\(UUID().uuidString).json")
+        let file = Self.folder.appending(path: "\(Self.configPrefix)\(UUID().uuidString).json")
+        try? FileManager.default.createDirectory(
+            at: Self.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard let data = try? JSONEncoder().encode(connection), Self.writePrivate(data, to: file) else {
             throw .cantStart("Unable to write its settings file.")
         }
@@ -232,6 +233,10 @@ final class CLILoginProcess: LoginProcess {
     /// How long after the CLI exits the flow ends anyway, if its stdout never closes.
     nonisolated static let exitFallback: Duration = .seconds(3)
 
+    /// Where the settings files go: a folder of their own, so sweeping it never lists the whole temporary folder (that
+    /// one can hold 200,000 files: listing it took 1.7 s, on the main thread, at every launch and every quit).
+    nonisolated static let folder = FileManager.default.temporaryDirectory.appending(
+        path: "ainkrad-login", directoryHint: .isDirectory)
     /// The settings files' names: `ainkrad-login-<uuid>.json`.
     nonisolated static let configPrefix = "ainkrad-login-"
 
@@ -251,8 +256,27 @@ final class CLILoginProcess: LoginProcess {
         }
     }
 
-    /// At launch: removes settings files a crash or a quit left behind.
-    nonisolated static func sweepLeftovers(in folder: URL = FileManager.default.temporaryDirectory) {
+    /// Once per Mac: settings files an older build left in the temporary folder itself (before they had their own),
+    /// matched by name only (`glob`, no Foundation listing of the 200,000 files) and at most `cap` of them. Off the main
+    /// thread at launch.
+    nonisolated static func sweepOldPlaceOnce(
+        in folder: URL = FileManager.default.temporaryDirectory, defaults: UserDefaults = .standard, cap: Int = 100
+    ) {
+        let key = "mac.login.oldPlaceSwept"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        var found = glob_t()
+        defer { globfree(&found) }
+        let pattern = folder.appending(path: "\(configPrefix)*.json").path
+        guard glob(pattern, GLOB_NOSORT, nil, &found) == 0 else { return }
+        for i in 0..<min(Int(found.gl_pathc), cap) {
+            guard let path = found.gl_pathv[i] else { continue }
+            try? FileManager.default.removeItem(atPath: String(cString: path))
+        }
+    }
+
+    /// At launch and quit: removes settings files a crash or a quit left behind.
+    nonisolated static func sweepLeftovers(in folder: URL = folder) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         for name in names where name.hasPrefix(configPrefix) && name.hasSuffix(".json") {
             try? FileManager.default.removeItem(at: folder.appending(path: name))
