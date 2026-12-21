@@ -15,13 +15,15 @@ pub struct Core {
     /// The pg_restore that `restore` runs, from the same install as `PG_DUMP`.
     #[env("PG_RESTORE", default = "pg_restore")]
     pub pg_restore: String,
-    /// The psql that `restore` feeds, from the same install as `PG_DUMP`.
+    /// The psql that `restore` feeds, from the same install as `PG_DUMP`. Restore drops and remakes
+    /// the `public` schema, so Core's database role must own its database.
     #[env("PSQL", default = "psql")]
     pub psql: String,
     /// Where backups go. Empty: `storage/backups` under Core's folder.
     #[env("BACKUP_PATH", default = "")]
     pub backup_path: String,
-    /// How many daily backups to keep (at least 1). Restore's safety copies are never deleted.
+    /// For how many days a daily backup is kept (the newest of each UTC day; at least 1). Back Up
+    /// Now's backups are kept apart, and restore's safety copies are never deleted.
     #[env("BACKUP_KEEP", default = 7)]
     pub backup_keep: u32,
     /// The UTC hour (0-23) of the daily backup; 24 or more turns it off.

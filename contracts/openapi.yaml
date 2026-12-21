@@ -102,8 +102,10 @@ paths:
       tags: [System and pairing]
       summary: Core's database backups, newest first, and how the last run went (app tokens only)
       description: |
-        Core backs its database up once a day (`pg_dump --format=custom`) into `folder`, keeping the newest `keep`.
-        `before-restore-*` files are the safety copies `ainkrad core restore` makes; they are never deleted by Core.
+        Core backs its database up once a day (`pg_dump --format=custom`) into `folder` as `core-*`, keeping the
+        newest of each UTC day for `keep` days. Back Up Now makes `manual-*` backups, of which the newest
+        `manual_keep` are kept. `before-restore-*` files are the safety copies `ainkrad core restore` makes; Core
+        never deletes them.
         Only names, sizes and times: a backup's contents never leave the Core box over the API.
       responses:
         "200":
@@ -114,24 +116,26 @@ paths:
               example:
                 folder: "/opt/ainkrad/storage/backups"
                 keep: 7
+                manual_keep: 3
                 hour: 3
-                backups: [{ name: "core-2026-12-20-030000Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" }]
-                last: { at: "2026-12-20T03:00:00Z", ok: true, backup: { name: "core-2026-12-20-030000Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" } }
+                backups: [{ name: "core-2026-12-20-030000-412Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" }]
+                last: { at: "2026-12-20T03:00:00Z", ok: true, backup: { name: "core-2026-12-20-030000-412Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
     post:
       operationId: createCoreBackup
       tags: [System and pairing]
       summary: Back the database up now; answers when it is written (app tokens only)
       description: |
-        Runs one backup like the daily one, then deletes the oldest past `keep`. A failure keeps every backup there
-        is and is kept as `last` in `GET /core/backups`.
+        Writes a `manual-*` backup and checks it reads back (`pg_restore --list`), then deletes the oldest
+        `manual-*` past `manual_keep`; daily backups are not touched. A failure keeps every backup there is and is
+        kept as `last` in `GET /core/backups`.
       responses:
         "201":
           description: Written
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CoreBackup" }
-              example: { name: "core-2026-12-20-141502Z.dump", size: 482133, created_at: "2026-12-20T14:15:03Z" }
+              example: { name: "manual-2026-12-20-141502-087Z.dump", size: 482133, created_at: "2026-12-20T14:15:03Z" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "500":
           description: The backup failed; the message says why (pg_dump missing or failing, the folder not writable)
@@ -2238,7 +2242,7 @@ components:
     CoreBackup:
       type: object
       required: [name, size, created_at]
-      description: "A backup file in Core's backups folder: `core-<UTC time>.dump`, or `before-restore-<UTC time>.dump`."
+      description: "A backup file in Core's backups folder: `core-<UTC time>.dump` (daily), `manual-<UTC time>.dump` (Back Up Now) or `before-restore-<UTC time>.dump` (a restore's safety copy)."
       properties:
         name: { type: string }
         size: { type: integer, format: int64, description: "Bytes" }
@@ -2254,10 +2258,11 @@ components:
         backup: { $ref: "#/components/schemas/CoreBackup" }
     CoreBackups:
       type: object
-      required: [folder, keep, hour, backups]
+      required: [folder, keep, manual_keep, hour, backups]
       properties:
         folder: { type: string, description: "Where the backups are kept, on the Core box" }
-        keep: { type: integer, description: "How many daily backups are kept" }
+        keep: { type: integer, description: "For how many days a daily backup is kept (the newest of each UTC day)" }
+        manual_keep: { type: integer, description: "How many Back Up Now backups are kept, apart from the daily ones" }
         hour: { type: integer, description: "The UTC hour of the daily backup; 24 or more: no daily backup" }
         backups: { type: array, items: { $ref: "#/components/schemas/CoreBackup" }, description: "Newest first" }
         last: { $ref: "#/components/schemas/BackupRun" }

@@ -5,14 +5,16 @@ use std::path::PathBuf;
 
 use laravel::console::{Console, command};
 
-use crate::backups::{self, Backups, Restore};
+use ainkrad_protocol::api::size_text;
+
+use crate::backups::{self, Backups, Kind, Restore};
 use crate::config::core::Core;
 
 /// Back up the database now (pg_dump, custom format), into the backups folder.
 #[command("backup")]
 async fn backup(console: &mut Console) -> laravel::Result<u8> {
     let backups = Backups::from_config();
-    match backups::run(&backups).await {
+    match backups::run(&backups, Kind::Manual).await {
         Ok(made) => {
             console.success(format!(
                 "Backed up to {}",
@@ -43,7 +45,7 @@ async fn list(console: &mut Console) -> laravel::Result<u8> {
             index.backups.iter().map(|backup| {
                 [
                     backup.name.clone(),
-                    size(backup.size),
+                    size_text(backup.size),
                     backup.created_at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
                 ]
             }),
@@ -59,8 +61,8 @@ async fn list(console: &mut Console) -> laravel::Result<u8> {
     console.note(
         "Kept",
         format!(
-            "the newest {} daily backups in {}; safety copies until you delete them",
-            index.keep, index.folder
+            "in {}: a daily backup for {} days, the last {} made on demand, and safety copies until you delete them",
+            index.folder, index.keep, index.manual_keep
         ),
     );
     Ok(0)
@@ -99,7 +101,6 @@ async fn restore(
     }
     let plan = Restore {
         backups,
-        pg_restore: core.pg_restore.clone(),
         psql: core.psql.clone(),
         core: serving_at(&config.server.host, config.server.port),
     };
@@ -138,12 +139,4 @@ fn serving_at(host: &str, port: u16) -> Option<SocketAddr> {
         host => host,
     };
     (host, port).to_socket_addrs().ok()?.next()
-}
-
-fn size(bytes: u64) -> String {
-    match bytes {
-        0..1_000 => format!("{bytes} B"),
-        1_000..1_000_000 => format!("{:.1} KB", bytes as f64 / 1e3),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
-    }
 }

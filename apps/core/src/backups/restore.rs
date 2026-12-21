@@ -9,7 +9,12 @@
 //!
 //! Dropping the schema rather than `pg_restore --clean`: `--clean` drops only what is in the
 //! backup, so tables a newer Core added would survive an older backup and its migrations would
-//! fail on them as Core starts.
+//! fail on them as Core starts. Dropping `public` needs Core's database role to own the database
+//! (PostgreSQL 15 and later give `public` to the database's owner), as `ainkrad core install`
+//! sets it up.
+//!
+//! A backup with large objects is refused: pg_restore writes them in their own transactions, so
+//! the one-transaction promise wouldn't hold. Core stores none.
 
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -21,13 +26,12 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, DatabaseManager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::{BEFORE_RESTORE, Backups, dump, said, without_password};
+use super::{BEFORE_RESTORE, Backups, dump, said, split_url, toc};
 
-/// What a restore needs beside the backups' own settings.
+/// What a restore needs beside the backups' own settings (pg_restore is `backups.pg_restore`).
 #[derive(Debug, Clone)]
 pub struct Restore {
     pub backups: Backups,
-    pub pg_restore: String,
     pub psql: String,
     /// Where Core serves; something answering there means Core is running.
     pub core: Option<SocketAddr>,
@@ -39,7 +43,7 @@ pub async fn restore(plan: &Restore, file: &Path) -> Result<CoreBackup, String> 
     let url = (plan.backups.url.as_deref()).ok_or(
         "Core's database isn't set by a URL (DATABASE_URL), so it can't be restored here.",
     )?;
-    readable(&plan.pg_restore, file).await?;
+    readable(&plan.backups.pg_restore, file).await?;
     ensure_stopped(url, plan.core).await?;
     let safety = dump(&plan.backups, BEFORE_RESTORE)
         .await
@@ -55,7 +59,7 @@ pub async fn restore(plan: &Restore, file: &Path) -> Result<CoreBackup, String> 
 }
 
 /// Refuses while anything uses the database: Core answering at `core`, or any other connection.
-pub async fn ensure_stopped(url: &str, core: Option<SocketAddr>) -> Result<(), String> {
+async fn ensure_stopped(url: &str, core: Option<SocketAddr>) -> Result<(), String> {
     const STOP: &str =
         "Stop Core first (its service, or `ak dev`), then restore. Nothing was changed.";
     if let Some(addr) = core
@@ -70,16 +74,16 @@ pub async fn ensure_stopped(url: &str, core: Option<SocketAddr>) -> Result<(), S
     let connection = database
         .connect(ConnectionConfig::new(url))
         .map_err(unreachable)?;
-    let others = db::query!(
+    let counted = db::query!(
         connection,
         "SELECT count(*) FROM pg_stat_activity
          WHERE datname = current_database() AND pid <> pg_backend_pid()
            AND backend_type = 'client backend'"
     )
     .scalar::<i64>()
-    .await
-    .map_err(unreachable)?
-    .unwrap_or(0);
+    .await;
+    connection.close().await;
+    let others = counted.map_err(unreachable)?.unwrap_or(0);
     if others > 0 {
         return Err(format!(
             "Something is using Core's database ({others} other connection{}): Core, or another program. {STOP}",
@@ -89,25 +93,26 @@ pub async fn ensure_stopped(url: &str, core: Option<SocketAddr>) -> Result<(), S
     Ok(())
 }
 
-/// pg_restore can read the file as a backup (`--list` reads its table of contents).
+/// pg_restore can read the file as a backup (`--list` reads its table of contents), and it has
+/// no large objects, which pg_restore would write outside the one transaction.
 async fn readable(pg_restore: &str, file: &Path) -> Result<(), String> {
     if !file.is_file() {
         return Err(format!("There is no backup at {}.", file.display()));
     }
-    let output = tokio::process::Command::new(pg_restore)
-        .arg("--list")
-        .arg(file)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .map_err(|error| didnt_run(pg_restore, "PG_RESTORE", &error))?;
-    if !output.status.success() {
+    let listed = toc(pg_restore, file).await.map_err(|why| {
+        format!(
+            "{} isn't a backup pg_restore can read{why} Nothing was changed.",
+            file.display()
+        )
+    })?;
+    let large_objects = listed
+        .lines()
+        .filter(|line| !line.starts_with(';'))
+        .any(|line| line.contains(" BLOB") || line.contains(" LARGE OBJECT"));
+    if large_objects {
         return Err(format!(
-            "{} isn't a backup pg_restore can read{} Nothing was changed.",
-            file.display(),
-            said(&output.stderr)
+            "{} has large objects, which can't be restored in one transaction. Nothing was changed.",
+            file.display()
         ));
     }
     Ok(())
@@ -125,8 +130,9 @@ fn didnt_run(tool: &str, setting: &str, error: &std::io::Error) -> String {
 
 /// pg_restore's SQL into psql, inside one transaction that commits only if pg_restore succeeded.
 async fn load(plan: &Restore, url: &str, file: &Path) -> Result<(), String> {
-    let (url, password) = without_password(url);
-    let mut reader = tokio::process::Command::new(&plan.pg_restore)
+    let (url, password) = split_url(url)?;
+    let pg_restore = &plan.backups.pg_restore;
+    let mut reader = tokio::process::Command::new(pg_restore)
         .args(["--no-owner", "--no-acl", "--file=-"])
         .arg(file)
         .stdin(Stdio::null())
@@ -134,7 +140,7 @@ async fn load(plan: &Restore, url: &str, file: &Path) -> Result<(), String> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| didnt_run(&plan.pg_restore, "PG_RESTORE", &error))?;
+        .map_err(|error| didnt_run(pg_restore, "PG_RESTORE", &error))?;
     let mut psql = tokio::process::Command::new(&plan.psql);
     psql.args([
         "--no-psqlrc",

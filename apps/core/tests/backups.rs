@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use app::backups::{self, Backups, Restore};
+use app::backups::{self, Backups, Kind, Restore};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::sqlx::AssertSqlSafe;
 use laravel::db::{self, DatabaseManager};
@@ -90,20 +90,24 @@ async fn back_up_now_writes_a_private_backup_and_lists_it(app: Application) {
     made.assert_created();
     let name = made.json()["name"].as_str().unwrap().to_owned();
     assert!(
-        name.starts_with("core-") && name.ends_with("Z.dump"),
+        name.starts_with("manual-") && name.ends_with("Z.dump"),
         "{name}"
     );
-    // The script pg_dump wrote its arguments: custom format, the database without a password.
+    // The script pg_dump wrote its arguments: custom format, Core's own database.
     let args = std::fs::read_to_string(dir.join(&name)).unwrap();
     assert!(args.contains("--format=custom"), "{args}");
-    assert!(args.contains("--dbname=postgres://"), "{args}");
+    let url = backups::database_url().unwrap();
+    assert!(
+        args.lines().any(|line| line == format!("--dbname={url}")),
+        "{args}"
+    );
     assert_eq!(mode(&dir), 0o700);
     assert_eq!(mode(&dir.join(&name)), 0o600);
-    assert_eq!(names(&dir), [name.clone(), "last-run.json".to_owned()]);
+    assert_eq!(names(&dir), ["last-run.json".to_owned(), name.clone()]);
 
     let listed = app.get("/api/core/backups").token(&token).await;
     listed.assert_ok().assert_json(json!({
-        "folder": dir.display().to_string(), "keep": 7, "hour": 99,
+        "folder": dir.display().to_string(), "keep": 7, "manual_keep": 3, "hour": 99,
         "backups": [{ "name": name }],
         "last": { "ok": true, "backup": { "name": name } },
     }));
@@ -126,7 +130,7 @@ async fn a_failed_dump_keeps_every_backup_and_retention_waits_for_a_success(app:
 
     // pg_dump writes half a dump, then fails: nothing new looks like a backup, nothing is deleted.
     backups.pg_dump = pg_dump(&tools, "half", 1);
-    let error = backups::run(&backups).await.unwrap_err();
+    let error = backups::run(&backups, Kind::Daily).await.unwrap_err();
     assert!(error.starts_with("pg_dump failed"), "{error}");
     assert_eq!(
         names(&dir),
@@ -145,17 +149,35 @@ async fn a_failed_dump_keeps_every_backup_and_retention_waits_for_a_success(app:
     // Exit 0 but an empty file is no backup either; a missing pg_dump says so.
     backups.pg_dump = pg_dump(&tools, "", 0);
     assert_eq!(
-        backups::run(&backups).await.unwrap_err(),
+        backups::run(&backups, Kind::Daily).await.unwrap_err(),
         "pg_dump wrote nothing."
     );
     backups.pg_dump = tools.join("nowhere").to_str().unwrap().to_owned();
-    let error = backups::run(&backups).await.unwrap_err();
+    let error = backups::run(&backups, Kind::Daily).await.unwrap_err();
     assert!(error.contains("isn't installed on the Core box"), "{error}");
     assert_eq!(names(&dir).len(), 9, "{:?}", names(&dir));
 
-    // A success: the new one is in, then the oldest past 7 go.
+    // pg_dump succeeds, but the dump doesn't read back: a failed run, and nothing is deleted.
     backups.pg_dump = pg_dump(&tools, "dump", 0);
-    let made = backups::run(&backups).await.unwrap();
+    let pg_restore = backups.pg_restore.clone();
+    backups.pg_restore = tool(
+        &tools,
+        "pg_restore-bad",
+        "echo 'pg_restore: error: could not read from input file: end of file' >&2\nexit 1",
+    );
+    let error = backups::run(&backups, Kind::Daily).await.unwrap_err();
+    assert_eq!(
+        error,
+        "the new dump doesn't read back: pg_restore: error: could not read from input file: end of file."
+    );
+    assert_eq!(names(&dir).len(), 9, "{:?}", names(&dir));
+    let listed = app.get("/api/core/backups").token(&token).await.json();
+    assert_eq!(listed["last"]["ok"], false);
+    backups.pg_restore = pg_restore;
+
+    // A success: the new one is in, then the oldest days past 7 go.
+    backups.pg_dump = pg_dump(&tools, "dump", 0);
+    let made = backups::run(&backups, Kind::Daily).await.unwrap();
     let left = names(&dir);
     assert_eq!(left.len(), 8, "7 backups and last-run.json: {left:?}");
     assert!(left.contains(&made.name));
@@ -169,6 +191,63 @@ async fn a_failed_dump_keeps_every_backup_and_retention_waits_for_a_success(app:
         true
     );
     std::fs::remove_dir_all(&tools).unwrap();
+}
+
+#[laravel::test(app = with_backups)]
+async fn back_up_now_never_pushes_a_daily_out(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let dir = Backups::from_config().dir;
+    std::fs::create_dir_all(&dir).unwrap();
+    let dailies: Vec<String> = (10..17)
+        .map(|day| format!("core-2026-11-{day}-030000-000Z.dump"))
+        .collect();
+    for name in &dailies {
+        std::fs::write(dir.join(name), "daily").unwrap();
+    }
+    for _ in 0..5 {
+        app.post("/api/core/backups")
+            .token(&token)
+            .await
+            .assert_created();
+    }
+    let left = names(&dir);
+    assert!(dailies.iter().all(|daily| left.contains(daily)), "{left:?}");
+    assert_eq!(
+        left.iter().filter(|n| n.starts_with("manual-")).count(),
+        3,
+        "{left:?}"
+    );
+}
+
+#[laravel::test(app = with_backups)]
+async fn the_password_reaches_pg_dump_only_through_its_environment() {
+    let mut backups = Backups::from_config();
+    backups.url = Some("postgres://app:s3cret@127.0.0.1/ainkrad?password=other".to_owned());
+    let made = backups::run(&backups, Kind::Manual).await.unwrap();
+    let written = std::fs::read_to_string(backups.dir.join(&made.name)).unwrap();
+    let (args, env): (Vec<&str>, Vec<&str>) = written
+        .lines()
+        .partition(|line| !line.starts_with("PGPASSWORD="));
+    assert!(
+        args.contains(&"--dbname=postgres://app@127.0.0.1/ainkrad"),
+        "{written}"
+    );
+    assert!(
+        !args
+            .iter()
+            .any(|arg| arg.contains("s3cret") || arg.contains("other")),
+        "{written}"
+    );
+    assert_eq!(env, ["PGPASSWORD=s3cret"]);
+}
+
+#[laravel::test(app = with_backups)]
+async fn a_folder_the_owner_made_keeps_its_permissions() {
+    let backups = Backups::from_config();
+    std::fs::create_dir_all(&backups.dir).unwrap();
+    std::fs::set_permissions(&backups.dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    backups::run(&backups, Kind::Manual).await.unwrap();
+    assert_eq!(mode(&backups.dir), 0o750);
 }
 
 fn failing_pg_dump() -> Application {
@@ -244,16 +323,18 @@ impl Throwaway {
 fn plan(target: &Throwaway, tools: &Path, pg_restore_code: u8) -> Restore {
     let mut backups = Backups::from_config();
     backups.url = Some(target.url.clone());
-    backups.pg_dump = pg_dump(tools, "dump", 0);
+    // A dump the script pg_restore reads back.
+    backups.pg_dump = pg_dump(tools, "BACKUP", 0);
+    // `--list` lists a file's lines after BACKUP, so a test can put large objects in it.
+    backups.pg_restore = tool(
+        tools,
+        "pg_restore",
+        &format!(
+            "[ \"$1\" = --list ] && {{ grep -q BACKUP \"$2\" || {{ echo 'pg_restore: error: input file does not appear to be a valid archive' >&2; exit 1; }}; grep -v BACKUP \"$2\"; exit 0; }}\necho 'CREATE TABLE notes (body text);'\nexit {pg_restore_code}"
+        ),
+    );
     Restore {
         backups,
-        pg_restore: tool(
-            tools,
-            "pg_restore",
-            &format!(
-                "[ \"$1\" = --list ] && {{ grep -q BACKUP \"$2\" || {{ echo 'pg_restore: error: input file does not appear to be a valid archive' >&2; exit 1; }}; exit 0; }}\necho 'CREATE TABLE notes (body text);'\nexit {pg_restore_code}"
-            ),
-        ),
         psql: tool(
             tools,
             "psql",
@@ -403,6 +484,37 @@ async fn nothing_is_restored_without_a_readable_backup_or_a_safety_backup() {
 }
 
 #[laravel::test(app = with_backups)]
+async fn a_backup_with_large_objects_is_refused() {
+    let target = Throwaway::new().await;
+    let tools = scratch("tools");
+    let plan = plan(&target, &tools, 0);
+    let file = backup_file(&tools);
+    std::fs::write(
+        &file,
+        "BACKUP\n;\n; Archive created at 2026-12-01\n3345; 2613 16385 LARGE OBJECT - 16385 postgres\n",
+    )
+    .unwrap();
+    let error = backups::restore(&plan, &file).await.unwrap_err();
+    assert!(
+        error.ends_with(
+            "has large objects, which can't be restored in one transaction. Nothing was changed."
+        ),
+        "{error}"
+    );
+    std::fs::write(&file, "BACKUP\n3346; 2614 16386 BLOB - 16386 postgres\n").unwrap();
+    assert!(
+        backups::restore(&plan, &file)
+            .await
+            .unwrap_err()
+            .contains("has large objects")
+    );
+    assert!(names(&plan.backups.dir).is_empty(), "no safety backup");
+    assert!(!tools.join("psql.in").exists(), "psql never ran");
+    std::fs::remove_dir_all(&tools).unwrap();
+    target.drop().await;
+}
+
+#[laravel::test(app = with_backups)]
 async fn restore_asks_for_a_typed_confirmation(app: Application) {
     let tools = scratch("tools");
     let file = backup_file(&tools);
@@ -414,7 +526,8 @@ async fn restore_asks_for_a_typed_confirmation(app: Application) {
     app.command_args(["restore", file.to_str().unwrap()])
         .expects_question("Type restore to go on", "yes")
         .await
-        .assert_exit_code(1);
+        .assert_exit_code(1)
+        .assert_error_output_contains("Nothing was changed. Type restore, or pass --yes");
     assert!(
         names(&Backups::from_config().dir).is_empty(),
         "no safety backup was made"
