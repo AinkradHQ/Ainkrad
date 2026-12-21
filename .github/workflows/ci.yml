@@ -171,6 +171,7 @@ jobs:
       # `scripts/run.sh db` starts (postgres:17), from the PostgreSQL apt repository.
       - name: Install the PostgreSQL 17 client tools
         run: |
+          sudo apt-get update
           sudo apt-get install -y postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-17
