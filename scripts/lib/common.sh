@@ -62,6 +62,11 @@ if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && [ -f "$RUST_TOOLCHAIN_FILE" ]; then
   RUSTUP_TOOLCHAIN="$(grep -E '^channel' "$RUST_TOOLCHAIN_FILE" | cut -d'"' -f2)"
   export RUSTUP_TOOLCHAIN
 fi
+# The commit every build says it is (`ainkrad --version`, `ainkrad core status`), so a stale one shows.
+if [ -z "${AINKRAD_COMMIT:-}" ]; then
+  AINKRAD_COMMIT="$(git -C "$ROOT" describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null || true)"
+  if [ -n "$AINKRAD_COMMIT" ]; then export AINKRAD_COMMIT; else unset AINKRAD_COMMIT; fi
+fi
 # rust_ready <part>: in CI, install the pinned Rust before a Rust part's first command, so jobs
 # that build no Rust don't wait for it.
 rust_ready() {

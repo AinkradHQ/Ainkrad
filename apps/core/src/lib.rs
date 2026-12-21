@@ -25,6 +25,7 @@ pub mod project_repos;
 pub mod project_timeline;
 pub mod projects;
 pub mod routes;
+pub mod secrets;
 pub mod session_actions;
 mod session_branches;
 pub mod session_machine;

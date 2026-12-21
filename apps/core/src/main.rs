@@ -4,7 +4,21 @@ use std::process::{Command, ExitCode};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// `ak` sets it to `git describe` for every build.
+const COMMIT: Option<&str> = option_env!("AINKRAD_COMMIT");
+
 fn main() -> ExitCode {
+    // Before anything else: it reads no settings and touches no database.
+    if let [flag] = std::env::args().skip(1).collect::<Vec<_>>().as_slice()
+        && (flag == "--version" || flag == "-V")
+    {
+        let build = ainkrad_protocol::api::build_text(env!("CARGO_PKG_VERSION"), COMMIT);
+        println!("ainkrad-core {build}");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(commit) = COMMIT {
+        let _ = app::http::handlers::health::COMMIT.set(commit);
+    }
     // Core migrates itself before it serves, so an upgrade is: replace the binary, restart.
     let mut builder = app::configure();
     if serving() {

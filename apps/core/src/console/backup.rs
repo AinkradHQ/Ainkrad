@@ -127,7 +127,10 @@ async fn restore(
         ));
         return Ok(1);
     }
-    console.success("Migrated. Start Core again.");
+    console.success("Migrated.");
+    // Restored either way: the key can still come after the data.
+    super::key::report(console).await?;
+    console.line("Start Core again.");
     Ok(0)
 }
 
