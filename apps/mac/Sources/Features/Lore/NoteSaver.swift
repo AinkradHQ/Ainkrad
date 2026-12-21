@@ -51,6 +51,11 @@ final class NoteSaver {
 
     func isSending(_ id: String) -> Bool { inFlight.contains(id) }
 
+    /// Whether the note's text is waiting out the pause after typing, or on its way to Core.
+    func isBusy(_ id: String) -> Bool { timers[id] != nil || inFlight.contains(id) }
+    /// Any note's (quitting waits only then).
+    var busy: Bool { !timers.isEmpty || !inFlight.isEmpty }
+
     /// Keeps text in `store` from now on (another Core's folder): what was kept for the old one stays in its folder,
     /// for when this Mac talks to it again, and is never sent here.
     func use(_ store: PendingStore) {

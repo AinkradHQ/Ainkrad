@@ -27,8 +27,9 @@ public final class CoreEscape {
         push(close, window: Self.keyWindow)
     }
 
+    /// Registers a closer for `window` (a window number; nil: Esc in any window reaches it).
     @discardableResult
-    func push(_ close: @escaping Closer, window: Int?) -> Int {
+    public func push(_ close: @escaping Closer, window: Int?) -> Int {
         next += 1
         stack.append((next, window, close))
         install()
