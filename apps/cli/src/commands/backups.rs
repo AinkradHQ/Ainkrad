@@ -1,7 +1,7 @@
 //! `ainkrad core backup` and `ainkrad core backups` through Core's API, so they work from any
 //! computer connected to it. `ainkrad core restore` runs on the Core box (`account::core`).
 
-use ainkrad_protocol::api::{CoreBackup, CoreBackups};
+use ainkrad_protocol::api::{CoreBackup, CoreBackups, size_text as size};
 use ainkrad_runner::Result;
 use jiff::Timestamp;
 
@@ -53,18 +53,10 @@ fn lines(index: &CoreBackups, now: Timestamp) -> Vec<String> {
         ));
     }
     lines.push(format!(
-        "Kept on the Core box in {}: the newest {} daily backups, safety copies until you delete them.",
-        index.folder, index.keep
+        "Kept on the Core box in {}: a daily backup for {} days, the last {} made on demand, safety copies until you delete them.",
+        index.folder, index.keep, index.manual_keep
     ));
     lines
-}
-
-fn size(bytes: u64) -> String {
-    match bytes {
-        0..1_000 => format!("{bytes} B"),
-        1_000..1_000_000 => format!("{:.1} KB", bytes as f64 / 1e3),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
-    }
 }
 
 fn age(now: Timestamp, at: Timestamp) -> String {
@@ -89,6 +81,7 @@ mod tests {
         let index = CoreBackups {
             folder: "/srv/backups".into(),
             keep: 7,
+            manual_keep: 3,
             hour: 3,
             backups: vec![CoreBackup {
                 name: "core-2026-12-20-030000-000Z.dump".into(),
@@ -108,7 +101,7 @@ mod tests {
                 "NAME                              SIZE      AGE",
                 "core-2026-12-20-030000-000Z.dump  482.1 KB  11 h ago",
                 "The last backup failed 2 h ago: pg_dump failed (exit status: 1): no space left.",
-                "Kept on the Core box in /srv/backups: the newest 7 daily backups, safety copies until you delete them.",
+                "Kept on the Core box in /srv/backups: a daily backup for 7 days, the last 3 made on demand, safety copies until you delete them.",
             ]
         );
     }
