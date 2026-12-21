@@ -21,7 +21,9 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 fn scratch(what: &str) -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("ainkrad-{what}-{}-{n}", std::process::id()));
+    // Cargo's scratch folder for these tests, inside the build folder: nothing piles up in /tmp.
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{what}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

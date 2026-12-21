@@ -4,7 +4,8 @@
 use laravel::testing::prelude::*;
 
 fn with_backups() -> Application {
-    let dir = std::env::temp_dir().join(format!("ainkrad-console-backups-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("console-backups-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     app::testing::configure()
         .with_env("BACKUP_PATH", dir.to_str().unwrap())
