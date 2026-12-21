@@ -420,6 +420,16 @@ pub enum Machine {
     Restart,
     /// Stop the machine service; it stays stopped after a reboot, until `start`.
     Stop,
+    /// Remove the workspaces of ended AI Sessions whose work is pushed, or that changed nothing.
+    ///
+    /// One with uncommitted or unpushed work is never removed: it is listed instead. Files a repo
+    /// ignores (build output, .env) go with its workspace. The machine service does this once a
+    /// day, for workspaces untouched for a week.
+    Clean {
+        /// Only say what would be removed.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Leave the Core: remove the service, have Core forget this machine, and delete its folder.
     Leave,
 }

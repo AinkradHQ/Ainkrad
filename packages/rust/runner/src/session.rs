@@ -244,6 +244,8 @@ impl Sessions {
             return;
         }
         let id = start.session_id.clone();
+        // From here it is a running session, so a clean leaves the workspace it is about to get.
+        self.shared.outbox.hold(&id);
         // No limit here: an open session costs nothing until its agent runs, and that waits for a slot.
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);

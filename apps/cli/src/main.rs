@@ -137,6 +137,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             Machine::Start => machine::start(false),
             Machine::Restart => machine::start(true),
             Machine::Stop => machine::stop(),
+            Machine::Clean { dry_run } => machine::clean(dry_run, json),
             Machine::Leave => machine::leave(),
             Machine::Run => machine::run(),
         },

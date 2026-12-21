@@ -124,6 +124,7 @@ Commands:
   start    Install the machine service if needed, and start it; nothing happens if it already runs. It starts again after a reboot
   restart  Stop and start the machine service, e.g. to pick up a new `ainkrad`. Running sessions are cut off and show as interrupted; the next prompt picks each one up again
   stop     Stop the machine service; it stays stopped after a reboot, until `start`
+  clean    Remove the workspaces of ended AI Sessions whose work is pushed, or that changed nothing
   leave    Leave the Core: remove the service, have Core forget this machine, and delete its folder
   help     Print this message or the help of the given subcommand(s)
 

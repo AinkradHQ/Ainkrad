@@ -140,7 +140,11 @@ impl Workspace {
 
     /// The branch checked out in `tree` (`None` while detached) and every branch it was on that
     /// still exists, oldest first; its base branch is never one of them.
-    fn tree_branches(&self, session: &str, tree: &Tree) -> Result<(Option<String>, Vec<String>)> {
+    pub(super) fn tree_branches(
+        &self,
+        session: &str,
+        tree: &Tree,
+    ) -> Result<(Option<String>, Vec<String>)> {
         let work = &tree.path;
         let current = current_branch(work)?;
         // Exit 128: no reflog yet.

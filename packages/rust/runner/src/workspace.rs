@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Mutex;
+use std::time::Duration;
 
 use ainkrad_protocol::link::{SessionStart, StartRepo};
 use serde::Serialize;
@@ -22,10 +22,13 @@ use crate::{Error, Result};
 
 mod branches;
 mod checkpoint;
+mod clean;
 mod diff;
 mod project;
 mod trees;
 pub use branches::Pushed;
+pub use clean::Cleaned;
+pub(crate) use clean::daily as clean_daily;
 use trees::{Tree, base_key};
 
 /// The diff shown for one session stops growing past this.
@@ -33,8 +36,8 @@ pub const DIFF_CAP: usize = 2 * 1024 * 1024;
 /// Shown in place of a patch that didn't fit under [`DIFF_CAP`].
 pub const TOO_LARGE: &str = "(too large to show)";
 
-// ponytail: one lock for every repo; per-repo locks if sessions start often enough to queue.
-static GIT: Mutex<()> = Mutex::new(());
+/// A clone's branches of its origin, kept under `origin/`.
+const REMOTE_BRANCHES: &str = "+refs/heads/*:refs/remotes/origin/*";
 
 /// The `repos/` and `work/` folders under the machine's state folder.
 pub struct Workspace {
@@ -88,7 +91,7 @@ impl Workspace {
             fs::create_dir_all(&work).map_err(|source| io(&work, source))?;
             return Ok(work);
         };
-        let _one_at_a_time = lock();
+        let _one_at_a_time = lock(&self.dir)?;
         self.add_tree(url, branch, base, &work, &base_key(session, None))?;
         Ok(work)
     }
@@ -119,7 +122,7 @@ impl Workspace {
                 return Err(Error::BadRepoName(repo.name.clone()));
             }
         }
-        let _one_at_a_time = lock();
+        let _one_at_a_time = lock(&self.dir)?;
         fs::create_dir_all(&work).map_err(|source| io(&work, source))?;
         for repo in repos {
             let base = repo.base.as_deref().unwrap_or(base);
@@ -152,9 +155,6 @@ impl Workspace {
         }
         check_branch(base)?;
         let repo = self.repo(url);
-        // Clone and fetch reach the network: they get Core's GitHub token, if it sent one.
-        let exe = std::env::current_exe().unwrap_or_default();
-        let online = crate::github::env(&self.dir, &exe);
         if repo.exists() {
             git(&repo, ["remote", "set-url", "origin", url])?;
         } else {
@@ -164,22 +164,10 @@ impl Workspace {
                 parent,
                 ["clone", "--bare", "--quiet", "--", url, &path_arg(&repo)],
                 &[0],
-                &online,
+                &self.online(),
             )?;
         }
-        // Remote branches land under origin/, so a fetch never touches a branch a worktree has.
-        run(
-            &repo,
-            [
-                "fetch",
-                "--quiet",
-                "--prune",
-                "origin",
-                "+refs/heads/*:refs/remotes/origin/*",
-            ],
-            &[0],
-            &online,
-        )?;
+        self.fetch(&repo, &self.online())?;
         git(&repo, ["remote", "set-head", "origin", "--auto"])?;
         let start = format!("origin/{base}");
         let found = run(
@@ -229,6 +217,29 @@ impl Workspace {
         // Kept with the repo, so the diff knows the base for as long as the worktree lives.
         git(&repo, ["config", key, base])?;
         Ok(())
+    }
+
+    /// Brings a clone's `origin/*` up to date. Remote branches land there, so a fetch never touches
+    /// a branch a worktree has. The caller holds the git lock.
+    fn fetch(&self, repo: &Path, online: &BTreeMap<String, String>) -> Result<()> {
+        let args = ["fetch", "--quiet", "--prune", "origin", REMOTE_BRANCHES];
+        run(repo, args, &[0], online).map(drop)
+    }
+
+    /// What git needs to reach the network: Core's GitHub token, if it sent one.
+    fn online(&self) -> BTreeMap<String, String> {
+        let exe = std::env::current_exe().unwrap_or_default();
+        crate::github::env(&self.dir, &exe)
+    }
+
+    /// [`Workspace::online`], giving up on a transfer that moves no data for `stall`, so a dead
+    /// server can't hold the git lock (and with it every AI Session start on this machine).
+    fn online_until(&self, stall: Duration) -> BTreeMap<String, String> {
+        let mut online = self.online();
+        let seconds = stall.as_secs().max(1).to_string();
+        online.insert("GIT_HTTP_LOW_SPEED_LIMIT".into(), "1".into());
+        online.insert("GIT_HTTP_LOW_SPEED_TIME".into(), seconds);
+        online
     }
 
     /// The session's files from its folder, tracked and new, ignored ones left out; at most
@@ -297,10 +308,15 @@ impl Workspace {
     }
 }
 
-/// The git lock, held across a clone and its worktree.
-fn lock() -> std::sync::MutexGuard<'static, ()> {
-    GIT.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The git lock, held across a clone and its worktree until it is dropped. A file, because
+/// `ainkrad machine clean` fetches beside the running service.
+// ponytail: one lock for every repo; per-repo locks if sessions start often enough to queue.
+fn lock(dir: &Path) -> Result<fs::File> {
+    let path = dir.join("git.lock");
+    fs::create_dir_all(dir)
+        .and_then(|()| fs::File::create(&path))
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|source| io(&path, source))
 }
 
 /// A repo name that is a plain folder name, so a session's worktrees stay inside its folder.
@@ -334,16 +350,16 @@ fn git<const N: usize>(dir: &Path, args: [&str; N]) -> Result<Output> {
     run(dir, args, &[0], &BTreeMap::new())
 }
 
-fn run<const N: usize>(
+fn run<'a>(
     dir: &Path,
-    args: [&str; N],
+    args: impl IntoIterator<Item = &'a str> + Clone,
     ok: &[i32],
     env: &BTreeMap<String, String>,
 ) -> Result<Output> {
     let mut command = Command::new("git");
     command
         .current_dir(dir)
-        .args(args)
+        .args(args.clone())
         .envs(env)
         .env("GIT_TERMINAL_PROMPT", "0");
     // Never wait on a password prompt nobody will see.
@@ -358,7 +374,9 @@ fn run<const N: usize>(
     let said = said.trim().lines().last().unwrap_or("it failed");
     Err(Error::Git(format!(
         "git {} failed: {said}",
-        args.first().copied().unwrap_or_default()
+        args.into_iter()
+            .find(|arg| !arg.starts_with('-'))
+            .unwrap_or_default()
     )))
 }
 

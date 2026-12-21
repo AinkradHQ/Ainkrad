@@ -197,6 +197,14 @@ impl Outbox {
         (outbox, restored)
     }
 
+    /// Makes the session's folder before it has a row: while it is there, the session isn't ended
+    /// (`Workspace::clean`).
+    pub fn hold(&self, id: &SessionId) {
+        if let Err(e) = fs::create_dir_all(self.dir.join(id.as_str())) {
+            tracing::warn!(session = %id, error = %e, "couldn't make the session's folder");
+        }
+    }
+
     /// Adds the session's next row and returns its seq.
     pub fn push(&self, id: &SessionId, update: Update) -> u64 {
         let disk = self
