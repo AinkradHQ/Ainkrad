@@ -77,8 +77,8 @@ public struct LinkBanner: View {
             )
         case .rateLimited(let until):
             if let until {
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    let left = max(0, Int(until.timeIntervalSince(ctx.date).rounded(.up)))
+                CoreTicking { now in
+                    let left = max(0, Int(until.timeIntervalSince(now).rounded(.up)))
                     Text(
                         "Too many requests (rate_limited). Try again in \(left) s. Changes are paused until then.",
                         bundle: .module

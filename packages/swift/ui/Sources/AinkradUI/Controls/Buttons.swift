@@ -84,7 +84,7 @@ private struct CoreButtonBody<Label: View>: View {
         .modifier(SegmentStates(state: state, radius: size.radius, segment: segment))
         .coreDimWhenDisabled(enabled)
         .coreFocusShape(size.radius)
-        // Busy keeps its label ("Starting…") and breathes, in opacity only, so it also works under Reduce Motion.
+        // Busy keeps its label ("Starting…") and breathes, in opacity only, so it also shows under Reduce Motion.
         .coreBreathing(busy)
         .allowsHitTesting(!busy)
         .accessibilityAddTraits(busy ? .updatesFrequently : [])

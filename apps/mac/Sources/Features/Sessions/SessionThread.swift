@@ -194,8 +194,8 @@ struct WorkingTime: View {
     let since: Date
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            Text("Working · \(CoreFormat.span(Int(context.date.timeIntervalSince(since))))")
+        CoreTicking { now in
+            Text("Working · \(CoreFormat.span(Int(now.timeIntervalSince(since))))")
         }
     }
 }
@@ -282,8 +282,8 @@ private struct PendingCaption: View {
                     .help("Take it out of the queue; its words go back in the box")
             } else {
                 ProgressView().controlSize(.mini)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let seconds = Int(context.date.timeIntervalSince(message.sentAt))
+                CoreTicking { now in
+                    let seconds = Int(now.timeIntervalSince(message.sentAt))
                     Text(seconds >= 1 ? "\(reason) · \(CoreFormat.span(seconds))" : reason)
                 }
             }

@@ -356,4 +356,14 @@ struct StripLayoutTests {
         #expect(strip.columns.map(\.apps) == [[.projects, .sessions], [.machines]])
         #expect(!strip.canStack(.machines, onto: 0) && !strip.canStack(.sessions, onto: 0))
     }
+
+    /// A window runs its loops only on the page in view.
+    @Test func onlyTheWindowsOnThePageInViewRunLoops() {
+        let page = CGRect(x: 1440, y: 0, width: 720, height: 900)
+        #expect(StripView.onPage(page, offset: 1440, width: 1440))
+        #expect(!StripView.onPage(page, offset: 0, width: 1440))
+        #expect(!StripView.onPage(page, offset: 2880, width: 1440))
+        #expect(
+            StripView.onPage(CGRect(x: 1000, y: 0, width: 720, height: 900), offset: 1440, width: 1440), "partly in")
+    }
 }

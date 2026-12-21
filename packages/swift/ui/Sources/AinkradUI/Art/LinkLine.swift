@@ -20,7 +20,6 @@ public struct CoreLinkLine: View {
         ZStack {
             Segment(vertical: vertical)
                 .stroke(GlassInk.tertiary.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: [4, 5]))
-                .coreBreathing(busy && !on && reduce)
             if busy && !on && !reduce { Pulse(vertical: vertical) }
             Segment(vertical: vertical).trim(from: 0, to: drawn)
                 .stroke(GlassInk.live, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))

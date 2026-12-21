@@ -103,13 +103,16 @@ private struct ValueBounce<V: Equatable>: ViewModifier {
     }
 }
 
-// Motion that loops, gated once here so a call site never forgets Reduce Motion. Every loop runs on `PhaseAnimator`
-// (`LoopPhase`), never a hand-made `repeatForever`: one of those never ends, and kept its view on screen after removal.
+// Motion that loops, gated here so a call site never forgets Reduce Motion or a window nobody sees. Loops SwiftUI draws
+// run on `PhaseAnimator` (`LoopPhase`) or a paused-when-unseen `TimelineView`, never a hand-made `repeatForever` (one
+// never ends, and kept its view on screen after removal); pictures that only move play on Core Animation
+// (`CoreLayerLoop`, `BreathingDot`). Under Reduce Motion only opacity breathes, and only to say work is happening.
 extension View {
-    /// Opacity breathing between 1 and 0.6 while `on`, `Motion.tick * 2` each way, ease in and out. The one Reduce Motion
-    /// form of every loop: opacity only, never scale or offset. Safe to use on its own for a state that should breathe.
+    /// Opacity breathing between 1 and 0.6 while `on`, `Motion.tick * 2` each way, ease in and out: the one loop Reduce
+    /// Motion keeps (opacity only), so busy and progress still show. Still while loops are paused (`coreLoopsPaused`:
+    /// the window hidden or covered, the part off screen).
     public func coreBreathing(_ on: Bool = true) -> some View { modifier(Breathing(on: on)) }
-    /// A repeating symbol pulse while `active`; under Reduce Motion it breathes in opacity instead (never still).
+    /// A repeating symbol pulse while `active`; under Reduce Motion it breathes in opacity instead.
     public func corePulse(_ active: Bool = true) -> some View {
         modifier(LoopingSymbol(active: active))
     }
@@ -124,13 +127,21 @@ private struct LoopingSymbol: ViewModifier {
     }
 }
 
-private struct Breathing: ViewModifier {
+struct Breathing: ViewModifier {
     let on: Bool
+    @Environment(\.coreLoopsPaused) private var paused
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    /// Whether it breathes: while on and seen, Reduce Motion or not (it is opacity only, and says work is happening).
+    static func runs(on: Bool, paused: Bool, reduce: Bool) -> Bool { on && !paused }
+
     func body(content: Content) -> some View {
-        // Breathing is the Reduce Motion form itself, so it runs then too (opacity only). Drawn from the clock at a gentle
-        // rate: an endless animation redrew the whole window at 120 Hz while anything worked (2026-12-13).
-        TimelineView(.animation(minimumInterval: Motion.loopFrame, paused: !on)) { time in
-            content.opacity(on ? Self.opacity(at: time.date) : 1)
+        // Drawn from the clock at a gentle rate: an endless animation redrew the whole window at 120 Hz while anything
+        // worked (2026-12-13). Each frame still re-renders the window, so it runs only where it can be seen
+        // (2026-12-21). Opacity only, so it runs under Reduce Motion too: it says work is happening.
+        let running = Self.runs(on: on, paused: paused, reduce: reduce)
+        TimelineView(.animation(minimumInterval: Motion.loopFrame, paused: !running)) { time in
+            content.opacity(running ? Self.opacity(at: time.date) : 1)
         }
     }
 

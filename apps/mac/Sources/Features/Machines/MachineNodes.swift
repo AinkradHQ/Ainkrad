@@ -7,37 +7,30 @@ import SwiftUI
 struct SlotLights: View {
     let runner: Runner
     let slots: SlotCount
-    /// Machines is the focused window: lights breathe only then, like the pulses.
-    @Environment(\.mapMotion) private var moving
+    /// Machines is in front and seen (`coreLoopsPaused`): lights breathe only then, like the pulses.
+    @Environment(\.coreLoopsPaused) private var paused
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        // A working slot breathes, each light `lightStagger` behind the one before it (the mockup's `.led.w`). The
-        // breath is read from the clock at the shared loop rate, never an endless animation; still under Reduce
-        // Motion and while Machines is behind.
-        let breathing = moving && !reduce && slots.lights.contains { $0?.state.isRunning ?? false }
-        TimelineView(.animation(minimumInterval: MapMotion.frame, paused: !breathing)) { time in
-            HStack(spacing: Space.s1) {
-                ForEach(Array(slots.lights.enumerated()), id: \.offset) { i, session in
-                    let working = breathing && (session?.state.isRunning ?? false)
-                    coreShape(MapSize.lightRadius).fill(color(session))
-                        .frame(width: MapSize.light.width, height: MapSize.light.height)
-                        .opacity((runner.online ? 1 : 0.5) * (working ? Self.breath(at: time.date, index: i) : 1))
-                        .help(help(session))
-                }
+        // A working slot breathes, each light `lightStagger` behind the one before it (the mockup's `.led.w`), on
+        // Core Animation (`BreathingDot`): drawn from the clock it re-rendered the whole window 15 times a second. Still
+        // under Reduce Motion and while Machines is behind.
+        HStack(spacing: Space.s1) {
+            ForEach(Array(slots.lights.enumerated()), id: \.offset) { i, session in
+                let working = !paused && !reduce && (session?.state.isRunning ?? false)
+                BreathingDot(
+                    color: color(session), radius: MapSize.lightRadius, period: working ? MapMotion.breath : 0,
+                    low: MapInk.breathLow, behind: MapMotion.lightStagger * Double(i)
+                )
+                .frame(width: MapSize.light.width, height: MapSize.light.height)
+                .opacity(runner.online ? 1 : 0.5)
+                // The hover words on a clear square: the dot's own view leaves the pointer to SwiftUI.
+                .overlay { Color.clear.contentShape(Rectangle()).help(help(session)) }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(MachineFacts.busyLine(runner, slots: slots))
     }
-
-    /// Full, down to `MapInk.breathLow` and back once per `MapMotion.breath`, light `index` running behind.
-    static func breath(at date: Date, index: Int) -> Double {
-        let t = (date.timeIntervalSinceReferenceDate - MapMotion.lightStagger * Double(index)) / MapMotion.breath
-        let low = 0.5 - 0.5 * cos(2 * .pi * t)
-        return 1 - (1 - MapInk.breathLow) * low
-    }
-
     private func color(_ session: Session?) -> Color {
         guard runner.online, let session else { return GlassInk.track }
         return session.state == .asking ? GlassInk.amber : GlassInk.live

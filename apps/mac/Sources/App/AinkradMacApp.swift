@@ -207,6 +207,8 @@ struct AinkradMacApp: App {
                     .environment(settingsModel)
                     .environment(Wallpapers.shared)
                     .coreTheme()
+                    // Loops rest while the window is hidden, minimised or covered.
+                    .modifier(LoopsFollow())
                     .onAppear { theme.apply() }
                     .onChange(of: theme) { theme.apply() }
                     .task { await account.restore() }
@@ -319,5 +321,21 @@ struct ShellCommands: Commands {
         Button(title ?? command.title) { shell.run(command) }
             .keyboardShortcut(command.outsideText || yields(command) ? nil : keys.combo(command)?.shortcut)
             .disabled(locked)
+    }
+}
+
+/// Loops rest while the window can't be seen. A background copy is never on screen: its loops follow `hide:` and
+/// `unhide:` from the debug channel instead, so it measures like a window in front.
+private struct LoopsFollow: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if MainWindow.background {
+            content.corePausesLoops(PreviewSeen.shared.hidden)
+        } else {
+            content.coreLoopsFollowWindow()
+        }
+        #else
+        content.coreLoopsFollowWindow()
+        #endif
     }
 }

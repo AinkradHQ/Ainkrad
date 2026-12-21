@@ -21,7 +21,7 @@ public struct CoreHostArt: View {
                 VStack(spacing: Space.s2) {
                     ForEach(0..<3, id: \.self) { i in
                         HStack(spacing: Space.s2) {
-                            coreShape(1.5).fill(GlassInk.green).frame(width: 6, height: 6).coreBreathing()
+                            Crate.light.frame(width: 6, height: 6)
                             coreShape(2).fill(GlassInk.tertiary.opacity(0.5)).frame(width: 52, height: 4)
                             Spacer(minLength: 0)
                         }
@@ -65,5 +65,14 @@ private struct Crate: View {
         .padding(.horizontal, 10)
         .frame(width: 48, height: 40)
         .coreArtWell()
+    }
+
+    /// A server's light, breathing on Core Animation (a clock-drawn breath re-rendered the window 15 times a second).
+    @ViewBuilder fileprivate static var light: some View {
+        #if os(macOS)
+        BreathingDot(color: GlassInk.green, radius: 1.5, period: Motion.tick * 4, low: 0.6)
+        #else
+        coreShape(1.5).fill(GlassInk.green).coreBreathing()
+        #endif
     }
 }

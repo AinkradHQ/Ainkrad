@@ -128,7 +128,7 @@ public struct CoreSearching: View {
 }
 
 extension View {
-    /// Breathes only under Reduce Motion: the still stand-in for a loop that doesn't run then.
+    /// Breathes only under Reduce Motion: opacity, the stand-in for a busy loop that doesn't move then.
     func coreBreathingUnderReduceMotion() -> some View { modifier(ReducedBreathing()) }
 }
 

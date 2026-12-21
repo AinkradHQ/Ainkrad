@@ -185,16 +185,24 @@ private struct StatusIcon: View {
         Button {
             shell.openMenu = shell.openMenu == menu ? nil : menu
         } label: {
-            BarSymbol(symbol: look.symbol, tint: look.tint)
-                .modifier(BellRing(on: look.ring && !reduce))
-                .overlay(alignment: .bottomTrailing) {
-                    if let dot = look.dot {
-                        StatusDot(color: dot, size: 7, breathe: reduce ? nil : look.breathe, state: look.state)
-                            .offset(x: -4, y: -4)
-                            .transition(.opacity)
-                    }
+            Group {
+                // Something needs you: the bell rings softly every few seconds, on Core Animation; still under Reduce
+                // Motion and while the window can't be seen (`CoreLayerLoop`).
+                if look.ring {
+                    CoreLayerLoop(.bellSwing) { BarSymbol(symbol: look.symbol, tint: look.tint) }
+                        .frame(width: BarSymbol.width, height: MacSize.controlMd)
+                } else {
+                    BarSymbol(symbol: look.symbol, tint: look.tint)
                 }
-                .animation(Motion.out(Motion.ui), value: look.state)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let dot = look.dot {
+                    StatusDot(color: dot, size: 7, breathe: reduce ? nil : look.breathe, state: look.state)
+                        .offset(x: -4, y: -4)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.out(Motion.ui), value: look.state)
         }
         .buttonStyle(CoreQuietButtonStyle(selected: shell.openMenu == menu))
         .help(look.label)
@@ -217,14 +225,15 @@ private struct StatusIcon: View {
 }
 
 /// A top bar icon's glyph and its room, as in the old Core app: 15 pt in a 36 pt wide button, so the icons sit evenly.
-private struct BarSymbol: View {
+struct BarSymbol: View {
     let symbol: String
     var tint: Color = GlassInk.primary
+    static let width: CGFloat = 36
 
     var body: some View {
         Image(systemName: symbol).coreFont(size: MacTextSize.title)
             .foregroundStyle(tint)
-            .frame(width: 36, height: MacSize.controlMd)
+            .frame(width: Self.width, height: MacSize.controlMd)
     }
 }
 
@@ -284,34 +293,5 @@ struct StatusLook {
             breathe = shell.link == .reconnecting ? 0.9 : nil
             state = shell.link.label
         }
-    }
-}
-
-/// Something needs you: the bell rings softly every few seconds.
-private struct BellRing: ViewModifier {
-    let on: Bool
-    @State private var rings = 0
-
-    func body(content: Content) -> some View {
-        content
-            .keyframeAnimator(initialValue: 0.0, trigger: rings) { bell, angle in
-                bell.rotationEffect(.degrees(angle), anchor: .top)
-            } keyframes: { _ in
-                KeyframeTrack {
-                    CubicKeyframe(14, duration: 0.12)
-                    CubicKeyframe(-12, duration: 0.14)
-                    CubicKeyframe(6, duration: 0.12)
-                    CubicKeyframe(-3, duration: 0.1)
-                    CubicKeyframe(0, duration: 0.12)
-                }
-            }
-            .task(id: on) {
-                guard on else { return }
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1))
-                    rings += 1
-                    try? await Task.sleep(for: .seconds(3))
-                }
-            }
     }
 }

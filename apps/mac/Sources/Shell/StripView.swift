@@ -22,9 +22,12 @@ struct StripView: View {
                 }
                 Greeting().frame(width: g.size.width, height: g.size.height).allowsHitTesting(!strip.overview)
                 ForEach(layout.windows, id: \.app) { item in
+                    let frame = frame(of: item.app, item.frame, layout)
                     window(
-                        item.app, frame: frame(of: item.app, item.frame, layout), scale: zoom(layout),
-                        tiled: tiled(item.app, layout, width: g.size.width))
+                        item.app, frame: frame, scale: zoom(layout), tiled: tiled(item.app, layout, width: g.size.width)
+                    )
+                    // A window on another page, or under a full-screen one, runs no loops.
+                    .corePausesLoops(!seen(item.app, frame, layout, width: g.size.width))
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
@@ -37,6 +40,19 @@ struct StripView: View {
             .onChange(of: g.size) { _, size in shell.stripSize = size }
             .onChange(of: strip.zoomed) { old, new in switched(from: old, to: new) }
         }
+    }
+
+    /// Whether `app`'s window can be seen: in the overview every one; else shown and on the page in view.
+    private func seen(_ app: Route, _ frame: CGRect, _ layout: StripLayout, width: CGFloat) -> Bool {
+        let strip = shell.strip
+        if strip.overview { return true }
+        guard strip.zoomed == nil || app == strip.zoomed || app == leaving else { return false }
+        return Self.onPage(frame, offset: layout.pageOffset, width: width)
+    }
+
+    /// Whether a window at `frame` (strip coordinates) shows on the page `offset` points along.
+    nonisolated static func onPage(_ frame: CGRect, offset: CGFloat, width: CGFloat) -> Bool {
+        frame.maxX - offset > 0 && frame.minX - offset < width
     }
 
     private func zoom(_ layout: StripLayout) -> CGFloat { shell.strip.overview ? layout.overviewScale : 1 }

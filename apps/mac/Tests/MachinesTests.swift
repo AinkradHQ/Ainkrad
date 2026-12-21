@@ -188,14 +188,6 @@ struct MachinesTests {
         #expect(DeviceNode.seen(app) == "not seen yet")
     }
 
-    @Test func slotLightsBreatheOutOfStep() {
-        let at = Date(timeIntervalSinceReferenceDate: 0)
-        #expect(SlotLights.breath(at: at, index: 0) == 1)
-        let half = Date(timeIntervalSinceReferenceDate: MapMotion.breath / 2)
-        #expect(abs(SlotLights.breath(at: half, index: 0) - MapInk.breathLow) < 0.0001)
-        #expect(SlotLights.breath(at: at, index: 1) != SlotLights.breath(at: at, index: 0))
-    }
-
     @Test func theKindComesFromThePlatform() {
         #expect(MachineKind(platform: "macos-arm64") == .mac)
         #expect(MachineKind(platform: "linux-aarch64") == .board)

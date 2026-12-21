@@ -15,8 +15,6 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// Whether the map's pulses run: only while Machines is the focused window.
-    @Entry var mapMotion = true
     /// Whether the map plays its entrance (nodes rising, lines drawing): the first time only, not on every way back.
     @Entry var mapIntro = true
 }
