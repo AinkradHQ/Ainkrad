@@ -43,6 +43,7 @@ ${BOLD}Examples${RESET}
   ak test core               test one part
   ak test core e2e           run one test file (apps/core/tests/e2e.rs)
   ak lint                    lint every part
+  ak mac release             build the Mac app's fast Release copy and open it
 
 EOF
   printf '%sApps: %s. Parts are named like core or protocol, or by path (packages/rust/redact).\n' "$DIM" \
@@ -58,7 +59,22 @@ app_command() {
     laravel) [ $# -gt 0 ] || set -- list
              (cd "$ROOT/$dir" && cargo run -q -- "$@") ;;
     rust)    (cd "$ROOT/$dir" && cargo run -q -- "$@") ;;
+    swift)   swift_command "$dir" "$@" ;;
     *)       die "$dir has no command line of its own; try: ak dev ${dir#apps/}" ;;
+  esac
+}
+
+# swift_command <dir> [command]: a Swift app's own commands (Makefile targets beyond the usual ones).
+swift_command() {
+  local dir="$1" name="${1#apps/}" cmd="${2:-help}"
+  case "$cmd" in
+    release) make -C "$ROOT/$dir" --no-print-directory release ;;
+    -h|--help|help)
+      printf '%sCommands of %s%s\n' "$BOLD" "$name" "$RESET"
+      printf '  release    build an optimised Release copy into %s/build/release and open it: the fast build\n' "$dir"
+      printf '             for daily use. Same bundle id, signing and Keychain as ak dev %s, so pairing keeps\n' "$name"
+      printf '             working. It refuses while a copy at another path runs (the dev copy): quit that first.\n' ;;
+    *) die "$name has no command '$cmd'; see: ak $name help" ;;
   esac
 }
 
