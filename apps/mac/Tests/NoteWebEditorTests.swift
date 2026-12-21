@@ -115,6 +115,20 @@ struct NoteWebEditorTests {
 
     private func settle(_ ms: Int = 150) async { try? await Task.sleep(for: .milliseconds(ms)) }
 
+    /// The page's selection once it reads `expected`, or what it reads after `seconds`: a busy CI runner can take longer
+    /// than a fixed wait to apply a document and the command queued behind it.
+    private func selection(_ host: NoteEditorHost, becomes expected: String, within seconds: Double = 3) async throws
+        -> String?
+    {
+        var text: String?
+        for _ in 0..<Int(seconds * 20) {
+            text = try await js(host, "return window.getSelection().toString()") as? String
+            if text == expected { break }
+            await settle(50)
+        }
+        return text
+    }
+
     private func js(_ host: NoteEditorHost, _ script: String) async throws -> Any? {
         try await host.webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
     }
@@ -392,8 +406,7 @@ struct NoteWebEditorTests {
         await settle()
         #expect(try await js(host, "return window.getSelection().toString()") as? String == "")
         host.enqueue([.setDocument(noteID: "b", markdown: "# Bee\n\nSecond.\n")])
-        await settle(300)
-        #expect(try await js(host, "return window.getSelection().toString()") as? String == "Bee")
+        #expect(try await selection(host, becomes: "Bee") == "Bee")
         host.enqueue([.setDocument(noteID: "c", markdown: "# Sea\n")])
         await settle(300)
         #expect(try await js(host, "return window.getSelection().toString()") as? String != "Sea")
