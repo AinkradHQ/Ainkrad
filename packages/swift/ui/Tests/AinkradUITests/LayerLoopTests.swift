@@ -40,8 +40,10 @@ struct LayerLoopTests {
         #expect(abs(group.duration - (CoreLayerMotion.restBefore + 0.6 + CoreLayerMotion.restAfter)) < 0.001)
     }
 
-    /// Paused (the window unseen) or under Reduce Motion, the loop gets no motion: nothing plays.
-    @Test func pausedOrReducedItHoldsStill() async throws {
+    /// Paused (the window unseen) or under Reduce Motion, the loop gets no motion: nothing plays. Skipped on a Mac with
+    /// Reduce Motion on, where the unpaused case can't play either.
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    func pausedOrReducedItHoldsStill() async throws {
         let window = NSWindow(
             contentRect: CGRect(x: -20_000, y: -20_000, width: 120, height: 80), styleMask: [.borderless],
             backing: .buffered, defer: false)
@@ -53,9 +55,14 @@ struct LayerLoopTests {
                     .corePausesLoops(paused).frame(width: 40, height: 40))
             window.contentView = host
             host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(50))
-            let loop = try #require(Self.find(LayerLoopView.self, in: host))
-            #expect(loop.playing == !paused)
+            // Wait for the state instead of a fixed time: a busy CI runner can take longer to start the layer.
+            var loop: LayerLoopView?
+            for _ in 0..<40 {
+                loop = Self.find(LayerLoopView.self, in: host)
+                if let loop, loop.playing == !paused { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            #expect(try #require(loop).playing == !paused)
         }
     }
 
