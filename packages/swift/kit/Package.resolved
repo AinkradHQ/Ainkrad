@@ -1,5 +1,5 @@
 {
-  "originHash" : "085cbb735cf6808f874027616cae4dc5be3fe6e2e84ff524b829fb79428db25d",
+  "originHash" : "1f18102e613af92622aa3b027fe0555fce7f5713d5da2fc7e6cfbc807c23c1ba",
   "pins" : [
     {
       "identity" : "openapikit",
@@ -80,6 +80,14 @@
       "state" : {
         "revision" : "c97e0f0187d95542b4a254f5bb4dc67f43bf73c9",
         "version" : "1.4.0"
+      }
+    },
+    {
+      "identity" : "swiftterm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/AhmedMElhalaby/SwiftTerm",
+      "state" : {
+        "revision" : "041be9ddde2ed2c781e3737962002169de7631d8"
       }
     },
     {
