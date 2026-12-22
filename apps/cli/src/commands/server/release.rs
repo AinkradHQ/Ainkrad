@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ainkrad_runner::{Error, Result};
 
-use super::system::{fail, io, run};
+use super::system::{fail, io, replace, run};
 
 /// Checked binaries, in a private folder that goes away with this.
 pub struct Offer {
@@ -103,6 +103,10 @@ pub fn take(from: &Path, parent: &Path) -> Result<Offer> {
 /// Checks a file against its line in `SHA256SUMS`, and makes it runnable.
 fn check(file: &Path, sums: &str) -> Result<()> {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
+    // A link (from a tarball) would have its target made runnable, as root.
+    if !fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file()) {
+        return fail(format!("{name} isn't a plain file: nothing was installed."));
+    }
     let Some(wanted) = listed(sums, &name) else {
         return fail(format!(
             "SHA256SUMS doesn't list {name}: nothing was installed."
@@ -142,17 +146,28 @@ pub fn build(core: &Path) -> Result<String> {
 
 /// Puts a checked binary in place in one rename: whoever runs the old one keeps it.
 pub fn put(from: &Path, to: &str) -> Result<()> {
-    let temp = format!("{to}.new");
-    fs::copy(from, &temp)
-        .and_then(|_| fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)))
-        .and_then(|()| fs::File::open(&temp)?.sync_all())
-        .and_then(|()| fs::rename(&temp, to))
-        .map_err(|source| io(to, source))
+    let file = fs::File::open(from).map_err(|source| io(from, source))?;
+    replace(to, file, 0o755, None).map_err(|source| io(to, source))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_is_not_a_binary() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("target");
+        fs::write(&target, "x").unwrap();
+        let link = root.path().join("ainkrad-core");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let error = check(&link, "").unwrap_err().to_string();
+        assert!(error.contains("isn't a plain file"), "{error}");
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o111,
+            0
+        );
+    }
 
     #[test]
     fn a_sum_is_found_by_the_whole_name() {

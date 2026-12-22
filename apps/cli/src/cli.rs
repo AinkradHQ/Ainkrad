@@ -245,8 +245,11 @@ pub enum Command {
     /// makes a safety backup first and asks you to type restore.
     ///
     /// Example: sudo ainkrad core pair
-    #[command(subcommand, display_order = 50)]
-    Core(CoreCommand),
+    #[command(display_order = 50)]
+    Core {
+        #[command(subcommand)]
+        command: Option<CoreCommand>,
+    },
     /// This computer as a machine that runs AI sessions for a Core.
     #[command(display_order = 30, subcommand)]
     Machine(Machine),

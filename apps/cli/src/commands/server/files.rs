@@ -19,8 +19,13 @@ pub const CADDYFILE: &str = "/etc/caddy/Caddyfile";
 pub const SITE: &str = "/etc/caddy/ainkrad-core.caddy";
 /// The one line added to the Caddyfile.
 pub const IMPORT: &str = "import /etc/caddy/ainkrad-core.caddy";
+/// The port Core listens on, on this box behind Caddy.
+pub const PORT: u16 = 7420;
+
 /// Core on this box, behind Caddy.
-pub const LOCAL: &str = "http://127.0.0.1:7420";
+pub fn local() -> String {
+    format!("http://127.0.0.1:{PORT}")
+}
 
 /// The systemd unit. Core reads `/`, writes only its own folder, and can't change its own `.env`.
 pub fn unit() -> String {
@@ -87,13 +92,12 @@ pub fn site(domain: &str, internal: bool) -> String {
         "# Ainkrad Core. Written by `ainkrad core install`, which overwrites it.
 {domain} {{
 {tls}
-\treverse_proxy {} {{
+\treverse_proxy 127.0.0.1:{PORT} {{
 \t\t# Event streams go out as they come.
 \t\tflush_interval -1
 \t}}
 }}
-",
-        LOCAL.trim_start_matches("http://")
+"
     )
 }
 
@@ -136,7 +140,7 @@ APP_KEY={key}
 APP_URL=https://{domain}
 DATABASE_URL=postgres://{USER}@localhost/{USER}?host=/var/run/postgresql
 SERVER_HOST=127.0.0.1
-SERVER_PORT=7420
+SERVER_PORT={PORT}
 CORE_NAME=\"Ainkrad\"
 CORE_DISCOVERABLE=false
 BACKUP_KEEP=7
@@ -145,11 +149,16 @@ BACKUP_HOUR=3
     )
 }
 
+/// A line's setting name and raw value; an `export ` before the name doesn't count.
+fn name_value(line: &str) -> Option<(&str, &str)> {
+    let (name, value) = line.trim().split_once('=')?;
+    Some((name.trim_start_matches("export ").trim(), value))
+}
+
 /// A setting's value, quotes taken off; the last one wins.
 pub fn setting(env: &str, key: &str) -> Option<String> {
     let line = env.lines().rev().find_map(|line| {
-        let (name, value) = line.trim().split_once('=')?;
-        (name.trim_start_matches("export ").trim() == key).then_some(value)
+        name_value(line).and_then(|(name, value)| (name == key).then_some(value))
     })?;
     let value = line.trim().trim_matches(['"', '\'']);
     (!value.is_empty()).then(|| value.to_owned())
@@ -162,7 +171,7 @@ pub fn with_setting(env: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<String> = env
         .lines()
         .map(|old| {
-            if (old.split_once('=')).is_some_and(|(name, _)| name.trim() == key) {
+            if name_value(old).is_some_and(|(name, _)| name == key) {
                 found = true;
                 line.clone()
             } else {
@@ -174,6 +183,12 @@ pub fn with_setting(env: &str, key: &str, value: &str) -> String {
         lines.push(line);
     }
     lines.join("\n") + "\n"
+}
+
+/// The domain Core's `.env` says it is reached at.
+pub fn app_domain(env: &str) -> Option<String> {
+    let url = setting(env, "APP_URL")?;
+    url.strip_prefix("https://").map(str::to_owned)
 }
 
 /// The host name people reach Core at. It goes into Caddy's config and Core's settings, so
@@ -250,6 +265,15 @@ mod tests {
         let added = with_setting(&moved, "APP_PREVIOUS_KEYS", "base64:old=");
         assert_eq!(setting(&added, "APP_PREVIOUS_KEYS").unwrap(), "base64:old=");
         assert_eq!(setting(&added, "APP_KEY"), setting(&env, "APP_KEY"));
+    }
+
+    #[test]
+    fn an_exported_setting_is_read_and_changed_alike() {
+        let env = "export APP_URL=\"https://a.example.com\"\nAPP_KEY=k\n";
+        assert_eq!(setting(env, "APP_URL").unwrap(), "https://a.example.com");
+        assert_eq!(app_domain(env).unwrap(), "a.example.com");
+        let moved = with_setting(env, "APP_URL", "https://b.example.com");
+        assert_eq!(moved, "APP_URL=https://b.example.com\nAPP_KEY=k\n");
     }
 
     #[test]

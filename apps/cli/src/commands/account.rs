@@ -143,7 +143,7 @@ pub fn core(args: &[String], json: bool) -> Result<()> {
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("ainkrad-core")));
-    let found = [Some(PathBuf::from("/opt/ainkrad/bin/ainkrad-core")), beside]
+    let found = [Some(PathBuf::from(super::server::BIN)), beside]
         .into_iter()
         .flatten()
         .find(|path| path.is_file())

@@ -175,6 +175,44 @@ pub fn core_says(args: &[&str]) -> Result<String> {
     )
 }
 
+/// Why `key:check` didn't pass.
+pub enum KeyCheck {
+    /// Exit 3: some stored secret doesn't open with Core's key; what it said.
+    Locked(String),
+    /// Anything else (no database, no Core binary, …).
+    Other(Error),
+}
+
+impl From<KeyCheck> for Error {
+    fn from(why: KeyCheck) -> Self {
+        match why {
+            KeyCheck::Locked(said) => Self::Cli(said),
+            KeyCheck::Other(error) => error,
+        }
+    }
+}
+
+/// Core's `key:check`: what it printed when everything opens.
+pub fn key_check() -> std::result::Result<String, KeyCheck> {
+    let out = core(["key:check"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| {
+            KeyCheck::Other(Error::Cli(format!(
+                "`ainkrad-core key:check` didn't run: {error}"
+            )))
+        })?;
+    let text = format!("{}\n{}", printed(&out.stdout), printed(&out.stderr));
+    match out.status.code() {
+        Some(0) => Ok(text.trim().to_owned()),
+        Some(3) => Err(KeyCheck::Locked(text.trim().to_owned())),
+        _ => Err(KeyCheck::Other(Error::Cli(format!(
+            "`ainkrad-core key:check` failed: {}",
+            said(&out)
+        )))),
+    }
+}
+
 pub fn active(unit: &str) -> bool {
     works("systemctl", &["is-active", "--quiet", unit])
 }
@@ -199,10 +237,20 @@ pub fn read(path: &str) -> Result<Option<String>> {
 /// Writes a file whole or not at all: a temporary one beside it, synced, then renamed. `owner`
 /// gets it, else root keeps it.
 pub fn write(path: &str, text: &str, mode: u32, owner: Option<(u32, u32)>) -> Result<()> {
+    replace(path, text.as_bytes(), mode, owner).map_err(|source| io(path, source))
+}
+
+/// [`write`] for anything readable: made anew beside `path`, then renamed over it in one step,
+/// so whoever runs or reads the old one keeps it.
+pub fn replace(
+    path: &str,
+    from: impl std::io::Read,
+    mode: u32,
+    owner: Option<(u32, u32)>,
+) -> std::io::Result<()> {
     let temp = format!("{path}.new");
-    create(&temp, text.as_bytes(), mode, owner)
-        .and_then(|()| fs::rename(&temp, path))
-        .map_err(|source| io(path, source))
+    create(&temp, from, mode, owner)?;
+    fs::rename(&temp, path)
 }
 
 /// Makes the file `path` anew from `from`. Core's user owns some of these folders, so root never

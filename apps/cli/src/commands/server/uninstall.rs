@@ -53,7 +53,9 @@ pub fn uninstall(purge: bool) -> Result<()> {
             sql("postgres", &format!("DROP DATABASE {USER} WITH (FORCE)")).map(drop)
         })?;
     }
-    let _ = sql("postgres", &format!("DROP ROLE IF EXISTS {USER}"));
+    steps.step("delete the database role", || {
+        sql("postgres", &format!("DROP ROLE IF EXISTS {USER}")).map(drop)
+    })?;
     if Path::new(HOME).exists() {
         steps.step(&format!("delete {HOME}"), || {
             fs::remove_dir_all(HOME).map_err(|source| io(HOME, source))

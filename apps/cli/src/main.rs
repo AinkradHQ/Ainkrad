@@ -50,7 +50,8 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::Connect { url, code, name } => account::connect(&url, &code, name, json),
         Command::Status => account::status(json),
         Command::Disconnect => account::disconnect(),
-        Command::Core(command) => match command {
+        // Alone, `ainkrad core` lists Core's own commands.
+        Command::Core { command } => match command.unwrap_or(CoreCommand::Own(Vec::new())) {
             CoreCommand::Install {
                 domain,
                 from,

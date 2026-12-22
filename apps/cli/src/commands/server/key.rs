@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use super::files::{ENV, HOME, UNIT, setting, with_setting};
-use super::system::{active, core_says, fail, io, owner, read, ready, run, write};
+use super::system::{KeyCheck, active, fail, io, key_check, owner, read, ready, run, write};
 use crate::terminal::read_secret;
 
 /// A fresh key, from the system's random source.
@@ -77,19 +77,29 @@ pub fn import(source: &Path) -> Result<()> {
     let key = read_from(source)?;
     if setting(&env, "APP_KEY").as_deref() == Some(&key) {
         println!("Core has this key already.");
-        println!("{}", core_says(&["key:check"])?);
+        println!("{}", key_check()?);
         return Ok(());
     }
     let owner = Some(owner()?);
+    // Whether its own key already opened everything: then this one wasn't needed for that.
+    let needed = key_check().is_err();
     write(ENV, &with_key(&env, &key), 0o600, owner)?;
-    match core_says(&["key:check"]) {
+    match key_check() {
         Ok(said) => println!("{said}"),
-        Err(error) => {
+        Err(why) => {
             write(ENV, &env, 0o600, owner)?;
+            let KeyCheck::Locked(error) = why else {
+                return Err(why.into());
+            };
             return fail(format!(
                 "With that key: {error} Core keeps the key it had; nothing was changed."
             ));
         }
+    }
+    if !needed {
+        println!(
+            "Note: everything stored already opened with Core's own key, so this key wasn't needed to open anything. It is Core's key now all the same."
+        );
     }
     if active(UNIT) {
         run("systemctl", &["restart", UNIT])?;

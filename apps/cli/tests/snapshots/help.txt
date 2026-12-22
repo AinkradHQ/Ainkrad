@@ -114,7 +114,7 @@ Options:
 == core
 Core on its server: install, update, pair, back up, restore, …
 
-Usage: ainkrad core [OPTIONS] <COMMAND>
+Usage: ainkrad core [OPTIONS] [COMMAND]
 
 Commands:
   install     Install Core on this Linux server, as a service that starts at boot, behind HTTPS

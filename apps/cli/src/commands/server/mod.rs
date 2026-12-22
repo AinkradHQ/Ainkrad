@@ -6,6 +6,7 @@
 mod files;
 mod key;
 mod release;
+mod restore;
 mod services;
 mod status;
 mod system;
@@ -20,15 +21,16 @@ use ainkrad_runner::join::Core;
 use ainkrad_runner::{Error, Result};
 
 use self::files::{
-    BACKUPS, BIN, CLI, ENV, HOME, OPT, UNIT, UNIT_FILE, USER, setting, with_setting,
+    BACKUPS, CLI, ENV, HOME, OPT, PORT, UNIT, UNIT_FILE, USER, app_domain, setting, with_setting,
 };
 use self::release::{Offer, build, hash, put, take};
 use self::services::{caddy, migrations, missing_packages, postgres};
 use self::system::{
-    Steps, active, apt, core, core_says, fail, io, log_tail, owner, read, ready, remove, root, run,
-    works, write,
+    KeyCheck, Steps, active, apt, core, core_says, fail, io, key_check, log_tail, owner, read,
+    ready, remove, root, run, works, write,
 };
 
+pub(crate) use self::files::BIN;
 pub use self::key::import as import_key;
 pub use self::status::{other_build, status};
 pub use self::uninstall::uninstall;
@@ -61,10 +63,10 @@ pub fn install(asked: &Install) -> Result<()> {
         (Some(file), None) => Some(key::read_from(file)?),
         (None, _) => None,
     };
-    if !active(UNIT) && std::net::TcpStream::connect("127.0.0.1:7420").is_ok() {
-        return fail(
-            "Something else on this server uses port 7420, Core's. Find it with: sudo ss -ltnp 'sport = :7420'",
-        );
+    if !active(UNIT) && std::net::TcpStream::connect(("127.0.0.1", PORT)).is_ok() {
+        return fail(format!(
+            "Something else on this server uses port {PORT}, Core's. Find it with: sudo ss -ltnp 'sport = :{PORT}'"
+        ));
     }
 
     println!("Core at https://{domain}:");
@@ -119,11 +121,8 @@ pub fn install(asked: &Install) -> Result<()> {
 
 /// The domain asked for, else the one Core has.
 fn the_domain(asked: Option<&str>, env: Option<&str>) -> Result<String> {
-    let known = env.and_then(|env| setting(env, "APP_URL"));
-    let known = known
-        .as_deref()
-        .and_then(|url| url.strip_prefix("https://"));
-    match asked.or(known) {
+    let known = env.and_then(app_domain);
+    match asked.or(known.as_deref()) {
         Some(name) => files::domain(name).map_err(Error::Cli),
         None => fail(
             "Which address is Core for? Add it: sudo ainkrad core install --domain core.example.com",
@@ -258,8 +257,11 @@ fn settings(steps: &Steps, env: Option<&str>, domain: &str, key: Option<String>)
     steps.step(&format!("write {ENV} with {what}, readable by {USER} only"), || {
         let key = key.map_or_else(key::generate, Ok)?;
         write(ENV, &files::env(domain, &key), 0o600, Some(owner()?))?;
-        core_says(&["key:check"]).map(drop).or_else(|error| {
+        key_check().map(drop).or_else(|why| {
             remove(ENV).map_err(|source| io(ENV, source))?;
+            let KeyCheck::Locked(error) = why else {
+                return Err(why.into());
+            };
             fail(if brought {
                 format!("With the key you gave: {error} Give the key of the Core this database came from.")
             } else {
@@ -373,7 +375,7 @@ pub fn passthrough(args: &[String]) -> Result<()> {
         ));
     }
     if args.first().is_some_and(|command| command == "restore") {
-        return update::restore(&args[1..]);
+        return restore::restore(&args[1..]);
     }
     use std::os::unix::process::CommandExt;
     Err(io(BIN, core(args).exec()))

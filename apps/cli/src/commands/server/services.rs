@@ -134,19 +134,25 @@ pub fn caddy(steps: &Steps, domain: &str, internal: bool) -> Result<()> {
     steps.step(&format!("serve https://{domain} from Caddy ({SITE}, and one import line in {CADDYFILE})"), || {
         write(SITE, &wanted, 0o644, None)?;
         write(CADDYFILE, &caddyfile, 0o644, None)?;
-        if let Err(error) = run("caddy", &["validate", "--adapter", "caddyfile", "--config", CADDYFILE]) {
+        // Both files as they were, and Caddy told so.
+        let undo = || -> Result<()> {
             put_back(SITE, old_site.as_deref())?;
-            put_back(CADDYFILE, old_file.as_deref())?;
+            put_back(CADDYFILE, old_file.as_deref())
+        };
+        if let Err(error) = run("caddy", &["validate", "--adapter", "caddyfile", "--config", CADDYFILE]) {
+            undo()?;
             return fail(format!(
                 "Caddy refuses the config with Core's site in it, so it was put back as it was: {error}. If {domain} is in {CADDYFILE} already, take it out there, then run this again."
             ));
         }
         run("systemctl", &["enable", "caddy.service"])?;
-        run("systemctl", &["reload-or-restart", "caddy.service"]).or_else(|error| {
-            fail(format!(
-                "Caddy didn't start: {error}. Something else may hold port 443 (sudo ss -ltnp 'sport = :443'); see journalctl -u caddy."
-            ))
-        })?;
+        if let Err(error) = run("systemctl", &["reload-or-restart", "caddy.service"]) {
+            undo()?;
+            let _ = run("systemctl", &["reload-or-restart", "caddy.service"]);
+            return fail(format!(
+                "Caddy didn't start with Core's site, so it was put back as it was: {error}. Something else may hold port 443 (sudo ss -ltnp 'sport = :443'); see journalctl -u caddy."
+            ));
+        }
         if internal {
             // Its authority, trusted on this server, so the last check can reach Core.
             run("caddy", &["trust"])?;

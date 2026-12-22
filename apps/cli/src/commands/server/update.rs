@@ -1,13 +1,12 @@
-//! `ainkrad core update` and `ainkrad core restore` on Core's server.
+//! `ainkrad core update` on Core's server.
 
-use std::fs;
 use std::path::Path;
 
 use ainkrad_runner::Result;
 
-use super::files::{BACKUPS, BIN, CLI, HOME, PREVIOUS, UNIT};
+use super::files::{BIN, PREVIOUS, UNIT};
 use super::release::{build, hash, put, take};
-use super::system::{Steps, active, core, core_says, create, fail, io, owner, ready, remove, run};
+use super::system::{Steps, core_says, fail, io, ready, remove, run};
 use super::{answers, backup, command, installed, migrations, shown, unpack_in};
 
 /// `sudo ainkrad core update --from <folder or tarball>`: backup, swap, migrate, restart, check.
@@ -109,41 +108,4 @@ fn put_back(error: &str, before: &str, had: Option<u32>, saved: &str) -> ainkrad
         }
     };
     ainkrad_runner::Error::Cli(said)
-}
-
-/// `sudo ainkrad core restore <file> [--yes]`: Core's own restore, with Core stopped for it and
-/// started again whatever came of it. The file is copied to where Core's user can read it.
-pub fn restore(args: &[String]) -> Result<()> {
-    let mut args = args.to_vec();
-    let file = args.iter().position(|arg| !arg.starts_with('-'));
-    let mut copied = None;
-    if let Some(at) = file
-        && Path::new(&args[at]).is_file()
-        && !Path::new(&args[at]).starts_with(HOME)
-    {
-        let copy = format!("{BACKUPS}/.restoring.dump");
-        let from = fs::File::open(&args[at]).map_err(|source| io(&args[at], source))?;
-        create(&copy, from, 0o600, Some(owner()?)).map_err(|source| io(&copy, source))?;
-        println!("Restoring {} (Core reads a copy of it).", args[at]);
-        args[at].clone_from(&copy);
-        copied = Some(copy);
-    }
-    let was_running = active(UNIT);
-    if was_running {
-        run("systemctl", &["stop", UNIT])?;
-    }
-    let status = core(std::iter::once(&"restore".to_owned()).chain(&args)).status();
-    if let Some(copy) = copied {
-        let _ = fs::remove_file(copy);
-    }
-    if was_running {
-        run("systemctl", &["start", UNIT])?;
-        answers(&build(Path::new(BIN))?)?;
-        println!("Core is running again.");
-    }
-    match status {
-        Ok(status) if status.success() => Ok(()),
-        Ok(_) => fail("The restore didn't finish; the lines above say why."),
-        Err(source) => Err(io(CLI, source)),
-    }
 }

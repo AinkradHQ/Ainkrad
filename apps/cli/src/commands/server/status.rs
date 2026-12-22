@@ -5,7 +5,7 @@ use ainkrad_runner::Result;
 use ainkrad_runner::join::Core;
 use serde_json::json;
 
-use super::files::{LOCAL, SITE, UNIT};
+use super::files::{SITE, UNIT, local as local_url};
 use super::system::{active, fail, read, works};
 use super::{installed, shown};
 use crate::cli::build as this_build;
@@ -17,7 +17,7 @@ use crate::output::show;
 pub fn status(json: bool) -> Result<()> {
     let here = installed();
     let (url, health) = if here {
-        (LOCAL.to_owned(), local())
+        (local_url(), local())
     } else {
         let url = Connection::load()?.core_url;
         let health = Core::new(&url).call("GET", "/api/health", None, None::<&()>);
@@ -61,7 +61,8 @@ pub fn other_build(health: &Health) -> Option<String> {
     })
 }
 
-/// The domain Caddy serves Core at, from Core's site.
+/// The domain Caddy serves Core at, from Core's site: readable without root, unlike `.env`, so a
+/// plain `ainkrad core status` works.
 fn domain() -> Option<String> {
     let site = read(SITE).ok()??;
     let line = site.lines().find(|line| line.ends_with(" {"))?;
@@ -73,6 +74,7 @@ fn domain() -> Option<String> {
 pub fn local() -> Result<Health> {
     let domain = domain().unwrap_or_default();
     let host = [("host", domain.as_str())];
-    let (status, text) = Core::new(LOCAL).send("GET", "/api/health", None, &host, None::<&()>)?;
+    let (status, text) =
+        Core::new(&local_url()).send("GET", "/api/health", None, &host, None::<&()>)?;
     serde_json::from_str(&text).or_else(|_| fail(format!("It answered {status}: {text}")))
 }
