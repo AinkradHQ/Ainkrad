@@ -129,6 +129,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "signal-hook",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",

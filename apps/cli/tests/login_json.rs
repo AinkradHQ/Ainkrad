@@ -249,6 +249,30 @@ fn a_stopped_app_login_stops_the_agent_and_leaves_no_folder() {
 }
 
 #[test]
+fn a_sigterm_with_the_input_closing_at_once_still_exits_143() {
+    let probe = tempfile::tempdir().unwrap();
+    let setup = Setup::new("http://127.0.0.1:9", &script(&probe.path().join("pid")));
+    let scratch = setup.path(".capture-claude");
+    // Repeated: the stop and the closing input race each other.
+    for _ in 0..5 {
+        let (mut login, mut lines) = setup.login(&[]);
+        next(&mut lines);
+        assert_eq!(next(&mut lines)["step"], "code");
+        let pid = login.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+        drop(login.stdin.take());
+        assert_eq!(login.wait().unwrap().code(), Some(143));
+        assert!(!scratch.exists());
+    }
+}
+
+#[test]
 fn a_failed_app_login_says_why_in_one_error_step() {
     let root = tempfile::tempdir().unwrap();
     let machine = root.path().join("machine");
