@@ -7,7 +7,7 @@ use std::path::Path;
 use ainkrad_runner::Result;
 
 use super::files::{CLI, HOME, OPT, UNIT, UNIT_FILE, USER};
-use super::services::{caddy_out, database_exists};
+use super::services::{caddy_out, database_exists, firewall_out};
 use super::system::{Steps, fail, io, ready, remove, run, sql, works};
 
 /// `sudo ainkrad core uninstall [--purge]`.
@@ -25,7 +25,7 @@ pub fn uninstall(purge: bool) -> Result<()> {
             return fail("Nothing was changed.");
         }
     }
-    let steps = Steps { dry: false };
+    let steps = Steps::new(false);
     if Path::new(UNIT_FILE).exists() {
         steps.step("stop Core and remove its service", || {
             run("systemctl", &["disable", "--now", UNIT])?;
@@ -34,6 +34,7 @@ pub fn uninstall(purge: bool) -> Result<()> {
         })?;
     }
     caddy_out(&steps)?;
+    firewall_out(&steps)?;
     if Path::new(OPT).exists() {
         steps.step(&format!("remove {OPT}"), || {
             fs::remove_dir_all(OPT).map_err(|source| io(OPT, source))
