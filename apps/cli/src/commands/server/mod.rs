@@ -119,14 +119,31 @@ pub fn install(asked: &Install) -> Result<()> {
     Ok(())
 }
 
-/// The domain asked for, else the one Core has.
+/// The domain asked for, else the one Core has, else asked on the terminal.
 fn the_domain(asked: Option<&str>, env: Option<&str>) -> Result<String> {
     let known = env.and_then(app_domain);
-    match asked.or(known.as_deref()) {
-        Some(name) => files::domain(name).map_err(Error::Cli),
-        None => fail(
-            "Which address is Core for? Add it: sudo ainkrad core install --domain core.example.com",
-        ),
+    let typed = match asked.or(known.as_deref()) {
+        Some(name) => name.to_owned(),
+        None => ask_domain()?,
+    };
+    files::domain(&typed).map_err(Error::Cli)
+}
+
+/// Asks for Core's domain, when someone is at the terminal to answer.
+fn ask_domain() -> Result<String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let missing =
+        "Which address is Core for? Add it: sudo ainkrad core install --domain core.example.com";
+    if !std::io::stdin().is_terminal() {
+        return fail(missing);
+    }
+    print!("Core's domain, pointing to this server (e.g. core.example.com): ");
+    std::io::stdout().flush().ok();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).ok();
+    match line.trim() {
+        "" => fail(missing),
+        name => Ok(name.to_owned()),
     }
 }
 
