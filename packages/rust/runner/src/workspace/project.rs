@@ -3,11 +3,10 @@
 //! Clone and fetch give up when the transfer stalls, so a dead server can't hold the git lock
 //! (and with it every AI Session start on this machine) for long.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{Workspace, check_branch, git, io, lock, path_arg, run};
+use super::{REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, path_arg, run};
 use crate::Result;
 
 impl Workspace {
@@ -25,14 +24,8 @@ impl Workspace {
         check_branch(base)?;
         let work = self.worktree(key);
         let repo = self.repo(url);
-        let exe = std::env::current_exe().unwrap_or_default();
-        let mut online: BTreeMap<String, String> = crate::github::env(&self.dir, &exe);
-        online.insert("GIT_HTTP_LOW_SPEED_LIMIT".into(), "1".into());
-        online.insert(
-            "GIT_HTTP_LOW_SPEED_TIME".into(),
-            stall.as_secs().max(1).to_string(),
-        );
-        let _one_at_a_time = lock();
+        let online = self.online_until(stall);
+        let _one_at_a_time = lock(&self.dir)?;
         if repo.exists() {
             git(&repo, ["remote", "set-url", "origin", url])?;
         } else {
@@ -46,13 +39,7 @@ impl Workspace {
                 &online,
             )?;
         }
-        let refspec = "+refs/heads/*:refs/remotes/origin/*";
-        run(
-            &repo,
-            ["fetch", "--quiet", "--prune", "origin", refspec],
-            &[0],
-            &online,
-        )?;
+        self.fetch(&repo, &online)?;
         git(&repo, ["remote", "set-head", "origin", "--auto"])?;
         let branch = if base == "HEAD" {
             let head = git(
@@ -85,7 +72,7 @@ impl Workspace {
             // So `git pull` and `git status` in the terminal know where it came from: a bare
             // clone has no fetch refspec, and an upstream needs one.
             if git(&repo, ["config", "--get", "remote.origin.fetch"]).is_err() {
-                let _ = git(&repo, ["config", "remote.origin.fetch", refspec]);
+                let _ = git(&repo, ["config", "remote.origin.fetch", REMOTE_BRANCHES]);
             }
             let _ = git(&repo, ["branch", "--set-upstream-to", &upstream, &branch]);
         } else {

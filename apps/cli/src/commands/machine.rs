@@ -1,7 +1,10 @@
-//! This computer as a machine: `machines`, and `machine join|status|start|restart|stop|leave|run`.
+//! This computer as a machine: `machines`, and `machine join|status|start|restart|stop|clean|leave|run`.
+
+use std::time::Duration;
 
 use ainkrad_protocol::api::Runner;
 use ainkrad_runner::state::State;
+use ainkrad_runner::workspace::{Cleaned, Workspace};
 use ainkrad_runner::{Error, Result, service};
 
 use crate::connection::Connection;
@@ -109,6 +112,35 @@ pub fn stop() -> Result<()> {
     Ok(())
 }
 
+/// `ainkrad machine clean [--dry-run]`.
+pub fn clean(dry_run: bool, json: bool) -> Result<()> {
+    let workspace = Workspace::at(State::locate()?.dir());
+    let cleaned = workspace.clean(Duration::ZERO, dry_run)?;
+    show(json, &cleaned, |cleaned| clean_lines(cleaned, dry_run));
+    Ok(())
+}
+
+fn clean_lines(cleaned: &[Cleaned], dry_run: bool) -> Vec<String> {
+    if cleaned.is_empty() {
+        return vec!["No ended AI Session has a workspace here.".into()];
+    }
+    let (kept, gone): (Vec<_>, Vec<_>) = cleaned.iter().partition(|one| one.kept.is_some());
+    let mut lines = Vec::new();
+    if !gone.is_empty() {
+        let done = if dry_run { "Would remove" } else { "Removed" };
+        lines.push(format!("{done} (pushed, or no changes):"));
+        lines.extend(gone.iter().map(|one| format!("  {}", one.session)));
+    }
+    if !kept.is_empty() {
+        lines.push("Kept, with work that may only be here:".into());
+        for one in kept {
+            let why = one.kept.as_deref().unwrap_or_default();
+            lines.push(format!("  {}: {why}", one.path.display()));
+        }
+    }
+    lines
+}
+
 /// `ainkrad machine leave`.
 pub fn leave() -> Result<()> {
     let state = State::locate()?;
@@ -152,5 +184,29 @@ fn boot_hint() {
     if let Some(command) = service::boot_hint() {
         println!("It won't start after a reboot until you log in here. To start it at boot, run:");
         println!("  {command}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cleaned, clean_lines};
+
+    #[test]
+    fn a_clean_says_what_went_and_why_the_rest_stays() {
+        let one = |session: &str, kept: Option<&str>| Cleaned {
+            session: session.into(),
+            path: format!("/m/work/{session}").into(),
+            kept: kept.map(str::to_owned),
+        };
+        let cleaned = [one("ses_1", None), one("ses_2", Some("1 uncommitted file"))];
+        assert_eq!(
+            clean_lines(&cleaned, true),
+            [
+                "Would remove (pushed, or no changes):",
+                "  ses_1",
+                "Kept, with work that may only be here:",
+                "  /m/work/ses_2: 1 uncommitted file",
+            ]
+        );
     }
 }

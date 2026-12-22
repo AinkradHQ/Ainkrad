@@ -52,6 +52,7 @@ pub fn run(state: &State) -> Result<()> {
                 *latest.lock().unwrap_or_else(PoisonError::into_inner) = found;
             }
         });
+        tokio::spawn(crate::workspace::clean_daily(state.dir().to_owned()));
         // The same count the sessions use, so Core never plans on a slot this machine lacks.
         let slots = Arc::new(AtomicU32::new(
             u32::try_from(config.max_sessions.max(1)).unwrap_or(1),

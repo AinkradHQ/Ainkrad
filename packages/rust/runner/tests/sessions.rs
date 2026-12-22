@@ -440,3 +440,16 @@ async fn the_notes_tools_are_offered_only_when_the_owner_allows_them() {
     }
     panic!("the token file outlived its session");
 }
+
+/// `machine clean` tells an ended session by its missing `sessions/<id>`: one still opening its
+/// agent already has it.
+#[tokio::test]
+async fn a_session_isnt_ended_from_its_start_until_core_ends_it() {
+    let mut m = machine(1);
+    let (id, down) = start("claude", "hello");
+    let folder = m._dir.path().join("sessions").join(id.as_str());
+    m.sessions.handle(down);
+    assert!(folder.is_dir());
+    m.sessions.handle(Down::SessionEnd { session_id: id });
+    assert!(!folder.exists());
+}
