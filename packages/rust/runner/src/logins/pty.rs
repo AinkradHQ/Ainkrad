@@ -57,15 +57,21 @@ pub(super) fn run_on_pty(
     }
     // Its own process group, so stopping it stops whatever it started too.
     command.process_group(0);
-    // Listening before it starts, so a stop in between isn't missed.
-    let signals = Stop::listen().map_err(pty)?;
     let mut child = command
         .spawn()
         .map_err(|e| Error::Login(format!("`{program}` didn't start: {e}. Is it installed?")))?;
     // Only the child holds the terminal now, so reading ends when it exits.
     drop(command);
+    // Only now, so a login that never started leaves no handler swallowing SIGTERM.
     // Dropped when this returns, once the child is reaped.
-    let _watch = signals.watch(child.id(), folder);
+    let _watch = match watch_stops(child.id(), folder) {
+        Ok(watch) => watch,
+        Err(e) => {
+            stop(child.id());
+            let _ = child.wait();
+            return Err(pty(e));
+        }
+    };
     let mut master = fs::File::from(master);
     // What the terminal shows, for the prompts and then the token and email; `raw` holds the
     // end of a chunk that may finish in the next one (a split character or escape).
@@ -170,15 +176,6 @@ fn stop(pid: u32) {
     }
 }
 
-/// The signals that stop this command, listened to before the login starts.
-struct Stop {
-    signals: signal_hook::iterator::Signals,
-    /// The exit code of the signal that arrived (0: none yet). Written inside the signal handler,
-    /// so whatever the login does next because of that stop (its input closes, its agent dies)
-    /// already sees it.
-    code: Arc<AtomicUsize>,
-}
-
 /// The watch over a running login. Dropped when the login is over, on every path: if a stop
 /// signal arrived by then, it waits for the watcher to clean up and exit instead of returning.
 struct Watch {
@@ -195,41 +192,37 @@ impl Drop for Watch {
     }
 }
 
-impl Stop {
-    fn listen() -> std::io::Result<Self> {
-        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        let code = Arc::new(AtomicUsize::new(0));
-        for (signal, exit) in [(SIGTERM, 143), (SIGHUP, 129), (SIGINT, 130)] {
-            signal_hook::flag::register_usize(signal, Arc::clone(&code), exit)?;
+/// When the app stops this command (SIGTERM, SIGHUP, or Ctrl-C), stops the login `pid` if it
+/// still runs, removes `scratch`, which may hold a token by then, and exits as the signal says
+/// (143, 129, 130). Only the watcher thread exits for a signal, so nothing cuts the cleanup short.
+fn watch_stops(pid: u32, scratch: &Path) -> std::io::Result<Watch> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    // The exit code of the signal that arrived (0: none yet). Written inside the signal handler,
+    // so whatever the login does next because of that stop (its input closes, its agent dies)
+    // already sees it.
+    let code = Arc::new(AtomicUsize::new(0));
+    for (signal, exit) in [(SIGTERM, 143), (SIGHUP, 129), (SIGINT, 130)] {
+        signal_hook::flag::register_usize(signal, Arc::clone(&code), exit)?;
+    }
+    // After the flags: the watcher wakes with the code already set.
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT])?;
+    let running = Arc::new(AtomicBool::new(true));
+    let watch = Watch {
+        running: Arc::clone(&running),
+        code: Arc::clone(&code),
+    };
+    let scratch = scratch.to_owned();
+    std::thread::spawn(move || {
+        if signals.forever().next().is_none() {
+            return;
         }
-        // After the flags: the watcher wakes with the code already set.
-        let signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT])?;
-        Ok(Self { signals, code })
-    }
-
-    /// When the app stops this command (SIGTERM, SIGHUP, or Ctrl-C), stops the login `pid` if it
-    /// still runs, removes `scratch`, which may hold a token by then, and exits as the signal says
-    /// (143, 129, 130). Only this thread exits for a signal, so nothing cuts the cleanup short.
-    fn watch(self, pid: u32, scratch: &Path) -> Watch {
-        let running = Arc::new(AtomicBool::new(true));
-        let watch = Watch {
-            running: Arc::clone(&running),
-            code: Arc::clone(&self.code),
-        };
-        let scratch = scratch.to_owned();
-        let Self { mut signals, code } = self;
-        std::thread::spawn(move || {
-            if signals.forever().next().is_none() {
-                return;
-            }
-            if running.load(SeqCst) {
-                stop(pid);
-            }
-            let _ = fs::remove_dir_all(&scratch);
-            std::process::exit(i32::try_from(code.load(SeqCst)).unwrap_or(1));
-        });
-        watch
-    }
+        if running.load(SeqCst) {
+            stop(pid);
+        }
+        let _ = fs::remove_dir_all(&scratch);
+        std::process::exit(i32::try_from(code.load(SeqCst)).unwrap_or(1));
+    });
+    Ok(watch)
 }
 
 #[cfg(test)]
