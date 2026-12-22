@@ -8,13 +8,6 @@ fail() {
   docker exec "$box" journalctl -u ainkrad-core -n 20 --no-pager -o cat 2>/dev/null
   exit 1
 }
-pass() { ok "$*"; }
-# until_ <seconds> <command…>
-until_() {
-  local tries="$1"; shift
-  for _ in $(seq 1 "$tries"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
-  return 1
-}
 cleanup() {
   docker rm -f -v "$box" "$pg17" >/dev/null 2>&1
   docker network rm "$net" >/dev/null 2>&1
@@ -49,7 +42,7 @@ CMD ["/sbin/init"]
 DOCKER
   docker network create "$net" >/dev/null
   # A port of our own choice: one Docker picks changes when the server restarts.
-  local port; port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  local port; port="$(free_port)"
   docker run -d --name "$box" --network "$net" --privileged --cgroupns private --cpus 2 --tmpfs /run --tmpfs /tmp \
     --add-host core.test:127.0.0.1 --add-host other.test:127.0.0.1 -p "127.0.0.1:$port:22" "$image" >/dev/null
   booted

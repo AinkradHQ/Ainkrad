@@ -59,7 +59,7 @@ sh_ 'systemctl stop machine'
 pass "paired; an event stream and a machine's WebSocket work"
 
 step "4. status names the build"
-commit="$(git describe --always --abbrev=12 --exclude='*')"
+commit="$(head_commit)"
 says "($commit)" on ainkrad core status
 says "running, starts at boot" on ainkrad core status
 says "($commit)" on ainkrad status

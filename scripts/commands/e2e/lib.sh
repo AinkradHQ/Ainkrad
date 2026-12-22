@@ -2,19 +2,11 @@
 # e2e's helpers, sourced by scripts/commands/e2e.sh: waiting, failing with the logs, Core and the
 # machine, and reading sessions. They use its variables ($T, $A, $url, …) when called.
 
-free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
-# until_ <seconds> <command…>: retries the command every half second until it succeeds.
-until_() {
-  local tries=$(($1 * 2)); shift
-  for _ in $(seq 1 "$tries"); do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done
-  return 1
-}
 fail() {
   miss "$*"
   for log in core machine; do [ -f "$T/$log.log" ] && { hint "--- $log.log (last 30 lines)"; tail -30 "$T/$log.log"; }; done
   exit 1
 }
-pass() { ok "$*"; }
 # done_with <pid>: waits up to 30 s for a command to end, then stops it.
 done_with() {
   until_ 30 bash -c "! kill -0 $1" || kill "$1" 2>/dev/null

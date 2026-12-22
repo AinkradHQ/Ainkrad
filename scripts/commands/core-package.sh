@@ -23,7 +23,7 @@ case "$arch" in
 esac
 # What is built is the commit itself. CORE_PACKAGE_AS only renames the build (ak e2e-install
 # updates to "another" one).
-commit="${CORE_PACKAGE_AS:-$(git describe --always --abbrev=12 --exclude='*')}"
+commit="${CORE_PACKAGE_AS:-$(head_commit)}"
 [ -z "$(git status --porcelain -- apps/core apps/cli packages/rust config/rust)" ] ||
   warn "building the last commit: your uncommitted changes aren't in it"
 

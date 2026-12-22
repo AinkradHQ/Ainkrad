@@ -23,6 +23,21 @@ warn() { printf '%swarning:%s %s\n' "$YELLOW" "$RESET" "$*" >&2; }
 die()  { printf '%serror:%s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
 hint() { printf '%s%s%s\n' "$DIM" "$*" "$RESET"; }
 
+# pass <text>: a check that held, in the end-to-end scripts.
+pass() { ok "$*"; }
+
+# --- small tools ------------------------------------------------------------
+# free_port: a TCP port nothing listens on.
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+# until_ <seconds> <command…>: retries the command every half second until it succeeds.
+until_() {
+  local tries=$(($1 * 2)); shift
+  for _ in $(seq 1 "$tries"); do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done
+  return 1
+}
+# head_commit [--dirty]: the commit this checkout is at, 12 characters.
+head_commit() { git -C "$ROOT" describe --always --abbrev=12 --exclude='*' "$@"; }
+
 # --- banner -----------------------------------------------------------------
 # banner "<what is running>": the AINKRAD wordmark, then a line saying what runs and where.
 # Once per ak command, only in a terminal, so logs and machine output (ci-matrix) stay plain.
@@ -64,7 +79,7 @@ if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && [ -f "$RUST_TOOLCHAIN_FILE" ]; then
 fi
 # The commit every build says it is (`ainkrad --version`, `ainkrad core status`), so a stale one shows.
 if [ -z "${AINKRAD_COMMIT:-}" ]; then
-  AINKRAD_COMMIT="$(git -C "$ROOT" describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null || true)"
+  AINKRAD_COMMIT="$(head_commit --dirty 2>/dev/null || true)"
   if [ -n "$AINKRAD_COMMIT" ]; then export AINKRAD_COMMIT; else unset AINKRAD_COMMIT; fi
 fi
 # rust_ready <part>: in CI, install the pinned Rust before a Rust part's first command, so jobs

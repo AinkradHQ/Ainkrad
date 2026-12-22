@@ -33,13 +33,16 @@ package="$("$ROOT/scripts/commands/core-package.sh" "$arch")"
 step "copy it to $host"
 folder="$(ssh "$host" 'mktemp -d "$HOME/.ainkrad-deploy.XXXXXX"')" || die "couldn't make a folder on $host"
 [[ "$folder" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "$host gave an odd folder: $folder"
-# shellcheck disable=SC2064 # the folder of now
-trap "ssh '$host' 'rm -rf $folder' || true" EXIT
+trap 'ssh "$host" "rm -rf $folder" || true' EXIT
 # shellcheck disable=SC2029 # the folder of now
 ssh "$host" "cat > $folder/core.tar.gz" < "$package" || die "couldn't copy the package"
 
 step "$verb Core on $host"
-options=''; [ $# -eq 0 ] || options="$(printf ' %q' "$@")"
+# Typed into the server's shell, whatever that is: only plain words go.
+for option in "$@"; do
+  [[ "$option" =~ ^[A-Za-z0-9._/:@=,+-]+$ ]] || die "can't pass '$option' to the server: only letters, digits and . _ / : @ = , + - are allowed"
+done
+options=''; [ $# -eq 0 ] || options=" $*"
 tty=''; is_tty && tty=-t   # for sudo's password
 # shellcheck disable=SC2086,SC2029 # tty is a flag or nothing; the rest expands here on purpose
 ssh $tty "$host" "cd $folder && tar -xzf core.tar.gz ainkrad && sudo ./ainkrad core $verb --from $folder/core.tar.gz$options" ||
