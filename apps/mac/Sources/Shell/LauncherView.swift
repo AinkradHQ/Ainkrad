@@ -38,8 +38,7 @@ private struct LauncherPanel: View {
         let rows = rows
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s3) {
-                Image("AinkradMark").resizable().scaledToFit().frame(width: 22, height: 22)
-                    .accessibilityHidden(true)
+                AinkradMark().frame(width: 22, height: 22)
                 // ponytail: a bare field; AinkradUI's CoreTextField carries a label and a field surface the launcher
                 // does not want. Proposed for AinkradUI as a search-field style.
                 TextField(
