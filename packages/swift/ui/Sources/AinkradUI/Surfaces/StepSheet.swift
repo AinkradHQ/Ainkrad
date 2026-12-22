@@ -37,8 +37,6 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
     let footer: Footer
     @Environment(\.accessibilityReduceMotion) private var reduce
 
-    public static var width: CGFloat { Space.s8 * 15 }
-
     public init(
         _ title: String, from: CoreStepNode, to: CoreStepNode, link: CoreStepLinkState, step: Step,
         @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer
@@ -85,13 +83,8 @@ public struct CoreStepSheet<Step: Hashable, Content: View, Footer: View>: View {
                 .frame(maxWidth: .infinity, minHeight: MacSize.controlLg)
                 .padding(.top, Space.s6)
         }
-        .padding(Space.s6)
-        .frame(width: Self.width)
         .coreAnimation(Motion.out(Motion.ui - 0.02), value: step)
-        .coreFrame(radius: Radius.pane)
-        .coreModalEntrance()
-        .presentationBackground(.clear)
-        .coreMenuLayer()
+        .coreModalFrame()
         .accessibilityElement(children: .contain)
     }
 }

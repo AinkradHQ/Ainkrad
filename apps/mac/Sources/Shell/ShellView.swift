@@ -40,6 +40,8 @@ struct ShellView: View {
             if setup.visible { SetupOverlay().transition(.opacity) }
         }
         .coreAnimation(Motion.out(Motion.ui), value: setup.visible)
+        // Every modal, from any screen, drawn here over the whole window (`coreModal`); the lock still covers them.
+        .coreModalHost(dim: Scrim.modal) { shell.modalOpen = $0 }
         // Locked: the app is frosted past reading and set back a little, and the lock screen sits on it. Unlocking is one
         // motion: the lock lifts toward you and fades while the app comes forward and clears. Locking plays it back.
         // Reduce Motion: a fade only.
@@ -52,7 +54,6 @@ struct ShellView: View {
         }
         .coreAnimation(Motion.out(Motion.move), value: lock.state)
         .onChange(of: setup.visible || lock.locked, initial: true) { _, held in shell.locked = held }
-        .modifier(SheetDim())
         .coreToast($shell.toast)
         .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
         .background(ShellKeys(shell: shell))
@@ -107,32 +108,5 @@ struct Greeting: View {
         // It steps back behind the Settings overlay, so it never shows through the glass.
         .onAppear { shown = shell.desktopInFront }
         .onChange(of: shell.desktopInFront) { _, front in shown = front }
-    }
-}
-
-/// Dims the main window while a sheet is attached to it (every modal, from any screen): macOS sheets don't, and the dim
-/// says the window waits for the sheet. It follows the window's own sheet notifications, so no screen has to report.
-private struct SheetDim: ViewModifier {
-    @State private var dimmed = false
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if dimmed { Scrim(opacity: Scrim.modal) {}.allowsHitTesting(false).transition(.opacity) }
-            }
-            .coreAnimation(Motion.out(Motion.ui), value: dimmed)
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { note in
-                if Self.isMain(note) { dimmed = true }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { note in
-                guard Self.isMain(note), let window = note.object as? NSWindow else { return }
-                // A sheet that opens another as it ends (a confirm after a form) keeps the dim.
-                DispatchQueue.main.async { dimmed = window.attachedSheet != nil }
-            }
-    }
-
-    private static func isMain(_ note: Notification) -> Bool {
-        guard let window = note.object as? NSWindow else { return false }
-        return window === MainWindow.window
     }
 }

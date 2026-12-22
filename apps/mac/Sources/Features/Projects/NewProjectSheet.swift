@@ -10,7 +10,7 @@ struct NewProjectSheet: View {
     var body: some View {
         if let draft = model.draft, let project = draft.addingTo.flatMap({ model.stores.projects[$0] }) {
             // Add Repo…: the same picker, one step, the repos join the project.
-            CoreSheet("Add Repos to \(project.name)", symbol: "plus", width: CoreSheetWidth.wide) {
+            CoreSheet("Add Repos to \(project.name)", symbol: "plus", width: CoreModalWidth.wide) {
                 VStack(alignment: .leading, spacing: Space.s3) {
                     Text("New AI Sessions get these repos too, beside the others.")
                     RepoPicker(draft: draft)
@@ -30,7 +30,7 @@ struct NewProjectSheet: View {
         } else if let draft = model.draft {
             CoreSheet(
                 draft.step == .repos ? "New Project" : "Confirm Project", symbol: Route.projects.symbol,
-                width: CoreSheetWidth.wide
+                width: CoreModalWidth.wide
             ) {
                 VStack(alignment: .leading, spacing: Space.s3) {
                     CoreStepper(["Repos", "Details"], at: draft.step == .repos ? 0 : 1)

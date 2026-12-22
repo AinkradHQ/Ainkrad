@@ -148,7 +148,7 @@ public struct ModalCard: View {
 }
 
 /// The card both modals draw: the icon tile bouncing in, the title, the message and an optional note rising in, the
-/// choices in a row, then a footer, on a shadowed panel.
+/// choices in a row, then a footer, in the one modal frame.
 private struct ModalCardLayout<Tiles: View, Footer: View>: View {
     let title: String
     let message: String
@@ -191,11 +191,7 @@ private struct ModalCardLayout<Tiles: View, Footer: View>: View {
             footer
         }
         .foregroundStyle(GlassInk.primary)
-        .padding(Space.s6)
-        .frame(width: Space.s8 * 14)
-        .corePanel(radius: Radius.pane + Space.s1, padding: 0)
-        .shadow(color: GlassInk.shade(0.35), radius: 40, y: 16)
-        .coreModalEntrance()
+        .coreModalFrame()
         .onAppear { shown = true }
     }
 }
@@ -272,43 +268,6 @@ public struct ModalHeader: View {
             if let close { CoreIconButton(symbol: "xmark", label: "Close", action: close) }
         }
         .onAppear { shown = true }
-    }
-}
-
-/// The panel of a dialog drawn over the shell (not a system sheet): a title and the content on a rounded glass panel.
-public struct CoreDialogPanel<Content: View>: View {
-    let title: String
-    let symbol: String
-    let hue: Hue
-    let width: CGFloat
-    let content: Content
-    @Environment(\.corePalette) private var palette
-
-    public init(
-        _ title: String, symbol: String, hue: Hue = .accent, width: CGFloat = Space.s8 * 15,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.title = title
-        self.symbol = symbol
-        self.hue = hue
-        self.width = width
-        self.content = content()
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: Space.s4) {
-            // An empty title leaves the header to the content (a sheet with its own hero).
-            if !title.isEmpty { ModalHeader(title, symbol: symbol, hue: hue) }
-            content
-        }
-        .foregroundStyle(palette.text)
-        .coreFont(size: MacTextSize.body)
-        .corePanel(radius: Radius.pane, padding: Space.s6)
-        .frame(width: width)
-        .shadow(color: GlassInk.shade(0.3), radius: 34, y: 14)
-        .coreModalEntrance()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
     }
 }
 

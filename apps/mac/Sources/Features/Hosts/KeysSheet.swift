@@ -24,7 +24,7 @@ struct KeysSheet: View {
         CoreSheet(
             "Keys", symbol: "key",
             subtitle: "SSH keys kept in Ainkrad, encrypted on Core. A host that uses one gets it only while connected.",
-            width: CoreSheetWidth.wide
+            width: CoreModalWidth.wide
         ) {
             VStack(alignment: .leading, spacing: Space.s3) {
                 switch asking {

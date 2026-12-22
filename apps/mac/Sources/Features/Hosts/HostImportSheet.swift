@@ -11,7 +11,7 @@ struct HostImportSheet: View {
             let open = draft.found.entries.filter { !SSHConfig.isAdded($0, among: model.hosts) }
             CoreSheet(
                 "Import from ~/.ssh/config", symbol: "square.and.arrow.down", subtitle: subtitle(draft),
-                width: CoreSheetWidth.wide
+                width: CoreModalWidth.wide
             ) {
                 VStack(alignment: .leading, spacing: Space.s3) {
                     HStack {

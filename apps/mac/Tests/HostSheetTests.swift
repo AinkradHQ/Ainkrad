@@ -54,15 +54,15 @@ struct HostSheetTests: TerminalFixtures {
         }
         model.add(group: "Harbor")
         model.editDraft { $0.host("deploy@web-3.example.dev:2222", hosts: model.hosts) }
-        #expect(width(HostSheet()) <= CoreSheetWidth.wide + 1)
+        #expect(width(HostSheet()) <= CoreModalWidth.wide + 1)
         model.edit("h1")
         model.editDraft {
             $0.advanced = true
             $0.fields.forwards = [HostForward(localPort: 5433, remoteHost: "localhost", remotePort: 5432)]
         }
-        #expect(width(HostSheet()) <= CoreSheetWidth.wide + 1)
-        #expect(width(HostSheet(importingKey: KeyImportDraft())) <= CoreSheetWidth.wide + 1)
-        #expect(width(KeysSheet()) <= CoreSheetWidth.wide + 1)
+        #expect(width(HostSheet()) <= CoreModalWidth.wide + 1)
+        #expect(width(HostSheet(importingKey: KeyImportDraft())) <= CoreModalWidth.wide + 1)
+        #expect(width(KeysSheet()) <= CoreModalWidth.wide + 1)
     }
 
     /// Draws the open sheet and returns what it drew (and writes it when asked).

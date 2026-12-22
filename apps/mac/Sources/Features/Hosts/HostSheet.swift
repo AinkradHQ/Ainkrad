@@ -34,7 +34,7 @@ struct HostSheet: View {
                 subtitle: importing
                     ? "Once imported, this host signs in with it. Saved encrypted in Ainkrad."
                     : "Paste user@host:port or an ssh command into Host.",
-                width: CoreSheetWidth.wide
+                width: CoreModalWidth.wide
             ) {
                 // Import Key… swaps the page in place (no sheet on a sheet); Back returns with everything typed kept.
                 ZStack {

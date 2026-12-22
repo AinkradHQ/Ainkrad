@@ -29,7 +29,7 @@ struct ProjectsScreen: View {
             width = $0
         }
         .background { keys }
-        .sheet(isPresented: sheetShown) { NewProjectSheet() }
+        .coreModal(isPresented: sheetShown) { NewProjectSheet() }
         .onChange(of: shell.newProjectRequest, initial: true) { model.answerNewProject(shell.newProjectRequest) }
     }
 

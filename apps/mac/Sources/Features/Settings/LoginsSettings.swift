@@ -31,12 +31,12 @@ struct LoginsSettings: View {
             GitHubCard { leavingConnection = $0 }
                 .settingsCard("github")
         }
-        .sheet(item: $logins.loginSheet) { flow in LoginSheet(flow: flow) }
+        .coreModal(item: $logins.loginSheet) { flow in LoginSheet(flow: flow) }
         // A sheet asked for from elsewhere (Machines' Log In…, the debug walk) opens once this page shows.
         .onAppear { model.openPendingSheet() }
         .onChange(of: model.pendingSheet) { model.openPendingSheet() }
-        .sheet(item: $renaming) { login in RenameAccountSheet(login: login) }
-        .sheet(
+        .coreModal(item: $renaming) { login in RenameAccountSheet(login: login) { renaming = nil } }
+        .coreModal(
             isPresented: Binding(get: { model.gitHub.gitHubSheet != nil }, set: { if !$0 { model.gitHub.cancel() } })
         ) {
             GitHubLoginSheet()
@@ -331,7 +331,8 @@ private struct GitHubCard: View {
 private struct RenameAccountSheet: View {
     let login: LoginAccount
     @Environment(SettingsModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
+    /// Closes it: Cancel, or once the name is saved.
+    let close: () -> Void
     @State private var name = ""
     @FocusState private var focused: Bool
 
@@ -340,7 +341,7 @@ private struct RenameAccountSheet: View {
             CoreTextField("", placeholder: login.label, text: $name).focused(by: $focused).onSubmit(save)
         } footer: {
             CoreDialogFooter(
-                cancel: CoreAction("Cancel", key: .cancel) { dismiss() },
+                cancel: CoreAction("Cancel", key: .cancel) { close() },
                 primary: CoreAction("Rename", key: .primary, run: save))
         }
         .onAppear {
@@ -351,7 +352,7 @@ private struct RenameAccountSheet: View {
 
     private func save() {
         let label = name
-        dismiss()
+        close()
         Task { await model.logins.rename(login, to: label) }
     }
 }

@@ -76,7 +76,7 @@ struct ShellItemList: View {
 struct Scrim: View {
     /// Behind a dropdown, the launcher or a palette: the screen stays readable.
     static let popup = 0.16
-    /// Behind a modal (a sheet, "Quit Ainkrad?"): the window waits for it.
+    /// Behind a modal (`coreModal`, "Quit Ainkrad?"): the window waits for it.
     static let modal = 0.3
     /// Behind Settings and Setup, which fill the window.
     static let deep = 0.55

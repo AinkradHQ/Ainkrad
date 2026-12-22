@@ -11,13 +11,17 @@ struct QuitConfirmation: View {
     var body: some View {
         ZStack {
             Scrim(opacity: Scrim.modal) { quit.cancel() }
-            CoreDialogPanel("Quit Ainkrad?", symbol: "power") {
-                Text("AI Sessions and terminals keep running on their machines. Ainkrad picks them up when it opens.")
-                    .foregroundStyle(GlassInk.secondary)
+            CoreSheet("Quit Ainkrad?", symbol: "power") {
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    Text(
+                        "AI Sessions and terminals keep running on their machines. Ainkrad picks them up when it opens."
+                    )
                     .fixedSize(horizontal: false, vertical: true)
-                CoreCheckbox(
-                    "Don’t ask again", detail: "You can turn it back on in Settings → General.",
-                    isOn: $quit.dontAskAgain)
+                    CoreCheckbox(
+                        "Don’t ask again", detail: "You can turn it back on in Settings → General.",
+                        isOn: $quit.dontAskAgain)
+                }
+            } footer: {
                 CoreDialogFooter(
                     cancel: CoreAction("Cancel", key: .cancel) { quit.cancel() },
                     primary: CoreAction("Quit", key: .primary) { quit.quit() })
