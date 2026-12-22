@@ -5,9 +5,26 @@ use app::secrets::{Opened, check};
 use laravel::testing::prelude::*;
 
 const KEY: &str = "base64:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+const OTHER: &str = "base64:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=";
 
 fn with_a_key() -> Application {
     app::testing::configure().with_env("APP_KEY", KEY).create()
+}
+
+/// Core after a key change: the key it has, and the one it had.
+fn with_a_previous_key() -> Application {
+    app::testing::configure()
+        .with_env("APP_KEY", KEY)
+        .with_env("APP_PREVIOUS_KEYS", OTHER)
+        .create()
+}
+
+/// What a Core with `APP_KEY` = [`OTHER`] would have stored.
+fn theirs() -> String {
+    let other = app::testing::configure()
+        .with_env("APP_KEY", OTHER)
+        .create();
+    other.encrypter().unwrap().encrypt_string("theirs").unwrap()
 }
 
 async fn password(host: &str, value: &str) {
@@ -32,9 +49,7 @@ async fn secrets_of_another_key_are_counted_as_unreadable(app: Application) {
     app.command("key:check").await.assert_successful();
 
     // Encrypted by a Core with another key.
-    let theirs = laravel::crypt::encrypt_string("theirs").unwrap();
-    let theirs = theirs.replace(&theirs[20..40], &theirs[21..41]);
-    password("hst_2", &theirs).await;
+    password("hst_2", &theirs()).await;
     let kinds = check().await.unwrap();
     assert_eq!(
         kinds[2],
@@ -44,8 +59,17 @@ async fn secrets_of_another_key_are_counted_as_unreadable(app: Application) {
             opened: 1
         }
     );
+    // Exit 3: "some can't be read", not just any failure.
     app.command("key:check")
         .await
-        .assert_failed()
+        .assert_exit_code(3)
         .assert_error_output_contains("1 can't be read with this Core's key");
+}
+
+#[laravel::test(app = with_a_previous_key)]
+async fn a_previous_key_still_opens_what_it_encrypted(app: Application) {
+    password("hst_1", &theirs()).await;
+    let kinds = check().await.unwrap();
+    assert_eq!(kinds[2].stored, kinds[2].opened);
+    app.command("key:check").await.assert_successful();
 }
