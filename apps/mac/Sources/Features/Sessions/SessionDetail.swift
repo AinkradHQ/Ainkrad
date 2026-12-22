@@ -167,7 +167,7 @@ private struct SessionHeader: View {
         } action: {
             width = $0
         }
-        .sheet(isPresented: naming) { BranchNameSheet(session: session) }
+        .coreModal(isPresented: naming) { BranchNameSheet(session: session) }
         // Reads the branch again whenever the session changes state, so a finished turn's files show.
         .task(id: "\(session.id) \(session.state)") {
             guard session.state != .working else { return }

@@ -31,8 +31,8 @@ struct ProjectPage: View {
         .task(id: "\(project.id) \(model.page.timeline.days)") {
             await model.loadTimeline(project.id, days: model.page.timeline.days)
         }
-        .sheet(isPresented: $renaming) { renameSheet }
-        .sheet(isPresented: signingIn) { GitHubSignInSheet() }
+        .coreModal(isPresented: $renaming) { renameSheet }
+        .coreModal(isPresented: signingIn) { GitHubSignInSheet() }
         .background {
             Color.clear.coreConfirm(
                 "Remove \(model.page.removing?.name ?? "")?", isPresented: removingShown,

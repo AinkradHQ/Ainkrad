@@ -327,7 +327,8 @@ struct ShellCommands: Commands {
     private func item(_ command: ShellShortcut, title: String? = nil) -> some View {
         Button(title ?? command.title) { shell.run(command) }
             .keyboardShortcut(command.outsideText || yields(command) ? nil : keys.combo(command)?.shortcut)
-            .disabled(locked)
+            // A modal holds the window until it closes; ⌘W still reaches it, to close it.
+            .disabled(locked || (shell.modalOpen && command != .closeWindow))
     }
 }
 

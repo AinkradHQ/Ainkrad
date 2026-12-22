@@ -34,7 +34,7 @@ struct NewTerminalSheet: View {
                 "New Terminal", symbol: Route.terminals.symbol,
                 subtitle: draft.step == .machine
                     ? "Where should the shell run?" : "Which folder on \(machine?.name ?? "the machine")?",
-                width: CoreSheetWidth.wide
+                width: CoreModalWidth.wide
             ) {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     if draft.step == .machine { machines(draft) } else { folders(draft) }
@@ -224,15 +224,18 @@ struct EndTerminalSheet: View {
 
     var body: some View {
         let machine = model.machine(item.machineID)?.name ?? "its machine"
-        CoreDialogPanel("End “\(item.title)”?", symbol: "exclamationmark.triangle", hue: .amber) {
-            Text("This stops what runs in it and closes the shell on \(machine). Its output goes with it.")
-                .fixedSize(horizontal: false, vertical: true)
-            CoreCheckbox("Don’t ask again", detail: "You can turn it back on in Settings → Terminals.", isOn: $dontAsk)
+        CoreSheet("End “\(item.title)”?", symbol: "exclamationmark.triangle", hue: .amber) {
+            VStack(alignment: .leading, spacing: Space.s4) {
+                Text("This stops what runs in it and closes the shell on \(machine). Its output goes with it.")
+                    .fixedSize(horizontal: false, vertical: true)
+                CoreCheckbox(
+                    "Don’t ask again", detail: "You can turn it back on in Settings → Terminals.", isOn: $dontAsk)
+            }
+        } footer: {
             CoreDialogFooter(
                 cancel: CoreAction("Cancel", key: .cancel) { model.confirming = nil },
                 primary: CoreAction("End Terminal", key: .command) { model.end(item.id, dontAsk: dontAsk) },
                 danger: true)
         }
-        .presentationBackground(.clear)
     }
 }

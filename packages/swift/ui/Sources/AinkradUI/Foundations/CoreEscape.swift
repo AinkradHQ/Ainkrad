@@ -16,6 +16,10 @@ public final class CoreEscape {
     private var stack: [(id: Int, window: Int?, close: Closer)] = []
     private var next = 0
     private var monitor: Any?
+    #if os(macOS)
+    /// The Esc being handled, for a closer that passes it on (a modal hands it to its own Cancel button); nil otherwise.
+    public private(set) var event: NSEvent?
+    #endif
 
     public init() {}
 
@@ -74,7 +78,11 @@ public final class CoreEscape {
             else { return e }
             if Self.composing(e.window?.firstResponder) { return e }
             let window = e.window?.windowNumber
-            return MainActor.assumeIsolated { handle(in: window) } ? nil : e
+            return MainActor.assumeIsolated {
+                event = e
+                defer { event = nil }
+                return handle(in: window)
+            } ? nil : e
         }
         #endif
     }

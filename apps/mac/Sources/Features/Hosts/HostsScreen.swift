@@ -77,9 +77,9 @@ struct HostsScreen: View {
         .onChange(of: model.filterGone, initial: true) { model.repairFilter() }
         .onChange(of: shell.addHostRequest, initial: true) { model.answerAddHost(shell.addHostRequest) }
         .onChange(of: findFocused) { model.searching = findFocused }
-        .sheet(item: $model.draft) { _ in HostSheet() }
-        .sheet(item: $model.importing) { _ in HostImportSheet() }
-        .sheet(isPresented: $model.keysShown) { KeysSheet() }
+        .coreModal(item: $model.draft) { _ in HostSheet() }
+        .coreModal(item: $model.importing) { _ in HostImportSheet() }
+        .coreModal(isPresented: $model.keysShown) { KeysSheet() }
     }
 
     private var focused: Bool { shell.takesKeys(.hosts) }

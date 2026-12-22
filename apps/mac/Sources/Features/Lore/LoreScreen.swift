@@ -57,7 +57,7 @@ struct LoreScreen: View {
             return .handled
         }
         .coreEscape(active: focused) { model.escape() }
-        .sheet(item: $model.sheet) { sheet in LoreSheetView(sheet: sheet) }
+        .coreModal(item: $model.sheet) { sheet in LoreSheetView(sheet: sheet) }
     }
 
     private var focused: Bool { shell.takesKeys(.lore) }

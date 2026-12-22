@@ -71,9 +71,9 @@ struct MachinesScreen: View {
         // A machine removed elsewhere can't stay open.
         .onChange(of: model.stores.runners.records.map(\.id)) { model.dropStale() }
         .onChange(of: shell.addMachineRequest, initial: true) { model.answerAddMachine(shell.addMachineRequest) }
-        .sheet(isPresented: shown(\.join)) { AddMachineSheet() }
-        .sheet(isPresented: shown(\.removing)) { if let runner = model.removing { removeConfirm(runner) } }
-        .sheet(isPresented: shown(\.revoking)) { if let device = model.revoking { revokeConfirm(device) } }
+        .coreModal(isPresented: shown(\.join)) { AddMachineSheet() }
+        .coreModal(isPresented: shown(\.removing)) { if let runner = model.removing { removeConfirm(runner) } }
+        .coreModal(isPresented: shown(\.revoking)) { if let device = model.revoking { revokeConfirm(device) } }
     }
 
     private func removeConfirm(_ runner: Runner) -> some View {
@@ -201,7 +201,7 @@ struct MachinesScreen: View {
 
     // MARK: Keys
 
-    /// Shows a sheet while the model holds its value; closing it clears the value.
+    /// Shows a modal while the model holds its value; closing it clears the value.
     private func shown<Value>(_ path: ReferenceWritableKeyPath<MachinesModel, Value?>) -> Binding<Bool> {
         Binding {
             model[keyPath: path] != nil

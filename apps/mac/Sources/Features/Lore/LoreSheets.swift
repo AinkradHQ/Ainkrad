@@ -73,7 +73,7 @@ private struct LoreConflictSheet: View {
                 : titleOnly
                     ? "Everything else in “\(name)” merged on its own. Pick which title to keep."
                     : "Lore merged everything else in “\(name)” on its own. Pick which version of this line to keep.",
-            width: CoreSheetWidth.wide
+            width: CoreModalWidth.wide
         ) {
             HStack(alignment: .top, spacing: Space.s3) {
                 side(
@@ -155,7 +155,7 @@ struct LoreShortcutsSheet: View {
     ]
 
     var body: some View {
-        CoreSheet("Keyboard shortcuts", symbol: nil, width: CoreSheetWidth.wide) {
+        CoreSheet("Keyboard shortcuts", symbol: nil, width: CoreModalWidth.wide) {
             HStack(alignment: .top, spacing: Space.s6) {
                 ForEach(Self.groups, id: \.0) { group, rows in
                     VStack(alignment: .leading, spacing: Space.s1h) {

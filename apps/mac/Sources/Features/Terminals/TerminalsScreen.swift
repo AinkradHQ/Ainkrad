@@ -70,8 +70,8 @@ struct TerminalsScreen: View {
             return true
         }
         .background { keys }
-        .sheet(item: $model.draft) { _ in NewTerminalSheet() }
-        .sheet(item: confirming) { item in EndTerminalSheet(item: item) }
+        .coreModal(item: $model.draft) { _ in NewTerminalSheet() }
+        .coreModal(item: confirming) { item in EndTerminalSheet(item: item) }
     }
 
     private var focused: Bool { shell.takesKeys(.terminals) }

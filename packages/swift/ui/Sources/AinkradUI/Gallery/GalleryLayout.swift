@@ -136,10 +136,12 @@ extension AinkradGallery {
             }
             .frame(maxWidth: Space.s8 * 14)
         }
-        GSpec("CoreDialogPanel, CoreDialogFooter", "A titled panel, and the footer every dialog shares.") {
+        GSpec("CoreSheet, CoreDialogFooter", "The one modal, and the footer every modal shares.") {
             VStack(alignment: .leading, spacing: Space.s3) {
-                CoreDialogPanel("Panel title", symbol: "sparkles") {
-                    Text("Panel content").foregroundStyle(GlassInk.secondary)
+                CoreSheet("Modal title", symbol: "sparkles") {
+                    Text("Modal content")
+                } footer: {
+                    EmptyView()
                 }
                 CoreDialogFooter(
                     cancel: CoreAction("Cancel", key: .cancel) {}, primary: CoreAction("Delete", key: .command) {},

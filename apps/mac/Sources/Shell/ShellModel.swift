@@ -50,6 +50,8 @@ final class ShellModel {
     }
     /// The screen asked for while the shell was locked, opened when it unlocks.
     @ObservationIgnored private var heldRoute: Route?
+    /// A modal is up (`coreModalHost`): the strip's keys and swipes wait for it.
+    var modalOpen = false
     /// The window is in full screen: the top bar holds the system's lights (`FullScreenLights`). Set by the top bar.
     var fullScreen = false
     /// No Core yet: Setup covers the screen and every command, key and swipe waits (`SetupModel.visible`).
@@ -156,7 +158,10 @@ final class ShellModel {
     /// ⌘W: the Settings overlay first; in Terminals with a terminal open, detaches it (it keeps running, as closing a
     /// tab does in Terminal.app); else the focused window.
     func closeFront() {
-        if settingsOpen {
+        if modalOpen {
+            // ⌘W closes the modal first, as it closed a sheet, before the screen that asked for it.
+            CoreEscape.shared.handle()
+        } else if settingsOpen {
             settingsOpen = false
         } else if route == .terminals, stripInFront, detachTerminal?() == true {
             return
@@ -171,7 +176,7 @@ final class ShellModel {
     func close(_ route: Route) { strip.close(route) }
 
     /// Nothing covers the strip: no Settings overlay, no launcher. Only then do the screen keys and swipes move it.
-    var stripInFront: Bool { !locked && !settingsOpen && !launcherOpen }
+    var stripInFront: Bool { !locked && !settingsOpen && !launcherOpen && !modalOpen }
 
     /// A screen's own shortcuts act only while its window is the focused one and nothing covers the strip.
     func takesKeys(_ screen: Route) -> Bool { route == screen && stripInFront }
