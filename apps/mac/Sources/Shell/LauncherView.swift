@@ -10,7 +10,7 @@ struct LauncherOverlay: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .top) {
-                Scrim(opacity: 0.16) { shell.launcherOpen = false }
+                Scrim(opacity: Scrim.popup) { shell.launcherOpen = false }
                 LauncherPanel()
                     .padding(.top, g.size.height * 0.12)
                     .coreModalEntrance()

@@ -9,7 +9,7 @@ struct SetupOverlay: View {
 
     var body: some View {
         ZStack {
-            Scrim(opacity: 0.55) {}
+            Scrim(opacity: Scrim.deep) {}
             SetupCard().coreModalEntrance()
         }
         .keepsFullScreenLights()
