@@ -57,8 +57,8 @@ struct StripView: View {
 
     private func zoom(_ layout: StripLayout) -> CGFloat { shell.strip.overview ? layout.overviewScale : 1 }
 
-    /// Whether `app` shares its screen with another window (and none is full screen): then a paneless window shows its
-    /// edges.
+    /// Whether `app` shares its screen with another window (and none is full screen): then the focused one's rim
+    /// brightens.
     private func tiled(_ app: Route, _ layout: StripLayout, width: CGFloat) -> Bool {
         guard shell.strip.zoomed == nil, width > 0, let own = layout.windows.first(where: { $0.app == app }) else {
             return false
@@ -149,7 +149,7 @@ struct WindowSurface: View {
                     .allowsHitTesting(false)
             }
             .shadow(color: GlassInk.shade(0.22), radius: 18, y: 6)
-            .animation(Motion.out(Motion.ui), value: tiled)
+            .coreAnimation(Motion.out(Motion.ui), value: tiled)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(app.title)
             .accessibilityAddTraits(focused ? .isSelected : [])
