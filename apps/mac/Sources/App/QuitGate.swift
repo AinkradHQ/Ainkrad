@@ -62,12 +62,17 @@ final class QuitCoordinator {
     @ObservationIgnored var show: @MainActor (Bool) -> Void = { _ in }
 
     func shouldTerminate() -> NSApplication.TerminateReply {
-        // A second ⌘Q while asking quits (the key monitor usually takes it first).
-        if asking {
-            quit()
-            return .terminateLater
+        // A quit while one is still unanswered (⌘Q again, the Dock, the menu): AppKit is already waiting for that reply,
+        // so this one is cancelled. Answering `.terminateLater` again made AppKit wait for a second reply that never came,
+        // with the full-screen window taking no clicks: the app, and the Mac in front of it, looked frozen. While
+        // asking it still means Quit: answered on the next run loop turn, never inside this call. (A log out that lands
+        // here is told "cancelled", but the owed reply still quits within `limit`.)
+        if owed {
+            if asking {
+                RunLoop.main.perform(inModes: [.common]) { [weak self] in MainActor.assumeIsolated { self?.quit() } }
+            }
+            return .terminateCancel
         }
-        guard !owed else { return .terminateLater }
         if Prefs.confirmQuit.read(defaults), canAsk(), !skipAsking {
             ask()
             return .terminateLater
@@ -93,7 +98,9 @@ final class QuitCoordinator {
         answer(false)
     }
 
-    /// A key while asking, from wherever the keyboard is (the note's page, a terminal): Return and Enter quit, ⌘Q quits.
+    /// A key while asking, from wherever the keyboard is (the note's page, a terminal): Return and Enter quit, ⌘Q quits
+    /// (by its letter, or by the Q key's code when the input source types no Latin letter there, as Arabic types "ض";
+    /// never by the code alone, which is A on AZERTY).
     /// True when it was taken. Esc is the app's one Esc owner's (`CoreEscape`, pushed while asking); other keys go on:
     /// Tab and Space reach the dialog's box.
     func answer(keyCode: UInt16, characters: String?, command: Bool) -> Bool {
@@ -101,7 +108,10 @@ final class QuitCoordinator {
         switch keyCode {
         case Self.returnKey, Self.enterKey: quit()
         default:
-            guard command, characters?.lowercased() == "q" else { return false }
+            let letter = characters?.lowercased()
+            guard command, letter == "q" || (keyCode == Self.qKey && letter?.first?.isASCII != true) else {
+                return false
+            }
             quit()
         }
         return true
@@ -109,6 +119,7 @@ final class QuitCoordinator {
 
     static let returnKey: UInt16 = 36
     static let enterKey: UInt16 = 76
+    static let qKey: UInt16 = 12
 
     /// The Mac or a script asked the process to end (SIGTERM, as `ak mac release` and `ak dev mac` relaunch a copy):
     /// quit without asking, still waiting for Lore's typing and saves on their way.
