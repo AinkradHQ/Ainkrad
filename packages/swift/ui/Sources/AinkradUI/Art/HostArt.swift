@@ -5,7 +5,11 @@ import SwiftUI
 public struct CoreHostArt: View {
     public enum Kind {
         case servers
-        case computer(mark: Image)
+        /// Use `.computer { … }`: any view as the screen's mark, drawn 32 pt square.
+        case computer(mark: AnyView)
+
+        /// A computer showing `mark`, fitted into a 32 pt square.
+        public static func computer(@ViewBuilder mark: () -> some View) -> Kind { .computer(mark: AnyView(mark())) }
         case containers
     }
 
@@ -33,7 +37,7 @@ public struct CoreHostArt: View {
                 }
             case .computer(let mark):
                 VStack(spacing: 0) {
-                    mark.resizable().scaledToFit().frame(width: 32, height: 32)
+                    mark.frame(width: 32, height: 32)
                         .frame(width: 140, height: 84)
                         .background(GlassInk.stage, in: coreShape(6))
                         .padding(Space.s2 + 2)

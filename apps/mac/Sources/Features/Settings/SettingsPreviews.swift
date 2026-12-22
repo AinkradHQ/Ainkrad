@@ -59,7 +59,7 @@ struct StartupPreview: View {
             HStack(spacing: Space.s1h) {
                 Spacer()
                 // Ainkrad's mark joins the menu bar's icons while it opens at login.
-                Image("AinkradMark").resizable().scaledToFit().frame(width: Space.s3, height: Space.s3)
+                AinkradMark().frame(width: Space.s3, height: Space.s3)
                     .opacity(on ? 1 : 0).scaleEffect(on || reduce ? 1 : 0.6)
                 ForEach(0..<3, id: \.self) { _ in
                     coreShape(2).fill(GlassInk.secondary).frame(width: Space.s2, height: Space.s1h)

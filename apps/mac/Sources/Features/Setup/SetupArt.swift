@@ -141,7 +141,7 @@ extension SetupModel.Place {
     fileprivate var host: CoreHostArt.Kind {
         switch self {
         case .linux: .servers
-        case .mac: .computer(mark: Image("AinkradMark"))
+        case .mac: .computer { AinkradMark() }
         case .docker: .containers
         }
     }

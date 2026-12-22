@@ -132,8 +132,7 @@ private struct SettingsSidebar: View {
     var body: some View {
         Sidebar(compact: compact) {
             HStack(spacing: Space.s2) {
-                Image("AinkradMark").resizable().scaledToFit().frame(width: 28, height: 28)
-                    .accessibilityHidden(true)
+                AinkradMark().frame(width: 28, height: 28)
                 if !compact {
                     Text("Settings").coreFont(size: MacTextSize.sidebarTitle, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)

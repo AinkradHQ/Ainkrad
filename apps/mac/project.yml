@@ -26,11 +26,10 @@ targets:
       # Every wallpaper's previews, and Tide in full (the default); the others download on first pick (Wallpapers.swift).
       - path: Resources/Wallpapers
         buildPhase: resources
-      # The app icon (Icon Composer) and the in-app mark (vector, from the icon's anchor A).
+      # The app icon (Icon Composer). The in-app mark is the same drawing in code, in the main ink (AinkradMark.swift).
       - path: Resources/AppIcon.icon
         type: file
         buildPhase: resources
-      - path: Resources/Assets.xcassets
       # The terminal font: MesloLGS NF (Apache 2.0, licence beside it), registered for this process only, so it has
       # Nerd Font glyphs without anything installed on the Mac.
       - path: Resources/Fonts

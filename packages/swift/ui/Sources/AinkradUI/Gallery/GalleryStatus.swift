@@ -57,7 +57,7 @@ extension AinkradGallery {
         GSpec("CoreHostArt", "Where something runs: servers, a computer, containers.") {
             HStack(alignment: .bottom, spacing: Space.s6) {
                 CoreHostArt(.servers)
-                CoreHostArt(.computer(mark: Image(systemName: "a.square")))
+                CoreHostArt(.computer { Image(systemName: "a.square").resizable().scaledToFit() })
                 CoreHostArt(.containers)
             }
             .padding(Space.s4)
