@@ -23,7 +23,10 @@ async fn pair(
     } else {
         console.note("Or paste this link in the app", pairing::pair_link(&code));
     }
-    console.info(format!("Works once, for {} minutes.", pairing::CODE_MINUTES));
+    console.info(format!(
+        "Works once, for {} minutes.",
+        pairing::CODE_MINUTES
+    ));
     Ok(())
 }
 
