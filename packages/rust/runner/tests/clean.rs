@@ -148,6 +148,25 @@ fn a_running_session_is_left_alone() {
 }
 
 #[test]
+fn a_session_that_starts_while_the_clean_waits_is_left_alone() {
+    let machine = Machine::new();
+    let (id, work) = machine.session();
+    // Holding the machine's lock, as a session starting does.
+    let lock = fs::File::create(machine.root.path().join("machine/git.lock")).unwrap();
+    lock.lock().unwrap();
+    let cleaned = std::thread::scope(|scope| {
+        let cleaning = scope.spawn(|| machine.clean());
+        std::thread::sleep(Duration::from_millis(700));
+        fs::create_dir_all(machine.root.path().join("machine/sessions").join(&id)).unwrap();
+        lock.unlock().unwrap();
+        cleaning.join().unwrap()
+    });
+    assert_eq!(cleaned.len(), 1, "{cleaned:?}");
+    assert_eq!(cleaned[0].kept.as_deref(), Some("it started again"));
+    assert!(work.exists());
+}
+
+#[test]
 fn uncommitted_work_stays_however_it_looks() {
     type Change = fn(&Path);
     let changes: [(Change, &str); 6] = [

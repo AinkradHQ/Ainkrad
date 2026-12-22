@@ -374,10 +374,21 @@ fn run<'a>(
     let said = said.trim().lines().last().unwrap_or("it failed");
     Err(Error::Git(format!(
         "git {} failed: {said}",
-        args.into_iter()
-            .find(|arg| !arg.starts_with('-'))
-            .unwrap_or_default()
+        subcommand(args)
     )))
+}
+
+/// The git subcommand in `args`, past options and the value of each `-c`.
+fn subcommand<'a>(args: impl IntoIterator<Item = &'a str>) -> &'a str {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "-c" {
+            args.next();
+        } else if !arg.starts_with('-') {
+            return arg;
+        }
+    }
+    ""
 }
 
 fn text(output: &Output) -> String {
@@ -392,5 +403,21 @@ fn io(path: &Path, source: std::io::Error) -> Error {
     Error::Io {
         path: path.to_owned(),
         source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::subcommand;
+
+    #[test]
+    fn the_failed_command_is_named_past_config_options() {
+        assert_eq!(subcommand(["status", "--porcelain"]), "status");
+        assert_eq!(
+            subcommand(["-c", "core.fsmonitor=false", "-c", "a=b", "status", "-z"]),
+            "status"
+        );
+        assert_eq!(subcommand(["--no-pager", "-c", "x=y", "log"]), "log");
+        assert_eq!(subcommand(["-c", "x=y"]), "");
     }
 }

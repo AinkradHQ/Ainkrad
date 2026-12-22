@@ -153,6 +153,10 @@ impl Workspace {
             return Ok(None);
         }
         let _one_at_a_time = lock(&self.dir)?;
+        // The session may have started while this waited for the lock.
+        if !self.ended(session) {
+            return Ok(Some("it started again".to_owned()));
+        }
         for tree in &trees {
             // From the shared clone: git won't remove the worktree it runs in on every system.
             let clone = common_dir(&tree.path)?;
