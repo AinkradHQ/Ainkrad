@@ -124,49 +124,35 @@ struct StripView: View {
     }
 }
 
-/// One window on the strip: a glass surface holding an app's screen. No title bar: its tab in the top bar names it.
-/// The focused one has a brighter rim.
+/// One window on the strip: an app's screen on its window background (Settings → Appearance → Window background, or the
+/// app's own), so its header and controls read over any wallpaper (Ahmed, 2026-12-22). No title bar: its tab in the top
+/// bar names it. A thin rim sets it off from the wallpaper; the focused one beside others has a brighter one.
 struct WindowSurface: View {
     let app: Route
     var focused = false
     /// Beside another window on its screen (or in the overview).
     var tiled = false
-
-    /// Projects and AI Sessions have no pane (their mockups): their cards and islands are each a glass surface over the
-    /// wallpaper. Beside another window that hides where one ends (Ahmed, 2026-12-13), so a tiled one gets a faint pane
-    /// and a rim; alone on its screen it stays as the mockup draws it.
-    private var paneless: Bool { [.projects, .sessions, .machines, .terminals, .hosts, .lore].contains(app) }
+    @Environment(WindowLookPrefs.self) private var windowLook
 
     var body: some View {
-        surface
+        screen.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .foregroundStyle(GlassInk.primary)
+            .background { AppSurfaceFill(windowLook.look(for: app.rawValue), radius: Radius.pane) }
+            .clipShape(coreShape(Radius.pane))
             .overlay {
                 coreShape(Radius.pane)
-                    .strokeBorder(GlassInk.adaptive(.white.opacity(0.26), day: .white.opacity(0.95)), lineWidth: 1)
-                    .opacity(focused && (!paneless || tiled) ? 1 : 0)
+                    .strokeBorder(
+                        focused && tiled
+                            ? GlassInk.adaptive(.white.opacity(0.26), day: .white.opacity(0.95))
+                            : GlassInk.adaptive(.white.opacity(0.12), day: .white.opacity(0.75)), lineWidth: 1
+                    )
                     .allowsHitTesting(false)
             }
+            .shadow(color: GlassInk.shade(0.22), radius: 18, y: 6)
+            .animation(Motion.out(Motion.ui), value: tiled)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(app.title)
             .accessibilityAddTraits(focused ? .isSelected : [])
-    }
-
-    @ViewBuilder private var surface: some View {
-        let content = screen.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        if paneless {
-            content.foregroundStyle(GlassInk.primary)
-                .background(GlassInk.well.opacity(tiled ? 0.6 : 0), in: coreShape(Radius.pane))
-                .overlay {
-                    coreShape(Radius.pane).strokeBorder(
-                        GlassInk.adaptive(.white.opacity(0.12), day: .white.opacity(0.75))
-                    )
-                    .opacity(tiled ? 1 : 0)
-                    .allowsHitTesting(false)
-                }
-                .clipShape(coreShape(Radius.pane))
-                .animation(Motion.out(Motion.ui), value: tiled)
-        } else {
-            content.coreFrame(radius: Radius.pane)
-        }
     }
 
     @ViewBuilder private var screen: some View {

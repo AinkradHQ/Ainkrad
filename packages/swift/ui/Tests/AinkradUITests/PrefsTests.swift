@@ -21,6 +21,20 @@ struct PrefsTests {
         }
     }
 
+    @Test func anAppKeepsItsOwnWindowBackgroundUntilItGoesBack() throws {
+        try withScratchDefaults { d in
+            #expect(WindowLookPrefs(defaults: d).look(for: "terminals") == WindowLookPrefs.standard)
+            WindowLookPrefs(defaults: d).look = CoreLook(mode: .clear, opacity: 0.2)
+            WindowLookPrefs(defaults: d).setCustom(CoreLook(mode: .solid, opacity: 0.9), for: "terminals")
+            let prefs = WindowLookPrefs(defaults: d)
+            #expect(prefs.look(for: "terminals") == CoreLook(mode: .solid, opacity: 0.9))
+            #expect(prefs.look(for: "lore") == CoreLook(mode: .clear, opacity: 0.2), "the others follow every app's")
+            prefs.setCustom(nil, for: "terminals")
+            #expect(WindowLookPrefs(defaults: d).look(for: "terminals") == CoreLook(mode: .clear, opacity: 0.2))
+            #expect(d.object(forKey: "window.look.terminals.mode") == nil)
+        }
+    }
+
     @Test func textScaleDefaultsToOneAndReadsLaunchArguments() throws {
         try withScratchDefaults { d in
             #expect(TextSizePrefs(defaults: d).scale == 1)

@@ -110,12 +110,12 @@ private struct SettingsContent: View {
             case .appearance: AppearanceSettings(tab: tab ?? .look)
             case .keyboard: KeyboardSettings()
             case .lock: LockSettings()
-            case .sessions: SessionsSettings()
-            case .projects: ProjectsSettings()
-            case .machines: MachinesSettings()
-            case .terminals: TerminalsSettings()
-            case .hosts: HostsSettings()
-            case .lore: LoreSettings()
+            case .sessions: AppSettingsPage(app: .sessions) { SessionsSettings() }
+            case .projects: AppSettingsPage(app: .projects) { ProjectsSettings() }
+            case .machines: AppSettingsPage(app: .machines) { MachinesSettings() }
+            case .terminals: AppSettingsPage(app: .terminals) { TerminalsSettings() }
+            case .hosts: AppSettingsPage(app: .hosts) { HostsSettings() }
+            case .lore: AppSettingsPage(app: .lore) { LoreSettings() }
             case .logins: LoginsSettings()
             case .advanced: AdvancedSettings()
             }

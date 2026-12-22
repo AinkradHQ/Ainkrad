@@ -48,6 +48,58 @@ public final class LookPrefs {
     public var look: CoreLook { CoreLook(mode: mode, opacity: opacity, blur: blur) }
 }
 
+/// Settings, Appearance, Window background (Ahmed, 2026-12-22): what sits behind each app's content on the strip, so
+/// headers and controls read over any wallpaper. One look for every app; an app can have its own (its settings page).
+@MainActor @Observable
+public final class WindowLookPrefs {
+    public static let shared = WindowLookPrefs()
+    public static let standard = CoreLook(mode: .blurred, opacity: 0.35)
+    /// Every app's background, unless it has its own.
+    public var look: CoreLook { didSet { store(look, prefix: "window.look") } }
+    /// The apps with a background of their own, by app id.
+    public private(set) var custom: [String: CoreLook]
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        look = Self.load(defaults, prefix: "window.look") ?? Self.standard
+        let apps = defaults.stringArray(forKey: "window.look.apps") ?? []
+        custom = Dictionary(
+            uniqueKeysWithValues: apps.compactMap { app in
+                Self.load(defaults, prefix: "window.look.\(app)").map { (app, $0) }
+            })
+    }
+
+    /// The background `app` shows: its own, or every app's.
+    public func look(for app: String) -> CoreLook { custom[app] ?? look }
+
+    /// Gives `app` a background of its own, or (nil) back to every app's.
+    public func setCustom(_ look: CoreLook?, for app: String) {
+        custom[app] = look
+        defaults.set(custom.keys.sorted(), forKey: "window.look.apps")
+        if let look {
+            store(look, prefix: "window.look.\(app)")
+        } else {
+            for key in ["mode", "opacity", "blur"] { defaults.removeObject(forKey: "window.look.\(app).\(key)") }
+        }
+    }
+
+    private func store(_ look: CoreLook, prefix: String) {
+        defaults.set(look.mode.rawValue, forKey: "\(prefix).mode")
+        defaults.set(look.opacity, forKey: "\(prefix).opacity")
+        defaults.set(look.blur, forKey: "\(prefix).blur")
+    }
+
+    private static func load(_ defaults: UserDefaults, prefix: String) -> CoreLook? {
+        guard let mode = defaults.string(forKey: "\(prefix).mode").flatMap(SurfaceMode.init(rawValue:)) else {
+            return nil
+        }
+        return CoreLook(
+            mode: mode, opacity: defaults.object(forKey: "\(prefix).opacity") as? Double ?? standard.opacity,
+            blur: defaults.object(forKey: "\(prefix).blur") as? Double ?? standard.blur)
+    }
+}
+
 extension View {
     /// The one outer surface (Ahmed, 2026-11-15: no glass): the content on the Look's background, clipped to the rounded
     /// corner, with a soft shadow for depth. Panes, dialogs, pop-ups and menus; never cards inside content (`coreWell`).
