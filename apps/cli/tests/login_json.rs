@@ -121,6 +121,20 @@ fn script(pid_file: &Path) -> String {
     )
 }
 
+/// What the stub browser wrote to `path`, within a few seconds: the login starts it and goes on without waiting, so
+/// on a busy machine it may not have run yet when the login is done.
+fn written(path: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        // `echo` writes the whole line at once; an empty file is one still being written.
+        if text.ends_with('\n') || Instant::now() >= deadline {
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Whether process `pid` (from `pid_file`) is gone, within a few seconds.
 fn gone(pid_file: &Path) -> bool {
     let pid = std::fs::read_to_string(pid_file).unwrap();
@@ -176,9 +190,7 @@ fn the_app_login_says_each_step_and_stores_the_token_on_core() {
         "{body}"
     );
     assert_eq!(
-        std::fs::read_to_string(setup.path("opened.txt"))
-            .unwrap()
-            .trim(),
+        written(&setup.path("opened.txt")).trim(),
         "https://login.example/auth?x=1"
     );
 }
