@@ -36,8 +36,20 @@ pub struct Health {
     pub api: u32,
     /// Core's own version.
     pub version: String,
+    /// The git commit it was built from (`…-dirty`: with uncommitted changes), if the build said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// The name the owner gave this Core.
     pub name: String,
+}
+
+/// How a build is shown everywhere: `0.1.0 (9a14039f2c1b)`, or only the version when the build
+/// didn't say its commit.
+pub fn build_text(version: &str, commit: Option<&str>) -> String {
+    match commit {
+        Some(commit) => format!("{version} ({commit})"),
+        None => version.to_owned(),
+    }
 }
 
 /// Every non-2xx body: `{"error": {...}}`.

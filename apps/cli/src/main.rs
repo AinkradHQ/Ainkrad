@@ -19,10 +19,11 @@ use ainkrad_runner::Error;
 use clap::{CommandFactory, Parser};
 
 use crate::cli::{
-    Cli, Command, DeviceCommand, HostCommand, Machine, NoteCommand, ProjectCommand, TerminalCommand,
+    Cli, Command, CoreCommand, DeviceCommand, HostCommand, Machine, NoteCommand, ProjectCommand,
+    TerminalCommand,
 };
 use crate::commands::{
-    account, debug, devices, hosts, logins, lore, machine, projects, sessions, terminals,
+    account, debug, devices, hosts, logins, lore, machine, projects, server, sessions, terminals,
 };
 
 fn main() -> ExitCode {
@@ -49,7 +50,27 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::Connect { url, code, name } => account::connect(&url, &code, name, json),
         Command::Status => account::status(json),
         Command::Disconnect => account::disconnect(),
-        Command::Core { args } => account::core(&args, json),
+        // Alone, `ainkrad core` lists Core's own commands.
+        Command::Core { command } => match command.unwrap_or(CoreCommand::Own(Vec::new())) {
+            CoreCommand::Install {
+                domain,
+                from,
+                key_file,
+                internal_tls,
+                dry_run,
+            } => server::install(&server::Install {
+                domain,
+                from,
+                key_file,
+                internal_tls,
+                dry_run,
+            }),
+            CoreCommand::Update { from, dry_run } => server::update(&from, dry_run),
+            CoreCommand::Uninstall { purge } => server::uninstall(purge),
+            CoreCommand::Status => server::status(json),
+            CoreCommand::KeyImport { file } => server::import_key(&file),
+            CoreCommand::Own(args) => account::core(&args, json),
+        },
         Command::Run {
             prompt,
             project,

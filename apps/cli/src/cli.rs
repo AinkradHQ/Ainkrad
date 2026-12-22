@@ -1,10 +1,24 @@
 //! The command line: every command, its arguments and its help. `main.rs` dispatches them.
 
+use std::sync::LazyLock;
+
 use clap::{Parser, Subcommand};
+
+mod server;
+pub use server::CoreCommand;
+
+/// This `ainkrad`'s build, like `0.1.0 (9a14039f2c1b)`: `ak` sets the commit for every build.
+pub fn build() -> &'static str {
+    static BUILD: LazyLock<String> = LazyLock::new(|| {
+        let commit = option_env!("AINKRAD_COMMIT");
+        ainkrad_protocol::api::build_text(env!("CARGO_PKG_VERSION"), commit)
+    });
+    &BUILD
+}
 
 /// Ainkrad from the terminal.
 #[derive(Parser)]
-#[command(name = "ainkrad", version)]
+#[command(name = "ainkrad", version = build())]
 pub struct Cli {
     /// Print JSON instead of text (lists and show commands).
     #[arg(long, global = true)]
@@ -223,18 +237,18 @@ pub enum Command {
     /// Which accounts Core holds, in the order sessions try them (never their values).
     #[command(display_order = 22)]
     Logins,
-    /// Run a command of Core itself, on the Core box: pair, backup, backups, restore, migrate, …
+    /// Core on its server: install, update, pair, back up, restore, …
     ///
-    /// `backup` (one now) and `backups` (the list) ask Core over its API when this computer is
-    /// connected, so they work from anywhere. `restore <file>` replaces Core's database: run it on
-    /// the Core box with Core stopped; it makes a safety backup first and asks you to type restore.
+    /// On the server, Core's own commands (pair, devices, restore, key:check, list for all) need
+    /// sudo. `backup` (one now) and `backups` (the list) ask Core over its API when this computer
+    /// is connected, so they work from anywhere. `restore <file>` replaces Core's database: it
+    /// makes a safety backup first and asks you to type restore.
     ///
-    /// Example: ainkrad core pair
+    /// Example: sudo ainkrad core pair
     #[command(display_order = 50)]
     Core {
-        /// The command and its arguments.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
+        #[command(subcommand)]
+        command: Option<CoreCommand>,
     },
     /// This computer as a machine that runs AI sessions for a Core.
     #[command(display_order = 30, subcommand)]

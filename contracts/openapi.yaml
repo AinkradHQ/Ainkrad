@@ -39,7 +39,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
-              example: { ok: true, api: 1, version: "0.1.0", name: "Home" }
+              example: { ok: true, api: 1, version: "0.1.0", commit: "9a14039f2c1b", name: "Home" }
 
   /pair/claim:
     post:
@@ -2238,6 +2238,7 @@ components:
         ok: { type: boolean }
         api: { type: integer }
         version: { type: string }
+        commit: { type: string, description: "The git commit this Core was built from, ending in `-dirty` when it had uncommitted changes. Absent when the build didn't say." }
         name: { type: string }
     CoreBackup:
       type: object

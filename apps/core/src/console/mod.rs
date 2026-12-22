@@ -1,6 +1,7 @@
 mod backup;
 mod devices;
 mod inspire;
+mod key;
 
 use laravel::schedule::{self, Schedule};
 

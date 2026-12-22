@@ -33,7 +33,12 @@ ${BOLD}Project${RESET}
   env [part]                 write each app's .env from the root .env (every command does it too)
   check                      the dependency rule: apps use packages, never each other
   e2e                        the M1 acceptance list against a throwaway Core and machine
+  e2e-install                Core's install, update and restore on a throwaway Linux server (Docker)
   help                       this screen (also -h, --help)
+
+${BOLD}Core on a server${RESET}
+  core deploy <ssh-host>     build the last commit for Linux here, then install or update it there
+  core package [arch]        only build that package (arm64 or x64)
 
 ${BOLD}Examples${RESET}
   ak dev                     start Core and a machine for it
@@ -43,6 +48,8 @@ ${BOLD}Examples${RESET}
   ak test core               test one part
   ak test core e2e           run one test file (apps/core/tests/e2e.rs)
   ak lint                    lint every part
+  ak core deploy my-server --domain core.example.com
+                             put Core on a server (without --domain: update it)
   ak mac release             build the Mac app's fast Release copy and open it
 
 EOF
@@ -54,6 +61,9 @@ EOF
 # app_command <dir> [args]: an app's own command line, run in its folder.
 app_command() {
   local dir="$1"; shift
+  # A command the repo adds to an app, like `ak core deploy`: scripts/commands/core-deploy.sh.
+  local own="$ROOT/scripts/commands/${dir#apps/}-${1:-}.sh"
+  [ -n "${1:-}" ] && [ -x "$own" ] && exec "$own" "${@:2}"
   sync_env "$dir"
   case "$(kind_of "$dir")" in
     laravel) [ $# -gt 0 ] || set -- list
@@ -155,7 +165,7 @@ case "$cmd" in
 esac
 case "$cmd" in
   help|-h|--help)          help ;;
-  setup|new|check|ci-matrix|e2e) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
+  setup|new|check|ci-matrix|e2e|e2e-install) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
   list)                    list ;;
   env)
     if [ -n "${1:-}" ]; then dirs="$(resolve "$1")"; else dirs="$(parts)"; fi

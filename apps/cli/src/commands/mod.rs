@@ -10,5 +10,6 @@ pub mod logins;
 pub mod lore;
 pub mod machine;
 pub mod projects;
+pub mod server;
 pub mod sessions;
 pub mod terminals;
