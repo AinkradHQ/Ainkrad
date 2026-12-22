@@ -17,7 +17,7 @@ enum AppTheme: String, Sendable {
     }
 }
 
-/// Appearance: Look (theme, accent, glass) and Wallpaper.
+/// Appearance: Look (theme, accent, content and window backgrounds) and Wallpaper.
 struct AppearanceSettings: View {
     let tab: SettingsTab
 
@@ -89,15 +89,11 @@ private struct LookTab: View {
             ) {
                 SurfaceModeTabs(mode: $look.mode)
             } content: {
-                VStack(alignment: .leading, spacing: Space.s3) {
-                    GlassSlider(value: $look.opacity, in: 0.05...1, low: "See-through", high: "Solid")
-                    if look.mode == .blurred {
-                        GlassSlider(value: $look.blur, in: 0...1, low: "Sharp", high: "Soft")
-                    }
-                }
+                LookSliders(mode: look.mode, opacity: $look.opacity, blur: $look.blur)
             }
-            AlwaysFullScreenSection(index: 4)
-            SettingsPlaceSection(index: 5)
+            WindowBackgroundSection(index: 4)
+            AlwaysFullScreenSection(index: 5)
+            SettingsPlaceSection(index: 6)
         }
     }
 
