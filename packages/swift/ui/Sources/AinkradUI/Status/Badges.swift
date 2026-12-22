@@ -28,20 +28,25 @@ public struct StateBadge: View {
     }
 }
 
-/// A small count in a rounded rectangle (sidebar, filter tiles, section headers). One height and one radius, everywhere.
-/// Nothing shows for 0 unless `showsZero`; above 99 it reads "99+".
+/// A small count in a rounded rectangle (sidebar, filter tiles, section headers). One height and one radius, everywhere,
+/// except `compact` on an icon's corner (the top bar's status icons). Nothing shows for 0 unless `showsZero`; above 99
+/// it reads "99+".
 public struct CountBadge: View {
     let count: Int
     let tone: Tone
     let showsZero: Bool
     let label: String?
+    let compact: Bool
     @Environment(\.corePalette) private var palette
 
     /// How loud the count is: `accent` for a count, `caution` for "needs you", `neutral` for a number that is only
     /// information; `positive` and `critical` show their tone's ink on the quiet fill. `label` is what VoiceOver says
     /// after the number ("AI sessions need you" -> "3, AI sessions need you").
-    public init(_ count: Int, tone: Tone = .accent, showsZero: Bool = false, label: String? = nil) {
+    public init(
+        _ count: Int, tone: Tone = .accent, showsZero: Bool = false, label: String? = nil, compact: Bool = false
+    ) {
         self.count = count
+        self.compact = compact
         self.tone = tone
         self.showsZero = showsZero
         self.label = label
@@ -56,8 +61,8 @@ public struct CountBadge: View {
                 .contentTransition(.numericText())
                 .coreAnimation(Motion.out(Motion.ui), value: count)
                 .foregroundStyle(ink)
-                .padding(.horizontal, Space.s1 + 2)
-                .frame(minWidth: MacSize.chip, minHeight: MacSize.chip)
+                .padding(.horizontal, compact ? Space.half : Space.s1 + 2)
+                .frame(minWidth: compact ? Space.s4 : MacSize.chip, minHeight: compact ? Space.s4 : MacSize.chip)
                 .background(fill, in: coreShape(Radius.chip))
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
@@ -134,7 +139,8 @@ public struct CoreChip: View {
     }
 }
 
-/// A glyph in a subject's hue on a flat well. It bounces when `bounce` changes.
+/// A glyph on a flat well, in its subject's hue; `.accent` draws in the main ink (Ahmed, 2026-12-22: icons white), the
+/// status hues keep their colour. It bounces when `bounce` changes.
 public struct IconTile<Trigger: Equatable>: View {
     let symbol: String
     let hue: Hue
@@ -154,9 +160,10 @@ public struct IconTile<Trigger: Equatable>: View {
         if let mark, AgentMark.has(mark) {
             CoreMarkTile(mark, size: size)
         } else {
-            // Flat (Ahmed, 2026-11-15: less colour, less glow): the glyph in its hue on a quiet well, no gradient, no edge.
+            // Flat (Ahmed, 2026-11-15: less colour, less glow): the glyph on a quiet well, no gradient, no edge. In the main
+            // ink, not the accent (Ahmed, 2026-12-22: icons white); the status hues keep their colour.
             Image(systemName: symbol).coreFont(size: size * CoreMarkTile.glyph, weight: .semibold)
-                .foregroundStyle(palette.ink(hue))
+                .foregroundStyle(hue == .accent ? GlassInk.primary : palette.ink(hue))
                 .coreBounce(bounce)
                 .frame(width: size, height: size)
                 .background(GlassInk.well, in: coreShape(size > 40 ? Radius.cardMac : Radius.control))
