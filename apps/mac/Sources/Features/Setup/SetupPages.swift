@@ -107,8 +107,8 @@ struct InstallPage: View {
     var body: some View {
         SetupHeader("Install the Core", "On the Linux server, run:", back: .whereItRuns)
         GuideStepper()
-        ForEach(SetupModel.installCommands, id: \.self) { CoreCommand($0) }
-        Text("Use your own domain. The install ends with a code and a link for this Mac.")
+        CoreCommand(SetupModel.installCommand)
+        Text("It asks for your domain, then ends with a code and a link for this Mac.")
             .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
         SetupFooter {
             EmptyView()

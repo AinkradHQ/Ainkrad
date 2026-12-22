@@ -21,12 +21,9 @@ final class SetupModel {
         }
     }
 
-    /// What installs a new Core on a Linux server: the release's installer, then Core's own install. Core runs on
-    /// Linux only (systemd, apt, Postgres and Caddy), so the guide has no other place.
-    static let installCommands = [
-        "curl -fsSL https://github.com/AinkradHQ/Ainkrad/releases/latest/download/install.sh | sh",
-        "sudo ~/.ainkrad/bin/ainkrad core install --domain core.example.com",
-    ]
+    /// What installs a new Core on a Linux server: the release's installer puts the ainkrad command on PATH, then
+    /// runs Core's install. Core runs on Linux only (systemd, apt, Postgres and Caddy), so the guide has no other place.
+    static let installCommand = "curl -fsSL https://ainkrad.io/install | sh"
 
     /// The machine step: the line that joins one, then the machine once it joined.
     struct Machine: Equatable, Sendable {

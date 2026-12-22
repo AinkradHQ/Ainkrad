@@ -23,7 +23,10 @@ struct SetupArt: View {
     }
 
     private var installLines: [CoreTerminalArt.Line] {
-        SetupModel.installCommands.map { .init("$ " + $0) } + [.init("✓ Core is running", tone: .positive)]
+        [
+            .init("$ " + SetupModel.installCommand), .init("Core's domain: core.example.com"),
+            .init("✓ Core is running", tone: .positive),
+        ]
     }
 }
 
