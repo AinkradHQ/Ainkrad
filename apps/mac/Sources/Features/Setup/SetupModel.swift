@@ -21,11 +21,12 @@ final class SetupModel {
         }
     }
 
-    /// Where a new Core can run, with the commands that install it there.
-    enum Place: String, CaseIterable, Identifiable, Sendable {
-        case linux, mac, docker
-        var id: Self { self }
-    }
+    /// What installs a new Core on a Linux server: the release's installer, then Core's own install. Core runs on
+    /// Linux only (systemd, apt, Postgres and Caddy), so the guide has no other place.
+    static let installCommands = [
+        "curl -fsSL https://github.com/AinkradHQ/Ainkrad/releases/latest/download/install.sh | sh",
+        "sudo ~/.ainkrad/bin/ainkrad core install --domain core.example.com",
+    ]
 
     /// The machine step: the line that joins one, then the machine once it joined.
     struct Machine: Equatable, Sendable {
@@ -40,7 +41,6 @@ final class SetupModel {
     var linkText = "" { didSet { if linkText != oldValue { problem = nil } } }
     var address = "" { didSet { if address != oldValue { problem = nil } } }
     var code = "" { didSet { if code != oldValue { problem = nil } } }
-    var place: Place = .linux
     /// Cores announcing themselves on this network, and the one picked (the code page asks for its code).
     private(set) var nearby: [NearbyCore] = []
     private(set) var picked: NearbyCore?

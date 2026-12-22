@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "ainkrad-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ainkrad-lore",
  "ainkrad-protocol",
@@ -88,14 +88,14 @@ dependencies = [
 
 [[package]]
 name = "ainkrad-lore"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "diffy",
 ]
 
 [[package]]
 name = "ainkrad-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "jiff 1.1.0",
  "serde",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "ainkrad-redact"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "regex",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "ainkrad-runner"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ainkrad-protocol",
  "ainkrad-redact",

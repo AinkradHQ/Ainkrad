@@ -89,14 +89,8 @@ struct WherePage: View {
         SetupHeader("Set up a new Core", "It keeps your AI Sessions, projects and machines.", back: .connect)
         GuideStepper()
         VStack(spacing: Space.s1) {
-            ForEach(SetupModel.Place.allCases) { place in
-                CoreRow(
-                    place.title, subtitle: place.detail, symbol: place.symbol, selected: setup.place == place,
-                    action: { setup.place = place }
-                ) {
-                    if place == .linux { CoreChip("Recommended") }
-                }
-            }
+            CoreRow("A Linux server", subtitle: "Ubuntu or Debian, always on, with sudo.", symbol: "server.rack")
+            CoreRow("A domain", subtitle: "Pointing to that server, with port 443 open.", symbol: "globe")
         }
         SetupFooter {
             EmptyView()
@@ -111,14 +105,11 @@ struct InstallPage: View {
     @Environment(SetupModel.self) private var setup
 
     var body: some View {
-        SetupHeader("Install the Core", setup.place.runHere, back: .whereItRuns)
+        SetupHeader("Install the Core", "On the Linux server, run:", back: .whereItRuns)
         GuideStepper()
-        HStack(spacing: Space.s2) {
-            CoreChip("Coming in M3")
-            Text("The install commands ship with M3.").foregroundStyle(GlassInk.tertiary)
-        }
-        .coreFont(size: MacTextSize.detail)
-        ForEach(setup.place.commands, id: \.self) { CoreCommand($0) }
+        ForEach(SetupModel.installCommands, id: \.self) { CoreCommand($0) }
+        Text("Use your own domain. The install ends with a code and a link for this Mac.")
+            .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
         SetupFooter {
             EmptyView()
         } primary: {
@@ -133,9 +124,10 @@ struct PairPage: View {
     @Environment(SetupModel.self) private var setup
 
     var body: some View {
-        SetupHeader("Pair this Mac", "Run this on the Core, then copy the link it prints.", back: .install)
+        SetupHeader(
+            "Pair this Mac", "Copy the link the install printed. For a new one, run on the server:", back: .install)
         GuideStepper()
-        CoreCommand("ainkrad-core pair")
+        CoreCommand("sudo ainkrad core pair")
         watch
         ProblemNotice()
         SetupFooter {
@@ -250,7 +242,7 @@ private struct CodeField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
             CoreTextField("Pairing code", placeholder: "XXXX-XXXX", text: $code, mono: true)
-            Text("On the Core, run `ainkrad-core pair`.").coreFont(size: MacTextSize.detail)
+            Text("On the server, run `sudo ainkrad core pair`.").coreFont(size: MacTextSize.detail)
                 .foregroundStyle(GlassInk.tertiary)
         }
     }

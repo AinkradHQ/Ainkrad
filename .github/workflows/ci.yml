@@ -28,7 +28,7 @@ jobs:
           fetch-depth: 0
 
       - name: Lint shell scripts
-        run: shellcheck -x ak scripts/*.sh scripts/commands/*.sh scripts/lib/*.sh
+        run: shellcheck -x ak scripts/*.sh scripts/commands/*.sh scripts/lib/*.sh apps/cli/install.sh apps/core/src/http/handlers/join.sh
 
       - name: Dependency rule
         run: scripts/run.sh check

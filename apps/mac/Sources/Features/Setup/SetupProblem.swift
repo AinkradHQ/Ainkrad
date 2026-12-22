@@ -29,7 +29,7 @@ struct SetupProblem: Equatable, Sendable {
             self.init(
                 title: "That code didn't work.",
                 text:
-                    "A code works once, for \(SetupProblem.codeLifetime). On the Core, run ainkrad-core pair for a new one."
+                    "A code works once, for \(SetupProblem.codeLifetime). On the server, run sudo ainkrad core pair for a new one."
             )
         case CoreError.unreachable:
             self.init(
