@@ -29,6 +29,7 @@ private struct CoreThemeModifier: ViewModifier {
             .environment(\.coreSolidOnly, reduceTransparency)
             .environment(accent)
             .environment(look)
+            .environment(WindowLookPrefs.shared)
             .environment(textSize)
             .environment(WallpaperPrefs.shared)
             .foregroundStyle(palette.text)
