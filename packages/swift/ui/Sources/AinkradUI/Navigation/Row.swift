@@ -70,7 +70,7 @@ private struct RowBody<Trailing: View>: View {
             if let symbol {
                 Image(systemName: symbol)
                     .coreFont(size: MacTextSize.title)
-                    .foregroundStyle(selected ? palette.navActiveInk : palette.accent.ink)
+                    .foregroundStyle(selected ? palette.navActiveInk : GlassInk.primary)
                     .frame(width: MacSize.controlMd)
                     .coreDimWhenDisabled(enabled)
                     .accessibilityHidden(true)

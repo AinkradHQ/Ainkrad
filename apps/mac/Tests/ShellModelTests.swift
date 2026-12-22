@@ -1,5 +1,6 @@
 import AinkradUI
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import AinkradMac
@@ -21,30 +22,49 @@ struct ShellModelTests {
     @Test func unknownCountsStayQuiet() {
         let shell = ShellModel()
         #expect(shell.link == .notConnected)
-        #expect(StatusLook(.machines, shell).dot == nil && StatusLook(.running, shell).dot == nil)
+        #expect(StatusLook(.machines, shell).mark == nil && StatusLook(.running, shell).badge == 0)
         #expect(StatusLook(.asks, shell).label == "Nothing needs you")
     }
 
-    @Test func runningSessionsBreatheAndCount() {
+    @Test func runningSessionsShowTheirCount() {
         let shell = ShellModel()
         shell.running = items(1)
         #expect(StatusLook(.running, shell).label == "1 AI Session running")
-        #expect(StatusLook(.running, shell).breathe != nil)
+        #expect(StatusLook(.running, shell).badge == 1)
         shell.running = items(3)
         #expect(StatusLook(.running, shell).label == "3 AI Sessions running")
+        #expect(StatusLook(.running, shell).badge == 3)
         shell.running = []
-        #expect(StatusLook(.running, shell).breathe == nil)
+        #expect(StatusLook(.running, shell).badge == 0)
     }
 
-    @Test func machinesDotFollowsHowManyAreOnline() {
+    @Test func theBellMarksAndRingsWhenSomethingNeedsYou() {
+        let shell = ShellModel()
+        #expect(StatusLook(.asks, shell).mark == nil && !StatusLook(.asks, shell).ring)
+        shell.asks = items(1)
+        #expect(StatusLook(.asks, shell).mark == GlassInk.red && StatusLook(.asks, shell).ring)
+    }
+
+    @Test func coreMarksOnlyWhenInTrouble() {
+        let shell = ShellModel()
+        let marks: [(CoreLink, Color?)] = [
+            (.notConnected, nil), (.connected, nil), (.reconnecting, GlassInk.amber), (.updateCore, GlassInk.red),
+        ]
+        for (link, mark) in marks {
+            shell.link = link
+            #expect(StatusLook(.core, shell).mark == mark, "\(link)")
+        }
+    }
+
+    @Test func machinesMarkOnlyWhenSomeAreOffline() {
         let shell = ShellModel()
         shell.machinesTotal = 2
         shell.machinesOnline = 2
-        #expect(StatusLook(.machines, shell).dot == GlassInk.green)
+        #expect(StatusLook(.machines, shell).mark == nil)
         shell.machinesOnline = 1
-        #expect(StatusLook(.machines, shell).dot == GlassInk.amber)
+        #expect(StatusLook(.machines, shell).mark == GlassInk.amber)
         shell.machinesOnline = 0
-        #expect(StatusLook(.machines, shell).dot == GlassInk.red)
+        #expect(StatusLook(.machines, shell).mark == GlassInk.red)
     }
 
     @Test func aDropOnNothingFloatsBackAndOnAWindowStacks() {

@@ -174,11 +174,11 @@ private struct StripMap: View {
 
 // MARK: Status
 
-/// One status icon: colour and motion for the state, its dropdown under it.
+/// One status icon, as in the old Core app: a white glyph; running work is a count badge, and a problem or something
+/// that needs you is a small square at its top right (Ahmed, 2026-12-22). The bell rings while something needs you.
 private struct StatusIcon: View {
     let menu: StatusMenu
     @Environment(ShellModel.self) private var shell
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         let look = StatusLook(menu, shell)
@@ -189,16 +189,18 @@ private struct StatusIcon: View {
                 // Something needs you: the bell rings softly every few seconds, on Core Animation; still under Reduce
                 // Motion and while the window can't be seen (`CoreLayerLoop`).
                 if look.ring {
-                    CoreLayerLoop(.bellSwing) { BarSymbol(symbol: look.symbol, tint: look.tint) }
+                    CoreLayerLoop(.bellSwing) { BarSymbol(symbol: look.symbol) }
                         .frame(width: BarSymbol.width, height: MacSize.controlMd)
                 } else {
-                    BarSymbol(symbol: look.symbol, tint: look.tint)
+                    BarSymbol(symbol: look.symbol)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
-                if let dot = look.dot {
-                    StatusDot(color: dot, size: 7, breathe: reduce ? nil : look.breathe, state: look.state)
-                        .offset(x: -4, y: -4)
+            .overlay(alignment: .topTrailing) {
+                if look.badge > 0 {
+                    CountBadge(look.badge, compact: true).offset(x: Space.half, y: -Space.half).transition(.opacity)
+                } else if let mark = look.mark {
+                    StatusDot(color: mark, size: StatusDot.small, state: look.state)
+                        .offset(x: -Space.s2, y: Space.s1h)
                         .transition(.opacity)
                 }
             }
@@ -227,26 +229,25 @@ private struct StatusIcon: View {
 /// A top bar icon's glyph and its room, as in the old Core app: 15 pt in a 36 pt wide button, so the icons sit evenly.
 struct BarSymbol: View {
     let symbol: String
-    var tint: Color = GlassInk.primary
     static let width: CGFloat = 36
 
     var body: some View {
         Image(systemName: symbol).coreFont(size: MacTextSize.title)
-            .foregroundStyle(tint)
+            .foregroundStyle(GlassInk.primary)
             .frame(width: Self.width, height: MacSize.controlMd)
     }
 }
 
-/// What a status icon shows for the shell's current state. Unknown counts stay quiet: grey, no dot.
+/// What a status icon shows for the shell's current state. All is well, or not known yet: the glyph alone.
 struct StatusLook {
     var symbol: String
-    var tint: Color = GlassInk.secondary
-    var dot: Color?
-    /// Seconds per breath, for a live state.
-    var breathe: Double?
+    /// Running AI Sessions, as a number on the icon.
+    var badge = 0
+    /// The small square: something needs you (red), or machines or Core are in trouble (amber or red).
+    var mark: Color?
     var ring = false
     var label: String
-    /// Changes whenever the state does, so the dot can pop.
+    /// Changes whenever the state does, so the badge and the square fade.
     var state = ""
 
     @MainActor init(_ menu: StatusMenu, _ shell: ShellModel) {
@@ -255,11 +256,9 @@ struct StatusLook {
             symbol = Route.machines.symbol
             label = "Machines"
             if let online = shell.machinesOnline, let total = shell.machinesTotal, total > 0 {
-                dot = online == total ? GlassInk.green : online > 0 ? GlassInk.amber : GlassInk.red
+                mark = online == total ? nil : online > 0 ? GlassInk.amber : GlassInk.red
                 label = "Machines: \(online) of \(total) online"
                 state = "\(online)/\(total)"
-            } else {
-                tint = GlassInk.tertiary
             }
         case .running:
             symbol = Route.sessions.symbol
@@ -267,30 +266,21 @@ struct StatusLook {
             label =
                 running == 0
                 ? "No AI Sessions running" : running == 1 ? "1 AI Session running" : "\(running) AI Sessions running"
-            if running > 0 {
-                dot = GlassInk.live
-                breathe = 1.8
-                state = "live"
-            } else {
-                tint = GlassInk.tertiary
-            }
+            badge = running
+            state = "\(running)"
         case .asks:
             symbol = "bell"
             let asks = shell.asks?.count ?? 0
             label = asks == 0 ? "Nothing needs you" : "\(asks) need you"
             if asks > 0 {
-                tint = GlassInk.amberInk
-                dot = GlassInk.amber
+                mark = GlassInk.red
                 ring = true
                 state = "asks"
-            } else {
-                tint = GlassInk.tertiary
             }
         case .core:
             symbol = "server.rack"
             label = "\(shell.coreName.map { "\($0) Core" } ?? "Core"): \(shell.link.label)"
-            dot = shell.link == .notConnected ? nil : shell.link.color
-            breathe = shell.link == .reconnecting ? 0.9 : nil
+            mark = shell.link == .connected || shell.link == .notConnected ? nil : shell.link.color
             state = shell.link.label
         }
     }
