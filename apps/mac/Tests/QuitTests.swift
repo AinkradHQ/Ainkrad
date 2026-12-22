@@ -66,7 +66,7 @@ struct QuitTests {
         _ = quit.shouldTerminate()
         #expect(quit.answer(keyCode: QuitCoordinator.enterKey, characters: "\u{3}", command: false))
         _ = quit.shouldTerminate()
-        #expect(quit.answer(keyCode: 12, characters: "q", command: true), "⌘Q again quits")
+        #expect(quit.answer(keyCode: QuitCoordinator.qKey, characters: "q", command: true), "⌘Q again quits")
         #expect(replies.got == [false, true, true, true])
     }
 
@@ -78,11 +78,34 @@ struct QuitTests {
         #expect(!quit.asking && replies.got.isEmpty)
     }
 
-    @Test func aSecondQuitWhileAskingQuits() {
+    @Test func aSecondQuitWhileAskingQuitsOnTheNextTurn() async {
         let (quit, replies) = coordinator(confirm: true)
         _ = quit.shouldTerminate()
-        _ = quit.shouldTerminate()
+        // AppKit waits for the first quit's reply: the second is cancelled, and never answered inside its own call.
+        #expect(quit.shouldTerminate() == .terminateCancel)
+        #expect(replies.got.isEmpty)
+        #expect(await until { !replies.got.isEmpty })
         #expect(replies.got == [true] && !quit.asking)
+    }
+
+    @Test func aQuitWhileWaitingForWorkIsCancelledNotOwedTwice() async {
+        let (quit, replies) = coordinator(confirm: false)
+        quit.limit = 0.1
+        quit.pendingWork = { { try? await Task.sleep(for: .seconds(30)) } }
+        #expect(quit.shouldTerminate() == .terminateLater)
+        #expect(quit.shouldTerminate() == .terminateCancel)
+        #expect(quit.shouldTerminate() == .terminateCancel)
+        #expect(await until { !replies.got.isEmpty })
+        #expect(replies.got == [true], "one reply, for the one quit AppKit waits on")
+    }
+
+    @Test func commandQQuitsInEveryInputSource() {
+        let (quit, replies) = coordinator(confirm: true)
+        _ = quit.shouldTerminate()
+        // AZERTY: the Q key's place types A, and ⌘A is not Quit.
+        #expect(!quit.answer(keyCode: QuitCoordinator.qKey, characters: "a", command: true), "AZERTY ⌘A")
+        #expect(quit.answer(keyCode: QuitCoordinator.qKey, characters: "ض", command: true), "Arabic")
+        #expect(replies.got == [true])
     }
 
     @Test func confirmedThenWaitsForPendingWorkOnly() async {
@@ -110,7 +133,7 @@ struct QuitTests {
         #expect(await until { !replies.got.isEmpty })
         #expect(replies.got == [true])
         #expect(ContinuousClock.now - start < .seconds(1))
-        #expect(quit.shouldTerminate() == .terminateLater, "while a reply is owed, never a second one")
+        #expect(quit.shouldTerminate() == .terminateLater, "answered: a new quit waits for its work again")
     }
 
     @Test func theQuestionIsShownAndTakenAway() {
