@@ -1,10 +1,13 @@
 #!/bin/sh
-# Installs the ainkrad command from the latest release into ~/.ainkrad/bin:
+# Installs Ainkrad from the latest release, in one line:
 #
-#   curl -fsSL https://github.com/AinkradHQ/Ainkrad/releases/latest/download/install.sh | sh
+#   curl -fsSL https://ainkrad.io/install | sh
 #
-# On Linux the release carries Core beside it, so `sudo ~/.ainkrad/bin/ainkrad core install`
-# runs next. The one-line machine join (Core's /j/<code>) runs this too when ainkrad is missing.
+# (ainkrad.io/install redirects to this file in the latest GitHub release.)
+#
+# It puts the ainkrad command in ~/.ainkrad/bin and on PATH. On a Linux server it then installs
+# Core (sudo ainkrad core install), which asks for Core's domain and ends with a pair code.
+# `--no-core` installs only the command: the one-line machine join (Core's /j/<code>) uses it.
 #
 # Everything is inside main, called on the last line, so a download cut short runs nothing.
 set -eu
@@ -17,9 +20,20 @@ fail() {
   exit 1
 }
 
+# New shells find ainkrad: one line in each profile file the user has, added once.
+on_path() {
+  line="export PATH=\"$DIR:\$PATH\" # ainkrad"
+  for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+    [ "$rc" = "$HOME/.profile" ] || [ -f "$rc" ] || continue
+    grep -qs '# ainkrad$' "$rc" || printf '\n%s\n' "$line" >>"$rc"
+  done
+}
+
 main() {
+  core=yes
+  [ "${1:-}" = "--no-core" ] && core=no
   case "$(uname -s)" in
-    Darwin) os=macos ;;
+    Darwin) os=macos core=no ;;
     Linux) os=linux ;;
     *) fail "Ainkrad runs on macOS and Linux." ;;
   esac
@@ -49,7 +63,17 @@ main() {
       *) install -m 0755 "$file" "$DIR/" ;;
     esac
   done
-  echo "Installed ainkrad in $DIR."
+  on_path
+  echo "Installed ainkrad. Open a new terminal to use it."
+
+  [ "$core" = yes ] || return 0
+  [ "$(id -u)" = 0 ] && run= || run=sudo
+  # The script itself arrives on stdin (curl | sh), so Core's questions read the terminal.
+  if (true </dev/tty) 2>/dev/null; then
+    $run "$DIR/ainkrad" core install </dev/tty
+  else
+    echo "To install Core:  sudo $DIR/ainkrad core install --domain core.example.com"
+  fi
 }
 
-main
+main "$@"

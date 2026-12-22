@@ -44,7 +44,7 @@ install_ainkrad() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$RELEASES/install.sh" -o "$tmp/install.sh" || fail "Couldn't download the installer."
-  sh "$tmp/install.sh"
+  sh "$tmp/install.sh" --no-core
   rm -rf "$tmp" # the join replaces this shell, so the trap would never run
   ainkrad="$HOME/.ainkrad/bin/ainkrad"
 }
