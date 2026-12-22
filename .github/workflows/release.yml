@@ -2,6 +2,8 @@
 # install.sh downloads from: ainkrad-<os>-<arch>.tar.gz (the binary at the top level; on Linux with
 # ainkrad-core and their SHA256SUMS beside it, for `ainkrad core install`), SHA256SUMS and install.sh.
 # Releasing is pushing a v* tag that matches the workspace version in config/rust/Cargo.toml.
+# The Linux builds publish the release on their own, so a server install never waits on macOS
+# runners (GitHub runs short of them); the macOS files and their sums join it when they are built.
 # A pull request that changes this file runs the same build without publishing.
 name: Release
 
@@ -15,7 +17,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  linux:
     name: ainkrad-${{ matrix.asset }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -23,12 +25,10 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { asset: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
-          - { asset: macos-x64, runner: macos-15, target: x86_64-apple-darwin }
           # The oldest supported Ubuntu, so the binary runs on servers with an older glibc.
           - { asset: linux-x64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { asset: linux-arm64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
-    steps:
+    steps: &build
       - uses: actions/checkout@v7
 
       - name: The tag matches the version
@@ -68,9 +68,21 @@ jobs:
           path: ainkrad-${{ matrix.asset }}.tar.gz
           if-no-files-found: error
 
+  macos:
+    name: ainkrad-${{ matrix.asset }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { asset: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { asset: macos-x64, runner: macos-15, target: x86_64-apple-darwin }
+    steps: *build
+
   publish:
     name: Publish
-    needs: build
+    needs: linux
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -84,6 +96,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: assets
+          pattern: ainkrad-linux-*
           merge-multiple: true
 
       - name: SHA256SUMS
@@ -97,3 +110,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --latest
+
+  macos-files:
+    name: Add the macOS files
+    needs: [publish, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          pattern: ainkrad-macos-*
+          merge-multiple: true
+
+      - name: Their sums
+        working-directory: assets
+        run: sha256sum ainkrad-*.tar.gz > macos.sums && cat macos.sums
+
+      - name: Add them to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS
+          grep -v ' ainkrad-macos-' SHA256SUMS > linux.sums || true
+          cat linux.sums macos.sums > SHA256SUMS && cat SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" ainkrad-macos-*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
