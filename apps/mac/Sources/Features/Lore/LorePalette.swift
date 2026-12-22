@@ -12,7 +12,7 @@ struct LorePalette: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
-                Scrim(opacity: 0.16) { model.paletteQuery = nil }
+                Scrim(opacity: Scrim.popup) { model.paletteQuery = nil }
                 LorePalettePanel()
                     .frame(width: min(LoreLayout.palette, proxy.size.width - Space.s4 * 2))
                     .padding(.top, width == .narrow ? Space.s6 : Space.s8 * 3)

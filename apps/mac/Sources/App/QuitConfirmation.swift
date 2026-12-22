@@ -10,7 +10,7 @@ struct QuitConfirmation: View {
 
     var body: some View {
         ZStack {
-            Scrim(opacity: 0.16) { quit.cancel() }
+            Scrim(opacity: Scrim.modal) { quit.cancel() }
             CoreDialogPanel("Quit Ainkrad?", symbol: "power") {
                 Text("AI Sessions and terminals keep running on their machines. Ainkrad picks them up when it opens.")
                     .foregroundStyle(GlassInk.secondary)

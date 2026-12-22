@@ -179,7 +179,7 @@ struct SettingsOverlay: View {
         GeometryReader { g in
             ZStack {
                 // The screen goes dark behind the panel, as in the old Core app, so the panel is the only thing in view.
-                Scrim(opacity: 0.55) { shell.settingsOpen = false }
+                Scrim(opacity: Scrim.deep) { shell.settingsOpen = false }
                 SettingsView(inOverlay: true)
                     .frame(
                         width: min(Metrics.maxSize.width, g.size.width * Metrics.share.width),

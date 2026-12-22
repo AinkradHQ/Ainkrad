@@ -72,8 +72,14 @@ struct ShellItemList: View {
     }
 }
 
-/// The dark layer behind an overlay: a click on it closes the overlay. Deeper for Settings, light for the launcher.
+/// The dark layer behind an overlay: a click on it closes the overlay.
 struct Scrim: View {
+    /// Behind a dropdown, the launcher or a palette: the screen stays readable.
+    static let popup = 0.16
+    /// Behind a modal (a sheet, "Quit Ainkrad?"): the window waits for it.
+    static let modal = 0.3
+    /// Behind Settings and Setup, which fill the window.
+    static let deep = 0.55
     let opacity: Double
     let close: () -> Void
 
