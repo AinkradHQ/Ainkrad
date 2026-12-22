@@ -11,8 +11,8 @@ struct SetupArt: View {
         Group {
             switch setup.page {
             case .connect, .code, .manual: LinkArt(coreName: coreName)
-            case .whereItRuns: PlaceArt(place: setup.place).id(setup.place)
-            case .install: CoreTerminalArt(installLines).id(setup.place)
+            case .whereItRuns: PlaceArt()
+            case .install: CoreTerminalArt(installLines)
             case .pair: PairArt()
             case .firstMachine: MachineArt(coreName: coreName)
             }
@@ -23,7 +23,7 @@ struct SetupArt: View {
     }
 
     private var installLines: [CoreTerminalArt.Line] {
-        setup.place.commands.map { .init("$ " + $0) } + [.init("✓ Core is running", tone: .positive)]
+        SetupModel.installCommands.map { .init("$ " + $0) } + [.init("✓ Core is running", tone: .positive)]
     }
 }
 
@@ -82,12 +82,11 @@ private struct LinkArt: View {
 
 /// Where the new Core will run.
 private struct PlaceArt: View {
-    let place: SetupModel.Place
-
     var body: some View {
         VStack(spacing: Space.s6) {
-            CoreHostArt(place.host).frame(height: 140)
-            Text(place.title).coreFont(size: MacTextSize.detail, weight: .semibold).foregroundStyle(GlassInk.secondary)
+            CoreHostArt(.servers).frame(height: 140)
+            Text("A Linux server").coreFont(size: MacTextSize.detail, weight: .semibold).foregroundStyle(
+                GlassInk.secondary)
         }
     }
 }
@@ -102,7 +101,7 @@ private struct PairArt: View {
         let found = setup.connecting || setup.connected
         VStack(spacing: Space.s5) {
             CoreTerminalArt([
-                .init("$ ainkrad-core pair"), .init(code, tone: .neutral),
+                .init("$ sudo ainkrad core pair"), .init(code, tone: .neutral),
                 .init("ainkrad://pair?core=…&code=\(code)", tone: .accent),
             ])
             CoreArtCard(symbol: "checkmark", title: "Copied", detail: code, tone: .positive)
@@ -133,16 +132,5 @@ private struct MachineArt: View {
             }
         }
         .coreAnimation(Motion.out(Motion.move), value: joined)
-    }
-}
-
-extension SetupModel.Place {
-    /// The place as a picture.
-    fileprivate var host: CoreHostArt.Kind {
-        switch self {
-        case .linux: .servers
-        case .mac: .computer { AinkradMark() }
-        case .docker: .containers
-        }
     }
 }
