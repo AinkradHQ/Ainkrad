@@ -90,7 +90,12 @@ struct WherePage: View {
         GuideStepper()
         VStack(spacing: Space.s1) {
             CoreRow("A Linux server", subtitle: "Ubuntu or Debian, always on, with sudo.", symbol: "server.rack")
-            CoreRow("A domain", subtitle: "Pointing to that server, with port 443 open.", symbol: "globe")
+            CoreRow(
+                "Port 443 open", subtitle: "In your provider’s firewall. The install opens the server’s own.",
+                symbol: "lock.shield")
+            CoreRow(
+                "A domain, if you have one",
+                subtitle: "Pointing to the server. Without one, the install suggests a free address.", symbol: "globe")
         }
         SetupFooter {
             EmptyView()
@@ -108,7 +113,7 @@ struct InstallPage: View {
         SetupHeader("Install the Core", "On the Linux server, run:", back: .whereItRuns)
         GuideStepper()
         CoreCommand(SetupModel.installCommand)
-        Text("It asks for your domain, then ends with a code and a link for this Mac.")
+        Text("It suggests a domain you can change, then ends with a code and a link for this Mac.")
             .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
         SetupFooter {
             EmptyView()

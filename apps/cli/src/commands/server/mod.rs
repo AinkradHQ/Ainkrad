@@ -3,6 +3,8 @@
 //! only what isn't right yet, so running install again repairs. `APP_KEY` and the data are never
 //! made anew once they exist.
 
+mod bar;
+mod domain;
 mod files;
 mod key;
 mod release;
@@ -17,14 +19,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ainkrad_protocol::api::{Health, build_text};
+use ainkrad_runner::Result;
 use ainkrad_runner::join::Core;
-use ainkrad_runner::{Error, Result};
 
+use self::domain::the_domain;
 use self::files::{
-    BACKUPS, CLI, ENV, HOME, OPT, PORT, UNIT, UNIT_FILE, USER, app_domain, setting, with_setting,
+    BACKUPS, CLI, ENV, HOME, OPT, PORT, UNIT, UNIT_FILE, USER, setting, with_setting,
 };
 use self::release::{Offer, build, hash, put, take};
-use self::services::{caddy, migrations, missing_packages, postgres};
+use self::services::{caddy, firewall, migrations, missing_packages, postgres};
 use self::system::{
     KeyCheck, Steps, active, apt, core, core_says, fail, io, key_check, log_tail, owner, read,
     ready, remove, root, run, works, write,
@@ -48,7 +51,7 @@ pub struct Install {
 /// `sudo ainkrad core install`.
 pub fn install(asked: &Install) -> Result<()> {
     ready("install")?;
-    let steps = Steps { dry: asked.dry_run };
+    let steps = Steps::live(asked.dry_run, 15);
     let env = read(ENV)?;
     let domain = the_domain(asked.domain.as_deref(), env.as_deref())?;
     let offer = offered(asked.from.as_deref(), asked.dry_run)?;
@@ -69,7 +72,7 @@ pub fn install(asked: &Install) -> Result<()> {
         ));
     }
 
-    println!("Core at https://{domain}:");
+    println!("Installing Core at https://{domain}\n");
     let missing = missing_packages();
     if !missing.is_empty() {
         steps.step(
@@ -102,49 +105,26 @@ pub fn install(asked: &Install) -> Result<()> {
             run("systemctl", &["restart", UNIT]).map(drop)
         })?;
     }
+    firewall(&steps)?;
     caddy(&steps, &domain, asked.internal_tls)?;
     if asked.dry_run {
         println!("Nothing was changed. Run it without --dry-run to do this.");
         return Ok(());
     }
     let health = answers(&build(Path::new(BIN))?)?;
-    reachable(&domain)?;
-    println!("Core {} is up at https://{domain}.", shown(&health));
-    println!("\nPair the app or a computer with this code:");
+    steps.step(
+        &format!("check https://{domain} (the first certificate can take a minute)"),
+        || reachable(&domain),
+    )?;
+    steps.done(&format!(
+        "Core {} is up at https://{domain}",
+        shown(&health)
+    ));
+    println!("\nPair the app with this code:");
     core(["pair"]).status().map_err(|source| io(BIN, source))?;
-    println!("\nLater:  another code     sudo ainkrad core pair");
-    println!("        how it is doing  ainkrad core status");
-    println!("        its log          sudo journalctl -u ainkrad-core");
-    println!("        its key          {ENV} (keep a copy: a backup can't open logins without it)");
+    println!("\nAnother code: sudo ainkrad core pair · Status: ainkrad core status");
+    println!("Keep a copy of Core's key, {ENV}: a backup can't open logins without it.");
     Ok(())
-}
-
-/// The domain asked for, else the one Core has, else asked on the terminal.
-fn the_domain(asked: Option<&str>, env: Option<&str>) -> Result<String> {
-    let known = env.and_then(app_domain);
-    let typed = match asked.or(known.as_deref()) {
-        Some(name) => name.to_owned(),
-        None => ask_domain()?,
-    };
-    files::domain(&typed).map_err(Error::Cli)
-}
-
-/// Asks for Core's domain, when someone is at the terminal to answer.
-fn ask_domain() -> Result<String> {
-    use std::io::{BufRead, IsTerminal, Write};
-    let missing =
-        "Which address is Core for? Add it: sudo ainkrad core install --domain core.example.com";
-    if !std::io::stdin().is_terminal() {
-        return fail(missing);
-    }
-    print!("Core's domain, pointing to this server (e.g. core.example.com): ");
-    std::io::stdout().flush().ok();
-    let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line).ok();
-    match line.trim() {
-        "" => fail(missing),
-        name => Ok(name.to_owned()),
-    }
 }
 
 /// Where a package is unpacked and tried: a dry run leaves Core's own folder alone, and hardened
@@ -356,7 +336,6 @@ fn answers(build: &str) -> Result<Health> {
 
 /// Waits until Core answers at its public address: the first certificate takes a while.
 fn reachable(domain: &str) -> Result<()> {
-    println!("  •  check https://{domain} (the first certificate can take a minute)");
     let core = Core::new(&format!("https://{domain}"));
     let until = Instant::now() + Duration::from_secs(120);
     loop {

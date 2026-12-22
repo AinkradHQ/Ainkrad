@@ -14,7 +14,7 @@ use crate::event_log;
 use crate::models::{Device, Kind, PairCode};
 
 /// How long a code works.
-const CODE_MINUTES: i64 = 10;
+pub const CODE_MINUTES: i64 = 10;
 
 /// The hex SHA-256 of a code or token, as stored.
 pub fn hash(secret: &str) -> String {

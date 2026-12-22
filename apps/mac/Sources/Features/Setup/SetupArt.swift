@@ -24,7 +24,7 @@ struct SetupArt: View {
 
     private var installLines: [CoreTerminalArt.Line] {
         [
-            .init("$ " + SetupModel.installCommand), .init("Core's domain: core.example.com"),
+            .init("$ " + SetupModel.installCommand), .init("Core's domain [203-0-113-7.sslip.io]:"),
             .init("✓ Core is running", tone: .positive),
         ]
     }

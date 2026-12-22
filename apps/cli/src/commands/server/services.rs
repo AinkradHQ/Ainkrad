@@ -186,3 +186,118 @@ fn put_back(path: &str, text: Option<&str>) -> Result<()> {
         None => remove(path).map_err(|source| io(path, source)),
     }
 }
+
+/// The rule that lets the web in: its own, marked, so `uninstall` finds it again.
+const OPEN: [&str; 10] = [
+    "-p",
+    "tcp",
+    "-m",
+    "multiport",
+    "--dports",
+    "80,443",
+    "-m",
+    "comment",
+    "--comment",
+    "ainkrad",
+];
+
+/// Ports 80 and 443 open in this server's own firewall. Some clouds' images (Oracle's) reject
+/// whatever iptables doesn't let in; ufw, when it is on, gets the same. The provider's firewall
+/// (a security list or group) is out of reach from here.
+pub fn firewall(steps: &Steps) -> Result<()> {
+    let Ok(rules) = run("iptables", &["-S", "INPUT"]) else {
+        return Ok(());
+    };
+    let ufw = run("ufw", &["status"]).is_ok_and(|s| s.starts_with("Status: active"));
+    let Some(at) = blocked_at(&rules) else {
+        if ufw {
+            steps.step("let the web in through ufw (ports 80 and 443)", || {
+                run("ufw", &["allow", "80,443/tcp"]).map(drop)
+            })?;
+        }
+        return Ok(());
+    };
+    steps.step("open ports 80 and 443 in this server's firewall", || {
+        let at = at.to_string();
+        let mut args = vec!["-I", "INPUT", &at];
+        args.extend(OPEN);
+        args.extend(["-j", "ACCEPT"]);
+        run("iptables", &args)?;
+        keep_rules()
+    })
+}
+
+/// Takes the rule `firewall` added back out.
+pub fn firewall_out(steps: &Steps) -> Result<()> {
+    if !run("iptables", &["-S", "INPUT"]).is_ok_and(|rules| rules.contains("--comment ainkrad")) {
+        return Ok(());
+    }
+    steps.step(
+        "close the ports Core opened in this server's firewall",
+        || {
+            let mut args = vec!["-D", "INPUT"];
+            args.extend(OPEN);
+            args.extend(["-j", "ACCEPT"]);
+            run("iptables", &args)?;
+            keep_rules()
+        },
+    )
+}
+
+/// Saved, so a reboot keeps them, when the server saves its rules (iptables-persistent).
+fn keep_rules() -> Result<()> {
+    if works("netfilter-persistent", &["--help"]) {
+        run("netfilter-persistent", &["save"])?;
+    }
+    Ok(())
+}
+
+/// Where to put the rule that lets the web in: before the first rule that rejects or drops, or
+/// first when the policy drops. None when nothing blocks, or 443 is already let in.
+fn blocked_at(rules: &str) -> Option<usize> {
+    let added: Vec<&str> = rules.lines().filter(|l| l.starts_with("-A ")).collect();
+    let lets_in = |l: &&str| {
+        l.contains("-j ACCEPT")
+            && (l.contains("--dport 443") || l.contains("443") && l.contains("--dports"))
+    };
+    if added.iter().any(lets_in) {
+        return None;
+    }
+    let blocks = |l: &&str| l.contains("-j REJECT") || l.contains("-j DROP");
+    match added.iter().position(blocks) {
+        Some(index) => Some(index + 1),
+        None => rules.lines().any(|l| l == "-P INPUT DROP").then_some(1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocked_at;
+
+    const ORACLE: &str = "-P INPUT ACCEPT
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p icmp -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited";
+
+    #[test]
+    fn the_web_goes_in_before_the_reject() {
+        assert_eq!(blocked_at(ORACLE), Some(5));
+    }
+
+    #[test]
+    fn nothing_to_open_when_open_or_unblocked() {
+        let open = ORACLE.replace(
+            "--dport 22",
+            "--dport 22 -j ACCEPT\n-A INPUT -p tcp -m tcp --dport 443",
+        );
+        assert_eq!(blocked_at(&open), None);
+        let ours = format!(
+            "{ORACLE}\n-A INPUT -p tcp -m multiport --dports 80,443 -m comment --comment ainkrad -j ACCEPT"
+        );
+        assert_eq!(blocked_at(&ours), None);
+        assert_eq!(blocked_at("-P INPUT ACCEPT"), None);
+        assert_eq!(blocked_at("-P INPUT DROP"), Some(1));
+    }
+}

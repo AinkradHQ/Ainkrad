@@ -64,9 +64,10 @@ main() {
     esac
   done
   on_path
-  echo "Installed ainkrad. Open a new terminal to use it."
-
-  [ "$core" = yes ] || return 0
+  if [ "$core" = no ]; then
+    echo "Installed ainkrad. Open a new terminal to use it."
+    return 0
+  fi
   [ "$(id -u)" = 0 ] && run= || run=sudo
   # The script itself arrives on stdin (curl | sh), so Core's questions read the terminal.
   if (true </dev/tty) 2>/dev/null; then

@@ -19,7 +19,7 @@ pub fn update(from: &Path, dry: bool) -> Result<()> {
             "Core isn't installed on this server. Install it: sudo ainkrad core install --domain <name> --from …",
         );
     }
-    let steps = Steps { dry };
+    let steps = Steps::new(dry);
     let offer = take(from, unpack_in(dry))?;
     let before = build(old).unwrap_or_else(|_| "(one that doesn't run)".into());
     if hash(&offer.core)? == hash(old)? {

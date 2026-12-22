@@ -15,7 +15,7 @@ async fn pair(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let kind = if runner { Kind::Runner } else { Kind::App };
-    let (code, expires_at) = pairing::issue_code(kind, None).await?;
+    let (code, _) = pairing::issue_code(kind, None).await?;
     console.line(&code);
     // The code stays the first line: scripts read it with `head -1`.
     if runner {
@@ -23,7 +23,10 @@ async fn pair(
     } else {
         console.note("Or paste this link in the app", pairing::pair_link(&code));
     }
-    console.info(format!("Works once, until {expires_at}."));
+    console.info(format!(
+        "Works once, for {} minutes.",
+        pairing::CODE_MINUTES
+    ));
     Ok(())
 }
 

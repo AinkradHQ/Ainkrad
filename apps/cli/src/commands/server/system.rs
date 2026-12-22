@@ -1,37 +1,91 @@
 //! Running the server's own tools for `ainkrad core install`: systemd, apt, Postgres, and Core as
 //! its user. Each failure says which step failed, with the tool's last line.
 
+use std::cell::Cell;
 use std::fs;
+use std::io::IsTerminal;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, fchown};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::Instant;
 
 use ainkrad_runner::{Error, Result};
 
+use super::bar;
 use super::files::{BIN, HOME, UNIT, USER};
 
 pub fn fail<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Cli(message.into()))
 }
 
-/// The steps of a command: each is said, and done unless this is a dry run.
+/// The steps of a command: each is said, and done unless this is a dry run. On a terminal they
+/// share one live progress line (`bar`); elsewhere, as in logs and tests, each gets a line.
 pub struct Steps {
     pub dry: bool,
+    bar: Option<Bar>,
+}
+
+struct Bar {
+    total: usize,
+    done: Cell<usize>,
+    start: Instant,
 }
 
 impl Steps {
+    pub fn new(dry: bool) -> Self {
+        Self { dry, bar: None }
+    }
+
+    /// With the live line when stdout is a terminal. `total` is the most steps this can take.
+    pub fn live(dry: bool, total: usize) -> Self {
+        let live = !dry && std::io::stdout().is_terminal();
+        let bar = live.then(|| Bar {
+            total,
+            done: Cell::new(0),
+            start: Instant::now(),
+        });
+        Self { dry, bar }
+    }
+
     pub fn step(&self, what: &str, work: impl FnOnce() -> Result<()>) -> Result<()> {
         if self.dry {
             println!("  would  {what}");
             return Ok(());
         }
-        println!("  •  {what}");
-        work()
+        let Some(bar) = &self.bar else {
+            println!("  •  {what}");
+            return work();
+        };
+        let (done, label) = (bar.done.get(), bar::label(what));
+        let out = bar::during(done, bar.total, &label, work);
+        bar.done.set(done + 1);
+        if out.is_err() {
+            bar::end(false, done, bar.total, &label);
+        }
+        out
     }
 
-    /// Something already as it should be.
+    /// Something already as it should be: said on its own line only without the live one.
     pub fn fine(&self, what: &str) {
-        println!("  ✓  {what}");
+        if self.bar.is_none() {
+            println!("  ✓  {what}");
+        }
+    }
+
+    /// The last line: the bar full, with how it ended.
+    pub fn done(&self, what: &str) {
+        match &self.bar {
+            Some(bar) => {
+                let took = bar.start.elapsed().as_secs();
+                let took = if took < 60 {
+                    format!("{took}s")
+                } else {
+                    format!("{}m{:02}s", took / 60, took % 60)
+                };
+                bar::end(true, bar.total, bar.total, &format!("{what} · {took}"));
+            }
+            None => println!("{what}"),
+        }
     }
 }
 
