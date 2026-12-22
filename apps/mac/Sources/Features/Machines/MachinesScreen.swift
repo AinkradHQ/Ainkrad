@@ -201,7 +201,7 @@ struct MachinesScreen: View {
 
     // MARK: Keys
 
-    /// Shows a sheet while the model holds its value; closing it clears the value.
+    /// Shows a modal while the model holds its value; closing it clears the value.
     private func shown<Value>(_ path: ReferenceWritableKeyPath<MachinesModel, Value?>) -> Binding<Bool> {
         Binding {
             model[keyPath: path] != nil

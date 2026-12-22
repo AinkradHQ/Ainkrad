@@ -32,7 +32,7 @@ struct LoginsSettings: View {
                 .settingsCard("github")
         }
         .coreModal(item: $logins.loginSheet) { flow in LoginSheet(flow: flow) }
-        // A sheet asked for from elsewhere (Machines' Log In…, the debug walk) opens once this page shows.
+        // A login modal asked for from elsewhere (Machines' Log In…, the debug walk) opens once this page shows.
         .onAppear { model.openPendingSheet() }
         .onChange(of: model.pendingSheet) { model.openPendingSheet() }
         .coreModal(item: $renaming) { login in RenameAccountSheet(login: login) { renaming = nil } }

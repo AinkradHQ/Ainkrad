@@ -32,7 +32,7 @@ struct QuitConfirmation: View {
 }
 
 /// The window "Quit Ainkrad?" is drawn in: a clear panel over the main window, a level above it, so it sits over an
-/// open sheet too (drawn in the window it went under the sheet). It takes the keyboard while it is up: the note's page
+/// open modal too. It takes the keyboard while it is up: the note's page
 /// or terminal that had it gets it back when the panel goes.
 @MainActor
 final class QuitPanel {

@@ -33,6 +33,9 @@ struct ShellView: View {
         .frame(minWidth: 1100, idealWidth: Self.designSize.width, minHeight: 640, idealHeight: Self.designSize.height)
         .ignoresSafeArea()
         .background { DesktopWallpaper() }
+        // Every modal, from any screen, drawn here over the whole window (`coreModal`); the launcher, Setup and the lock
+        // stay above them.
+        .coreModalHost(dim: Scrim.modal) { shell.modalOpen = $0 }
         .overlay {
             if shell.launcherOpen { LauncherOverlay() }
         }
@@ -40,8 +43,6 @@ struct ShellView: View {
             if setup.visible { SetupOverlay().transition(.opacity) }
         }
         .coreAnimation(Motion.out(Motion.ui), value: setup.visible)
-        // Every modal, from any screen, drawn here over the whole window (`coreModal`); the lock still covers them.
-        .coreModalHost(dim: Scrim.modal) { shell.modalOpen = $0 }
         // Locked: the app is frosted past reading and set back a little, and the lock screen sits on it. Unlocking is one
         // motion: the lock lifts toward you and fades while the app comes forward and clears. Locking plays it back.
         // Reduce Motion: a fade only.

@@ -36,7 +36,7 @@ struct HostSheet: View {
                     : "Paste user@host:port or an ssh command into Host.",
                 width: CoreModalWidth.wide
             ) {
-                // Import Key… swaps the page in place (no sheet on a sheet); Back returns with everything typed kept.
+                // Import Key… swaps the page in place (one modal at a time); Back returns with everything typed kept.
                 ZStack {
                     if importing {
                         KeyImportForm(

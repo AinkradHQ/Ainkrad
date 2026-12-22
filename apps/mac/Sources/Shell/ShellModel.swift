@@ -158,7 +158,10 @@ final class ShellModel {
     /// ⌘W: the Settings overlay first; in Terminals with a terminal open, detaches it (it keeps running, as closing a
     /// tab does in Terminal.app); else the focused window.
     func closeFront() {
-        if settingsOpen {
+        if modalOpen {
+            // ⌘W closes the modal first, as it closed a sheet, before the screen that asked for it.
+            CoreEscape.shared.handle()
+        } else if settingsOpen {
             settingsOpen = false
         } else if route == .terminals, stripInFront, detachTerminal?() == true {
             return

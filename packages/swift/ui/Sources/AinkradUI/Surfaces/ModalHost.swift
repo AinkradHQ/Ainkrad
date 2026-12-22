@@ -7,14 +7,15 @@ import AppKit
 /// Every modal in the app is drawn inside the window by one host (Ahmed, 2026-12-22): a macOS sheet in full screen
 /// brought back the system's dark title bar strip over the app, and each kind of modal looked a little different. A view
 /// asks for one with `coreModal(isPresented:)` or `coreModal(item:)`, as it would for a sheet; the host near the root
-/// (`coreModalHost`) dims the window and shows the newest, in the environment it was asked from. Esc closes it, clicks
-/// behind it do nothing, and the keyboard goes back where it was when it closes.
-struct CoreModalEntry: Identifiable, Equatable {
+/// (`coreModalHost`) dims the window and shows the one opened last, in the environment it was asked from. Esc runs the
+/// modal's own Cancel (or closes it), clicks behind it do nothing, and the keyboard goes back where it was when it
+/// closes. A modal asked for from inside another modal is not shown: one modal at a time.
+struct CoreModalEntry: Identifiable {
     let id: UUID
+    /// When it opened: the host shows the latest, wherever its presenter sits in the view tree.
+    let order: Int
     let view: AnyView
     let dismiss: @MainActor () -> Void
-
-    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
 }
 
 struct CoreModalPreference: PreferenceKey {
@@ -49,7 +50,7 @@ extension View {
 
     /// Draws the modals asked for below it, once, near the root: the window dims by `dim` behind the newest. `changed`
     /// says whether one is up, so the shell can hold its own keys meanwhile.
-    public func coreModalHost(dim: Double, changed: @escaping @MainActor (Bool) -> Void = { _ in }) -> some View {
+    public func coreModalHost(dim: Double = 0.3, changed: @escaping @MainActor (Bool) -> Void = { _ in }) -> some View {
         modifier(ModalHost(dim: dim, changed: changed))
     }
 
@@ -70,12 +71,14 @@ private struct ModalPresenter<Modal: View>: ViewModifier {
     /// Where the modal was asked from: its models, theme and settings go with it to the host.
     @Environment(\.self) private var environment
     @State private var id = UUID()
+    @State private var order = 0
 
     func body(content: Content) -> some View {
         let entry =
             presented
             ? CoreModalEntry(
                 id: id,
+                order: order,
                 // The window behind is disabled while a modal is up; the modal itself is not.
                 view: AnyView(modal().environment(\.isEnabled, true).environment(\.self, environment)),
                 dismiss: dismiss)
@@ -83,8 +86,19 @@ private struct ModalPresenter<Modal: View>: ViewModifier {
         return content.transformPreference(CoreModalPreference.self) { entries in
             if let entry { entries.append(entry) }
         }
+        .onChange(of: presented, initial: true) {
+            if presented {
+                ModalOrder.last += 1
+                order = ModalOrder.last
+            }
+        }
+        // The screen that asked for it went away (Settings closed): the modal goes with it, and so does its state.
+        .onDisappear { if presented { dismiss() } }
     }
 }
+
+/// The count of modals opened so far, which orders them (a generic presenter can't hold a static of its own).
+@MainActor private enum ModalOrder { static var last = 0 }
 
 private struct ModalHost: ViewModifier {
     let dim: Double
@@ -95,7 +109,7 @@ private struct ModalHost: ViewModifier {
         content
             .disabled(open)
             .overlayPreferenceValue(CoreModalPreference.self) { entries in
-                ModalLayer(top: entries.last, dim: dim) { up in
+                ModalLayer(top: entries.max { $0.order < $1.order }, dim: dim) { up in
                     open = up
                     changed(up)
                 }
@@ -120,7 +134,7 @@ private struct ModalLayer: View {
                     .transition(.opacity)
                 top.view
                     .coreEscape {
-                        top.dismiss()
+                        if !Self.runsOwnCancel() { top.dismiss() }
                         return true
                     }
                     .id(top.id)
@@ -135,6 +149,17 @@ private struct ModalLayer: View {
             #endif
             changed(new != nil)
         }
+    }
+
+    /// Esc is the modal's own Cancel first (Add Machine's "Done" picks the new machine): the key goes to the window's
+    /// shortcuts, where only the modal's buttons are enabled. False when none of them takes it.
+    private static func runsOwnCancel() -> Bool {
+        #if os(macOS)
+        guard let event = CoreEscape.shared.event, let window = event.window else { return false }
+        return window.performKeyEquivalent(with: event)
+        #else
+        false
+        #endif
     }
 }
 
@@ -153,7 +178,7 @@ private final class KeyboardReturn {
         self.window = window
         responder = before
         // One turn later the modal has taken focus if it wants it; if not, the view behind lets go of the keyboard.
-        DispatchQueue.main.async {
+        Task { @MainActor in
             if window.firstResponder === before { window.makeFirstResponder(nil) }
         }
     }

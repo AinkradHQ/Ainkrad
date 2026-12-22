@@ -121,9 +121,6 @@ public struct AinkradGallery: View {
         #if os(macOS)
         .background(UnifiedTitleBar())
         #endif
-        .coreTheme()
-        .preferredColorScheme(theme?.colorScheme)
-        .coreToast($toast)
         .coreConfirm(
             "Close this session?", isPresented: $confirm, message: "The AI session stops and its work is kept.",
             confirmTitle: "Close"
@@ -132,6 +129,10 @@ public struct AinkradGallery: View {
             "Delete this terminal?", isPresented: $destructive, message: "This cannot be undone from here.",
             confirmTitle: "Delete", destructive: true
         ) { toast = ToastItem("Terminal deleted", action: .undo {}) }
+        .coreModalHost()
+        .coreTheme()
+        .preferredColorScheme(theme?.colorScheme)
+        .coreToast($toast)
     }
 
     private var sideList: some View {

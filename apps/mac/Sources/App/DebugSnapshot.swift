@@ -8,8 +8,8 @@ import SwiftUI
 /// every sheet and panel on it, is never on screen (`MainWindow.keepHidden`). Writes the main window to a PNG
 /// when asked, so a test copy left in the background (or on another
 /// Space, where `screencapture -l` can't reach it) can still be looked at: post the distributed notification
-/// `io.ainkrad.snapshot.<pid>` with the PNG's path as its object: one copy answers when several run. An attached sheet
-/// goes beside it as `<path>-sheet.png`. Posting `io.ainkrad.run.<pid>` with a `ShellShortcut` name (`goProjects`,
+/// `io.ainkrad.snapshot.<pid>` with the PNG's path as its object: one copy answers when several run. A child window
+/// ("Quit Ainkrad?") goes beside it as `<path>-sheet.png`. Posting `io.ainkrad.run.<pid>` with a `ShellShortcut` name (`goProjects`,
 /// `newProject`, `cycleWidth`) runs that command, so a walk can move the copy without bringing it to the front.
 /// `io.ainkrad.debug.<pid>` takes:
 /// - Projects: `project:<name>`, `section:<overview|sessions|branches|settings>`, and in New Project
@@ -323,7 +323,7 @@ enum DebugSnapshot {
     }
 
     @MainActor private static func write(to path: String, tries: Int = 5) {
-        // The main window: the largest one on screen (full screen and sheets bring others); a background copy's are
+        // The main window: the largest one on screen (full screen and child windows bring others); a background copy's are
         // never on screen, so any.
         let shown = NSApp.windows.filter { ($0.isVisible || MainWindow.background) && $0.frame.height > 300 }
         guard let window = shown.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
@@ -342,8 +342,8 @@ enum DebugSnapshot {
         view.cacheDisplay(in: view.bounds, to: rep)
         drawTerminals(in: view, onto: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-        // A sheet or child window is a window of its own: it goes beside, as `<path>-sheet.png`.
-        guard let sheet = window.attachedSheet ?? window.sheets.first ?? window.childWindows?.first,
+        // A child window ("Quit Ainkrad?") is a window of its own: it goes beside, as `<path>-sheet.png`.
+        guard let sheet = window.childWindows?.first,
             let sheetView = sheet.contentView?.superview ?? sheet.contentView,
             let sheetRep = sheetView.bitmapImageRepForCachingDisplay(in: sheetView.bounds)
         else { return }
