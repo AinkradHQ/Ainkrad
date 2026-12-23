@@ -208,6 +208,13 @@ struct LoginDriverTests {
         #expect(find([]) == nil)
     }
 
+    @Test func theLoginFindsAgentsAnAppOpenedFromFinderWouldMiss() {
+        // launchd's PATH lacks where agents install; what is already there keeps its place.
+        #expect(
+            CLILoginProcess.searchPath("/usr/bin:/opt/homebrew/bin", home: "/Users/river")
+                == "/usr/bin:/opt/homebrew/bin:/Users/river/.local/bin:/usr/local/bin")
+    }
+
     @Test func theRealProcessRemovesItsSettingsFile() async throws {
         // A stand-in CLI: prints the steps, checks the settings file it was given is private, then ends.
         let scratch = Scratch()

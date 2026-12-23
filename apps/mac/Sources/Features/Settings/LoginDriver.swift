@@ -126,7 +126,7 @@ enum LoginLaunchError: Error, Equatable {
     var message: String {
         switch self {
         case .noBinary:
-            "Ainkrad can't find its ainkrad command: it comes with the first release. Use an API key instead."
+            "This build of Ainkrad doesn't carry its ainkrad command. Use an API key instead."
         case .notConnected: "This Mac isn't connected to a Core."
         case .cantStart(let why): "The login couldn't start: \(why)"
         }
@@ -170,6 +170,7 @@ final class CLILoginProcess: LoginProcess {
         process.arguments = Self.arguments(agent: agent, replacing: replacing)
         var env = ProcessInfo.processInfo.environment
         env["AINKRAD_CLI_CONFIG"] = file.path
+        env["PATH"] = Self.searchPath(env["PATH"] ?? "")
         process.environment = env
         let stdout = Pipe()
         let stdin = Pipe()
@@ -295,8 +296,8 @@ final class CLILoginProcess: LoginProcess {
         config = nil
     }
 
-    /// Where `ainkrad` is. A release build uses only its own helper (`Contents/Helpers/ainkrad`, with the first release:
-    /// until then it shows the missing-binary step). A debug build also takes the repo's dev build, then an absolute
+    /// Where `ainkrad` is. A release build uses only its own helper (`Contents/Helpers/ainkrad`, which `ak mac release`
+    /// puts there). A debug build also takes the repo's dev build, then an absolute
     /// PATH entry or a usual install place; relative PATH entries are never used.
     static func findBinary(
         bundle: URL = Bundle.main.bundleURL, path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
@@ -312,6 +313,16 @@ final class CLILoginProcess: LoginProcess {
         }
         #endif
         return places.first(where: exists)
+    }
+
+    /// `PATH` for the login, which starts the agent's own command: an app opened from Finder or `open` gets launchd's
+    /// short PATH, so the usual install places of agents (their installers, Homebrew) are added after it.
+    static func searchPath(_ inherited: String, home: String = NSHomeDirectory()) -> String {
+        var dirs = inherited.split(separator: ":").map(String.init)
+        for dir in ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] where !dirs.contains(dir) {
+            dirs.append(dir)
+        }
+        return dirs.joined(separator: ":")
     }
 
     /// The repo's own build of the CLI, found from where this file was compiled.
