@@ -333,6 +333,7 @@ fn run_capture(
     let mut command = Command::new(program);
     command
         .args(args)
+        .env("PATH", crate::tools::path())
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit())
         .stdout(Stdio::piped());

@@ -12,6 +12,13 @@ use tokio::sync::mpsc;
 /// The environment an agent keeps from the machine's; everything else comes from the session.
 const KEPT_ENV: &[&str] = &["PATH", "HOME", "USER", "LANG", "TERM", "SHELL", "TMPDIR"];
 
+/// The variables of `KEPT_ENV` this process has.
+pub(crate) fn kept_env() -> impl Iterator<Item = (&'static str, String)> {
+    KEPT_ENV
+        .iter()
+        .filter_map(|key| std::env::var(key).ok().map(|value| (*key, value)))
+}
+
 /// An agent process speaking ACP over its stdio.
 pub(crate) struct Agent {
     child: Child,
@@ -37,11 +44,7 @@ impl Agent {
             .args(args)
             .current_dir(cwd)
             .env_clear()
-            .envs(
-                KEPT_ENV
-                    .iter()
-                    .filter_map(|key| std::env::var(key).ok().map(|value| (*key, value))),
-            )
+            .envs(kept_env())
             // What the machine installed itself (`tools`) comes first.
             .env("PATH", crate::tools::path())
             .envs(env)

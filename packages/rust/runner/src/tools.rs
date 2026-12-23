@@ -1,5 +1,6 @@
-//! Agents a machine is missing, installed into its own folder with no administrator rights: Node
-//! from nodejs.org (checked against the release's `SHASUMS256.txt`), then the agent's npm package.
+//! Agents a machine is missing, installed into its own folder with no administrator rights: a
+//! pinned Node from nodejs.org (checked against the checksum built in here), then the agent's
+//! pinned npm package.
 //! Everything lives in `<state>/tools`, which every agent finds first on its `PATH`.
 
 use std::fs;
@@ -9,19 +10,41 @@ use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::acp::kept_env;
 use crate::join::tls_config;
 use crate::state::State;
 
-/// Node's newest release of this line: an LTS, which every agent's package supports.
-const NODE: &str = "https://nodejs.org/dist/latest-v22.x";
+/// The Node every install uses: an LTS, which every agent's package supports. A new one updates
+/// the checksums from its release's `SHASUMS256.txt` too.
+const NODE: &str = "v22.24.0";
+
+/// The checksum of each Node build a machine can use, by Node's name for its platform.
+const NODE_SHA256: &[(&str, &str)] = &[
+    (
+        "darwin-arm64",
+        "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+    ),
+    (
+        "darwin-x64",
+        "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+    ),
+    (
+        "linux-arm64",
+        "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
+    ),
+    (
+        "linux-x64",
+        "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+    ),
+];
 
 /// What installs each agent the machine knows: Node first, then these npm packages. Claude Code
 /// and Codex start through `npx`, which fetches their ACP adapter, so Node is all they need.
 pub fn packages(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
         "claude" | "codex" => Some(&[]),
-        "gemini" => Some(&["@google/gemini-cli"]),
-        "opencode" => Some(&["opencode-ai"]),
+        "gemini" => Some(&["@google/gemini-cli@0.74.1"]),
+        "opencode" => Some(&["opencode-ai@1.19.6"]),
         _ => None,
     }
 }
@@ -63,6 +86,9 @@ pub fn install(agent: &str, tools: &Path) -> Result<(), String> {
             .args(["install", "--global", "--no-fund", "--no-audit", "--prefix"])
             .arg(tools.join("npm"))
             .arg(package)
+            // Its install scripts get what an agent gets, never the machine's tokens.
+            .env_clear()
+            .envs(kept_env())
             .env(
                 "PATH",
                 with_tools(tools, &std::env::var("PATH").unwrap_or_default()),
@@ -88,17 +114,14 @@ fn node(tools: &Path) -> Result<PathBuf, String> {
     if bin.join("node").exists() {
         return Ok(bin);
     }
-    let platform = node_platform().ok_or("Node has no build for this computer.")?;
-    let sums = String::from_utf8(get(&format!("{NODE}/SHASUMS256.txt"))?)
-        .map_err(|_| "Node's checksums aren't text.")?;
-    let (sum, file) =
-        asset(&sums, &platform).ok_or_else(|| format!("Node has no {platform} build."))?;
-    let archive = get(&format!("{NODE}/{file}"))?;
+    let (platform, sum) = node_build().ok_or("Node has no build for this computer.")?;
+    let name = format!("node-{NODE}-{platform}");
+    let archive = get(&format!("https://nodejs.org/dist/{NODE}/{name}.tar.gz"))?;
     if sha256(&archive) != sum {
         return Err("Node's download doesn't match its checksum.".into());
     }
-    let unpacked = tools.join(file.trim_end_matches(".tar.gz"));
-    let saved = tools.join(file);
+    let unpacked = tools.join(&name);
+    let saved = tools.join(format!("{name}.tar.gz"));
     fs::write(&saved, &archive).map_err(|e| format!("Couldn't save Node: {e}"))?;
     let tar = Command::new("tar")
         .arg("-xzf")
@@ -116,8 +139,8 @@ fn node(tools: &Path) -> Result<PathBuf, String> {
     Ok(bin)
 }
 
-/// Node's name for this computer, like `darwin-arm64`.
-fn node_platform() -> Option<String> {
+/// Node's name for this computer, like `darwin-arm64`, and its build's checksum.
+fn node_build() -> Option<(&'static str, &'static str)> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
         "linux" => "linux",
@@ -128,15 +151,11 @@ fn node_platform() -> Option<String> {
         "x86_64" => "x64",
         _ => return None,
     };
-    Some(format!("{os}-{arch}"))
-}
-
-/// The checksum and name of the `.tar.gz` for `platform` in a `SHASUMS256.txt`.
-fn asset<'a>(sums: &'a str, platform: &str) -> Option<(&'a str, &'a str)> {
-    let suffix = format!("-{platform}.tar.gz");
-    sums.lines()
-        .filter_map(|line| line.split_once("  "))
-        .find(|(_, file)| file.starts_with("node-v") && file.ends_with(&suffix))
+    let platform = format!("{os}-{arch}");
+    NODE_SHA256
+        .iter()
+        .copied()
+        .find(|(name, _)| *name == platform)
 }
 
 fn get(url: &str) -> Result<Vec<u8>, String> {
@@ -177,23 +196,14 @@ mod tests {
     }
 
     #[test]
-    fn node_s_archive_is_found_by_platform() {
-        let sums = "aa  node-v22.1.0-darwin-arm64.tar.xz\nbb  node-v22.1.0-darwin-arm64.tar.gz\n\
-                    cc  node-v22.1.0-linux-x64.tar.gz\ndd  node-v22.1.0-headers.tar.gz\n";
-        assert_eq!(
-            asset(sums, "darwin-arm64"),
-            Some(("bb", "node-v22.1.0-darwin-arm64.tar.gz"))
-        );
-        assert_eq!(
-            asset(sums, "linux-x64"),
-            Some(("cc", "node-v22.1.0-linux-x64.tar.gz"))
-        );
-        assert_eq!(asset(sums, "linux-arm64"), None);
+    fn this_computer_has_a_pinned_node() {
+        let (_, sum) = node_build().unwrap();
+        assert_eq!(sum.len(), 64);
     }
 
     #[test]
     fn only_known_agents_install() {
-        assert_eq!(packages("gemini"), Some(&["@google/gemini-cli"][..]));
+        assert_eq!(packages("gemini"), Some(&["@google/gemini-cli@0.74.1"][..]));
         assert_eq!(packages("claude"), Some(&[][..]));
         assert_eq!(packages("my-own-agent"), None);
         assert_eq!(

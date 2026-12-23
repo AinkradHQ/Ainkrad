@@ -183,11 +183,12 @@ enum MachineFacts {
     }
 
     /// A machine's agents as Machines shows them: ready when the machine says so, or when Core holds a login for the
-    /// agent (the machine picks it up on its next session; it may not have said so yet). One rule for chips, rows,
-    /// counts and the header.
+    /// agent (the machine picks it up on its next session; it may not have said so yet), unless its program is
+    /// missing, which a login can't fix. One rule for chips, rows, counts and the header.
     static func agents(_ runner: Runner, logins: Set<String>) -> [Components.Schemas.AgentInfo] {
         runner.agents.map { agent in
-            guard !agent.ready, logins.contains(agent.id) else { return agent }
+            let missing = agent.installable == true || agent.installing == true
+            guard !agent.ready, !missing, logins.contains(agent.id) else { return agent }
             var ready = agent
             ready.ready = true
             ready.error = nil

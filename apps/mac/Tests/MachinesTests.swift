@@ -76,9 +76,11 @@ struct MachinesTests {
             .init(id: "claude", name: "Claude Code", ready: true),
             .init(id: "codex", name: "Codex", ready: false, error: "Not logged in"),
             .init(id: "gemini", name: "Gemini CLI", ready: false, error: "Not logged in"),
+            .init(id: "opencode", name: "OpenCode", ready: false, error: "Not installed", installable: true),
         ]
-        let agents = MachineFacts.agents(box, logins: ["codex"])
-        #expect(agents.map(\.ready) == [true, true, false])
+        // A login can't fix a missing program.
+        let agents = MachineFacts.agents(box, logins: ["codex", "opencode"])
+        #expect(agents.map(\.ready) == [true, true, false, false])
         #expect(agents[1].error == nil)
     }
 

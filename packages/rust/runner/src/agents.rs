@@ -17,6 +17,8 @@ use ainkrad_redact::Redactor;
 use crate::acp::Agent;
 use crate::state::{AgentConfig, Config};
 use crate::tools;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// How long an agent gets to start and open a session. `npx` may download it the first time.
 const START: Duration = Duration::from_secs(60);
@@ -292,5 +294,106 @@ mod tests {
         let listed = first(offers.modes.clone(), Some("acceptEdits"));
         assert_eq!(listed[0].id, "acceptEdits");
         assert_eq!(first(offers.modes.clone(), Some("none"))[0].id, "default");
+    }
+}
+
+/// The agents a machine's hello lists, kept current by the periodic check and by installs.
+#[derive(Default)]
+pub(crate) struct AgentList {
+    list: Mutex<Vec<AgentInfo>>,
+    /// Bumped as each install ends, so a check that started before it can't undo it.
+    installs: AtomicU64,
+}
+
+impl AgentList {
+    /// The list from the first check.
+    pub(crate) fn new(list: Vec<AgentInfo>) -> Self {
+        Self {
+            list: Mutex::new(list),
+            installs: AtomicU64::default(),
+        }
+    }
+
+    /// The list as a hello says it.
+    pub(crate) fn list(&self) -> Vec<AgentInfo> {
+        self.lock().clone()
+    }
+
+    /// Where installs stand: what a periodic check passes to [`AgentList::checked`].
+    pub(crate) fn installs(&self) -> u64 {
+        self.installs.load(Ordering::SeqCst)
+    }
+
+    /// A periodic check's result, from when installs stood at `since`. An install that ended
+    /// meanwhile makes it stale, so it is dropped; one still going stays `installing`.
+    pub(crate) fn checked(&self, mut found: Vec<AgentInfo>, since: u64) {
+        let mut list = self.lock();
+        if self.installs() != since {
+            return;
+        }
+        for agent in &mut found {
+            if let Some(old) = list.iter().find(|old| old.id == agent.id && old.installing) {
+                *agent = old.clone();
+            }
+        }
+        *list = found;
+    }
+
+    /// Marks a missing agent `installing`; false when it isn't missing or is installing already.
+    pub(crate) fn start_installing(&self, id: &str) -> bool {
+        match self.lock().iter_mut().find(|known| known.id == id) {
+            Some(known) if known.installable && !known.installing => {
+                known.installing = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// An install ended, and `found` is how the agent checks now.
+    pub(crate) fn installed(&self, found: AgentInfo) {
+        let mut list = self.lock();
+        if let Some(known) = list.iter_mut().find(|known| known.id == found.id) {
+            *known = found;
+        }
+        self.installs.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<AgentInfo>> {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    fn agent(installable: bool, ready: bool) -> AgentInfo {
+        AgentInfo {
+            id: "gemini".into(),
+            name: "Gemini CLI".into(),
+            ready,
+            error: None,
+            installable,
+            installing: false,
+            modes: vec![],
+            models: vec![],
+        }
+    }
+
+    #[test]
+    fn a_check_from_before_an_install_ended_does_not_undo_it() {
+        let agents = AgentList::new(vec![agent(true, false)]);
+        let since = agents.installs();
+        assert!(agents.start_installing("gemini"));
+        assert!(!agents.start_installing("gemini"), "one install at a time");
+        // A check finishing mid-install keeps it installing.
+        agents.checked(vec![agent(true, false)], since);
+        assert!(agents.list()[0].installing);
+        agents.installed(agent(false, true));
+        // A check that started before the install ended is stale.
+        agents.checked(vec![agent(true, false)], since);
+        assert!(agents.list()[0].ready);
+        assert!(!agents.start_installing("gemini"), "not missing any more");
     }
 }

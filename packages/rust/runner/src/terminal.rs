@@ -469,6 +469,8 @@ impl Inner {
                 command.env(&key, value);
             }
         }
+        // What the machine installed itself (`tools`) comes first.
+        command.env("PATH", crate::tools::path());
         command.env("SHELL", &self.shell);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");

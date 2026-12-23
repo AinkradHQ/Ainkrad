@@ -1,25 +1,25 @@
 //! `ainkrad machine run`: what the machine service runs. It keeps the link to Core up until
 //! it is stopped (Ctrl-C, SIGTERM) or removed from Core.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use std::collections::BTreeMap;
 
-use ainkrad_protocol::api::AgentInfo;
 use ainkrad_protocol::link::{Down, Up};
 use ainkrad_redact::Redactor;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
+use crate::agents::{self, AgentList};
 use crate::join::platform;
 use crate::link::{self, Backoff, Stopped};
 use crate::session::Sessions;
 use crate::state::{AgentConfig, State};
 use crate::terminal::Terminals;
 use crate::{Error, Result};
-use crate::{agents, hosts, tools};
+use crate::{hosts, tools};
 
 /// Runs the machine until it is stopped or removed from Core.
 pub fn run(state: &State) -> Result<()> {
@@ -44,25 +44,16 @@ pub fn run(state: &State) -> Result<()> {
             _ = tokio::signal::ctrl_c() => return Ok(()),
             _ = terminate.recv() => return Ok(()),
         };
-        let ready = Arc::new(Mutex::new(found));
-        let latest = Arc::clone(&ready);
-        let agents = Arc::clone(&ready);
+        let agents = Arc::new(AgentList::new(found));
+        let latest = Arc::clone(&agents);
         let probed = config.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(600));
             every.tick().await;
             loop {
                 every.tick().await;
-                let mut found = agents::probe_all(&probed, &dir).await;
-                let mut list = latest.lock().unwrap_or_else(PoisonError::into_inner);
-                // One being installed stays so until its install says otherwise.
-                for agent in &mut found {
-                    if let Some(old) = list.iter().find(|old| old.id == agent.id && old.installing)
-                    {
-                        *agent = old.clone();
-                    }
-                }
-                *list = found;
+                let since = latest.installs();
+                latest.checked(agents::probe_all(&probed, &dir).await, since);
             }
         });
         tokio::spawn(crate::workspace::clean_daily(state.dir().to_owned()));
@@ -76,10 +67,11 @@ pub fn run(state: &State) -> Result<()> {
         let terminals = Terminals::new(state.dir(), Terminals::login_shell(), to_core.clone());
         let running = terminals.clone();
         let said = Arc::clone(&slots);
+        let listed = Arc::clone(&agents);
         let hello = Arc::new(move || Up::Hello {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform(),
-            agents: ready.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+            agents: listed.list(),
             sessions: outbox.marks(),
             slots: Some(said.load(Ordering::SeqCst)),
             terminals: running.marks(),
@@ -90,7 +82,7 @@ pub fn run(state: &State) -> Result<()> {
             terminals: terminals.clone(),
             to_core,
             slots,
-            agents: Arc::clone(&agents),
+            agents,
             agent_configs,
         };
         tokio::spawn(frames.take(from_core, Arc::clone(&hello) as Hello));
@@ -123,7 +115,7 @@ struct Frames {
     /// What `hello` says.
     slots: Arc<AtomicU32>,
     /// The agents `hello` lists, and how each starts.
-    agents: Arc<Mutex<Vec<AgentInfo>>>,
+    agents: Arc<AgentList>,
     agent_configs: BTreeMap<String, AgentConfig>,
 }
 
@@ -188,18 +180,6 @@ impl Frames {
 }
 
 impl Frames {
-    /// Marks a missing agent `installing`; false when it isn't missing or is installing already.
-    fn start_installing(&self, agent: &str) -> bool {
-        let mut list = self.agents.lock().unwrap_or_else(PoisonError::into_inner);
-        match list.iter_mut().find(|known| known.id == agent) {
-            Some(known) if known.installable && !known.installing => {
-                known.installing = true;
-                true
-            }
-            _ => false,
-        }
-    }
-
     /// Starts installing a missing agent: hello says it is `installing`, the reply follows, and a
     /// hello once it is done says whether it is ready now (or why the install failed).
     async fn install(&self, req: u64, agent: String, hello: &Hello) -> Up {
@@ -215,7 +195,7 @@ impl Frames {
         let Some(config) = self.agent_configs.get(&agent).cloned() else {
             return refused;
         };
-        if !self.start_installing(&agent) {
+        if !self.agents.start_installing(&agent) {
             return refused;
         }
         let _ = self.to_core.send(hello()).await;
@@ -238,14 +218,7 @@ impl Frames {
             if let Err(why) = installed {
                 found.error = Some(Redactor::new().text(&why).into_owned());
             }
-            if let Some(known) = list
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter_mut()
-                .find(|known| known.id == agent)
-            {
-                *known = found;
-            }
+            list.installed(found);
             let _ = to_core.send(hello()).await;
         });
         Up::Reply {
