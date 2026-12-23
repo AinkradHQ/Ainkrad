@@ -60,10 +60,32 @@ struct SetupFlowTests {
         let (setup, _, _) = make(core)
         setup.linkText = Self.link
         await setup.connect()
-        await setup.watchForMachine(every: .milliseconds(5))
+        // It keeps watching until the step ends: more machines can join.
+        let watch = Task { await setup.watchForMachine(every: .milliseconds(5)) }
+        defer { watch.cancel() }
+        try await until { !setup.joined.isEmpty }
         #expect(setup.joinLine == "curl -fsSL https://core.example/j/J0IN-CODE | sh")
-        #expect(setup.joined?.name == "studio")
+        #expect(setup.joined.map(\.name) == ["studio"])
         #expect(!setup.joinFailed)
+    }
+
+    @Test func moreThanOneMachineJoinsBeforeTheStepEnds() async throws {
+        let core = FakeCore([
+            "/health": [.health], "/pair/claim": [.claimed],
+            "/runners": [.runners([]), .runners([]), .runners(["studio"]), .runners(["studio", "laptop"])],
+            "/pair/codes": [
+                .json(200, #"{"code":"J0IN-CODE","expires_at":"2026-12-10T10:10:00Z","install":"curl j | sh"}"#)
+            ],
+        ])
+        let (setup, _, _) = make(core)
+        setup.linkText = Self.link
+        await setup.connect()
+        let watch = Task { await setup.watchForMachine(every: .milliseconds(5)) }
+        defer { watch.cancel() }
+        try await until { setup.joined.count == 2 }
+        #expect(setup.joined.map(\.name) == ["studio", "laptop"])
+        #expect(setup.joinedTitle == "2 machines")
+        #expect(!setup.finished)
     }
 
     @Test func aCoreWithAMachineOnlineSkipsTheMachineStep() async throws {

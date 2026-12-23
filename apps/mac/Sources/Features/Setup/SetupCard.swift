@@ -82,14 +82,14 @@ struct SetupCard: View {
                 .waiting
             } else if setup.copied != nil || setup.picked != nil { .ready } else { .idle }
         let machine: CoreMapNode.State =
-            setup.joined != nil ? .done : setup.page == .firstMachine ? .waiting : .idle
+            !setup.joined.isEmpty ? .done : setup.page == .firstMachine ? .waiting : .idle
         return [
             CoreMapNode(id: "mac", symbol: "desktopcomputer", title: "This Mac", detail: "Ready", state: .ready),
             CoreMapNode(
                 id: "core", symbol: "server.rack", title: core == .idle ? "Core" : coreName ?? "Core",
                 detail: Self.coreDetail(core), state: core),
             CoreMapNode(
-                id: "machine", symbol: "cpu", title: setup.joined?.name ?? "Machine",
+                id: "machine", symbol: "cpu", title: setup.joinedTitle ?? "Machine",
                 detail: Self.machineDetail(machine), state: machine),
         ]
     }

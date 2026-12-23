@@ -25,10 +25,13 @@ final class SetupModel {
     /// runs Core's install. Core runs on Linux only (systemd, apt, Postgres and Caddy), so the guide has no other place.
     static let installCommand = "curl -fsSL https://ainkrad.io/install | sh"
 
-    /// The machine step: the line that joins one, then the machine once it joined.
-    struct Machine: Equatable, Sendable {
+    /// A machine that joined during the machine step.
+    struct Machine: Equatable, Sendable, Identifiable {
+        let id: String
         let name: String
         let readyAgents: [String]
+        /// The one-click way it came through: that choice isn't offered again. Nil for another computer.
+        var kind: Adding?
     }
 
     @ObservationIgnored private let account: CoreAccount
@@ -47,9 +50,9 @@ final class SetupModel {
     private(set) var problem: SetupProblem?
     private(set) var connecting = false
     private(set) var connected = false
-    /// The first-machine step's join line, and the machine once it joined.
+    /// The machine step's join line, and the machines that joined so far.
     private(set) var joinLine: String?
-    private(set) var joined: Machine?
+    private(set) var joined: [Machine] = []
     /// Core couldn't make a join code: the step says so and stays skippable.
     private(set) var joinFailed = false
     /// The join code behind `joinLine`: This Mac uses it (a code works once, so a new one follows a failure).
@@ -182,20 +185,21 @@ final class SetupModel {
         guard let connection = account.connection else { return }
         do {
             // Online ones only: a machine joined before whose service was down counts once it comes back.
-            let known = Set(
+            var seen = Set(
                 try await connection.call { try await $0.listRunners().ok.body.json }.filter(\.online).map(\.id))
             try await newJoinCode()
             serverAvailable =
                 (try? await connection.call { try await $0.getRunnerHere().ok.body.json.available }) ?? false
+            // Until the step ends (the task is cancelled with the page): more than one machine can join.
             // ponytail: polls; follow `runner.online` on the event stream once Home keeps one open (E2-4).
-            while joined == nil {
+            while true {
                 try await Task.sleep(for: interval)
                 guard let runners = try? await connection.call({ try await $0.listRunners().ok.body.json }) else {
                     continue
                 }
-                if let new = runners.first(where: { $0.online && !known.contains($0.id) }) {
-                    joined = Machine(name: new.name, readyAgents: new.agents.filter(\.ready).map(\.name))
-                    adding = nil
+                for new in runners where new.online && !seen.contains(new.id) {
+                    seen.insert(new.id)
+                    joinedOne(Machine(id: new.id, name: new.name, readyAgents: new.agents.filter(\.ready).map(\.name)))
                 }
             }
         } catch is CancellationError {
@@ -205,8 +209,31 @@ final class SetupModel {
         }
     }
 
-    /// The ways offered: the Core's server only when it was installed for it.
-    var choices: [Adding] { serverAvailable ? [.thisMac, .server] : [.thisMac] }
+    /// A machine came online: it ends the try that was waiting for it, and the code it may have used is replaced.
+    private func joinedOne(_ machine: Machine) {
+        var machine = machine
+        machine.kind = adding
+        joined.append(machine)
+        attempt += 1
+        adding = nil
+        addStatus = nil
+        addProblem = nil
+        Task { try? await newJoinCode() }
+    }
+
+    /// What the art and the map call the joined machines: the name of one, or how many.
+    var joinedTitle: String? {
+        switch joined.count {
+        case 0: nil
+        case 1: joined[0].name
+        case let count: "\(count) machines"
+        }
+    }
+
+    /// The ways still offered: the Core's server only when it was installed for it, and neither once it joined.
+    var choices: [Adding] {
+        (serverAvailable ? [.thisMac, .server] : [.thisMac]).filter { kind in !joined.contains { $0.kind == kind } }
+    }
 
     /// Nothing is joining, and This Mac has a code ready (the server's comes from Core).
     func canAdd(_ kind: Adding) -> Bool { adding == nil && (kind == .server || joinCode != nil) }
@@ -283,7 +310,7 @@ final class SetupModel {
     /// leave the card waiting. `watchForMachine` ends the try when it does.
     private func expectMachine(_ attempt: Int, else why: String) async {
         try? await Task.sleep(for: Self.joinLimit)
-        if self.attempt == attempt, adding != nil, joined == nil { failed(why) }
+        if self.attempt == attempt, adding != nil { failed(why) }
     }
 
     private func failed(_ why: String) {
@@ -320,7 +347,7 @@ final class SetupModel {
         linkText = ""
         joinLine = nil
         joinCode = nil
-        joined = nil
+        joined = []
         adding = nil
         addStatus = nil
         addProblem = nil
@@ -363,7 +390,11 @@ extension SetupModel {
                 addStatus = "Downloading ainkrad-macos-arm64.tar.gz..."
             }
             if parts.contains("failed") { addProblem = "Couldn't download ainkrad-macos-arm64.tar.gz." }
-            if parts.contains("joined") { joined = Machine(name: "linux-box", readyAgents: ["Claude Code", "Codex"]) }
+            if parts.contains("joined") {
+                joined = [
+                    Machine(id: "server", name: "linux-box", readyAgents: ["Claude Code", "Codex"], kind: .server)
+                ]
+            }
         }
     }
 }
