@@ -50,6 +50,7 @@ struct LoginSheet: View {
         case .key: "key"
         case .waiting: "waiting"
         case .code: "code"
+        case .device: "device"
         case .done: "done"
         case .failed(let why): "failed:\(why)"
         }
@@ -60,7 +61,7 @@ struct LoginSheet: View {
         case .start: flow.adding ? "New account" : "Not logged in"
         case .key: "API key"
         case .waiting: "Signing in…"
-        case .code: "Almost there"
+        case .code, .device: "Almost there"
         case .done: "Logged in"
         case .failed: "Didn't finish"
         }
@@ -68,7 +69,7 @@ struct LoginSheet: View {
 
     private var link: CoreStepLinkState {
         switch flow.step {
-        case .waiting: .running
+        case .waiting, .device: .running
         case .done: .done
         case .failed: .cut
         default: .idle
@@ -98,6 +99,16 @@ struct LoginSheet: View {
                         .buttonStyle(CoreButtonStyle(.plain, size: .small))
                 }
             }
+        case .device(let code):
+            CoreStepText("Enter this code in the browser", line: "It's on the clipboard too.") {
+                CoreCodeField("", text: .constant(code), kind: .readOnly) {
+                    Button("Copy") {
+                        CoreClipboard.copy(code)
+                        shell.toast = ToastItem("Copied the code \(code)")
+                    }
+                    .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                }
+            }
         case .done:
             CoreStepText("Logged in to \(flow.agent.name)", line: "Every machine can use it.")
         case .failed(let why):
@@ -118,7 +129,7 @@ struct LoginSheet: View {
             cancel
             primary("Save", busy: flow.saving) { Task { await flow.saveTheKey() } }
                 .disabled(flow.key.trimmingCharacters(in: .whitespaces).isEmpty)
-        case .waiting:
+        case .waiting, .device:
             Spacer()
             cancel
         case .code:

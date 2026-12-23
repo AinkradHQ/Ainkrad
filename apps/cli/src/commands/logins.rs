@@ -146,7 +146,7 @@ fn store(
 }
 
 /// `ainkrad login <agent> --json`: the app's login, with no terminal. Says each step as a JSON
-/// line on stdout (`open`, `code`, `done`, `error`) and reads the code from stdin. Nothing the
+/// line on stdout (`open`, `device`, `code`, `done`, `error`) and reads the code from stdin. Nothing the
 /// agent prints reaches stdout: it holds the token.
 fn login_for_app(name: &str, target: &Target) -> Result<()> {
     let result = capture_for_app(name, target);
@@ -171,6 +171,10 @@ fn capture_for_app(name: &str, target: &Target) -> Result<LoginInfo> {
             Prompt::Open(url) => {
                 say(&json!({ "step": "open", "url": url }));
                 open(&url);
+                None
+            }
+            Prompt::Device(code) => {
+                say(&json!({ "step": "device", "code": code }));
                 None
             }
             Prompt::Code => {

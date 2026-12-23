@@ -1,3 +1,4 @@
+import AinkradUI
 import Foundation
 import Observation
 
@@ -61,16 +62,19 @@ final class LoginFlow: Identifiable {
     @ObservationIgnored private let launch: @MainActor () async throws(LoginLaunchError) -> any LoginProcess
     @ObservationIgnored private let saveKey: @MainActor (String) async -> LoginKeyResult
     @ObservationIgnored private let finished: @MainActor () -> Void
+    @ObservationIgnored private let copy: @MainActor (String) -> Void
 
     /// - Parameters:
     ///   - launch: makes the CLI process (or says why it can't).
     ///   - saveKey: stores an API key on Core: the account it made or replaced, or why not.
     ///   - finished: Core holds the login now.
+    ///   - copy: puts a device code on the clipboard.
     init(
         agent: LoginAgent, adding: Bool = false, replacing: String? = nil,
         launch: @escaping @MainActor () async throws(LoginLaunchError) -> any LoginProcess,
         saveKey: @escaping @MainActor (String) async -> LoginKeyResult,
-        finished: @escaping @MainActor () -> Void
+        finished: @escaping @MainActor () -> Void,
+        copy: @escaping @MainActor (String) -> Void = { CoreClipboard.copy($0) }
     ) {
         self.agent = agent
         self.adding = adding
@@ -78,6 +82,7 @@ final class LoginFlow: Identifiable {
         self.launch = launch
         self.saveKey = saveKey
         self.finished = finished
+        self.copy = copy
         if !agent.browser { machine.useKey() }
     }
 
@@ -105,6 +110,8 @@ final class LoginFlow: Identifiable {
     private func heard(_ text: String) {
         guard let line = LoginLine.parse(text) else { return }
         if case .done(_, let id, let label) = line { added = (id, label) }
+        // The browser asks for it: it goes on the clipboard, ready to paste there.
+        if case .device(let code) = line, machine.step == .waiting { copy(code) }
         switch machine.take(line) {
         // The CLI opened the browser itself; the sheet only waits.
         case .openBrowser: break

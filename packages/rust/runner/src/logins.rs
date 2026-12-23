@@ -300,6 +300,8 @@ pub enum Prompt {
     Open(String),
     /// It asks to paste a code: answer with the line to type.
     Code,
+    /// It shows a one-time code to enter in the browser (a device login, as Codex's).
+    Device(String),
 }
 
 /// As [`capture_value`], for an app with no terminal: the command runs on a pseudo-terminal (agent

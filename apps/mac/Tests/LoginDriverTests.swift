@@ -95,6 +95,24 @@ struct LoginDriverTests {
         #expect(flow.step == .failed("That code wasn't accepted."))
     }
 
+    @Test func codexShowsItsDeviceCodeUntilTheBrowserIsDone() async {
+        #expect(LoginLine.parse(#"{"step":"device","code":"AB12-CD34E"}"#) == .device("AB12-CD34E"))
+        #expect(LoginLine.parse(#"{"step":"device"}"#) == nil)
+        let fake = FakeProcess()
+        var finished = 0
+        var copied: [String] = []
+        let flow = LoginFlow(
+            agent: LoginAgent.named("codex"), launch: { fake },
+            saveKey: { _ in .saved(id: "l", label: "l") }, finished: { finished += 1 }, copy: { copied.append($0) })
+        await flow.openBrowser()
+        fake.say(#"{"step":"device","code":"AB12-CD34E"}"#)
+        #expect(copied == ["AB12-CD34E"])
+        fake.say(#"{"step":"open","url":"https://auth.openai.com/codex/device"}"#)
+        #expect(flow.step == .device("AB12-CD34E") && fake.written.isEmpty)
+        fake.say(#"{"step":"done","version":1,"id":"lgn_3","label":"river@example.com"}"#)
+        #expect(flow.step == .done && finished == 1)
+    }
+
     @Test func geminiOpensOnTheKeyStepWithNoBrowser() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(

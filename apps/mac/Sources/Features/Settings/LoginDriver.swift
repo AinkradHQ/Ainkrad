@@ -7,6 +7,8 @@ enum LoginLine: Equatable, Sendable {
     case open(URL)
     /// The agent asks for the code the browser shows: write it, then a newline, to stdin.
     case code
+    /// The agent shows a one-time code to enter in the browser (a device login, as Codex's).
+    case device(String)
     /// Core holds the login now, at this version, as the account `id` named `label`.
     case done(version: Int, id: String? = nil, label: String? = nil)
     case error(String)
@@ -20,6 +22,7 @@ enum LoginLine: Equatable, Sendable {
             let message: String?
             let id: String?
             let label: String?
+            let code: String?
         }
         guard let data = line.trimmingCharacters(in: .whitespaces).data(using: .utf8),
             let wire = try? JSONDecoder().decode(Wire.self, from: data)
@@ -30,6 +33,9 @@ enum LoginLine: Equatable, Sendable {
             else { return nil }
             return .open(url)
         case "code": return .code
+        case "device":
+            guard let code = wire.code, !code.isEmpty else { return nil }
+            return .device(code)
         case "done": return .done(version: wire.version ?? 0, id: wire.id, label: wire.label)
         case "error": return .error(wire.message ?? LoginStep.unfinished)
         default: return nil
@@ -38,9 +44,11 @@ enum LoginLine: Equatable, Sendable {
 }
 
 /// Where the agent login sheet is (the mockup's `sheet.js`): Open Browser… → waiting → the code, when the agent asks
-/// for one → done, or why it didn't finish. Claude and Codex also take an API key instead.
+/// for one, or the one to enter there → done, or why it didn't finish. Claude and Codex also take an API key instead.
 enum LoginStep: Equatable, Sendable {
     case start, key, waiting, code, done
+    /// Waiting for the browser, where the person enters this code.
+    case device(String)
     case failed(String)
 
     static let unfinished = "The browser was closed before signing in."
@@ -84,11 +92,14 @@ struct LoginMachine: Equatable, Sendable {
 
     /// A line from the CLI. Lines after the end are ignored.
     mutating func take(_ line: LoginLine) -> LoginEffect? {
-        guard step == .waiting || step == .code else { return nil }
+        guard isWaiting else { return nil }
         switch line {
         case .open(let url): return .openBrowser(url)
         case .code:
             step = .code
+            return nil
+        case .device(let code):
+            step = .device(code)
             return nil
         case .done(let version, _, _):
             step = .done
@@ -101,7 +112,15 @@ struct LoginMachine: Equatable, Sendable {
 
     /// The CLI ended. Without a done or an error first, the login didn't finish.
     mutating func ended() {
-        if step == .waiting || step == .code { step = .failed(LoginStep.unfinished) }
+        if isWaiting { step = .failed(LoginStep.unfinished) }
+    }
+
+    /// The CLI runs and the sheet waits on it, or on the person.
+    private var isWaiting: Bool {
+        switch step {
+        case .waiting, .code, .device: true
+        default: false
+        }
     }
 }
 

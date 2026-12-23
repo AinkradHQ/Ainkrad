@@ -79,7 +79,7 @@ pub(super) fn run_on_pty(
     let (mut text, mut raw) = (String::new(), Vec::new());
     // Each is asked once: a terminal UI draws its screen again and again. `typed_at`: where the
     // text stood when the code was typed, so only what follows can say it was refused.
-    let (mut opened, mut answered, mut typed_at) = (false, false, 0);
+    let (mut opened, mut answered, mut typed_at, mut shown) = (false, false, 0, false);
     let mut chunk = [0u8; 4096];
     loop {
         let read = match master.read(&mut chunk) {
@@ -101,6 +101,11 @@ pub(super) fn run_on_pty(
                 return Err(Error::Login(why));
             }
             continue;
+        }
+        // Before the browser opens, so the code is on the sheet when the page asks for it.
+        if !shown && let Some(code) = device_code(&text) {
+            shown = true;
+            on(Prompt::Device(code));
         }
         if !opened && let Some(url) = first_url(&text) {
             opened = true;
@@ -157,6 +162,22 @@ fn refused(after_code: &str) -> Option<String> {
     } else {
         why.to_owned()
     })
+}
+
+/// A one-time code to type in the browser, under the line that asks for it. Codex: "Enter this
+/// one-time code (expires in 15 minutes)", then the code on its own line.
+#[allow(
+    clippy::expect_used,
+    reason = "a constant pattern; the login tests compile it"
+)]
+static DEVICE_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)enter (?:this|the)[^\n]*code[^\n]*\n\s*(?-i:([A-Z0-9]{4,5}-[A-Z0-9]{4,5}))\s")
+        .expect("a valid pattern")
+});
+
+/// The device code, once all of it has been printed.
+fn device_code(text: &str) -> Option<String> {
+    Some(DEVICE_CODE.captures(text)?.get(1)?.as_str().to_owned())
 }
 
 /// A web address.
@@ -271,6 +292,19 @@ mod tests {
         assert_eq!(shown_part(b"link \x1b]8;;https://x\x07"), 20);
         // Joined back, a split escape still strips.
         assert_eq!(plain("Paste \x1b[1mcode\x1b[0m:"), "Paste code:");
+    }
+
+    #[test]
+    fn a_device_code_is_read_once_it_is_whole() {
+        // What Codex 0.166 prints, with a made-up code.
+        let screen = "1. Open this link in your browser and sign in to your account\n   \
+            https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   ";
+        assert_eq!(
+            device_code(&format!("{screen}AB12-CD34E\n\nContinue")).as_deref(),
+            Some("AB12-CD34E")
+        );
+        assert_eq!(device_code(&format!("{screen}AB12-CD")), None);
+        assert_eq!(device_code("Paste code here if prompted >"), None);
     }
 
     #[test]
