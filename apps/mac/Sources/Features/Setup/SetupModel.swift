@@ -31,7 +31,7 @@ final class SetupModel {
         let name: String
         let readyAgents: [String]
         /// The one-click way it came through: that choice isn't offered again. Nil for another computer.
-        var kind: Adding?
+        let kind: Adding?
     }
 
     @ObservationIgnored private let account: CoreAccount
@@ -199,7 +199,7 @@ final class SetupModel {
                 }
                 for new in runners where new.online && !seen.contains(new.id) {
                     seen.insert(new.id)
-                    joinedOne(Machine(id: new.id, name: new.name, readyAgents: new.agents.filter(\.ready).map(\.name)))
+                    joinedOne(new)
                 }
             }
         } catch is CancellationError {
@@ -210,10 +210,9 @@ final class SetupModel {
     }
 
     /// A machine came online: it ends the try that was waiting for it, and the code it may have used is replaced.
-    private func joinedOne(_ machine: Machine) {
-        var machine = machine
-        machine.kind = adding
-        joined.append(machine)
+    private func joinedOne(_ runner: Runner) {
+        let agents = runner.agents.filter(\.ready).map(\.name)
+        joined.append(Machine(id: runner.id, name: runner.name, readyAgents: agents, kind: adding))
         attempt += 1
         adding = nil
         addStatus = nil
