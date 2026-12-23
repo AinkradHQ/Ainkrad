@@ -39,6 +39,8 @@ pub fn routes(route: &mut Router) {
             route.get("/events", events::index);
             route.get("/events/stream", events::stream);
             route.get("/runners", runners::index);
+            route.get("/runners/here", runners::here);
+            route.post("/runners/here", runners::join_here);
             route.patch("/runners/{device}", runners::update);
             route.get("/github", github::index);
             route.patch("/github/{id}", github::update);

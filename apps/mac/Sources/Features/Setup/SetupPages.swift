@@ -160,23 +160,10 @@ struct PairPage: View {
 struct MachinePage: View {
     let coreName: String?
     @Environment(SetupModel.self) private var setup
+    @State private var otherComputer = false
 
     var body: some View {
         SetupHeader("Connected to \(coreName ?? "your Core")", "Now add a machine. Machines run your AI Sessions.")
-        VStack(alignment: .leading, spacing: Space.s1) {
-            CoreFieldLabel("On a Linux server or a Mac, run")
-            if let line = setup.joinLine {
-                CoreCommand(line)
-                Text("Works once, for \(SetupProblem.codeLifetime).").coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(GlassInk.tertiary).padding(.top, Space.s1)
-            } else if setup.joinFailed {
-                CoreNotice(
-                    symbol: "exclamationmark.triangle.fill", title: "Couldn’t make a join line.",
-                    text: "Add a machine later from Machines.", tone: .caution)
-            } else {
-                CoreSkeleton(coreShape(Radius.control)).frame(height: 40)
-            }
-        }
         if let machine = setup.joined {
             CoreSuggestion(symbol: "checkmark", title: "\(machine.name) joined", look: .done) {
                 HStack(spacing: Space.s1) {
@@ -185,10 +172,19 @@ struct MachinePage: View {
             } trailing: {
                 EmptyView()
             }
-        } else if !setup.joinFailed {
-            CoreSuggestion(
-                symbol: "cpu", title: "Waiting for the machine…", detail: "It shows here as soon as it joins.",
-                look: .waiting)
+        } else if setup.joinFailed {
+            CoreNotice(
+                symbol: "exclamationmark.triangle.fill", title: "Couldn’t make a join code.",
+                text: "Add a machine later from Machines.", tone: .caution)
+        } else {
+            VStack(spacing: Space.s2) {
+                ForEach(setup.choices, id: \.self) { choice($0) }
+            }
+            if let problem = setup.addProblem {
+                CoreNotice(
+                    symbol: "exclamationmark.triangle.fill", title: "It didn’t join.", text: problem, tone: .caution)
+            }
+            other
         }
         SetupFooter {
             EmptyView()
@@ -201,6 +197,35 @@ struct MachinePage: View {
             }
         }
         .task { await setup.watchForMachine() }
+    }
+
+    /// One way to add a machine: an offer with Add, then its live status while it joins.
+    private func choice(_ kind: SetupModel.Adding) -> some View {
+        let running = setup.adding == kind
+        return CoreSuggestion(
+            symbol: kind.symbol, title: running ? kind.addingTitle : kind.title,
+            detail: running ? (setup.addStatus ?? kind.detail) : kind.detail, look: running ? .waiting : .offer
+        ) {
+            if !running {
+                Button("Add") { Task { await setup.add(kind) } }.buttonStyle(CoreButtonStyle(.secondary))
+                    .disabled(!setup.canAdd(kind))
+            }
+        }
+    }
+
+    /// The command, for a computer the app can't reach: out of the way until asked for.
+    @ViewBuilder private var other: some View {
+        if otherComputer, let line = setup.joinLine {
+            VStack(alignment: .leading, spacing: Space.s1) {
+                CoreFieldLabel("On another Linux server or Mac, run")
+                CoreCommand(line)
+                Text("Works once, for \(SetupProblem.codeLifetime).").coreFont(size: MacTextSize.detail)
+                    .foregroundStyle(GlassInk.tertiary).padding(.top, Space.s1)
+            }
+        } else {
+            Button("Other computer…") { otherComputer = true }.buttonStyle(CoreButtonStyle(.plain))
+                .disabled(setup.joinLine == nil)
+        }
     }
 }
 
@@ -300,6 +325,36 @@ private struct SetupFooter<Leading: View, Primary: View>: View {
             leading
             Spacer(minLength: Space.s2)
             primary
+        }
+    }
+}
+
+extension SetupModel.Adding {
+    var title: String {
+        switch self {
+        case .thisMac: "This Mac"
+        case .server: "The Core’s server"
+        }
+    }
+
+    var addingTitle: String {
+        switch self {
+        case .thisMac: "Adding this Mac…"
+        case .server: "Adding the Core’s server…"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .thisMac: "Runs AI Sessions while this Mac is awake."
+        case .server: "Always on. Runs as its own user, apart from the Core."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .thisMac: "laptopcomputer"
+        case .server: "server.rack"
         }
     }
 }

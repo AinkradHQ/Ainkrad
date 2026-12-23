@@ -172,6 +172,23 @@ pub struct PairCode {
     pub install: Option<String>,
 }
 
+/// `GET` and `POST /api/runners/here`: whether the server Core runs on can join as a machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunnerHere {
+    /// `ainkrad core install` set the server up to join (its own `ainkrad-machine` user).
+    pub available: bool,
+}
+
+/// The ticket Core leaves for the server's join service (`MACHINE_HERE_FILE`): read by
+/// `ainkrad core machine-here`, which joins the server as a machine with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MachineTicket {
+    /// Core's address, as machines reach it.
+    pub core: String,
+    /// A one-time machine code.
+    pub code: String,
+}
+
 /// `PATCH /api/devices/{id}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rename {

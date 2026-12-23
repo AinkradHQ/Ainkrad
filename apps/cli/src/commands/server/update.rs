@@ -5,6 +5,7 @@ use std::path::Path;
 use ainkrad_runner::Result;
 
 use super::files::{BIN, PREVIOUS, UNIT};
+use super::machine_here;
 use super::release::{build, hash, put, take};
 use super::system::{Steps, core_says, fail, io, ready, remove, run};
 use super::{answers, backup, command, installed, migrations, shown, unpack_in};
@@ -24,6 +25,7 @@ pub fn update(from: &Path, dry: bool) -> Result<()> {
     let before = build(old).unwrap_or_else(|_| "(one that doesn't run)".into());
     if hash(&offer.core)? == hash(old)? {
         command(&steps, &offer)?;
+        own_machine(&steps)?;
         println!("Core is {before} already.");
         return Ok(());
     }
@@ -57,6 +59,7 @@ pub fn update(from: &Path, dry: bool) -> Result<()> {
         return Err(put_back(&error.to_string(), &before, had, &saved));
     }
     command(&steps, &offer)?;
+    own_machine(&steps)?;
     if dry {
         println!("Nothing was changed. Run it without --dry-run to do this.");
         return Ok(());
@@ -65,6 +68,17 @@ pub fn update(from: &Path, dry: bool) -> Result<()> {
         "Core is {} now. The backup from before: {saved}",
         offer.build
     );
+    Ok(())
+}
+
+/// The server's own machine after an update: set up if this install predates it, and moved to the
+/// new `ainkrad`. A new setting in Core's `.env` needs Core restarted to be read.
+fn own_machine(steps: &Steps) -> Result<()> {
+    if machine_here::update(steps)? {
+        steps.step("restart Core to read its new setting", || {
+            run("systemctl", &["restart", UNIT]).map(drop)
+        })?;
+    }
     Ok(())
 }
 

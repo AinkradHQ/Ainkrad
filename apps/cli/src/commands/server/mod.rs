@@ -7,6 +7,7 @@ mod bar;
 mod domain;
 mod files;
 mod key;
+mod machine_here;
 mod release;
 mod restore;
 mod services;
@@ -48,10 +49,15 @@ pub struct Install {
     pub dry_run: bool,
 }
 
+/// `ainkrad core machine-here`: the server's join service acting on Core's ticket.
+pub fn machine_here() -> Result<()> {
+    machine_here::join()
+}
+
 /// `sudo ainkrad core install`.
 pub fn install(asked: &Install) -> Result<()> {
     ready("install")?;
-    let steps = Steps::live(asked.dry_run, 15);
+    let steps = Steps::live(asked.dry_run, 16);
     let env = read(ENV)?;
     let domain = the_domain(asked.domain.as_deref(), env.as_deref())?;
     let offer = offered(asked.from.as_deref(), asked.dry_run)?;
@@ -99,6 +105,7 @@ pub fn install(asked: &Install) -> Result<()> {
     changed |= settings(&steps, env.as_deref(), &domain, key)?;
     migrate(&steps, new_core.is_some())?;
     changed |= unit(&steps)?;
+    changed |= machine_here::set_up(&steps)?;
     if changed || !active(UNIT) || !works("systemctl", &["is-enabled", "--quiet", UNIT]) {
         steps.step("start Core, now and at every boot", || {
             run("systemctl", &["enable", UNIT])?;

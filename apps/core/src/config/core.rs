@@ -26,6 +26,10 @@ pub struct Core {
     /// Now's backups are kept apart, and restore's safety copies are never deleted.
     #[env("BACKUP_KEEP", default = 7)]
     pub backup_keep: u32,
+    /// Where Core leaves the ticket that joins its own server as a machine (`POST /runners/here`).
+    /// `ainkrad core install` sets it, with the service that acts on it. Empty: not available.
+    #[env("MACHINE_HERE_FILE", default = "")]
+    pub machine_here_file: String,
     /// The UTC hour (0-23) of the daily backup; 24 or more turns it off.
     #[env("BACKUP_HOUR", default = 3)]
     pub backup_hour: u32,
