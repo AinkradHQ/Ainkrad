@@ -1,5 +1,5 @@
 //! A machine's presence as Core stores it: online on `hello` (with what it reported), offline
-//! when its link ends, and its slots, set over the link.
+//! when its link ends, and its slots and missing agents, set over the link.
 
 use ainkrad_protocol::link::{Down, Up};
 use laravel::db;
@@ -24,6 +24,29 @@ pub async fn set_slots(device: Device, slots: u32) -> laravel::Result<Device> {
     if !reply.ok {
         tracing::warn!(runner = %device.id, error = ?reply.error, "the machine couldn't change its slots");
         return Err(problem(409, "The machine couldn't save its slots."));
+    }
+    Device::find(&device.id)
+        .await?
+        .ok_or_else(|| problem(404, "Machine not found."))
+}
+
+/// Asks the linked machine to install a missing agent. It says hello with the agent `installing`
+/// before it answers, so the machine comes back as stored from that hello; the install goes on in
+/// the background and ends with another hello.
+pub async fn install_agent(device: Device, agent: String) -> laravel::Result<Device> {
+    let hub = laravel::resolve::<Hub>().await?;
+    let reply = hub
+        .request(&device.id, |req| Down::AgentInstall { req, agent })
+        .await
+        .map_err(|why| match why {
+            NoReply::Offline => problem(503, "That machine isn't connected."),
+            NoReply::Timeout => problem(504, "The machine didn't answer in time. Try again."),
+        })?;
+    if !reply.ok {
+        return Err(problem(
+            409,
+            "That agent isn't missing on this machine, or it is being installed already.",
+        ));
     }
     Device::find(&device.id)
         .await?

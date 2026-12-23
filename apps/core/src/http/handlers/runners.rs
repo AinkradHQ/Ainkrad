@@ -45,6 +45,20 @@ pub async fn join_here(
     ))
 }
 
+/// `POST /api/runners/{device}/agents/{agent}/install`: install an agent the machine is missing.
+pub async fn install_agent(
+    Params((device, agent)): Params<(String, String)>,
+) -> laravel::Result<(StatusCode, Json<api::Runner>)> {
+    let Some(device) = Device::find(&device)
+        .await?
+        .filter(|device| device.kind == Kind::Runner && device.revoked_at.is_none())
+    else {
+        return Err(problem(404, "Machine not found."));
+    };
+    let runner = hub::install_agent(device, agent).await?;
+    Ok((StatusCode::ACCEPTED, Json(runner.to_runner(true))))
+}
+
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Slots {

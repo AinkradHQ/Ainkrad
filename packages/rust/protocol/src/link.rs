@@ -336,6 +336,16 @@ pub enum Down {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
     },
+    /// Install a missing agent (one its hello marks `installable`) in the background. The machine
+    /// says [`Up::Hello`] with it `installing`, answers with [`Up::Reply`], and says hello again
+    /// once it is done.
+    #[serde(rename = "agent.install")]
+    AgentInstall {
+        /// Echoed in the reply.
+        req: u64,
+        /// The agent's id, like `gemini`.
+        agent: String,
+    },
     /// Run `slots` sessions at once from now on, and keep it in `config.toml`. The machine says
     /// [`Up::Hello`] again with the new count, then answers with [`Up::Reply`].
     #[serde(rename = "runner.slots")]

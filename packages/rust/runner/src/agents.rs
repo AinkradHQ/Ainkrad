@@ -16,6 +16,7 @@ use ainkrad_redact::Redactor;
 
 use crate::acp::Agent;
 use crate::state::{AgentConfig, Config};
+use crate::tools;
 
 /// How long an agent gets to start and open a session. `npx` may download it the first time.
 const START: Duration = Duration::from_secs(60);
@@ -32,25 +33,43 @@ pub async fn probe_all(config: &Config, dir: &Path) -> Vec<AgentInfo> {
     futures_util::future::join_all(probes).await
 }
 
-async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
+/// Probes one agent, as after installing it.
+pub async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
     let log = dir.join("logs").join(format!("probe-{id}.log"));
     let cwd = dir.join("probe").join(id);
+    let mut installable = false;
     // Its last stderr line goes to Core: mask it like every row.
     let (offers, error) = match check(agent, &cwd, &log).await {
         Ok(offers) => (offers, None),
-        Err(why) => (
-            Offers::default(),
-            Some(Redactor::new().text(&why).into_owned()),
-        ),
+        Err(failed) => {
+            installable = failed.missing && tools::packages(id).is_some();
+            let why = if installable {
+                "Not installed on this machine.".to_owned()
+            } else {
+                failed.why
+            };
+            (
+                Offers::default(),
+                Some(Redactor::new().text(&why).into_owned()),
+            )
+        }
     };
     AgentInfo {
         id: id.to_owned(),
         name: agent.name.clone(),
         ready: error.is_none(),
         error,
+        installable,
+        installing: false,
         modes: offers.modes,
         models: offers.models,
     }
+}
+
+/// Why an agent isn't ready, and whether its program wasn't found at all.
+struct Failed {
+    why: String,
+    missing: bool,
 }
 
 /// What an agent offers a new session: its modes and models, each with the one it starts in first.
@@ -116,32 +135,45 @@ fn first(mut list: Vec<Choice>, current: Option<&str>) -> Vec<Choice> {
     list
 }
 
-async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, String> {
-    std::fs::create_dir_all(cwd)
-        .map_err(|e| format!("Couldn't make a folder to try it in: {e}"))?;
-    let result = run(config, cwd, log).await;
-    result.map_err(|why| match last_line(log) {
-        Some(line) if !why.ends_with('.') => format!("{why}: {line}"),
-        Some(line) => format!("{why} It said: {line}"),
-        None => why,
+async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, Failed> {
+    std::fs::create_dir_all(cwd).map_err(|e| Failed {
+        why: format!("Couldn't make a folder to try it in: {e}"),
+        missing: false,
+    })?;
+    let mut agent = match Agent::spawn(&config.command, cwd, &BTreeMap::new(), log) {
+        Ok(agent) => agent,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let program = config.command.first().map_or("", String::as_str);
+            return Err(Failed {
+                why: format!(
+                    "`{program}` isn't installed, or isn't on the machine service's PATH."
+                ),
+                missing: true,
+            });
+        }
+        Err(e) => {
+            return Err(Failed {
+                why: format!("It didn't start: {e}"),
+                missing: false,
+            });
+        }
+    };
+    run(&mut agent, config, cwd).await.map_err(|why| Failed {
+        why: match last_line(log) {
+            Some(line) if !why.ends_with('.') => format!("{why}: {line}"),
+            Some(line) => format!("{why} It said: {line}"),
+            None => why,
+        },
+        missing: false,
     })
 }
 
-async fn run(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, String> {
-    let mut agent =
-        Agent::spawn(&config.command, cwd, &BTreeMap::new(), log).map_err(|e| {
-            match (e.kind(), config.command.first()) {
-                (std::io::ErrorKind::NotFound, Some(program)) => {
-                    format!("`{program}` isn't installed, or isn't on the machine service's PATH.")
-                }
-                _ => format!("It didn't start: {e}"),
-            }
-        })?;
+async fn run(agent: &mut Agent, config: &AgentConfig, cwd: &Path) -> Result<Offers, String> {
     let deadline = Instant::now() + START;
     let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
-    call(&mut agent, "initialize", init, deadline).await?;
+    call(agent, "initialize", init, deadline).await?;
     let session = call(
-        &mut agent,
+        agent,
         "session/new",
         json!({ "cwd": cwd, "mcpServers": [] }),
         deadline,

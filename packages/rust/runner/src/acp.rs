@@ -42,6 +42,8 @@ impl Agent {
                     .iter()
                     .filter_map(|key| std::env::var(key).ok().map(|value| (*key, value))),
             )
+            // What the machine installed itself (`tools`) comes first.
+            .env("PATH", crate::tools::path())
             .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

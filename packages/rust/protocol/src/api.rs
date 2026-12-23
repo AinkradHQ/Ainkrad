@@ -301,6 +301,12 @@ pub struct AgentInfo {
     /// Why it is not ready, in one sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Its program is missing, and the machine can install it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub installable: bool,
+    /// The machine is installing it now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub installing: bool,
     /// The modes it offers (ACP `availableModes`), the one a new session starts in first. Empty when unknown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modes: Vec<Choice>,
