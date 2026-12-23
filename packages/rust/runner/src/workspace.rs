@@ -170,8 +170,15 @@ impl Workspace {
                 &self.online(Some(session)),
             )?;
         }
-        self.fetch(&repo, &self.online(Some(session)))?;
-        git(&repo, ["remote", "set-head", "origin", "--auto"])?;
+        let online = self.online(Some(session));
+        self.fetch(&repo, &online)?;
+        // `set-head --auto` asks GitHub too: it needs the token as much as the fetch does.
+        run(
+            &repo,
+            ["remote", "set-head", "origin", "--auto"],
+            &[0],
+            &online,
+        )?;
         let start = format!("origin/{base}");
         let found = run(
             &repo,
