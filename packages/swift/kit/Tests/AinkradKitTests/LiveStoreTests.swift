@@ -105,7 +105,7 @@ struct LiveStoreTests {
     private func project(_ id: String, _ name: String, at minute: Int) -> Project {
         let at = Date(timeIntervalSince1970: 1_800_000_000 + Double(minute) * 60)
         return Project(
-            id: id, name: name, repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: at, updatedAt: at)
+            id: id, name: name, repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at)
     }
 
     private func event(_ kind: String, _ project: Project, at minute: Int = 0) throws -> Event {
