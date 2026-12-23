@@ -7,6 +7,7 @@ import Foundation
 struct SessionDraft {
     var text = ""
     var project: String?
+    /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?
     var agent: String?
     /// The mode picked, by the agent's own id; nil starts it in the agent's own first mode.
@@ -25,24 +26,21 @@ struct SessionDraft {
         return last ?? stores.projects.records.first
     }
 
-    /// The machine it runs on: the one picked, else Settings' machine while it is online, else the project's own while it
-    /// is online, else the first online one with an agent ready, else the project's own (it waits for it).
-    func runner(in stores: CoreStores) -> Runner? {
-        if let runner, let picked = stores.runners[runner] { return picked }
+    /// The machine the person chose (picked here, or Settings' while it is online), which Core keeps; nil lets Core pick
+    /// one that fits.
+    func pinned(in stores: CoreStores) -> Runner? {
+        if let runner { return stores.runners[runner] }
         if let id = preset.machine, let preferred = stores.runners[id], preferred.online { return preferred }
-        let own = project(in: stores)?.runnerId.flatMap { stores.runners[$0] }
-        if let own, own.online { return own }
-        let ready = stores.runners.records.first { $0.online && $0.agents.contains(where: \.ready) }
-        return ready ?? own ?? stores.runners.records.first(where: \.online) ?? stores.runners.records.first
+        return nil
     }
 
-    /// Why it runs somewhere other than the project's own machine, or nil when it doesn't.
-    func runnerReason(in stores: CoreStores) -> String? {
-        guard runner == nil, preset.machine.flatMap({ stores.runners[$0] })?.online != true,
-            let own = project(in: stores)?.runnerId.flatMap({ stores.runners[$0] }), !own.online,
-            let chosen = runner(in: stores), chosen.id != own.id
-        else { return nil }
-        return "\(own.name) is offline, so it runs on \(chosen.name)."
+    /// The machine it likely runs on, for the composer's choices: the pinned one, else the first online one with an
+    /// agent ready, else any online one, else the first (it waits for it). Core picks among the online ones when nothing
+    /// is pinned.
+    func runner(in stores: CoreStores) -> Runner? {
+        if let pinned = pinned(in: stores) { return pinned }
+        let ready = stores.runners.records.first { $0.online && $0.agents.contains(where: \.ready) }
+        return ready ?? stores.runners.records.first(where: \.online) ?? stores.runners.records.first
     }
 
     /// The modes the chosen agent offers, its own first mode first; empty when its machine hasn't said.
@@ -79,9 +77,24 @@ struct SessionDraft {
         return preset.model.pick(in: offered)
     }
 
-    /// The agents that machine can run now.
+    /// Whether Core would refuse a start for want of a machine: none is pinned and none is online. (A pinned machine
+    /// that is offline is fine: the session waits for it.)
+    func noMachineOnline(in stores: CoreStores) -> Bool {
+        pinned(in: stores) == nil && !stores.runners.records.contains(where: \.online)
+    }
+
+    /// The agents it can start with now, as Core would allow: ready on the machine and with a usable account in Core
+    /// (`MachineFacts.agents`). The pinned machine's, else the union over the online machines (Core picks one that has
+    /// the agent); with none online, those of the machine shown (a start is refused until one connects).
     func agents(in stores: CoreStores) -> [Components.Schemas.AgentInfo] {
-        runner(in: stores)?.agents.filter(\.ready) ?? []
+        let accounts = stores.logins.records.map(LoginAccount.init)
+        func ready(_ machines: [Runner]) -> [Components.Schemas.AgentInfo] {
+            var seen = Set<String>()
+            return machines.flatMap { MachineFacts.agents($0, accounts: accounts).filter(\.ready) }
+                .filter { seen.insert($0.id).inserted }
+        }
+        let found = ready(pinned(in: stores).map { [$0] } ?? stores.runners.records.filter(\.online))
+        return found.isEmpty ? ready(runner(in: stores).map { [$0] } ?? []) : found
     }
 
     /// The agent it uses: the one picked if that machine has it, else Settings' default if it has that, else the

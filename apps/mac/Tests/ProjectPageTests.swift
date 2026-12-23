@@ -153,7 +153,7 @@ struct ProjectPageTests {
     private func atlas(webDefault: String = "main") -> Project {
         let at = Date(timeIntervalSince1970: 0)
         return Project(
-            id: "p1", name: "Atlas", repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: at, updatedAt: at,
+            id: "p1", name: "Atlas", repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at,
             repos: [
                 .init(id: "r0", name: "api", repoUrl: "https://github.com/o/api", defaultBranch: "main", position: 0),
                 .init(

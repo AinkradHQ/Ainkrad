@@ -5,7 +5,7 @@ typealias GitHubRepo = Operations.ListGithubRepos.Output.Ok.Body.JsonPayloadPayl
 typealias GitHubBranches = Operations.ListGithubBranches.Output.Ok.Body.JsonPayload
 
 /// New Project while it is being filled in (Ahmed, 2026-12-12, the mockup's two-step sheet): 1) pick one or more repos,
-/// by search or by a pasted GitHub link; 2) confirm the name, the machine and each repo's default branch.
+/// by search or by a pasted GitHub link; 2) confirm the name and each repo's default branch.
 struct NewProjectDraft: Equatable {
     enum Step: Equatable { case repos, confirm }
 
@@ -43,7 +43,6 @@ struct NewProjectDraft: Equatable {
     private(set) var picks: [Pick] = []
     /// Filled from the picks' names; the person can change it on the second step.
     var name = ""
-    var runnerID: String?
     /// Settings → Projects → Base branch: picked for a repo that has it, in place of GitHub's default.
     var preferredBase: String?
     /// Each picked repo's branches by full name, kept while the sheet is open.
@@ -151,15 +150,14 @@ struct NewProjectDraft: Equatable {
         return "\(head)\(failed) wasn't added: \(why)"
     }
 
-    /// The create request: the name, the machine, and each repo with its branch (left out when empty).
+    /// The create request: the name and each repo with its branch (left out when empty).
     var request: Operations.CreateProject.Input.Body.JsonPayload {
         .init(
             name: trimmedName,
             repos: picks.map { pick in
                 let branch = pick.branch.trimmingCharacters(in: .whitespaces)
                 return .init(url: pick.url, defaultBranch: branch.isEmpty ? nil : branch)
-            },
-            runnerId: runnerID)
+            })
     }
 
     // MARK: Reading the field

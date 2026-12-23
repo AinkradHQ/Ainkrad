@@ -239,7 +239,7 @@ extension Prefs.Alert {
         case .finished: "An AI Session finished"
         case .failed: "An AI Session failed or stopped"
         case .machineOffline: "A machine goes offline"
-        case .agentLoggedOut: "An agent logs out on a machine"
+        case .agentLoggedOut: "An agent stops working on a machine"
         }
     }
 
@@ -253,7 +253,7 @@ extension Prefs.Alert {
         case .failed: .init(title: "Stopped", line: "Update dependencies · lab-box", tone: .critical)
         case .machineOffline: .init(title: "lab-box went offline", line: "2 AI Sessions paused", tone: .critical)
         case .agentLoggedOut:
-            .init(title: "Codex logged out", line: "on lab-box · it uses its own login now", tone: .caution)
+            .init(title: "Codex stopped working", line: "on lab-box · see why in Machines", tone: .caution)
         }
     }
 }

@@ -83,6 +83,9 @@ impl Sessions {
         let mut redactor = Redactor::new();
         redactor.known("machine_token", token);
         let (outbox, restored) = Outbox::open(dir, up.clone());
+        let kept: Vec<&str> = restored.iter().map(|(id, _)| id.as_str()).collect();
+        crate::logins::forget_all_but(dir, &kept);
+        crate::github::forget_all_but(dir, &kept);
         let config_slots = config.max_sessions.max(1);
         let shared = Arc::new(Shared {
             dir: dir.to_owned(),
@@ -213,11 +216,16 @@ impl Sessions {
                 repo,
                 branch,
                 message,
+                github,
             } => {
                 let shared = self.shared();
-                tokio::spawn(requests::push(
-                    shared, req, session_id, repo, branch, message,
-                ));
+                let to = requests::Push {
+                    repo,
+                    branch,
+                    message,
+                    github,
+                };
+                tokio::spawn(requests::push(shared, req, session_id, to));
             }
             _ => {}
         }

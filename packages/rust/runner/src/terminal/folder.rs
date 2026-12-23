@@ -9,9 +9,15 @@ use ainkrad_protocol::link::term::Folder;
 
 use crate::workspace::Workspace;
 
-/// The folder for `folder`. A project's clone or fetch that stalls for `within` gives up (and
-/// the git lock with it).
-pub(super) fn resolve(dir: &Path, folder: &Folder, within: Duration) -> Result<PathBuf, String> {
+/// The folder for `folder`. A project's checkout uses the GitHub token Core sent for terminal
+/// `term` (see [`github`]); its clone or fetch that stalls for `within` gives up (and the git
+/// lock with it).
+pub(super) fn resolve(
+    dir: &Path,
+    folder: &Folder,
+    term: &str,
+    within: Duration,
+) -> Result<PathBuf, String> {
     let workspace = Workspace::at(dir);
     match folder {
         Folder::Home => std::env::var_os("HOME")
@@ -38,9 +44,19 @@ pub(super) fn resolve(dir: &Path, folder: &Folder, within: Duration) -> Result<P
             let id = ProjectId::parse(id.as_str()).ok_or("That isn't a project id.")?;
             let key = format!("terminals/{id}/{}", plain_name(repo)?);
             workspace
-                .prepare_project(&key, url, base, within)
+                .prepare_project(&key, url, base, term, within)
                 .map_err(|e| e.to_string())
         }
+    }
+}
+
+/// The GitHub folder a terminal's git uses: its own for a project (Core's token in `open`), its
+/// session's for a session's folder; none in Home, which keeps the machine's own setup.
+pub(super) fn github(dir: &Path, folder: &Folder, term: &str) -> Option<PathBuf> {
+    match folder {
+        Folder::Home => None,
+        Folder::Project { .. } => Some(crate::github::folder(dir, term)),
+        Folder::Session { id, .. } => Some(crate::github::folder(dir, id.as_str())),
     }
 }
 

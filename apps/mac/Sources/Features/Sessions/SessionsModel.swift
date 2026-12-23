@@ -108,9 +108,13 @@ final class SessionsModel {
             problem = "Add a project first: an AI Session works in one."
             return
         }
-        let runner = draft.runner(in: stores)?.id
+        guard !draft.noMachineOnline(in: stores) else {
+            problem = "No machine is online. An AI Session can start once a machine connects."
+            return
+        }
+        let runner = draft.pinned(in: stores)?.id
         guard let agent = draft.agent(in: stores) else {
-            problem = "That machine has no agent ready. Set one up on it, or pick another machine."
+            problem = "No agent is ready to start. Add an account in Settings, or set an agent up on a machine."
             return
         }
         let mode = draft.startMode(in: stores)

@@ -51,7 +51,7 @@ async fn linked(core: &str, token: &str, marks: Value) -> (Socket, Vec<Ack>) {
         .headers_mut()
         .insert("authorization", format!("Bearer {token}").parse().unwrap());
     let mut socket = tokio_tungstenite::connect_async(request).await.unwrap().0;
-    let hello = json!({ "t": "hello", "version": "1", "platform": "linux-x64", "agents": [], "sessions": marks });
+    let hello = json!({ "t": "hello", "version": "1", "platform": "linux-x64", "agents": [{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }], "sessions": marks });
     socket.send(Message::text(hello.to_string())).await.unwrap();
     let Down::Welcome { ack, .. } = next(&mut socket).await else {
         panic!("no welcome")

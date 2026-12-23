@@ -100,12 +100,42 @@ struct SessionListTests {
         #expect(draft.project(in: stores)?.id == "p1")
     }
 
-    @MainActor @Test func anOfflineProjectMachineHandsTheStartToAnOnlineOneAndSaysWhy() {
+    @MainActor @Test func theComposerOffersTheUnionOfOnlineMachinesAgentsCoreCanUse() {
+        let stores = CoreStores()
+        let claude = Components.Schemas.AgentInfo(id: "claude", name: "Claude Code", ready: true, needsLogin: true)
+        let codex = Components.Schemas.AgentInfo(id: "codex", name: "Codex", ready: true)
+        func machine(_ id: String, online: Bool, _ agents: [Components.Schemas.AgentInfo]) -> Runner {
+            Runner(id: id, name: id, platform: "macos", online: online, agents: agents, version: nil, lastSeenAt: nil)
+        }
+        stores.runners.load([
+            machine("a", online: true, [claude, codex]), machine("b", online: true, [codex]),
+            machine("c", online: false, [claude]),
+        ])
+        var draft = SessionDraft()
+        // Claude needs an account Core doesn't hold: only Codex, once.
+        #expect(draft.agents(in: stores).map(\.id) == ["codex"])
+        stores.logins.load([
+            Login(
+                id: "l", agent: "claude", label: "me", priority: 1, state: .ready, limitedUntil: nil,
+                kind: .subscription, version: 1, updatedAt: .now, updatedBy: "dev")
+        ])
+        #expect(draft.agents(in: stores).map(\.id) == ["claude", "codex"])
+        // A pinned machine offers only its own.
+        draft.runner = "b"
+        #expect(draft.agents(in: stores).map(\.id) == ["codex"])
+        #expect(!draft.noMachineOnline(in: stores))
+        // Nothing online and nothing pinned: Core would refuse.
+        stores.runners.load([machine("c", online: false, [claude])])
+        draft.runner = ""
+        #expect(draft.noMachineOnline(in: stores))
+    }
+
+    @MainActor @Test func coreGetsTheStartUnlessAMachineIsPicked() {
         let stores = CoreStores()
         let at = Date(timeIntervalSince1970: 0)
         stores.projects.load([
             Project(
-                id: "p", name: "Orbit", repoUrl: nil, defaultBranch: nil, runnerId: "off", createdAt: at, updatedAt: at)
+                id: "p", name: "Orbit", repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at)
         ])
         let claude = Components.Schemas.AgentInfo(
             id: "claude", name: "Claude Code", ready: true,
@@ -120,7 +150,8 @@ struct SessionListTests {
         ])
         var draft = SessionDraft()
         #expect(draft.runner(in: stores)?.id == "on")
-        #expect(draft.runnerReason(in: stores) == "studio is offline, so it runs on laptop.")
+        // Nothing pinned: Core picks the machine.
+        #expect(draft.pinned(in: stores) == nil)
         // The agent's own modes; a mode it lacks falls back to its own first.
         #expect(draft.modes(in: stores).map(\.name) == ["Manual", "Plan"])
         draft.mode = "acceptEdits"
@@ -144,10 +175,13 @@ struct SessionListTests {
         #expect(stores.slots(of: busy) == "all 2 busy, it waits")
         stores.sessions.load([session("w", "p1", .working), session("q", "p1", .waiting)])
         #expect(stores.slots(of: busy) == "1 of 2 free")
-        // Picking the offline machine on purpose keeps it, with no reason line.
+        // Picking the offline machine on purpose keeps it.
         draft.runner = "off"
-        #expect(draft.runner(in: stores)?.id == "off")
-        #expect(draft.runnerReason(in: stores) == nil)
+        #expect(draft.runner(in: stores)?.id == "off" && draft.pinned(in: stores)?.id == "off")
+        // Any machine sets Settings' machine aside too.
+        draft.preset.machine = "on"
+        draft.runner = ""
+        #expect(draft.pinned(in: stores) == nil)
     }
 
     @MainActor @Test func aMessageWrittenWhileItWorksIsQueuedAndCanBeTakenBack() async {
@@ -294,7 +328,7 @@ struct SessionListTests {
 
 private func project(_ id: String, _ name: String) -> Project {
     let at = Date(timeIntervalSince1970: 0)
-    return Project(id: id, name: name, repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: at, updatedAt: at)
+    return Project(id: id, name: name, repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at)
 }
 
 struct SessionLayoutTests {

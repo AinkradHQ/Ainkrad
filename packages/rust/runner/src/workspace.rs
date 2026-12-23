@@ -1,5 +1,6 @@
 //! Where a session works: one bare clone per repo, and a git worktree per session and repo.
-//! Uses the `git` command, so the machine's own git setup (keys, credential helpers) applies.
+//! Uses the `git` command. github.com gets Core's token for the job (`github`), never the
+//! machine's own login; other hosts keep the machine's own git setup (keys, credential helpers).
 //!
 //! ```text
 //! repos/<name>.git         bare clone, shared by every session of that repo
@@ -28,7 +29,7 @@ mod project;
 mod trees;
 pub use branches::Pushed;
 pub use clean::Cleaned;
-pub(crate) use clean::daily as clean_daily;
+pub(crate) use clean::for_core as clean_for_core;
 use trees::{Tree, base_key};
 
 /// The diff shown for one session stops growing past this.
@@ -92,7 +93,7 @@ impl Workspace {
             return Ok(work);
         };
         let _one_at_a_time = lock(&self.dir)?;
-        self.add_tree(url, branch, base, &work, &base_key(session, None))?;
+        self.add_tree(url, branch, base, &work, &base_key(session, None), session)?;
         Ok(work)
     }
 
@@ -127,7 +128,8 @@ impl Workspace {
         for repo in repos {
             let base = repo.base.as_deref().unwrap_or(base);
             let key = base_key(session, Some(&repo.name));
-            if let Err(error) = self.add_tree(&repo.url, None, base, &work.join(&repo.name), &key) {
+            let path = work.join(&repo.name);
+            if let Err(error) = self.add_tree(&repo.url, None, base, &path, &key, session) {
                 // Half a session is none: the folder goes, so a retry starts over.
                 let _ = fs::remove_dir_all(&work);
                 for repo in repos {
@@ -139,9 +141,9 @@ impl Workspace {
         Ok(work)
     }
 
-    /// Clones `url` (or fetches it, if cloned before) and adds a worktree for it at `path`, from
-    /// `base`: on a new `branch` when one is given, else detached. Keeps the base under `key`.
-    /// The caller holds the git lock.
+    /// Clones `url` (or fetches it, if cloned before) with `session`'s GitHub token and adds a
+    /// worktree for it at `path`, from `base`: on a new `branch` when one is given, else
+    /// detached. Keeps the base under `key`. The caller holds the git lock.
     fn add_tree(
         &self,
         url: &str,
@@ -149,6 +151,7 @@ impl Workspace {
         base: &str,
         path: &Path,
         key: &str,
+        session: &str,
     ) -> Result<()> {
         if let Some(branch) = branch {
             check_branch(branch)?;
@@ -164,10 +167,10 @@ impl Workspace {
                 parent,
                 ["clone", "--bare", "--quiet", "--", url, &path_arg(&repo)],
                 &[0],
-                &self.online(),
+                &self.online(Some(session)),
             )?;
         }
-        self.fetch(&repo, &self.online())?;
+        self.fetch(&repo, &self.online(Some(session)))?;
         git(&repo, ["remote", "set-head", "origin", "--auto"])?;
         let start = format!("origin/{base}");
         let found = run(
@@ -226,16 +229,18 @@ impl Workspace {
         run(repo, args, &[0], online).map(drop)
     }
 
-    /// What git needs to reach the network: Core's GitHub token, if it sent one.
-    fn online(&self) -> BTreeMap<String, String> {
+    /// What git needs to reach the network: the GitHub tokens Core sent for `job` (a session's or
+    /// a terminal's id, or `clean`), or none (github.com then gets nothing).
+    fn online(&self, job: Option<&str>) -> BTreeMap<String, String> {
         let exe = std::env::current_exe().unwrap_or_default();
-        crate::github::env(&self.dir, &exe)
+        let folder = job.map(|job| crate::github::folder(&self.dir, job));
+        crate::github::env(folder.as_deref(), &exe)
     }
 
     /// [`Workspace::online`], giving up on a transfer that moves no data for `stall`, so a dead
     /// server can't hold the git lock (and with it every AI Session start on this machine).
-    fn online_until(&self, stall: Duration) -> BTreeMap<String, String> {
-        let mut online = self.online();
+    fn online_until(&self, job: Option<&str>, stall: Duration) -> BTreeMap<String, String> {
+        let mut online = self.online(job);
         let seconds = stall.as_secs().max(1).to_string();
         online.insert("GIT_HTTP_LOW_SPEED_LIMIT".into(), "1".into());
         online.insert("GIT_HTTP_LOW_SPEED_TIME".into(), seconds);

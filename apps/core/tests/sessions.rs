@@ -53,7 +53,8 @@ async fn linked(core: &str, token: &str) -> Socket {
     let hello = Up::Hello {
         version: "1".into(),
         platform: "linux-x64".into(),
-        agents: vec![],
+        // Ready to run what the tests start: Core picks only a machine with the agent ready.
+        agents: serde_json::from_value(serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }])).unwrap(),
         sessions: vec![],
         slots: None,
         terminals: vec![],
@@ -180,7 +181,7 @@ async fn a_linked_machine_gets_its_start_at_once(app: Application) {
 }
 
 #[laravel::test]
-async fn the_machine_must_be_clear(app: Application) {
+async fn core_picks_a_machine_that_fits(app: Application) {
     let (token, app_id) = paired(&app, "app").await;
     let project = project(&app, &token).await;
     let body = json!({ "project_id": project, "agent": "claude", "prompt": "Hi" });
@@ -193,13 +194,56 @@ async fn the_machine_must_be_clear(app: Application) {
     none.assert_unprocessable().assert_json(json!({ "error": { "message": "No machine is online. Join one, or start one that has joined." } }));
 
     let core = serve(&app).await;
-    let (first, _) = paired(&app, "runner").await;
-    let (second, _) = paired(&app, "runner").await;
+    let (first, a_id) = paired(&app, "runner").await;
+    let (second, b_id) = paired(&app, "runner").await;
     let _a = linked(&core, &first).await;
     let _b = linked(&core, &second).await;
-    let two = app.post("/api/sessions").token(&token).json(body).await;
-    two.assert_unprocessable().assert_json(
-        json!({ "error": { "message": "More than one machine is online. Pick one." } }),
+    // Several online: Core picks, the one with a free slot first, so two sessions spread out.
+    let mut on = vec![];
+    for _ in 0..2 {
+        let created = app
+            .post("/api/sessions")
+            .token(&token)
+            .json(body.clone())
+            .await;
+        created.assert_created();
+        on.push(created.json()["runner_id"].as_str().unwrap().to_owned());
+    }
+    assert_ne!(on[0], on[1], "both went to one machine");
+    // Slots alike: the machine that ran the project before, whatever the names.
+    let other = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "other", "repo_url": "https://github.com/example/other.git", "default_branch": "main" }))
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let start = async |project: &str, runner: Option<&str>| {
+        let body = json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner });
+        let created = app.post("/api/sessions").token(&token).json(body).await;
+        created.assert_created();
+        created.json()["runner_id"].as_str().unwrap().to_owned()
+    };
+    let end_all = async || {
+        laravel::db::table("sessions")
+            .update(laravel::db::values! { "state": "ended" })
+            .await
+            .unwrap();
+    };
+    end_all().await;
+    laravel::db::table("sessions").delete().await.unwrap();
+    start(&other, Some(&a_id)).await;
+    start(&project, Some(&b_id)).await;
+    end_all().await;
+    assert_eq!(start(&project, None).await, b_id);
+    end_all().await;
+    assert_eq!(start(&other, None).await, a_id);
+    // None has the agent: refused, saying why.
+    let gemini = json!({ "project_id": project, "agent": "gemini", "prompt": "Hi" });
+    app.post("/api/sessions").token(&token).json(gemini).await.assert_unprocessable().assert_json(
+        json!({ "error": { "message": "No online machine has gemini ready. Install it on one in Machines." } }),
     );
 
     for bad in [
@@ -307,7 +351,7 @@ async fn a_start_carries_the_first_usable_account_or_the_pinned_one(app: Applica
     // Pinned: that account, whatever its state.
     let pinned = started("codex", json!({ "login_id": ids[1] })).await;
     assert_eq!(pinned, (Some("sk-proj-two".into()), json!(ids[1])));
-    // An agent without accounts runs on the machine's own login.
+    // An agent its machine says needs no account starts without one.
     assert_eq!(started("claude", json!({})).await, (None, Value::Null));
     app.post("/api/sessions")
         .token(&token)
@@ -490,4 +534,223 @@ async fn a_branch_is_used_by_one_session_per_repo(app: Application) {
             .await
             .assert_status(status);
     }
+}
+
+#[laravel::test]
+async fn an_agent_that_needs_an_account_starts_only_with_one_of_cores(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (runner_token, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let mut machine = linked(&serve(&app).await, &runner_token).await;
+    let agent = |id: &str, name: &str, needs_login: bool| ainkrad_protocol::api::AgentInfo {
+        id: id.into(),
+        name: name.into(),
+        ready: true,
+        error: None,
+        installable: false,
+        installing: false,
+        needs_login,
+        modes: vec![],
+        models: vec![],
+    };
+    let hello = Up::Hello {
+        version: "1".into(),
+        platform: "linux-x64".into(),
+        agents: vec![
+            agent("claude", "Claude Code", true),
+            agent("opencode", "OpenCode", false),
+        ],
+        sessions: vec![],
+        slots: None,
+        terminals: vec![],
+    };
+    machine
+        .send(Message::text(serde_json::to_string(&hello).unwrap()))
+        .await
+        .unwrap();
+    for _ in 0..50 {
+        let runners = app.get("/api/runners").token(&token).await.json();
+        if runners[0]["agents"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let start = |agent: &str| {
+        app.post("/api/sessions").token(&token).json(
+            json!({ "project_id": project, "agent": agent, "prompt": "Hi", "runner_id": runner }),
+        )
+    };
+
+    // No account in Core: refused, never the machine's own login.
+    let refused = start("claude").await;
+    refused.assert_status(422);
+    let said = refused.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(said.contains("Add a Claude Code account"), "{said}");
+    // An agent with free use starts without one.
+    start("opencode").await.assert_created();
+
+    let account = json!({ "agent": "claude", "kind": "subscription", "env": { "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-test-0123456789abcdef" } });
+    app.post("/api/logins")
+        .token(&token)
+        .json(account)
+        .await
+        .assert_created();
+    start("claude").await.assert_created();
+
+    // Every account limited, or refused: each says what to do.
+    let later = laravel::now()
+        .timestamp()
+        .checked_add(Duration::from_secs(3600))
+        .unwrap();
+    let refused_with = async |state: &str| {
+        laravel::db::table("logins")
+            .update(laravel::db::values! { "state": state, "limited_until": later })
+            .await
+            .unwrap();
+        let response = start("claude").await;
+        response.assert_status(422);
+        response.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let limited = refused_with("limited").await;
+    assert!(limited.contains("usage limit"), "{limited}");
+    let expired = refused_with("expired").await;
+    assert!(expired.contains("Log in to Claude Code again"), "{expired}");
+}
+
+/// GitHub is Core's: a project terminal's open carries Core's token for the repo, so the machine
+/// never needs a GitHub login of its own.
+#[laravel::test]
+async fn a_project_terminal_gets_cores_github_token(app: Application) {
+    let (token, device) = paired(&app, "app").await;
+    let (runner_token, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let mut machine = linked(&serve(&app).await, &runner_token).await;
+    github_login("octo-tester", 1, "gho_made_up_token_for_tests", &device).await;
+
+    let body = json!({ "runner_id": runner, "folder": { "kind": "project", "id": project }, "cols": 80, "rows": 24 });
+    app.post("/api/terminals")
+        .token(&token)
+        .json(body)
+        .await
+        .assert_created();
+    let Down::TermOpen(open) = next(&mut machine).await else {
+        panic!("not a terminal open")
+    };
+    assert_eq!(open.github.unwrap().token, "gho_made_up_token_for_tests");
+}
+
+/// Core holds a GitHub connection for `owner` (an account), as the device flow would leave it.
+async fn github_login(owner: &str, priority: i32, token: &str, device: &str) {
+    laravel::model::create!(app::models::Login {
+        id: format!("lgn_{owner}"),
+        agent: "github".to_owned(),
+        label: owner.to_owned(),
+        priority,
+        state: app::models::AccountState::Ready,
+        limited_until: None,
+        kind: "oauth".to_owned(),
+        value: (app::models::Secret {
+            agent: "github".to_owned(),
+            env: [("GH_TOKEN".to_owned(), token.to_owned())].into(),
+            files: Default::default(),
+        }),
+        version: 1,
+        updated_by: device.to_owned(),
+        meta: Some(json!({ "login": owner, "owners": [owner] })),
+    })
+    .await
+    .unwrap();
+}
+
+/// A project whose repos have different owners: its sessions get each owner's token, the first
+/// repo's as the main one.
+#[laravel::test]
+async fn a_start_carries_a_github_token_for_each_repo_owner(app: Application) {
+    let (token, device) = paired(&app, "app").await;
+    let (runner_token, _) = paired(&app, "runner").await;
+    github_login("harbor-labs", 1, "gho_made_up_harbor", &device).await;
+    github_login("acme", 2, "gho_made_up_acme", &device).await;
+    let repos = json!([
+        { "url": "https://github.com/acme/api.git", "name": "api", "default_branch": "main" },
+        { "url": "https://github.com/Harbor-Labs/web.git", "name": "web", "default_branch": "main" },
+    ]);
+    let project = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "split", "repos": repos }))
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut machine = linked(&serve(&app).await, &runner_token).await;
+    app.post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": project, "agent": "codex", "prompt": "Ship it" }))
+        .await
+        .assert_created();
+    let Down::SessionStart(start) = next(&mut machine).await else {
+        panic!("not a start")
+    };
+    let github = start.github.unwrap();
+    assert_eq!(github.token, "gho_made_up_acme");
+    assert_eq!(
+        github.owners,
+        [
+            ("acme".to_owned(), "gho_made_up_acme".to_owned()),
+            ("harbor-labs".to_owned(), "gho_made_up_harbor".to_owned()),
+        ]
+        .into()
+    );
+}
+
+/// A machine's daily clean is due once a day, and carries tokens only for the owners of repos its
+/// sessions worked on.
+#[laravel::test]
+async fn a_machines_clean_is_due_daily_with_only_its_owners_tokens(app: Application) {
+    let (token, device) = paired(&app, "app").await;
+    let (runner_token, runner) = paired(&app, "runner").await;
+    github_login("example", 1, "gho_made_up_example", &device).await;
+    github_login("elsewhere", 2, "gho_made_up_elsewhere", &device).await;
+    // Nothing ran there yet: nothing to lend.
+    let Some(Down::WorkspaceClean { github: None }) =
+        app::machine_clean::due(&runner).await.unwrap()
+    else {
+        panic!("a first clean is due, without tokens")
+    };
+    laravel::db::table("devices")
+        .update(laravel::db::values! { "cleaned_at": None::<laravel::time::Timestamp> })
+        .await
+        .unwrap();
+    let project = project(&app, &token).await;
+    let _machine = linked(&serve(&app).await, &runner_token).await;
+    app.post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": project, "agent": "codex", "prompt": "Hi" }))
+        .await
+        .assert_created();
+    let Some(Down::WorkspaceClean {
+        github: Some(github),
+    }) = app::machine_clean::due(&runner).await.unwrap()
+    else {
+        panic!("a clean with tokens")
+    };
+    assert_eq!(github.token, "gho_made_up_example");
+    assert_eq!(
+        github.owners,
+        [("example".to_owned(), "gho_made_up_example".to_owned())].into()
+    );
+    assert!(
+        app::machine_clean::due(&runner).await.unwrap().is_none(),
+        "once a day"
+    );
 }

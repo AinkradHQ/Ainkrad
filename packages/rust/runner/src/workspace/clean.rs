@@ -1,4 +1,5 @@
-//! Removing the workspaces of ended sessions (`ainkrad machine clean`, and once a day).
+//! Removing the workspaces of ended sessions (`ainkrad machine clean`, and once a day when Core
+//! asks, with its GitHub tokens).
 //!
 //! The one rule: a workspace with work that is only here stays. "Only here" is anything git can
 //! see that its origin doesn't have: uncommitted or new files, stashes, commits on a branch, on a
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use ainkrad_protocol::ids::SessionId;
+use ainkrad_protocol::link::GitHub;
 use serde::Serialize;
 
 use super::{Tree, Workspace, git, io, lock, path_arg, run, text};
@@ -35,28 +37,32 @@ pub struct Cleaned {
     pub kept: Option<String>,
 }
 
-/// Cleans once a day for as long as the machine runs; the first time an hour in.
-pub(crate) async fn daily(dir: PathBuf) {
-    let start = tokio::time::Instant::now() + Duration::from_secs(3600);
-    let mut every = tokio::time::interval_at(start, Duration::from_secs(24 * 3600));
-    loop {
-        every.tick().await;
-        let workspace = Workspace::at(&dir);
-        let cleaned = tokio::task::spawn_blocking(move || workspace.clean(QUIET, false)).await;
-        match cleaned {
-            Ok(Ok(cleaned)) => {
-                for one in cleaned {
-                    match one.kept {
-                        None => tracing::info!(session = one.session, "removed its workspace"),
-                        Some(why) => {
-                            tracing::info!(session = one.session, why, "kept its workspace");
-                        }
+/// The GitHub folder of Core's daily clean, a job of its own.
+const JOB: &str = "clean";
+
+/// Core's daily clean: with its GitHub tokens, held only while it runs, so a private repo's
+/// origin can be checked too.
+pub(crate) async fn for_core(dir: PathBuf, github: Option<GitHub>) {
+    // Without them (unwritable) it still cleans: a private repo's folder is then kept.
+    let _held = crate::github::hold(&dir, JOB, github.as_ref()).inspect_err(
+        |error| tracing::warn!(%error, "couldn't keep the GitHub token for the clean"),
+    );
+    let workspace = Workspace::at(&dir);
+    let cleaned =
+        tokio::task::spawn_blocking(move || workspace.clean(QUIET, false, Some(JOB))).await;
+    match cleaned {
+        Ok(Ok(cleaned)) => {
+            for one in cleaned {
+                match one.kept {
+                    None => tracing::info!(session = one.session, "removed its workspace"),
+                    Some(why) => {
+                        tracing::info!(session = one.session, why, "kept its workspace");
                     }
                 }
             }
-            Ok(Err(error)) => tracing::warn!(%error, "couldn't clean the workspaces"),
-            Err(error) => tracing::warn!(%error, "cleaning the workspaces stopped"),
         }
+        Ok(Err(error)) => tracing::warn!(%error, "couldn't clean the workspaces"),
+        Err(error) => tracing::warn!(%error, "cleaning the workspaces stopped"),
     }
 }
 
@@ -64,7 +70,8 @@ impl Workspace {
     /// Removes the workspace of every ended session untouched for `quiet` whose work is all on its
     /// origin, or that has none; with `dry_run`, only says which. A session is ended when the
     /// machine keeps nothing to pick it up with (`sessions/<id>`).
-    pub fn clean(&self, quiet: Duration, dry_run: bool) -> Result<Vec<Cleaned>> {
+    /// GitHub is reached with the tokens of `job`'s folder, if any.
+    pub fn clean(&self, quiet: Duration, dry_run: bool, job: Option<&str>) -> Result<Vec<Cleaned>> {
         let work = self.dir.join("work");
         let entries = match fs::read_dir(&work) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -86,7 +93,7 @@ impl Workspace {
                 continue;
             }
             let kept = self
-                .clean_one(&session, dry_run, &mut fetched)
+                .clean_one(&session, dry_run, job, &mut fetched)
                 .unwrap_or_else(|error| Some(format!("it couldn't be checked: {error}")));
             cleaned.push(Cleaned {
                 session,
@@ -110,6 +117,7 @@ impl Workspace {
         &self,
         session: &str,
         dry_run: bool,
+        job: Option<&str>,
         fetched: &mut HashMap<PathBuf, Result<(), String>>,
     ) -> Result<Option<String>> {
         let work = self.worktree(session);
@@ -137,7 +145,7 @@ impl Workspace {
                     return Ok(Some(named(format!("the repo in `{inside}`: {why}"))));
                 }
             }
-            if let Err(why) = self.fetch_once(&tree.path, fetched)? {
+            if let Err(why) = self.fetch_once(&tree.path, job, fetched)? {
                 return Ok(Some(named(format!(
                     "its origin can't be reached to check what was pushed: {why}"
                 ))));
@@ -174,6 +182,7 @@ impl Workspace {
     fn fetch_once(
         &self,
         tree: &Path,
+        job: Option<&str>,
         fetched: &mut HashMap<PathBuf, Result<(), String>>,
     ) -> Result<Result<(), String>> {
         let clone = common_dir(tree)?;
@@ -181,7 +190,9 @@ impl Workspace {
             return Ok(done.clone());
         }
         let _one_at_a_time = lock(&self.dir)?;
-        let online = self.online_until(Duration::from_secs(30));
+        // Without a job's token (`ainkrad machine clean`) a private repo's fetch fails, and its
+        // folder is kept.
+        let online = self.online_until(job, Duration::from_secs(30));
         let done = self
             .fetch(&clone, &online)
             .map_err(|error| error.to_string());
@@ -324,4 +335,21 @@ fn git_paths<const N: usize>(path: &Path, names: [&str; N]) -> Result<Vec<PathBu
 fn common_dir(path: &Path) -> Result<PathBuf> {
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     Ok(PathBuf::from(text(&git(path, args)?).trim()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Core's tokens are held only while its clean runs.
+    #[tokio::test]
+    async fn the_cleans_github_token_goes_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let github = GitHub {
+            token: "gho_made_up".into(),
+            ..GitHub::default()
+        };
+        for_core(dir.path().to_owned(), Some(github)).await;
+        assert!(!crate::github::folder(dir.path(), JOB).exists());
+    }
 }

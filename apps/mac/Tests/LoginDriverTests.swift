@@ -75,6 +75,14 @@ struct LoginDriverTests {
         #expect(flow.added?.label == "work@river.dev")
     }
 
+    @Test func geminiOpensOnTheKeyStepWithNoBrowser() {
+        let agent = LoginAgent.named("gemini")
+        let flow = LoginFlow(
+            agent: agent, launch: { FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
+        #expect(!agent.browser && agent.takesKey)
+        #expect(flow.step == .key)
+    }
+
     @Test func theProcessEndingEarlySaysSo() async {
         let fake = FakeProcess()
         let flow = LoginFlow(

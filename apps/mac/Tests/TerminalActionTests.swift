@@ -251,13 +251,13 @@ struct TerminalActionTests: TerminalFixtures {
         #expect(model.item("e") != nil && toasts.first?.message.hasPrefix("Unable to close “e”") == true)
     }
 
-    @Test func theSheetOffersNoRepolessProjectAndForgetsAnotherMachinesPick() throws {
+    @Test func theSheetOffersNoRepolessProjectAndForgetsOnlyAnotherMachinesSessionPick() throws {
         let at = Date(timeIntervalSince1970: 0)
         let empty = Project(
-            id: "p0", name: "Sketch", repoUrl: nil, defaultBranch: nil, runnerId: "m1", createdAt: at, updatedAt: at,
+            id: "p0", name: "Sketch", repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at,
             repos: [])
         let web = Project(
-            id: "p1", name: "Harbor", repoUrl: nil, defaultBranch: nil, runnerId: "m1", createdAt: at, updatedAt: at,
+            id: "p1", name: "Harbor", repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at,
             repos: [
                 .init(id: "r", name: "web", repoUrl: "https://github.com/o/web", defaultBranch: "main", position: 0)
             ]
@@ -273,8 +273,15 @@ struct TerminalActionTests: TerminalFixtures {
         draft.pick = "p1/web"
         draft.choose(machine: "m1")
         #expect(draft.pick == "p1/web")
+        // A project doesn't depend on the machine: the pick stays, and the list is the same on any machine.
         draft.choose(machine: "m2")
-        #expect(draft.pick == nil && draft.machine == "m2" && draft.step == .folder)
+        #expect(draft.pick == "p1/web" && draft.machine == "m2" && draft.step == .folder)
+        #expect(NewTerminalSheet.choices(draft, model: model).map(\.id) == picks.map(\.id))
+        // An AI Session's worktree lives on one machine: another machine drops that pick.
+        draft.kind = .session
+        draft.pick = "s1"
+        draft.choose(machine: "m3")
+        #expect(draft.pick == nil && draft.machine == "m3")
     }
 
     @Test func theSessionTabKeepsAnEndedTerminal() {

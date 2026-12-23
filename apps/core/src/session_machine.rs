@@ -121,12 +121,15 @@ pub async fn open_pr(
     let session_id = session.id.clone().into();
     let message = session.title.clone();
     let on = to_machine(&session, Some(&repo));
+    let owner = crate::github::github_repo(&repo.url).map(|(owner, _)| owner);
+    let github = crate::github::for_start(owner.as_deref()).await?;
     let reply = request(&session, PUSH_WITHIN, |req| Down::SessionPush {
         req,
         session_id,
         branch,
         message,
         repo: on,
+        github,
     })
     .await?;
     let data = answered(

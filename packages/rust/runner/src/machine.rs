@@ -56,7 +56,6 @@ pub fn run(state: &State) -> Result<()> {
                 latest.checked(agents::probe_all(&probed, &dir).await, since);
             }
         });
-        tokio::spawn(crate::workspace::clean_daily(state.dir().to_owned()));
         // The same count the sessions use, so Core never plans on a slot this machine lacks.
         let slots = Arc::new(AtomicU32::new(
             u32::try_from(config.max_sessions.max(1)).unwrap_or(1),
@@ -145,6 +144,12 @@ impl Frames {
                     tokio::spawn(async move {
                         let _ = up.send(hosts::check(req, &host, port).await).await;
                     });
+                }
+                Down::WorkspaceClean { github } => {
+                    tokio::spawn(crate::workspace::clean_for_core(
+                        self.state.dir().to_owned(),
+                        github,
+                    ));
                 }
                 frame if frame.is_term() => self.terminals.handle(frame),
                 frame => self.sessions.handle(frame),
@@ -252,6 +257,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::RunnerSlots { .. } => "runner.slots",
         Down::AgentInstall { .. } => "agent.install",
         Down::HostCheck { .. } => "host.check",
+        Down::WorkspaceClean { .. } => "workspace.clean",
         Down::TermOpen(_) => "term.open",
         Down::TermInput(_) => "term.input",
         Down::TermResize(_) => "term.resize",

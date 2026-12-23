@@ -58,6 +58,7 @@ fn hello() -> Up {
             error: None,
             installable: false,
             installing: false,
+            needs_login: false,
             modes: vec![],
             models: vec![],
         }],
@@ -401,6 +402,7 @@ async fn a_missing_agent_installs_through_the_link(app: Application) {
                     error: Some("Not installed on this machine.".into()),
                     installable: true,
                     installing: true,
+                    needs_login: false,
                     modes: vec![],
                     models: vec![],
                 });

@@ -10,6 +10,8 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
     let account: String
     /// It also takes an API key.
     let takesKey: Bool
+    /// It signs in in the browser; without, an API key is its only login.
+    var browser = true
 
     static let all = [
         LoginAgent(
@@ -19,7 +21,8 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
             id: "opencode", name: "OpenCode", symbol: "chevron.left.forwardslash.chevron.right",
             account: "your OpenCode account", takesKey: false),
         LoginAgent(
-            id: "gemini", name: "Gemini CLI", symbol: "sparkle", account: "your Google account", takesKey: false),
+            id: "gemini", name: "Gemini CLI", symbol: "sparkle", account: "your Google account", takesKey: true,
+            browser: false),
     ]
 
     static func named(_ id: String) -> LoginAgent {
@@ -75,6 +78,7 @@ final class LoginFlow: Identifiable {
         self.launch = launch
         self.saveKey = saveKey
         self.finished = finished
+        if !agent.browser { machine.useKey() }
     }
 
     /// Open Browser… or Try Again: starts the CLI, which opens the browser.

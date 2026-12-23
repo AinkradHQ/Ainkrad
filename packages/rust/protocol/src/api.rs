@@ -229,8 +229,6 @@ pub struct Project {
     /// Deprecated: the first repo's branch; use `repos`.
     #[serde(default)]
     pub default_branch: Option<String>,
-    /// The machine sessions run on by default.
-    pub runner_id: Option<DeviceId>,
     /// When it was created.
     pub created_at: Timestamp,
     /// When it last changed.
@@ -307,6 +305,9 @@ pub struct AgentInfo {
     /// The machine is installing it now.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub installing: bool,
+    /// A session needs one of Core's accounts for it (it has no free use).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_login: bool,
     /// The modes it offers (ACP `availableModes`), the one a new session starts in first. Empty when unknown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modes: Vec<Choice>,

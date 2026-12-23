@@ -4,7 +4,7 @@ import Foundation
 
 /// The project page's actions that can be taken back (Ahmed, 2026-12-12, the mockup's `pulseDone`, `removeRepo`,
 /// `delBranch`): Pulse's done rows and their Undo, deleting branches and making them again, removing a repo and adding
-/// it back, Try Again, the project's machine, and signing Core in to GitHub again.
+/// it back, Try Again, and signing Core in to GitHub again.
 extension ProjectsModel {
     // MARK: Pulse's done rows
 
@@ -182,16 +182,6 @@ extension ProjectsModel {
     }
 
     // MARK: Settings
-
-    /// The machine the project's AI Sessions run on.
-    func setMachine(_ project: String, runner: String) async {
-        await send { core throws(CoreError) in
-            let updated = try await core.call {
-                try await $0.updateProject(path: .init(id: project), body: .json(.init(runnerId: runner))).ok.body.json
-            }
-            stores.projects.upsert(updated)
-        }
-    }
 
     // MARK: GitHub sign-in
 

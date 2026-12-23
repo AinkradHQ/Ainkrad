@@ -2,8 +2,8 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
-/// A machine's page (the mockup's `machineB.js`): a map strip on top (Core, its line, the machine, the projects that
-/// use it), then its slots as branches of a tree, and a column of agents and logins and its system. Below
+/// A machine's page (the mockup's `machineB.js`): a map strip on top (Core, its line, the machine, the projects with
+/// AI Sessions on it), then its slots as branches of a tree, and a column of agents and logins and its system. Below
 /// `MachinesLayout.wide` the column moves under the slots and the projects into it; below `MachinesLayout.narrow` the
 /// strip shows Core as its tile alone.
 struct MachinePlace: View {
@@ -203,13 +203,13 @@ struct MachinePlace: View {
             if !wide || projects.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     HStack {
-                        Text("Projects using it").coreFont(size: MacTextSize.body, weight: .semibold)
+                        Text("Projects with AI Sessions here").coreFont(size: MacTextSize.body, weight: .semibold)
                         Spacer()
                         Text(projects.isEmpty ? "None" : "\(projects.count)").coreFont(size: MacTextSize.detail)
                             .foregroundStyle(GlassInk.tertiary)
                     }
                     if projects.isEmpty {
-                        Text("No project runs here yet. Pick \(runner.name) in a project's settings.")
+                        Text("No AI Session has run here yet.")
                             .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                     } else {
                         projectNodes(projects)
@@ -311,7 +311,7 @@ private struct MachineHeader: View {
     }
 }
 
-/// A project that runs on this machine: opens it in Projects.
+/// A project with AI Sessions on this machine: opens it in Projects.
 private struct ProjectNode: View {
     let project: Project
     let runner: Runner

@@ -4,7 +4,7 @@ import Foundation
 import UserNotifications
 
 /// macOS notifications, in the background and in front (as banners): an AI Session starts asking, finishes a turn or stops; a
-/// machine goes offline, or an agent on it logs out. Each kind can be turned off in Settings (General → Notifications,
+/// machine goes offline, or an agent on it stops working. Each kind can be turned off in Settings (General → Notifications,
 /// Machines → Alerts). Clicking a session's opens that session. Permission is asked once, in front, right after you start your
 /// first AI Session: the moment it's clear why Ainkrad would want to tell you something.
 @MainActor
@@ -79,8 +79,8 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
             for agent in runner.agents where was.ready.contains(agent.id) && !agent.ready {
                 alerts.append(
                     (
-                        "\(runner.id)-\(agent.id)", "\(agent.name) logged out",
-                        "On \(runner.name). It uses its own login now."
+                        "\(runner.id)-\(agent.id)", "\(agent.name) stopped working",
+                        "On \(runner.name). See why in Machines."
                     ))
             }
         }

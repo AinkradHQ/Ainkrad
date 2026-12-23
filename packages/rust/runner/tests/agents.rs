@@ -105,8 +105,9 @@ async fn each_agent_is_ready_or_says_why_not() {
         summary,
         [
             ("a-codex", true, ""),
-            ("b-logged-out", false, "Not logged in."),
-            ("c-auth", false, "Not logged in."),
+            // Logins are Core's: a machine without its own still has the agent ready.
+            ("b-logged-out", true, ""),
+            ("c-auth", true, ""),
             (
                 "d-refused",
                 false,

@@ -192,3 +192,68 @@ async fn a_stopped_job_pauses_the_terminal_until_fg() {
     machine.until_exit(&term).await;
     assert!(all_gone(&[47141]).await);
 }
+
+/// GitHub is Core's: a project terminal's shell gets Core's token, kept in the terminal's own
+/// folder only until it ends.
+#[tokio::test]
+async fn a_project_terminal_uses_cores_github_token_until_it_ends() {
+    let mut machine = Machine::with("/bin/sh".into(), Duration::from_secs(30));
+    let origin = machine.dir().join("origin.git");
+    let seed = machine.dir().join("seed");
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .status();
+        assert!(ok.unwrap().success(), "git {args:?}");
+    };
+    std::fs::create_dir_all(&seed).unwrap();
+    git(
+        machine.dir(),
+        &["init", "-q", "--bare", "-b", "main", "origin.git"],
+    );
+    git(&seed, &["init", "-q", "-b", "main"]);
+    std::fs::write(seed.join("README.md"), "# demo\n").unwrap();
+    git(&seed, &["add", "README.md"]);
+    git(
+        &seed,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-qm",
+            "Start",
+        ],
+    );
+    git(&seed, &["push", "-q", origin.to_str().unwrap(), "main"]);
+
+    let folder = Folder::Project {
+        id: ProjectId::generate(),
+        repo: "demo".into(),
+        url: origin.to_string_lossy().into_owned(),
+        base: "main".into(),
+    };
+    let term = machine.open_with_github(folder, "gho_core_token_0123456789");
+    machine.type_line(&term, "echo token-$GH_TOKEN");
+    machine
+        .until_output(&term, "token-gho_core_token_0123456789")
+        .await;
+    let token = machine
+        .dir()
+        .join("github")
+        .join(term.as_str())
+        .join("token");
+    assert!(token.exists());
+
+    machine.type_line(&term, "exit");
+    machine.until_exit(&term).await;
+    for _ in 0..100 {
+        if !token.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the GitHub token outlived its terminal");
+}

@@ -34,29 +34,29 @@ async fn kinds(app: &Application, token: &str) -> Vec<String> {
 #[laravel::test]
 async fn a_project_is_created_changed_and_deleted_with_events(app: Application) {
     let (token, _) = paired(&app, "app").await;
-    let (_, runner) = paired(&app, "runner").await;
 
     let created = app
         .post("/api/projects")
         .token(&token)
-        .json(json!({ "name": "demo", "repo_url": "https://github.com/example/demo.git", "runner_id": runner }))
+        .json(json!({ "name": "demo", "repo_url": "https://github.com/example/demo.git" }))
         .await;
     created.assert_created().assert_json(json!({
         "name": "demo",
         "repo_url": "https://github.com/example/demo.git",
         "default_branch": null,
-        "runner_id": runner,
     }));
+    // A project has no machine: Core picks one for each session.
+    assert!(created.json().get("runner_id").is_none());
     let id = created.json()["id"].as_str().unwrap().to_owned();
     assert!(id.starts_with("prj_"));
 
     // A PATCH changes only what it sends; null clears.
     app.patch(format!("/api/projects/{id}"))
         .token(&token)
-        .json(json!({ "default_branch": "main", "runner_id": null }))
+        .json(json!({ "default_branch": "main" }))
         .await
         .assert_ok()
-        .assert_json(json!({ "name": "demo", "default_branch": "main", "runner_id": null }));
+        .assert_json(json!({ "name": "demo", "default_branch": "main" }));
     app.get(format!("/api/projects/{id}"))
         .token(&token)
         .await
@@ -96,7 +96,7 @@ async fn a_project_is_created_changed_and_deleted_with_events(app: Application) 
 
 #[laravel::test]
 async fn bad_input_is_refused(app: Application) {
-    let (token, app_id) = paired(&app, "app").await;
+    let (token, _) = paired(&app, "app").await;
     for body in [
         json!({}),
         json!({ "name": "" }),
@@ -105,9 +105,6 @@ async fn bad_input_is_refused(app: Application) {
         json!({ "name": "x", "repo_url": "file:///etc" }),
         json!({ "name": "x", "default_branch": "-x" }),
         json!({ "name": "x", "default_branch": "a b" }),
-        // Only a machine that is still joined.
-        json!({ "name": "x", "runner_id": app_id }),
-        json!({ "name": "x", "runner_id": "dev_nope" }),
     ] {
         app.post("/api/projects")
             .token(&token)

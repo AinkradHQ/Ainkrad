@@ -85,6 +85,10 @@ pub struct Open {
     /// Run this program instead of the login shell, in `folder` (`home` for ssh).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<Exec>,
+    /// Core's GitHub token for a project folder's repo owner: the checkout and the shell's git
+    /// use it, and it goes when the terminal ends. A session's folder uses the session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<crate::link::GitHub>,
 }
 
 /// Stands for the private folder in an [`Exec`]'s arguments and files.

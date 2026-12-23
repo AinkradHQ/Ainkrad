@@ -52,6 +52,8 @@ pub struct Device {
     pub slots: Option<i32>,
     pub last_seen_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
+    /// When Core last asked the machine to clean its old workspaces ([`crate::machine_clean`]).
+    pub cleaned_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

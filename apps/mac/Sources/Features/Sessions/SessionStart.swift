@@ -37,10 +37,11 @@ struct SessionStart: View {
                     }
                     VStack(spacing: Space.s3) {
                         WhereLine()
-                        if let reason = model.draft.runnerReason(in: model.stores) {
-                            Text(reason).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-                        }
-                        if let runner = model.draft.runner(in: model.stores), !runner.online {
+                        if model.draft.noMachineOnline(in: model.stores) {
+                            CoreNotice(
+                                symbol: "bolt.horizontal", title: "No machine is online",
+                                text: "An AI Session can start once a machine connects.", tone: .caution)
+                        } else if let runner = model.draft.pinned(in: model.stores), !runner.online {
                             CoreNotice(
                                 symbol: "bolt.horizontal", title: "\(runner.name) is offline",
                                 text: "An AI Session started now waits, and begins when it connects.", tone: .caution)
@@ -81,12 +82,12 @@ private struct WhereLine: View {
         let stores = model.stores
         let project = model.draft.project(in: stores)
         let runner = model.draft.runner(in: stores)
+        let pinned = model.draft.pinned(in: stores)
         HStack(spacing: Space.s1) {
             CoreQuietPicker(symbol: "folder", title: project?.name ?? "No project", help: "Pick the project") {
                 stores.projects.records.map { item in
                     CoreDropdownItem(item.name, id: item.id, symbol: "folder", checked: item.id == project?.id) {
                         model.draft.project = item.id
-                        model.draft.runner = nil
                     }
                 }
             }
@@ -100,15 +101,23 @@ private struct WhereLine: View {
             }
             .coreFont(size: MacTextSize.detail)
             .foregroundStyle(GlassInk.secondary)
-            CoreQuietPicker(symbol: "server.rack", title: runner?.name ?? "No machine", help: "Pick the machine") {
-                stores.runners.records.map { item in
+            CoreQuietPicker(
+                symbol: "server.rack", title: pinned?.name ?? (runner == nil ? "No machine" : "any machine"),
+                help: "Pick the machine, or let Core pick one that's free"
+            ) {
+                [
                     CoreDropdownItem(
-                        item.name, id: item.id, symbol: "server.rack", enabled: item.online,
-                        checked: item.id == runner?.id, note: item.online ? stores.slots(of: item) : "Offline"
-                    ) { model.draft.runner = item.id }
-                }
+                        "Any machine", id: "", symbol: "server.rack", checked: pinned == nil, note: "Core picks"
+                    ) { model.draft.runner = "" }
+                ]
+                    + stores.runners.records.map { item in
+                        CoreDropdownItem(
+                            item.name, id: item.id, symbol: "server.rack", enabled: item.online,
+                            checked: item.id == pinned?.id, note: item.online ? stores.slots(of: item) : "Offline"
+                        ) { model.draft.runner = item.id }
+                    }
             }
-            if let runner {
+            if let runner = pinned {
                 Text(runner.online ? "· " + (stores.slots(of: runner) ?? "online") : "· offline")
                     .coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.tertiary)

@@ -66,6 +66,25 @@ impl Machine {
 
     /// Opens a terminal that runs `exec` (the scripted shell stands in for `ssh`).
     pub fn open_with(&self, folder: Folder, exec: Option<Exec>) -> TerminalId {
+        self.open_frame(folder, exec, None)
+    }
+
+    /// Opens a terminal with Core's GitHub token for its folder's repo.
+    #[allow(dead_code)]
+    pub fn open_with_github(&self, folder: Folder, token: &str) -> TerminalId {
+        let github = ainkrad_protocol::link::GitHub {
+            token: token.into(),
+            ..Default::default()
+        };
+        self.open_frame(folder, None, Some(github))
+    }
+
+    fn open_frame(
+        &self,
+        folder: Folder,
+        exec: Option<Exec>,
+        github: Option<ainkrad_protocol::link::GitHub>,
+    ) -> TerminalId {
         let term_id = TerminalId::generate();
         self.terminals.handle(Down::TermOpen(Open {
             term_id: term_id.clone(),
@@ -73,6 +92,7 @@ impl Machine {
             cols: 80,
             rows: 24,
             exec,
+            github,
         }));
         term_id
     }

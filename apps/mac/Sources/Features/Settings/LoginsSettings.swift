@@ -16,7 +16,7 @@ struct LoginsSettings: View {
         @Bindable var logins = model.logins
         VStack(spacing: Space.s4) {
             GlassSection(
-                "Agents", sub: "Log in once here. Every machine uses that login unless it has its own.", symbol: "key",
+                "Agents", sub: "Log in once here. Every machine uses Core's accounts.", symbol: "key",
                 hue: .accent, index: 0
             ) {
                 CorePreviewSplit {
@@ -32,7 +32,7 @@ struct LoginsSettings: View {
                 .settingsCard("github")
         }
         .coreModal(item: $logins.loginSheet) { flow in LoginSheet(flow: flow) }
-        // A login modal asked for from elsewhere (Machines' Log In…, the debug walk) opens once this page shows.
+        // A login modal asked for from elsewhere (Machines' Add Account…, the debug walk) opens once this page shows.
         .onAppear { model.openPendingSheet() }
         .onChange(of: model.pendingSheet) { model.openPendingSheet() }
         .coreModal(item: $renaming) { login in RenameAccountSheet(login: login) { renaming = nil } }
@@ -73,7 +73,7 @@ struct LoginsSettings: View {
     private func logoutMessage(_ login: LoginAccount) -> String {
         model.logins.accounts(of: login.agent).count > 1
             ? "\(LoginAgent.named(login.agent).name) uses the next account in the list."
-            : "Machines fall back to their own login."
+            : "Its sessions can't start until it has another account."
     }
 }
 
@@ -94,7 +94,7 @@ private struct AgentGroup: View {
                 if busy {
                     CoreStatusLine("Logging in…", color: GlassInk.live, breathe: true)
                 } else {
-                    CoreStatusLine("Not logged in · machines use their own login", color: GlassInk.tertiary)
+                    CoreStatusLine("No account · its sessions can't start", color: GlassInk.tertiary)
                 }
             } trailing: {
                 if !busy {

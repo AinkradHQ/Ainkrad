@@ -14,9 +14,10 @@ struct NewTerminalDraft: Identifiable, Equatable {
     /// The project repo (`project id / repo name`) or AI Session picked.
     var pick: String?
 
-    /// Step 1's choice: another machine drops the last one's folder pick (no row would look picked, but Open used it).
+    /// Step 1's choice: another machine drops an AI Session pick (its worktree lives on one machine); a project pick
+    /// stays, as projects don't depend on the machine.
     mutating func choose(machine id: String) {
-        if machine != id { pick = nil }
+        if machine != id, kind == .session { pick = nil }
         machine = id
         step = .folder
     }
@@ -130,14 +131,14 @@ struct NewTerminalSheet: View {
         }
     }
 
-    /// The folders of a kind on the draft's machine.
+    /// The folders of a kind: every project's repos, whatever the machine; the AI Sessions on the draft's machine.
     private func choices(_ draft: NewTerminalDraft) -> [Choice] { Self.choices(draft, model: model) }
 
     static func choices(_ draft: NewTerminalDraft, model: TerminalsModel) -> [Choice] {
         switch draft.kind {
         case .home: return []
         case .project:
-            return model.stores.projects.records.filter { $0.runnerId == draft.machine }.flatMap { project in
+            return model.stores.projects.records.flatMap { project in
                 let repos = (project.repos ?? []).sorted { $0.position < $1.position }
                 guard !repos.isEmpty else {
                     return [

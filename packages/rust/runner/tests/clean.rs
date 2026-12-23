@@ -74,7 +74,7 @@ impl Machine {
     }
 
     fn clean(&self) -> Vec<Cleaned> {
-        self.workspace.clean(Duration::ZERO, false).unwrap()
+        self.workspace.clean(Duration::ZERO, false, None).unwrap()
     }
 
     /// Why the only ended session's workspace stays, checking that it does and nothing in it changed.
@@ -128,7 +128,7 @@ fn a_workspace_with_nothing_of_its_own_goes_with_its_build_output() {
     let (_, work) = machine.session();
     fs::create_dir_all(work.join("target/debug")).unwrap();
     fs::write(work.join("target/debug/app"), "binary").unwrap();
-    let said = machine.workspace.clean(Duration::ZERO, true).unwrap();
+    let said = machine.workspace.clean(Duration::ZERO, true, None).unwrap();
     assert_eq!(said[0].kept, None);
     assert!(
         work.join("target/debug/app").exists(),
@@ -363,11 +363,17 @@ fn the_daily_clean_waits_until_a_workspace_is_quiet() {
     let machine = Machine::new();
     let (_, work) = machine.session();
     let week = Duration::from_secs(7 * 24 * 3600);
-    assert!(machine.workspace.clean(week, false).unwrap().is_empty());
+    assert!(
+        machine
+            .workspace
+            .clean(week, false, None)
+            .unwrap()
+            .is_empty()
+    );
     std::thread::sleep(Duration::from_millis(50));
     let cleaned = machine
         .workspace
-        .clean(Duration::from_millis(20), false)
+        .clean(Duration::from_millis(20), false, None)
         .unwrap();
     assert_eq!(cleaned[0].kept, None);
     assert!(!work.exists());

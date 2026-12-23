@@ -21,7 +21,7 @@ struct HostScreenShotsTests: TerminalFixtures {
         stores.projects.load(
             ["Harbor app", "Northwind Atlas", "Paper Lantern", "Workan Space", "Quiet Orchard"].enumerated().map {
                 Project(
-                    id: "p\($0.offset)", name: $0.element, repoUrl: nil, defaultBranch: nil, runnerId: nil,
+                    id: "p\($0.offset)", name: $0.element, repoUrl: nil, defaultBranch: nil,
                     createdAt: now, updatedAt: now)
             })
         var pw = HostItem(

@@ -75,7 +75,6 @@ enum Prefs {
 
     // MARK: Projects
 
-    static let projectMachine = Pref(key: "mac.projects.machine", initial: "")
     static let baseBranch = Pref(key: "mac.projects.base", initial: "main")
     static let branchPrefix = Pref(key: "mac.projects.prefix", initial: "")
     static let prDraft = Pref(key: "mac.projects.prDraft", initial: true)

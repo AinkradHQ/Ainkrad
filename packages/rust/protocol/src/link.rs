@@ -285,6 +285,10 @@ pub enum Down {
         /// The repo, by name, in a session across repos; a single-repo session leaves it out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
+        /// Core's GitHub token for the repo's owner, held for this push only: the session's own
+        /// may be gone (an ended session).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        github: Option<GitHub>,
     },
     /// Name the branch checked out `name`, or make it there when the worktree has no branch yet.
     /// Answered by [`Up::Reply`] with a [`BranchesReply`].
@@ -365,6 +369,14 @@ pub enum Down {
         host: String,
         /// 1 to 65535.
         port: u16,
+    },
+    /// Remove the workspaces of ended sessions whose work is all on their origin. Core sends it
+    /// once a day, with its GitHub tokens, so a private repo's origin can be checked.
+    #[serde(rename = "workspace.clean")]
+    WorkspaceClean {
+        /// Core's GitHub tokens, removed from the machine once the clean is done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        github: Option<GitHub>,
     },
     /// Open a terminal.
     #[serde(rename = "term.open")]

@@ -168,7 +168,7 @@ extension ProjectsModel {
         guard !text.isEmpty, !starting, let core, let agent = draft.agent(in: stores) else { return nil }
         starting = true
         defer { starting = false }
-        let body = focus.body(project: project.id, agent: agent, runner: draft.runner(in: stores)?.id, prompt: text)
+        let body = focus.body(project: project.id, agent: agent, runner: draft.pinned(in: stores)?.id, prompt: text)
             .withSettings(defaults).withDefaults(of: draft, in: stores)
         do {
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }

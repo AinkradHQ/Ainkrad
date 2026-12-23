@@ -4,7 +4,7 @@ use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
 
 use crate::http::errors::problem;
 use crate::http::handlers::project_repos::NewRepo;
-use crate::models::{Device, Kind, Project, Session};
+use crate::models::{Project, Session};
 use crate::project_repos::MAX_REPOS;
 use crate::projects;
 
@@ -21,8 +21,6 @@ pub struct NewProject {
     #[fill(skip)]
     #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
     pub default_branch: Option<String>,
-    #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
-    pub runner_id: Option<String>,
     /// Its repos, first to last; at most [`MAX_REPOS`] (see `rules`).
     #[fill(skip)]
     #[serde(default)]
@@ -56,8 +54,6 @@ pub struct EditProject {
     #[fill(skip)]
     #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
     pub default_branch: Sometimes<Option<String>>,
-    #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
-    pub runner_id: Sometimes<Option<String>>,
 }
 
 /// `GET /api/projects`: oldest first.

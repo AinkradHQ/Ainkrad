@@ -4,13 +4,12 @@ use laravel::time::Timestamp;
 
 use super::ProjectRepo;
 
-/// A project: its repos and the machine its sessions run on. Deleting one only marks it, so its
-/// sessions keep their history.
+/// A project: its repos. Its sessions run on whichever machine Core picks. Deleting one only
+/// marks it, so its sessions keep their history.
 #[model]
 pub struct Project {
     pub id: String,
     pub name: String,
-    pub runner_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[serde(skip)]
@@ -36,7 +35,6 @@ impl Project {
             name: self.name.clone(),
             repo_url: first.map(|repo| repo.repo_url.clone()),
             default_branch: first.and_then(|repo| repo.default_branch.clone()),
-            runner_id: self.runner_id.clone().map(Into::into),
             created_at: self.created_at,
             updated_at: self.updated_at,
             repos: self.repos.iter().map(ProjectRepo::to_api).collect(),

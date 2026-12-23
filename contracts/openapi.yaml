@@ -218,7 +218,7 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Project" } }
-              example: [{ id: "prj_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, runner_id: "dev_01JF90…", created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z", repos: [{ id: "rep_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, position: 0 }] }]
+              example: [{ id: "prj_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z", repos: [{ id: "rep_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, position: 0 }] }]
     post:
       operationId: createProject
       tags: [Projects]
@@ -239,7 +239,6 @@ paths:
                   items: { $ref: "#/components/schemas/NewProjectRepo" }
                 repo_url: { type: string, description: "Deprecated: One repo, as clients from before repos send it; use repos" }
                 default_branch: { type: string, description: "Deprecated: repo_url's branch, checked like a repo's default_branch; use repos" }
-                runner_id: { type: string }
       responses:
         "201":
           description: Created
@@ -281,7 +280,6 @@ paths:
                 name: { type: string }
                 repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL: changes it, adds it to a project with none, or null removes it" }
                 default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch. Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
-                runner_id: { type: [string, "null"] }
       responses:
         "200":
           description: Updated
@@ -887,7 +885,7 @@ paths:
                 project_id: { type: string }
                 agent: { type: string, example: claude }
                 prompt: { type: string }
-                runner_id: { type: string, description: "Defaults to the project's machine" }
+                runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
                 model: { type: string, description: "One of the models the agent offers; its default when left out" }
@@ -2373,13 +2371,12 @@ components:
           properties: { name: { type: string }, version: { type: string }, api: { type: integer } }
     Project:
       type: object
-      required: [id, name, runner_id, created_at, updated_at]
+      required: [id, name, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
         repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL; use repos" }
         default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch; use repos" }
-        runner_id: { type: [string, "null"] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         repos:
@@ -2509,6 +2506,9 @@ components:
         installing:
           type: boolean
           description: The machine is installing it now. Missing means false.
+        needs_login:
+          type: boolean
+          description: A session needs one of Core's accounts for it; without one Core refuses to start it. Missing means false.
         modes:
           type: array
           description: The modes it offers; a new session starts in the first. Missing when unknown.
@@ -3024,7 +3024,6 @@ components:
         name: demo
         repo_url: "https://github.com/example/demo.git"
         default_branch: main
-        runner_id: "dev_01JF90…"
         created_at: "2026-12-04T10:00:00Z"
         updated_at: "2026-12-04T10:00:00Z"
         repos:

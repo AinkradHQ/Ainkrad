@@ -28,7 +28,15 @@ impl Session {
                 start.agent
             )));
         };
-        crate::github::apply(&shared.dir, start.github.as_ref(), start.resume.is_some())
+        // Logins are Core's: without an account the agent doesn't fall back to the machine's own.
+        if start.login.is_none() && start.resume.is_none() && config.needs_login() {
+            return Err(Stop::Failed(format!(
+                "Core has no {} account to use. Add one in Settings → Logins.",
+                config.name
+            )));
+        }
+        let github = crate::github::folder(&shared.dir, start.session_id.as_str());
+        crate::github::apply(&github, start.github.as_ref(), start.resume.is_some())
             .map_err(|e| Stop::Failed(format!("Couldn't write the GitHub login: {e}")))?;
         let work = {
             let (shared, start) = (Arc::clone(&shared), start.clone());
@@ -37,9 +45,9 @@ impl Session {
                 .map_err(|e| Stop::Failed(e.to_string()))?
                 .map_err(|e| Stop::Failed(e.to_string()))?
         };
+        let folder = crate::logins::folder(&shared.dir, start.session_id.as_str());
         let applied = crate::logins::apply(
-            &shared.dir,
-            &start.agent,
+            &folder,
             &config,
             start.login.as_ref(),
             start.resume.is_some(),
@@ -50,11 +58,10 @@ impl Session {
         let mut env = start.env.clone();
         env.extend(applied.env);
         let exe = std::env::current_exe().unwrap_or_default();
-        let github = crate::github::env(&shared.dir, &exe);
-        if let Some(token) = github.get("GH_TOKEN") {
-            redactor.known("github_token", token);
+        for token in crate::github::tokens(&github) {
+            redactor.known("github_token", &token);
         }
-        env.extend(github);
+        env.extend(crate::github::env(Some(&github), &exe));
         let log = shared.logs.join(format!("{}.log", start.session_id));
         let agent = Agent::spawn(&config.command, &work, &env, &log)
             .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;

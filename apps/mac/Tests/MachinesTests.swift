@@ -70,18 +70,52 @@ struct MachinesTests {
         #expect(MachineFacts.busyLine(box, slots: MachineFacts.slots(box, sessions: idle)) == "0 of 4 busy · 6 ready")
     }
 
-    @Test func anAgentIsReadyByTheMachineOrByCoresLogin() {
+    @Test func anAgentUsesCoresAccountsAndNeverTheMachinesOwn() {
+        let claude = Components.Schemas.AgentInfo(id: "claude", name: "Claude Code", ready: true, needsLogin: true)
+        let opencode = Components.Schemas.AgentInfo(id: "opencode", name: "OpenCode", ready: true)
         var box = runner("box", online: true)
-        box.agents = [
-            .init(id: "claude", name: "Claude Code", ready: true),
-            .init(id: "codex", name: "Codex", ready: false, error: "Not logged in"),
-            .init(id: "gemini", name: "Gemini CLI", ready: false, error: "Not logged in"),
-            .init(id: "opencode", name: "OpenCode", ready: false, error: "Not installed", installable: true),
-        ]
-        // A login can't fix a missing program.
-        let agents = MachineFacts.agents(box, logins: ["codex", "opencode"])
-        #expect(agents.map(\.ready) == [true, true, false, false])
-        #expect(agents[1].error == nil)
+        box.agents = [claude, opencode]
+        // No Claude account in Core: it can't start, so it isn't ready; OpenCode needs none.
+        #expect(MachineFacts.needsAccount(claude, accounts: []))
+        #expect(MachineFacts.agents(box, accounts: []).map(\.ready) == [false, true])
+        #expect(MachineFacts.agents(box, accounts: [])[0].error == "No account in Core")
+        #expect(MachineFacts.accountLine(opencode, accounts: []) == "No account needed")
+
+        let a = LoginAccount(id: "a", agent: "claude", label: "a@river.dev", priority: 1, state: .limited(until: nil))
+        let b = LoginAccount(id: "b", agent: "claude", label: "b@river.dev", priority: 2)
+        #expect(MachineFacts.agents(box, accounts: [a]).map(\.ready) == [false, true])
+        #expect(MachineFacts.accountLine(claude, accounts: [a]) == "Core's accounts are all limited")
+        #expect(MachineFacts.accountLine(claude, accounts: [b]) == "Uses Core's account")
+        #expect(MachineFacts.accountLine(claude, accounts: [b, a]) == "Uses Core's 2 accounts")
+    }
+
+    @Test func anAgentWhoseAccountsAreAllLimitedIsNotReady() {
+        let claude = Components.Schemas.AgentInfo(id: "claude", name: "Claude Code", ready: true, needsLogin: true)
+        var box = runner("box", online: true)
+        box.agents = [claude]
+        let limited = LoginAccount(id: "a", agent: "claude", label: "a", priority: 1, state: .limited(until: nil))
+        let ready = LoginAccount(id: "b", agent: "claude", label: "b", priority: 2)
+        let shown = MachineFacts.agents(box, accounts: [limited])
+        #expect(shown.map(\.ready) == [false] && shown[0].error == "Core's accounts are all limited")
+        #expect(MachineFacts.agents(box, accounts: [limited, ready]).map(\.ready) == [true])
+    }
+
+    @Test func aMachinesProjectsComeFromItsSessionsAndSkipArchivedOnes() {
+        let stores = CoreStores()
+        let at = now
+        stores.projects.load(
+            ["p1", "p2", "p3"].map {
+                Project(id: $0, name: $0, repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at)
+            })
+        func on(_ id: String, _ project: String, _ runner: String, archived: Bool = false) -> Session {
+            var s = session(id, on: runner, .waiting, archived: archived)
+            s.projectId = project
+            return s
+        }
+        stores.sessions.load([on("1", "p1", "box"), on("2", "p2", "box", archived: true), on("3", "p3", "other")])
+        let model = MachinesModel(stores: stores) { nil }
+        #expect(model.projects(on: runner("box")).map(\.id) == ["p1"])
+        #expect(model.projects(on: runner("none")).isEmpty)
     }
 
     @Test func interruptedSessionsWaitWithTheReadyOnes() {
