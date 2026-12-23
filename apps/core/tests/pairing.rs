@@ -229,3 +229,30 @@ async fn the_join_line_refuses_anything_but_a_code(app: Application) {
         app.get(path).await.assert_status(404);
     }
 }
+
+#[laravel::test]
+async fn core_s_own_server_joins_only_when_installed_for_it(app: Application) {
+    let token = paired(&app, "app").await;
+    // No MACHINE_HERE_FILE, as outside `ainkrad core install`: the button is off, a request refused.
+    let here = app.get("/api/runners/here").token(&token).await;
+    here.assert_ok();
+    assert_eq!(here.json(), json!({ "available": false }));
+    let join = app
+        .post("/api/runners/here")
+        .token(&token)
+        .json(json!({}))
+        .await;
+    join.assert_status(409);
+    assert!(
+        join.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("ainkrad core install")
+    );
+    // Machines don't ask for this; apps do.
+    let runner = paired(&app, "runner").await;
+    app.get("/api/runners/here")
+        .token(&runner)
+        .await
+        .assert_status(401);
+}

@@ -66,6 +66,9 @@ pub enum CoreCommand {
         /// A file with the key or the other Core's .env, or - for stdin. Never the key itself.
         file: PathBuf,
     },
+    /// Join this server as a machine with the ticket Core left: run by `ainkrad-machine-join.path`.
+    #[command(name = "machine-here", hide = true)]
+    MachineHere,
     /// Core's own: pair, devices, backup, backups, restore, key:check, migrate, list, …
     #[command(external_subcommand)]
     Own(Vec<String>),

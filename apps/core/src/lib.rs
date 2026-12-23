@@ -17,6 +17,7 @@ pub mod listeners;
 pub mod login_switch;
 pub mod logins;
 pub mod lore;
+pub mod machine_here;
 pub mod models;
 pub mod pairing;
 pub mod project_branches;

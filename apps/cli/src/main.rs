@@ -69,6 +69,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             CoreCommand::Uninstall { purge } => server::uninstall(purge),
             CoreCommand::Status => server::status(json),
             CoreCommand::KeyImport { file } => server::import_key(&file),
+            CoreCommand::MachineHere => server::machine_here(),
             CoreCommand::Own(args) => account::core(&args, json),
         },
         Command::Run {

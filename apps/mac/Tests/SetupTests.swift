@@ -70,6 +70,33 @@ struct SetupTests {
         setup.go(.connect)
         #expect(setup.picked == nil)
     }
+
+    /// This Mac's join: each printed line comes through whole, and a failure ends with the line that says why.
+    @Test func theMacJoinPassesItsLinesAndWhyItFailed() async throws {
+        let script = FileManager.default.temporaryDirectory.appending(path: "join-\(UUID().uuidString).sh")
+        defer { try? FileManager.default.removeItem(at: script) }
+        try "printf 'Downloading ainkrad...\\n'; sleep 0.2; printf 'error: Couldn'\\''t download it.\\n'; exit 1\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        var lines: [String] = []
+        let ended: (ok: Bool, last: String?) = await withCheckedContinuation { done in
+            let started = MacJoin().start(
+                url: script, line: { lines.append($0) }, ended: { done.resume(returning: ($0, $1)) })
+            if !started { done.resume(returning: (false, nil)) }
+        }
+        #expect(lines == ["Downloading ainkrad...", "error: Couldn't download it."])
+        #expect(!ended.ok)
+        #expect(ended.last == "error: Couldn't download it.")
+    }
+
+    /// A download that fails ends the join as failed: `curl | sh` would have hidden it behind sh's status.
+    @Test func aFailedDownloadFailsTheMacJoin() async {
+        let missing = FileManager.default.temporaryDirectory.appending(path: "no-such-\(UUID().uuidString).sh")
+        let ok = await withCheckedContinuation { done in
+            let started = MacJoin().start(url: missing, line: { _ in }, ended: { ok, _ in done.resume(returning: ok) })
+            if !started { done.resume(returning: true) }
+        }
+        #expect(!ok)
+    }
 }
 
 /// A token store with nothing in it, that keeps nothing.

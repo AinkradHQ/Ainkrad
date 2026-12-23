@@ -3,6 +3,7 @@ use laravel::prelude::*;
 
 use crate::http::errors::problem;
 use crate::hub::{self, Hub};
+use crate::machine_here;
 use crate::models::{Device, Kind};
 
 /// `GET /api/runners`: every machine that isn't revoked, oldest first, and whether it is linked.
@@ -18,6 +19,29 @@ pub async fn index() -> laravel::Result<Json<Vec<api::Runner>>> {
             .iter()
             .map(|runner| runner.to_runner(hub.online(&runner.id)))
             .collect(),
+    ))
+}
+
+/// `GET /api/runners/here`: whether the server Core runs on can join as a machine.
+pub async fn here() -> laravel::Result<Json<api::RunnerHere>> {
+    Ok(Json(api::RunnerHere {
+        available: machine_here::file().is_some(),
+    }))
+}
+
+/// `POST /api/runners/here`: join the server Core runs on as a machine.
+pub async fn join_here(
+    Authenticated(device): Authenticated<Device>,
+) -> laravel::Result<(StatusCode, Json<api::RunnerHere>)> {
+    if !machine_here::request(device.id).await? {
+        return Err(problem(
+            409,
+            "This Core's server can't run AI Sessions. Install Core with ainkrad core install.",
+        ));
+    }
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(api::RunnerHere { available: true }),
     ))
 }
 

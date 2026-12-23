@@ -498,6 +498,42 @@ paths:
                   version: "0.1.0"
                   last_seen_at: "2026-12-04T11:00:00Z"
 
+  /runners/here:
+    get:
+      operationId: getRunnerHere
+      tags: [Machines]
+      summary: Whether the server Core runs on can join as a machine
+      description: |
+        `ainkrad core install` sets the server up for it: a user of its own (`ainkrad-machine`)
+        that can't read Core's key or database, and a root service that joins it when asked.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunnerHere" }
+              example: { available: true }
+    post:
+      operationId: joinRunnerHere
+      tags: [Machines]
+      summary: Join the server Core runs on as a machine
+      description: |
+        Core leaves a one-time machine code for the server's join service, which joins it as
+        `ainkrad-machine` and starts it. Watch `GET /runners` (or `runner.online`) for it.
+      responses:
+        "202":
+          description: Asked; the machine shows in `GET /runners` once it joined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunnerHere" }
+              example: { available: true }
+        "409":
+          description: This Core's server isn't set up to join (not installed with `ainkrad core install`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "This Core's server can't run AI Sessions. Install Core with ainkrad core install." } }
+
   /runners/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     patch:
@@ -2457,6 +2493,11 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
+    RunnerHere:
+      type: object
+      required: [available]
+      properties:
+        available: { type: boolean, description: "The server Core runs on can join as a machine" }
     Runner:
       type: object
       required: [id, name, platform, online, agents, version, last_seen_at]
