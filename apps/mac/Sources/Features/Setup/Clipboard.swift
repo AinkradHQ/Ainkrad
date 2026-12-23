@@ -9,10 +9,10 @@ enum Clipboard {
         watch(fromStart: true) { await mayRead($0) }
     }
 
-    /// For a login's code: the clipboard's text each time it changes from now on. It reads even when macOS asks first,
-    /// since the person copies the code for this step.
+    /// For a login's code: the clipboard's text each time it changes from now on. Never when macOS would ask first:
+    /// every copy would bring up the prompt, and Paste is beside the field.
     static func copies() -> AsyncStream<String?> {
-        watch(fromStart: false) { canRead($0) }
+        watch(fromStart: false) { readsWithoutAsking($0) }
     }
 
     private static func watch(
@@ -39,6 +39,12 @@ enum Clipboard {
         guard board.types?.contains(.string) == true else { return false }
         guard #available(macOS 15.4, *) else { return true }
         return board.accessBehavior != .alwaysDeny
+    }
+
+    @MainActor private static func readsWithoutAsking(_ board: NSPasteboard) -> Bool {
+        guard canRead(board) else { return false }
+        guard #available(macOS 15.4, *) else { return true }
+        return board.accessBehavior != .ask
     }
 
     @MainActor private static func mayRead(_ board: NSPasteboard) async -> Bool {

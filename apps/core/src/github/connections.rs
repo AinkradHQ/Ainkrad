@@ -49,9 +49,8 @@ pub async fn list(refresh: bool) -> laravel::Result<Vec<GitHubConnection>> {
     Ok(shown)
 }
 
-/// Stores a token GitHub just gave: an account already connected gets it and keeps its place, a
-/// new one goes last.
-/// Saves `token` as its account's connection; None when GitHub refuses it.
+/// Saves `token` (from the device login, or pasted) as its account's connection: an account
+/// already connected gets it and keeps its place, a new one goes last. None when GitHub refuses it.
 pub(crate) async fn save(
     token: String,
     scopes: Vec<String>,

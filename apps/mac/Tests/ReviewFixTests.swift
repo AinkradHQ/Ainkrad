@@ -23,7 +23,7 @@ struct ReviewFixTests {
         var launches = 0
         let flow = LoginFlow(
             agent: LoginAgent.named("claude"),
-            launch: { () async throws(LoginLaunchError) -> any LoginProcess in
+            launch: { (_: [String]) async throws(LoginLaunchError) -> any LoginProcess in
                 launches += 1
                 throw .noBinary
             }, saveKey: { _ in .failed("Core refused it.") }, finished: {})

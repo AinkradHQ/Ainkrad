@@ -137,7 +137,8 @@ struct Target<'a> {
 }
 
 /// `--provider P --method M [--answer k=v]…` as the arguments `opencode auth login` takes. Only
-/// plain words: nothing passes for another flag of OpenCode's.
+/// plain words: nothing passes for another flag of OpenCode's, or for a provider's address (a
+/// URL there makes OpenCode run what that server advertises).
 pub fn opencode_via(
     name: &str,
     provider: Option<String>,
@@ -151,7 +152,7 @@ pub fn opencode_via(
         !word.is_empty()
             && word.len() <= 200
             && !word.starts_with('-')
-            && (word.chars()).all(|c| c.is_ascii_alphanumeric() || "-_.:/=@".contains(c))
+            && (word.chars()).all(|c| c.is_ascii_alphanumeric() || "-_.=@".contains(c))
     };
     if name != "opencode" {
         return Err(Error::Login("Only opencode signs in to a provider.".into()));
@@ -402,6 +403,13 @@ mod tests {
             vec![],
         );
         assert!(spaced.is_err());
+        let url = opencode_via(
+            "opencode",
+            Some("https://x.dev/a".into()),
+            Some("device".into()),
+            vec![],
+        );
+        assert!(url.is_err());
         let other = opencode_via(
             "claude",
             Some("openai".into()),

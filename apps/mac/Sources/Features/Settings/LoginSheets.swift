@@ -18,7 +18,7 @@ struct LoginSheet: View {
             flow.adding ? "Add a \(agent.name) account" : "Log In to \(agent.name)",
             from: CoreStepNode(symbol: agent.symbol, mark: agent.id, title: agent.name, line: line, failed: failed),
             to: CoreStepNode(symbol: "server.rack", title: "Your Core", line: shell.coreName ?? "Core"),
-            link: link, step: stepKey
+            link: linkState, step: stepKey
         ) {
             stepBody
         } footer: {
@@ -68,7 +68,7 @@ struct LoginSheet: View {
         }
     }
 
-    private var link: CoreStepLinkState {
+    private var linkState: CoreStepLinkState {
         switch flow.step {
         case .waiting, .device: .running
         case .done: .done
@@ -144,15 +144,15 @@ struct LoginSheet: View {
     @ViewBuilder private var footer: some View {
         switch flow.step {
         case .start:
-            if flow.agent.takesKey { link("Use an API key instead") { flow.useKey() } }
+            if flow.agent.takesKey { textLink("Use an API key instead") { flow.useKey() } }
             Spacer()
             cancel
             primary("Open Browser…") { Task { await flow.openBrowser() } }
         case .key:
-            if flow.agent.browser { link("Use the browser instead") { flow.useBrowser() } }
+            if flow.agent.browser { textLink("Use the browser instead") { flow.useBrowser() } }
             // OpenCode: the picked provider's own sign-in, where it has one (OpenCode's account, ChatGPT, Copilot).
             if !flow.signInArguments.isEmpty {
-                link("Sign in with the browser instead") { Task { await flow.openBrowser() } }
+                textLink("Sign in with the browser instead") { Task { await flow.openBrowser() } }
             }
             Spacer()
             cancel
@@ -192,15 +192,6 @@ struct LoginSheet: View {
         .coreShortcut(.primary)
     }
 
-    private func link(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).underline().coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-        }
-        .buttonStyle(CoreQuietPressStyle())
-        // One line, like the buttons beside it.
-        .fixedSize()
-    }
-
     private func close() {
         flow.cancel()
         model.logins.loginSheet = nil
@@ -224,7 +215,7 @@ struct GitHubLoginSheet: View {
             from: CoreStepNode(
                 symbol: githubSymbol, mark: "github", title: "GitHub", line: line(step), failed: isFailed(step)),
             to: CoreStepNode(symbol: "server.rack", title: "Your Core", line: shell.coreName ?? "Core"),
-            link: link(step), step: key(step)
+            link: linkState(step), step: key(step)
         ) {
             switch step {
             case .starting:
@@ -263,9 +254,9 @@ struct GitHubLoginSheet: View {
             }
         } footer: {
             switch step {
-            case .starting, .code: link("Use a token instead", action: model.gitHub.useToken)
+            case .starting, .code: textLink("Use a token instead", action: model.gitHub.useToken)
             case .token:
-                link("Use the device login instead") {
+                textLink("Use the device login instead") {
                     Task { await model.gitHub.logIn(adding: model.gitHub.addingConnection) }
                 }
             default: EmptyView()
@@ -305,15 +296,6 @@ struct GitHubLoginSheet: View {
         .onChange(of: key(step)) { tokenFocused = step == .token }
     }
 
-    private func link(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).underline().coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-        }
-        .buttonStyle(CoreQuietPressStyle())
-        // One line, like the buttons beside it.
-        .fixedSize()
-    }
-
     private var cancel: some View {
         Button("Cancel") { model.gitHub.cancel() }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
     }
@@ -327,7 +309,7 @@ struct GitHubLoginSheet: View {
         }
     }
 
-    private func link(_ step: GitHubModel.SheetStep) -> CoreStepLinkState {
+    private func linkState(_ step: GitHubModel.SheetStep) -> CoreStepLinkState {
         switch step {
         case .starting, .code: .running
         case .token: .idle
@@ -350,4 +332,14 @@ struct GitHubLoginSheet: View {
         case .failed(let why): "failed:\(why)"
         }
     }
+}
+
+/// The quiet underlined choice at a login sheet's footer's left ("Use a token instead"): one line, like the buttons
+/// beside it.
+@MainActor private func textLink(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title).underline().coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+    }
+    .buttonStyle(CoreQuietPressStyle())
+    .fixedSize()
 }

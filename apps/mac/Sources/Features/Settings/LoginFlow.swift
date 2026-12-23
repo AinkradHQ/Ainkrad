@@ -66,7 +66,7 @@ final class LoginFlow: Identifiable {
     @ObservationIgnored private var process: (any LoginProcess)?
     /// Bumped by each start and each cancel: a launch that finishes after a cancel is dropped.
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private let launch: @MainActor () async throws(LoginLaunchError) -> any LoginProcess
+    @ObservationIgnored private let launch: @MainActor ([String]) async throws(LoginLaunchError) -> any LoginProcess
     @ObservationIgnored private let saveKey: @MainActor (LoginSecret) async -> LoginKeyResult
     @ObservationIgnored private let loadProviders: @MainActor () async throws(LoginLaunchError) -> [OpenCodeProvider]
     /// OpenCode's providers once loaded, or why they couldn't be.
@@ -77,14 +77,14 @@ final class LoginFlow: Identifiable {
     @ObservationIgnored private let copy: @MainActor (String) -> Void
 
     /// - Parameters:
-    ///   - launch: makes the CLI process (or says why it can't).
+    ///   - launch: makes the CLI process with what its command adds (`signInArguments`), or says why it can't.
     ///   - saveKey: stores an API key on Core: the account it made or replaced, or why not.
     ///   - finished: Core holds the login now.
     ///   - copy: puts a device code on the clipboard.
     ///   - loadProviders: OpenCode's providers, for its list.
     init(
         agent: LoginAgent, adding: Bool = false, replacing: String? = nil,
-        launch: @escaping @MainActor () async throws(LoginLaunchError) -> any LoginProcess,
+        launch: @escaping @MainActor ([String]) async throws(LoginLaunchError) -> any LoginProcess,
         saveKey: @escaping @MainActor (LoginSecret) async -> LoginKeyResult,
         finished: @escaping @MainActor () -> Void,
         copy: @escaping @MainActor (String) -> Void = { CoreClipboard.copy($0) },
@@ -110,7 +110,7 @@ final class LoginFlow: Identifiable {
         generation += 1
         let mine = generation
         do {
-            let process = try await launch()
+            let process = try await launch(signInArguments)
             // Cancelled (or started again) while it was launching: nothing runs.
             guard generation == mine, machine.step == .waiting else { return }
             self.process = process
@@ -156,10 +156,15 @@ final class LoginFlow: Identifiable {
         sendCode()
     }
 
-    /// One word, long enough to be a login code and not a link (Claude Code's is `<code>#<state>`).
+    /// A login code's own shape, so a password or a path copied meanwhile never goes in: one word, not a link, and
+    /// either Claude Code's `<code>#<state>` or Google's `4/…` (Gemini CLI's).
     static func looksLikeCode(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (16...2048).contains(text.count) && !text.contains(where: \.isWhitespace) && !text.contains("://")
+        guard (16...2048).contains(text.count), !text.contains(where: \.isWhitespace), !text.contains("://") else {
+            return false
+        }
+        let halves = text.split(separator: "#", omittingEmptySubsequences: false)
+        return text.hasPrefix("4/") || (halves.count == 2 && halves.allSatisfy { $0.count >= 8 })
     }
 
     func useKey() {

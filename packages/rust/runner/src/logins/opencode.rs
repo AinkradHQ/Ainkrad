@@ -5,8 +5,11 @@
 //! token goes back to Core like any refreshed login file.
 
 use std::fs;
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -45,64 +48,149 @@ pub struct Method {
     pub answers: Vec<String>,
 }
 
-/// Asks the OpenCode on this computer for its integrations, over an empty data folder, so nothing
-/// of the person's own OpenCode is read.
+/// Asks the OpenCode on this computer for its integrations, over an empty data folder of its
+/// own, so nothing of the person's own OpenCode is read.
 pub fn integrations() -> Result<Vec<Integration>> {
-    let home = std::env::temp_dir().join(format!("ainkrad-opencode-{}", std::process::id()));
-    let listed = api(&home, "GET", "/api/integration", None);
-    let _ = fs::remove_dir_all(&home);
-    parse(&listed?)
-}
-
-/// One request to OpenCode's API, on a private server (`--standalone`) over `home`.
-fn api(home: &Path, method: &str, path: &str, body: Option<&str>) -> Result<Vec<u8>> {
-    let mut command = Command::new("opencode");
-    command.args(["api", method, path, "--standalone"]);
-    if let Some(body) = body {
-        command.args(["-d", body]);
-    }
-    let output = command
-        .env("XDG_DATA_HOME", home)
-        .env("PATH", crate::tools::path())
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| {
-            Error::Login(
-                "OpenCode isn't installed on this computer: install it to pick a provider, or \
-                 use an OpenCode API key."
-                    .into(),
-            )
+    let home = std::env::temp_dir().join(format!("ainkrad-opencode-{}", secret()?));
+    // Made here, empty and private: `create` fails on anything already at that path.
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&home)
+        .map_err(|source| Error::Io {
+            path: home.clone(),
+            source,
         })?;
-    if !output.status.success() {
-        return Err(Error::Login(format!(
-            "OpenCode didn't answer {method} {path} ({}).",
-            output.status
-        )));
-    }
-    Ok(output.stdout)
+    let listed = Server::start("opencode", &home)
+        .and_then(|server| server.call("GET", "/api/integration", None));
+    let _ = fs::remove_dir_all(&home);
+    parse(listed?)
 }
 
-/// The sign-ins in `home`'s database, as the `data` list OpenCode gives.
-fn listed(home: &Path) -> Result<Vec<Value>> {
-    let answer: Value = serde_json::from_slice(&api(home, "GET", "/api/credential", None)?)
-        .map_err(|e| Error::Login(format!("OpenCode's sign-ins didn't read: {e}")))?;
-    Ok(answer["data"].as_array().cloned().unwrap_or_default())
+/// A private OpenCode server (`program`, as the login command names it) over `home` (its
+/// `XDG_DATA_HOME`) for one job's requests: on
+/// 127.0.0.1, a port and a password of its own, so sign-ins travel only in its requests, never
+/// on a command line other users can list. It stops when dropped.
+struct Server {
+    child: Child,
+    url: String,
+    authorization: String,
+    agent: ureq::Agent,
+    // Held open: the server lives while its stdin does, and its stdout stays drained.
+    _stdout: BufReader<ChildStdout>,
+}
+
+impl Server {
+    fn start(program: &str, home: &Path) -> Result<Self> {
+        let password = secret()?;
+        let mut child = Command::new(program)
+            .args(["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"])
+            .env("XDG_DATA_HOME", home)
+            .env("OPENCODE_SERVER_PASSWORD", &password)
+            .env("PATH", crate::tools::path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| {
+                Error::Login(
+                    "OpenCode isn't installed on this computer: install it to pick a provider, \
+                     or use an OpenCode API key."
+                        .into(),
+                )
+            })?;
+        // Its first line says where it listens: `{"url":"http://127.0.0.1:59492"}`.
+        let mut stdout = BufReader::new(child.stdout.take().ok_or_else(not_started)?);
+        let mut line = String::new();
+        let url = stdout
+            .read_line(&mut line)
+            .ok()
+            .and_then(|_| serde_json::from_str::<Value>(&line).ok())
+            .and_then(|said| said["url"].as_str().map(str::to_owned));
+        let Some(url) = url else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(not_started());
+        };
+        Ok(Self {
+            child,
+            url,
+            authorization: format!("Basic {}", STANDARD.encode(format!("opencode:{password}"))),
+            agent: ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build()
+                .into(),
+            _stdout: stdout,
+        })
+    }
+
+    /// One request; its JSON answer (`null` for an empty one).
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let uri = format!("{}{path}", self.url);
+        let auth = self.authorization.as_str();
+        let sent = match (method, body) {
+            ("GET", _) => self.agent.get(&uri).header("authorization", auth).call(),
+            ("DELETE", _) => self.agent.delete(&uri).header("authorization", auth).call(),
+            (_, Some(body)) => self
+                .agent
+                .post(&uri)
+                .header("authorization", auth)
+                .send_json(body),
+            (_, None) => self
+                .agent
+                .post(&uri)
+                .header("authorization", auth)
+                .send_empty(),
+        };
+        let failed =
+            |why: String| Error::Login(format!("OpenCode didn't answer {method} {path}: {why}"));
+        let mut response = sent.map_err(|e| failed(e.to_string()))?;
+        let text = (response.body_mut().read_to_string()).map_err(|e| failed(e.to_string()))?;
+        if !response.status().is_success() {
+            return Err(failed(response.status().to_string()));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    /// The sign-ins in its database, as the `data` list OpenCode gives.
+    fn sign_ins(&self) -> Result<Vec<Value>> {
+        let answer = self.call("GET", "/api/credential", None)?;
+        Ok(answer["data"].as_array().cloned().unwrap_or_default())
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn not_started() -> Error {
+    Error::Login("OpenCode's server didn't start.".into())
+}
+
+/// 24 random bytes as letters and digits: a password, or a name no one can guess.
+fn secret() -> Result<String> {
+    let mut bytes = [0u8; 24];
+    aws_lc_rs::rand::fill(&mut bytes)
+        .map_err(|_| Error::Login("No randomness for a password.".into()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Writes `home`'s sign-ins to [`CREDENTIALS`] (0600), the same bytes for the same sign-ins.
-pub(crate) fn export(home: &Path) -> Result<()> {
-    let all = listed(home)?;
+/// Whether there is any: an empty export is never a refresh worth sending.
+pub(crate) fn export(program: &str, home: &Path) -> Result<bool> {
+    let all = Server::start(program, home)?.sign_ins()?;
     let bytes = serde_json::to_vec(&all).map_err(|e| Error::Login(e.to_string()))?;
     let file = home.join(CREDENTIALS);
-    super::private(&file, &bytes).map_err(|source| Error::Io { path: file, source })
+    super::private(&file, &bytes).map_err(|source| Error::Io { path: file, source })?;
+    Ok(!all.is_empty())
 }
 
 /// Makes `home`'s database hold exactly the sign-ins in [`CREDENTIALS`]: another account's are
-/// removed first.
-// ponytail: one `opencode api` per request (about 1.5 s each, a few per session start); one
-// long-lived `opencode serve` if starts feel slow.
-pub(crate) fn import(home: &Path) -> Result<()> {
+/// removed first. An error means it may hold none of them.
+pub(crate) fn import(program: &str, home: &Path) -> Result<()> {
     let file = home.join(CREDENTIALS);
     let wanted: Vec<Value> =
         serde_json::from_slice(&fs::read(&file).map_err(|source| Error::Io {
@@ -110,9 +198,10 @@ pub(crate) fn import(home: &Path) -> Result<()> {
             source,
         })?)
         .map_err(|e| Error::Login(format!("The kept OpenCode sign-in didn't read: {e}")))?;
-    for old in listed(home)? {
+    let server = Server::start(program, home)?;
+    for old in server.sign_ins()? {
         if let Some(id) = old["id"].as_str() {
-            api(home, "DELETE", &format!("/api/credential/{id}"), None)?;
+            server.call("DELETE", &format!("/api/credential/{id}"), None)?;
         }
     }
     for entry in wanted {
@@ -123,20 +212,19 @@ pub(crate) fn import(home: &Path) -> Result<()> {
             "value": entry["value"],
             "activate": entry["active"],
         });
-        api(home, "POST", "/api/credential", Some(&body.to_string()))?;
+        server.call("POST", "/api/credential", Some(&body))?;
     }
     Ok(())
 }
 
-/// What a finished `opencode auth login` left: its sign-ins, exported. None means it didn't sign in.
-pub(crate) fn captured(home: &Path) -> Result<LoginValue> {
-    export(home)?;
-    let bytes = fs::read(home.join(CREDENTIALS)).unwrap_or_default();
-    if bytes == b"[]" {
+/// What a finished `opencode auth login` left: its sign-ins, exported.
+pub(crate) fn captured(program: &str, home: &Path) -> Result<LoginValue> {
+    if !export(program, home)? {
         return Err(Error::Login(
             "OpenCode finished, but holds no sign-in. Try again.".into(),
         ));
     }
+    let bytes = fs::read(home.join(CREDENTIALS)).unwrap_or_default();
     Ok(LoginValue::Subscription {
         env: Default::default(),
         files: [(CREDENTIALS.to_owned(), STANDARD.encode(bytes))].into(),
@@ -195,8 +283,8 @@ impl RawMethod {
 }
 
 /// OpenCode's list, keeping the providers a key or a browser sign-in can reach.
-fn parse(json: &[u8]) -> Result<Vec<Integration>> {
-    let list: List = serde_json::from_slice(json)
+fn parse(json: Value) -> Result<Vec<Integration>> {
+    let list: List = serde_json::from_value(json)
         .map_err(|e| Error::Login(format!("OpenCode's provider list didn't read: {e}")))?;
     Ok(list
         .data
@@ -237,7 +325,7 @@ mod tests {
           {"id":"github-copilot","name":"GitHub Copilot","methods":[{"type":"env","names":["GITHUB_TOKEN"]},{"id":"device","type":"oauth","label":"Login with GitHub Copilot","form":[{"key":"deploymentType","required":true,"type":"string","options":[{"value":"github.com","label":"GitHub.com"},{"value":"enterprise","label":"GitHub Enterprise"}]},{"key":"enterpriseUrl","required":true,"when":[{"key":"deploymentType","value":"enterprise"}],"type":"string"}]}]},
           {"id":"vault","name":"Vault","methods":[{"type":"external","id":"x"}]}
         ]}"#;
-        let list = parse(json).unwrap();
+        let list = parse(serde_json::from_slice(json).unwrap()).unwrap();
         assert_eq!(list.len(), 3);
         assert_eq!(list[2].browser[0].answers, ["deploymentType=github.com"]);
         assert_eq!(list[0].env, ["ANTHROPIC_API_KEY"]);
@@ -250,7 +338,7 @@ mod tests {
                 answers: vec![],
             }]
         );
-        assert!(parse(b"not json").is_err());
+        assert!(parse(json!({ "data": "not a list" })).is_err());
     }
 
     /// Needs OpenCode installed: `ak test runner real_opencode -- --ignored`.
@@ -266,9 +354,9 @@ mod tests {
         fs::create_dir_all(home.path().join("opencode")).unwrap();
         for id in ["cred_madeup1", "cred_madeup2"] {
             fs::write(home.path().join(CREDENTIALS), made_up(id).to_string()).unwrap();
-            import(home.path()).unwrap();
+            import("opencode", home.path()).unwrap();
         }
-        export(home.path()).unwrap();
+        export("opencode", home.path()).unwrap();
         let kept: Value =
             serde_json::from_slice(&fs::read(home.path().join(CREDENTIALS)).unwrap()).unwrap();
         assert_eq!(

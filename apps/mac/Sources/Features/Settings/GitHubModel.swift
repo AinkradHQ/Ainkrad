@@ -137,6 +137,8 @@ final class GitHubModel {
             gitHubSheet = .done(added.login)
         } catch {
             token = ""
+            // Cancelled while Core answered: the sheet stays closed.
+            guard gitHubSheet == .token else { return }
             failedOnToken = true
             gitHubSheet = .failed(Self.tokenProblem(error))
         }

@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
-use super::{Captured, Prompt, captured, finished};
+use super::capture::{Captured, Prompt, captured, finished};
 use crate::state::LoginConfig;
 use crate::text::plain;
 use crate::{Error, Result};

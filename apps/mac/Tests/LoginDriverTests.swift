@@ -58,7 +58,7 @@ struct LoginDriverTests {
         let fake = FakeProcess()
         var finished = 0
         let flow = LoginFlow(
-            agent: LoginAgent.named("claude"), launch: { fake },
+            agent: LoginAgent.named("claude"), launch: { _ in fake },
             saveKey: { _ in .saved(id: "l", label: "l") }, finished: { finished += 1 })
         await flow.openBrowser()
         #expect(fake.started && flow.step == .waiting)
@@ -78,18 +78,23 @@ struct LoginDriverTests {
     @Test func aCodeCopiedInTheBrowserGoesInByItself() async {
         let fake = FakeProcess()
         let flow = LoginFlow(
-            agent: LoginAgent.named("claude"), launch: { fake },
+            agent: LoginAgent.named("claude"), launch: { _ in fake },
             saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
         await flow.openBrowser()
         // Before the agent asks, and anything that isn't a code, is left alone.
         flow.copied("aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3")
         fake.say(#"{"step":"code"}"#)
-        for other in ["https://claude.ai/oauth/code/callback?code=x", "a sentence someone copied", "short", nil] {
+        let others = [
+            "https://claude.ai/oauth/code/callback?code=x", "a sentence someone copied", "short", nil,
+            "Tr0ub4dor&3-correct-horse", "/Users/river/projects/demo", "9fceb02d0ae598e95dc970b74767f19372d61af8",
+        ]
+        for other in others {
             flow.copied(other)
         }
         #expect(fake.written.isEmpty && flow.step == .code)
         flow.copied(" aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3\n")
         #expect(fake.written == ["aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3\n"] && flow.step == .waiting)
+        #expect(LoginFlow.looksLikeCode("4/0AVMBsJh-made-up-google-code"))
         // A refused code comes back as the agent's words, with Try Again.
         fake.say(#"{"step":"error","message":"That code wasn't accepted."}"#)
         #expect(flow.step == .failed("That code wasn't accepted."))
@@ -102,7 +107,7 @@ struct LoginDriverTests {
         var finished = 0
         var copied: [String] = []
         let flow = LoginFlow(
-            agent: LoginAgent.named("codex"), launch: { fake },
+            agent: LoginAgent.named("codex"), launch: { _ in fake },
             saveKey: { _ in .saved(id: "l", label: "l") }, finished: { finished += 1 }, copy: { copied.append($0) })
         await flow.openBrowser()
         fake.say(#"{"step":"device","code":"AB12-CD34E"}"#)
@@ -116,7 +121,7 @@ struct LoginDriverTests {
     @Test func geminiSignsInWithGoogleOrTakesAKey() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(
-            agent: agent, launch: { FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
+            agent: agent, launch: { _ in FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
         #expect(agent.browser && agent.takesKey)
         #expect(flow.step == .start)
     }
@@ -127,7 +132,7 @@ struct LoginDriverTests {
         let vault = OpenCodeProvider(id: "vault", name: "Vault", env: [], browser: [])
         var saved: LoginSecret?
         let flow = LoginFlow(
-            agent: LoginAgent.named("opencode"), launch: { FakeProcess() },
+            agent: LoginAgent.named("opencode"), launch: { _ in FakeProcess() },
             saveKey: {
                 saved = $0
                 return .saved(id: "l", label: "l")
@@ -157,7 +162,7 @@ struct LoginDriverTests {
             ])
         let fake = FakeProcess()
         let flow = LoginFlow(
-            agent: LoginAgent.named("opencode"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            agent: LoginAgent.named("opencode"), launch: { _ in fake }, saveKey: { _ in .saved(id: "l", label: "l") },
             finished: {}, copy: { _ in }, loadProviders: { [copilot, openAI] })
         await flow.loadTheProviders()
         flow.providerID = "github-copilot"
@@ -181,7 +186,7 @@ struct LoginDriverTests {
     @Test func withoutItsListOpenCodeStillTakesItsOwnKey() async {
         var saved: LoginSecret?
         let flow = LoginFlow(
-            agent: LoginAgent.named("opencode"), launch: { FakeProcess() },
+            agent: LoginAgent.named("opencode"), launch: { _ in FakeProcess() },
             saveKey: {
                 saved = $0
                 return .failed("No.")
@@ -206,7 +211,7 @@ struct LoginDriverTests {
     @Test func theProcessEndingEarlySaysSo() async {
         let fake = FakeProcess()
         let flow = LoginFlow(
-            agent: LoginAgent.named("codex"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            agent: LoginAgent.named("codex"), launch: { _ in fake }, saveKey: { _ in .saved(id: "l", label: "l") },
             finished: {})
         await flow.openBrowser()
         fake.end()
@@ -216,7 +221,7 @@ struct LoginDriverTests {
     @Test func aMissingBinaryIsAClearError() async {
         let flow = LoginFlow(
             agent: LoginAgent.named("claude"),
-            launch: { () async throws(LoginLaunchError) -> any LoginProcess in
+            launch: { (_: [String]) async throws(LoginLaunchError) -> any LoginProcess in
                 throw .noBinary
             }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
         await flow.openBrowser()
@@ -228,7 +233,7 @@ struct LoginDriverTests {
         var flow: LoginFlow?
         flow = LoginFlow(
             agent: LoginAgent.named("claude"),
-            launch: { () async throws(LoginLaunchError) -> any LoginProcess in
+            launch: { (_: [String]) async throws(LoginLaunchError) -> any LoginProcess in
                 flow?.cancel()
                 return fake
             }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
@@ -282,7 +287,7 @@ struct LoginDriverTests {
     @Test func cancelStopsTheProcess() async {
         let fake = FakeProcess()
         let flow = LoginFlow(
-            agent: LoginAgent.named("claude"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            agent: LoginAgent.named("claude"), launch: { _ in fake }, saveKey: { _ in .saved(id: "l", label: "l") },
             finished: {})
         await flow.openBrowser()
         flow.cancel()
@@ -293,7 +298,7 @@ struct LoginDriverTests {
         var saved: [LoginSecret] = []
         var finished = 0
         let flow = LoginFlow(
-            agent: LoginAgent.named("claude"), launch: { FakeProcess() },
+            agent: LoginAgent.named("claude"), launch: { _ in FakeProcess() },
             saveKey: { key in
                 saved.append(key)
                 return key == .key("bad") ? .failed("Core refused it.") : .saved(id: "lgn_9", label: "API key")

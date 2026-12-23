@@ -47,9 +47,9 @@ final class LoginsModel {
         loginSheet?.cancel()
         loginSheet = LoginFlow(
             agent: agent, adding: adding && !accounts(of: agent.id).isEmpty, replacing: replacing,
-            launch: { [weak self] () async throws(LoginLaunchError) -> any LoginProcess in
+            launch: { [weak self] (via: [String]) async throws(LoginLaunchError) -> any LoginProcess in
                 guard let self else { throw .notConnected }
-                return try await self.launch(agent, replacing: replacing)
+                return try await self.launch(agent, replacing: replacing, via: via)
             },
             saveKey: { [weak self] key in
                 await self?.save(key, for: agent, replacing: replacing)
@@ -62,13 +62,15 @@ final class LoginsModel {
             })
     }
 
-    private func launch(_ agent: LoginAgent, replacing: String?) async throws(LoginLaunchError) -> any LoginProcess {
+    private func launch(
+        _ agent: LoginAgent, replacing: String?, via: [String]
+    ) async throws(LoginLaunchError) -> any LoginProcess {
         guard let device = deviceID() else { throw .notConnected }
         guard let binary = CLILoginProcess.findBinary() else { throw .noBinary }
         guard let connection = await context.account.cliConnection(deviceID: device) else { throw .notConnected }
         return CLILoginProcess(
             binary: binary, agent: agent.id, connection: connection, replacing: replacing,
-            via: loginSheet?.signInArguments ?? [])
+            via: via)
     }
 
     /// Saves an API key: a new account (`POST /logins`), or on Log In Again that account's new value
