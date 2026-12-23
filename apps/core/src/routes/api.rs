@@ -50,6 +50,7 @@ pub fn routes(route: &mut Router) {
             route.patch("/github/{id}", github::update);
             route.delete("/github/{id}", github::destroy);
             route.post("/github/login", github::store);
+            route.post("/github/token", github::token);
             route.delete("/github/login", github::cancel);
             route.get("/github/repos", github::repos);
             route.get("/github/repos/{owner}/{repo}/branches", github::branches);

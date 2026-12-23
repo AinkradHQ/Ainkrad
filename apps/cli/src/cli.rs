@@ -227,6 +227,9 @@ pub enum Command {
         /// Log in to this account again (its id, from `ainkrad logins`) instead of adding one.
         #[arg(long)]
         account: Option<String>,
+        /// opencode only: print the providers it can use, as JSON, for the app's list.
+        #[arg(long, hide = true)]
+        integrations: bool,
     },
     /// Delete an account from Core; with none left, machines fall back to their own login.
     #[command(display_order = 21)]

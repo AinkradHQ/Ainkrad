@@ -24,7 +24,7 @@ struct LoginSheet: View {
         } footer: {
             footer
         }
-        .onChange(of: stepKey) { fieldFocused = flow.step == .code || flow.step == .key }
+        .onChange(of: stepKey) { fieldFocused = flow.step == .code || flow.machine.asksForKey }
         // On the done step there is nothing to cancel: Esc is Done.
         .background {
             Button("Done", action: close).keyboardShortcut(.cancelAction)
@@ -51,6 +51,8 @@ struct LoginSheet: View {
         case .waiting: "waiting"
         case .code: "code"
         case .device: "device"
+        case .providers: "providers"
+        case .providerKey(let provider): "key:\(provider.id)"
         case .done: "done"
         case .failed(let why): "failed:\(why)"
         }
@@ -60,6 +62,8 @@ struct LoginSheet: View {
         switch flow.step {
         case .start: flow.adding ? "New account" : "Not logged in"
         case .key: "API key"
+        case .providers: "Pick a provider"
+        case .providerKey(let provider): provider.name
         case .waiting: "Signing in…"
         case .code, .device: "Almost there"
         case .done: "Logged in"
@@ -79,16 +83,23 @@ struct LoginSheet: View {
     @ViewBuilder private var stepBody: some View {
         @Bindable var flow = flow
         switch flow.step {
+        case .start where flow.agent.providers:
+            CoreStepText(
+                "Add an API key",
+                line:
+                    "OpenCode runs on its free models without one. Add a key for OpenCode, or for any provider it uses."
+            )
         case .start:
             CoreStepText("Continue in your browser", line: "Sign in with \(flow.agent.account), then come back.")
         case .key:
-            CoreStepText("Use an API key", line: "Core keeps it encrypted.") {
-                CoreCodeField(
-                    "API key", text: $flow.key, kind: .secret, focus: $fieldFocused,
-                    submit: { Task { await flow.saveTheKey() } }
-                ) {
-                    EmptyView()
-                }
+            CoreStepText("Use an API key", line: "Core keeps it encrypted.") { keyField }
+        case .providers:
+            CoreStepText("Pick a provider") { ProviderList(flow: flow) }
+        case .providerKey(let provider):
+            CoreStepText(
+                "\(provider.name) API key", line: "OpenCode reads it as \(provider.variable). Core keeps it encrypted."
+            ) {
+                keyField
             }
         case .waiting:
             CoreStepText("Waiting for the browser…", line: "Finish signing in there.")
@@ -116,8 +127,32 @@ struct LoginSheet: View {
         }
     }
 
+    private var keyField: some View {
+        @Bindable var flow = flow
+        return CoreCodeField(
+            "API key", text: $flow.key, kind: .secret, focus: $fieldFocused,
+            submit: { Task { await flow.saveTheKey() } }
+        ) {
+            EmptyView()
+        }
+    }
+
     @ViewBuilder private var footer: some View {
         switch flow.step {
+        case .start where flow.agent.providers:
+            link("Another provider…") { Task { await flow.chooseProvider() } }
+            Spacer()
+            cancel
+            primary("Use OpenCode Key") { flow.pick(.openCode) }
+        case .providers:
+            Spacer()
+            cancel
+        case .providerKey:
+            link("Pick another provider") { Task { await flow.chooseProvider() } }
+            Spacer()
+            cancel
+            primary("Save", busy: flow.saving) { Task { await flow.saveTheKey() } }
+                .disabled(flow.key.trimmingCharacters(in: .whitespaces).isEmpty)
         case .start:
             if flow.agent.takesKey { link("Use an API key instead") { flow.useKey() } }
             Spacer()
@@ -148,7 +183,7 @@ struct LoginSheet: View {
     }
 
     private var cancel: some View {
-        Button("Cancel", action: close).buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
+        Button("Cancel", action: close).buttonStyle(CoreButtonStyle(.secondary)).fixedSize().coreShortcut(.cancel)
     }
 
     private func primary(
@@ -168,6 +203,8 @@ struct LoginSheet: View {
             Text(title).underline().coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
         }
         .buttonStyle(CoreQuietPressStyle())
+        // One line, like the buttons beside it.
+        .fixedSize()
     }
 
     private func close() {
@@ -182,7 +219,10 @@ struct LoginSheet: View {
 struct GitHubLoginSheet: View {
     @Environment(SettingsModel.self) private var model
     @Environment(ShellModel.self) private var shell
-
+    @FocusState private var tokenFocused: Bool
+    /// Where a new token is made, with the scopes Core uses filled in.
+    private static let newToken = URL(
+        string: "https://github.com/settings/tokens/new?scopes=repo,read:org,workflow&description=Ainkrad")
     var body: some View {
         let step = model.gitHub.gitHubSheet ?? .starting
         CoreStepSheet(
@@ -205,6 +245,21 @@ struct GitHubLoginSheet: View {
                         .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     }
                 }
+            case .token:
+                @Bindable var gitHub = model.gitHub
+                CoreStepText(
+                    "Paste a personal access token",
+                    line: "Classic or fine-grained, with access to your repos. Core keeps it encrypted."
+                ) {
+                    CoreCodeField(
+                        "Token", text: $gitHub.token, kind: .secret, focus: $tokenFocused,
+                        submit: { Task { await model.gitHub.saveToken() } }
+                    ) {
+                        Button("Create…") { if let url = Self.newToken { NSWorkspace.shared.open(url) } }
+                            .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                            .help("Make a token on GitHub with the access Core needs")
+                    }
+                }
             case .done(let login):
                 CoreStepText(
                     model.gitHub.addingConnection ? "Connected @\(login)" : "Logged in as @\(login)",
@@ -213,10 +268,23 @@ struct GitHubLoginSheet: View {
                 CoreStepText("The login didn't finish", line: why)
             }
         } footer: {
+            switch step {
+            case .starting, .code: link("Use a token instead", action: model.gitHub.useToken)
+            case .token:
+                link("Use the device login instead") {
+                    Task { await model.gitHub.logIn(adding: model.gitHub.addingConnection) }
+                }
+            default: EmptyView()
+            }
             Spacer()
             switch step {
             case .starting:
                 cancel
+            case .token:
+                cancel
+                Button("Save") { Task { await model.gitHub.saveToken() } }
+                    .buttonStyle(CoreButtonStyle(.prominent, busy: model.gitHub.savingToken)).coreShortcut(.primary)
+                    .disabled(model.gitHub.token.trimmingCharacters(in: .whitespaces).isEmpty)
             case .code(_, let url):
                 cancel
                 Button("Open \(url?.host().map { $0 + (url?.path ?? "") } ?? "GitHub")") {
@@ -233,13 +301,23 @@ struct GitHubLoginSheet: View {
             case .failed:
                 cancel
                 Button {
-                    Task { await model.gitHub.logIn(adding: model.gitHub.addingConnection) }
+                    Task { await model.gitHub.tryAgain() }
                 } label: {
                     Label("Try Again", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(CoreButtonStyle(.prominent)).coreShortcut(.primary)
             }
         }
+        .onChange(of: key(step)) { tokenFocused = step == .token }
+    }
+
+    private func link(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).underline().coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+        }
+        .buttonStyle(CoreQuietPressStyle())
+        // One line, like the buttons beside it.
+        .fixedSize()
     }
 
     private var cancel: some View {
@@ -249,6 +327,7 @@ struct GitHubLoginSheet: View {
     private func line(_ step: GitHubModel.SheetStep) -> String {
         switch step {
         case .starting, .code: "Waiting for you"
+        case .token: "Token"
         case .done(let login): "@\(login)"
         case .failed: "Didn't finish"
         }
@@ -257,6 +336,7 @@ struct GitHubLoginSheet: View {
     private func link(_ step: GitHubModel.SheetStep) -> CoreStepLinkState {
         switch step {
         case .starting, .code: .running
+        case .token: .idle
         case .done: .done
         case .failed: .cut
         }
@@ -271,6 +351,7 @@ struct GitHubLoginSheet: View {
         switch step {
         case .starting: "starting"
         case .code: "code"
+        case .token: "token"
         case .done: "done"
         case .failed(let why): "failed:\(why)"
         }

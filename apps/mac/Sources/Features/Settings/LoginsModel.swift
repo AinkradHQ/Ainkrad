@@ -55,7 +55,11 @@ final class LoginsModel {
                 await self?.save(key, for: agent, replacing: replacing)
                     ?? .failed(LoginLaunchError.notConnected.message)
             },
-            finished: { [weak self] in self?.loggedIn(agent) })
+            finished: { [weak self] in self?.loggedIn(agent) },
+            loadProviders: { () async throws(LoginLaunchError) -> [OpenCodeProvider] in
+                guard let binary = CLILoginProcess.findBinary() else { throw .noBinary }
+                return try await CLILoginProcess.providers(binary: binary)
+            })
     }
 
     private func launch(_ agent: LoginAgent, replacing: String?) async throws(LoginLaunchError) -> any LoginProcess {
@@ -66,10 +70,15 @@ final class LoginsModel {
     }
 
     /// Saves an API key: a new account (`POST /logins`), or on Log In Again that account's new value
-    /// (`PUT /logins/{id}`, which makes it ready again in its place).
-    private func save(_ key: String, for agent: LoginAgent, replacing: String?) async -> LoginKeyResult {
+    /// (`PUT /logins/{id}`, which makes it ready again in its place). A provider's key is the variable it reads.
+    private func save(_ secret: LoginSecret, for agent: LoginAgent, replacing: String?) async -> LoginKeyResult {
         guard let core = context.core else { return .failed(LoginLaunchError.notConnected.message) }
-        let value = Components.Schemas.LoginValue.case2(.init(kind: "api_key", value: key))
+        let (value, label): (Components.Schemas.LoginValue, String?) =
+            switch secret {
+            case .key(let key): (.case2(.init(kind: "api_key", value: key)), nil)
+            case .variable(let name, let key, let label):
+                (.case1(.init(kind: "subscription", env: .init(additionalProperties: [name: key]))), label)
+            }
         do {
             let added = try await core.call {
                 if let replacing {
@@ -77,8 +86,10 @@ final class LoginsModel {
                         path: .init(id: replacing), body: .json(.init(value1: value, value2: .init(agent: agent.id)))
                     ).ok.body.json
                 } else {
-                    try await $0.addLogin(body: .json(.init(value1: value, value2: .init(agent: agent.id))))
-                        .created.body.json
+                    try await $0.addLogin(
+                        body: .json(.init(value1: value, value2: .init(agent: agent.id, label: label)))
+                    )
+                    .created.body.json
                 }
             }
             stores.logins.upsert(added)

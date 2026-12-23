@@ -92,9 +92,15 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         }
         Command::Login {
             name,
+            integrations: true,
+            ..
+        } => logins::integrations(&name),
+        Command::Login {
+            name,
             api_key,
             label,
             account,
+            integrations: false,
         } => logins::login(&name, api_key, label.as_deref(), account.as_deref(), json),
         Command::Logout { name } => logins::logout(&name),
         Command::Logins => logins::list(json),

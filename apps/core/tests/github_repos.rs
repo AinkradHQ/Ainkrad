@@ -305,3 +305,39 @@ async fn branches_list_the_default_first_then_by_name_across_pages(app: Applicat
         .await
         .assert_status(401);
 }
+
+#[laravel::test]
+async fn a_pasted_token_connects_its_account_and_a_refused_one_says_so(app: Application) {
+    let token = owner(&app).await;
+    let _http = client::fake()
+        .with("api.github.com/user", |r: &client::Request| {
+            if r.has_header("authorization", &format!("Bearer {TOKEN}")) {
+                client::response()
+                    .header("x-oauth-scopes", "repo, read:org")
+                    .json(json!({ "login": "octo-tester", "public_repos": 2 }))
+            } else {
+                client::response().status(401)
+            }
+        })
+        .with("api.github.com/user/orgs", json!([{ "login": "example" }]))
+        .prevent_stray_requests();
+    app.post("/api/github/token")
+        .token(&token)
+        .json(json!({ "token": format!(" {TOKEN}\n") }))
+        .await
+        .assert_status(201)
+        .assert_json(json!({ "login": "octo-tester", "kind": "user", "state": "ready", "owners": ["octo-tester", "example"], "scopes": ["repo", "read:org"], "repos": 2 }));
+    event(&app, &token, "github.logged_in").await;
+    app.post("/api/github/token")
+        .token(&token)
+        .json(json!({ "token": SECOND }))
+        .await
+        .assert_status(422);
+    app.post("/api/github/token")
+        .token(&token)
+        .json(json!({ "token": "two words" }))
+        .await
+        .assert_status(422);
+    let listed = app.get("/api/github").token(&token).await.json();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+}

@@ -13,6 +13,8 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
     let takesKey: Bool
     /// It signs in in the browser; without, an API key is its only login.
     var browser = true
+    /// OpenCode: it also takes the API key of any provider it can use, picked from its list.
+    var providers = false
 
     static let all = [
         LoginAgent(
@@ -20,7 +22,7 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
         LoginAgent(id: "codex", name: "Codex", symbol: "terminal", account: "your ChatGPT account", takesKey: true),
         LoginAgent(
             id: "opencode", name: "OpenCode", symbol: "chevron.left.forwardslash.chevron.right",
-            account: "your OpenCode account", takesKey: false),
+            account: "your OpenCode account", takesKey: true, browser: false, providers: true),
         LoginAgent(
             id: "gemini", name: "Gemini CLI", symbol: "sparkle", account: "your Google account", takesKey: true),
     ]
@@ -35,6 +37,12 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
 enum LoginKeyResult: Sendable {
     case saved(id: String, label: String)
     case failed(String)
+}
+
+/// A key the sheet saves on Core: the agent's own API key, or a variable it reads (an OpenCode provider's key).
+enum LoginSecret: Equatable, Sendable {
+    case key(String)
+    case variable(name: String, value: String, label: String)
 }
 
 /// One agent login sheet at work: drives `ainkrad login <agent> --json` through its steps, or saves an API key.
@@ -59,7 +67,12 @@ final class LoginFlow: Identifiable {
     /// Bumped by each start and each cancel: a launch that finishes after a cancel is dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let launch: @MainActor () async throws(LoginLaunchError) -> any LoginProcess
-    @ObservationIgnored private let saveKey: @MainActor (String) async -> LoginKeyResult
+    @ObservationIgnored private let saveKey: @MainActor (LoginSecret) async -> LoginKeyResult
+    @ObservationIgnored private let loadProviders: @MainActor () async throws(LoginLaunchError) -> [OpenCodeProvider]
+    /// OpenCode's providers once loaded, or why they couldn't be.
+    private(set) var providers: Result<[OpenCodeProvider], LoginLaunchError>?
+    /// The provider list's search.
+    var search = ""
     @ObservationIgnored private let finished: @MainActor () -> Void
     @ObservationIgnored private let copy: @MainActor (String) -> Void
 
@@ -68,12 +81,14 @@ final class LoginFlow: Identifiable {
     ///   - saveKey: stores an API key on Core: the account it made or replaced, or why not.
     ///   - finished: Core holds the login now.
     ///   - copy: puts a device code on the clipboard.
+    ///   - loadProviders: OpenCode's providers, for its list.
     init(
         agent: LoginAgent, adding: Bool = false, replacing: String? = nil,
         launch: @escaping @MainActor () async throws(LoginLaunchError) -> any LoginProcess,
-        saveKey: @escaping @MainActor (String) async -> LoginKeyResult,
+        saveKey: @escaping @MainActor (LoginSecret) async -> LoginKeyResult,
         finished: @escaping @MainActor () -> Void,
-        copy: @escaping @MainActor (String) -> Void = { CoreClipboard.copy($0) }
+        copy: @escaping @MainActor (String) -> Void = { CoreClipboard.copy($0) },
+        loadProviders: @escaping @MainActor () async throws(LoginLaunchError) -> [OpenCodeProvider] = { [] }
     ) {
         self.agent = agent
         self.adding = adding
@@ -82,7 +97,9 @@ final class LoginFlow: Identifiable {
         self.saveKey = saveKey
         self.finished = finished
         self.copy = copy
-        if !agent.browser { machine.useKey() }
+        self.loadProviders = loadProviders
+        // An agent with only a key opens on it; OpenCode opens on its choices.
+        if !agent.browser && !agent.providers { machine.useKey() }
     }
 
     /// Open Browser… or Try Again: starts the CLI, which opens the browser.
@@ -154,16 +171,45 @@ final class LoginFlow: Identifiable {
 
     /// Try Again on the error step: back to the API key when that was what failed, else the browser again.
     func tryAgain() async {
-        if machine.failedOnKey { useKey() } else { await openBrowser() }
+        if let keyStep = machine.failedKeyStep { machine.back(to: keyStep) } else { await openBrowser() }
+    }
+
+    /// Use another provider…: OpenCode's list, loaded once per sheet.
+    func chooseProvider() async {
+        machine.chooseProvider()
+        if case .success = providers { return }
+        providers = nil
+        do throws(LoginLaunchError) {
+            providers = .success(try await loadProviders())
+        } catch {
+            providers = .failure(error)
+        }
+    }
+
+    func pick(_ provider: OpenCodeProvider) {
+        key = ""
+        machine.pick(provider)
+    }
+
+    /// The providers the search matches, OpenCode's own and the well known first.
+    var shownProviders: [OpenCodeProvider] {
+        guard case .success(let all) = providers else { return [] }
+        return OpenCodeProvider.matching(search, in: all)
     }
 
     /// Save: the key goes to Core (`POST /logins`, or `PUT /logins/{id}` on Log In Again). A refused key is cleared.
     func saveTheKey() async {
         let text = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard machine.step == .key, !text.isEmpty, !saving else { return }
+        guard machine.asksForKey, !text.isEmpty, !saving else { return }
+        let secret: LoginSecret =
+            if case .providerKey(let provider) = machine.step {
+                .variable(name: provider.variable, value: text, label: "\(provider.name) · OpenCode")
+            } else {
+                .key(text)
+            }
         saving = true
         defer { saving = false }
-        switch await saveKey(text) {
+        switch await saveKey(secret) {
         case .failed(let problem):
             key = ""
             machine.failed(problem)

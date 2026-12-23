@@ -113,6 +113,16 @@ pub fn login(
     Ok(())
 }
 
+/// `ainkrad login opencode --integrations`: the providers OpenCode can use, as one JSON list.
+pub fn integrations(name: &str) -> Result<()> {
+    if name != "opencode" {
+        return Err(Error::Login("Only opencode lists providers.".into()));
+    }
+    let list = ainkrad_runner::logins::opencode::integrations()?;
+    say(&serde_json::to_value(list).map_err(|e| Error::Login(e.to_string()))?);
+    Ok(())
+}
+
 /// Where a login goes: a new account (with its label), or an existing one logged in again.
 struct Target<'a> {
     label: Option<&'a str>,

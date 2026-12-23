@@ -13,10 +13,11 @@ final class GitHubModel {
         case signedIn(String)
     }
 
-    /// The GitHub sheet: asking for a code, the code to type, done, or why not.
+    /// The GitHub sheet: asking for a code, the code to type, a token pasted instead, done, or why not.
     enum SheetStep: Equatable {
         case starting
         case code(String, URL?)
+        case token
         case done(String)
         case failed(String)
     }
@@ -25,6 +26,11 @@ final class GitHubModel {
     var gitHubSheet: SheetStep?
     /// The sheet adds another connection (Add Connection…) rather than the first.
     private(set) var addingConnection = false
+    /// The personal access token being pasted, and whether it is on its way to Core.
+    var token = ""
+    private(set) var savingToken = false
+    /// The last failure was a pasted token: Try Again goes back to it.
+    private(set) var failedOnToken = false
     let removals: PendingRemovals
     @ObservationIgnored private let context: SettingsContext
 
@@ -87,6 +93,7 @@ final class GitHubModel {
     /// Log In… on GitHub: Core asks GitHub for a device code; the result comes as an event (`heard`).
     func logIn(adding: Bool = false) async {
         addingConnection = adding && !shownConnections.isEmpty
+        failedOnToken = false
         guard let core = context.core else {
             gitHubSheet = .failed(LoginLaunchError.notConnected.message)
             return
@@ -103,13 +110,57 @@ final class GitHubModel {
         }
     }
 
+    /// Use a Token Instead: the device login stops on Core, and the sheet asks for a personal access token.
+    func useToken() {
+        stopDeviceLogin()
+        token = ""
+        gitHubSheet = .token
+    }
+
+    /// Save on the token step (`POST /github/token`): Core asks GitHub whose it is, then connects it.
+    func saveToken() async {
+        let text = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard gitHubSheet == .token, !text.isEmpty, !savingToken else { return }
+        guard let core = context.core else {
+            gitHubSheet = .failed(LoginLaunchError.notConnected.message)
+            return
+        }
+        savingToken = true
+        defer { savingToken = false }
+        do {
+            let added = try await core.call {
+                try await $0.addGithubToken(body: .json(.init(token: text))).created.body.json
+            }
+            token = ""
+            stores.github.upsert(added)
+            guard gitHubSheet == .token else { return }
+            gitHubSheet = .done(added.login)
+        } catch {
+            token = ""
+            failedOnToken = true
+            gitHubSheet = .failed(error.line)
+        }
+    }
+
+    /// Try Again on the failed step: the token step again when a token failed, else a new device code.
+    func tryAgain() async {
+        if failedOnToken { useToken() } else { await logIn(adding: addingConnection) }
+    }
+
     /// Cancel on the sheet: it closes, and Core stops polling GitHub (`DELETE /github/login`), so a code approved
     /// later adds nothing. A sheet that finished has nothing to cancel.
     func cancel() {
         let step = gitHubSheet
         gitHubSheet = nil
-        guard let core = context.core, step != nil else { return }
+        token = ""
+        guard step != nil else { return }
         if case .done = step { return }
+        stopDeviceLogin()
+    }
+
+    /// Core stops polling GitHub (`DELETE /github/login`), so a code approved later adds nothing.
+    private func stopDeviceLogin() {
+        guard let core = context.core else { return }
         Task { _ = try? await core.call { try await $0.cancelGithubLogin().noContent } }
     }
 
@@ -137,5 +188,6 @@ final class GitHubModel {
     func reset() {
         removals.cancelAll()
         gitHubSheet = nil
+        token = ""
     }
 }

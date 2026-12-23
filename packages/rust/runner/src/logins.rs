@@ -23,6 +23,7 @@ use regex::Regex;
 use crate::state::{AgentConfig, LoginConfig, State};
 use crate::{Error, Result};
 
+pub mod opencode;
 mod pty;
 use pty::run_on_pty;
 

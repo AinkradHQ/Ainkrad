@@ -25,6 +25,22 @@ pub async fn store(
     Ok(Json(github::start(&device).await?))
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Token {
+    #[validate(required, max_length(255))]
+    token: String,
+}
+
+/// `POST /api/github/token`: connects the account a personal access token belongs to.
+pub async fn token(
+    Authenticated(device): Authenticated<Device>,
+    Valid(input): Valid<Token>,
+) -> laravel::Result<(StatusCode, Json<GitHubConnection>)> {
+    let added = github::connect_token(input.token, &device).await?;
+    Ok((StatusCode::CREATED, Json(added)))
+}
+
 /// `DELETE /api/github/login`: cancels the device login in progress.
 pub async fn cancel() -> laravel::Result<StatusCode> {
     github::cancel().await?;
