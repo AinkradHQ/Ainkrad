@@ -113,12 +113,12 @@ struct LoginDriverTests {
         #expect(flow.step == .done && finished == 1)
     }
 
-    @Test func geminiOpensOnTheKeyStepWithNoBrowser() {
+    @Test func geminiSignsInWithGoogleOrTakesAKey() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(
             agent: agent, launch: { FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
-        #expect(!agent.browser && agent.takesKey)
-        #expect(flow.step == .key)
+        #expect(agent.browser && agent.takesKey)
+        #expect(flow.step == .start)
     }
 
     @Test func theProcessEndingEarlySaysSo() async {

@@ -22,8 +22,7 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
             id: "opencode", name: "OpenCode", symbol: "chevron.left.forwardslash.chevron.right",
             account: "your OpenCode account", takesKey: false),
         LoginAgent(
-            id: "gemini", name: "Gemini CLI", symbol: "sparkle", account: "your Google account", takesKey: true,
-            browser: false),
+            id: "gemini", name: "Gemini CLI", symbol: "sparkle", account: "your Google account", takesKey: true),
     ]
 
     static func named(_ id: String) -> LoginAgent {

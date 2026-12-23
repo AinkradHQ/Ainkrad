@@ -64,9 +64,16 @@ files = ["opencode/auth.json"]
 name = "Gemini CLI"
 command = ["gemini", "--acp"]
 
-# An API key, added in the app (Settings → Logins).
+# Signs in with a Google account, kept as the files below; an API key, added in the app, works too.
+# Gemini's own screen stays open once signed in: the login ends when oauth_creds.json appears.
 [agents.gemini.login]
+command = ["gemini"]
 token_env = "GEMINI_API_KEY"
+home_env = "GEMINI_CLI_HOME"
+files = [".gemini/oauth_creds.json", ".gemini/settings.json"]
+done_when = ".gemini/oauth_creds.json"
+env = { NO_BROWSER = "true" }
+seed = { ".gemini/settings.json" = '{"security":{"auth":{"selectedType":"oauth-personal"},"folderTrust":{"enabled":false}}}' }
 "#;
 
 /// The state folder.
@@ -309,7 +316,7 @@ fn fill_missing(table: &mut toml::Table, defaults: &toml::Table) {
 }
 
 /// An agent's own login command and what it leaves behind.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct LoginConfig {
     /// Runs the agent's login (opens a browser, prints a code). Empty for an agent that only
     /// takes an API key, added in the app.
@@ -327,6 +334,14 @@ pub struct LoginConfig {
     /// Files it writes there, kept by path.
     #[serde(default)]
     pub files: Vec<String>,
+    /// Variables the login command runs with.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Files written in the login folder before the command runs, by path: settings it reads.
+    #[serde(default)]
+    pub seed: BTreeMap<String, String>,
+    /// For a login whose screen stays open once signed in: it is done when this file appears.
+    pub done_when: Option<String>,
 }
 
 #[cfg(test)]

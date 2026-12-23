@@ -227,11 +227,7 @@ fn fill(folder: &Path, login: &Login) -> std::io::Result<()> {
         .create(folder)?;
     for (path, data) in &login.files {
         // Core checks paths, but a machine trusts nothing that would leave the folder.
-        if path.starts_with('/')
-            || path
-                .split('/')
-                .any(|part| part.is_empty() || part == "." || part == "..")
-        {
+        if !is_inside(path) {
             return Err(std::io::Error::other(format!(
                 "a login file path leaves its folder: {path}"
             )));
@@ -247,6 +243,14 @@ fn fill(folder: &Path, login: &Login) -> std::io::Result<()> {
         private(&file, &bytes)?;
     }
     private(&folder.join("login.json"), &serde_json::to_vec(login)?)
+}
+
+/// A relative path that stays inside its folder.
+fn is_inside(path: &str) -> bool {
+    !path.starts_with('/')
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
 fn private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -350,9 +354,34 @@ fn in_scratch(
             path: scratch.to_owned(),
             source,
         })?;
-    let value = run(&login, program, args, scratch);
+    let value = seed(&login, scratch).and_then(|()| run(&login, program, args, scratch));
     let _ = fs::remove_dir_all(scratch);
     value
+}
+
+/// Writes the login's `seed` files (settings it reads) into its empty folder.
+fn seed(login: &LoginConfig, folder: &Path) -> Result<()> {
+    for (path, content) in &login.seed {
+        if !is_inside(path) {
+            return Err(Error::Login(format!(
+                "A seed file leaves the login folder: {path}"
+            )));
+        }
+        let file = folder.join(path);
+        let io = |source| Error::Io {
+            path: file.clone(),
+            source,
+        };
+        if let Some(parent) = file.parent() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)
+                .map_err(io)?;
+        }
+        private(&file, content.as_bytes()).map_err(io)?;
+    }
+    Ok(())
 }
 
 fn run_capture(
@@ -364,6 +393,7 @@ fn run_capture(
     let mut command = Command::new(program);
     command
         .args(args)
+        .envs(&login.env)
         .env("PATH", crate::tools::path())
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -418,6 +448,11 @@ fn finished(
             "`{program}` didn't finish the login ({status})."
         )));
     }
+    captured(login, printed, folder)
+}
+
+/// What a finished login left: the token it printed and the files it wrote.
+fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Result<Captured> {
     let mut env = BTreeMap::new();
     if let (Some(name), Some(pattern)) = (&login.token_env, &login.token_pattern) {
         let pattern = Regex::new(pattern)
