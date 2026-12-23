@@ -163,23 +163,21 @@ struct MachinePage: View {
     @State private var otherComputer = false
 
     var body: some View {
-        SetupHeader("Connected to \(coreName ?? "your Core")", "Now add a machine. Machines run your AI Sessions.")
-        if let machine = setup.joined {
-            CoreSuggestion(symbol: "checkmark", title: "\(machine.name) joined", look: .done) {
-                HStack(spacing: Space.s1) {
-                    ForEach(machine.readyAgents, id: \.self) { CoreChip("\($0) ready") }
-                }
-            } trailing: {
-                EmptyView()
+        SetupHeader(
+            "Connected to \(coreName ?? "your Core")",
+            setup.joined.isEmpty
+                ? "Now add a machine. Machines run your AI Sessions." : "Add another machine, or open Ainkrad.")
+        VStack(spacing: Space.s2) {
+            ForEach(setup.joined) { joinedRow($0) }
+            if !setup.joinFailed {
+                ForEach(setup.choices, id: \.self) { choice($0) }
             }
-        } else if setup.joinFailed {
+        }
+        if setup.joinFailed {
             CoreNotice(
                 symbol: "exclamationmark.triangle.fill", title: "Couldn’t make a join code.",
                 text: "Add a machine later from Machines.", tone: .caution)
         } else {
-            VStack(spacing: Space.s2) {
-                ForEach(setup.choices, id: \.self) { choice($0) }
-            }
             if let problem = setup.addProblem {
                 CoreNotice(
                     symbol: "exclamationmark.triangle.fill", title: "It didn’t join.", text: problem, tone: .caution)
@@ -189,7 +187,7 @@ struct MachinePage: View {
         SetupFooter {
             EmptyView()
         } primary: {
-            if setup.joined == nil {
+            if setup.joined.isEmpty {
                 Button("Skip for now") { setup.finish() }.buttonStyle(CoreButtonStyle(.secondary))
             } else {
                 Button("Open Ainkrad") { setup.finish() }.buttonStyle(CoreButtonStyle(.prominent))
@@ -197,6 +195,17 @@ struct MachinePage: View {
             }
         }
         .task { await setup.watchForMachine() }
+    }
+
+    /// A machine that joined, with the agents ready on it.
+    private func joinedRow(_ machine: SetupModel.Machine) -> some View {
+        CoreSuggestion(symbol: "checkmark", title: "\(machine.name) joined", look: .done) {
+            HStack(spacing: Space.s1) {
+                ForEach(machine.readyAgents, id: \.self) { CoreChip("\($0) ready") }
+            }
+        } trailing: {
+            EmptyView()
+        }
     }
 
     /// One way to add a machine: an offer with Add, then its live status while it joins.

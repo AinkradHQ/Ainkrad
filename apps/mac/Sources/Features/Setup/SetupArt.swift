@@ -115,17 +115,17 @@ private struct PairArt: View {
     }
 }
 
-/// The machine step: the Core above, the first machine below; it lands with a check once it joins.
+/// The machine step: the Core above, the machines below; they land with a check once one joins.
 private struct MachineArt: View {
     let coreName: String?
     @Environment(SetupModel.self) private var setup
 
     var body: some View {
-        let joined = setup.joined
+        let joined = setup.joinedTitle
         VStack(spacing: Space.s2) {
             CoreArtStop(coreName ?? "Core") { CoreArtTile("server.rack", tone: .positive) }
             CoreLinkLine(on: joined != nil, vertical: true).frame(height: 30)
-            CoreArtStop(joined?.name ?? "Your first machine", quiet: joined == nil) {
+            CoreArtStop(joined ?? "Your first machine", quiet: joined == nil) {
                 if joined != nil {
                     CoreArtTile("cpu", tone: .positive, badge: "checkmark")
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
