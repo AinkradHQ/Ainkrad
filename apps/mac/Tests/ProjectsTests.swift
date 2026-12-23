@@ -132,7 +132,7 @@ struct ProjectGalleryTests {
 private func project(_ id: String, _ name: String, repos: [String]) -> Project {
     let at = Date(timeIntervalSince1970: 0)
     return Project(
-        id: id, name: name, repoUrl: repos.first, defaultBranch: nil, runnerId: nil, createdAt: at, updatedAt: at,
+        id: id, name: name, repoUrl: repos.first, defaultBranch: nil, createdAt: at, updatedAt: at,
         repos: repos.enumerated().map {
             .init(
                 id: "r\($0.offset)", name: Project.shortName($0.element), repoUrl: $0.element, defaultBranch: "main",
@@ -195,16 +195,14 @@ struct NewProjectDraftTests {
                 == .bad("That link has no repo name. Paste a link like github.com/owner/repo."))
     }
 
-    @Test func theRequestCarriesTheNameMachineAndEachReposBranch() throws {
+    @Test func theRequestCarriesTheNameAndEachReposBranchButNoMachine() throws {
         var draft = NewProjectDraft()
         draft.toggle(repo("orbit/ledger-api"))
         draft.pickLink("orbit/ledger-docs")
         draft.setBranch("  release ", of: "orbit/ledger-api")
         draft.name = "  Ledger  "
-        draft.runnerID = "run_1"
         let request = draft.request
         #expect(request.name == "Ledger")
-        #expect(request.runnerId == "run_1")
         #expect(
             request.repos?.map(\.url) == [
                 "https://github.com/orbit/ledger-api.git", "https://github.com/orbit/ledger-docs",
@@ -213,7 +211,8 @@ struct NewProjectDraftTests {
         #expect(request.repos?.map(\.defaultBranch) == ["release", nil])
         #expect(request.repoUrl == nil)
         let json = try #require(String(data: try JSONEncoder().encode(request), encoding: .utf8))
-        #expect(json.contains(#""runner_id":"run_1""#) && json.contains(#""default_branch":"release""#))
+        // A project has no machine: Core picks one for each session.
+        #expect(!json.contains("runner_id") && json.contains(#""default_branch":"release""#))
         draft.name = " "
         #expect(!draft.canCreate)
     }

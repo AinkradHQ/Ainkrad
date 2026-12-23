@@ -196,7 +196,7 @@ struct MachinesScreen: View {
         let stops =
             busy == 0 ? "" : " Its \(MachineFacts.plural(busy, "running AI Session")) stop\(busy == 1 ? "s" : "")."
         return
-            "It stops taking AI Sessions and needs a new code to join again.\(stops) Projects that use it need another machine."
+            "It stops taking AI Sessions and needs a new code to join again.\(stops) Their worktrees stay on it; new AI Sessions run on other machines."
     }
 
     // MARK: Keys

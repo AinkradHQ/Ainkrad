@@ -99,16 +99,20 @@ impl std::fmt::Debug for Login {
     }
 }
 
-/// The GitHub token held on Core. `Debug` never prints it.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+/// Core's GitHub tokens for a job. `Debug` never prints them.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHub {
-    /// An OAuth token with `repo` scope.
+    /// An OAuth token with `repo` scope: for `gh`, and for any repo whose owner `owners` lacks.
     pub token: String,
+    /// The token for each repo owner (lowercase) Core has a connection for, when a job's repos
+    /// have different owners.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub owners: std::collections::BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for GitHub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("GitHub { token: [redacted] }")
+        f.write_str("GitHub { token: [redacted], owners: [redacted] }")
     }
 }
 

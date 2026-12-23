@@ -62,7 +62,7 @@ fn it_opens_on_the_branch_and_catches_up_each_time() {
     let stall = Duration::from_secs(30);
 
     let work = workspace
-        .prepare_project("terminals/prj_1/demo", &url, "HEAD", stall)
+        .prepare_project("terminals/prj_1/demo", &url, "HEAD", "trm_1", stall)
         .unwrap();
     assert_eq!(
         git(&work, &["branch", "--show-current"]),
@@ -78,7 +78,7 @@ fn it_opens_on_the_branch_and_catches_up_each_time() {
     git(&seed, &["commit", "--quiet", "-am", "Two"]);
     git(&seed, &["push", "--quiet", "origin", "HEAD:main"]);
     let again = workspace
-        .prepare_project("terminals/prj_1/demo", &url, "HEAD", stall)
+        .prepare_project("terminals/prj_1/demo", &url, "HEAD", "trm_1", stall)
         .unwrap();
     assert_eq!(again, work);
     assert_eq!(
@@ -93,7 +93,7 @@ fn it_opens_on_the_branch_and_catches_up_each_time() {
     git(&seed, &["commit", "--quiet", "-am", "Three"]);
     git(&seed, &["push", "--quiet", "origin", "HEAD:main"]);
     workspace
-        .prepare_project("terminals/prj_1/demo", &url, "HEAD", stall)
+        .prepare_project("terminals/prj_1/demo", &url, "HEAD", "trm_1", stall)
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(work.join("README.md")).unwrap(),
@@ -123,6 +123,7 @@ fn a_stalled_clone_gives_the_git_lock_back() {
         "terminals/prj_1/stuck",
         &stuck,
         "HEAD",
+        "trm_1",
         Duration::from_secs(1),
     );
     assert!(stalled.is_err());
@@ -132,6 +133,7 @@ fn a_stalled_clone_gives_the_git_lock_back() {
             "terminals/prj_1/demo",
             &url,
             "HEAD",
+            "trm_2",
             Duration::from_secs(30),
         )
         .unwrap();

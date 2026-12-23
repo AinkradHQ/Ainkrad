@@ -22,7 +22,7 @@ struct HostSheetTests: TerminalFixtures {
         stores.projects.load(
             [("p1", "Harbor app"), ("p2", "Northwind Atlas"), ("p3", "Paper Lantern")].map {
                 Project(
-                    id: $0.0, name: $0.1, repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: now,
+                    id: $0.0, name: $0.1, repoUrl: nil, defaultBranch: nil, createdAt: now,
                     updatedAt: now)
             })
         let hosts = [("h1", "web-1", "Harbor"), ("h2", "bastion", "Lab"), ("h3", "build-mini", "Personal")].map {

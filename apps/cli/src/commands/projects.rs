@@ -1,50 +1,35 @@
 //! `projects`, `project add` and `project facts`.
 
-use ainkrad_protocol::api::{FetchState, Project, ProjectFacts, ProjectRepo, RepoFacts, Runner};
+use ainkrad_protocol::api::{FetchState, Project, ProjectFacts, ProjectRepo, RepoFacts};
 use ainkrad_runner::{Error, Result};
 use serde_json::json;
 
 use crate::connection::Connection;
-use crate::lookup::{machine_id, machine_name, project_id};
+use crate::lookup::project_id;
 use crate::output::{show, table};
 
 /// `ainkrad projects`.
 pub fn list(json: bool) -> Result<()> {
     let connection = Connection::load()?;
     let projects: Vec<Project> = connection.get("/api/projects")?;
-    let machines: Vec<Runner> = connection.get("/api/runners")?;
     show(json, &projects, |projects| {
         if projects.is_empty() {
             return vec![
                 "No projects yet. Add one: ainkrad project add <name> --repo owner/name".into(),
             ];
         }
-        let rows = projects.iter().map(|p| {
-            vec![
-                p.name.clone(),
-                repo_names(p),
-                machine_name(&machines, p.runner_id.as_ref().map(ToString::to_string)),
-            ]
-        });
-        table(&["NAME", "REPOS", "MACHINE"], rows)
+        let rows = projects.iter().map(|p| vec![p.name.clone(), repo_names(p)]);
+        table(&["NAME", "REPOS"], rows)
     });
     Ok(())
 }
 
-/// `ainkrad project add [<name>] [<repo>…] [--repo <repo>…] [-m machine]`.
-pub fn add(
-    items: Vec<String>,
-    repos: Vec<String>,
-    machine: Option<&str>,
-    json: bool,
-) -> Result<()> {
+/// `ainkrad project add [<name>] [<repo>…] [--repo <repo>…]`.
+pub fn add(items: Vec<String>, repos: Vec<String>, json: bool) -> Result<()> {
     let (name, urls) = name_and_repos(items, repos)?;
     let connection = Connection::load()?;
-    let runner_id = machine
-        .map(|wanted| machine_id(&connection, wanted))
-        .transpose()?;
     let repos: Vec<_> = urls.iter().map(|url| json!({ "url": url })).collect();
-    let body = json!({ "name": name, "repos": repos, "runner_id": runner_id });
+    let body = json!({ "name": name, "repos": repos });
     let project: Project = connection.send("POST", "/api/projects", Some(&body))?;
     show(json, &project, |p| {
         let repos = match p.repos.as_slice() {
@@ -235,7 +220,7 @@ mod tests {
         let project = |repos: serde_json::Value| -> Project {
             serde_json::from_value(serde_json::json!({
                 "id": "prj_1", "name": "lanterna", "repo_url": null, "default_branch": null,
-                "runner_id": null, "created_at": "2026-12-04T10:00:00Z",
+                "created_at": "2026-12-04T10:00:00Z",
                 "updated_at": "2026-12-04T10:00:00Z", "repos": repos
             }))
             .unwrap()

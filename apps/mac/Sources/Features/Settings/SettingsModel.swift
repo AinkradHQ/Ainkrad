@@ -15,7 +15,7 @@ final class SettingsModel {
     let backups: BackupsModel
     /// The row that just changed, on any page.
     let flash: RowFlash
-    /// A sheet asked for from outside Logins (Machines' Log In…, the debug walk), opened by Logins once it shows.
+    /// A sheet asked for from outside Logins (Machines' Add Account…, the debug walk), opened by Logins once it shows.
     var pendingSheet: PendingSheet?
     @ObservationIgnored private let context: SettingsContext
 
@@ -65,7 +65,7 @@ final class SettingsModel {
         thisMac.heard(event)
     }
 
-    /// Opens Settings on Logins with the agent's sheet: from Machines' Log In… and the debug walk.
+    /// Opens Settings on Logins with the agent's sheet: from Machines' Add Account… and the debug walk.
     func showLogin(_ agent: LoginAgent) { showLogins(.agent(agent)) }
 
     /// Opens Settings on Logins with the GitHub sheet.

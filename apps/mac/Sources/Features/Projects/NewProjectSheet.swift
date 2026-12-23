@@ -2,8 +2,8 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
-/// New Project (the mockup's `wizard.js`): pick one or more repos from GitHub, or paste a link, then confirm the name, the
-/// machine and each repo's default branch. Return continues and creates, Escape cancels.
+/// New Project (the mockup's `wizard.js`): pick one or more repos from GitHub, or paste a link, then confirm the name and
+/// each repo's default branch. Return continues and creates, Escape cancels.
 struct NewProjectSheet: View {
     @Environment(ProjectsModel.self) private var model
 
@@ -335,7 +335,7 @@ private struct RepoRow: View {
     }
 }
 
-/// Step 2: the project's picture, its name, its machine, and each repo's default branch.
+/// Step 2: the project's picture, its name, and each repo's default branch.
 private struct ProjectDetails: View {
     let draft: NewProjectDraft
     @Environment(ProjectsModel.self) private var model
@@ -365,14 +365,6 @@ private struct ProjectDetails: View {
                         if draft.trimmedName.isEmpty { CoreFieldError("Give the project a name.") }
                     }
                 }
-                GridRow {
-                    label("Machine")
-                    VStack(alignment: .leading, spacing: Space.s1) {
-                        CoreSelect(nil, selection: runner, options: machines)
-                        Text("Where its AI Sessions run, with a worktree of each repo.")
-                            .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
-                    }
-                }
                 GridRow(alignment: .top) {
                     label("Default branches").padding(.top, Space.s2)
                     VStack(spacing: Space.s2 - 2) {
@@ -397,23 +389,6 @@ private struct ProjectDetails: View {
         }
     }
 
-    private var runner: Binding<String> {
-        Binding {
-            model.draft?.runnerID ?? ""
-        } set: {
-            model.draft?.runnerID = $0
-        }
-    }
-
-    /// Online machines first, each group in the stores' order.
-    private var machines: [CoreSelectOption<String>] {
-        let all = model.stores.runners.records
-        return (all.filter(\.online) + all.filter { !$0.online }).map {
-            CoreSelectOption(
-                $0.id, $0.name, symbol: "desktopcomputer",
-                note: $0.online ? "online" : "offline, its AI Sessions wait until it is back")
-        }
-    }
 }
 
 /// A picked repo with the branch new AI Sessions start from: a dropdown of the repo's branches, its default picked and

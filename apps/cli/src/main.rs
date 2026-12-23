@@ -86,11 +86,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
         Command::Cancel { session } => sessions::act(&session, "cancel"),
         Command::End { session } => sessions::act(&session, "end"),
         Command::Projects => projects::list(json),
-        Command::Project(ProjectCommand::Add {
-            items,
-            repo,
-            machine,
-        }) => projects::add(items, repo, machine.as_deref(), json),
+        Command::Project(ProjectCommand::Add { items, repo }) => projects::add(items, repo, json),
         Command::Project(ProjectCommand::Facts { name, refresh }) => {
             projects::facts(name.as_deref(), refresh, json)
         }

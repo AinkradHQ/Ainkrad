@@ -197,6 +197,25 @@ pub async fn first_usable(agent: &str, except: Option<&str>) -> laravel::Result<
     Ok(None)
 }
 
+/// Why a session of `agent` (shown as `name`) can't start: Core has no usable account for it, and
+/// machines never fall back to their own login.
+pub async fn none_usable(agent: &str, name: &str) -> laravel::Result<laravel::Error> {
+    let states = db::table("logins")
+        .filter(db::col("agent").eq(agent))
+        .pluck::<String>("state")
+        .await?;
+    let why = if states.is_empty() {
+        format!("Add a {name} account first: sessions use Core's accounts (Settings → Logins).")
+    } else if states.iter().all(|state| state == "limited") {
+        format!(
+            "Every {name} account is at its usage limit. Add another account, or try again later."
+        )
+    } else {
+        format!("Log in to {name} again (Settings → Logins): Core's accounts for it were refused.")
+    };
+    Ok(problem(422, why))
+}
+
 /// The account, if it exists and decrypts.
 pub async fn readable(id: &str) -> Option<Login> {
     match Login::find(id).await {

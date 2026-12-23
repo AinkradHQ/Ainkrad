@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{PUSH_WITHIN, PushReply, REPLY_WITHIN, ReplyError, Up};
+use ainkrad_protocol::link::{GitHub, PUSH_WITHIN, PushReply, REPLY_WITHIN, ReplyError, Up};
 use serde_json::{Value, json};
 
 use crate::session::Shared;
@@ -66,16 +66,18 @@ pub(crate) async fn answer<F>(
     let _ = shared.up.send(reply).await;
 }
 
+/// What a `session.push` asks for.
+pub(crate) struct Push {
+    pub(crate) repo: Option<String>,
+    pub(crate) branch: Option<String>,
+    pub(crate) message: String,
+    /// Core's token for the repo, held for this push only.
+    pub(crate) github: Option<GitHub>,
+}
+
 /// `session.push`. A push that worked is answered as such even when the branches can't be read
 /// after it: Core then keeps the list it has.
-pub(crate) async fn push(
-    shared: Arc<Shared>,
-    req: u64,
-    session_id: SessionId,
-    repo: Option<String>,
-    branch: Option<String>,
-    message: String,
-) {
+pub(crate) async fn push(shared: Arc<Shared>, req: u64, session_id: SessionId, to: Push) {
     answer(
         shared,
         req,
@@ -83,12 +85,17 @@ pub(crate) async fn push(
         "push",
         PUSH_WITHIN,
         move |shared, id| {
+            let job = format!("push-{req}");
+            let held = crate::github::hold(&shared.dir, &job, to.github.as_ref()).map_err(|e| {
+                crate::Error::Io {
+                    path: crate::github::folder(&shared.dir, &job),
+                    source: e,
+                }
+            })?;
             let exe = std::env::current_exe().unwrap_or_default();
-            let env = crate::github::env(&shared.dir, &exe);
-            let pushed =
-                shared
-                    .workspace
-                    .push(id, repo.as_deref(), branch.as_deref(), &message, &env)?;
+            let env = crate::github::env(Some(&held.0), &exe);
+            let (repo, branch) = (to.repo.as_deref(), to.branch.as_deref());
+            let pushed = shared.workspace.push(id, repo, branch, &to.message, &env)?;
             let branches = shared.workspace.branches(id).ok().inspect(|branches| {
                 shared.said_branches(id, branches.clone());
             });

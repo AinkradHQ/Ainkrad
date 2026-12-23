@@ -72,6 +72,16 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         return Err(problem(503, "That machine isn't connected."));
     }
     let (folder, label) = resolve(&new).await?;
+    // A project's checkout reaches GitHub with Core's token for the repo's owner, never the
+    // machine's own login; a session's folder uses the session's tokens. Read before the row is
+    // made, so a failure here leaves nothing behind.
+    let github = match &folder {
+        Folder::Project { url, .. } => {
+            let owner = crate::github::github_repo(url).map(|(owner, _)| owner);
+            crate::github::for_start(owner.as_deref()).await?
+        }
+        _ => None,
+    };
     // The cap is counted under the machine's row lock. The row commits before the machine
     // hears `term.open`, so anything it says back (opened, a fast "couldn't start") finds it.
     let terminal = db::transaction(async |_| {
@@ -119,6 +129,7 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         cols: new.cols,
         rows: new.rows,
         exec: new.exec,
+        github,
     });
     if !hub.send(&new.runner_id, frame).await {
         // The machine went offline in between: take the row back (`terminal.deleted` follows

@@ -26,10 +26,10 @@ struct HostsModelTests: TerminalFixtures {
         stores.runners.load([runner("m1", "lab-box", online: true), runner("m2", "studio", online: false)])
         stores.projects.load([
             Project(
-                id: "p1", name: "Harbor", repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: now,
+                id: "p1", name: "Harbor", repoUrl: nil, defaultBranch: nil, createdAt: now,
                 updatedAt: now),
             Project(
-                id: "p2", name: "Atlas", repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: now, updatedAt: now
+                id: "p2", name: "Atlas", repoUrl: nil, defaultBranch: nil, createdAt: now, updatedAt: now
             ),
         ])
         let source = FakeHostsSource(

@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use ainkrad_protocol::api::EndReason;
 use ainkrad_protocol::ids::TerminalId;
-use ainkrad_protocol::link::term::{self, Connected, Exit, MAX_PER_MACHINE, Mark, Open, Opened};
+use ainkrad_protocol::link::term::{
+    self, Connected, Exit, Folder, MAX_PER_MACHINE, Mark, Open, Opened,
+};
 use ainkrad_protocol::link::{Down, Up};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rustix::process::{Pid, kill_process_group};
@@ -27,6 +29,7 @@ mod folder;
 mod pump;
 mod ring;
 mod session;
+mod startup;
 
 use exec::Files;
 use folder::resolve;
@@ -93,6 +96,8 @@ struct Term {
     size: (u16, u16),
     /// The private folder of a terminal that runs a program; dropped after `Drop` kills it.
     _files: Option<Files>,
+    /// A project terminal's GitHub login from Core; goes with it.
+    _github: Option<crate::github::Held>,
 }
 
 impl Terminals {
@@ -273,13 +278,25 @@ impl Inner {
     async fn open(self: Arc<Self>, open: Open) {
         let (dir, folder) = (self.dir.clone(), open.folder.clone());
         let (term_id, exec) = (open.term_id.clone(), open.exec.clone());
+        let github = open.github.clone();
         let within = self.open_within;
         // A program's files go in its own folder; it starts in the folder asked for, as a shell.
         let resolving = tokio::task::spawn_blocking(move || -> Result<_, String> {
             let program = exec
                 .map(|exec| exec::prepare(&dir, &term_id, &exec))
                 .transpose()?;
-            Ok((resolve(&dir, &folder, within)?, program))
+            // Core's token for a project's repo: written before the checkout, which uses it.
+            let held = match &folder {
+                Folder::Project { .. } => Some(
+                    crate::github::hold(&dir, term_id.as_str(), github.as_ref())
+                        .map_err(|e| format!("Couldn't write the GitHub login: {e}"))?,
+                ),
+                _ => None,
+            };
+            Ok((
+                resolve(&dir, &folder, term_id.as_str(), within)?,
+                (program, held),
+            ))
         });
         // ponytail: a clone past the limit keeps running in its thread; its worktree is reused next time.
         let folder = match tokio::time::timeout(self.open_within, resolving).await {
@@ -289,8 +306,9 @@ impl Inner {
                 self.open_within.as_secs()
             )),
         };
-        let started =
-            folder.and_then(|(cwd, program)| self.spawn(&open, &cwd, program).map(|()| cwd));
+        let started = folder.and_then(|(cwd, (program, held))| {
+            self.spawn(&open, &cwd, program, held).map(|()| cwd)
+        });
         match started {
             Ok(cwd) => {
                 let opened = Opened {
@@ -322,6 +340,7 @@ impl Inner {
         open: &Open,
         cwd: &Path,
         program: Option<(Files, Vec<String>)>,
+        github: Option<crate::github::Held>,
     ) -> Result<(), String> {
         let mut terms = self.lock();
         if !matches!(terms.get(&open.term_id), Some(Slot::Opening { .. })) {
@@ -339,9 +358,19 @@ impl Inner {
         let pty = native_pty_system()
             .openpty(size(cols, rows))
             .map_err(pty_error)?;
+        let github_folder = folder::github(&self.dir, &open.folder, open.term_id.as_str());
+        // A shell keeps Core's `gh` first, whatever its own startup files put on PATH.
+        let startup = (github_folder.as_deref())
+            .filter(|_| program.is_none())
+            .and_then(|github| startup::keeping_gh(&self.shell, github));
         let (files, args) = match program {
             Some((files, args)) => (Some(files), args),
-            None => (None, vec!["-l".to_owned()]),
+            None => (
+                None,
+                startup
+                    .as_ref()
+                    .map_or_else(|| vec!["-l".to_owned()], |s| s.args.clone()),
+            ),
         };
         let program = if files.is_some() {
             &self.ssh
@@ -349,6 +378,16 @@ impl Inner {
             &self.shell
         };
         let mut command = self.command(program, &args, cwd);
+        // github.com gets Core's token in a project's or a session's folder, never the machine's.
+        if let Some(folder) = &github_folder {
+            let exe = std::env::current_exe().unwrap_or_default();
+            for (key, value) in crate::github::env(Some(folder), &exe) {
+                command.env(key, value);
+            }
+        }
+        for (key, value) in startup.into_iter().flat_map(|s| s.env) {
+            command.env(key, value);
+        }
         // The only variables a program gets beyond the shell's: set here, never sent by Core.
         if let Some(helper) = files.as_ref().and_then(Files::askpass) {
             command.env("SSH_ASKPASS", helper);
@@ -422,6 +461,7 @@ impl Inner {
             pid,
             size: (cols, rows),
             _files: files,
+            _github: github,
         };
         let slot = terms
             .get_mut(&open.term_id)

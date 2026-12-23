@@ -326,11 +326,20 @@ async fn sessions_that_cant_run_fail_with_a_reason() {
         ("gemini", "no agent `gemini`"),
         ("broken", "Couldn't start Broken"),
     ] {
-        let (id, frame) = start(agent, "Go");
+        let (id, mut frame) = start(agent, "Go");
+        if let Down::SessionStart(start) = &mut frame {
+            start.github = Some(ainkrad_protocol::link::GitHub {
+                token: "gho_core_token_0123456789".into(),
+                ..Default::default()
+            });
+        }
         machine.sessions.handle(frame);
         let (session_id, error) = failure(machine.next().await).expect("expected a failure");
         assert_eq!(session_id, id);
         assert!(error.contains(says), "{error}");
+        // It never ran: Core's tokens are gone already, not at the next machine start.
+        let lent = machine._dir.path().join("github").join(id.as_str());
+        assert!(!lent.exists(), "{agent}: its GitHub token stayed");
     }
 
     let (_, Down::SessionStart(mut bad)) = start("codex", "Go") else {
@@ -452,4 +461,59 @@ async fn a_session_isnt_ended_from_its_start_until_core_ends_it() {
     assert!(folder.is_dir());
     m.sessions.handle(Down::SessionEnd { session_id: id });
     assert!(!folder.exists());
+}
+
+/// GitHub is Core's: a session's token sits in its own folder only while it runs, never a
+/// machine-wide one.
+#[tokio::test]
+async fn a_sessions_github_token_is_its_own_and_goes_with_it() {
+    let mut machine = machine(2);
+    let (id, mut frame) = start("codex", "hello");
+    if let Down::SessionStart(start) = &mut frame {
+        start.github = Some(ainkrad_protocol::link::GitHub {
+            token: "gho_core_token_0123456789".into(),
+            ..Default::default()
+        });
+    }
+    machine.sessions.handle(frame);
+    machine.turn().await;
+    let dir = machine._dir.path();
+    let token = dir.join("github").join(id.as_str()).join("token");
+    assert_eq!(
+        std::fs::read_to_string(&token).unwrap(),
+        "gho_core_token_0123456789"
+    );
+    assert!(
+        !dir.join("logins/github").exists(),
+        "no machine-wide GitHub login"
+    );
+
+    machine.sessions.handle(Down::SessionEnd { session_id: id });
+    for _ in 0..100 {
+        if !token.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the GitHub token outlived its session");
+}
+
+/// Logins of older versions, kept per agent and a machine-wide GitHub one, go when the machine
+/// starts; a login being captured stays.
+#[tokio::test]
+async fn logins_of_older_versions_go_at_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let logins = dir.path().join("logins");
+    for old in ["github", "claude", ".capture-codex"] {
+        std::fs::create_dir_all(logins.join(old)).unwrap();
+        std::fs::write(logins.join(old).join("token"), "old").unwrap();
+    }
+    let config = Config {
+        max_sessions: 1,
+        agents: BTreeMap::new(),
+    };
+    let (up, _from_machine) = mpsc::channel(8);
+    let _sessions = Sessions::new(dir.path(), config, "ak_run_machine_secret", up);
+    assert!(!logins.join("github").exists() && !logins.join("claude").exists());
+    assert!(logins.join(".capture-codex").exists());
 }

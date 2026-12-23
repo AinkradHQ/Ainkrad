@@ -115,7 +115,7 @@ pub fn stop() -> Result<()> {
 /// `ainkrad machine clean [--dry-run]`.
 pub fn clean(dry_run: bool, json: bool) -> Result<()> {
     let workspace = Workspace::at(State::locate()?.dir());
-    let cleaned = workspace.clean(Duration::ZERO, dry_run)?;
+    let cleaned = workspace.clean(Duration::ZERO, dry_run, None)?;
     show(json, &cleaned, |cleaned| clean_lines(cleaned, dry_run));
     Ok(())
 }

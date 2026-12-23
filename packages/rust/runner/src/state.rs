@@ -53,15 +53,20 @@ files = ["auth.json"]
 name = "OpenCode"
 command = ["opencode", "acp"]
 
-# Optional: its free model needs no login.
 [agents.opencode.login]
 command = ["opencode", "auth", "login"]
+# Its free model needs no login.
+optional = true
 home_env = "XDG_DATA_HOME"
 files = ["opencode/auth.json"]
 
 [agents.gemini]
 name = "Gemini CLI"
 command = ["gemini", "--acp"]
+
+# An API key, added in the app (Settings → Logins).
+[agents.gemini.login]
+token_env = "GEMINI_API_KEY"
 "#;
 
 /// The state folder.
@@ -135,14 +140,29 @@ impl State {
         Ok(true)
     }
 
-    /// The config, or the defaults if there is no file.
+    /// The config, or the defaults if there is no file. A known agent's settings the file lacks
+    /// (one written by an older version) come from the defaults; what the owner set wins.
     pub fn config(&self) -> Result<Config> {
         let path = self.config_path();
         let text = read_if_present(&path)?.unwrap_or_else(|| DEFAULT_CONFIG.to_owned());
-        toml::from_str(&text).map_err(|e| Error::BadFile {
-            path,
+        let bad = |e: toml::de::Error| Error::BadFile {
+            path: path.clone(),
             message: e.message().to_owned(),
-        })
+        };
+        let mut table: toml::Table = toml::from_str(&text).map_err(bad)?;
+        let defaults: toml::Table = toml::from_str(DEFAULT_CONFIG).map_err(bad)?;
+        if let (Some(toml::Value::Table(agents)), Some(toml::Value::Table(known))) =
+            (table.get_mut("agents"), defaults.get("agents"))
+        {
+            for (id, agent) in agents.iter_mut() {
+                if let (toml::Value::Table(agent), Some(toml::Value::Table(default))) =
+                    (agent, known.get(id))
+                {
+                    fill_missing(agent, default);
+                }
+            }
+        }
+        toml::Value::Table(table).try_into().map_err(bad)
     }
 
     /// Keeps `slots` as `max_sessions` in `config.toml`, leaving the rest as the owner wrote it.
@@ -266,11 +286,38 @@ pub struct AgentConfig {
     pub login: Option<LoginConfig>,
 }
 
+impl AgentConfig {
+    /// A session needs one of Core's accounts for it: it has a login, and the login isn't optional.
+    pub fn needs_login(&self) -> bool {
+        self.login.as_ref().is_some_and(|login| !login.optional)
+    }
+}
+
+/// Adds the keys of `defaults` that `table` lacks, table by table; what `table` has stays.
+fn fill_missing(table: &mut toml::Table, defaults: &toml::Table) {
+    for (key, default) in defaults {
+        match (table.get_mut(key), default) {
+            (Some(toml::Value::Table(own)), toml::Value::Table(default)) => {
+                fill_missing(own, default)
+            }
+            (Some(_), _) => {}
+            (None, _) => {
+                table.insert(key.clone(), default.clone());
+            }
+        }
+    }
+}
+
 /// An agent's own login command and what it leaves behind.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct LoginConfig {
-    /// Runs the agent's login (opens a browser, prints a code).
+    /// Runs the agent's login (opens a browser, prints a code). Empty for an agent that only
+    /// takes an API key, added in the app.
+    #[serde(default)]
     pub command: Vec<String>,
+    /// It also runs without one (a free model): a session starts without an account.
+    #[serde(default)]
+    pub optional: bool,
     /// A token it prints, kept as this variable.
     pub token_env: Option<String>,
     /// What the printed token looks like.
@@ -288,6 +335,45 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A config from an older version gets a known agent's new login settings; the owner's own
+    /// choices and agents stay as written.
+    #[test]
+    fn an_older_config_gets_new_defaults_for_known_agents() {
+        let root = tempfile::tempdir().unwrap();
+        let state = State::at(root.path().join("machine"));
+        fs::create_dir_all(state.dir()).unwrap();
+        let old = r#"
+[agents.opencode]
+name = "OpenCode"
+command = ["opencode", "acp"]
+[agents.opencode.login]
+command = ["opencode", "auth", "login"]
+[agents.gemini]
+name = "My Gemini"
+command = ["gemini", "--acp"]
+[agents.mine]
+name = "Mine"
+command = ["mine"]
+"#;
+        fs::write(state.config_path(), old).unwrap();
+        let config = state.config().unwrap();
+        assert!(
+            !config.agents["opencode"].needs_login(),
+            "free models need no account"
+        );
+        let gemini = &config.agents["gemini"];
+        assert_eq!(gemini.name, "My Gemini");
+        assert_eq!(
+            gemini.login.as_ref().unwrap().token_env.as_deref(),
+            Some("GEMINI_API_KEY")
+        );
+        assert!(config.agents["mine"].login.is_none());
+        assert!(
+            !config.agents.contains_key("claude"),
+            "a removed agent stays removed"
+        );
     }
 
     #[test]

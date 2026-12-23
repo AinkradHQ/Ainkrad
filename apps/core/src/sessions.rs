@@ -44,7 +44,16 @@ pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
             .await?
             .map(|account| account.id),
     };
-    let runner_id = pick_runner(&hub, new.runner_id.or(new.project.runner_id.clone())).await?;
+    let runner = pick_runner(&hub, new.runner_id.clone(), &new.agent, &new.project.id).await?;
+    // Logins are Core's: an agent that needs one doesn't start on a machine's own.
+    if login_id.is_none()
+        && let Some(agent) =
+            (runner.to_runner(true).agents.into_iter()).find(|agent| agent.id == new.agent)
+        && agent.needs_login
+    {
+        return Err(logins::none_usable(&agent.id, &agent.name).await?);
+    }
+    let runner_id = runner.id;
     let session = db::transaction(async |_| {
         // Read under the project's lock, so a repo can't be removed while a session starts on it.
         project_repos::lock(&new.project).await?;
@@ -152,9 +161,11 @@ pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
 /// Read fresh at every send, so a resend carries the newest login.
 async fn start_frame(session: &Session) -> laravel::Result<Down> {
     let login = start_login(session).await?;
-    let owner = (session.repos.0.first())
-        .and_then(|repo| crate::github::github_repo(&repo.url))
-        .map(|(owner, _)| owner);
+    // Each repo's owner, the first repo's first: repos of different owners each get a token.
+    let owners: Vec<String> = (session.repos.0.iter())
+        .filter_map(|repo| crate::github::github_repo(&repo.url))
+        .map(|(owner, _)| owner)
+        .collect();
     let repos = &session.repos.0;
     Ok(Down::SessionStart(Box::new(SessionStart {
         session_id: session.id.clone().into(),
@@ -177,8 +188,7 @@ async fn start_frame(session: &Session) -> laravel::Result<Down> {
         model: session.model.clone(),
         env: Default::default(),
         login,
-        // ponytail: one token per session, the one that reaches its first repo's owner.
-        github: crate::github::for_start(owner.as_deref()).await?,
+        github: crate::github::connections::for_owners(&owners).await?,
         resume: None,
         branch_prefix: session.branch_prefix.clone(),
         notes: crate::lore::settings::get().await?.ai_access,
@@ -300,27 +310,72 @@ async fn branches_on_repo(
     Ok(names)
 }
 
-/// The asked-for machine, else the only one linked now.
-async fn pick_runner(hub: &Hub, asked: Option<String>) -> laravel::Result<String> {
+/// The machine a session runs on: the asked-for (pinned) one, else Core's pick among the online
+/// machines with the agent ready: the most free slots first, then one that ran the project before
+/// (its repos are there already). Core's own server is a machine like any other.
+async fn pick_runner(
+    hub: &Hub,
+    asked: Option<String>,
+    agent: &str,
+    project: &str,
+) -> laravel::Result<Device> {
     let runners = Device::query()
         .filter(Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null())
         .get()
         .await?;
     if let Some(asked) = asked {
-        if runners.iter().any(|runner| runner.id == asked) {
-            return Ok(asked);
+        if let Some(runner) = runners.into_iter().find(|runner| runner.id == asked) {
+            return Ok(runner);
         }
         return Err(problem(422, "That machine was removed. Pick another one."));
     }
-    let mut online = runners.into_iter().filter(|runner| hub.online(&runner.id));
-    match (online.next(), online.next()) {
-        (Some(runner), None) => Ok(runner.id),
-        (None, _) => Err(problem(
+    let online: Vec<Device> = runners
+        .into_iter()
+        .filter(|runner| hub.online(&runner.id))
+        .collect();
+    if online.is_empty() {
+        return Err(problem(
             422,
             "No machine is online. Join one, or start one that has joined.",
-        )),
-        (Some(_), Some(_)) => Err(problem(422, "More than one machine is online. Pick one.")),
+        ));
     }
+    let has_agent = |runner: &Device| {
+        runner
+            .to_runner(true)
+            .agents
+            .iter()
+            .any(|info| info.id == agent && info.ready)
+    };
+    let mut fit: Vec<Device> = online.into_iter().filter(has_agent).collect();
+    if fit.is_empty() {
+        return Err(problem(
+            422,
+            format!("No online machine has {agent} ready. Install it on one in Machines."),
+        ));
+    }
+    let ids: Vec<String> = fit.iter().map(|runner| runner.id.clone()).collect();
+    let busy = Session::query()
+        .filter(
+            Session::runner_id.is_in(&ids)
+                & Session::state.is_in([State::Starting, State::Working, State::Asking]),
+        )
+        .get()
+        .await?;
+    let ran: Vec<String> = db::table("sessions")
+        .filter(db::col("runner_id").is_in(&ids) & db::col("project_id").eq(project))
+        .pluck("runner_id")
+        .await?;
+    let free = |runner: &Device| {
+        let held = busy.iter().filter(|s| s.runner_id == runner.id).count();
+        i64::from(runner.slots.unwrap_or(1)) - i64::try_from(held).unwrap_or(i64::MAX)
+    };
+    let knows = |runner: &Device| ran.contains(&runner.id);
+    fit.sort_by(|a, b| {
+        (free(b), knows(b))
+            .cmp(&(free(a), knows(a)))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(fit.swap_remove(0))
 }
 
 /// Whether git accepts a branch name that starts with `prefix` (`git check-ref-format --branch`):

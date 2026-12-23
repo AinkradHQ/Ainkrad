@@ -156,8 +156,8 @@ struct SlotWells: View {
     }
 }
 
-/// An agent and its login: ready and whose login it uses, or why it can't start, with Log In…, or Install when the
-/// machine is missing it.
+/// An agent on a machine: ready and which of Core's accounts it uses, or why it can't start, with Add Account… when
+/// Core has none for it, or Install when the machine is missing it.
 struct AgentRow: View {
     let agent: Components.Schemas.AgentInfo
     let runner: Runner
@@ -171,8 +171,8 @@ struct AgentRow: View {
     @Environment(MachinesModel.self) private var model
     @Environment(SettingsModel.self) private var settings
 
-    /// Log In… opens Settings on Logins with the agent's login sheet: one login flow for the whole app.
-    private func logIn() {
+    /// Add Account… opens Settings on Logins with the agent's login sheet: one login flow for the whole app.
+    private func addAccount() {
         settings.showLogin(LoginAgent.named(agent.id))
     }
 
@@ -193,9 +193,9 @@ struct AgentRow: View {
                     .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                     .disabled(!runner.online)
                     .help("Install \(agent.name) on \(runner.name), in its own folder")
-            } else if !agent.ready {
-                Button("Log In…") { logIn() }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                    .help("Log in to \(agent.name) so every machine can use it")
+            } else if model.needsAccount(agent) {
+                Button("Add Account…") { addAccount() }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .help("Add a \(agent.name) account to Core: every machine's sessions use it")
             }
         }
         .padding(.vertical, Space.s1)

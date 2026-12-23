@@ -48,7 +48,8 @@ async fn linked(app: &Application, token: &str) -> Socket {
     let hello = Up::Hello {
         version: "1".into(),
         platform: "linux-x64".into(),
-        agents: vec![],
+        // Ready to run what the tests start: Core picks only a machine with the agent ready.
+        agents: serde_json::from_value(serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }])).unwrap(),
         sessions: vec![],
         slots: None,
         terminals: vec![],
@@ -156,9 +157,11 @@ async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: 
             .token(&token)
             .json(json!({ "branch": "fix/login" })),
         async {
-            let Down::SessionPush { req, .. } = next(&mut machine).await else {
+            let Down::SessionPush { req, github, .. } = next(&mut machine).await else {
                 panic!("no push request")
             };
+            // The push carries its own token: an ended session's may be gone from the machine.
+            assert_eq!(github.unwrap().token, "gho_test_token");
             let data = json!({ "branch": "fix/login", "subject": "fix: login",
                 "branches": { "current": "fix/login", "names": ["fix/login"] } });
             up(

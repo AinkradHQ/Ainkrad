@@ -108,7 +108,7 @@ struct LoginSheet: View {
             cancel
             primary("Open Browser…") { Task { await flow.openBrowser() } }
         case .key:
-            link("Use the browser instead") { flow.useBrowser() }
+            if flow.agent.browser { link("Use the browser instead") { flow.useBrowser() } }
             Spacer()
             cancel
             primary("Save", busy: flow.saving) { Task { await flow.saveTheKey() } }

@@ -10,7 +10,6 @@ let githubSymbol = "person.badge.key"
 struct ProjectsSettings: View {
     @Environment(SettingsModel.self) private var model
     @Environment(ShellModel.self) private var shell
-    @AppStorage(Prefs.projectMachine) private var machine: String
     @AppStorage(Prefs.baseBranch) private var base: String
     @AppStorage(Prefs.branchPrefix) private var prefix: String
     @AppStorage(Prefs.prDraft) private var draft: Bool
@@ -38,16 +37,6 @@ struct ProjectsSettings: View {
             index: 0
         ) {
             CorePreviewSplit {
-                CoreSettingLine("Machine") {
-                    CoreSelect(
-                        nil, selection: $machine,
-                        options: [CoreSelectOption("", "Any free machine")]
-                            + model.stores.runners.records.map {
-                                CoreSelectOption($0.id, $0.name, note: $0.online ? nil : "Offline")
-                            }, accessibilityLabel: "Machine"
-                    )
-                    .frame(width: SettingsControl.width)
-                }
                 CoreSettingLine("Base branch") {
                     CoreTextField("", placeholder: Prefs.baseBranch.initial, text: $base).frame(
                         width: SettingsControl.width

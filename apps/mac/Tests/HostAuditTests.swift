@@ -15,7 +15,7 @@ struct HostAuditTests: TerminalFixtures {
         stores.projects.load(
             projects.map {
                 Project(
-                    id: $0, name: $0, repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: now, updatedAt: now)
+                    id: $0, name: $0, repoUrl: nil, defaultBranch: nil, createdAt: now, updatedAt: now)
             })
         let source = FakeHostsSource()
         return (HostsModel(stores: stores, source: source, defaults: scratch.defaults), source, scratch)

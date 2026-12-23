@@ -124,6 +124,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
             token_pattern: None,
             home_env: Some("CODEX_HOME".into()),
             files: vec!["auth.json".into()],
+            optional: false,
         }),
     };
     let config = Config {
@@ -155,6 +156,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         login: Some(login),
         github: Some(GitHub {
             token: "gho_session_token_0123456789".into(),
+            ..Default::default()
         }),
         resume: None,
         branch_prefix: None,
@@ -174,7 +176,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         }
     }
 
-    let folder = state.dir().join("logins/codex");
+    let folder = state.dir().join("logins").join(id.as_str());
     let env = std::fs::read_to_string(&seen_env).unwrap();
     assert!(
         env.contains("CODEX_API_KEY=codex-key-0123456789abcdef"),
@@ -218,5 +220,12 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
     assert!(
         body.contains("eyJ0b2tlbiI6InJlZnJlc2hlZC10b2tlbi0wMTIzNDU2Nzg5In0="),
         "{body}"
-    );
+    ); // Then the session's folder goes, and the account's files with it.
+    for _ in 0..50 {
+        if !folder.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!folder.exists(), "the login stayed on the machine");
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use ainkrad_protocol::api::{AgentInfo, Choice};
 use serde_json::{Value, json};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 
 use ainkrad_redact::Redactor;
 
@@ -22,9 +22,6 @@ use std::sync::{Mutex, PoisonError};
 
 /// How long an agent gets to start and open a session. `npx` may download it the first time.
 const START: Duration = Duration::from_secs(60);
-/// How long to listen for "logged out" after the session opens.
-const SETTLE: Duration = Duration::from_secs(3);
-
 /// Probes every configured agent at once, in the state folder `dir`. `logs/probe-<id>.log` gets
 /// each agent's stderr.
 pub async fn probe_all(config: &Config, dir: &Path) -> Vec<AgentInfo> {
@@ -63,6 +60,7 @@ pub async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
         error,
         installable,
         installing: false,
+        needs_login: agent.needs_login(),
         modes: offers.modes,
         models: offers.models,
     }
@@ -173,20 +171,20 @@ async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, F
 async fn run(agent: &mut Agent, config: &AgentConfig, cwd: &Path) -> Result<Offers, String> {
     let deadline = Instant::now() + START;
     let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
-    call(agent, "initialize", init, deadline).await?;
-    let session = call(
-        agent,
-        "session/new",
-        json!({ "cwd": cwd, "mcpServers": [] }),
-        deadline,
-    )
-    .await?;
-    // Logged-out Claude still opens a session; it says so right after.
-    while let Ok(Some(msg)) = timeout(SETTLE, agent.from.recv()).await {
-        if logged_out(&msg) {
-            return Err(NOT_LOGGED_IN.into());
+    let opened = match call(agent, "initialize", init, deadline).await {
+        Ok(_) => {
+            let new = json!({ "cwd": cwd, "mcpServers": [] });
+            call(agent, "session/new", new, deadline).await
         }
-    }
+        failed => failed,
+    };
+    let session = match opened {
+        Ok(session) => session,
+        // Logins are Core's, and each session brings one: that this machine has none of its own
+        // only means the check can't list the modes and models.
+        Err(why) if why == NOT_LOGGED_IN => return Ok(Offers::default()),
+        Err(why) => return Err(why),
+    };
     let mut offers = Offers::from_session(&session);
     // A session started without a pick opens in the machine's ask mode: list that one first, as the one it uses.
     offers.modes = first(offers.modes, config.ask_mode.as_deref());
@@ -376,6 +374,7 @@ mod list_tests {
             error: None,
             installable,
             installing: false,
+            needs_login: false,
             modes: vec![],
             models: vec![],
         }

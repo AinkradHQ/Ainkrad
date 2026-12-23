@@ -3,7 +3,7 @@ import AinkradUI
 import SwiftUI
 
 /// One project in the gallery (the mockup's `card()`): its identity art with the live lines over a soft scrim, its name
-/// and when it last worked, its repos and machine, what it is written in and how busy it is, then the strip that adds
+/// and when it last worked, its repos, what it is written in and how busy it is, then the strip that adds
 /// only what the live lines don't say. The whole card opens the project.
 struct ProjectCard: View {
     let project: Project
@@ -14,15 +14,14 @@ struct ProjectCard: View {
     var body: some View {
         let facts = model.facts[project.id]
         let pulse = ProjectPulse(sessions: model.sessions(of: project.id), facts: facts, now: .now)
-        let runner = model.runner(of: project)
         Button {
             model.open = project.id
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                art(pulse, runner: runner)
+                art(pulse)
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {
                     nameRow(pulse)
-                    repoRow(runner)
+                    repoRow()
                     if let facts {
                         HStack(alignment: .bottom, spacing: Space.s4) {
                             LanguageBar(facts.languages)
@@ -51,22 +50,10 @@ struct ProjectCard: View {
         .accessibilityLabel(pulse.spoken.isEmpty ? project.name : "\(project.name), \(pulse.spoken)")
     }
 
-    private func art(_ pulse: ProjectPulse, runner: Runner?) -> some View {
+    private func art(_ pulse: ProjectPulse) -> some View {
         ProjectArt(id: project.id, slot: model.slot(of: project.id))
             .frame(height: GalleryLayout.art)
             .clipShape(coreShape(Radius.cardMac))
-            .overlay(alignment: .topLeading) {
-                if let runner, !runner.online {
-                    HStack(spacing: Space.s2) {
-                        StatusDot(color: GlassInk.tertiary)
-                        Text("\(runner.name) is offline").coreFont(size: MacTextSize.detail, weight: .medium)
-                    }
-                    .padding(.horizontal, Space.s2)
-                    .frame(height: Space.s6)
-                    .coreGlass(radius: Radius.chip)
-                    .padding(Space.s2)
-                }
-            }
             .overlay(alignment: .bottom) {
                 LiveLines(pulse: pulse).padding(Space.s2)
             }
@@ -83,7 +70,7 @@ struct ProjectCard: View {
     }
 
     /// The repos as chips, as many as the column's width takes, then "+N" for the rest (named on hover).
-    private func repoRow(_ runner: Runner?) -> some View {
+    private func repoRow() -> some View {
         let repos = project.repoList
         return ViewThatFits(in: .horizontal) {
             ForEach((0...repos.count).reversed(), id: \.self) { shown in
@@ -95,7 +82,6 @@ struct ProjectCard: View {
                     if shown < repos.count {
                         SmallChip(more: repos.dropFirst(shown).map { Project.fullName($0.repoUrl) })
                     }
-                    if let runner { Text("· \(runner.name)").lineLimit(1) }
                 }
             }
         }

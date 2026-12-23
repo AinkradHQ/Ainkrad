@@ -57,7 +57,7 @@ pub enum Command {
         /// The agent, as the machine names it.
         #[arg(short, long, default_value = "claude")]
         agent: String,
-        /// The machine; the project's, or the only one online, if left out.
+        /// The machine; left out, Core picks one with the agent ready.
         #[arg(short, long)]
         machine: Option<String>,
     },
@@ -271,7 +271,7 @@ pub enum Command {
 pub enum ProjectCommand {
     /// Add a project on one or more repos, or none.
     ///
-    /// Example: ainkrad project add example/lanterna-api example/lanterna-web -m MacBookPro      ainkrad project add demo --repo example/demo
+    /// Example: ainkrad project add example/lanterna-api example/lanterna-web      ainkrad project add demo --repo example/demo
     Add {
         /// Its repos, each `owner/name` on GitHub or a clone URL, and maybe its name first: a
         /// word without `/` or `:`. Named after the first repo if left out.
@@ -280,9 +280,6 @@ pub enum ProjectCommand {
         /// Another repo, as the positional ones; may be given again.
         #[arg(long)]
         repo: Vec<String>,
-        /// The machine its sessions run on; any machine if left out.
-        #[arg(short, long)]
-        machine: Option<String>,
     },
     /// What GitHub says about each repo: languages, commits this month, open pull requests.
     ///

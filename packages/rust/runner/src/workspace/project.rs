@@ -11,20 +11,21 @@ use crate::Result;
 
 impl Workspace {
     /// The checkout at `work/<key>` of `url`, on `base` (`HEAD`: the repo's default branch),
-    /// made on first use. Each call fetches, and fast-forwards the checkout when it is clean
-    /// and behind; local work is left as it is. A transfer that moves no data for `stall`
-    /// fails.
+    /// made on first use, with the GitHub token Core sent for the terminal `job`. Each call
+    /// fetches, and fast-forwards the checkout when it is clean and behind; local work is left
+    /// as it is. A transfer that moves no data for `stall` fails.
     pub fn prepare_project(
         &self,
         key: &str,
         url: &str,
         base: &str,
+        job: &str,
         stall: Duration,
     ) -> Result<PathBuf> {
         check_branch(base)?;
         let work = self.worktree(key);
         let repo = self.repo(url);
-        let online = self.online_until(stall);
+        let online = self.online_until(Some(job), stall);
         let _one_at_a_time = lock(&self.dir)?;
         if repo.exists() {
             git(&repo, ["remote", "set-url", "origin", url])?;

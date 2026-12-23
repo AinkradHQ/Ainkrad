@@ -128,7 +128,7 @@ struct SettingsPrefsTests {
             ], fetchedAt: now)
         let at = Date(timeIntervalSince1970: 0)
         let project = Project(
-            id: "p", name: "P", repoUrl: nil, defaultBranch: nil, runnerId: nil, createdAt: at, updatedAt: at,
+            id: "p", name: "P", repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at,
             repos: [
                 .init(id: "r", name: "api", repoUrl: "https://github.com/o/api", defaultBranch: "main", position: 0)
             ])
@@ -231,14 +231,14 @@ struct MachineAlertTests {
             runner("new", online: false, ready: true),
         ]
         let all = SessionAlerts.machineAlerts(before: before, now: now, offline: true, loggedOut: true)
-        #expect(all.map(\.title) == ["a went offline", "Codex logged out"])
+        #expect(all.map(\.title) == ["a went offline", "Codex stopped working"])
         #expect(SessionAlerts.machineAlerts(before: before, now: now, offline: false, loggedOut: false).isEmpty)
         // Core gives no login state: any agent going from ready to not ready on an online machine counts, whatever
         // its error says; one that stays ready, or a machine that went offline, doesn't.
         let other = [runner("b", online: true, ready: false, error: "Binary not found")]
         #expect(
             SessionAlerts.machineAlerts(before: before, now: other, offline: true, loggedOut: true).map(\.title)
-                == ["Codex logged out"])
+                == ["Codex stopped working"])
         let still = [runner("b", online: true, ready: true)]
         #expect(SessionAlerts.machineAlerts(before: before, now: still, offline: true, loggedOut: true).isEmpty)
     }

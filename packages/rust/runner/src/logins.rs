@@ -1,7 +1,8 @@
 //! Agent logins on the machine (E3-11). `ainkrad login <agent>` runs the agent's own login once
 //! and stores what it leaves on Core. Each session start brings that login back: it is written to
-//! `<state>/logins/<agent>/` (0700, files 0600), the agent gets its variables and its home pointed
-//! there, and its values are masked in the session's rows. A file the agent refreshed during the
+//! the session's own `<state>/logins/<session>/` (0700, files 0600) and removed when it ends, the
+//! agent gets its variables and its home pointed there, and its values are masked in the session's
+//! rows. A file the agent refreshed during the
 //! session goes back to Core, so every machine gets the new copy.
 
 use std::collections::BTreeMap;
@@ -44,29 +45,56 @@ pub(crate) struct Written {
     files: BTreeMap<String, Vec<u8>>,
 }
 
-/// Writes the login Core sent with a start (or a switch to another account), or forgets the
-/// stored one when a start sent none, so the agent falls back to the machine's own login. A
-/// resumed session with no new login reads back what the last start wrote.
-///
-/// ponytail: one folder per agent per machine, so a switch also moves that agent's other
-/// sessions here to the new account's files (their env stays as started). Give each account its
-/// own folder if machines run different accounts of one agent at once.
+/// A session's login folder: `logins/<session id>`, its own, so two sessions of one agent never
+/// share an account's files.
+pub(crate) fn folder(state: &Path, session: &str) -> PathBuf {
+    state.join("logins").join(session)
+}
+
+/// Removes a session's login once it's done with it (after any refresh went back to Core).
+pub(crate) fn forget(state: &Path, session: &str) {
+    match fs::remove_dir_all(folder(state, session)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!(session, error = %e, "couldn't remove the session's login");
+        }
+        _ => {}
+    }
+}
+
+/// Removes the logins of sessions the machine no longer runs (`keep`), as a crash leaves them,
+/// and those of older versions, kept per agent rather than per session. A login being captured
+/// (`.capture-<agent>`) stays.
+pub(crate) fn forget_all_but(state: &Path, keep: &[&str]) {
+    for entry in fs::read_dir(state.join("logins"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(".capture-") && !keep.contains(&name.as_ref()) {
+            forget(state, &name);
+        }
+    }
+}
+
+/// Writes the login Core sent with a start (or a switch to another account) into the session's
+/// own `folder` ([`folder`]). A start without one clears it; a resumed session with no new login reads
+/// back what the last start wrote. Whether the agent may start without one is the caller's call.
 pub(crate) fn apply(
-    state: &Path,
-    agent: &str,
+    folder: &Path,
     config: &AgentConfig,
     login: Option<&Login>,
     resumed: bool,
     machine: &Redactor,
 ) -> std::io::Result<Applied> {
-    let folder = state.join("logins").join(agent);
     match login {
         // Unchanged since the last start: leave it, since a running session may have just
         // refreshed a file there.
-        Some(login) if on_disk(&folder) == Some((login.id.clone(), login.version)) => {}
-        Some(login) => write(&folder, login)?,
+        Some(login) if on_disk(folder) == Some((login.id.clone(), login.version)) => {}
+        Some(login) => write(folder, login)?,
         None if resumed => {}
-        None => match fs::remove_dir_all(&folder) {
+        None => match fs::remove_dir_all(folder) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
         },
@@ -101,7 +129,7 @@ pub(crate) fn apply(
     let written = Written {
         id: login.id.map(String::from),
         version: login.version,
-        folder,
+        folder: folder.to_path_buf(),
         files,
     };
     Ok(Applied {
@@ -306,10 +334,11 @@ fn in_scratch(
                 "There's no login for `{agent}`: config.toml has no [agents.{agent}.login] section."
             ))
         })?;
-    let (program, args) = login
-        .command
-        .split_first()
-        .ok_or_else(|| Error::Login(format!("[agents.{agent}.login] has an empty command.")))?;
+    let (program, args) = login.command.split_first().ok_or_else(|| {
+        Error::Login(format!(
+            "`{agent}` logs in with an API key: add one in the app, under Settings → Logins."
+        ))
+    })?;
     let _ = fs::remove_dir_all(scratch);
     fs::DirBuilder::new()
         .recursive(true)
@@ -442,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_refresh_of_the_same_account_goes_back() {
+    fn each_session_keeps_its_own_account() {
         let root = tempfile::tempdir().unwrap();
         let account = |id: &str, data: &str| Login {
             id: Some(id.to_owned().into()),
@@ -456,29 +485,26 @@ mod tests {
             ask_mode: None,
             login: None,
         };
-        let started = account("lgn_1", "first");
-        let applied = apply(
-            root.path(),
-            "codex",
-            &config,
-            Some(&started),
-            false,
-            &Redactor::new(),
-        )
-        .unwrap();
-        let written = applied.written.unwrap();
-        let folder = root.path().join("logins/codex");
+        let start = |session: &str, login: &Login| {
+            let folder = root.path().join(session).join("login");
+            let applied = apply(&folder, &config, Some(login), false, &Redactor::new()).unwrap();
+            (folder, applied.written.unwrap())
+        };
+        let (one, first) = start("s1", &account("lgn_1", "first"));
+        // A second session of the same agent, on another account, doesn't touch the first's.
+        let (two, second) = start("s2", &account("lgn_2", "second"));
+        assert_eq!(fs::read_to_string(one.join("auth.json")).unwrap(), "first");
 
-        // The agent refreshed its file: sent back to account 1.
-        fs::write(folder.join("auth.json"), "first, refreshed").unwrap();
+        // Each refresh goes back to its own account.
+        fs::write(one.join("auth.json"), "first, refreshed").unwrap();
+        fs::write(two.join("auth.json"), "second, refreshed").unwrap();
         assert_eq!(
-            refreshed(&written).map(|(id, _, base)| (id, base)),
+            refreshed(&first).map(|(id, _, base)| (id, base)),
             Some(("lgn_1".into(), 1))
         );
-
-        // Another session wrote account 2 there meanwhile: nothing goes back to account 1.
-        write(&folder, &account("lgn_2", "second")).unwrap();
-        fs::write(folder.join("auth.json"), "second, refreshed").unwrap();
-        assert!(refreshed(&written).is_none());
+        assert_eq!(
+            refreshed(&second).map(|(id, _, base)| (id, base)),
+            Some(("lgn_2".into(), 1))
+        );
     }
 }

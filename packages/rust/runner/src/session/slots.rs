@@ -161,7 +161,10 @@ pub(super) async fn resume(
                 break turn;
             }
             match commands.recv().await {
-                None => return,
+                None => {
+                    forget(&shared, &id);
+                    return;
+                }
                 Some(Command::Prompt(turn)) => break turn,
                 Some(Command::Mode(chosen)) => mode = Some(chosen),
                 Some(Command::Login {
@@ -240,15 +243,16 @@ async fn serve(
     let _slot = shared.slot().await;
     let mut session = match Session::open(Arc::clone(&shared), &start, commands).await {
         Ok(session) => session,
-        Err(Stop::Failed(error)) => {
-            fail(&shared, &id, error, None);
+        Err(stop) => {
+            // It never ran: Core's login and tokens go now, not at the next machine start.
+            forget(&shared, &id);
+            match stop {
+                Stop::Failed(error) => fail(&shared, &id, error, None),
+                Stop::Refused { error, login } => fail(&shared, &id, error, login),
+                Stop::Ended | Stop::Parked | Stop::Switch(..) => {}
+            }
             return None;
         }
-        Err(Stop::Refused { error, login }) => {
-            fail(&shared, &id, error, login);
-            return None;
-        }
-        Err(Stop::Ended | Stop::Parked | Stop::Switch(..)) => return None,
     };
     session.queued = queued;
     let result = session
@@ -257,9 +261,13 @@ async fn serve(
             images,
         })
         .await;
+    // Before its login folder can go: the refreshed login is read from there.
     if let Some(written) = session.written.take() {
         let state = crate::state::State::at(&shared.dir);
-        tokio::task::spawn_blocking(move || crate::logins::upload(&state, &written));
+        let _ = tokio::task::spawn_blocking(move || crate::logins::upload(&state, &written)).await;
+    }
+    if !matches!(result, Err(Stop::Parked | Stop::Switch(..))) {
+        forget(&shared, &id);
     }
     match result {
         Err(Stop::Failed(error)) => {
@@ -281,6 +289,12 @@ async fn serve(
         }
         Ok(()) | Err(Stop::Ended) => None,
     }
+}
+
+/// Removes what Core lent a session, its login and GitHub tokens, once it is done with them.
+fn forget(shared: &Shared, id: &SessionId) {
+    crate::logins::forget(&shared.dir, id.as_str());
+    crate::github::forget(&shared.dir, id.as_str());
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use super::{API, NAME};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::logins;
-use crate::models::{AccountState, Login, Secret};
+use crate::models::{AccountState, Login, Secret, Session};
 
 /// Every connection, first to last. With `refresh`, each usable one asks GitHub again for its
 /// owners and repo count.
@@ -187,7 +187,49 @@ pub(crate) async fn expire(token: &str) -> laravel::Result<Option<String>> {
 
 /// The token for a `session.start` on a repo of `owner`, if a connection has one.
 pub async fn for_start(owner: Option<&str>) -> laravel::Result<Option<StartGitHub>> {
-    Ok(token_for(owner).await.map(|token| StartGitHub { token }))
+    let wanted: Vec<String> = owner.map(str::to_owned).into_iter().collect();
+    for_owners(&wanted).await
+}
+
+/// The tokens for a job on repos of `wanted` (first owner first): the first owner's token, and
+/// each owner's own, so repos of different owners each get one that reaches them.
+pub async fn for_owners(wanted: &[String]) -> laravel::Result<Option<StartGitHub>> {
+    let usable: Vec<Login> = (rows().await?.into_iter())
+        .filter(|row| row.state == AccountState::Ready && token_of(row).is_some())
+        .collect();
+    let reaching = |owner: &str| {
+        (usable.iter())
+            .find(|row| owners(row).iter().any(|o| o.eq_ignore_ascii_case(owner)))
+            .and_then(token_of)
+    };
+    let first = wanted.first().and_then(|owner| reaching(owner));
+    let Some(token) = first.or_else(|| usable.first().and_then(token_of)) else {
+        return Ok(None);
+    };
+    let owners = (wanted.iter())
+        .filter_map(|owner| reaching(owner).map(|token| (owner.to_lowercase(), token)))
+        .collect();
+    Ok(Some(StartGitHub { token, owners }))
+}
+
+/// The tokens for `runner`'s daily clean: only for the owners of repos its sessions worked on,
+/// the only checkouts it cleans.
+pub async fn for_clean(runner: &str) -> laravel::Result<Option<StartGitHub>> {
+    let sessions = Session::query()
+        .filter(Session::runner_id.eq(runner))
+        .get()
+        .await?;
+    let mut owners: Vec<String> = (sessions.iter())
+        .flat_map(|session| session.repos.0.iter())
+        .filter_map(|repo| super::github_repo(&repo.url))
+        .map(|(owner, _)| owner.to_lowercase())
+        .collect();
+    if owners.is_empty() {
+        return Ok(None);
+    }
+    owners.sort_unstable();
+    owners.dedup();
+    for_owners(&owners).await
 }
 
 /// The account, and the meta to keep: its kind, scopes, owners (itself and its organizations) and

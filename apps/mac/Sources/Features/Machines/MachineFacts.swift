@@ -182,18 +182,34 @@ enum MachineFacts {
         return text.isEmpty ? "Not ready" : text
     }
 
-    /// A machine's agents as Machines shows them: ready when the machine says so, or when Core holds a login for the
-    /// agent (the machine picks it up on its next session; it may not have said so yet), unless its program is
-    /// missing, which a login can't fix. One rule for chips, rows, counts and the header.
-    static func agents(_ runner: Runner, logins: Set<String>) -> [Components.Schemas.AgentInfo] {
+    /// Whether the agent can't start a session for want of an account: it needs one and Core holds none. Machines
+    /// never use a login of their own.
+    static func needsAccount(_ agent: Components.Schemas.AgentInfo, accounts: [LoginAccount]) -> Bool {
+        agent.needsLogin == true && LoginAccount.of(agent.id, in: accounts).isEmpty
+    }
+
+    /// A machine's agents as Machines shows them: one that needs an account Core doesn't hold, or whose accounts are
+    /// all limited, can't start (Core refuses it), so it isn't ready, whatever the machine says. One rule for chips,
+    /// rows, counts and the header.
+    static func agents(_ runner: Runner, accounts: [LoginAccount]) -> [Components.Schemas.AgentInfo] {
         runner.agents.map { agent in
-            let missing = agent.installable == true || agent.installing == true
-            guard !agent.ready, !missing, logins.contains(agent.id) else { return agent }
-            var ready = agent
-            ready.ready = true
-            ready.error = nil
-            return ready
+            guard agent.ready, agent.needsLogin == true else { return agent }
+            let mine = LoginAccount.of(agent.id, in: accounts)
+            guard mine.isEmpty || LoginAccount.inUse(mine) == nil else { return agent }
+            var waiting = agent
+            waiting.ready = false
+            waiting.error = mine.isEmpty ? "No account in Core" : "Core's accounts are all limited"
+            return waiting
         }
+    }
+
+    /// Which of Core's accounts a ready agent's sessions use: "Uses Core's account", "Uses Core's 2 accounts",
+    /// "Core's accounts are all limited", or "No account needed".
+    static func accountLine(_ agent: Components.Schemas.AgentInfo, accounts: [LoginAccount]) -> String {
+        let mine = LoginAccount.of(agent.id, in: accounts)
+        guard !mine.isEmpty else { return "No account needed" }
+        guard LoginAccount.inUse(mine) != nil else { return "Core's accounts are all limited" }
+        return mine.count == 1 ? "Uses Core's account" : "Uses Core's \(mine.count) accounts"
     }
 
     static func plural(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }

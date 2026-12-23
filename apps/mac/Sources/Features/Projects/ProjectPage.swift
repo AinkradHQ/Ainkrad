@@ -4,7 +4,7 @@ import AppKit
 import SwiftUI
 
 /// A project as a place (Ahmed, 2026-12-12, the approved mockup `Designs/rebuild/projects`, `project.js`): a thin rail of
-/// its pages, a header with its mark, its repos and machine and the field that starts an AI Session here, and islands
+/// its pages, a header with its mark, its repos and the field that starts an AI Session here, and islands
 /// that open on what is happening. Three columns from 1200 pt, two from 760, one below; ⌘1–⌘4 switch pages, ⌘[ goes
 /// back to the gallery.
 struct ProjectPage: View {
@@ -194,7 +194,7 @@ private struct ProjectRail: View {
             }
             Spacer(minLength: 0)
             CoreIconButton(
-                symbol: ProjectSection.settings.symbol, label: "Project Settings: name, machine, repos (⌘4)",
+                symbol: ProjectSection.settings.symbol, label: "Project Settings: name and repos (⌘4)",
                 selected: model.page.section == .settings
             ) {
                 model.page.section = .settings
@@ -207,7 +207,7 @@ private struct ProjectRail: View {
     }
 }
 
-/// The header (the mockup's `.phead`): the mark, the name, its repos (and how many can't be fetched), its machine, the
+/// The header (the mockup's `.phead`): the mark, the name, its repos (and how many can't be fetched), the
 /// field that starts an AI Session here, and the ••• menu.
 private struct ProjectHeader: View {
     let project: Project
@@ -250,7 +250,6 @@ private struct ProjectHeader: View {
     private var facts: some View {
         let repos = project.repoList
         let bad = model.repoFacts[project.id]?.repos.count { $0.fetchState == .cantFetch } ?? 0
-        let runner = model.runner(of: project)
         return HStack(spacing: Space.s3) {
             HStack(spacing: Space.s1) {
                 Image(systemName: "shippingbox").accessibilityHidden(true)
@@ -258,14 +257,6 @@ private struct ProjectHeader: View {
                 if bad > 0 { Text("· \(bad) can't fetch").foregroundStyle(GlassInk.amberInk) }
             }
             .help(repos.map { Project.fullName($0.repoUrl) }.joined(separator: ", "))
-            if let runner {
-                HStack(spacing: Space.s1) {
-                    Image(systemName: "server.rack").accessibilityHidden(true)
-                    Text(runner.name)
-                    if !runner.online { Text("· offline").foregroundStyle(GlassInk.amberInk) }
-                }
-                .help("The machine its AI Sessions run on")
-            }
         }
         .coreFont(size: MacTextSize.detail)
         .foregroundStyle(GlassInk.secondary)

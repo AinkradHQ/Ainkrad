@@ -28,18 +28,8 @@ struct ProjectSettingsPage: View {
                     CoreTextField("", placeholder: project.name, text: $name).onSubmit(rename)
                 }
                 GlassSection(
-                    "Machine", sub: "Where its AI Sessions run, with a worktree of each repo.",
-                    symbol: "desktopcomputer", hue: .accent, index: 1
-                ) {
-                    CoreSelect(nil, selection: machine, options: machines)
-                        .frame(width: SettingsLayout.picker)
-                        .help("The machine new AI Sessions of this project run on")
-                } content: {
-                    EmptyView()
-                }
-                GlassSection(
                     "Repos", sub: "An AI Session gets all of them, side by side, each on its own branch.",
-                    symbol: "shippingbox", hue: .accent, index: 2
+                    symbol: "shippingbox", hue: .accent, index: 1
                 ) {
                     SectionAction("Add Repo…", symbol: "plus") { model.startAddRepo(project) }
                         .help("Add another GitHub repo to this project")
@@ -50,7 +40,7 @@ struct ProjectSettingsPage: View {
                 }
                 GlassSection(
                     "Delete Project", sub: "Its AI Sessions are kept, and its repos stay on GitHub.", symbol: "trash",
-                    hue: .red, index: 3
+                    hue: .red, index: 2
                 ) {
                     Button("Delete Project…") { model.page.deleting = true }
                         .buttonStyle(CoreButtonStyle(.quietDanger, size: .small))
@@ -73,22 +63,6 @@ struct ProjectSettingsPage: View {
     private func rename() {
         guard canRename else { return }
         Task { await model.rename(project.id, to: name) }
-    }
-
-    private var machine: Binding<String> {
-        Binding {
-            project.runnerId ?? ""
-        } set: { id in
-            guard !id.isEmpty, id != project.runnerId else { return }
-            Task { await model.setMachine(project.id, runner: id) }
-        }
-    }
-
-    private var machines: [CoreSelectOption<String>] {
-        let runners = model.stores.runners.records
-        var options = runners.map { CoreSelectOption($0.id, $0.name, note: $0.online ? nil : "offline") }
-        if project.runnerId == nil { options.insert(CoreSelectOption("", "No machine yet"), at: 0) }
-        return options
     }
 
     private func row(_ repo: Components.Schemas.ProjectRepo, removable: Bool) -> some View {

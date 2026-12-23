@@ -83,7 +83,7 @@ struct StartFocus: Hashable, Sendable {
         return repo == nil ? "Start an AI Session here…" : "What should happen in this repo?"
     }
 
-    /// The `POST /sessions` body: the project's machine and agent, and the focus when there is one.
+    /// The `POST /sessions` body: the project and agent, and the focus when there is one.
     func body(project: String, agent: String, runner: String?, prompt: String)
         -> Operations.CreateSession.Input.Body.JsonPayload
     {

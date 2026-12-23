@@ -50,7 +50,10 @@ awk -v cmd="command = [\"$fake\", \"$fixture\", \"5\"]" \
   && mv "$config.new" "$config"
 grep -q "$fake" "$config" || fail "couldn't set the fake agent in $config"
 start_machine
-pass "e2e-machine online"
+# Sessions use Core's accounts only: a dummy key, which the fake agent never reads.
+printf 'sk-ant-api03-e2e-dummy-0123456789abcdef\n' | "$A" login claude --api-key >/dev/null \
+  || fail "couldn't add a Claude account"
+pass "e2e-machine online, a Claude account in Core"
 
 step "4. project add demo --repo <local bare repo>"
 mkdir -p "$T/srv" "$T/seed"
@@ -66,19 +69,19 @@ until_ 20 curl -sf "http://127.0.0.1:$repo_port/demo.git/HEAD" || fail "the repo
 "$A" project add demo --repo "http://127.0.0.1:$repo_port/demo.git" >/dev/null || fail "project add failed"
 pass "demo on http://127.0.0.1:$repo_port/demo.git"
 
-step "4b. two machines online: run without -m says how to pick one"
+step "4b. a second machine online, without the fake agent: Core picks the one that has it"
 second_code="$("$A" machine add | grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}' | head -1)"
 AINKRAD_MACHINE_DIR="$T/machine2" "$A" machine join "$url" --code "$second_code" --name e2e-second --no-service >/dev/null \
   || fail "the second join failed"
+# Whatever this computer has installed, the second machine has no Claude Code.
+second_config="$T/machine2/config.toml"
+awk '/^\[agents\.claude\]$/ { c = 1 } c && /^command = / { print "command = [\"/nonexistent/claude\"]"; c = 0; next } { print }' \
+  "$second_config" > "$second_config.new" && mv "$second_config.new" "$second_config"
 AINKRAD_MACHINE_DIR="$T/machine2" "$A" machine run >> "$T/machine2.log" 2>&1 & second_pid=$!
 until_ 60 bash -c "\"$A\" machines --json | grep -c '\"online\": *true' | grep -q 2" || fail "the second machine didn't come online"
-"$A" run -p demo "hello" < /dev/null > "$T/pick.out" 2>&1 && fail "run picked a machine by itself"
-if ! grep -q "Pick one with -m: .*e2e-machine" "$T/pick.out" || ! grep -q "e2e-second" "$T/pick.out"; then
-  fail "no hint to pick a machine: $(cat "$T/pick.out")"
-fi
-kill "$second_pid"; wait "$second_pid" 2>/dev/null; second_pid=""
-"$A" machine remove e2e-second >/dev/null || fail "couldn't remove the second machine"
-pass "run asks to pick with -m"
+second_has="$("$A" machines --json | py "any(a['id'] == 'claude' and a.get('ready') for m in d if m['name'] == 'e2e-second' for a in m.get('agents') or [])")"
+[ "$second_has" = "False" ] || fail "e2e-second has Claude Code ready, so Core's pick would prove nothing"
+pass "e2e-second online, without Claude Code"
 
 step "5. run shows the steps and an ask"
 "$A" run -p demo "make a change" < /dev/null > "$T/run.out" 2>&1 & run_pid=$!
@@ -86,7 +89,11 @@ until_ 60 grep -q "Answer with" "$T/run.out" || fail "no ask: $(cat "$T/run.out"
 id="$(grep -oE 'ses_[0-9A-Z]+' "$T/run.out" | head -1)"
 grep -q "✓ Read README.md" "$T/run.out" || fail "no step rows: $(cat "$T/run.out")"
 grep -q "? Write notes.txt?" "$T/run.out" || fail "no ask line: $(cat "$T/run.out")"
-pass "$id asks to write notes.txt"
+first_id="$("$A" machines --json | py "[m for m in d if m['name'] == 'e2e-machine'][0]['id']")"
+[ "$("$A" api GET "/sessions/$id" | py 'd["runner_id"]')" = "$first_id" ] || fail "Core didn't pick e2e-machine"
+kill "$second_pid"; wait "$second_pid" 2>/dev/null; second_pid=""
+"$A" machine remove e2e-second >/dev/null || fail "couldn't remove the second machine"
+pass "$id runs on e2e-machine, Core's pick, and asks to write notes.txt"
 
 step "7. kill and restart Core while it asks"
 kill -9 "$core_pid"; wait "$core_pid" 2>/dev/null || true

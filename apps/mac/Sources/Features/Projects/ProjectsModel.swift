@@ -96,8 +96,6 @@ final class ProjectsModel {
 
     func sessions(of project: String) -> [Session] { stores.sessions.records.filter { $0.projectId == project } }
 
-    func runner(of project: Project) -> Runner? { project.runnerId.flatMap { stores.runners[$0] } }
-
     /// Asks Core for a project's facts once per launch; a card shows without them meanwhile.
     func loadFacts(_ project: String) async {
         guard !asked.contains(project), let core = connection() else { return }
@@ -134,10 +132,7 @@ final class ProjectsModel {
         open = nil
         problem = nil
         var draft = NewProjectDraft()
-        // Settings → Projects: the machine and base branch New Project fills in.
-        let preferred = stores.runners[Prefs.projectMachine.read(defaults)]
-        draft.runnerID =
-            (preferred ?? stores.runners.records.first(where: \.online) ?? stores.runners.records.first)?.id
+        // Settings → Projects: the base branch New Project fills in.
         draft.preferredBase = Prefs.baseBranch.read(defaults)
         draft.used = Set(
             stores.projects.records.flatMap { $0.repoList.map { Project.fullName($0.repoUrl).lowercased() } })

@@ -295,6 +295,10 @@ async fn relay(
     runner: &str,
 ) -> &'static str {
     let mut ping = interval(PING_EVERY);
+    // The machine cleans its old workspaces with Core's GitHub tokens, once a day: checked
+    // shortly after it links, then hourly.
+    let first = Instant::now() + crate::machine_clean::FIRST_CHECK;
+    let mut clean = tokio::time::interval_at(first, crate::machine_clean::CHECK_EVERY);
     let mut heard = Instant::now();
     loop {
         tokio::select! {
@@ -329,6 +333,15 @@ async fn relay(
                     }
                 }
                 None => return "replaced by a newer link, or the machine was removed",
+            },
+            _ = clean.tick() => match crate::machine_clean::due(runner).await {
+                Ok(Some(frame)) => {
+                    if send(socket, &frame).await.is_err() {
+                        return "the connection broke";
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%runner, %error, "couldn't check the machine's clean"),
             },
             _ = ping.tick() => {
                 if heard.elapsed() > SILENT_FOR {
