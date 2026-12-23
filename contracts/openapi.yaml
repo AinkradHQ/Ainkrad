@@ -750,6 +750,29 @@ paths:
       responses:
         "204": { description: Cancelled }
 
+  /github/token:
+    post:
+      operationId: addGithubToken
+      tags: [GitHub]
+      summary: Add a GitHub connection from a personal access token instead of the device login. Core asks GitHub whose it is; an account already connected gets the new token and keeps its place. Also logged as `github.logged_in`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, maxLength: 255, description: "A classic or fine-grained personal access token" }
+      responses:
+        "201":
+          description: Connected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GitHubConnection" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502": { description: "GitHub didn't answer" }
+
   /github:
     get:
       operationId: listGithubConnections
@@ -2564,7 +2587,7 @@ components:
       properties:
         id: { type: string, example: "lgn_01JF8Z…" }
         login: { type: string, description: "The GitHub account" }
-        kind: { type: string, enum: [user, org], description: "user for a device login (the only kind so far)" }
+        kind: { type: string, enum: [user, org], description: "user: a person's account (a device login or a token)" }
         priority: { type: integer, description: "1 is tried first" }
         state: { type: string, enum: [ready, expired], description: "expired: GitHub refused its token; connect it again" }
         repos: { type: integer, description: "How many repos it reaches, from its last login or refresh" }

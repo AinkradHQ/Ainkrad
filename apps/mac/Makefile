@@ -35,9 +35,17 @@ dev: build
 	$(call relaunch,$$($(XCB) -showBuildSettings | awk '/ BUILT_PRODUCTS_DIR /{print $$3}')/Ainkrad.app)
 # `ak mac release`: the fast build for daily use. Release (optimised) into its own build folder, then quit a copy of it
 # still running and open it. Same bundle id and signing as `ak dev mac`, so pairing and the Keychain behave the same.
+# The app carries its own `ainkrad` (Contents/Helpers), which agent logins run; adding it means signing again, ad hoc
+# like Xcode, keeping the app's entitlements.
 RELEASE_DD := build/release
+RELEASE_APP := $(CURDIR)/$(RELEASE_DD)/Build/Products/Release/Ainkrad.app
 release: generate
+	cargo build --release -p ainkrad-cli --manifest-path ../../config/rust/Cargo.toml
 	@xcodebuild -project $(APP).xcodeproj -scheme $(APP) -destination 'platform=macOS,arch=$(shell uname -m)' -quiet \
 		-skipPackagePluginValidation -configuration Release -derivedDataPath $(RELEASE_DD) build
-	$(call relaunch,$(CURDIR)/$(RELEASE_DD)/Build/Products/Release/Ainkrad.app)
+	mkdir -p "$(RELEASE_APP)/Contents/Helpers"
+	cp ../../config/rust/target/release/ainkrad "$(RELEASE_APP)/Contents/Helpers/ainkrad"
+	codesign --force --sign - "$(RELEASE_APP)/Contents/Helpers/ainkrad"
+	codesign --force --sign - --preserve-metadata=entitlements,requirements,flags "$(RELEASE_APP)"
+	$(call relaunch,$(RELEASE_APP))
 clean: ; rm -rf $(APP).xcodeproj build

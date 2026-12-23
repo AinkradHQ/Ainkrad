@@ -49,16 +49,16 @@ pub async fn list(refresh: bool) -> laravel::Result<Vec<GitHubConnection>> {
     Ok(shown)
 }
 
-/// Stores a token GitHub just gave: an account already connected gets it and keeps its place, a
-/// new one goes last.
+/// Saves `token` (from the device login, or pasted) as its account's connection: an account
+/// already connected gets it and keeps its place, a new one goes last. None when GitHub refuses it.
 pub(crate) async fn save(
     token: String,
     scopes: Vec<String>,
     device: String,
-) -> laravel::Result<()> {
-    let (login, meta) = describe(&token, scopes)
-        .await?
-        .ok_or_else(|| problem(502, "GitHub refused the token it just gave."))?;
+) -> laravel::Result<Option<GitHubConnection>> {
+    let Some((login, meta)) = describe(&token, scopes).await? else {
+        return Ok(None);
+    };
     let secret = Secret {
         agent: NAME.to_owned(),
         env: [("GH_TOKEN".to_owned(), token)].into(),
@@ -106,7 +106,7 @@ pub(crate) async fn save(
     })
     .await?;
     tracing::info!(id = %row.id, login = %row.label, "connected a GitHub account");
-    Ok(())
+    Ok(Some(to_api(&row)))
 }
 
 /// Where a connection stands, read without decrypting it.
@@ -246,6 +246,11 @@ async fn describe(token: &str, scopes: Vec<String>) -> laravel::Result<Option<(S
     if !response.successful() {
         return Err(problem(502, "GitHub didn't say which account this is."));
     }
+    // A classic token says its scopes; a fine-grained one says none, and keeps what it came with.
+    let scopes = match response.header("x-oauth-scopes") {
+        Some(said) if !said.trim().is_empty() => super::scope_list(Some(said)),
+        _ => scopes,
+    };
     let user: Value = response.json()?;
     let login = user["login"].as_str().unwrap_or_default().to_owned();
     let mut owners = vec![login.clone()];

@@ -1,14 +1,26 @@
 import AppKit
 
-/// The general pasteboard, watched for text while Setup shows. It reads only when the clipboard changed, and respects
-/// the person's paste privacy setting (macOS 15.4+): never when denied, and when macOS would ask, only once the system
-/// sees a link on it, so a copied paragraph never brings up the prompt.
+/// The general pasteboard, watched for text while a step waits for something copied. It reads only when the clipboard
+/// changed, and respects the person's paste privacy setting (macOS 15.4+): never when denied.
 enum Clipboard {
-    /// The clipboard's text each time it changes (and once at the start), until the task is cancelled.
+    /// For Setup: the clipboard's text each time it changes (and once at the start), until the task is cancelled. When
+    /// macOS would ask first, only once the system sees a link on it, so a copied paragraph never brings up the prompt.
     static func links() -> AsyncStream<String?> {
+        watch(fromStart: true) { await mayRead($0) }
+    }
+
+    /// For a login's code: the clipboard's text each time it changes from now on. Never when macOS would ask first:
+    /// every copy would bring up the prompt, and Paste is beside the field.
+    static func copies() -> AsyncStream<String?> {
+        watch(fromStart: false) { readsWithoutAsking($0) }
+    }
+
+    private static func watch(
+        fromStart: Bool, mayRead: @escaping @MainActor (NSPasteboard) async -> Bool
+    ) -> AsyncStream<String?> {
         AsyncStream { continuation in
             let task = Task { @MainActor in
-                var seen = -1
+                var seen = fromStart ? -1 : NSPasteboard.general.changeCount
                 while !Task.isCancelled {
                     let board = NSPasteboard.general
                     if board.changeCount != seen {
@@ -23,8 +35,20 @@ enum Clipboard {
         }
     }
 
-    @MainActor private static func mayRead(_ board: NSPasteboard) async -> Bool {
+    @MainActor private static func canRead(_ board: NSPasteboard) -> Bool {
         guard board.types?.contains(.string) == true else { return false }
+        guard #available(macOS 15.4, *) else { return true }
+        return board.accessBehavior != .alwaysDeny
+    }
+
+    @MainActor private static func readsWithoutAsking(_ board: NSPasteboard) -> Bool {
+        guard canRead(board) else { return false }
+        guard #available(macOS 15.4, *) else { return true }
+        return board.accessBehavior != .ask
+    }
+
+    @MainActor private static func mayRead(_ board: NSPasteboard) async -> Bool {
+        guard canRead(board) else { return false }
         guard #available(macOS 15.4, *) else { return true }
         switch board.accessBehavior {
         case .alwaysDeny: return false

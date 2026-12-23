@@ -58,7 +58,7 @@ struct LoginDriverTests {
         let fake = FakeProcess()
         var finished = 0
         let flow = LoginFlow(
-            agent: LoginAgent.named("claude"), launch: { fake },
+            agent: LoginAgent.named("claude"), launch: { _ in fake },
             saveKey: { _ in .saved(id: "l", label: "l") }, finished: { finished += 1 })
         await flow.openBrowser()
         #expect(fake.started && flow.step == .waiting)
@@ -75,18 +75,143 @@ struct LoginDriverTests {
         #expect(flow.added?.label == "work@river.dev")
     }
 
-    @Test func geminiOpensOnTheKeyStepWithNoBrowser() {
+    @Test func aCodeCopiedInTheBrowserGoesInByItself() async {
+        let fake = FakeProcess()
+        let flow = LoginFlow(
+            agent: LoginAgent.named("claude"), launch: { _ in fake },
+            saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
+        await flow.openBrowser()
+        // Before the agent asks, and anything that isn't a code, is left alone.
+        flow.copied("aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3")
+        fake.say(#"{"step":"code"}"#)
+        let others = [
+            "https://claude.ai/oauth/code/callback?code=x", "a sentence someone copied", "short", nil,
+            "Tr0ub4dor&3-correct-horse", "/Users/river/projects/demo", "9fceb02d0ae598e95dc970b74767f19372d61af8",
+        ]
+        for other in others {
+            flow.copied(other)
+        }
+        #expect(fake.written.isEmpty && flow.step == .code)
+        flow.copied(" aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3\n")
+        #expect(fake.written == ["aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3\n"] && flow.step == .waiting)
+        #expect(LoginFlow.looksLikeCode("4/0AVMBsJh-made-up-google-code"))
+        // A refused code comes back as the agent's words, with Try Again.
+        fake.say(#"{"step":"error","message":"That code wasn't accepted."}"#)
+        #expect(flow.step == .failed("That code wasn't accepted."))
+    }
+
+    @Test func codexShowsItsDeviceCodeUntilTheBrowserIsDone() async {
+        #expect(LoginLine.parse(#"{"step":"device","code":"AB12-CD34E"}"#) == .device("AB12-CD34E"))
+        #expect(LoginLine.parse(#"{"step":"device"}"#) == nil)
+        let fake = FakeProcess()
+        var finished = 0
+        var copied: [String] = []
+        let flow = LoginFlow(
+            agent: LoginAgent.named("codex"), launch: { _ in fake },
+            saveKey: { _ in .saved(id: "l", label: "l") }, finished: { finished += 1 }, copy: { copied.append($0) })
+        await flow.openBrowser()
+        fake.say(#"{"step":"device","code":"AB12-CD34E"}"#)
+        #expect(copied == ["AB12-CD34E"])
+        fake.say(#"{"step":"open","url":"https://auth.openai.com/codex/device"}"#)
+        #expect(flow.step == .device("AB12-CD34E") && fake.written.isEmpty)
+        fake.say(#"{"step":"done","version":1,"id":"lgn_3","label":"river@example.com"}"#)
+        #expect(flow.step == .done && finished == 1)
+    }
+
+    @Test func geminiSignsInWithGoogleOrTakesAKey() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(
-            agent: agent, launch: { FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
-        #expect(!agent.browser && agent.takesKey)
+            agent: agent, launch: { _ in FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
+        #expect(agent.browser && agent.takesKey)
+        #expect(flow.step == .start)
+    }
+
+    @Test func openCodeTakesTheKeyOfAnyProviderItUses() async {
+        let anthropic = OpenCodeProvider(id: "anthropic", name: "Anthropic", env: ["ANTHROPIC_API_KEY"], browser: [])
+        let zed = OpenCodeProvider(id: "zed", name: "Zed", env: ["ZED_KEY"], browser: [])
+        let vault = OpenCodeProvider(id: "vault", name: "Vault", env: [], browser: [])
+        var saved: LoginSecret?
+        let flow = LoginFlow(
+            agent: LoginAgent.named("opencode"), launch: { _ in FakeProcess() },
+            saveKey: {
+                saved = $0
+                return .saved(id: "l", label: "l")
+            }, finished: {}, loadProviders: { [zed, vault, anthropic, .openCode] })
+        // It opens on the key, OpenCode's own picked, before the list has loaded.
+        #expect(flow.step == .key && flow.provider == .openCode)
+        await flow.loadTheProviders()
+        // OpenCode's own and the well known first; one with no key variable is left out.
+        #expect(flow.providerChoices.map(\.id) == ["opencode", "anthropic", "zed"])
+
+        flow.providerID = "anthropic"
+        flow.key = " made-up-key "
+        await flow.saveTheKey()
+        #expect(saved == .variable(name: "ANTHROPIC_API_KEY", value: "made-up-key", label: "Anthropic · OpenCode"))
+        #expect(flow.step == .done)
+    }
+
+    @Test func openCodeSignsInToAProviderInTheBrowser() async {
+        let copilot = OpenCodeProvider(
+            id: "github-copilot", name: "GitHub Copilot", env: ["GITHUB_TOKEN"],
+            browser: [.init(id: "device", label: "Login with GitHub Copilot", answers: ["deploymentType=github.com"])])
+        let openAI = OpenCodeProvider(
+            id: "openai", name: "OpenAI", env: ["OPENAI_API_KEY"],
+            browser: [
+                .init(id: "chatgpt-browser", label: "Codex browser (legacy)"),
+                .init(id: "chatgpt-token-sharing", label: "Sign in with ChatGPT"),
+            ])
+        let fake = FakeProcess()
+        let flow = LoginFlow(
+            agent: LoginAgent.named("opencode"), launch: { _ in fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            finished: {}, copy: { _ in }, loadProviders: { [copilot, openAI] })
+        await flow.loadTheProviders()
+        flow.providerID = "github-copilot"
+        #expect(
+            flow.signInArguments == [
+                "--provider", "github-copilot", "--method", "device", "--answer", "deploymentType=github.com",
+            ])
+        // The legacy one is passed over.
+        flow.providerID = "openai"
+        #expect(flow.signInArguments == ["--provider", "openai", "--method", "chatgpt-token-sharing"])
+        // A provider with only a key has no browser sign-in.
+        flow.providerID = "opencode"
+        #expect(flow.signInArguments.isEmpty)
+
+        flow.providerID = "github-copilot"
+        await flow.openBrowser()
+        fake.say(#"{"step":"device","code":"WXYZ-9876"}"#)
+        #expect(flow.step == .device("WXYZ-9876"))
+    }
+
+    @Test func withoutItsListOpenCodeStillTakesItsOwnKey() async {
+        var saved: LoginSecret?
+        let flow = LoginFlow(
+            agent: LoginAgent.named("opencode"), launch: { _ in FakeProcess() },
+            saveKey: {
+                saved = $0
+                return .failed("No.")
+            }, finished: {},
+            loadProviders: { () async throws(LoginLaunchError) -> [OpenCodeProvider] in throw .noBinary })
+        await flow.loadTheProviders()
+        #expect(flow.providers == .failure(.noBinary) && flow.providerChoices == [.openCode])
+        flow.key = "made-up-key"
+        await flow.saveTheKey()
+        #expect(
+            saved == .variable(name: "OPENCODE_API_KEY", value: "made-up-key", label: "OpenCode Console · OpenCode"))
+        // A refused key: Try Again asks for it again.
+        await flow.tryAgain()
         #expect(flow.step == .key)
+    }
+
+    @Test func anOlderCoreSaysToUpdateForATokenLogin() {
+        #expect(GitHubModel.tokenProblem(.unexpected(status: 405)).contains("Update Core"))
+        #expect(!GitHubModel.tokenProblem(.unreachable).contains("Update Core"))
     }
 
     @Test func theProcessEndingEarlySaysSo() async {
         let fake = FakeProcess()
         let flow = LoginFlow(
-            agent: LoginAgent.named("codex"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            agent: LoginAgent.named("codex"), launch: { _ in fake }, saveKey: { _ in .saved(id: "l", label: "l") },
             finished: {})
         await flow.openBrowser()
         fake.end()
@@ -96,7 +221,7 @@ struct LoginDriverTests {
     @Test func aMissingBinaryIsAClearError() async {
         let flow = LoginFlow(
             agent: LoginAgent.named("claude"),
-            launch: { () async throws(LoginLaunchError) -> any LoginProcess in
+            launch: { (_: [String]) async throws(LoginLaunchError) -> any LoginProcess in
                 throw .noBinary
             }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
         await flow.openBrowser()
@@ -108,7 +233,7 @@ struct LoginDriverTests {
         var flow: LoginFlow?
         flow = LoginFlow(
             agent: LoginAgent.named("claude"),
-            launch: { () async throws(LoginLaunchError) -> any LoginProcess in
+            launch: { (_: [String]) async throws(LoginLaunchError) -> any LoginProcess in
                 flow?.cancel()
                 return fake
             }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
@@ -162,7 +287,7 @@ struct LoginDriverTests {
     @Test func cancelStopsTheProcess() async {
         let fake = FakeProcess()
         let flow = LoginFlow(
-            agent: LoginAgent.named("claude"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            agent: LoginAgent.named("claude"), launch: { _ in fake }, saveKey: { _ in .saved(id: "l", label: "l") },
             finished: {})
         await flow.openBrowser()
         flow.cancel()
@@ -170,18 +295,18 @@ struct LoginDriverTests {
     }
 
     @Test func anAPIKeyGoesToCore() async {
-        var saved: [String] = []
+        var saved: [LoginSecret] = []
         var finished = 0
         let flow = LoginFlow(
-            agent: LoginAgent.named("claude"), launch: { FakeProcess() },
+            agent: LoginAgent.named("claude"), launch: { _ in FakeProcess() },
             saveKey: { key in
                 saved.append(key)
-                return key == "bad" ? .failed("Core refused it.") : .saved(id: "lgn_9", label: "API key")
+                return key == .key("bad") ? .failed("Core refused it.") : .saved(id: "lgn_9", label: "API key")
             }, finished: { finished += 1 })
         flow.useKey()
         flow.key = "  sk-test  "
         await flow.saveTheKey()
-        #expect(saved == ["sk-test"] && flow.step == .done && finished == 1 && flow.key.isEmpty)
+        #expect(saved == [.key("sk-test")] && flow.step == .done && finished == 1 && flow.key.isEmpty)
         #expect(flow.added?.id == "lgn_9")
         flow.useKey()
         flow.key = "bad"
@@ -206,6 +331,13 @@ struct LoginDriverTests {
         }
         #expect(relative?.path == "/usr/local/bin/ainkrad")
         #expect(find([]) == nil)
+    }
+
+    @Test func theLoginFindsAgentsAnAppOpenedFromFinderWouldMiss() {
+        // launchd's PATH lacks where agents install; what is already there keeps its place.
+        #expect(
+            CLILoginProcess.searchPath("/usr/bin:/opt/homebrew/bin", home: "/Users/river")
+                == "/usr/bin:/opt/homebrew/bin:/Users/river/.local/bin:/usr/local/bin")
     }
 
     @Test func theRealProcessRemovesItsSettingsFile() async throws {

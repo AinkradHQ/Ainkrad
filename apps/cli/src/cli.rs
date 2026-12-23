@@ -227,6 +227,18 @@ pub enum Command {
         /// Log in to this account again (its id, from `ainkrad logins`) instead of adding one.
         #[arg(long)]
         account: Option<String>,
+        /// opencode only: print the providers it can use, as JSON, for the app's list.
+        #[arg(long, hide = true)]
+        integrations: bool,
+        /// opencode only: sign in to this provider in the browser (with --method), not its menu.
+        #[arg(long, hide = true, requires = "method")]
+        provider: Option<String>,
+        /// opencode only: the provider's browser sign-in (`device`).
+        #[arg(long, hide = true, requires = "provider")]
+        method: Option<String>,
+        /// opencode only: an answer to the sign-in's form (`key=value`), repeated.
+        #[arg(long, hide = true, requires = "provider")]
+        answer: Vec<String>,
     },
     /// Delete an account from Core; with none left, machines fall back to their own login.
     #[command(display_order = 21)]

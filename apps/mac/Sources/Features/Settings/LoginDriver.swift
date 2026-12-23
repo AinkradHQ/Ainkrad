@@ -7,6 +7,8 @@ enum LoginLine: Equatable, Sendable {
     case open(URL)
     /// The agent asks for the code the browser shows: write it, then a newline, to stdin.
     case code
+    /// The agent shows a one-time code to enter in the browser (a device login, as Codex's).
+    case device(String)
     /// Core holds the login now, at this version, as the account `id` named `label`.
     case done(version: Int, id: String? = nil, label: String? = nil)
     case error(String)
@@ -20,6 +22,7 @@ enum LoginLine: Equatable, Sendable {
             let message: String?
             let id: String?
             let label: String?
+            let code: String?
         }
         guard let data = line.trimmingCharacters(in: .whitespaces).data(using: .utf8),
             let wire = try? JSONDecoder().decode(Wire.self, from: data)
@@ -30,6 +33,9 @@ enum LoginLine: Equatable, Sendable {
             else { return nil }
             return .open(url)
         case "code": return .code
+        case "device":
+            guard let code = wire.code, !code.isEmpty else { return nil }
+            return .device(code)
         case "done": return .done(version: wire.version ?? 0, id: wire.id, label: wire.label)
         case "error": return .error(wire.message ?? LoginStep.unfinished)
         default: return nil
@@ -38,9 +44,11 @@ enum LoginLine: Equatable, Sendable {
 }
 
 /// Where the agent login sheet is (the mockup's `sheet.js`): Open Browser… → waiting → the code, when the agent asks
-/// for one → done, or why it didn't finish. Claude and Codex also take an API key instead.
+/// for one, or the one to enter there → done, or why it didn't finish. Claude and Codex also take an API key instead.
 enum LoginStep: Equatable, Sendable {
     case start, key, waiting, code, done
+    /// Waiting for the browser, where the person enters this code.
+    case device(String)
     case failed(String)
 
     static let unfinished = "The browser was closed before signing in."
@@ -84,11 +92,14 @@ struct LoginMachine: Equatable, Sendable {
 
     /// A line from the CLI. Lines after the end are ignored.
     mutating func take(_ line: LoginLine) -> LoginEffect? {
-        guard step == .waiting || step == .code else { return nil }
+        guard isWaiting else { return nil }
         switch line {
         case .open(let url): return .openBrowser(url)
         case .code:
             step = .code
+            return nil
+        case .device(let code):
+            step = .device(code)
             return nil
         case .done(let version, _, _):
             step = .done
@@ -101,7 +112,15 @@ struct LoginMachine: Equatable, Sendable {
 
     /// The CLI ended. Without a done or an error first, the login didn't finish.
     mutating func ended() {
-        if step == .waiting || step == .code { step = .failed(LoginStep.unfinished) }
+        if isWaiting { step = .failed(LoginStep.unfinished) }
+    }
+
+    /// The CLI runs and the sheet waits on it, or on the person.
+    private var isWaiting: Bool {
+        switch step {
+        case .waiting, .code, .device: true
+        default: false
+        }
     }
 }
 
@@ -126,7 +145,7 @@ enum LoginLaunchError: Error, Equatable {
     var message: String {
         switch self {
         case .noBinary:
-            "Ainkrad can't find its ainkrad command: it comes with the first release. Use an API key instead."
+            "This build of Ainkrad doesn't carry its ainkrad command. Use an API key instead."
         case .notConnected: "This Mac isn't connected to a Core."
         case .cantStart(let why): "The login couldn't start: \(why)"
         }
@@ -141,14 +160,17 @@ final class CLILoginProcess: LoginProcess {
     private let agent: String
     private let connection: CLIConnection
     private let replacing: String?
+    /// Added to the command: OpenCode's provider sign-in (`--provider`, `--method`, `--answer`).
+    private let via: [String]
     private var process: Process?
     private var input: FileHandle?
     private var config: URL?
     private var over = false
     private var ended: (@MainActor () -> Void)?
 
-    init(binary: URL, agent: String, connection: CLIConnection, replacing: String? = nil) {
+    init(binary: URL, agent: String, connection: CLIConnection, replacing: String? = nil, via: [String] = []) {
         self.replacing = replacing
+        self.via = via
         self.binary = binary
         self.agent = agent
         self.connection = connection
@@ -167,9 +189,10 @@ final class CLILoginProcess: LoginProcess {
         config = file
         let process = Process()
         process.executableURL = binary
-        process.arguments = Self.arguments(agent: agent, replacing: replacing)
+        process.arguments = Self.arguments(agent: agent, replacing: replacing) + via
         var env = ProcessInfo.processInfo.environment
         env["AINKRAD_CLI_CONFIG"] = file.path
+        env["PATH"] = Self.searchPath(env["PATH"] ?? "")
         process.environment = env
         let stdout = Pipe()
         let stdin = Pipe()
@@ -295,8 +318,8 @@ final class CLILoginProcess: LoginProcess {
         config = nil
     }
 
-    /// Where `ainkrad` is. A release build uses only its own helper (`Contents/Helpers/ainkrad`, with the first release:
-    /// until then it shows the missing-binary step). A debug build also takes the repo's dev build, then an absolute
+    /// Where `ainkrad` is. A release build uses only its own helper (`Contents/Helpers/ainkrad`, which `ak mac release`
+    /// puts there). A debug build also takes the repo's dev build, then an absolute
     /// PATH entry or a usual install place; relative PATH entries are never used.
     static func findBinary(
         bundle: URL = Bundle.main.bundleURL, path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
@@ -312,6 +335,16 @@ final class CLILoginProcess: LoginProcess {
         }
         #endif
         return places.first(where: exists)
+    }
+
+    /// `PATH` for the login, which starts the agent's own command: an app opened from Finder or `open` gets launchd's
+    /// short PATH, so the usual install places of agents (their installers, Homebrew) are added after it.
+    static func searchPath(_ inherited: String, home: String = NSHomeDirectory()) -> String {
+        var dirs = inherited.split(separator: ":").map(String.init)
+        for dir in ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] where !dirs.contains(dir) {
+            dirs.append(dir)
+        }
+        return dirs.joined(separator: ":")
     }
 
     /// The repo's own build of the CLI, found from where this file was compiled.

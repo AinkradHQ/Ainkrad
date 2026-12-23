@@ -53,20 +53,30 @@ files = ["auth.json"]
 name = "OpenCode"
 command = ["opencode", "acp"]
 
+# OpenCode keeps its sign-ins in its own database: an export of them is the login, loaded into
+# each session's database and read back after it (`opencode_store`). Provider keys, added in the
+# app, are variables.
 [agents.opencode.login]
-command = ["opencode", "auth", "login"]
+command = ["opencode", "auth", "login", "--standalone"]
 # Its free model needs no login.
 optional = true
 home_env = "XDG_DATA_HOME"
-files = ["opencode/auth.json"]
+opencode_store = true
 
 [agents.gemini]
 name = "Gemini CLI"
 command = ["gemini", "--acp"]
 
-# An API key, added in the app (Settings → Logins).
+# Signs in with a Google account, kept as the files below; an API key, added in the app, works too.
+# Gemini's own screen stays open once signed in: the login ends when oauth_creds.json appears.
 [agents.gemini.login]
+command = ["gemini"]
 token_env = "GEMINI_API_KEY"
+home_env = "GEMINI_CLI_HOME"
+files = [".gemini/oauth_creds.json", ".gemini/settings.json"]
+done_when = ".gemini/oauth_creds.json"
+env = { NO_BROWSER = "true" }
+seed = { ".gemini/settings.json" = '{"security":{"auth":{"selectedType":"oauth-personal"},"folderTrust":{"enabled":false}}}' }
 "#;
 
 /// The state folder.
@@ -309,7 +319,7 @@ fn fill_missing(table: &mut toml::Table, defaults: &toml::Table) {
 }
 
 /// An agent's own login command and what it leaves behind.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct LoginConfig {
     /// Runs the agent's login (opens a browser, prints a code). Empty for an agent that only
     /// takes an API key, added in the app.
@@ -327,6 +337,18 @@ pub struct LoginConfig {
     /// Files it writes there, kept by path.
     #[serde(default)]
     pub files: Vec<String>,
+    /// Variables the login command runs with.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Files written in the login folder before the command runs, by path: settings it reads.
+    #[serde(default)]
+    pub seed: BTreeMap<String, String>,
+    /// For a login whose screen stays open once signed in: it is done when this file appears.
+    pub done_when: Option<String>,
+    /// OpenCode's: the sign-ins live in its database, kept as an export of them
+    /// ([`crate::logins::opencode`]) in place of `files`.
+    #[serde(default)]
+    pub opencode_store: bool,
 }
 
 #[cfg(test)]

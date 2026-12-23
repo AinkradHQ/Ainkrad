@@ -7,24 +7,24 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
-use ainkrad_protocol::api::{LoginInfo, LoginValue};
+use ainkrad_protocol::api::LoginValue;
 use ainkrad_protocol::link::Login;
 use ainkrad_redact::Redactor;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use regex::Regex;
 
-use crate::state::{AgentConfig, LoginConfig, State};
-use crate::{Error, Result};
+use crate::Error;
+use crate::state::{AgentConfig, State};
 
+mod capture;
+pub mod opencode;
 mod pty;
-use pty::run_on_pty;
+
+pub use capture::{Captured, Prompt, capture, capture_value, capture_value_on_pty};
 
 /// What a session starts its agent with.
 pub(crate) struct Applied {
@@ -43,6 +43,10 @@ pub(crate) struct Written {
     version: u64,
     folder: PathBuf,
     files: BTreeMap<String, Vec<u8>>,
+    /// OpenCode's program, when its sign-in was loaded into its database: exported from there
+    /// again before looking for a refresh. None when the load failed, so an empty database never
+    /// overwrites Core's sign-in.
+    opencode: Option<String>,
 }
 
 /// A session's login folder: `logins/<session id>`, its own, so two sessions of one agent never
@@ -88,11 +92,23 @@ pub(crate) fn apply(
     resumed: bool,
     machine: &Redactor,
 ) -> std::io::Result<Applied> {
+    let store = opencode_program(config);
     match login {
         // Unchanged since the last start: leave it, since a running session may have just
         // refreshed a file there.
         Some(login) if on_disk(folder) == Some((login.id.clone(), login.version)) => {}
-        Some(login) => write(folder, login)?,
+        Some(login) => {
+            write(folder, login)?;
+            if let Some(program) = &store
+                && login.files.contains_key(opencode::CREDENTIALS)
+                && let Err(error) = opencode::import(program, folder)
+            {
+                // The session runs on OpenCode's free models, and nothing goes back to Core;
+                // the login is written (and loaded) again at the next start.
+                tracing::warn!(%error, "couldn't load the OpenCode sign-in into its database");
+                let _ = fs::remove_file(folder.join("login.json"));
+            }
+        }
         None if resumed => {}
         None => match fs::remove_dir_all(folder) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -130,6 +146,7 @@ pub(crate) fn apply(
         id: login.id.map(String::from),
         version: login.version,
         folder: folder.to_path_buf(),
+        opencode: store.filter(|_| files.contains_key(opencode::CREDENTIALS)),
         files,
     };
     Ok(Applied {
@@ -137,6 +154,18 @@ pub(crate) fn apply(
         redactor,
         written: Some(written),
     })
+}
+
+/// The program OpenCode's sign-ins are loaded and read back with: its login command's.
+fn opencode_program(config: &AgentConfig) -> Option<String> {
+    let login = config.login.as_ref().filter(|l| l.opencode_store)?;
+    Some(
+        login
+            .command
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "opencode".into()),
+    )
 }
 
 impl Written {
@@ -177,6 +206,19 @@ pub(crate) fn refreshed(written: &Written) -> Option<(String, LoginValue, u64)> 
 /// Sends a refreshed login to Core. A 409 means another machine sent a newer one first: the
 /// next start brings that.
 pub(crate) fn upload(state: &State, written: &Written) {
+    if let Some(program) = &written.opencode {
+        match opencode::export(program, &written.folder) {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!("OpenCode holds no sign-in after the session: Core's is kept");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "couldn't read OpenCode's sign-ins back");
+                return;
+            }
+        }
+    }
     let Some((id, value, base)) = refreshed(written) else {
         return;
     };
@@ -227,11 +269,7 @@ fn fill(folder: &Path, login: &Login) -> std::io::Result<()> {
         .create(folder)?;
     for (path, data) in &login.files {
         // Core checks paths, but a machine trusts nothing that would leave the folder.
-        if path.starts_with('/')
-            || path
-                .split('/')
-                .any(|part| part.is_empty() || part == "." || part == "..")
-        {
+        if !is_inside(path) {
             return Err(std::io::Error::other(format!(
                 "a login file path leaves its folder: {path}"
             )));
@@ -247,6 +285,14 @@ fn fill(folder: &Path, login: &Login) -> std::io::Result<()> {
         private(&file, &bytes)?;
     }
     private(&folder.join("login.json"), &serde_json::to_vec(login)?)
+}
+
+/// A relative path that stays inside its folder.
+fn is_inside(path: &str) -> bool {
+    !path.starts_with('/')
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
 fn private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -276,173 +322,10 @@ fn mask_file(redactor: &mut Redactor, bytes: &[u8]) {
     }
 }
 
-/// `ainkrad login <agent>` on a joined machine: [`capture_value`], then added on Core as the
-/// agent's next account, with the machine's token.
-pub fn capture(state: &State, agent: &str, label: Option<&str>) -> Result<LoginInfo> {
-    let credentials = state.credentials()?.ok_or(Error::NotJoined)?;
-    let scratch = state.dir().join("logins").join(format!(".capture-{agent}"));
-    let (value, email) = capture_value(state, agent, &scratch)?;
-    crate::join::add_login(&credentials, agent, label.or(email.as_deref()), &value)
-}
-
-/// Runs the agent's login command (from `config.toml`, or the default config when this computer
-/// isn't a machine) with its home in the empty folder `scratch`, so this computer's own login is
-/// never touched. Shows its output and returns what it leaves, with the first email it printed
-/// (the account, to label it by). `scratch` is always removed.
-pub fn capture_value(state: &State, agent: &str, scratch: &Path) -> Result<Captured> {
-    in_scratch(state, agent, scratch, run_capture)
-}
-
-/// What a login run by [`capture_value_on_pty`] asks for as it goes.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Prompt {
-    /// The first `https://` address it printed: where to log in.
-    Open(String),
-    /// It asks to paste a code: answer with the line to type.
-    Code,
-}
-
-/// As [`capture_value`], for an app with no terminal: the command runs on a pseudo-terminal (agent
-/// CLIs often need one), nothing it prints is shown, and `on` hears each [`Prompt`]. For
-/// [`Prompt::Code`] it returns the line to type, or `None` to give up.
-pub fn capture_value_on_pty(
-    state: &State,
-    agent: &str,
-    scratch: &Path,
-    on: impl FnMut(Prompt) -> Option<String>,
-) -> Result<Captured> {
-    in_scratch(state, agent, scratch, |login, program, args, folder| {
-        run_on_pty(login, program, args, folder, on)
-    })
-}
-
-/// Reads the agent's login section, makes `scratch` empty, runs `run` with its home there, and
-/// removes `scratch` afterwards.
-fn in_scratch(
-    state: &State,
-    agent: &str,
-    scratch: &Path,
-    run: impl FnOnce(&LoginConfig, &str, &[String], &Path) -> Result<Captured>,
-) -> Result<Captured> {
-    let config = state.config()?;
-    let login = config
-        .agents
-        .get(agent)
-        .and_then(|a| a.login.clone())
-        .ok_or_else(|| {
-            Error::Login(format!(
-                "There's no login for `{agent}`: config.toml has no [agents.{agent}.login] section."
-            ))
-        })?;
-    let (program, args) = login.command.split_first().ok_or_else(|| {
-        Error::Login(format!(
-            "`{agent}` logs in with an API key: add one in the app, under Settings → Logins."
-        ))
-    })?;
-    let _ = fs::remove_dir_all(scratch);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(scratch)
-        .map_err(|source| Error::Io {
-            path: scratch.to_owned(),
-            source,
-        })?;
-    let value = run(&login, program, args, scratch);
-    let _ = fs::remove_dir_all(scratch);
-    value
-}
-
-fn run_capture(
-    login: &LoginConfig,
-    program: &str,
-    args: &[String],
-    folder: &Path,
-) -> Result<Captured> {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .env("PATH", crate::tools::path())
-        .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .stdout(Stdio::piped());
-    if let Some(home) = &login.home_env {
-        command.env(home, folder);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|e| Error::Login(format!("`{program}` didn't start: {e}. Is it installed?")))?;
-    // Shown as it comes (it says where to log in), and kept to find the token.
-    let mut printed = String::new();
-    if let Some(stdout) = child.stdout.take() {
-        for line in BufReader::new(stdout)
-            .lines()
-            .map_while(std::result::Result::ok)
-        {
-            println!("{line}");
-            printed.push_str(&line);
-            printed.push('\n');
-        }
-    }
-    let status = child
-        .wait()
-        .map_err(|e| Error::Login(format!("`{program}` failed: {e}")))?;
-    finished(login, program, status, &printed, folder)
-}
-
-/// An email address.
-#[allow(
-    clippy::expect_used,
-    reason = "a constant pattern; the login tests compile it"
-)]
-static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-        .expect("a valid pattern")
-});
-
-/// What a login left, and the first email it printed: most say which account logged in.
-pub type Captured = (LoginValue, Option<String>);
-
-/// What a finished login leaves: the token it printed and the files it wrote.
-fn finished(
-    login: &LoginConfig,
-    program: &str,
-    status: std::process::ExitStatus,
-    printed: &str,
-    folder: &Path,
-) -> Result<Captured> {
-    if !status.success() {
-        return Err(Error::Login(format!(
-            "`{program}` didn't finish the login ({status})."
-        )));
-    }
-    let mut env = BTreeMap::new();
-    if let (Some(name), Some(pattern)) = (&login.token_env, &login.token_pattern) {
-        let pattern = Regex::new(pattern)
-            .map_err(|e| Error::Login(format!("token_pattern isn't a pattern: {e}")))?;
-        let token = pattern
-            .find(printed)
-            .ok_or_else(|| Error::Login("The login finished, but printed no token.".into()))?;
-        env.insert(name.clone(), token.as_str().to_owned());
-    }
-    let mut files = BTreeMap::new();
-    for path in &login.files {
-        let bytes = fs::read(folder.join(path))
-            .map_err(|_| Error::Login(format!("The login finished, but left no {path}.")))?;
-        files.insert(path.clone(), STANDARD.encode(bytes));
-    }
-    if env.is_empty() && files.is_empty() {
-        return Err(Error::Login(
-            "The login section names no token and no files to keep.".into(),
-        ));
-    }
-    let email = EMAIL.find(printed).map(|found| found.as_str().to_owned());
-    Ok((LoginValue::Subscription { env, files }, email))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::LoginConfig;
 
     #[test]
     fn a_newer_version_replaces_the_folder_without_leftovers() {
@@ -506,5 +389,47 @@ mod tests {
             refreshed(&second).map(|(id, _, base)| (id, base)),
             Some(("lgn_2".into(), 1))
         );
+    }
+
+    /// An OpenCode sign-in that doesn't load (its server never answers) leaves the session on the
+    /// free models and sends nothing back: an empty database must never replace Core's sign-in.
+    #[test]
+    fn an_opencode_sign_in_that_does_not_load_is_never_sent_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let fake = root.path().join("opencode");
+        // Says it listens where nothing does, then waits like a server.
+        fs::write(
+            &fake,
+            "#!/bin/sh\necho '{\"url\":\"http://127.0.0.1:9\"}'\nexec sleep 30\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+        let config = AgentConfig {
+            name: "OpenCode".into(),
+            command: vec!["true".into()],
+            ask_mode: None,
+            login: Some(LoginConfig {
+                command: vec![
+                    fake.to_string_lossy().into_owned(),
+                    "auth".into(),
+                    "login".into(),
+                ],
+                home_env: Some("XDG_DATA_HOME".into()),
+                opencode_store: true,
+                ..Default::default()
+            }),
+        };
+        let login = Login {
+            id: Some("lgn_1".to_owned().into()),
+            version: 1,
+            env: BTreeMap::new(),
+            files: BTreeMap::from([(opencode::CREDENTIALS.into(), STANDARD.encode("[]"))]),
+        };
+        let folder = root.path().join("s1");
+        let applied = apply(&folder, &config, Some(&login), false, &Redactor::new()).unwrap();
+        assert!(applied.written.is_none() && applied.env.is_empty());
+        // The next start writes it again, and tries again.
+        assert!(on_disk(&folder).is_none());
     }
 }

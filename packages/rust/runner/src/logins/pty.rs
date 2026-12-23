@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
-use super::{Captured, Prompt, finished};
+use super::capture::{Captured, Prompt, captured, finished};
 use crate::state::LoginConfig;
 use crate::text::plain;
 use crate::{Error, Result};
@@ -49,6 +49,7 @@ pub(super) fn run_on_pty(
     let mut command = Command::new(program);
     command
         .args(args)
+        .envs(&login.env)
         .env("PATH", crate::tools::path())
         .stdin(tty.try_clone().map_err(pty)?)
         .stdout(tty.try_clone().map_err(pty)?)
@@ -77,8 +78,9 @@ pub(super) fn run_on_pty(
     // What the terminal shows, for the prompts and then the token and email; `raw` holds the
     // end of a chunk that may finish in the next one (a split character or escape).
     let (mut text, mut raw) = (String::new(), Vec::new());
-    // Each is asked once: a terminal UI draws its screen again and again.
-    let (mut opened, mut answered) = (false, false);
+    // Each is asked once: a terminal UI draws its screen again and again. `typed_at`: where the
+    // text stood when the code was typed, so only what follows can say it was refused.
+    let (mut opened, mut answered, mut typed_at, mut shown) = (false, false, 0, false);
     let mut chunk = [0u8; 4096];
     loop {
         let read = match master.read(&mut chunk) {
@@ -92,8 +94,29 @@ pub(super) fn run_on_pty(
         let done = shown_part(&raw);
         text.push_str(&plain(&String::from_utf8_lossy(&raw[..done])));
         raw.drain(..done);
-        if opened && answered {
+        // A screen that stays open once signed in (Gemini's): done when its file is written.
+        if let Some(done) = &login.done_when
+            && fs::metadata(folder.join(done)).is_ok_and(|file| file.len() > 0)
+        {
+            // ponytail: a short wait for the write to land; read the file's whole JSON if one is ever cut.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            stop(child.id());
+            let _ = child.wait();
+            return captured(login, &text, folder);
+        }
+        if answered {
+            // A refused code waits for Enter to start over: stop there and say why.
+            if let Some(why) = refused(&text[typed_at..]) {
+                stop(child.id());
+                let _ = child.wait();
+                return Err(Error::Login(why));
+            }
             continue;
+        }
+        // Before the browser opens, so the code is on the sheet when the page asks for it.
+        if !shown && let Some(code) = device_code(&text) {
+            shown = true;
+            on(Prompt::Device(code));
         }
         if !opened && let Some(url) = first_url(&text) {
             opened = true;
@@ -101,6 +124,7 @@ pub(super) fn run_on_pty(
         }
         if !answered && CODE_PROMPT.is_match(&text) {
             answered = true;
+            typed_at = text.len();
             let typed = match on(Prompt::Code) {
                 Some(code) => master
                     .write_all(format!("{}\r", code.trim()).as_bytes())
@@ -121,13 +145,54 @@ pub(super) fn run_on_pty(
     finished(login, program, status, &text, folder)
 }
 
-/// Asks to paste a code, in any case: "Paste code here:", "paste the authorization code".
+/// Asks to paste a code, in any case: "Paste code here:", "paste the authorization code", Gemini's
+/// "Enter the authorization code:".
 #[allow(
     clippy::expect_used,
     reason = "a constant pattern; the login tests compile it"
 )]
-static CODE_PROMPT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)paste[^\n]*code").expect("a valid pattern"));
+static CODE_PROMPT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)paste[^\n]*code|enter the authorization code").expect("a valid pattern")
+});
+
+/// A login that offers to start over: the code was refused. Claude Code: "✘ OAuth error: That
+/// code wasn't accepted. … Press Enter to retry" (the spaces it moves the cursor over are gone).
+#[allow(
+    clippy::expect_used,
+    reason = "a constant pattern; the login tests compile it"
+)]
+static REFUSED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)(?:error:\s*(?P<why>.*?)\s*)?press\s*enter\s*to\s*(?:retry|try\s*again)")
+        .expect("a valid pattern")
+});
+
+/// Why the agent refused the code, in its words, once it offers to start over.
+fn refused(after_code: &str) -> Option<String> {
+    let found = REFUSED.captures(after_code)?;
+    let why = found.name("why").map_or("", |why| why.as_str().trim());
+    Some(if why.is_empty() || why.len() > 300 {
+        "The code wasn't accepted. Try again, and copy the whole code.".to_owned()
+    } else {
+        why.to_owned()
+    })
+}
+
+/// A one-time code to type in the browser, under the line that asks for it. Codex: "Enter this
+/// one-time code (expires in 15 minutes)", then the code on its own line; OpenCode: "Enter code:
+/// XXXX-XXXX" on one.
+#[allow(
+    clippy::expect_used,
+    reason = "a constant pattern; the login tests compile it"
+)]
+static DEVICE_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)enter (?:(?:this|the)[^\n]*code[^\n]*\n\s*|code:\s*)(?-i:([A-Z0-9]{4,5}-[A-Z0-9]{4,5}))\s")
+        .expect("a valid pattern")
+});
+
+/// The device code, once all of it has been printed.
+fn device_code(text: &str) -> Option<String> {
+    Some(DEVICE_CODE.captures(text)?.get(1)?.as_str().to_owned())
+}
 
 /// A web address.
 #[allow(
@@ -241,5 +306,43 @@ mod tests {
         assert_eq!(shown_part(b"link \x1b]8;;https://x\x07"), 20);
         // Joined back, a split escape still strips.
         assert_eq!(plain("Paste \x1b[1mcode\x1b[0m:"), "Paste code:");
+    }
+
+    #[test]
+    fn a_device_code_is_read_once_it_is_whole() {
+        // What Codex 0.166 prints, with a made-up code.
+        let screen = "1. Open this link in your browser and sign in to your account\n   \
+            https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   ";
+        assert_eq!(
+            device_code(&format!("{screen}AB12-CD34E\n\nContinue")).as_deref(),
+            Some("AB12-CD34E")
+        );
+        assert_eq!(device_code(&format!("{screen}AB12-CD")), None);
+        assert_eq!(device_code("Paste code here if prompted >"), None);
+        // OpenCode 2.2's sign-ins, on one line.
+        assert_eq!(
+            device_code(
+                "│\n●  Enter code: WXYZ-9876\n│\n●  https://auth.openai.com/codex/device\n"
+            )
+            .as_deref(),
+            Some("WXYZ-9876")
+        );
+    }
+
+    #[test]
+    fn a_refused_code_says_why_in_the_agents_words() {
+        // What Claude Code 2.1 shows after a wrong code, as the terminal leaves it.
+        let screen = " · Finishing sign-i… ✢ ✳ ✘OAuth error: That code wasn't accepted. It may be \
+            expired. Sign in again to get a new code. PressEnter toretry";
+        assert_eq!(
+            refused(screen).as_deref(),
+            Some("That code wasn't accepted. It may be expired. Sign in again to get a new code.")
+        );
+        assert!(
+            refused("Press Enter to retry")
+                .unwrap()
+                .contains("wasn't accepted")
+        );
+        assert_eq!(refused(" · Finishing sign-in…"), None);
     }
 }

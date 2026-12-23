@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use ainkrad_protocol::api::GitHubCode;
+use ainkrad_protocol::api::{GitHubCode, GitHubConnection};
 use laravel::container::singleton;
 use laravel::http::client;
 use serde::Deserialize;
@@ -153,14 +153,37 @@ async fn failed(reason: &str) -> laravel::Result<()> {
 }
 
 async fn logged_in(token: String, scope: Option<String>, device: String) -> laravel::Result<()> {
-    let scopes: Vec<String> = scope
+    connections::save(token, scope_list(scope.as_deref()), device)
+        .await?
+        .ok_or_else(|| problem(502, "GitHub refused the token it just gave."))?;
+    Ok(())
+}
+
+/// A personal access token, pasted instead of the device login: its account, connected.
+pub async fn connect_token(token: String, by: &Device) -> laravel::Result<GitHubConnection> {
+    let token = token.trim().to_owned();
+    if token.is_empty() || token.contains(char::is_whitespace) {
+        return Err(problem(422, "Paste the whole token: one word, no spaces."));
+    }
+    connections::save(token, Vec::new(), by.id.clone())
+        .await?
+        .ok_or_else(|| {
+            problem(
+                422,
+                "GitHub didn't accept this token. Check it hasn't expired.",
+            )
+        })
+}
+
+/// GitHub's scope list (`repo, read:org`), as words.
+pub(crate) fn scope_list(scope: Option<&str>) -> Vec<String> {
+    scope
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .collect();
-    connections::save(token, scopes, device).await
+        .collect()
 }
 
 /// `owner` and `repo` from `https://github.com/<owner>/<repo>[.git][/]`.

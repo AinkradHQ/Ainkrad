@@ -18,7 +18,8 @@ import SwiftUI
 /// - Machines: `machine:<name>` (its page; `machine:` back to the map), `select:<name>` (the panel),
 ///   `rename:<name>` (the inline rename), `open:addMachine`, `open:revoke:<app name>`.
 /// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
-///   them; `settings:login:<agent>` and `settings:github` open the login sheets; `settings:scroll:<card>` scrolls to a
+///   them; `settings:login:<agent>` and `settings:github` open the login sheets (`settings:loginprovider:<id>`
+///   picks OpenCode's provider, `settings:loginstep:token` moves GitHub's to its token); `settings:scroll:<card>` scrolls to a
 ///   card (`agents`, `github`, `reset`, `unlock`…).
 /// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
 ///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off), `termstat:` (every terminal
@@ -78,6 +79,10 @@ enum DebugSnapshot {
                             settings.showLogin(LoginAgent.named(String(value.dropFirst("login:".count))))
                         } else if value == "github" {
                             settings.showGitHubLogin()
+                        } else if value.hasPrefix("loginprovider:") {
+                            settings.logins.loginSheet?.providerID = String(value.dropFirst("loginprovider:".count))
+                        } else if value == "loginstep:token" {
+                            settings.gitHub.useToken()
                         } else if value.hasPrefix("scroll:") {
                             shell.settings.scrollTarget = String(value.dropFirst("scroll:".count))
                         } else if let page = SettingsPage(rawValue: value) {

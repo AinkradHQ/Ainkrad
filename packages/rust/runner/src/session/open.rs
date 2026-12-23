@@ -46,13 +46,17 @@ impl Session {
                 .map_err(|e| Stop::Failed(e.to_string()))?
         };
         let folder = crate::logins::folder(&shared.dir, start.session_id.as_str());
-        let applied = crate::logins::apply(
-            &folder,
-            &config,
-            start.login.as_ref(),
-            start.resume.is_some(),
-            &shared.redactor,
-        )
+        // Blocking: it writes files, and OpenCode's sign-in is loaded by running OpenCode.
+        let applied = {
+            let (config, login, machine) =
+                (config.clone(), start.login.clone(), shared.redactor.clone());
+            let resumed = start.resume.is_some();
+            tokio::task::spawn_blocking(move || {
+                crate::logins::apply(&folder, &config, login.as_ref(), resumed, &machine)
+            })
+            .await
+            .map_err(|e| Stop::Failed(e.to_string()))?
+        }
         .map_err(|e| Stop::Failed(format!("Couldn't write the {} login: {e}", config.name)))?;
         let mut redactor = applied.redactor;
         let mut env = start.env.clone();

@@ -102,6 +102,67 @@ files = ["auth.json"]
     );
 }
 
+/// A login whose screen stays open once signed in, as Gemini's: its settings are written first,
+/// it runs with its variables, takes the pasted code, and ends when its file appears.
+#[test]
+fn a_login_that_stays_open_ends_when_its_file_appears() {
+    // Gemini, made up: checks its seeded settings and variable, asks, writes its file, then waits.
+    let script = r#"grep -q oauth-personal "$GEMINI_CLI_HOME/.gemini/settings.json" || exit 9
+[ "$NO_BROWSER" = true ] || exit 8
+echo "Please visit the following URL: https://accounts.example.com/o/oauth2/auth?x=1"
+printf 'Enter the authorization code: '
+read -r code
+printf '{"refresh_token":"%s"}' "$code" > "$GEMINI_CLI_HOME/.gemini/oauth_creds.json"
+echo "Signed in"
+sleep 600"#;
+    let config = format!(
+        r#"[agents.gemini]
+name = "Gemini CLI"
+command = ["gemini", "--acp"]
+
+[agents.gemini.login]
+command = ["sh", "-c", {script:?}]
+home_env = "GEMINI_CLI_HOME"
+files = [".gemini/oauth_creds.json", ".gemini/settings.json"]
+done_when = ".gemini/oauth_creds.json"
+env = {{ NO_BROWSER = "true" }}
+seed = {{ ".gemini/settings.json" = '{{"security":{{"auth":{{"selectedType":"oauth-personal"}}}}}}' }}
+"#
+    );
+    let (root, state) = machine("http://127.0.0.1:9", &config);
+    let scratch = root.path().join(".capture-gemini");
+    let started = std::time::Instant::now();
+    let mut asked = vec![];
+    let (value, _) =
+        ainkrad_runner::logins::capture_value_on_pty(&state, "gemini", &scratch, &[], |prompt| {
+            asked.push(format!("{prompt:?}"));
+            matches!(prompt, ainkrad_runner::logins::Prompt::Code)
+                .then(|| "4/0made-up-code".to_owned())
+        })
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "it waited for the screen to close"
+    );
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let ainkrad_protocol::api::LoginValue::Subscription { files, .. } = value else {
+        panic!("files expected")
+    };
+    let read = |path: &str| {
+        String::from_utf8(
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &files[path])
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        read(".gemini/oauth_creds.json"),
+        r#"{"refresh_token":"4/0made-up-code"}"#
+    );
+    assert!(read(".gemini/settings.json").contains("oauth-personal"));
+    assert!(!scratch.exists(), "the scratch folder stayed");
+}
+
 #[tokio::test]
 async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
     let (url, core) = fake_core(vec![(200, r#"{"version":4}"#.to_owned())]);
@@ -124,7 +185,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
             token_pattern: None,
             home_env: Some("CODEX_HOME".into()),
             files: vec!["auth.json".into()],
-            optional: false,
+            ..Default::default()
         }),
     };
     let config = Config {
