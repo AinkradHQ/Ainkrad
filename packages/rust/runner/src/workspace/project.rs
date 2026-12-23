@@ -41,7 +41,13 @@ impl Workspace {
             )?;
         }
         self.fetch(&repo, &online)?;
-        git(&repo, ["remote", "set-head", "origin", "--auto"])?;
+        // `set-head --auto` asks GitHub too: it needs the token as much as the fetch does.
+        run(
+            &repo,
+            ["remote", "set-head", "origin", "--auto"],
+            &[0],
+            &online,
+        )?;
         let branch = if base == "HEAD" {
             let head = git(
                 &repo,
