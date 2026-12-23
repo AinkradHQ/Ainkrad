@@ -165,6 +165,14 @@ pub fn core_url(url: &str) -> Result<String> {
     }
 }
 
+/// HTTPS with the system's trusted certificates: every download the machine makes.
+pub(crate) fn tls_config() -> TlsConfig {
+    TlsConfig::builder()
+        .root_certs(RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .build()
+}
+
 /// OS and architecture as the API names them: `macos-arm64`, `linux-x64`.
 pub fn platform() -> String {
     let arch = match std::env::consts::ARCH {
@@ -195,14 +203,8 @@ pub struct Core {
 impl Core {
     /// A client for the Core at `url` (already checked with [`core_url`]).
     pub fn new(url: &str) -> Self {
-        let tls = TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(
-                rustls::crypto::aws_lc_rs::default_provider(),
-            ))
-            .build();
         let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
+            .tls_config(tls_config())
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(30)))
             .build()

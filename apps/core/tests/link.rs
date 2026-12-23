@@ -56,6 +56,8 @@ fn hello() -> Up {
             name: "Claude Code".into(),
             ready: true,
             error: None,
+            installable: false,
+            installing: false,
             modes: vec![],
             models: vec![],
         }],
@@ -341,4 +343,93 @@ async fn slots_change_through_the_link_and_come_back_in_its_hello(app: Applicati
         .await
         .assert_status(504)
         .assert_json(json!({ "error": { "code": "runner_timeout" } }));
+}
+
+#[laravel::test]
+async fn a_missing_agent_installs_through_the_link(app: Application) {
+    let (app_token, _) = paired(&app, "app").await;
+    let (runner_token, runner_id) = paired(&app, "runner").await;
+    let path = format!("/api/runners/{runner_id}/agents/gemini/install");
+    app.post(&path)
+        .token(&app_token)
+        .json(json!({}))
+        .await
+        .assert_status(503);
+    app.post("/api/runners/nope/agents/gemini/install")
+        .token(&app_token)
+        .json(json!({}))
+        .await
+        .assert_status(404);
+
+    let core_url = serve(&app).await;
+    let mut socket = raw(&core_url, &runner_token).await;
+    let said = serde_json::to_string(&hello()).unwrap();
+    socket.send(Message::text(said)).await.unwrap();
+    assert!(matches!(
+        next_down(&mut socket).await,
+        Some(Down::Welcome { .. })
+    ));
+
+    // The machine says hello with the agent installing, then answers; a refusal is a 409.
+    for ok in [false, true] {
+        let (asked, ()) = tokio::join!(app.post(&path).token(&app_token).json(json!({})), async {
+            let mut frame = next_down(&mut socket).await;
+            while frame == Some(Down::Ping) {
+                frame = next_down(&mut socket).await;
+            }
+            let Some(Down::AgentInstall { req, agent }) = frame else {
+                panic!("no install request: {frame:?}")
+            };
+            assert_eq!(agent, "gemini");
+            let mut frames = vec![];
+            if ok {
+                let Up::Hello {
+                    version,
+                    platform,
+                    mut agents,
+                    sessions,
+                    slots,
+                    ..
+                } = hello()
+                else {
+                    unreachable!()
+                };
+                agents.push(ainkrad_protocol::api::AgentInfo {
+                    id: "gemini".into(),
+                    name: "Gemini CLI".into(),
+                    ready: false,
+                    error: Some("Not installed on this machine.".into()),
+                    installable: true,
+                    installing: true,
+                    modes: vec![],
+                    models: vec![],
+                });
+                frames.push(Up::Hello {
+                    version,
+                    platform,
+                    agents,
+                    sessions,
+                    slots,
+                    terminals: vec![],
+                });
+            }
+            frames.push(Up::Reply {
+                req,
+                ok,
+                data: None,
+                error: None,
+                code: None,
+            });
+            for frame in frames {
+                let text = serde_json::to_string(&frame).unwrap();
+                socket.send(Message::text(text)).await.unwrap();
+            }
+        });
+        if ok {
+            let runner = asked.assert_status(202).json();
+            assert_eq!(runner["agents"][1]["installing"], json!(true));
+        } else {
+            asked.assert_status(409);
+        }
+    }
 }

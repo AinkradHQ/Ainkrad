@@ -182,7 +182,9 @@ struct MachinePlace: View {
                         .foregroundStyle(GlassInk.tertiary)
                 }
                 if runner.agents.isEmpty { NoAgentsLine(runner: runner) }
-                ForEach(model.agents(of: runner), id: \.id) { AgentRow(agent: $0, place: .page(online: runner.online)) }
+                ForEach(model.agents(of: runner), id: \.id) {
+                    AgentRow(agent: $0, runner: runner, place: .page(online: runner.online))
+                }
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text("System").coreFont(size: MacTextSize.body, weight: .semibold).padding(.bottom, Space.s1)

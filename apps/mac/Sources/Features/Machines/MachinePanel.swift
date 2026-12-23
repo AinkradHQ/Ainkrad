@@ -52,7 +52,7 @@ struct MachinePanel: View {
             VStack(alignment: .leading, spacing: Space.s1) {
                 title("Agents and logins", nil)
                 if runner.agents.isEmpty { NoAgentsLine(runner: runner) }
-                ForEach(model.agents(of: runner), id: \.id) { AgentRow(agent: $0) }
+                ForEach(model.agents(of: runner), id: \.id) { AgentRow(agent: $0, runner: runner) }
             }
             let system = MachineFacts.system(runner.platform)
             VStack(spacing: 0) {
@@ -156,9 +156,11 @@ struct SlotWells: View {
     }
 }
 
-/// An agent and its login: ready and whose login it uses, or why it can't start, with Log In….
+/// An agent and its login: ready and whose login it uses, or why it can't start, with Log In…, or Install when the
+/// machine is missing it.
 struct AgentRow: View {
     let agent: Components.Schemas.AgentInfo
+    let runner: Runner
     /// Where the row is: on a machine's page its line leads with "Ready" or "Was ready" (offline); the map's panel
     /// leaves that out.
     enum Place {
@@ -176,14 +178,22 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: Space.s2h) {
-            IconTile("sparkle", hue: agent.ready ? .slate : .amber, size: MacSize.controlMd)
+            IconTile("sparkle", hue: settled ? .slate : .amber, size: MacSize.controlMd)
             VStack(alignment: .leading, spacing: 0) {
                 Text(agent.name).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
                 Text(line).coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(agent.ready ? GlassInk.tertiary : GlassInk.amberInk).lineLimit(1)
+                    .foregroundStyle(settled ? GlassInk.tertiary : GlassInk.amberInk)
+                    .lineLimit(1)
             }
             Spacer(minLength: Space.s2)
-            if !agent.ready {
+            if installing {
+                Button("Installing…") {}.buttonStyle(CoreButtonStyle(.secondary, size: .small)).disabled(true)
+            } else if agent.installable == true {
+                Button("Install") { Task { await model.install(agent, on: runner) } }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .disabled(!runner.online)
+                    .help("Install \(agent.name) on \(runner.name), in its own folder")
+            } else if !agent.ready {
                 Button("Log In…") { logIn() }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
                     .help("Log in to \(agent.name) so every machine can use it")
             }
@@ -191,7 +201,12 @@ struct AgentRow: View {
         .padding(.vertical, Space.s1)
     }
 
+    private var installing: Bool { agent.installing == true }
+    /// Ready, or on its way there: nothing for the person to fix.
+    private var settled: Bool { agent.ready || installing }
+
     private var line: String {
+        if installing { return "Installing on \(runner.name)…" }
         guard agent.ready, case .page(let online) = place else { return model.loginLine(agent) }
         return "\(online ? "Ready" : "Was ready") · \(model.loginLine(agent))"
     }

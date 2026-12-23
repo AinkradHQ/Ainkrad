@@ -1,21 +1,25 @@
 //! `ainkrad machine run`: what the machine service runs. It keeps the link to Core up until
 //! it is stopped (Ctrl-C, SIGTERM) or removed from Core.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use std::collections::BTreeMap;
+
 use ainkrad_protocol::link::{Down, Up};
+use ainkrad_redact::Redactor;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
+use crate::agents::{self, AgentList};
 use crate::join::platform;
 use crate::link::{self, Backoff, Stopped};
 use crate::session::Sessions;
-use crate::state::State;
+use crate::state::{AgentConfig, State};
 use crate::terminal::Terminals;
 use crate::{Error, Result};
-use crate::{agents, hosts};
+use crate::{hosts, tools};
 
 /// Runs the machine until it is stopped or removed from Core.
 pub fn run(state: &State) -> Result<()> {
@@ -40,16 +44,16 @@ pub fn run(state: &State) -> Result<()> {
             _ = tokio::signal::ctrl_c() => return Ok(()),
             _ = terminate.recv() => return Ok(()),
         };
-        let ready = Arc::new(Mutex::new(found));
-        let latest = Arc::clone(&ready);
+        let agents = Arc::new(AgentList::new(found));
+        let latest = Arc::clone(&agents);
         let probed = config.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(600));
             every.tick().await;
             loop {
                 every.tick().await;
-                let found = agents::probe_all(&probed, &dir).await;
-                *latest.lock().unwrap_or_else(PoisonError::into_inner) = found;
+                let since = latest.installs();
+                latest.checked(agents::probe_all(&probed, &dir).await, since);
             }
         });
         tokio::spawn(crate::workspace::clean_daily(state.dir().to_owned()));
@@ -57,28 +61,31 @@ pub fn run(state: &State) -> Result<()> {
         let slots = Arc::new(AtomicU32::new(
             u32::try_from(config.max_sessions.max(1)).unwrap_or(1),
         ));
+        let agent_configs = config.agents.clone();
         let sessions = Sessions::new(state.dir(), config, &credentials.token, to_core.clone());
         let outbox = sessions.outbox();
         let terminals = Terminals::new(state.dir(), Terminals::login_shell(), to_core.clone());
         let running = terminals.clone();
         let said = Arc::clone(&slots);
+        let listed = Arc::clone(&agents);
         let hello = Arc::new(move || Up::Hello {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform(),
-            agents: ready.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+            agents: listed.list(),
             sessions: outbox.marks(),
             slots: Some(said.load(Ordering::SeqCst)),
             terminals: running.marks(),
         });
-        let again = Arc::clone(&hello);
         let frames = Frames {
             state: state.clone(),
             sessions,
             terminals: terminals.clone(),
             to_core,
             slots,
+            agents,
+            agent_configs,
         };
-        tokio::spawn(frames.take(from_core, move || again()));
+        tokio::spawn(frames.take(from_core, Arc::clone(&hello) as Hello));
         let stopped = tokio::select! {
             linked = link::run(&credentials, || hello(), down, up, Backoff::default()) => linked?,
             _ = tokio::signal::ctrl_c() => Stopped::Shutdown,
@@ -96,6 +103,9 @@ pub fn run(state: &State) -> Result<()> {
     })
 }
 
+/// What the machine says in its hello, as it is now.
+type Hello = Arc<dyn Fn() -> Up + Send + Sync>;
+
 /// What takes Core's frames: the sessions, and the machine's own settings.
 struct Frames {
     state: State,
@@ -104,11 +114,14 @@ struct Frames {
     to_core: mpsc::Sender<Up>,
     /// What `hello` says.
     slots: Arc<AtomicU32>,
+    /// The agents `hello` lists, and how each starts.
+    agents: Arc<AgentList>,
+    agent_configs: BTreeMap<String, AgentConfig>,
 }
 
 impl Frames {
     /// Takes every frame until the link's side closes; `hello` is said again when it changes.
-    async fn take(mut self, mut from_core: mpsc::Receiver<Down>, hello: impl Fn() -> Up) {
+    async fn take(mut self, mut from_core: mpsc::Receiver<Down>, hello: Hello) {
         while let Some(frame) = from_core.recv().await {
             // Frames can carry logins and tokens: log the type only. Keystrokes aren't logged.
             match frame {
@@ -121,6 +134,10 @@ impl Frames {
             match frame {
                 Down::RunnerSlots { req, slots } => {
                     let reply = self.set_slots(req, slots, &hello).await;
+                    let _ = self.to_core.send(reply).await;
+                }
+                Down::AgentInstall { req, agent } => {
+                    let reply = self.install(req, agent, &hello).await;
                     let _ = self.to_core.send(reply).await;
                 }
                 Down::HostCheck { req, host, port } => {
@@ -137,7 +154,7 @@ impl Frames {
 
     /// Keeps the count in `config.toml`, runs that many from now on, and says hello again before
     /// the reply, so Core stores the count first.
-    async fn set_slots(&mut self, req: u64, slots: u32, hello: &impl Fn() -> Up) -> Up {
+    async fn set_slots(&mut self, req: u64, slots: u32, hello: &Hello) -> Up {
         let slots = slots.max(1);
         if let Err(error) = self.state.set_max_sessions(slots as usize) {
             tracing::warn!(%error, "couldn't save the slots");
@@ -152,6 +169,58 @@ impl Frames {
         self.sessions.resize(slots as usize);
         self.slots.store(slots, Ordering::SeqCst);
         let _ = self.to_core.send(hello()).await;
+        Up::Reply {
+            req,
+            ok: true,
+            data: None,
+            error: None,
+            code: None,
+        }
+    }
+}
+
+impl Frames {
+    /// Starts installing a missing agent: hello says it is `installing`, the reply follows, and a
+    /// hello once it is done says whether it is ready now (or why the install failed).
+    async fn install(&self, req: u64, agent: String, hello: &Hello) -> Up {
+        let refused = Up::Reply {
+            req,
+            ok: false,
+            data: None,
+            error: Some(format!(
+                "`{agent}` isn't missing here, or is being installed already."
+            )),
+            code: None,
+        };
+        let Some(config) = self.agent_configs.get(&agent).cloned() else {
+            return refused;
+        };
+        if !self.agents.start_installing(&agent) {
+            return refused;
+        }
+        let _ = self.to_core.send(hello()).await;
+        let (dir, list, to_core, hello) = (
+            self.state.dir().to_owned(),
+            Arc::clone(&self.agents),
+            self.to_core.clone(),
+            Arc::clone(hello),
+        );
+        tokio::spawn(async move {
+            let tools = tools::dir(&dir);
+            let id = agent.clone();
+            let installed = tokio::task::spawn_blocking(move || tools::install(&id, &tools))
+                .await
+                .unwrap_or_else(|e| Err(format!("The install stopped: {e}")));
+            if let Err(why) = &installed {
+                tracing::warn!(agent, error = %why, "couldn't install the agent");
+            }
+            let mut found = agents::probe(&agent, &config, &dir).await;
+            if let Err(why) = installed {
+                found.error = Some(Redactor::new().text(&why).into_owned());
+            }
+            list.installed(found);
+            let _ = to_core.send(hello()).await;
+        });
         Up::Reply {
             req,
             ok: true,
@@ -181,6 +250,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionFiles { .. } => "session.files",
         Down::SessionRewind { .. } => "session.rewind",
         Down::RunnerSlots { .. } => "runner.slots",
+        Down::AgentInstall { .. } => "agent.install",
         Down::HostCheck { .. } => "host.check",
         Down::TermOpen(_) => "term.open",
         Down::TermInput(_) => "term.input",
@@ -215,17 +285,22 @@ mod tests {
             terminals: Terminals::new(state.dir(), "/bin/sh".into(), to_core.clone()),
             to_core,
             slots: Arc::clone(&slots),
+            agents: Arc::default(),
+            agent_configs: BTreeMap::new(),
         };
         let (down, from_core) = mpsc::channel(8);
         let said = Arc::clone(&slots);
-        tokio::spawn(frames.take(from_core, move || Up::Hello {
-            version: "0".into(),
-            platform: "test".into(),
-            agents: vec![],
-            sessions: vec![],
-            slots: Some(said.load(Ordering::SeqCst)),
-            terminals: vec![],
-        }));
+        tokio::spawn(frames.take(
+            from_core,
+            Arc::new(move || Up::Hello {
+                version: "0".into(),
+                platform: "test".into(),
+                agents: vec![],
+                sessions: vec![],
+                slots: Some(said.load(Ordering::SeqCst)),
+                terminals: vec![],
+            }),
+        ));
 
         down.send(Down::RunnerSlots { req: 7, slots: 6 })
             .await

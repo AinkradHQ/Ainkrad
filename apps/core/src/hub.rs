@@ -22,7 +22,7 @@ use crate::models::Device;
 mod presence;
 
 use presence::online;
-pub use presence::{offline, set_slots};
+pub use presence::{install_agent, offline, set_slots};
 
 /// The first frame, `hello`, must come this soon.
 const HELLO_WITHIN: Duration = Duration::from_secs(10);

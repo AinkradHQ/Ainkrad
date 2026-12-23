@@ -210,6 +210,24 @@ final class MachinesModel {
         }
     }
 
+    /// Install: the machine installs a missing agent into its own folder, in the background. Core answers with the
+    /// agent `installing`; the machine's next hello (`runner.online`) says whether it is ready now, or why not.
+    func install(_ agent: Components.Schemas.AgentInfo, on runner: Runner) async {
+        guard let core = connection() else { return }
+        do throws(CoreError) {
+            let updated = try await core.call {
+                try await $0.installRunnerAgent(path: .init(id: runner.id, agent: agent.id)).accepted.body.json
+            }
+            stores.runners.upsert(updated)
+        } catch .runnerOffline {
+            showToast(ToastItem("\(runner.name) is offline. Install \(agent.name) once it's back.", kind: .error))
+        } catch .runnerTimeout {
+            showToast(ToastItem("\(runner.name) didn't answer. Try again.", kind: .error))
+        } catch {
+            showToast(ToastItem(error.line, kind: .error))
+        }
+    }
+
     /// Remove Machine: revokes its device, so it stops taking AI Sessions and needs a new code to join again.
     func remove(_ runner: Runner) async {
         // From its page: back to the map first, so the node is there to fade out when it leaves (the map animates any
@@ -255,16 +273,29 @@ final class MachinesModel {
 
 #if DEBUG
 extension MachinesModel {
-    /// For `-shellPreview`: made-up machines, sessions and devices, no Core.
+    /// For `-shellPreview`: made-up machines, sessions and devices, no Core. `-machinesOpen <id>` opens a machine's
+    /// page, `-machinesSelect <id>` its panel on the map.
     func preview() {
         let now = Date.now
+        defer {
+            open = UserDefaults.standard.string(forKey: "machinesOpen")
+            selected = UserDefaults.standard.string(forKey: "machinesSelect")
+        }
         let agent = { (id: String, name: String, ready: Bool) in
             Components.Schemas.AgentInfo(id: id, name: name, ready: ready, error: ready ? nil : "Not logged in")
         }
         stores.runners.load([
             Runner(
                 id: "m1", name: "build-box", platform: "linux-x86_64", online: true,
-                agents: [agent("claude", "Claude Code", true), agent("codex", "Codex", true)], version: "0.4.1",
+                agents: [
+                    agent("claude", "Claude Code", true), agent("codex", "Codex", true),
+                    .init(
+                        id: "gemini", name: "Gemini CLI", ready: false, error: "Not installed on this machine.",
+                        installable: true),
+                    .init(
+                        id: "opencode", name: "OpenCode", ready: false, error: "Not installed on this machine.",
+                        installable: true, installing: true),
+                ], version: "0.4.1",
                 lastSeenAt: now, slots: 4),
             Runner(
                 id: "m2", name: "studio-mac", platform: "macos-arm64", online: true,

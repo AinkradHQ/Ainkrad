@@ -42,6 +42,10 @@ pub fn routes(route: &mut Router) {
             route.get("/runners/here", runners::here);
             route.post("/runners/here", runners::join_here);
             route.patch("/runners/{device}", runners::update);
+            route.post(
+                "/runners/{device}/agents/{agent}/install",
+                runners::install_agent,
+            );
             route.get("/github", github::index);
             route.patch("/github/{id}", github::update);
             route.delete("/github/{id}", github::destroy);

@@ -565,6 +565,30 @@ paths:
         "503": { $ref: "#/components/responses/RunnerOffline" }
         "504": { $ref: "#/components/responses/RunnerTimeout" }
 
+  /runners/{id}/agents/{agent}/install:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: agent, in: path, required: true, schema: { type: string }, example: gemini }
+    post:
+      operationId: installRunnerAgent
+      tags: [Machines]
+      summary: Install an agent the machine is missing
+      description: |
+        Only for an agent the machine marks `installable`. The machine installs Node and the
+        agent's package into its own folder (no administrator rights), in the background: it says
+        hello at once with the agent `installing`, then again when done, with the agent ready or
+        why not. Watch `runner.online`. Returns the machine as Core stored it.
+      responses:
+        "202":
+          description: Installing; the machine with the agent `installing`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Runner" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
   /logins:
     get:
       operationId: listLogins
@@ -2479,6 +2503,12 @@ components:
         name: { type: string }
         ready: { type: boolean }
         error: { type: string }
+        installable:
+          type: boolean
+          description: Its program is missing and the machine can install it (`installRunnerAgent`). Missing means false.
+        installing:
+          type: boolean
+          description: The machine is installing it now. Missing means false.
         modes:
           type: array
           description: The modes it offers; a new session starts in the first. Missing when unknown.

@@ -23,6 +23,7 @@ pub mod state;
 pub mod status;
 pub mod terminal;
 mod text;
+pub mod tools;
 pub mod workspace;
 
 /// What can go wrong, each said as one sentence the person can act on.

@@ -1,5 +1,6 @@
 use ainkrad_protocol::api;
 use laravel::prelude::*;
+use serde::Deserialize;
 
 use crate::http::errors::problem;
 use crate::hub::{self, Hub};
@@ -57,9 +58,28 @@ pub async fn update(
     device: Device,
     Valid(input): Valid<Slots>,
 ) -> laravel::Result<Json<api::Runner>> {
+    let runner = hub::set_slots(machine(device)?, input.slots).await?;
+    Ok(Json(runner.to_runner(true)))
+}
+
+#[derive(Deserialize)]
+pub struct AgentParams {
+    agent: String,
+}
+
+/// `POST /api/runners/{device}/agents/{agent}/install`: install an agent the machine is missing.
+pub async fn install_agent(
+    device: Device,
+    Params(params): Params<AgentParams>,
+) -> laravel::Result<(StatusCode, Json<api::Runner>)> {
+    let runner = hub::install_agent(machine(device)?, params.agent).await?;
+    Ok((StatusCode::ACCEPTED, Json(runner.to_runner(true))))
+}
+
+/// The device as a machine: another kind, or a revoked one, isn't found.
+fn machine(device: Device) -> laravel::Result<Device> {
     if device.kind != Kind::Runner || device.revoked_at.is_some() {
         return Err(problem(404, "Machine not found."));
     }
-    let runner = hub::set_slots(device, input.slots).await?;
-    Ok(Json(runner.to_runner(true)))
+    Ok(device)
 }

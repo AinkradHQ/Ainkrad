@@ -49,6 +49,7 @@ pub(super) fn run_on_pty(
     let mut command = Command::new(program);
     command
         .args(args)
+        .env("PATH", crate::tools::path())
         .stdin(tty.try_clone().map_err(pty)?)
         .stdout(tty.try_clone().map_err(pty)?)
         .stderr(tty);

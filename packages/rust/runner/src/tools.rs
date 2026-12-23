@@ -1,0 +1,232 @@
+//! Agents a machine is missing, installed into its own folder with no administrator rights: a
+//! pinned Node from nodejs.org (checked against the checksum built in here), then the agent's
+//! pinned npm package.
+//! Everything lives in `<state>/tools`, which every agent finds first on its `PATH`.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use crate::acp::kept_env;
+use crate::join::tls_config;
+use crate::state::State;
+
+/// The Node every install uses: an LTS, which every agent's package supports. A new one updates
+/// the checksums from its release's `SHASUMS256.txt` too.
+const NODE: &str = "v22.24.0";
+
+/// The checksum of each Node build a machine can use, by Node's name for its platform.
+const NODE_SHA256: &[(&str, &str)] = &[
+    (
+        "darwin-arm64",
+        "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+    ),
+    (
+        "darwin-x64",
+        "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+    ),
+    (
+        "linux-arm64",
+        "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
+    ),
+    (
+        "linux-x64",
+        "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+    ),
+];
+
+/// What installs each agent the machine knows: Node first, then these npm packages. Claude Code
+/// and Codex start through `npx`, which fetches their ACP adapter, so Node is all they need.
+pub fn packages(agent: &str) -> Option<&'static [&'static str]> {
+    match agent {
+        "claude" | "codex" => Some(&[]),
+        "gemini" => Some(&["@google/gemini-cli@0.74.1"]),
+        "opencode" => Some(&["opencode-ai@1.19.6"]),
+        _ => None,
+    }
+}
+
+/// The tools folder in a machine's state folder.
+pub fn dir(state: &Path) -> PathBuf {
+    state.join("tools")
+}
+
+/// `PATH` for an agent: what the tools folder installed comes first.
+pub fn path() -> String {
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    match State::locate() {
+        Ok(state) => with_tools(&dir(state.dir()), &inherited),
+        Err(_) => inherited,
+    }
+}
+
+fn with_tools(tools: &Path, inherited: &str) -> String {
+    let own = [tools.join("npm/bin"), tools.join("node/bin")];
+    let own = own.iter().map(|dir| dir.display().to_string());
+    own.chain((!inherited.is_empty()).then(|| inherited.to_owned()))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// One install at a time: two would download and move the same Node folder.
+static INSTALLING: Mutex<()> = Mutex::new(());
+
+/// Installs `agent` into `tools`: Node unless it is there, then the agent's packages. Blocking.
+pub fn install(agent: &str, tools: &Path) -> Result<(), String> {
+    let packages = packages(agent).ok_or_else(|| format!("Ainkrad can't install `{agent}`."))?;
+    let _one = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    fs::create_dir_all(tools).map_err(|e| format!("Couldn't make {}: {e}", tools.display()))?;
+    let node = node(tools)?;
+    for package in packages {
+        let npm = node.join("npm");
+        let out = Command::new(&npm)
+            .args(["install", "--global", "--no-fund", "--no-audit", "--prefix"])
+            .arg(tools.join("npm"))
+            .arg(package)
+            // Its install scripts get what an agent gets, never the machine's tokens.
+            .env_clear()
+            .envs(kept_env())
+            .env(
+                "PATH",
+                with_tools(tools, &std::env::var("PATH").unwrap_or_default()),
+            )
+            .output()
+            .map_err(|e| format!("npm didn't start: {e}"))?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let last = said
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("");
+            return Err(format!("npm couldn't install {package}: {last}"));
+        }
+    }
+    Ok(())
+}
+
+/// Node's `bin` folder in `tools`, downloaded the first time.
+fn node(tools: &Path) -> Result<PathBuf, String> {
+    let bin = tools.join("node/bin");
+    if bin.join("node").exists() {
+        return Ok(bin);
+    }
+    let (platform, sum) = node_build().ok_or("Node has no build for this computer.")?;
+    let name = format!("node-{NODE}-{platform}");
+    let archive = get(&format!("https://nodejs.org/dist/{NODE}/{name}.tar.gz"))?;
+    if sha256(&archive) != sum {
+        return Err("Node's download doesn't match its checksum.".into());
+    }
+    let unpacked = tools.join(&name);
+    let saved = tools.join(format!("{name}.tar.gz"));
+    fs::write(&saved, &archive).map_err(|e| format!("Couldn't save Node: {e}"))?;
+    let tar = Command::new("tar")
+        .arg("-xzf")
+        .arg(&saved)
+        .arg("-C")
+        .arg(tools)
+        .status();
+    let _ = fs::remove_file(&saved);
+    if !tar.is_ok_and(|status| status.success()) {
+        return Err("Couldn't unpack Node.".into());
+    }
+    let _ = fs::remove_dir_all(tools.join("node"));
+    fs::rename(&unpacked, tools.join("node"))
+        .map_err(|e| format!("Couldn't put Node in place: {e}"))?;
+    Ok(bin)
+}
+
+/// Node's name for this computer, like `darwin-arm64`, and its build's checksum.
+fn node_build() -> Option<(&'static str, &'static str)> {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => return None,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        _ => return None,
+    };
+    let platform = format!("{os}-{arch}");
+    NODE_SHA256
+        .iter()
+        .copied()
+        .find(|(name, _)| *name == platform)
+}
+
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls_config())
+        .timeout_global(Some(Duration::from_secs(600)))
+        .build()
+        .into();
+    let mut bytes = Vec::new();
+    agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("Couldn't download {url}: {e}"))?
+        .into_body()
+        .into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Couldn't download {url}: {e}"))?;
+    Ok(bytes)
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tools_come_first_on_path() {
+        let path = with_tools(Path::new("/m/tools"), "/usr/bin:/bin");
+        assert_eq!(path, "/m/tools/npm/bin:/m/tools/node/bin:/usr/bin:/bin");
+        assert_eq!(with_tools(Path::new("/t"), ""), "/t/npm/bin:/t/node/bin");
+    }
+
+    #[test]
+    fn this_computer_has_a_pinned_node() {
+        let (_, sum) = node_build().unwrap();
+        assert_eq!(sum.len(), 64);
+    }
+
+    #[test]
+    fn only_known_agents_install() {
+        assert_eq!(packages("gemini"), Some(&["@google/gemini-cli@0.74.1"][..]));
+        assert_eq!(packages("claude"), Some(&[][..]));
+        assert_eq!(packages("my-own-agent"), None);
+        assert_eq!(
+            sha256(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    /// The real thing: Node from nodejs.org, then Gemini CLI from npm. Needs the network:
+    /// `ak test runner install_for_real -- --ignored`.
+    #[test]
+    #[ignore = "downloads Node and an npm package"]
+    fn install_for_real() {
+        let root = tempfile::tempdir().unwrap();
+        let tools = root.path().join("tools");
+        install("gemini", &tools).unwrap();
+        let version = Command::new(tools.join("npm/bin/gemini"))
+            .arg("--version")
+            .env("PATH", with_tools(&tools, "/usr/bin:/bin"))
+            .output()
+            .unwrap();
+        assert!(version.status.success(), "{version:?}");
+        // Node is kept: a second agent installs without downloading it again.
+        install("claude", &tools).unwrap();
+    }
+}

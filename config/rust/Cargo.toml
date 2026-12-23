@@ -31,6 +31,7 @@ regex = "1"
 # Pseudo-terminals for `ainkrad login --json`, safely (already in the tree through tempfile).
 rustix = { version = "1", features = ["process", "pty", "std", "termios"] }
 # aws-lc-rs: rustls's default provider, with post-quantum key exchange (ring has none).
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }

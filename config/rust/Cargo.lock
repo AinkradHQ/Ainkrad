@@ -70,6 +70,7 @@ version = "0.1.0"
 dependencies = [
  "ainkrad-protocol",
  "ainkrad-redact",
+ "aws-lc-rs",
  "base64",
  "futures-util",
  "jiff",
