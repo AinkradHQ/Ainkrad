@@ -126,6 +126,19 @@ final class LoginFlow: Identifiable {
         machine.sentCode()
     }
 
+    /// Text copied while the sheet asks for the code: one that looks like a code is filled in and sent.
+    func copied(_ text: String?) {
+        guard machine.step == .code, let text, Self.looksLikeCode(text) else { return }
+        code = text
+        sendCode()
+    }
+
+    /// One word, long enough to be a login code and not a link (Claude Code's is `<code>#<state>`).
+    static func looksLikeCode(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (16...2048).contains(text.count) && !text.contains(where: \.isWhitespace) && !text.contains("://")
+    }
+
     func useKey() {
         stopProcess()
         machine.useKey()

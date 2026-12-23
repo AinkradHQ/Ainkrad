@@ -75,6 +75,26 @@ struct LoginDriverTests {
         #expect(flow.added?.label == "work@river.dev")
     }
 
+    @Test func aCodeCopiedInTheBrowserGoesInByItself() async {
+        let fake = FakeProcess()
+        let flow = LoginFlow(
+            agent: LoginAgent.named("claude"), launch: { fake },
+            saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
+        await flow.openBrowser()
+        // Before the agent asks, and anything that isn't a code, is left alone.
+        flow.copied("aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3")
+        fake.say(#"{"step":"code"}"#)
+        for other in ["https://claude.ai/oauth/code/callback?code=x", "a sentence someone copied", "short", nil] {
+            flow.copied(other)
+        }
+        #expect(fake.written.isEmpty && flow.step == .code)
+        flow.copied(" aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3\n")
+        #expect(fake.written == ["aB3dE5fG7hJ9kL1mN3pQ5r#sT7uV9wX1yZ3\n"] && flow.step == .waiting)
+        // A refused code comes back as the agent's words, with Try Again.
+        fake.say(#"{"step":"error","message":"That code wasn't accepted."}"#)
+        #expect(flow.step == .failed("That code wasn't accepted."))
+    }
+
     @Test func geminiOpensOnTheKeyStepWithNoBrowser() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(

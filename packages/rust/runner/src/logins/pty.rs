@@ -77,8 +77,9 @@ pub(super) fn run_on_pty(
     // What the terminal shows, for the prompts and then the token and email; `raw` holds the
     // end of a chunk that may finish in the next one (a split character or escape).
     let (mut text, mut raw) = (String::new(), Vec::new());
-    // Each is asked once: a terminal UI draws its screen again and again.
-    let (mut opened, mut answered) = (false, false);
+    // Each is asked once: a terminal UI draws its screen again and again. `typed_at`: where the
+    // text stood when the code was typed, so only what follows can say it was refused.
+    let (mut opened, mut answered, mut typed_at) = (false, false, 0);
     let mut chunk = [0u8; 4096];
     loop {
         let read = match master.read(&mut chunk) {
@@ -92,7 +93,13 @@ pub(super) fn run_on_pty(
         let done = shown_part(&raw);
         text.push_str(&plain(&String::from_utf8_lossy(&raw[..done])));
         raw.drain(..done);
-        if opened && answered {
+        if answered {
+            // A refused code waits for Enter to start over: stop there and say why.
+            if let Some(why) = refused(&text[typed_at..]) {
+                stop(child.id());
+                let _ = child.wait();
+                return Err(Error::Login(why));
+            }
             continue;
         }
         if !opened && let Some(url) = first_url(&text) {
@@ -101,6 +108,7 @@ pub(super) fn run_on_pty(
         }
         if !answered && CODE_PROMPT.is_match(&text) {
             answered = true;
+            typed_at = text.len();
             let typed = match on(Prompt::Code) {
                 Some(code) => master
                     .write_all(format!("{}\r", code.trim()).as_bytes())
@@ -128,6 +136,28 @@ pub(super) fn run_on_pty(
 )]
 static CODE_PROMPT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)paste[^\n]*code").expect("a valid pattern"));
+
+/// A login that offers to start over: the code was refused. Claude Code: "✘ OAuth error: That
+/// code wasn't accepted. … Press Enter to retry" (the spaces it moves the cursor over are gone).
+#[allow(
+    clippy::expect_used,
+    reason = "a constant pattern; the login tests compile it"
+)]
+static REFUSED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)(?:error:\s*(?P<why>.*?)\s*)?press\s*enter\s*to\s*(?:retry|try\s*again)")
+        .expect("a valid pattern")
+});
+
+/// Why the agent refused the code, in its words, once it offers to start over.
+fn refused(after_code: &str) -> Option<String> {
+    let found = REFUSED.captures(after_code)?;
+    let why = found.name("why").map_or("", |why| why.as_str().trim());
+    Some(if why.is_empty() || why.len() > 300 {
+        "The code wasn't accepted. Try again, and copy the whole code.".to_owned()
+    } else {
+        why.to_owned()
+    })
+}
 
 /// A web address.
 #[allow(
@@ -241,5 +271,22 @@ mod tests {
         assert_eq!(shown_part(b"link \x1b]8;;https://x\x07"), 20);
         // Joined back, a split escape still strips.
         assert_eq!(plain("Paste \x1b[1mcode\x1b[0m:"), "Paste code:");
+    }
+
+    #[test]
+    fn a_refused_code_says_why_in_the_agents_words() {
+        // What Claude Code 2.1 shows after a wrong code, as the terminal leaves it.
+        let screen = " · Finishing sign-i… ✢ ✳ ✘OAuth error: That code wasn't accepted. It may be \
+            expired. Sign in again to get a new code. PressEnter toretry";
+        assert_eq!(
+            refused(screen).as_deref(),
+            Some("That code wasn't accepted. It may be expired. Sign in again to get a new code.")
+        );
+        assert!(
+            refused("Press Enter to retry")
+                .unwrap()
+                .contains("wasn't accepted")
+        );
+        assert_eq!(refused(" · Finishing sign-in…"), None);
     }
 }

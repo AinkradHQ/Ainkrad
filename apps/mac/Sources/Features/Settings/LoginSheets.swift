@@ -30,6 +30,11 @@ struct LoginSheet: View {
             Button("Done", action: close).keyboardShortcut(.cancelAction)
                 .coreHiddenShortcuts(active: flow.step == .done)
         }
+        // While it asks for the code, a code copied in the browser goes in by itself.
+        .task(id: flow.step == .code) {
+            guard flow.step == .code else { return }
+            for await text in Clipboard.copies() { flow.copied(text) }
+        }
         // However the sheet goes, the CLI stops with it.
         .onDisappear { flow.cancel() }
     }
