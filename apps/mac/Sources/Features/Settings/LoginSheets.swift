@@ -24,7 +24,8 @@ struct LoginSheet: View {
         } footer: {
             footer
         }
-        .onChange(of: stepKey) { fieldFocused = flow.step == .code || flow.machine.asksForKey }
+        .onChange(of: stepKey) { fieldFocused = flow.step == .code || flow.step == .key }
+        .task { await flow.loadTheProviders() }
         // On the done step there is nothing to cancel: Esc is Done.
         .background {
             Button("Done", action: close).keyboardShortcut(.cancelAction)
@@ -51,8 +52,6 @@ struct LoginSheet: View {
         case .waiting: "waiting"
         case .code: "code"
         case .device: "device"
-        case .providers: "providers"
-        case .providerKey(let provider): "key:\(provider.id)"
         case .done: "done"
         case .failed(let why): "failed:\(why)"
         }
@@ -62,8 +61,6 @@ struct LoginSheet: View {
         switch flow.step {
         case .start: flow.adding ? "New account" : "Not logged in"
         case .key: "API key"
-        case .providers: "Pick a provider"
-        case .providerKey(let provider): provider.name
         case .waiting: "Signing in…"
         case .code, .device: "Almost there"
         case .done: "Logged in"
@@ -83,24 +80,22 @@ struct LoginSheet: View {
     @ViewBuilder private var stepBody: some View {
         @Bindable var flow = flow
         switch flow.step {
-        case .start where flow.agent.providers:
+        case .key where flow.agent.providers:
             CoreStepText(
-                "Add an API key",
-                line:
-                    "OpenCode runs on its free models without one. Add a key for OpenCode, or for any provider it uses."
-            )
+                "Add an API key", line: "OpenCode runs on its free models without one. Core keeps it encrypted."
+            ) {
+                VStack(spacing: Space.s3) {
+                    CoreSelect(
+                        "Provider", selection: $flow.providerID,
+                        options: flow.providerChoices.map { CoreSelectOption($0.id, $0.name, note: $0.variable) },
+                        error: providerProblem)
+                    keyField
+                }
+            }
         case .start:
             CoreStepText("Continue in your browser", line: "Sign in with \(flow.agent.account), then come back.")
         case .key:
             CoreStepText("Use an API key", line: "Core keeps it encrypted.") { keyField }
-        case .providers:
-            CoreStepText("Pick a provider") { ProviderList(flow: flow) }
-        case .providerKey(let provider):
-            CoreStepText(
-                "\(provider.name) API key", line: "OpenCode reads it as \(provider.variable). Core keeps it encrypted."
-            ) {
-                keyField
-            }
         case .waiting:
             CoreStepText("Waiting for the browser…", line: "Finish signing in there.")
         case .code:
@@ -127,6 +122,15 @@ struct LoginSheet: View {
         }
     }
 
+    /// Why only OpenCode's own key is offered: the providers couldn't be read on this Mac.
+    private var providerProblem: String? {
+        switch flow.providers {
+        case .failure(.cantStart(let why)): why
+        case .failure(let error): error.message
+        default: nil
+        }
+    }
+
     private var keyField: some View {
         @Bindable var flow = flow
         return CoreCodeField(
@@ -139,20 +143,6 @@ struct LoginSheet: View {
 
     @ViewBuilder private var footer: some View {
         switch flow.step {
-        case .start where flow.agent.providers:
-            link("Another provider…") { Task { await flow.chooseProvider() } }
-            Spacer()
-            cancel
-            primary("Use OpenCode Key") { flow.pick(.openCode) }
-        case .providers:
-            Spacer()
-            cancel
-        case .providerKey:
-            link("Pick another provider") { Task { await flow.chooseProvider() } }
-            Spacer()
-            cancel
-            primary("Save", busy: flow.saving) { Task { await flow.saveTheKey() } }
-                .disabled(flow.key.trimmingCharacters(in: .whitespaces).isEmpty)
         case .start:
             if flow.agent.takesKey { link("Use an API key instead") { flow.useKey() } }
             Spacer()

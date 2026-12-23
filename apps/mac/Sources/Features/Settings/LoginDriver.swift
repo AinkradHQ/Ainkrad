@@ -49,10 +49,6 @@ enum LoginStep: Equatable, Sendable {
     case start, key, waiting, code, done
     /// Waiting for the browser, where the person enters this code.
     case device(String)
-    /// OpenCode: the providers it can use, to pick one.
-    case providers
-    /// OpenCode: the API key of this provider.
-    case providerKey(OpenCodeProvider)
     case failed(String)
 
     static let unfinished = "The browser was closed before signing in."
@@ -74,21 +70,13 @@ enum LoginEffect: Equatable, Sendable {
 /// The sheet's steps as a pure state machine, so a fake process can walk it in tests.
 struct LoginMachine: Equatable, Sendable {
     private(set) var step = LoginStep.start
-    /// The last failure came from saving an API key: Try Again goes back to that key step, not the browser.
-    private(set) var failedKeyStep: LoginStep?
+    /// The last failure came from saving an API key: Try Again goes back to the key, not the browser.
+    private(set) var failedOnKey = false
 
     /// The person pressed Open Browser… (or Try Again).
     mutating func started() {
-        failedKeyStep = nil
+        failedOnKey = false
         step = .waiting
-    }
-
-    /// The step asks for an API key: the agent's own, or an OpenCode provider's.
-    var asksForKey: Bool {
-        switch step {
-        case .key, .providerKey: true
-        default: false
-        }
     }
 
     /// The person sent the code: back to waiting until the CLI says how it went.
@@ -96,13 +84,9 @@ struct LoginMachine: Equatable, Sendable {
 
     mutating func useKey() { step = .key }
     mutating func useBrowser() { step = .start }
-    mutating func chooseProvider() { step = .providers }
-    mutating func pick(_ provider: OpenCodeProvider) { step = .providerKey(provider) }
-    /// Try Again after a refused key: back to the step that asked for it.
-    mutating func back(to keyStep: LoginStep) { step = keyStep }
     mutating func keySaved() { step = .done }
     mutating func failed(_ why: String) {
-        failedKeyStep = asksForKey ? step : nil
+        failedOnKey = step == .key
         step = .failed(why)
     }
 

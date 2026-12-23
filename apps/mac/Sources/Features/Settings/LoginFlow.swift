@@ -13,7 +13,7 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
     let takesKey: Bool
     /// It signs in in the browser; without, an API key is its only login.
     var browser = true
-    /// OpenCode: it also takes the API key of any provider it can use, picked from its list.
+    /// OpenCode: its login is the API key of any provider it can use, picked from its list.
     var providers = false
 
     static let all = [
@@ -71,8 +71,8 @@ final class LoginFlow: Identifiable {
     @ObservationIgnored private let loadProviders: @MainActor () async throws(LoginLaunchError) -> [OpenCodeProvider]
     /// OpenCode's providers once loaded, or why they couldn't be.
     private(set) var providers: Result<[OpenCodeProvider], LoginLaunchError>?
-    /// The provider list's search.
-    var search = ""
+    /// The provider whose key is asked for (OpenCode's own until another is picked).
+    var providerID = OpenCodeProvider.openCode.id
     @ObservationIgnored private let finished: @MainActor () -> Void
     @ObservationIgnored private let copy: @MainActor (String) -> Void
 
@@ -98,8 +98,8 @@ final class LoginFlow: Identifiable {
         self.finished = finished
         self.copy = copy
         self.loadProviders = loadProviders
-        // An agent with only a key opens on it; OpenCode opens on its choices.
-        if !agent.browser && !agent.providers { machine.useKey() }
+        // An agent with only a key opens on it.
+        if !agent.browser { machine.useKey() }
     }
 
     /// Open Browser… or Try Again: starts the CLI, which opens the browser.
@@ -171,42 +171,34 @@ final class LoginFlow: Identifiable {
 
     /// Try Again on the error step: back to the API key when that was what failed, else the browser again.
     func tryAgain() async {
-        if let keyStep = machine.failedKeyStep { machine.back(to: keyStep) } else { await openBrowser() }
+        if machine.failedOnKey { useKey() } else { await openBrowser() }
     }
 
-    /// Use another provider…: OpenCode's list, loaded once per sheet.
-    func chooseProvider() async {
-        machine.chooseProvider()
-        if case .success = providers { return }
-        providers = nil
+    /// OpenCode's providers for the picker, asked for once per sheet; until then (or without OpenCode) its own key.
+    func loadTheProviders() async {
+        guard agent.providers, providers == nil else { return }
         do throws(LoginLaunchError) {
-            providers = .success(try await loadProviders())
+            providers = .success(OpenCodeProvider.ordered(try await loadProviders()))
         } catch {
             providers = .failure(error)
         }
     }
 
-    func pick(_ provider: OpenCodeProvider) {
-        key = ""
-        machine.pick(provider)
+    /// The providers to pick from: the loaded list, else OpenCode's own.
+    var providerChoices: [OpenCodeProvider] {
+        guard case .success(let all) = providers, !all.isEmpty else { return [.openCode] }
+        return all
     }
 
-    /// The providers the search matches, OpenCode's own and the well known first.
-    var shownProviders: [OpenCodeProvider] {
-        guard case .success(let all) = providers else { return [] }
-        return OpenCodeProvider.matching(search, in: all)
-    }
+    var provider: OpenCodeProvider { providerChoices.first { $0.id == providerID } ?? .openCode }
 
     /// Save: the key goes to Core (`POST /logins`, or `PUT /logins/{id}` on Log In Again). A refused key is cleared.
     func saveTheKey() async {
         let text = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard machine.asksForKey, !text.isEmpty, !saving else { return }
+        guard machine.step == .key, !text.isEmpty, !saving else { return }
         let secret: LoginSecret =
-            if case .providerKey(let provider) = machine.step {
-                .variable(name: provider.variable, value: text, label: "\(provider.name) · OpenCode")
-            } else {
-                .key(text)
-            }
+            agent.providers
+            ? .variable(name: provider.variable, value: text, label: "\(provider.name) · OpenCode") : .key(text)
         saving = true
         defer { saving = false }
         switch await saveKey(secret) {

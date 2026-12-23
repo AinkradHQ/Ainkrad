@@ -124,49 +124,50 @@ struct LoginDriverTests {
     @Test func openCodeTakesTheKeyOfAnyProviderItUses() async {
         let anthropic = OpenCodeProvider(id: "anthropic", name: "Anthropic", env: ["ANTHROPIC_API_KEY"], browser: [])
         let zed = OpenCodeProvider(id: "zed", name: "Zed", env: ["ZED_KEY"], browser: [])
+        let vault = OpenCodeProvider(id: "vault", name: "Vault", env: [], browser: [])
         var saved: LoginSecret?
         let flow = LoginFlow(
             agent: LoginAgent.named("opencode"), launch: { FakeProcess() },
             saveKey: {
                 saved = $0
                 return .saved(id: "l", label: "l")
-            }, finished: {}, loadProviders: { [zed, anthropic, .openCode] })
-        #expect(flow.step == .start)
+            }, finished: {}, loadProviders: { [zed, vault, anthropic, .openCode] })
+        // It opens on the key, OpenCode's own picked, before the list has loaded.
+        #expect(flow.step == .key && flow.provider == .openCode)
+        await flow.loadTheProviders()
+        // OpenCode's own and the well known first; one with no key variable is left out.
+        #expect(flow.providerChoices.map(\.id) == ["opencode", "anthropic", "zed"])
 
-        await flow.chooseProvider()
-        #expect(flow.step == .providers)
-        // OpenCode's own and the well known come first; the search narrows by name or id.
-        #expect(flow.shownProviders.map(\.id) == ["opencode", "anthropic", "zed"])
-        flow.search = "ANTH"
-        #expect(flow.shownProviders == [anthropic])
-
-        flow.pick(anthropic)
+        flow.providerID = "anthropic"
         flow.key = " made-up-key "
         await flow.saveTheKey()
         #expect(saved == .variable(name: "ANTHROPIC_API_KEY", value: "made-up-key", label: "Anthropic · OpenCode"))
         #expect(flow.step == .done)
     }
 
-    @Test func aRefusedProviderKeyGoesBackToThatProvider() async {
+    @Test func withoutItsListOpenCodeStillTakesItsOwnKey() async {
+        var saved: LoginSecret?
         let flow = LoginFlow(
-            agent: LoginAgent.named("opencode"), launch: { FakeProcess() }, saveKey: { _ in .failed("No.") },
-            finished: {})
-        flow.pick(.openCode)
+            agent: LoginAgent.named("opencode"), launch: { FakeProcess() },
+            saveKey: {
+                saved = $0
+                return .failed("No.")
+            }, finished: {},
+            loadProviders: { () async throws(LoginLaunchError) -> [OpenCodeProvider] in throw .noBinary })
+        await flow.loadTheProviders()
+        #expect(flow.providers == .failure(.noBinary) && flow.providerChoices == [.openCode])
         flow.key = "made-up-key"
         await flow.saveTheKey()
-        #expect(flow.step == .failed("No."))
+        #expect(
+            saved == .variable(name: "OPENCODE_API_KEY", value: "made-up-key", label: "OpenCode Console · OpenCode"))
+        // A refused key: Try Again asks for it again.
         await flow.tryAgain()
-        #expect(flow.step == .providerKey(.openCode))
+        #expect(flow.step == .key)
     }
 
-    @Test func providersThatCantLoadSayWhy() async {
-        let flow = LoginFlow(
-            agent: LoginAgent.named("opencode"), launch: { FakeProcess() }, saveKey: { _ in .failed("") },
-            finished: {},
-            loadProviders: { () async throws(LoginLaunchError) -> [OpenCodeProvider] in throw .noBinary })
-        await flow.chooseProvider()
-        #expect(flow.providers == .failure(.noBinary))
-        #expect(flow.shownProviders.isEmpty)
+    @Test func anOlderCoreSaysToUpdateForATokenLogin() {
+        #expect(GitHubModel.tokenProblem(.unexpected(status: 405)).contains("Update Core"))
+        #expect(!GitHubModel.tokenProblem(.unreachable).contains("Update Core"))
     }
 
     @Test func theProcessEndingEarlySaysSo() async {

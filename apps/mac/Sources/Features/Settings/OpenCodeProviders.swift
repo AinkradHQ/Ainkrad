@@ -19,18 +19,13 @@ struct OpenCodeProvider: Identifiable, Hashable, Sendable, Decodable {
     /// Shown first: OpenCode's own, then the providers most people use.
     private static let first = ["opencode", "anthropic", "openai", "google", "openrouter", "github-copilot"]
 
-    /// Those that take a key and match `search` (name or id, any case), the well known first, then by name.
-    static func matching(_ search: String, in all: [OpenCodeProvider]) -> [OpenCodeProvider] {
-        let words = search.trimmingCharacters(in: .whitespaces)
-        return all.filter { provider in
-            !provider.env.isEmpty
-                && (words.isEmpty || provider.name.localizedCaseInsensitiveContains(words)
-                    || provider.id.localizedCaseInsensitiveContains(words))
-        }
-        .sorted { a, b in
-            let (ra, rb) = (first.firstIndex(of: a.id) ?? first.count, first.firstIndex(of: b.id) ?? first.count)
-            return ra != rb ? ra < rb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-        }
+    /// Those that take a key, the well known first, then by name.
+    static func ordered(_ all: [OpenCodeProvider]) -> [OpenCodeProvider] {
+        all.filter { !$0.env.isEmpty }
+            .sorted { a, b in
+                let (ra, rb) = (first.firstIndex(of: a.id) ?? first.count, first.firstIndex(of: b.id) ?? first.count)
+                return ra != rb ? ra < rb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
     }
 }
 
@@ -69,5 +64,6 @@ extension CLILoginProcess {
 
 extension OpenCodeProvider {
     /// OpenCode's own key, offered before its list has loaded.
-    static let openCode = OpenCodeProvider(id: "opencode", name: "OpenCode", env: ["OPENCODE_API_KEY"], browser: [])
+    static let openCode = OpenCodeProvider(
+        id: "opencode", name: "OpenCode Console", env: ["OPENCODE_API_KEY"], browser: [])
 }

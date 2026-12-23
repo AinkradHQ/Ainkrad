@@ -138,7 +138,17 @@ final class GitHubModel {
         } catch {
             token = ""
             failedOnToken = true
-            gitHubSheet = .failed(error.line)
+            gitHubSheet = .failed(Self.tokenProblem(error))
+        }
+    }
+
+    /// Why a token didn't connect. A Core older than this app has no token endpoint (404, or 405 beside
+    /// `/github/{id}`): it says to update Core rather than "That didn't work".
+    static func tokenProblem(_ error: CoreError) -> String {
+        switch error {
+        case .notFound, .unexpected(status: 404), .unexpected(status: 405):
+            "Your Core is older than this app and can't take a token yet. Update Core, or use the device login."
+        default: error.line
         }
     }
 
