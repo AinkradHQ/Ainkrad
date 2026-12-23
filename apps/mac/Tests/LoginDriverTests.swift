@@ -145,6 +145,39 @@ struct LoginDriverTests {
         #expect(flow.step == .done)
     }
 
+    @Test func openCodeSignsInToAProviderInTheBrowser() async {
+        let copilot = OpenCodeProvider(
+            id: "github-copilot", name: "GitHub Copilot", env: ["GITHUB_TOKEN"],
+            browser: [.init(id: "device", label: "Login with GitHub Copilot", answers: ["deploymentType=github.com"])])
+        let openAI = OpenCodeProvider(
+            id: "openai", name: "OpenAI", env: ["OPENAI_API_KEY"],
+            browser: [
+                .init(id: "chatgpt-browser", label: "Codex browser (legacy)"),
+                .init(id: "chatgpt-token-sharing", label: "Sign in with ChatGPT"),
+            ])
+        let fake = FakeProcess()
+        let flow = LoginFlow(
+            agent: LoginAgent.named("opencode"), launch: { fake }, saveKey: { _ in .saved(id: "l", label: "l") },
+            finished: {}, copy: { _ in }, loadProviders: { [copilot, openAI] })
+        await flow.loadTheProviders()
+        flow.providerID = "github-copilot"
+        #expect(
+            flow.signInArguments == [
+                "--provider", "github-copilot", "--method", "device", "--answer", "deploymentType=github.com",
+            ])
+        // The legacy one is passed over.
+        flow.providerID = "openai"
+        #expect(flow.signInArguments == ["--provider", "openai", "--method", "chatgpt-token-sharing"])
+        // A provider with only a key has no browser sign-in.
+        flow.providerID = "opencode"
+        #expect(flow.signInArguments.isEmpty)
+
+        flow.providerID = "github-copilot"
+        await flow.openBrowser()
+        fake.say(#"{"step":"device","code":"WXYZ-9876"}"#)
+        #expect(flow.step == .device("WXYZ-9876"))
+    }
+
     @Test func withoutItsListOpenCodeStillTakesItsOwnKey() async {
         var saved: LoginSecret?
         let flow = LoginFlow(

@@ -66,7 +66,9 @@ final class LoginsModel {
         guard let device = deviceID() else { throw .notConnected }
         guard let binary = CLILoginProcess.findBinary() else { throw .noBinary }
         guard let connection = await context.account.cliConnection(deviceID: device) else { throw .notConnected }
-        return CLILoginProcess(binary: binary, agent: agent.id, connection: connection, replacing: replacing)
+        return CLILoginProcess(
+            binary: binary, agent: agent.id, connection: connection, replacing: replacing,
+            via: loginSheet?.signInArguments ?? [])
     }
 
     /// Saves an API key: a new account (`POST /logins`), or on Log In Again that account's new value

@@ -53,12 +53,15 @@ files = ["auth.json"]
 name = "OpenCode"
 command = ["opencode", "acp"]
 
+# OpenCode keeps its sign-ins in its own database: an export of them is the login, loaded into
+# each session's database and read back after it (`opencode_store`). Provider keys, added in the
+# app, are variables.
 [agents.opencode.login]
-command = ["opencode", "auth", "login"]
+command = ["opencode", "auth", "login", "--standalone"]
 # Its free model needs no login.
 optional = true
 home_env = "XDG_DATA_HOME"
-files = ["opencode/auth.json"]
+opencode_store = true
 
 [agents.gemini]
 name = "Gemini CLI"
@@ -342,6 +345,10 @@ pub struct LoginConfig {
     pub seed: BTreeMap<String, String>,
     /// For a login whose screen stays open once signed in: it is done when this file appears.
     pub done_when: Option<String>,
+    /// OpenCode's: the sign-ins live in its database, kept as an export of them
+    /// ([`crate::logins::opencode`]) in place of `files`.
+    #[serde(default)]
+    pub opencode_store: bool,
 }
 
 #[cfg(test)]

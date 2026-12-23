@@ -192,6 +192,9 @@ final class LoginFlow: Identifiable {
 
     var provider: OpenCodeProvider { providerChoices.first { $0.id == providerID } ?? .openCode }
 
+    /// What the login command adds: the picked provider's browser sign-in, for OpenCode.
+    var signInArguments: [String] { agent.providers ? provider.signInArguments : [] }
+
     /// Save: the key goes to Core (`POST /logins`, or `PUT /logins/{id}` on Log In Again). A refused key is cleared.
     func saveTheKey() async {
         let text = key.trimmingCharacters(in: .whitespacesAndNewlines)

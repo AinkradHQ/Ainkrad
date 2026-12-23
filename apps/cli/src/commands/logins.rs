@@ -69,6 +69,7 @@ pub fn login(
     api_key: bool,
     label: Option<&str>,
     account: Option<&str>,
+    via: &[String],
     json: bool,
 ) -> Result<()> {
     if name == "github" && json {
@@ -82,7 +83,11 @@ pub fn login(
     if name == "github" {
         return login_github();
     }
-    let target = Target { label, account };
+    let target = Target {
+        label,
+        account,
+        via,
+    };
     if json && !api_key {
         return login_for_app(name, &target);
     }
@@ -123,10 +128,45 @@ pub fn integrations(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Where a login goes: a new account (with its label), or an existing one logged in again.
+/// Where a login goes: a new account (with its label), or an existing one logged in again; and
+/// what to add to the login command (OpenCode's provider sign-in).
 struct Target<'a> {
     label: Option<&'a str>,
     account: Option<&'a str>,
+    via: &'a [String],
+}
+
+/// `--provider P --method M [--answer k=v]…` as the arguments `opencode auth login` takes. Only
+/// plain words: nothing passes for another flag of OpenCode's.
+pub fn opencode_via(
+    name: &str,
+    provider: Option<String>,
+    method: Option<String>,
+    answers: Vec<String>,
+) -> Result<Vec<String>> {
+    let (Some(provider), Some(method)) = (provider, method) else {
+        return Ok(Vec::new());
+    };
+    let plain = |word: &str| {
+        !word.is_empty()
+            && word.len() <= 200
+            && !word.starts_with('-')
+            && (word.chars()).all(|c| c.is_ascii_alphanumeric() || "-_.:/=@".contains(c))
+    };
+    if name != "opencode" {
+        return Err(Error::Login("Only opencode signs in to a provider.".into()));
+    }
+    if !plain(&provider) || !plain(&method) || !answers.iter().all(|a| plain(a) && a.contains('='))
+    {
+        return Err(Error::Login(
+            "A provider, method or answer has characters OpenCode doesn't use.".into(),
+        ));
+    }
+    let mut via = vec![provider, "--method".into(), method];
+    for answer in answers {
+        via.extend(["--answer".into(), answer]);
+    }
+    Ok(via)
 }
 
 fn print_added(added: &LoginInfo) {
@@ -177,6 +217,7 @@ fn capture_for_app(name: &str, target: &Target) -> Result<LoginInfo> {
         &State::locate()?,
         name,
         &scratch,
+        target.via,
         |prompt| match prompt {
             Prompt::Open(url) => {
                 say(&json!({ "step": "open", "url": url }));
@@ -317,4 +358,56 @@ pub fn logout(name: &str) -> Result<()> {
         account.label, account.agent
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opencode_via;
+
+    #[test]
+    fn a_provider_sign_in_becomes_opencodes_arguments_and_nothing_else() {
+        let via = opencode_via(
+            "opencode",
+            Some("github-copilot".into()),
+            Some("device".into()),
+            vec!["deploymentType=github.com".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            via,
+            [
+                "github-copilot",
+                "--method",
+                "device",
+                "--answer",
+                "deploymentType=github.com"
+            ]
+        );
+        assert!(
+            opencode_via("opencode", None, None, vec![])
+                .unwrap()
+                .is_empty()
+        );
+        let flag = opencode_via(
+            "opencode",
+            Some("--server".into()),
+            Some("x".into()),
+            vec![],
+        );
+        assert!(flag.is_err());
+        let spaced = opencode_via(
+            "opencode",
+            Some("openai".into()),
+            Some("a b".into()),
+            vec![],
+        );
+        assert!(spaced.is_err());
+        let other = opencode_via(
+            "claude",
+            Some("openai".into()),
+            Some("device".into()),
+            vec![],
+        );
+        assert!(other.is_err());
+    }
 }

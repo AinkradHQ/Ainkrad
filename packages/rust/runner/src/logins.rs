@@ -44,6 +44,8 @@ pub(crate) struct Written {
     version: u64,
     folder: PathBuf,
     files: BTreeMap<String, Vec<u8>>,
+    /// OpenCode's: its sign-ins are exported from its database before looking for a refresh.
+    opencode_store: bool,
 }
 
 /// A session's login folder: `logins/<session id>`, its own, so two sessions of one agent never
@@ -93,7 +95,15 @@ pub(crate) fn apply(
         // Unchanged since the last start: leave it, since a running session may have just
         // refreshed a file there.
         Some(login) if on_disk(folder) == Some((login.id.clone(), login.version)) => {}
-        Some(login) => write(folder, login)?,
+        Some(login) => {
+            write(folder, login)?;
+            if opencode_store(config) && login.files.contains_key(opencode::CREDENTIALS) {
+                // Without it the session runs on OpenCode's free models: said, not fatal.
+                if let Err(error) = opencode::import(folder) {
+                    tracing::warn!(%error, "couldn't load the OpenCode sign-in into its database");
+                }
+            }
+        }
         None if resumed => {}
         None => match fs::remove_dir_all(folder) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -132,12 +142,17 @@ pub(crate) fn apply(
         version: login.version,
         folder: folder.to_path_buf(),
         files,
+        opencode_store: opencode_store(config),
     };
     Ok(Applied {
         env,
         redactor,
         written: Some(written),
     })
+}
+
+fn opencode_store(config: &AgentConfig) -> bool {
+    config.login.as_ref().is_some_and(|l| l.opencode_store)
 }
 
 impl Written {
@@ -178,6 +193,12 @@ pub(crate) fn refreshed(written: &Written) -> Option<(String, LoginValue, u64)> 
 /// Sends a refreshed login to Core. A 409 means another machine sent a newer one first: the
 /// next start brings that.
 pub(crate) fn upload(state: &State, written: &Written) {
+    if written.opencode_store
+        && written.files.contains_key(opencode::CREDENTIALS)
+        && let Err(error) = opencode::export(&written.folder)
+    {
+        tracing::warn!(%error, "couldn't read OpenCode's sign-ins back");
+    }
     let Some((id, value, base)) = refreshed(written) else {
         return;
     };
@@ -295,7 +316,7 @@ pub fn capture(state: &State, agent: &str, label: Option<&str>) -> Result<LoginI
 /// never touched. Shows its output and returns what it leaves, with the first email it printed
 /// (the account, to label it by). `scratch` is always removed.
 pub fn capture_value(state: &State, agent: &str, scratch: &Path) -> Result<Captured> {
-    in_scratch(state, agent, scratch, run_capture)
+    in_scratch(state, agent, scratch, &[], run_capture)
 }
 
 /// What a login run by [`capture_value_on_pty`] asks for as it goes.
@@ -311,16 +332,22 @@ pub enum Prompt {
 
 /// As [`capture_value`], for an app with no terminal: the command runs on a pseudo-terminal (agent
 /// CLIs often need one), nothing it prints is shown, and `on` hears each [`Prompt`]. For
-/// [`Prompt::Code`] it returns the line to type, or `None` to give up.
+/// [`Prompt::Code`] it returns the line to type, or `None` to give up. `extra` goes after the login
+/// command's own arguments (OpenCode's provider, `--method` and `--answer`).
 pub fn capture_value_on_pty(
     state: &State,
     agent: &str,
     scratch: &Path,
+    extra: &[String],
     on: impl FnMut(Prompt) -> Option<String>,
 ) -> Result<Captured> {
-    in_scratch(state, agent, scratch, |login, program, args, folder| {
-        run_on_pty(login, program, args, folder, on)
-    })
+    in_scratch(
+        state,
+        agent,
+        scratch,
+        extra,
+        |login, program, args, folder| run_on_pty(login, program, args, folder, on),
+    )
 }
 
 /// Reads the agent's login section, makes `scratch` empty, runs `run` with its home there, and
@@ -329,6 +356,7 @@ fn in_scratch(
     state: &State,
     agent: &str,
     scratch: &Path,
+    extra: &[String],
     run: impl FnOnce(&LoginConfig, &str, &[String], &Path) -> Result<Captured>,
 ) -> Result<Captured> {
     let config = state.config()?;
@@ -355,7 +383,13 @@ fn in_scratch(
             path: scratch.to_owned(),
             source,
         })?;
-    let value = seed(&login, scratch).and_then(|()| run(&login, program, args, scratch));
+    let mut args = args.to_vec();
+    args.extend_from_slice(extra);
+    // On OpenCode's background service the sign-in would land in the person's own database.
+    if login.opencode_store && !args.iter().any(|a| a == "--standalone") {
+        args.push("--standalone".into());
+    }
+    let value = seed(&login, scratch).and_then(|()| run(&login, program, &args, scratch));
     let _ = fs::remove_dir_all(scratch);
     value
 }
@@ -454,6 +488,10 @@ fn finished(
 
 /// What a finished login left: the token it printed and the files it wrote.
 fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Result<Captured> {
+    let email = EMAIL.find(printed).map(|found| found.as_str().to_owned());
+    if login.opencode_store {
+        return Ok((opencode::captured(folder)?, email));
+    }
     let mut env = BTreeMap::new();
     if let (Some(name), Some(pattern)) = (&login.token_env, &login.token_pattern) {
         let pattern = Regex::new(pattern)
@@ -474,7 +512,6 @@ fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Result<Capture
             "The login section names no token and no files to keep.".into(),
         ));
     }
-    let email = EMAIL.find(printed).map(|found| found.as_str().to_owned());
     Ok((LoginValue::Subscription { env, files }, email))
 }
 

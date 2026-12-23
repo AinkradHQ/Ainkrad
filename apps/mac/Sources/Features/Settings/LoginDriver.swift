@@ -160,14 +160,17 @@ final class CLILoginProcess: LoginProcess {
     private let agent: String
     private let connection: CLIConnection
     private let replacing: String?
+    /// Added to the command: OpenCode's provider sign-in (`--provider`, `--method`, `--answer`).
+    private let via: [String]
     private var process: Process?
     private var input: FileHandle?
     private var config: URL?
     private var over = false
     private var ended: (@MainActor () -> Void)?
 
-    init(binary: URL, agent: String, connection: CLIConnection, replacing: String? = nil) {
+    init(binary: URL, agent: String, connection: CLIConnection, replacing: String? = nil, via: [String] = []) {
         self.replacing = replacing
+        self.via = via
         self.binary = binary
         self.agent = agent
         self.connection = connection
@@ -186,7 +189,7 @@ final class CLILoginProcess: LoginProcess {
         config = file
         let process = Process()
         process.executableURL = binary
-        process.arguments = Self.arguments(agent: agent, replacing: replacing)
+        process.arguments = Self.arguments(agent: agent, replacing: replacing) + via
         var env = ProcessInfo.processInfo.environment
         env["AINKRAD_CLI_CONFIG"] = file.path
         env["PATH"] = Self.searchPath(env["PATH"] ?? "")

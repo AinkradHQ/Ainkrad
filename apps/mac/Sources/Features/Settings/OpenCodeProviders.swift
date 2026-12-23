@@ -5,6 +5,8 @@ struct OpenCodeProvider: Identifiable, Hashable, Sendable, Decodable {
     struct Method: Hashable, Sendable, Decodable {
         let id: String
         let label: String
+        /// `key=value` answers its form needs (GitHub Copilot's deployment type).
+        var answers: [String] = []
     }
 
     let id: String
@@ -15,6 +17,17 @@ struct OpenCodeProvider: Identifiable, Hashable, Sendable, Decodable {
     let browser: [Method]
 
     var variable: String { env.first ?? "" }
+
+    /// The browser sign-in offered: OpenCode's first that isn't marked legacy.
+    var browserMethod: Method? {
+        browser.first { !$0.label.localizedCaseInsensitiveContains("legacy") } ?? browser.first
+    }
+
+    /// The CLI's arguments for its browser sign-in: none without one.
+    var signInArguments: [String] {
+        guard let method = browserMethod else { return [] }
+        return ["--provider", id, "--method", method.id] + method.answers.flatMap { ["--answer", $0] }
+    }
 
     /// Shown first: OpenCode's own, then the providers most people use.
     private static let first = ["opencode", "anthropic", "openai", "google", "openrouter", "github-copilot"]

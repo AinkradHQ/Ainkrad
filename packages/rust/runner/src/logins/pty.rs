@@ -178,13 +178,14 @@ fn refused(after_code: &str) -> Option<String> {
 }
 
 /// A one-time code to type in the browser, under the line that asks for it. Codex: "Enter this
-/// one-time code (expires in 15 minutes)", then the code on its own line.
+/// one-time code (expires in 15 minutes)", then the code on its own line; OpenCode: "Enter code:
+/// XXXX-XXXX" on one.
 #[allow(
     clippy::expect_used,
     reason = "a constant pattern; the login tests compile it"
 )]
 static DEVICE_CODE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)enter (?:this|the)[^\n]*code[^\n]*\n\s*(?-i:([A-Z0-9]{4,5}-[A-Z0-9]{4,5}))\s")
+    Regex::new(r"(?i)enter (?:(?:this|the)[^\n]*code[^\n]*\n\s*|code:\s*)(?-i:([A-Z0-9]{4,5}-[A-Z0-9]{4,5}))\s")
         .expect("a valid pattern")
 });
 
@@ -318,6 +319,14 @@ mod tests {
         );
         assert_eq!(device_code(&format!("{screen}AB12-CD")), None);
         assert_eq!(device_code("Paste code here if prompted >"), None);
+        // OpenCode 2.2's sign-ins, on one line.
+        assert_eq!(
+            device_code(
+                "│\n●  Enter code: WXYZ-9876\n│\n●  https://auth.openai.com/codex/device\n"
+            )
+            .as_deref(),
+            Some("WXYZ-9876")
+        );
     }
 
     #[test]

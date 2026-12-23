@@ -134,7 +134,7 @@ seed = {{ ".gemini/settings.json" = '{{"security":{{"auth":{{"selectedType":"oau
     let started = std::time::Instant::now();
     let mut asked = vec![];
     let (value, _) =
-        ainkrad_runner::logins::capture_value_on_pty(&state, "gemini", &scratch, |prompt| {
+        ainkrad_runner::logins::capture_value_on_pty(&state, "gemini", &scratch, &[], |prompt| {
             asked.push(format!("{prompt:?}"));
             matches!(prompt, ainkrad_runner::logins::Prompt::Code)
                 .then(|| "4/0made-up-code".to_owned())

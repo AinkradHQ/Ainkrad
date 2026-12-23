@@ -150,6 +150,10 @@ struct LoginSheet: View {
             primary("Open Browser…") { Task { await flow.openBrowser() } }
         case .key:
             if flow.agent.browser { link("Use the browser instead") { flow.useBrowser() } }
+            // OpenCode: the picked provider's own sign-in, where it has one (OpenCode's account, ChatGPT, Copilot).
+            if !flow.signInArguments.isEmpty {
+                link("Sign in with the browser instead") { Task { await flow.openBrowser() } }
+            }
             Spacer()
             cancel
             primary("Save", busy: flow.saving) { Task { await flow.saveTheKey() } }

@@ -101,7 +101,19 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             label,
             account,
             integrations: false,
-        } => logins::login(&name, api_key, label.as_deref(), account.as_deref(), json),
+            provider,
+            method,
+            answer,
+        } => logins::opencode_via(&name, provider, method, answer).and_then(|via| {
+            logins::login(
+                &name,
+                api_key,
+                label.as_deref(),
+                account.as_deref(),
+                &via,
+                json,
+            )
+        }),
         Command::Logout { name } => logins::logout(&name),
         Command::Logins => logins::list(json),
         Command::Devices => devices::list(json),
