@@ -100,11 +100,13 @@ impl Agent {
 /// session ends, even while it is still opening.
 impl Drop for Agent {
     fn drop(&mut self) {
-        if let Some(pid) = self.child.id() {
-            let _ = std::process::Command::new("kill")
-                .args(["-KILL", &format!("-{pid}")])
-                .stderr(Stdio::null())
-                .status();
+        // The group the agent leads (`process_group(0)`), signalled directly: a `kill -KILL -<pid>`
+        // command reads the group as an option on some systems (procps) and kills every process.
+        if let Some(group) = (self.child.id())
+            .and_then(|pid| i32::try_from(pid).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
         let _ = self.child.start_kill();
     }
