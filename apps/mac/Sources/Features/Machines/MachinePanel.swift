@@ -178,15 +178,15 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: Space.s2h) {
-            IconTile("sparkle", hue: agent.ready || agent.installing == true ? .slate : .amber, size: MacSize.controlMd)
+            IconTile("sparkle", hue: settled ? .slate : .amber, size: MacSize.controlMd)
             VStack(alignment: .leading, spacing: 0) {
                 Text(agent.name).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
                 Text(line).coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(agent.ready || agent.installing == true ? GlassInk.tertiary : GlassInk.amberInk)
+                    .foregroundStyle(settled ? GlassInk.tertiary : GlassInk.amberInk)
                     .lineLimit(1)
             }
             Spacer(minLength: Space.s2)
-            if agent.installing == true {
+            if installing {
                 Button("Installing…") {}.buttonStyle(CoreButtonStyle(.secondary, size: .small)).disabled(true)
             } else if agent.installable == true {
                 Button("Install") { Task { await model.install(agent, on: runner) } }
@@ -201,8 +201,12 @@ struct AgentRow: View {
         .padding(.vertical, Space.s1)
     }
 
+    private var installing: Bool { agent.installing == true }
+    /// Ready, or on its way there: nothing for the person to fix.
+    private var settled: Bool { agent.ready || installing }
+
     private var line: String {
-        if agent.installing == true { return "Installing on \(runner.name)…" }
+        if installing { return "Installing on \(runner.name)…" }
         guard agent.ready, case .page(let online) = place else { return model.loginLine(agent) }
         return "\(online ? "Ready" : "Was ready") · \(model.loginLine(agent))"
     }

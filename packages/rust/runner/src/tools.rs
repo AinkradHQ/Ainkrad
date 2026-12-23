@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::join::tls_config;
@@ -25,17 +26,17 @@ pub fn packages(agent: &str) -> Option<&'static [&'static str]> {
     }
 }
 
-/// The tools folder of this machine's state folder.
-pub fn dir() -> Option<PathBuf> {
-    State::locate().ok().map(|state| state.dir().join("tools"))
+/// The tools folder in a machine's state folder.
+pub fn dir(state: &Path) -> PathBuf {
+    state.join("tools")
 }
 
 /// `PATH` for an agent: what the tools folder installed comes first.
 pub fn path() -> String {
     let inherited = std::env::var("PATH").unwrap_or_default();
-    match dir() {
-        Some(tools) => with_tools(&tools, &inherited),
-        None => inherited,
+    match State::locate() {
+        Ok(state) => with_tools(&dir(state.dir()), &inherited),
+        Err(_) => inherited,
     }
 }
 
@@ -47,9 +48,13 @@ fn with_tools(tools: &Path, inherited: &str) -> String {
         .join(":")
 }
 
+/// One install at a time: two would download and move the same Node folder.
+static INSTALLING: Mutex<()> = Mutex::new(());
+
 /// Installs `agent` into `tools`: Node unless it is there, then the agent's packages. Blocking.
 pub fn install(agent: &str, tools: &Path) -> Result<(), String> {
     let packages = packages(agent).ok_or_else(|| format!("Ainkrad can't install `{agent}`."))?;
+    let _one = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     fs::create_dir_all(tools).map_err(|e| format!("Couldn't make {}: {e}", tools.display()))?;
     let node = node(tools)?;
     for package in packages {

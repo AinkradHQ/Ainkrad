@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use ainkrad_protocol::api::AgentInfo;
 use ainkrad_protocol::link::{Down, Up};
+use ainkrad_redact::Redactor;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
@@ -225,7 +226,7 @@ impl Frames {
             Arc::clone(hello),
         );
         tokio::spawn(async move {
-            let tools = dir.join("tools");
+            let tools = tools::dir(&dir);
             let id = agent.clone();
             let installed = tokio::task::spawn_blocking(move || tools::install(&id, &tools))
                 .await
@@ -235,7 +236,7 @@ impl Frames {
             }
             let mut found = agents::probe(&agent, &config, &dir).await;
             if let Err(why) = installed {
-                found.error = Some(why);
+                found.error = Some(Redactor::new().text(&why).into_owned());
             }
             if let Some(known) = list
                 .lock()
