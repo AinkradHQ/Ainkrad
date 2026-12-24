@@ -180,18 +180,6 @@ struct LoginSheet: View {
         Button("Cancel", action: close).buttonStyle(CoreButtonStyle(.secondary)).fixedSize().coreShortcut(.cancel)
     }
 
-    private func primary(
-        _ title: String, symbol: String? = nil, busy: Bool = false, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
-        }
-        .buttonStyle(CoreButtonStyle(.prominent, busy: busy))
-        // A button's label is one line: "Open Browser…" wrapped when the footer was tight.
-        .fixedSize()
-        .coreShortcut(.primary)
-    }
-
     private func close() {
         flow.cancel()
         model.logins.loginSheet = nil
@@ -267,37 +255,29 @@ struct GitHubLoginSheet: View {
                 cancel
             case .token:
                 cancel
-                Button("Save") { Task { await model.gitHub.saveToken() } }
-                    .buttonStyle(CoreButtonStyle(.prominent, busy: model.gitHub.savingToken)).coreShortcut(.primary)
+                primary("Save", busy: model.gitHub.savingToken) { Task { await model.gitHub.saveToken() } }
                     .disabled(model.gitHub.token.trimmingCharacters(in: .whitespaces).isEmpty)
             case .code(_, let url):
                 cancel
-                Button("Open \(url?.host().map { $0 + (url?.path ?? "") } ?? "GitHub")") {
-                    if let url { NSWorkspace.shared.open(url) }
-                }
-                .buttonStyle(CoreButtonStyle(.prominent)).coreShortcut(.primary)
+                primary("Open GitHub") { if let url { NSWorkspace.shared.open(url) } }
             case .done(let login):
-                Button("Done") {
+                primary("Done") {
                     model.gitHub.gitHubSheet = nil
                     shell.toast = ToastItem(
                         model.gitHub.addingConnection
                             ? "Added the GitHub connection @\(login)" : "Logged in to GitHub as @\(login)")
-                }.buttonStyle(CoreButtonStyle(.prominent)).coreShortcut(.primary)
+                }
             case .failed:
                 cancel
-                Button {
-                    Task { await model.gitHub.tryAgain() }
-                } label: {
-                    Label("Try Again", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(CoreButtonStyle(.prominent)).coreShortcut(.primary)
+                primary("Try Again", symbol: "arrow.clockwise") { Task { await model.gitHub.tryAgain() } }
             }
         }
         .onChange(of: key(step)) { tokenFocused = step == .token }
     }
 
     private var cancel: some View {
-        Button("Cancel") { model.gitHub.cancel() }.buttonStyle(CoreButtonStyle(.secondary)).coreShortcut(.cancel)
+        Button("Cancel") { model.gitHub.cancel() }.buttonStyle(CoreButtonStyle(.secondary)).fixedSize()
+            .coreShortcut(.cancel)
     }
 
     private func line(_ step: GitHubModel.SheetStep) -> String {
@@ -342,4 +322,17 @@ struct GitHubLoginSheet: View {
     }
     .buttonStyle(CoreQuietPressStyle())
     .fixedSize()
+}
+
+/// A login sheet's main button: one line however tight the footer ("Open Browser…" and "Open GitHub" wrapped beside a
+/// footer link).
+@MainActor private func primary(
+    _ title: String, symbol: String? = nil, busy: Bool = false, action: @escaping () -> Void
+) -> some View {
+    Button(action: action) {
+        if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+    }
+    .buttonStyle(CoreButtonStyle(.prominent, busy: busy))
+    .fixedSize()
+    .coreShortcut(.primary)
 }
