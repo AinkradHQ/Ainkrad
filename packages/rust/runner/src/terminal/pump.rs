@@ -11,7 +11,7 @@ use ainkrad_protocol::link::Up;
 use ainkrad_protocol::link::term::{self, Exit, FLUSH_AT, FLUSH_EVERY, Output, RING, Replay};
 use regex::Regex;
 use rustix::process::Pid;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use super::ring::Ring;
@@ -41,6 +41,21 @@ pub(crate) struct Shared {
     room: Condvar,
     /// The pump stopped: nothing will make room again.
     stopped: AtomicBool,
+    /// Output as it is read, for viewers on this computer ([`super::local`]).
+    local: Local,
+}
+
+/// Each chunk of output and its offset, the moment the reader has it: no wait for a flush, and
+/// no wait on Core's link.
+pub(crate) type Chunk = (u64, Arc<[u8]>);
+
+/// The sender of [`Chunk`]s. A viewer that falls this many behind is dropped (it reconnects).
+struct Local(broadcast::Sender<Chunk>);
+
+impl Default for Local {
+    fn default() -> Self {
+        Self(broadcast::channel(1024).0)
+    }
 }
 
 impl Shared {
@@ -53,6 +68,24 @@ impl Shared {
 
     pub(crate) fn ring(&self) -> std::sync::MutexGuard<'_, Ring> {
         self.ring.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps `data` in the ring and hands it to the local viewers, under the ring's lock, so
+    /// [`Shared::watch`] never misses or repeats a chunk.
+    pub(crate) fn push(&self, data: &[u8]) {
+        let mut ring = self.ring();
+        let offset = ring.head();
+        ring.push(data);
+        if self.local.0.receiver_count() > 0 {
+            let _ = self.local.0.send((offset, data.into()));
+        }
+    }
+
+    /// The output from `after` (or the oldest kept) up to now, and every chunk after it.
+    pub(crate) fn watch(&self, after: u64) -> (Chunk, broadcast::Receiver<Chunk>) {
+        let ring = self.ring();
+        let (offset, data) = ring.read(after, ring.head());
+        ((offset, data.into()), self.local.0.subscribe())
     }
 
     /// Blocks the reader until `len` more bytes fit in the ring without dropping any not sent

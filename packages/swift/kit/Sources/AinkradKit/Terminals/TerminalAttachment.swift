@@ -67,6 +67,10 @@ public struct TerminalCursor: Equatable, Sendable {
 /// actor, and reconnects with backoff (0.5 s doubling to 8 s) until it is detached, the terminal ends or is gone.
 /// Typing is cut into frames of at most 32 KiB and paced under Core's 256 KiB/s input cap, so a large paste arrives
 /// whole.
+///
+/// A terminal on this computer's own machine also gets `local`: once Core's replay is over, a second socket to the
+/// machine itself streams the same output (each byte drawn once, whichever copy comes first) and takes the typing,
+/// so a key's echo never crosses the internet. Sizes and claims still go to Core, which still sees all output.
 @MainActor
 public final class TerminalAttachment {
     public typealias Opener = @Sendable (_ after: UInt64) async throws -> any TerminalSocket
@@ -79,6 +83,12 @@ public final class TerminalAttachment {
     public private(set) var lastError: String?
 
     private let open: Opener
+    private let openLocal: Opener?
+    /// The local socket while it is up: typing goes there.
+    private var localSocket: (any TerminalSocket)?
+    private var localLoop: Task<Void, Never>?
+    /// A local socket that won't open this many times in a row stays closed until Core reconnects.
+    static let localTries = 3
     private let sleep: @Sendable (Duration) async throws -> Void
     private let backoff = Backoff(min: .milliseconds(500), max: .seconds(8), stableFor: .seconds(30))
     private var socket: (any TerminalSocket)?
@@ -103,10 +113,11 @@ public final class TerminalAttachment {
     static let mostCells = 1000
 
     public init(
-        open: @escaping Opener,
+        open: @escaping Opener, local: Opener? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.open = open
+        openLocal = local
         self.sleep = sleep
     }
 
@@ -126,6 +137,7 @@ public final class TerminalAttachment {
     /// Closes the link here; the terminal keeps running on its machine.
     public func detach() {
         finished = true
+        stopLocal()
         loop?.cancel()
         writer?.cancel()
         socket?.close()
@@ -219,6 +231,7 @@ public final class TerminalAttachment {
             }
             // A loop "Try Now" replaced leaves the new connection alone.
             guard generation == self.generation else { return }
+            stopLocal()
             socket?.close()
             socket = nil
             writer?.cancel()
@@ -247,6 +260,7 @@ public final class TerminalAttachment {
         case .live(let offset):
             replaying = false
             onEvent(.live(offset: offset))
+            startLocal()
         case .size(let cols, let rows, let mine):
             onEvent(.size(cols: cols, rows: rows, mine: mine))
         case .exit(let how):
@@ -267,6 +281,17 @@ public final class TerminalAttachment {
             var spent = 0
             while token == writerToken, !outbox.isEmpty, let socket, !Task.isCancelled {
                 let message = outbox.removeFirst()
+                // Typing goes to this computer's machine while its socket is up; it has no cap to pace under.
+                if case .binary = message, let local = localSocket {
+                    do {
+                        try await local.send(message)
+                        continue
+                    } catch {
+                        // Its loop notices and reopens it; this one goes through Core.
+                        localSocket?.close()
+                        localSocket = nil
+                    }
+                }
                 let size = if case .binary(let data) = message { data.count } else { 0 }
                 if ContinuousClock.now - windowStart >= .seconds(1) {
                     windowStart = .now
@@ -284,6 +309,60 @@ public final class TerminalAttachment {
             if token == writerToken { writer = nil }
         }
     }
+}
+
+extension TerminalAttachment {
+    /// Opens the local socket from the cursor and keeps it open while Core's link holds: it feeds its output in as
+    /// Core's is, and comes back after a drop. Gives up after `localTries` opens in a row fail, or at once if not
+    /// local.
+    private func startLocal() {
+        guard let openLocal, localLoop == nil, !finished else { return }
+        let generation = generation
+        localLoop = Task {
+            var failures = 0
+            while !finished, generation == self.generation, socket != nil, failures < Self.localTries {
+                // Only a socket that won't open counts against it; one that dropped is simply reopened.
+                var opened = false
+                do {
+                    let local = try await openLocal(cursor.next)
+                    guard !finished, generation == self.generation, socket != nil, !Task.isCancelled else {
+                        local.close()
+                        return
+                    }
+                    localSocket = local
+                    failures = 0
+                    opened = true
+                    while true {
+                        let message = try await local.receive()
+                        guard !Task.isCancelled else { return }
+                        // Only output: sizes, replays and endings are Core's to say.
+                        if case .output = TerminalWire.decode(message) { handle(message) }
+                    }
+                } catch is TerminalNotLocal {
+                    break
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if !opened { failures += 1 }
+                }
+                localSocket?.close()
+                localSocket = nil
+                try? await sleep(.seconds(2))
+            }
+            if generation == self.generation { localLoop = nil }
+        }
+    }
+
+    private func stopLocal() {
+        localLoop?.cancel()
+        localLoop = nil
+        localSocket?.close()
+        localSocket = nil
+    }
+}
+
+/// The terminal isn't on this computer's machine (or that machine isn't running): no local socket.
+public struct TerminalNotLocal: Error {
+    public init() {}
 }
 
 extension CoreConnection {
@@ -306,6 +385,57 @@ extension CoreConnection {
         }
     }
 }
+
+#if os(macOS)
+/// This computer's machine, as its `local.json` says (`packages/rust/runner/src/terminal/local.rs`): its id, and the
+/// port and token it takes viewers on.
+public enum TerminalLocal {
+    /// The machine's state folder: `AINKRAD_MACHINE_DIR`, else `~/.ainkrad/machine`.
+    public static var folder: URL {
+        if let dir = ProcessInfo.processInfo.environment["AINKRAD_MACHINE_DIR"], !dir.isEmpty {
+            return URL(filePath: dir)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".ainkrad/machine")
+    }
+
+    /// The local socket for terminal `id`, when it runs on `machineID` and that is this computer's machine; else nil.
+    /// The file is read again on each open: the port and token change when the machine restarts.
+    public static func opener(_ id: String, machineID: String, folder: URL = folder) -> TerminalAttachment.Opener? {
+        guard read(folder)?.deviceID == machineID else { return nil }
+        return { after in
+            guard let found = read(folder), found.deviceID == machineID else { throw TerminalNotLocal() }
+            var parts = URLComponents()
+            parts.scheme = "ws"
+            parts.host = "127.0.0.1"
+            parts.port = found.port
+            parts.path = "/terminals/\(id)"
+            parts.queryItems = [URLQueryItem(name: "after", value: String(after))]
+            guard let url = parts.url else { throw TerminalNotLocal() }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(found.token)", forHTTPHeaderField: "Authorization")
+            let socket = WebSocket(URLSession.core.webSocketTask(with: request))
+            try await socket.opened()
+            return socket
+        }
+    }
+
+    struct Found: Decodable {
+        let deviceID: String
+        let port: Int
+        let token: String
+
+        enum CodingKeys: String, CodingKey {
+            case deviceID = "device_id"
+            case port, token
+        }
+    }
+
+    static func read(_ folder: URL) -> Found? {
+        guard let data = try? Data(contentsOf: folder.appending(path: "local.json")) else { return nil }
+        return try? JSONDecoder().decode(Found.self, from: data)
+    }
+}
+#endif
 
 /// `URLSessionWebSocketTask` as a `TerminalSocket`.
 private actor WebSocket: TerminalSocket {

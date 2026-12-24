@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 
 mod exec;
 mod folder;
+pub mod local;
 mod pump;
 mod ring;
 mod session;
@@ -90,6 +91,8 @@ const WAITING_FRAMES: usize = 1024;
 struct Term {
     master: Box<dyn MasterPty + Send>,
     input: sync_mpsc::Sender<Vec<u8>>,
+    /// Its ring and the local viewers' feed.
+    shared: Arc<Shared>,
     cmds: mpsc::UnboundedSender<Cmd>,
     /// The shell's pid: its session and process group too.
     pid: Pid,
@@ -189,6 +192,19 @@ impl Terminals {
         }
         let inner = Arc::clone(&self.inner);
         tokio::spawn(async move { inner.open(open).await });
+    }
+
+    /// An open terminal's output and its input, for a viewer on this computer.
+    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, sync_mpsc::Sender<Vec<u8>>)> {
+        match self
+            .inner
+            .lock()
+            .iter()
+            .find(|(term_id, _)| term_id.as_str() == id)
+        {
+            Some((_, Slot::Open(term))) => Some((Arc::clone(&term.shared), term.input.clone())),
+            _ => None,
+        }
     }
 
     /// Ends every terminal's session; the machine is stopping. Blocks for the hangup's grace.
@@ -417,7 +433,7 @@ impl Inner {
                 let Ok(n @ 1..) = reader.read(&mut chunk) else {
                     break;
                 };
-                read.ring().push(&chunk[..n]);
+                read.push(&chunk[..n]);
                 read.wake.notify_one();
             }
             read.eof.store(true, Ordering::SeqCst);
@@ -448,6 +464,7 @@ impl Inner {
         }
         let me = Arc::clone(self);
         let term_id = open.term_id.clone();
+        let kept = Arc::clone(&shared);
         tokio::spawn(async move {
             pump::pump(term_id.clone(), shared, cmds_rx, me.up.clone(), pid).await;
             // Dropped outside the lock: ending its session can take a moment.
@@ -457,6 +474,7 @@ impl Inner {
         let mut term = Term {
             master: pty.master,
             input,
+            shared: kept,
             cmds,
             pid,
             size: (cols, rows),

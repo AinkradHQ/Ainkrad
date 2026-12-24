@@ -65,6 +65,16 @@ pub fn run(state: &State) -> Result<()> {
         let outbox = sessions.outbox();
         let terminals = Terminals::new(state.dir(), Terminals::login_shell(), to_core.clone());
         let running = terminals.clone();
+        let local = crate::terminal::local::serve(
+            terminals.clone(),
+            state.clone(),
+            credentials.device_id.to_string(),
+        );
+        tokio::spawn(async move {
+            if let Err(error) = local.await {
+                tracing::warn!(%error, "terminals on this computer go through Core: no local viewers");
+            }
+        });
         let said = Arc::clone(&slots);
         let listed = Arc::clone(&agents);
         let hello = Arc::new(move || Up::Hello {
@@ -92,6 +102,7 @@ pub fn run(state: &State) -> Result<()> {
         };
         // Terminals end with the machine: nothing is left running behind it.
         terminals.end_all();
+        let _ = std::fs::remove_file(state.dir().join(crate::terminal::local::FILE));
         match stopped {
             Stopped::Shutdown => Ok(()),
             Stopped::Revoked => Err(Error::Revoked {

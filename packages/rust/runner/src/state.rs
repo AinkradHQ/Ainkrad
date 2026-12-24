@@ -202,6 +202,11 @@ impl State {
     }
 
     /// Writes `bytes` to `path` in the folder: 0600, through a temporary file and a rename.
+    /// Writes `name` in the state folder, 0600, all at once (a reader never sees half of it).
+    pub(crate) fn write_private(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.write(&self.dir.join(name), bytes)
+    }
+
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         let io = |path: &Path| {
             let path = path.to_owned();

@@ -88,7 +88,8 @@ final class TerminalLink {
     static let noteTime = Duration.seconds(Motion.note)
 
     init(
-        id: String, open: @escaping TerminalAttachment.Opener, engine: any TerminalEngine = TerminalSurface(),
+        id: String, open: @escaping TerminalAttachment.Opener, local: TerminalAttachment.Opener? = nil,
+        engine: any TerminalEngine = TerminalSurface(),
         knownOffset: UInt64? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
@@ -96,7 +97,7 @@ final class TerminalLink {
         self.knownOffset = knownOffset
         self.sleep = sleep
         surface = engine
-        attachment = TerminalAttachment(open: open, sleep: sleep)
+        attachment = TerminalAttachment(open: open, local: local, sleep: sleep)
         attachment.onEvent = { [weak self] in self?.handle($0) }
         surface.onInput = { [weak self] bytes, typed in
             if typed { self?.typed(bytes) } else { self?.answer(bytes) }

@@ -201,6 +201,29 @@ struct TerminalAttachmentTests {
         attachment.detach()
     }
 
+    @Test func aLocalSocketDrawsAndTypesOnceCoreIsLiveAndCoreTakesOverWhenItDrops() async throws {
+        let core = ScriptedSocket([size(80, 24, mine: true), live(0)], holdOpen: true)
+        let local = ScriptedSocket([output(0, "abc"), size(1, 1, mine: false)], holdOpen: true)
+        let locals = Opener([local])
+        let attachment = TerminalAttachment(open: Opener([core]).open, local: locals.open, sleep: { _ in })
+        var events: [TerminalEvent] = []
+        attachment.onEvent = { events.append($0) }
+        attachment.start()
+        try await until { events.contains(.output(Data("abc".utf8), history: false)) }
+        #expect(await locals.afters == [0])
+        attachment.send(Data("x".utf8))
+        try await until { await local.sent == [.binary(Data("x".utf8))] }
+        #expect(await core.sent.isEmpty)
+        // Only Core says sizes.
+        #expect(!events.contains(.size(cols: 1, rows: 1, mine: false)))
+        // The local socket drops and won't reopen: typing goes to Core.
+        await local.drop()
+        try await until { await locals.afters.count == 1 + TerminalAttachment.localTries }
+        attachment.send(Data("y".utf8))
+        try await until { await core.sent == [.binary(Data("y".utf8))] }
+        attachment.detach()
+    }
+
     @Test func framesDecodeAsCoreSendsThem() {
         #expect(
             TerminalWire.decode(.binary(Data([0, 0, 0, 0, 0, 0, 1, 2]) + Data("hi".utf8)))
