@@ -303,6 +303,10 @@ enum DebugSnapshot {
                     }
                     var drawn = [Int](repeating: 0, count: 4)
                     picture.getPixel(&drawn, atX: x, y: y)
+                    // A see-through terminal leaves its empty cells clear: blend over what the window shows there.
+                    let alpha = drawn[3]
+                    guard alpha > 0 else { continue }
+                    for c in 0..<3 { drawn[c] += pixel[c] * (255 - alpha) / 255 }  // `picture` is premultiplied
                     drawn[3] = pixel.count > 3 ? pixel[3] : 255
                     rep.setPixel(&drawn, atX: x0 + x, y: y0 + y)
                 }

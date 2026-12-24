@@ -145,6 +145,26 @@ struct TerminalScreenTests: TerminalFixtures {
         #expect(ink > 50)
     }
 
+    /// Settings → Terminals → Background: solid paints the theme's colour; see-through leaves empty cells clear for the
+    /// fill behind, while an inverse cell still paints its own.
+    @Test(arguments: [SurfaceMode.solid, .blurred])
+    func aSeeThroughScreenLeavesEmptyCellsClear(mode: SurfaceMode) throws {
+        var style = TerminalStyle()
+        style.look = CoreLook(mode: mode, opacity: 0.5, blur: 1)
+        let surface = TerminalSurface()
+        surface.apply(style)
+        surface.container.frame = CGRect(x: 0, y: 0, width: 400, height: 160)
+        surface.container.layoutSubtreeIfNeeded()
+        surface.feed(Data("\u{1B}[7m INVERSE \u{1B}[0m\r\n".utf8), history: false)
+        let rep = try #require(
+            surface.container.snapshot().cgImage(forProposedRect: nil, context: nil, hints: nil)
+                .map(NSBitmapImageRep.init))
+        let empty = try #require(rep.colorAt(x: rep.pixelsWide - 20, y: rep.pixelsHigh - 20))
+        #expect(empty.alphaComponent == (mode == .solid ? 1 : 0))
+        let inverse = try #require(rep.colorAt(x: Int(Space.s4) * 2 + 4, y: Int(Space.s3) * 2 + 4))
+        #expect(inverse.alphaComponent == 1)
+    }
+
     @Test func replayedHistoryNeverWritesTheClipboard() {
         let board = NSPasteboard.general
         let kept = board.string(forType: .string)

@@ -30,6 +30,7 @@ extension AppStorage {
     init(_ pref: Pref<Value>) where Value == Bool { self.init(wrappedValue: pref.initial, pref.key) }
     init(_ pref: Pref<Value>) where Value == Int { self.init(wrappedValue: pref.initial, pref.key) }
     init(_ pref: Pref<Value>) where Value == String { self.init(wrappedValue: pref.initial, pref.key) }
+    init(_ pref: Pref<Value>) where Value == Double { self.init(wrappedValue: pref.initial, pref.key) }
     init(_ pref: Pref<Value>) where Value: RawRepresentable, Value.RawValue == String {
         self.init(wrappedValue: pref.initial, pref.key)
     }
@@ -136,6 +137,11 @@ enum Prefs {
     static let terminalSize = Pref(key: "mac.terminals.size", initial: 12)
     static let terminalCursor = Pref(key: "mac.terminals.cursor", initial: CursorShape.block)
     static let terminalBlink = Pref(key: "mac.terminals.blink", initial: true)
+    /// The terminal's background as a Look in the theme's colour (Settings → Terminals → Background): Solid, as before,
+    /// or see-through over the window, blurred or sharp.
+    static let terminalLook = Pref(key: "mac.terminals.look", initial: SurfaceMode.solid)
+    static let terminalOpacity = Pref(key: "mac.terminals.opacity", initial: 0.75)
+    static let terminalBlur = Pref(key: "mac.terminals.blur", initial: 1.0)
     /// End… asks first.
     static let confirmEnd = Pref(key: "mac.terminals.confirmEnd", initial: true)
     /// A notification when a terminal you aren't looking at rings its bell.

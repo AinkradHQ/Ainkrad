@@ -13,10 +13,11 @@ packages:
   AinkradKit:
     path: ../../packages/swift/kit
   # The terminal engine: Ahmed's fork of SwiftTerm, `ainkrad-no-reflow` (no reflow, resize debounce) plus
-  # `fix/metal-optional` (its shader ships as source, so a build needs no Metal Toolchain), pinned to that commit.
+  # `fix/metal-optional` (its shader ships as source, so a build needs no Metal Toolchain) and
+  # `feat/clear-default-background` (a see-through background, Settings → Terminals), pinned to that commit.
   SwiftTerm:
     url: https://github.com/AhmedMElhalaby/SwiftTerm
-    revision: 041be9ddde2ed2c781e3737962002169de7631d8
+    revision: 7aea211cf292b8f74431d5f34da9418c08b05c84
 targets:
   AinkradMac:
     type: application

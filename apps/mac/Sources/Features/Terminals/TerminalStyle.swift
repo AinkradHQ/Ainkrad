@@ -1,3 +1,4 @@
+import AinkradUI
 import AppKit
 import SwiftUI
 
@@ -7,6 +8,8 @@ enum TerminalTheme: String, CaseIterable, Sendable {
     case graphite, midnight, ember, paper
 
     var title: String { rawValue.capitalized }
+    /// Dark text on a light background: its blur is a light one.
+    var isLight: Bool { self == .paper }
 
     /// Background, text, dim, then green, red, yellow, blue, magenta, cyan, bright white and the cursor.
     var colors: TerminalColors {
@@ -134,8 +137,35 @@ struct TerminalStyle: Equatable {
     var cursor = Prefs.terminalCursor.initial
     /// Blink, unless Reduce Motion is on.
     var blink = Prefs.terminalBlink.initial
+    /// The background: the theme's colour, solid or see-through.
+    var look = CoreLook(
+        mode: Prefs.terminalLook.initial, opacity: Prefs.terminalOpacity.initial, blur: Prefs.terminalBlur.initial)
 
     var colors: TerminalColors { theme.colors }
+    /// The emulator paints its own background only when it is solid; otherwise `TerminalFill` lies behind the text.
+    var solid: Bool { look.mode == .solid }
+}
+
+/// A terminal's background as its Look (Settings → Terminals → Background), in the theme's colour: solid, or that
+/// colour over the window, frosted (Blurred) or sharp (Clear). The same three choices as every other surface.
+struct TerminalFill: View {
+    let style: TerminalStyle
+    var radius = Radius.cardMac
+
+    var body: some View {
+        let shape = coreShape(radius)
+        let color = TerminalColors.color(style.colors.background)
+        ZStack {
+            switch style.look.mode {
+            case .solid: shape.fill(color)
+            case .clear: shape.fill(color.opacity(style.look.opacity))
+            case .blurred:
+                shape.fill(.ultraThinMaterial).opacity(style.look.blur)
+                shape.fill(color.opacity(style.look.opacity))
+            }
+        }
+        .environment(\.colorScheme, style.theme.isLight ? .light : .dark)
+    }
 }
 
 /// Settings → Terminals as one `TerminalStyle`, kept current: every screen, row, empty state and preview reads it here,
@@ -147,6 +177,9 @@ struct TerminalStyleSetting: DynamicProperty {
     @AppStorage(Prefs.terminalSize) private var size: Int
     @AppStorage(Prefs.terminalCursor) private var cursor: CursorShape
     @AppStorage(Prefs.terminalBlink) private var blink: Bool
+    @AppStorage(Prefs.terminalLook) private var look: SurfaceMode
+    @AppStorage(Prefs.terminalOpacity) private var opacity: Double
+    @AppStorage(Prefs.terminalBlur) private var blur: Double
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     init() {}
@@ -155,6 +188,6 @@ struct TerminalStyleSetting: DynamicProperty {
         TerminalStyle(
             theme: theme, font: font,
             size: min(max(size, Prefs.terminalSizes.lowerBound), Prefs.terminalSizes.upperBound), cursor: cursor,
-            blink: blink && !reduce)
+            blink: blink && !reduce, look: CoreLook(mode: look, opacity: opacity, blur: blur))
     }
 }
