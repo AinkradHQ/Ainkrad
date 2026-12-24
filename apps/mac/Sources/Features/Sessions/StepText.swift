@@ -19,10 +19,27 @@ enum StepText {
     /// The agent's title, or the kind's verb and the file when it sent none, or only its tool's bare name ("read",
     /// "glob": OpenCode's).
     static func title(_ step: SessionTimeline.Step) -> String {
+        if let tool = tool(step.title) { return tool }
+        // Antigravity names a file step "File README.md": the kind's verb says more.
+        let named = step.title.hasPrefix("File ") && file(step) != nil
         let bare = step.kind != .execute && !step.title.contains(" ") && step.title == step.title.lowercased()
-        guard step.title.isEmpty || bare else { return step.title }
+        guard step.title.isEmpty || bare || named else { return step.title }
         if let file = file(step) { return "\(verb(step.kind)) \(file)" }
         return step.kind == .search ? "Searched files" : verb(step.kind)
+    }
+
+    /// A tool call ("MCP Tool get_issue" from Antigravity, "mcp__jira__get_issue" from Claude) as a sentence; nil
+    /// for any other title. The machine already names its own notes tools.
+    private static func tool(_ title: String) -> String? {
+        let name: String
+        if title.hasPrefix("MCP Tool ") {
+            name = String(title.dropFirst("MCP Tool ".count))
+        } else if title.hasPrefix("mcp__"), let last = title.components(separatedBy: "__").last, !last.isEmpty {
+            name = last
+        } else {
+            return nil
+        }
+        return "Used \(name.replacingOccurrences(of: "_", with: " "))"
     }
 
     /// The file a file step works on, by name. A command's or a search's location is its working folder (an AI

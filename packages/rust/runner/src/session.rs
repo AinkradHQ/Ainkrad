@@ -296,6 +296,10 @@ struct Session {
     config_requests: HashSet<u64>,
     /// The machine's redactor plus this session's login values.
     redactor: Redactor,
+    /// Steps on the agent's own files (its home in the session's login folder), never shown.
+    hidden: HashSet<String>,
+    /// The session's login folder, ending in `/`: steps whose every path is in it are the agent's own.
+    login_folder: String,
     /// The worktree, ending in `/`: stripped from the paths the agent sends, so people read them from the repo root.
     root: String,
     /// The login as written at start, sent back to Core if the agent refreshed it.
