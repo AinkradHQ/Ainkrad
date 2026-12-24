@@ -87,7 +87,7 @@ public final class TerminalAttachment {
     /// The local socket while it is up: typing goes there.
     private var localSocket: (any TerminalSocket)?
     private var localLoop: Task<Void, Never>?
-    /// A local socket that won't open this many times in a row stays closed until Core reconnects.
+    /// A local socket that won't open this many times in a row stays closed until Core's next attach.
     static let localTries = 3
     private let sleep: @Sendable (Duration) async throws -> Void
     private let backoff = Backoff(min: .milliseconds(500), max: .seconds(8), stableFor: .seconds(30))
@@ -105,6 +105,9 @@ public final class TerminalAttachment {
     private var generation = 0
     /// Core replays from `after` first, then sends `live`: output before it is history.
     private var replaying = false
+    /// Core's last `size` said this screen sets the size. Typing that goes locally never reaches Core, so the first
+    /// local keystroke after another viewer took the size claims it back, as typing through Core would.
+    private var sizeMine = true
 
     /// The largest input frame sent (Core takes up to 64 KiB), and how much input goes per second (its cap is 256 KiB).
     static let frameLimit = 32 * 1024
@@ -262,6 +265,7 @@ public final class TerminalAttachment {
             onEvent(.live(offset: offset))
             startLocal()
         case .size(let cols, let rows, let mine):
+            sizeMine = mine
             onEvent(.size(cols: cols, rows: rows, mine: mine))
         case .exit(let how):
             finished = true
@@ -285,6 +289,10 @@ public final class TerminalAttachment {
                 if case .binary = message, let local = localSocket {
                     do {
                         try await local.send(message)
+                        if !sizeMine {
+                            sizeMine = true
+                            outbox.insert(TerminalWire.claim, at: 0)
+                        }
                         continue
                     } catch {
                         // Its loop notices and reopens it; this one goes through Core.
@@ -313,8 +321,8 @@ public final class TerminalAttachment {
 
 extension TerminalAttachment {
     /// Opens the local socket from the cursor and keeps it open while Core's link holds: it feeds its output in as
-    /// Core's is, and comes back after a drop. Gives up after `localTries` opens in a row fail, or at once if not
-    /// local.
+    /// Core's is, and comes back after a drop. Gives up until Core's next attach after `localTries` opens in a row
+    /// fail, or at once if not local or the machine dropped output this screen lacks.
     private func startLocal() {
         guard let openLocal, localLoop == nil, !finished else { return }
         let generation = generation
@@ -336,9 +344,14 @@ extension TerminalAttachment {
                         let message = try await local.receive()
                         guard !Task.isCancelled else { return }
                         // Only output: sizes, replays and endings are Core's to say.
-                        if case .output = TerminalWire.decode(message) { handle(message) }
+                        guard case .output(let offset, _) = TerminalWire.decode(message) else { continue }
+                        // Past the cursor: the machine no longer holds bytes this screen lacks. Core sends them.
+                        guard offset <= cursor.next else { throw TerminalNotLocal() }
+                        handle(message)
                     }
                 } catch is TerminalNotLocal {
+                    localSocket?.close()
+                    localSocket = nil
                     break
                 } catch {
                     guard !Task.isCancelled else { return }
@@ -386,59 +399,8 @@ extension CoreConnection {
     }
 }
 
-#if os(macOS)
-/// This computer's machine, as its `local.json` says (`packages/rust/runner/src/terminal/local.rs`): its id, and the
-/// port and token it takes viewers on.
-public enum TerminalLocal {
-    /// The machine's state folder: `AINKRAD_MACHINE_DIR`, else `~/.ainkrad/machine`.
-    public static var folder: URL {
-        if let dir = ProcessInfo.processInfo.environment["AINKRAD_MACHINE_DIR"], !dir.isEmpty {
-            return URL(filePath: dir)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".ainkrad/machine")
-    }
-
-    /// The local socket for terminal `id`, when it runs on `machineID` and that is this computer's machine; else nil.
-    /// The file is read again on each open: the port and token change when the machine restarts.
-    public static func opener(_ id: String, machineID: String, folder: URL = folder) -> TerminalAttachment.Opener? {
-        guard read(folder)?.deviceID == machineID else { return nil }
-        return { after in
-            guard let found = read(folder), found.deviceID == machineID else { throw TerminalNotLocal() }
-            var parts = URLComponents()
-            parts.scheme = "ws"
-            parts.host = "127.0.0.1"
-            parts.port = found.port
-            parts.path = "/terminals/\(id)"
-            parts.queryItems = [URLQueryItem(name: "after", value: String(after))]
-            guard let url = parts.url else { throw TerminalNotLocal() }
-            var request = URLRequest(url: url)
-            request.setValue("Bearer \(found.token)", forHTTPHeaderField: "Authorization")
-            let socket = WebSocket(URLSession.core.webSocketTask(with: request))
-            try await socket.opened()
-            return socket
-        }
-    }
-
-    struct Found: Decodable {
-        let deviceID: String
-        let port: Int
-        let token: String
-
-        enum CodingKeys: String, CodingKey {
-            case deviceID = "device_id"
-            case port, token
-        }
-    }
-
-    static func read(_ folder: URL) -> Found? {
-        guard let data = try? Data(contentsOf: folder.appending(path: "local.json")) else { return nil }
-        return try? JSONDecoder().decode(Found.self, from: data)
-    }
-}
-#endif
-
 /// `URLSessionWebSocketTask` as a `TerminalSocket`.
-private actor WebSocket: TerminalSocket {
+actor WebSocket: TerminalSocket {
     nonisolated let task: URLSessionWebSocketTask
     /// The first frame, read to prove the upgrade, handed out by the first `receive`.
     private var first: TerminalMessage?
