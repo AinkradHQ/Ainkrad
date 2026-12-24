@@ -167,7 +167,7 @@ private struct StepRow: View {
             }
             .buttonStyle(CoreQuietPressStyle())
             .disabled(!expandable)
-            .help(expandable ? (open ? "Hide the details" : "Show the details") : step.title)
+            .help(expandable ? (open ? "Hide the details" : "Show the details") : StepText.title(step))
             if open {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     if let thought {

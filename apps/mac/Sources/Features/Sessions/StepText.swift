@@ -28,8 +28,8 @@ enum StepText {
         return step.kind == .search ? "Searched files" : verb(step.kind)
     }
 
-    /// A tool call ("MCP Tool notes_search" from Antigravity, "mcp__ainkrad__notes_search" from Claude) as a
-    /// sentence; nil for any other title.
+    /// A tool call ("MCP Tool get_issue" from Antigravity, "mcp__jira__get_issue" from Claude) as a sentence; nil
+    /// for any other title. The machine already names its own notes tools.
     private static func tool(_ title: String) -> String? {
         let name: String
         if title.hasPrefix("MCP Tool ") {
@@ -39,12 +39,7 @@ enum StepText {
         } else {
             return nil
         }
-        switch name {
-        case "notes_search": return "Searched your notes"
-        case "notes_read": return "Read a note"
-        case "notes_write": return "Wrote a note"
-        default: return "Used \(name.replacingOccurrences(of: "_", with: " "))"
-        }
+        return "Used \(name.replacingOccurrences(of: "_", with: " "))"
     }
 
     /// The file a file step works on, by name. A command's or a search's location is its working folder (an AI
