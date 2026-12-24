@@ -17,7 +17,8 @@ extension SessionsModel {
     /// The messages still waiting: those the thread doesn't show yet.
     func waiting(_ id: String) -> [PendingMessage] {
         guard let queued = pending[id], !queued.isEmpty else { return [] }
-        var sent = (stores.histories[id]?.items ?? []).suffix(40).compactMap { item -> String? in
+        // The whole thread: a busy turn pushes your message far back (OpenCode's reached 60 rows).
+        var sent = (stores.histories[id]?.items ?? []).compactMap { item -> String? in
             if case .user(let text) = item.content { text } else { nil }
         }
         return queued.filter { message in

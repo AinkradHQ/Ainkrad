@@ -41,6 +41,16 @@ public struct SessionTimeline: Equatable, Sendable {
     /// The text item the previous chunk went to, until another item starts.
     private var lastChunk: ChunkTarget?
 
+    /// This thread with the rows of `live` that come after it on top. A history loads in seq order, so it folds once per
+    /// row; live rows that arrived first, applied into it instead, made every history row late, and each refolded the
+    /// whole thread (11 s for a 5,000-row OpenCode turn).
+    public func adding(liveFrom live: SessionTimeline) -> SessionTimeline {
+        let last = rows.last?.seq ?? 0
+        var shown = self
+        for row in live.rows where row.seq > last { shown.apply(row) }
+        return shown
+    }
+
     public init(rows: some Sequence<SessionUpdateRow> = []) {
         for row in rows { apply(row) }
     }
@@ -54,8 +64,8 @@ public struct SessionTimeline: Equatable, Sendable {
         }
         let place = rows.partitioningIndex { $0.seq >= row.seq }
         guard rows[place].seq != row.seq else { return }
-        // ponytail: a late row refolds the whole thread, O(rows). It happens once per history
-        // load at most; fold incrementally from `place` if threads get long enough to notice.
+        // ponytail: a late row refolds the whole thread, O(rows). Only a live row that overtook another lands here:
+        // a history loads apart and takes live rows on top (`adding(liveFrom:)`). Fold from `place` if that grows.
         rows.insert(row, at: place)
         let all = rows
         self = SessionTimeline()
