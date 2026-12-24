@@ -211,6 +211,33 @@ pub(super) fn finished(
     captured(login, printed, folder)
 }
 
+/// `pattern`'s files in `folder`: the path itself, or with a trailing `*`, every file in its folder
+/// whose name starts so (agy names its token file differently from version to version).
+fn matching(folder: &Path, pattern: &str) -> Vec<String> {
+    let Some(prefix) = pattern.strip_suffix('*') else {
+        return vec![pattern.to_owned()];
+    };
+    let (dir, start) = prefix.rsplit_once('/').unwrap_or(("", prefix));
+    let Ok(entries) = fs::read_dir(folder.join(dir)) else {
+        return vec![];
+    };
+    let mut found: Vec<String> = entries
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(start))
+        .map(|name| {
+            if dir.is_empty() {
+                name
+            } else {
+                format!("{dir}/{name}")
+            }
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 /// What a finished login left: the token it printed and the files it wrote.
 pub(super) fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Result<Captured> {
     let email = EMAIL.find(printed).map(|found| found.as_str().to_owned());
@@ -228,10 +255,18 @@ pub(super) fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Res
         env.insert(name.clone(), token.as_str().to_owned());
     }
     let mut files = BTreeMap::new();
-    for path in &login.files {
-        let bytes = fs::read(folder.join(path))
-            .map_err(|_| Error::Login(format!("The login finished, but left no {path}.")))?;
-        files.insert(path.clone(), STANDARD.encode(bytes));
+    for pattern in &login.files {
+        let found = matching(folder, pattern);
+        if found.is_empty() {
+            return Err(Error::Login(format!(
+                "The login finished, but left no {pattern}."
+            )));
+        }
+        for path in found {
+            let bytes = fs::read(folder.join(&path))
+                .map_err(|_| Error::Login(format!("The login finished, but left no {path}.")))?;
+            files.insert(path, STANDARD.encode(bytes));
+        }
     }
     if env.is_empty() && files.is_empty() {
         return Err(Error::Login(

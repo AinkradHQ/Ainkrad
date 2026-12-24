@@ -77,7 +77,8 @@ env = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }
 [agents.gemini.login]
 command = ["agy", "login", "--no-browser"]
 command_home_env = "HOME"
-files = [".gemini/antigravity-cli/antigravity-oauth-token"]
+# Its token file's name changes between versions (`-unified`, `-unified-session`): all of them.
+files = [".gemini/antigravity-cli/antigravity-oauth-token*"]
 env = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }
 token_env = "GEMINI_API_KEY"
 home_env = "AINKRAD_AGENT_HOME"
@@ -362,7 +363,8 @@ pub struct LoginConfig {
     /// Also set to the login folder, for the login command only: a login that takes no folder of
     /// its own (agy's: its HOME), while its sessions keep the machine's.
     pub command_home_env: Option<String>,
-    /// Files it writes there, kept by path.
+    /// Files it writes there, kept by path; a trailing `*` keeps every file of its folder whose
+    /// name starts so.
     #[serde(default)]
     pub files: Vec<String>,
     /// Variables the login command runs with.
@@ -447,7 +449,7 @@ files = [".gemini/oauth_creds.json"]
         assert_eq!(login.command, ["agy", "login", "--no-browser"]);
         assert_eq!(
             login.files,
-            [".gemini/antigravity-cli/antigravity-oauth-token"]
+            [".gemini/antigravity-cli/antigravity-oauth-token*"]
         );
     }
 

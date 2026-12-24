@@ -175,7 +175,9 @@ echo "  https://accounts.example.com/o/oauth2/auth?x=1"
 printf 'Paste the authorization code (or full callback URL) and press Enter: '
 read -r code
 mkdir -p "$HOME/.gemini/antigravity-cli"
-printf '{"refresh_token":"%s"}' "$code" > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+printf '{"refresh_token":"%s"}' "$code" > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+printf 'session' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"
+printf 'not a token' > "$HOME/.gemini/antigravity-cli/settings.json"
 echo "Signed in as dana@example.com""#;
     let config = format!(
         r#"[agents.gemini]
@@ -186,7 +188,7 @@ command = ["agy", "acp"]
 command = ["sh", "-c", {script:?}]
 command_home_env = "HOME"
 home_env = "AINKRAD_AGENT_HOME"
-files = [".gemini/antigravity-cli/antigravity-oauth-token"]
+files = [".gemini/antigravity-cli/antigravity-oauth-token*"]
 env = {{ AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }}
 token_env = "GEMINI_API_KEY"
 "#
@@ -208,9 +210,17 @@ token_env = "GEMINI_API_KEY"
     };
     // A sign-in, not a key: the key's variable stays unset.
     assert!(env.is_empty());
+    // Every token file it wrote, whatever its version names it; nothing else of its folder.
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        [
+            ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+            ".gemini/antigravity-cli/antigravity-oauth-token-unified-session",
+        ]
+    );
     let token = base64::Engine::decode(
         &base64::engine::general_purpose::STANDARD,
-        &files[".gemini/antigravity-cli/antigravity-oauth-token"],
+        &files[".gemini/antigravity-cli/antigravity-oauth-token-unified"],
     )
     .unwrap();
     assert_eq!(token, br#"{"refresh_token":"4/0made-up-code"}"#);
