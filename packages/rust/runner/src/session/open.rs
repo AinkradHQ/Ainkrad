@@ -1,7 +1,7 @@
 //! Opening a session: its worktree, logins and agent, then ACP's `initialize`, a new or
 //! reloaded session, and the mode and model asked for.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use ainkrad_protocol::api::{SessionState, Update};
@@ -13,7 +13,7 @@ use super::turn::{instructions, mode_ids};
 use super::{Command, Session, Shared, Stop};
 use crate::acp::Agent;
 use crate::outbox::Meta;
-use crate::state::State;
+use crate::state::{AgentConfig, State};
 
 impl Session {
     /// Prepares everything the session needs and opens its agent's session.
@@ -46,6 +46,7 @@ impl Session {
                 .map_err(|e| Stop::Failed(e.to_string()))?
         };
         let folder = crate::logins::folder(&shared.dir, start.session_id.as_str());
+        let login_folder = format!("{}/", folder.display());
         // Blocking: it writes files, and OpenCode's sign-in is loaded by running OpenCode.
         let applied = {
             let (config, login, machine) =
@@ -59,7 +60,8 @@ impl Session {
         }
         .map_err(|e| Stop::Failed(format!("Couldn't write the {} login: {e}", config.name)))?;
         let mut redactor = applied.redactor;
-        let mut env = start.env.clone();
+        let mut env = config.env.clone();
+        env.extend(start.env.clone());
         env.extend(applied.env);
         let exe = std::env::current_exe().unwrap_or_default();
         for token in crate::github::tokens(&github) {
@@ -93,6 +95,8 @@ impl Session {
             asks: HashMap::new(),
             config_requests: HashSet::new(),
             redactor,
+            hidden: HashSet::new(),
+            login_folder,
             root: format!("{}/", work.display()),
             written: applied.written,
             switch: None,
@@ -101,6 +105,11 @@ impl Session {
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;
         let resumable = init["agentCapabilities"]["loadSession"] == true;
+        if let Some(method) = sign_in(&config, &env, &init) {
+            session
+                .call("authenticate", json!({ "methodId": method }))
+                .await?;
+        }
         session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
         let mut cwd = json!({ "cwd": work, "mcpServers": [] });
         // The notes tools, when the owner allows AI access: this binary's `mcp`. The machine's
@@ -201,5 +210,59 @@ impl Session {
         }
         session.set_state(SessionState::Working);
         Ok(session)
+    }
+}
+
+/// The sign-in method to choose after `initialize`: the configured one, when the agent offers it
+/// and the session holds the login's key. A sign-in kept in a file (agy's Google one) is read at
+/// start, with no method chosen.
+fn sign_in<'a>(
+    config: &'a AgentConfig,
+    env: &BTreeMap<String, String>,
+    init: &Value,
+) -> Option<&'a str> {
+    let key = config.login.as_ref().and_then(|l| l.token_env.as_ref());
+    if key.is_some_and(|name| !env.contains_key(name)) {
+        return None;
+    }
+    let offered = init["authMethods"].as_array()?;
+    let method = config.authenticate.as_deref();
+    method.filter(|method| offered.iter().any(|m| m["id"] == *method))
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    fn agent(method: Option<&str>, key: Option<&str>) -> AgentConfig {
+        AgentConfig {
+            name: "Antigravity".into(),
+            command: vec!["agy".into()],
+            ask_mode: None,
+            authenticate: method.map(Into::into),
+            env: Default::default(),
+            login: Some(crate::state::LoginConfig {
+                token_env: key.map(Into::into),
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn signs_in_with_an_offered_method_only_when_the_session_has_the_key() {
+        let init =
+            json!({ "authMethods": [{ "id": "oauth-personal" }, { "id": "gemini-api-key" }] });
+        let keyed = BTreeMap::from([("GEMINI_API_KEY".to_owned(), "made-up".to_owned())]);
+        let none = BTreeMap::new();
+        let gemini = agent(Some("gemini-api-key"), Some("GEMINI_API_KEY"));
+        assert_eq!(sign_in(&gemini, &keyed, &init), Some("gemini-api-key"));
+        // Signed in with Google: the file is read at start, and no method is chosen.
+        assert_eq!(sign_in(&gemini, &none, &init), None);
+        assert_eq!(
+            sign_in(&agent(Some("other"), Some("GEMINI_API_KEY")), &keyed, &init),
+            None
+        );
+        assert_eq!(sign_in(&agent(None, None), &none, &init), None);
+        assert_eq!(sign_in(&gemini, &keyed, &json!({})), None);
     }
 }

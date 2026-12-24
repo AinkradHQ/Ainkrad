@@ -20,6 +20,7 @@ struct StepsCard: View {
     /// It waits for your answer, in the box below.
     let waitingForYou: Bool
     @State private var open: Set<String> = []
+    @State private var showsAll = false
 
     private var steps: [SessionTimeline.Step] { rows.compactMap(\.step) }
 
@@ -33,11 +34,25 @@ struct StepsCard: View {
                     return (step, ask)
                 }, uniquingKeysWith: { _, last in last })
             let stepIDs = Set(steps.map(\.id))
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+            let first = showsAll ? 0 : ThreadBlock.firstShown(rows)
+            if first > 0 {
+                let hidden = rows[..<first].count { $0.step != nil }
+                Button("Show \(hidden) earlier \(hidden == 1 ? "step" : "steps")") {
+                    withAnimation(Motion.out(Motion.ui)) { showsAll = true }
+                }
+                .buttonStyle(CoreQuietPressStyle())
+                .coreFont(size: MacTextSize.meta)
+                .foregroundStyle(GlassInk.secondary)
+            }
+            ForEach(Array(rows.enumerated()).dropFirst(first), id: \.offset) { index, row in
                 switch row {
                 case .ask(let ask) where ask.stepID.map(stepIDs.contains) == true: EmptyView()
+                case .thought: EmptyView()
                 case .step(let step):
-                    StepRow(step: step, answer: answers[step.id], open: open.contains(step.id)) {
+                    StepRow(
+                        step: step, answer: answers[step.id], thought: thought(before: index),
+                        open: open.contains(step.id)
+                    ) {
                         withAnimation(Motion.out(Motion.ui)) {
                             if open.contains(step.id) { open.remove(step.id) } else { open.insert(step.id) }
                         }
@@ -61,10 +76,12 @@ struct StepsCard: View {
                     Text("Working for \(CoreFormat.span(worked(until: now)))")
                 }
             } else {
+                let count = steps.count == 1 ? "1 step" : "\(steps.count) steps"
+                let seconds = worked(until: span.upperBound)
                 Text(
-                    worked(until: span.upperBound) >= 1
-                        ? "Worked for \(CoreFormat.span(worked(until: span.upperBound)))"
-                        : steps.count == 1 ? "1 step" : "\(steps.count) steps")
+                    seconds < 1
+                        ? count
+                        : "Worked for \(CoreFormat.span(seconds))" + (steps.count > 1 ? " · \(count)" : ""))
             }
             Spacer(minLength: Space.s2)
             if !diffs.isEmpty {
@@ -78,6 +95,12 @@ struct StepsCard: View {
 }
 
 extension StepsCard {
+    /// What it thought just before the row at `index`.
+    fileprivate func thought(before index: Int) -> String? {
+        guard index > 0, case .thought(let text) = rows[index - 1] else { return nil }
+        return text
+    }
+
     /// Seconds of work from the start until `end`, without the time it waited for you.
     fileprivate func worked(until end: Date) -> Int {
         max(0, Int(end.timeIntervalSince(span.lowerBound) - waited))
@@ -114,6 +137,8 @@ private struct StepRow: View {
     let step: SessionTimeline.Step
     /// Your answer, when it asked before this step.
     var answer: SessionTimeline.Ask?
+    /// What it thought before it.
+    var thought: String?
     let open: Bool
     let toggle: () -> Void
 
@@ -142,9 +167,13 @@ private struct StepRow: View {
             }
             .buttonStyle(CoreQuietPressStyle())
             .disabled(!expandable)
-            .help(expandable ? (open ? "Hide the details" : "Show the details") : step.title)
+            .help(expandable ? (open ? "Hide the details" : "Show the details") : StepText.title(step))
             if open {
                 VStack(alignment: .leading, spacing: Space.s2) {
+                    if let thought {
+                        Text(thought).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                            .textSelection(.enabled)
+                    }
                     if let command = step.command {
                         Text("$ \(command)").coreFont(size: MacTextSize.meta, design: .monospaced)
                             .foregroundStyle(GlassInk.secondary).textSelection(.enabled)
@@ -164,5 +193,7 @@ private struct StepRow: View {
         }
     }
 
-    private var expandable: Bool { step.command != nil || !step.diffs.isEmpty || StepText.output(step) != nil }
+    private var expandable: Bool {
+        thought != nil || step.command != nil || !step.diffs.isEmpty || StepText.output(step) != nil
+    }
 }

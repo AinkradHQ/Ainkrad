@@ -1,6 +1,6 @@
 //! Agents a machine is missing, installed into its own folder with no administrator rights: a
 //! pinned Node from nodejs.org (checked against the checksum built in here), then the agent's
-//! pinned npm package.
+//! pinned npm package, or for Antigravity its pinned `agy` build from Google.
 //! Everything lives in `<state>/tools`, which every agent finds first on its `PATH`.
 
 use std::fs;
@@ -38,12 +38,40 @@ const NODE_SHA256: &[(&str, &str)] = &[
     ),
 ];
 
-/// What installs each agent the machine knows: Node first, then these npm packages. Claude Code
-/// and Codex start through `npx`, which fetches their ACP adapter, so Node is all they need.
+/// The `agy` every Antigravity install uses, then updated by agy itself. A new one takes each
+/// build's `url` and `sha512` from Google's manifests (`<AGY_MANIFESTS>/<platform>.json`).
+const AGY: &str = "1.6.4-4620199824064512";
+/// `agy`'s build for each platform (Node's names, see [`platform`]): its file in Google's bucket,
+/// whose folder takes `arm` for `arm64`, and its checksum.
+const AGY_BUILDS: &[(&str, &str, &str)] = &[
+    (
+        "darwin-arm64",
+        "cli_mac_arm64",
+        "e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9",
+    ),
+    (
+        "darwin-x64",
+        "cli_mac_x64",
+        "722eef2cb110c311eda0ea161cc87234d87591f52c3af3c87f4f1c64071fd4cbcf273ac4f4670f06d2f17dfc2dfaa493c0eccf3b672d58e97453da4eddc68d3e",
+    ),
+    (
+        "linux-arm64",
+        "cli_linux_arm64",
+        "4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265",
+    ),
+    (
+        "linux-x64",
+        "cli_linux_x64",
+        "ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272",
+    ),
+];
+
+/// The npm packages each agent the machine can install needs after Node; None for one it can't.
+/// Claude Code and Codex start through `npx`, which fetches their ACP adapter, so Node is all they
+/// need. Antigravity (`gemini`) has none: [`install`] downloads its one binary, with no Node.
 pub fn packages(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
-        "claude" | "codex" => Some(&[]),
-        "gemini" => Some(&["@google/gemini-cli@0.74.1"]),
+        "claude" | "codex" | "gemini" => Some(&[]),
         "opencode" => Some(&["opencode-ai@1.19.6"]),
         _ => None,
     }
@@ -64,7 +92,11 @@ pub fn path() -> String {
 }
 
 fn with_tools(tools: &Path, inherited: &str) -> String {
-    let own = [tools.join("npm/bin"), tools.join("node/bin")];
+    let own = [
+        tools.join("bin"),
+        tools.join("npm/bin"),
+        tools.join("node/bin"),
+    ];
     let own = own.iter().map(|dir| dir.display().to_string());
     own.chain((!inherited.is_empty()).then(|| inherited.to_owned()))
         .collect::<Vec<_>>()
@@ -79,6 +111,9 @@ pub fn install(agent: &str, tools: &Path) -> Result<(), String> {
     let packages = packages(agent).ok_or_else(|| format!("Ainkrad can't install `{agent}`."))?;
     let _one = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     fs::create_dir_all(tools).map_err(|e| format!("Couldn't make {}: {e}", tools.display()))?;
+    if agent == "gemini" {
+        return agy(tools);
+    }
     let node = node(tools)?;
     for package in packages {
         let npm = node.join("npm");
@@ -106,6 +141,57 @@ pub fn install(agent: &str, tools: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// `agy` in `tools/bin`, from the pinned build; agy keeps itself up to date after.
+fn agy(tools: &Path) -> Result<(), String> {
+    let (folder, file, sum) = agy_build().ok_or("Antigravity has no build for this computer.")?;
+    let archive = get(&format!(
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/{AGY}/{folder}/{file}.tar.gz"
+    ))?;
+    if sha512(&archive) != sum {
+        return Err("Antigravity's download doesn't match its checksum.".into());
+    }
+    let bin = tools.join("bin");
+    fs::create_dir_all(&bin).map_err(|e| format!("Couldn't make {}: {e}", bin.display()))?;
+    let saved = tools.join("agy.tar.gz");
+    fs::write(&saved, &archive).map_err(|e| format!("Couldn't save Antigravity: {e}"))?;
+    // The archive holds one file, `antigravity`.
+    let tar = Command::new("tar")
+        .arg("-xzf")
+        .arg(&saved)
+        .arg("-C")
+        .arg(&bin)
+        .arg("antigravity")
+        .status();
+    let _ = fs::remove_file(&saved);
+    if !tar.is_ok_and(|status| status.success()) {
+        return Err("Couldn't unpack Antigravity.".into());
+    }
+    fs::rename(bin.join("antigravity"), bin.join("agy"))
+        .map_err(|e| format!("Couldn't put Antigravity in place: {e}"))
+}
+
+/// This computer's `agy` build: its folder and file in Google's bucket, and its checksum.
+fn agy_build() -> Option<(String, &'static str, &'static str)> {
+    let platform = platform()?;
+    let (_, file, sum) = AGY_BUILDS.iter().find(|(name, ..)| *name == platform)?;
+    Some((platform.replace("arm64", "arm"), *file, *sum))
+}
+
+/// This computer as Node names it (`darwin-arm64`, `linux-x64`); None for one Ainkrad doesn't serve.
+fn platform() -> Option<String> {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => return None,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        _ => return None,
+    };
+    Some(format!("{os}-{arch}"))
 }
 
 /// Node's `bin` folder in `tools`, downloaded the first time.
@@ -141,17 +227,7 @@ fn node(tools: &Path) -> Result<PathBuf, String> {
 
 /// Node's name for this computer, like `darwin-arm64`, and its build's checksum.
 fn node_build() -> Option<(&'static str, &'static str)> {
-    let os = match std::env::consts::OS {
-        "macos" => "darwin",
-        "linux" => "linux",
-        _ => return None,
-    };
-    let arch = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "x64",
-        _ => return None,
-    };
-    let platform = format!("{os}-{arch}");
+    let platform = platform()?;
     NODE_SHA256
         .iter()
         .copied()
@@ -177,7 +253,15 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes)
+    hex(&aws_lc_rs::digest::SHA256, bytes)
+}
+
+fn sha512(bytes: &[u8]) -> String {
+    hex(&aws_lc_rs::digest::SHA512, bytes)
+}
+
+fn hex(algorithm: &'static aws_lc_rs::digest::Algorithm, bytes: &[u8]) -> String {
+    aws_lc_rs::digest::digest(algorithm, bytes)
         .as_ref()
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -191,19 +275,29 @@ mod tests {
     #[test]
     fn the_tools_come_first_on_path() {
         let path = with_tools(Path::new("/m/tools"), "/usr/bin:/bin");
-        assert_eq!(path, "/m/tools/npm/bin:/m/tools/node/bin:/usr/bin:/bin");
-        assert_eq!(with_tools(Path::new("/t"), ""), "/t/npm/bin:/t/node/bin");
+        assert_eq!(
+            path,
+            "/m/tools/bin:/m/tools/npm/bin:/m/tools/node/bin:/usr/bin:/bin"
+        );
+        assert_eq!(
+            with_tools(Path::new("/t"), ""),
+            "/t/bin:/t/npm/bin:/t/node/bin"
+        );
     }
 
     #[test]
     fn this_computer_has_a_pinned_node() {
         let (_, sum) = node_build().unwrap();
         assert_eq!(sum.len(), 64);
+        let (folder, file, sum) = agy_build().unwrap();
+        assert_eq!(sum.len(), 128);
+        // Google's folders say `arm` where its files and Node say `arm64`.
+        assert!(!folder.ends_with("arm64") && file.starts_with("cli_"));
     }
 
     #[test]
     fn only_known_agents_install() {
-        assert_eq!(packages("gemini"), Some(&["@google/gemini-cli@0.74.1"][..]));
+        assert_eq!(packages("gemini"), Some(&[][..]));
         assert_eq!(packages("claude"), Some(&[][..]));
         assert_eq!(packages("my-own-agent"), None);
         assert_eq!(
@@ -212,20 +306,22 @@ mod tests {
         );
     }
 
-    /// The real thing: Node from nodejs.org, then Gemini CLI from npm. Needs the network:
-    /// `ak test runner install_for_real -- --ignored`.
+    /// The real thing: Node from nodejs.org, then OpenCode from npm, and agy from Google. Needs
+    /// the network: `ak test runner install_for_real -- --ignored`.
     #[test]
-    #[ignore = "downloads Node and an npm package"]
+    #[ignore = "downloads Node, an npm package and agy"]
     fn install_for_real() {
         let root = tempfile::tempdir().unwrap();
         let tools = root.path().join("tools");
-        install("gemini", &tools).unwrap();
-        let version = Command::new(tools.join("npm/bin/gemini"))
-            .arg("--version")
-            .env("PATH", with_tools(&tools, "/usr/bin:/bin"))
-            .output()
-            .unwrap();
-        assert!(version.status.success(), "{version:?}");
+        for (agent, program) in [("opencode", "npm/bin/opencode"), ("gemini", "bin/agy")] {
+            install(agent, &tools).unwrap();
+            let version = Command::new(tools.join(program))
+                .arg("--version")
+                .env("PATH", with_tools(&tools, "/usr/bin:/bin"))
+                .output()
+                .unwrap();
+            assert!(version.status.success(), "{agent}: {version:?}");
+        }
         // Node is kept: a second agent installs without downloading it again.
         install("claude", &tools).unwrap();
     }

@@ -15,10 +15,12 @@ public final class SessionHistories {
 
     public subscript(id: String) -> SessionTimeline? { timelines[id] }
 
-    /// Loads a session's history, unless it is loaded already. Live rows that arrive meanwhile are kept.
+    /// Loads a session's history, unless it is loaded already. Live rows that arrive meanwhile are kept: the history
+    /// folds apart, in order, and each page shows with those rows on top.
     public func open(_ id: String, using connection: CoreConnection) async throws(CoreError) {
         guard !loaded.contains(id) else { return }
         if timelines[id] == nil { timelines[id] = SessionTimeline() }
+        var history = SessionTimeline()
         var after = 0
         while true {
             let from = after
@@ -27,8 +29,9 @@ public final class SessionHistories {
             }
             for row in page.updates {
                 // A row this build can't read at all is skipped; the timeline already tolerates unknown kinds.
-                if let row = try? SessionUpdateRow(row) { timelines[id]?.apply(row) }
+                if let row = try? SessionUpdateRow(row) { history.apply(row) }
             }
+            timelines[id] = history.adding(liveFrom: timelines[id] ?? SessionTimeline())
             guard let next = page.next else { break }
             after = next
         }

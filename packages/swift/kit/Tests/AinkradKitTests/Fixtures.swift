@@ -108,6 +108,6 @@ func sse(_ seq: Int) -> String {
     return "event: session.updated\nid: \(seq)\ndata: \(event)\n\n"
 }
 
-func connection(_ transport: ScriptedTransport, token: String = "ak_app_test") throws -> CoreConnection {
+func connection(_ transport: some ClientTransport, token: String = "ak_app_test") throws -> CoreConnection {
     CoreConnection(endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: token, transport: transport)
 }

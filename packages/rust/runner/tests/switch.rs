@@ -56,6 +56,8 @@ async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
         name: "Fake".into(),
         command: vec!["sh".into(), "-c".into(), command],
         ask_mode: None,
+        authenticate: None,
+        env: Default::default(),
         login: None,
     };
     let config = Config {

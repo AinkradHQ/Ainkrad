@@ -16,9 +16,39 @@ enum StepText {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
-    /// The agent's title, or the kind's verb and the first path when it sent none.
+    /// The agent's title, or the kind's verb and the file when it sent none, or only its tool's bare name ("read",
+    /// "glob": OpenCode's).
     static func title(_ step: SessionTimeline.Step) -> String {
-        step.title.isEmpty ? [verb(step.kind), step.paths.first].compactMap { $0 }.joined(separator: " ") : step.title
+        if let tool = tool(step.title) { return tool }
+        // Antigravity names a file step "File README.md": the kind's verb says more.
+        let named = step.title.hasPrefix("File ") && file(step) != nil
+        let bare = step.kind != .execute && !step.title.contains(" ") && step.title == step.title.lowercased()
+        guard step.title.isEmpty || bare || named else { return step.title }
+        if let file = file(step) { return "\(verb(step.kind)) \(file)" }
+        return step.kind == .search ? "Searched files" : verb(step.kind)
+    }
+
+    /// A tool call ("MCP Tool get_issue" from Antigravity, "mcp__jira__get_issue" from Claude) as a sentence; nil
+    /// for any other title. The machine already names its own notes tools.
+    private static func tool(_ title: String) -> String? {
+        let name: String
+        if title.hasPrefix("MCP Tool ") {
+            name = String(title.dropFirst("MCP Tool ".count))
+        } else if title.hasPrefix("mcp__"), let last = title.components(separatedBy: "__").last, !last.isEmpty {
+            name = last
+        } else {
+            return nil
+        }
+        return "Used \(name.replacingOccurrences(of: "_", with: " "))"
+    }
+
+    /// The file a file step works on, by name. A command's or a search's location is its working folder (an AI
+    /// Session's is named for the session), which says nothing.
+    private static func file(_ step: SessionTimeline.Step) -> String? {
+        switch step.kind {
+        case .read, .edit, .delete, .move: step.paths.first.map { ($0 as NSString).lastPathComponent }
+        default: nil
+        }
     }
 
     /// The size of edits: added and removed lines, summed.
@@ -47,11 +77,9 @@ enum StepText {
             let total = counts(step.diffs)
             return "+\(total.added) −\(total.removed)"
         }
+        guard let file = file(step) else { return nil }
         if step.paths.count > 1 { return "\(step.paths.count) files" }
-        if let path = step.paths.first, !step.title.contains((path as NSString).lastPathComponent) {
-            return (path as NSString).lastPathComponent
-        }
-        return nil
+        return title(step).contains(file) ? nil : file
     }
 
     static func symbol(_ kind: SessionTimeline.StepKind) -> String {
