@@ -44,6 +44,7 @@ struct ControlTests {
 
     @Test func sendKeyDecidesWhatSends() {
         #expect(CoreSendKey.return.sends([]) && !CoreSendKey.return.sends(.shift))
+        #expect(!CoreSendKey.return.sends(.option))
         #expect(CoreSendKey.commandReturn.sends(.command) && !CoreSendKey.commandReturn.sends([]))
         #expect(CoreSendKey.commandReturn.keys == "⌘↩")
     }
