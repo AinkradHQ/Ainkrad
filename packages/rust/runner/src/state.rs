@@ -79,6 +79,8 @@ command = ["agy", "login", "--no-browser"]
 command_home_env = "HOME"
 # Its token file's name changes between versions (`-unified`, `-unified-session`): all of them.
 files = [".gemini/antigravity-cli/antigravity-oauth-token*"]
+# Left empty by its login, yet a session is refused without it.
+empty_files = [".gemini/antigravity-cli/antigravity-oauth-token-unified-session"]
 env = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }
 token_env = "GEMINI_API_KEY"
 home_env = "AINKRAD_AGENT_HOME"
@@ -367,6 +369,9 @@ pub struct LoginConfig {
     /// name starts so.
     #[serde(default)]
     pub files: Vec<String>,
+    /// Empty files a session needs beside the login, made when missing: Core keeps no empty file.
+    #[serde(default)]
+    pub empty_files: Vec<String>,
     /// Variables the login command runs with.
     #[serde(default)]
     pub env: BTreeMap<String, String>,

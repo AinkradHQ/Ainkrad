@@ -137,6 +137,19 @@ pub(crate) fn apply(
             written: None,
         });
     };
+    // Empty files the agent needs beside its login, which Core doesn't keep: made if missing.
+    for path in config.login.iter().flat_map(|l| &l.empty_files) {
+        let file = folder.join(path);
+        if is_inside(path) && !file.exists() {
+            if let Some(parent) = file.parent() {
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)?;
+            }
+            private(&file, b"")?;
+        }
+    }
     let mut env = login.env.clone();
     for value in env.values() {
         redactor.known("agent_login", value);
@@ -357,6 +370,44 @@ mod tests {
         assert_eq!(on_disk(&folder), Some((None, 2)));
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
         assert!(write(&folder, &login(3, &[("../x", "y")])).is_err());
+    }
+
+    #[test]
+    fn a_session_gets_the_empty_files_its_agent_needs() {
+        let root = tempfile::tempdir().unwrap();
+        let token = ".gemini/antigravity-cli/antigravity-oauth-token-unified";
+        let empty = ".gemini/antigravity-cli/antigravity-oauth-token-unified-session";
+        let login = Login {
+            id: Some("lgn_1".to_owned().into()),
+            version: 1,
+            env: BTreeMap::new(),
+            files: BTreeMap::from([(token.into(), STANDARD.encode("made-up"))]),
+        };
+        let config = AgentConfig {
+            name: "Antigravity".into(),
+            command: vec!["true".into()],
+            ask_mode: None,
+            authenticate: None,
+            env: Default::default(),
+            login: Some(LoginConfig {
+                home_env: Some("AINKRAD_AGENT_HOME".into()),
+                empty_files: vec![empty.into(), "../outside".into()],
+                ..Default::default()
+            }),
+        };
+        let folder = root.path().join("s1");
+        apply(&folder, &config, Some(&login), false, &Redactor::new()).unwrap();
+        assert_eq!(fs::read(folder.join(empty)).unwrap(), b"");
+        let permissions = fs::metadata(folder.join(empty)).unwrap().permissions();
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o777,
+            0o600
+        );
+        assert!(!root.path().join("outside").exists());
+        // One the agent wrote since is kept.
+        fs::write(folder.join(empty), "written").unwrap();
+        apply(&folder, &config, Some(&login), true, &Redactor::new()).unwrap();
+        assert_eq!(fs::read_to_string(folder.join(empty)).unwrap(), "written");
     }
 
     #[test]
