@@ -46,7 +46,7 @@ extension View {
         coreModal(isPresented: isPresented) {
             ConfirmCard(
                 title: title, message: message,
-                choices: ConfirmChoice.confirm(
+                choices: ConfirmChoice.cancelAndConfirm(
                     confirmTitle, destructive: destructive, isPresented: isPresented, onConfirm: onConfirm),
                 cancel: { isPresented.wrappedValue = false }
             )
@@ -58,7 +58,7 @@ extension View {
 extension ConfirmChoice {
     /// Cancel, and the action. The action runs before the confirm closes: closing often clears what the action
     /// needs (the account a Log Out is for).
-    static func confirm(
+    static func cancelAndConfirm(
         _ confirmTitle: String, destructive: Bool, isPresented: Binding<Bool>, onConfirm: @escaping () -> Void
     ) -> [ConfirmChoice] {
         [

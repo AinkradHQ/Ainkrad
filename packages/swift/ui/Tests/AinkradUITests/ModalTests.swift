@@ -14,7 +14,7 @@ struct ModalTests {
         }
         let page = Page()
         let shown = Binding(get: { page.leaving != nil }, set: { if !$0 { page.leaving = nil } })
-        let choices = ConfirmChoice.confirm("Log Out", destructive: true, isPresented: shown) {
+        let choices = ConfirmChoice.cancelAndConfirm("Log Out", destructive: true, isPresented: shown) {
             if let id = page.leaving { page.loggedOut.append(id) }
         }
         choices[1].run()
