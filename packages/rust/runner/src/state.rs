@@ -64,15 +64,21 @@ home_env = "XDG_DATA_HOME"
 opencode_store = true
 
 # Google's Antigravity CLI (Gemini CLI no longer serves personal accounts). Its data goes in the
-# session's own folder, never the machine's ~/.gemini.
+# session's own folder, never the machine's ~/.gemini. Its sign-in is kept in a file there, not the
+# system keychain, so Core can carry it to every machine.
 [agents.gemini]
 name = "Antigravity"
 command = ["agy", "acp", "--gemini-dir", "${AINKRAD_AGENT_HOME}/.gemini"]
 authenticate = "gemini-api-key"
+env = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }
 
-# A Gemini API key, added in the app. agy's Google sign-in lives in the system keychain, which
-# Core can't carry to other machines.
+# A Google sign-in (the code its page shows is pasted back), or a Gemini API key added in the app.
+# `agy login` takes no folder: its HOME is the login folder.
 [agents.gemini.login]
+command = ["agy", "login", "--no-browser"]
+command_home_env = "HOME"
+files = [".gemini/antigravity-cli/antigravity-oauth-token"]
+env = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }
 token_env = "GEMINI_API_KEY"
 home_env = "AINKRAD_AGENT_HOME"
 "#;
@@ -289,9 +295,12 @@ pub struct AgentConfig {
     pub command: Vec<String>,
     /// The mode set right after a session opens, so the agent asks before acting.
     pub ask_mode: Option<String>,
-    /// The ACP sign-in method chosen right after `initialize`, when the agent offers it: agy waits
-    /// for one even with its API key set.
+    /// The ACP sign-in method chosen right after `initialize`, when the agent offers it and the
+    /// session holds the login's key (`token_env`): agy waits for one even with its API key set.
     pub authenticate: Option<String>,
+    /// Variables every session of it runs with.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
     /// How `ainkrad login <agent>` captures its login, and where a session puts it.
     #[serde(default)]
     pub login: Option<LoginConfig>,
@@ -335,6 +344,9 @@ pub struct LoginConfig {
     pub token_pattern: Option<String>,
     /// The variable pointing the agent at its login folder.
     pub home_env: Option<String>,
+    /// Also set to the login folder, for the login command only: a login that takes no folder of
+    /// its own (agy's: its HOME), while its sessions keep the machine's.
+    pub command_home_env: Option<String>,
     /// Files it writes there, kept by path.
     #[serde(default)]
     pub files: Vec<String>,

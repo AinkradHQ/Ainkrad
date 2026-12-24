@@ -23,6 +23,7 @@ fn sessions(dir: &Path) -> (Sessions, mpsc::Receiver<Up>) {
         ],
         ask_mode: (name == "claude").then(|| "default".into()),
         authenticate: None,
+        env: Default::default(),
         login: None,
     };
     let config = Config {

@@ -119,12 +119,12 @@ struct LoginDriverTests {
     }
 
     /// Antigravity's Google sign-in stays in one Mac's keychain: a Gemini API key is its login.
-    @Test func antigravityTakesAGeminiKey() {
+    @Test func antigravitySignsInWithGoogleOrTakesAGeminiKey() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(
             agent: agent, launch: { _ in FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
-        #expect(agent.name == "Antigravity" && agent.takesKey && !agent.browser)
-        #expect(flow.step == .key)
+        #expect(agent.name == "Antigravity" && agent.browser && agent.takesKey)
+        #expect(flow.step == .start)
     }
 
     @Test func openCodeTakesTheKeyOfAnyProviderItUses() async {

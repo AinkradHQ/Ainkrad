@@ -163,6 +163,60 @@ seed = {{ ".gemini/settings.json" = '{{"security":{{"auth":{{"selectedType":"oau
     assert!(!scratch.exists(), "the scratch folder stayed");
 }
 
+/// Antigravity's Google sign-in: `agy login` takes no folder, so its HOME is the login folder, and
+/// it keeps the sign-in in a file there (not the keychain), which is what Core keeps.
+#[test]
+fn a_login_with_no_folder_of_its_own_runs_with_its_home_there() {
+    // agy, made up: checks its HOME and file storage, asks for the code, writes its token file.
+    let script = r#"[ "$HOME" = "$AINKRAD_AGENT_HOME" ] || exit 9
+[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 8
+echo "Open this URL in a browser to sign in with Google:"
+echo "  https://accounts.example.com/o/oauth2/auth?x=1"
+printf 'Paste the authorization code (or full callback URL) and press Enter: '
+read -r code
+mkdir -p "$HOME/.gemini/antigravity-cli"
+printf '{"refresh_token":"%s"}' "$code" > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+echo "Signed in as dana@example.com""#;
+    let config = format!(
+        r#"[agents.gemini]
+name = "Antigravity"
+command = ["agy", "acp"]
+
+[agents.gemini.login]
+command = ["sh", "-c", {script:?}]
+command_home_env = "HOME"
+home_env = "AINKRAD_AGENT_HOME"
+files = [".gemini/antigravity-cli/antigravity-oauth-token"]
+env = {{ AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1" }}
+token_env = "GEMINI_API_KEY"
+"#
+    );
+    let (root, state) = machine("http://127.0.0.1:9", &config);
+    let scratch = root.path().join(".capture-gemini");
+    let mut asked = vec![];
+    let (value, email) =
+        ainkrad_runner::logins::capture_value_on_pty(&state, "gemini", &scratch, &[], |prompt| {
+            asked.push(format!("{prompt:?}"));
+            matches!(prompt, ainkrad_runner::logins::Prompt::Code)
+                .then(|| "4/0made-up-code".to_owned())
+        })
+        .unwrap();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(email.as_deref(), Some("dana@example.com"));
+    let ainkrad_protocol::api::LoginValue::Subscription { env, files } = value else {
+        panic!("files expected")
+    };
+    // A sign-in, not a key: the key's variable stays unset.
+    assert!(env.is_empty());
+    let token = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &files[".gemini/antigravity-cli/antigravity-oauth-token"],
+    )
+    .unwrap();
+    assert_eq!(token, br#"{"refresh_token":"4/0made-up-code"}"#);
+    assert!(!scratch.exists(), "the scratch folder stayed");
+}
+
 #[tokio::test]
 async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
     let (url, core) = fake_core(vec![(200, r#"{"version":4}"#.to_owned())]);
@@ -180,6 +234,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         command: vec!["sh".into(), "-c".into(), start_agent],
         ask_mode: None,
         authenticate: None,
+        env: Default::default(),
         login: Some(LoginConfig {
             command: vec!["true".into()],
             token_env: None,

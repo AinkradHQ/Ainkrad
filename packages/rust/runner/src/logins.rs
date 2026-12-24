@@ -373,6 +373,7 @@ mod tests {
             command: vec!["true".into()],
             ask_mode: None,
             authenticate: None,
+            env: Default::default(),
             login: None,
         };
         let start = |session: &str, login: &Login| {
@@ -417,6 +418,7 @@ mod tests {
             command: vec!["true".into()],
             ask_mode: None,
             authenticate: None,
+            env: Default::default(),
             login: Some(LoginConfig {
                 command: vec![
                     fake.to_string_lossy().into_owned(),
@@ -458,6 +460,7 @@ mod tests {
             command: vec!["true".into()],
             ask_mode: None,
             authenticate: None,
+            env: Default::default(),
             login: Some(LoginConfig {
                 home_env: Some("XDG_DATA_HOME".into()),
                 optional: true,

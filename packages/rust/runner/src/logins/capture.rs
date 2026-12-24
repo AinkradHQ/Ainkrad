@@ -155,7 +155,10 @@ fn run_capture(
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit())
         .stdout(Stdio::piped());
-    if let Some(home) = &login.home_env {
+    for home in [&login.home_env, &login.command_home_env]
+        .into_iter()
+        .flatten()
+    {
         command.env(home, folder);
     }
     let mut child = command
