@@ -33,15 +33,85 @@ struct SessionThreadTests {
                 (70, "acp", edit),
             ])
             .items)
-        guard case .thought(_, _, let seconds) = blocks[1], case .steps(_, let rows, let span, _) = blocks[2] else {
+        // The thought before the first step joins its card.
+        guard blocks.count == 2, case .steps(_, let rows, let span, _) = blocks[1],
+            case .thought(let text) = rows[0]
+        else {
             Issue.record("Unexpected blocks: \(blocks)")
             return
         }
         let steps = rows.compactMap(\.step)
-        #expect(seconds == 4)
+        #expect(text == "Hmm ok")
         #expect(steps.map(\.id) == ["t1", "t2"])
-        #expect(Int(span.upperBound.timeIntervalSince(span.lowerBound)) == 64)
+        #expect(Int(span.upperBound.timeIntervalSince(span.lowerBound)) == 69)
         #expect(StepText.detail(steps[1]) == "+1 −1")
+    }
+
+    /// OpenCode thinks before every tool call and names steps by tool ("read", "glob"), with its working folder (named
+    /// for the session) as their location: one card, readable titles, no session folder on the right.
+    @Test func anAgentThatThinksBeforeEachStepStillWorksInOneCard() throws {
+        let thought = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Look around"}}"#
+        let empty = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" "}}"#
+        let work = "/home/river/.ainkrad/machine/work/ses_01MADEUP"
+        let read =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read","kind":"read","status":"completed","locations":[{"path":"\#(work)/go.mod"}]}"#
+        let glob =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t2","title":"glob","kind":"search","status":"completed","locations":[{"path":"\#(work)"}]}"#
+        let ls =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t3","title":"ls -la api/","kind":"execute","status":"completed","locations":[{"path":"\#(work)"}]}"#
+        let answer = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}"#
+        let blocks = ThreadBlock.blocks(
+            try timeline([
+                (0, "user", #"{"text":"Go"}"#), (1, "acp", thought), (2, "acp", read), (3, "acp", empty),
+                (4, "acp", glob), (5, "acp", thought), (6, "acp", ls), (7, "acp", thought), (8, "acp", answer),
+            ])
+            .items)
+        guard blocks.count == 4, case .steps(_, let rows, _, _) = blocks[1], case .thought = blocks[2],
+            case .answer = blocks[3]
+        else {
+            Issue.record("Unexpected blocks: \(blocks)")
+            return
+        }
+        let steps = rows.compactMap(\.step)
+        #expect(steps.count == 3)
+        #expect(steps.map(StepText.title) == ["Read go.mod", "Searched files", "ls -la api/"])
+        #expect(steps.map(StepText.detail) == [nil, nil, nil])
+    }
+
+    /// An answer of only whitespace between a thought and its step isn't a block, so the card stays whole.
+    @Test func aBlankAnswerBetweenAThoughtAndItsStepKeepsOneCard() throws {
+        let thought = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Next the tests"}}"#
+        let blank = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n "}}"#
+        let read = #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a.ts","kind":"read"}"#
+        let test = #"{"sessionUpdate":"tool_call","toolCallId":"t2","title":"Read b.ts","kind":"read"}"#
+        let blocks = ThreadBlock.blocks(
+            try timeline([
+                (0, "user", #"{"text":"Go"}"#), (1, "acp", read), (2, "acp", thought), (3, "acp", blank),
+                (4, "acp", test),
+            ])
+            .items)
+        guard blocks.count == 2, case .steps(_, let rows, _, _) = blocks[1] else {
+            Issue.record("Unexpected blocks: \(blocks)")
+            return
+        }
+        #expect(rows.compactMap(\.step).map(\.id) == ["t1", "t2"])
+        #expect(rows[1] == .thought("Next the tests"))
+    }
+
+    /// A long card shows its last four steps, from the thought before the first of them.
+    @Test func aLongCardShowsItsLastStepsFromTheirThought() throws {
+        let thought = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Hmm"}}"#
+        let rows = (1...7).flatMap { id in
+            [(id * 2, "acp", thought), (id * 2 + 1, "acp", #"{"sessionUpdate":"tool_call","toolCallId":"t\#(id)"}"#)]
+        }
+        guard case .steps(_, let seven, _, _) = ThreadBlock.blocks(try timeline(rows).items).first else {
+            Issue.record("expected one card")
+            return
+        }
+        #expect(ThreadBlock.firstShown(Array(seven.prefix(12))) == 0)
+        #expect(ThreadBlock.firstShown(seven) == 6)
+        #expect(seven[..<6].count { $0.step != nil } == 3)
+        #expect(ThreadBlock.firstShown(seven.filter { $0.step != nil }) == 3)
     }
 
     @Test func anOpenAskWaitsInTheComposerNotTheThread() throws {

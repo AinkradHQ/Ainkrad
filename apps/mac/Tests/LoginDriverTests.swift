@@ -118,11 +118,12 @@ struct LoginDriverTests {
         #expect(flow.step == .done && finished == 1)
     }
 
-    @Test func geminiSignsInWithGoogleOrTakesAKey() {
+    /// Antigravity signs in with Google (its page shows a code to paste back) or takes a Gemini API key.
+    @Test func antigravitySignsInWithGoogleOrTakesAGeminiKey() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(
             agent: agent, launch: { _ in FakeProcess() }, saveKey: { _ in .saved(id: "l", label: "l") }, finished: {})
-        #expect(agent.browser && agent.takesKey)
+        #expect(agent.name == "Antigravity" && agent.browser && agent.takesKey)
         #expect(flow.step == .start)
     }
 

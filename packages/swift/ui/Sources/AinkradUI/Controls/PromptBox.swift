@@ -5,8 +5,8 @@ private let editorInset: CGFloat = 5
 /// The tallest the text gets, about eight lines, before it scrolls.
 private let maxTextHeight: CGFloat = Space.s8 * 6
 
-/// Which keys send what is written in a `CorePromptBox`: Return (⇧Return makes a new line), or ⌘Return (Return makes a
-/// new line).
+/// Which keys send what is written in a `CorePromptBox`: Return (⇧Return or ⌥Return makes a new line), or ⌘Return
+/// (Return makes a new line).
 public enum CoreSendKey: String, Sendable, CaseIterable {
     case `return`, commandReturn
 
@@ -16,15 +16,15 @@ public enum CoreSendKey: String, Sendable, CaseIterable {
     /// Whether a Return pressed with `modifiers` sends.
     public func sends(_ modifiers: EventModifiers) -> Bool {
         switch self {
-        case .return: !modifiers.contains(.shift)
+        case .return: modifiers.isDisjoint(with: [.shift, .option])
         case .commandReturn: modifiers.contains(.command)
         }
     }
 }
 
 /// Where a person writes to an agent: several lines of text over a row of tools, with the send button at the right end.
-/// Return sends and ⇧Return makes a new line, or ⌘Return sends (`sendKey`). The send button dims while there is nothing to send. One field surface holds
-/// it all, so the tools read as part of the box.
+/// Return sends and ⇧Return or ⌥Return makes a new line, or ⌘Return sends (`sendKey`). The send button dims while
+/// there is nothing to send. One field surface holds it all, so the tools read as part of the box.
 public struct CorePromptBox<Tools: View, Trailing: View>: View {
     let placeholder: String
     @Binding var text: String

@@ -105,6 +105,15 @@ fn in_scratch(
             "done_when leaves the login folder: {path}"
         )));
     }
+    if let Some(path) = login
+        .files
+        .iter()
+        .find(|path| !is_inside(path.trim_end_matches('*')))
+    {
+        return Err(Error::Login(format!(
+            "A login file leaves the login folder: {path}"
+        )));
+    }
     let mut args = args.to_vec();
     args.extend_from_slice(extra);
     // On OpenCode's background service the sign-in would land in the person's own database.
@@ -155,7 +164,7 @@ fn run_capture(
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit())
         .stdout(Stdio::piped());
-    if let Some(home) = &login.home_env {
+    for home in login.homes() {
         command.env(home, folder);
     }
     let mut child = command
@@ -208,6 +217,33 @@ pub(super) fn finished(
     captured(login, printed, folder)
 }
 
+/// `pattern`'s files in `folder`: the path itself, or with a trailing `*`, every file in its folder
+/// whose name starts so (agy names its token file differently from version to version).
+fn matching(folder: &Path, pattern: &str) -> Vec<String> {
+    let Some(prefix) = pattern.strip_suffix('*') else {
+        return vec![pattern.to_owned()];
+    };
+    let (dir, start) = prefix.rsplit_once('/').unwrap_or(("", prefix));
+    let Ok(entries) = fs::read_dir(folder.join(dir)) else {
+        return vec![];
+    };
+    let mut found: Vec<String> = entries
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(start))
+        .map(|name| {
+            if dir.is_empty() {
+                name
+            } else {
+                format!("{dir}/{name}")
+            }
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 /// What a finished login left: the token it printed and the files it wrote.
 pub(super) fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Result<Captured> {
     let email = EMAIL.find(printed).map(|found| found.as_str().to_owned());
@@ -225,15 +261,66 @@ pub(super) fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Res
         env.insert(name.clone(), token.as_str().to_owned());
     }
     let mut files = BTreeMap::new();
-    for path in &login.files {
-        let bytes = fs::read(folder.join(path))
-            .map_err(|_| Error::Login(format!("The login finished, but left no {path}.")))?;
-        files.insert(path.clone(), STANDARD.encode(bytes));
+    for pattern in &login.files {
+        let found = matching(folder, pattern);
+        if found.is_empty() {
+            return Err(Error::Login(format!(
+                "The login finished, but left no {pattern}."
+            )));
+        }
+        for path in found {
+            let bytes = fs::read(folder.join(&path))
+                .map_err(|_| Error::Login(format!("The login finished, but left no {path}.")))?;
+            // An empty file holds nothing to keep (agy leaves its session file empty), and Core
+            // takes none.
+            if !bytes.is_empty() {
+                files.insert(path, STANDARD.encode(bytes));
+            }
+        }
     }
     if env.is_empty() && files.is_empty() {
-        return Err(Error::Login(
-            "The login section names no token and no files to keep.".into(),
-        ));
+        return Err(Error::Login(if login.files.is_empty() {
+            "The login section names no token and no files to keep.".into()
+        } else {
+            "The login finished, but left only empty files.".into()
+        }));
     }
     Ok((LoginValue::Subscription { env, files }, email))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trailing_star_keeps_every_file_it_starts_and_skips_folders() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("cli");
+        fs::create_dir_all(dir.join("token-folder")).unwrap();
+        for name in ["token-b", "token-a", "other"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        fs::write(folder.path().join("token-top"), "x").unwrap();
+        assert_eq!(
+            matching(folder.path(), "cli/token*"),
+            ["cli/token-a", "cli/token-b"]
+        );
+        assert_eq!(matching(folder.path(), "token*"), ["token-top"]);
+        assert_eq!(matching(folder.path(), "cli/other"), ["cli/other"]);
+        assert!(matching(folder.path(), "gone/token*").is_empty());
+    }
+
+    #[test]
+    fn a_login_that_left_only_empty_files_says_so() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("token-session"), "").unwrap();
+        let login = LoginConfig {
+            files: vec!["token*".into()],
+            ..Default::default()
+        };
+        let Err(Error::Login(why)) = captured(&login, "", folder.path()) else {
+            panic!("an empty file is no login");
+        };
+        assert_eq!(why, "The login finished, but left only empty files.");
+    }
 }
