@@ -209,6 +209,21 @@ struct SessionThreadTests {
         #expect(StepText.output(steps[0]) == "a.txt\nb.txt")
     }
 
+    @Test func toolAndFileStepsReadAsSentences() throws {
+        let rows = [
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"MCP Tool notes_search","kind":"execute"}"#,
+            #"{"sessionUpdate":"tool_call","toolCallId":"t2","title":"mcp__ainkrad__notes_read","kind":"other"}"#,
+            #"{"sessionUpdate":"tool_call","toolCallId":"t3","title":"MCP Tool open_ticket","kind":"execute"}"#,
+            #"{"sessionUpdate":"tool_call","toolCallId":"t4","title":"File README.md","kind":"read","locations":[{"path":"docs/README.md"}]}"#,
+            #"{"sessionUpdate":"tool_call","toolCallId":"t5","title":"Read lines 1-20 of a.rs","kind":"read","locations":[{"path":"a.rs"}]}"#,
+        ]
+        let steps = try timeline(rows.enumerated().map { ($0.offset, "acp", $0.element) }).steps
+        #expect(
+            steps.map(StepText.title) == [
+                "Searched your notes", "Read a note", "Used open ticket", "Read README.md", "Read lines 1-20 of a.rs",
+            ])
+    }
+
     @Test func asksSayWhatTheyWantInOneSentence() {
         #expect(Session.askLine(kind: "edit", title: "Edit README.md") == "Wants to edit README.md")
         #expect(Session.askLine(kind: "execute", title: "`npm test`") == "Wants to run a command")
