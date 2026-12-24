@@ -146,22 +146,19 @@ struct TerminalStyle: Equatable {
     var solid: Bool { look.mode == .solid }
 }
 
-/// A terminal's background as its Look (Settings → Terminals → Background), in the theme's colour: solid, or that
-/// colour over the window, frosted (Blurred) or sharp (Clear). The same three choices as every other surface.
+/// A terminal's background as its Look (Settings → Terminals → Background), in the theme's colour: every surface's
+/// fill, except that Solid is opaque, matching the cells the emulator paints itself.
 struct TerminalFill: View {
     let style: TerminalStyle
     var radius = Radius.cardMac
 
     var body: some View {
-        let shape = coreShape(radius)
         let color = TerminalColors.color(style.colors.background)
-        ZStack {
-            switch style.look.mode {
-            case .solid: shape.fill(color)
-            case .clear: shape.fill(color.opacity(style.look.opacity))
-            case .blurred:
-                shape.fill(.ultraThinMaterial).opacity(style.look.blur)
-                shape.fill(color.opacity(style.look.opacity))
+        Group {
+            if style.solid {
+                coreShape(radius).fill(color)
+            } else {
+                AppSurfaceFill(style.look, radius: radius, tint: color)
             }
         }
         .environment(\.colorScheme, style.theme.isLight ? .light : .dark)
@@ -169,7 +166,8 @@ struct TerminalFill: View {
 }
 
 /// Settings → Terminals as one `TerminalStyle`, kept current: every screen, row, empty state and preview reads it here,
-/// so a change shows everywhere at once. The size is held to Settings' range; Reduce Motion stills the blink.
+/// so a change shows everywhere at once. The size is held to Settings' range; Reduce Motion stills the blink, and
+/// Reduce Transparency makes the background solid, as on every other surface.
 @MainActor @propertyWrapper
 struct TerminalStyleSetting: DynamicProperty {
     @AppStorage(Prefs.terminalTheme) private var theme: TerminalTheme
@@ -181,6 +179,7 @@ struct TerminalStyleSetting: DynamicProperty {
     @AppStorage(Prefs.terminalOpacity) private var opacity: Double
     @AppStorage(Prefs.terminalBlur) private var blur: Double
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityReduceTransparency) private var opaque
 
     init() {}
 
@@ -188,6 +187,6 @@ struct TerminalStyleSetting: DynamicProperty {
         TerminalStyle(
             theme: theme, font: font,
             size: min(max(size, Prefs.terminalSizes.lowerBound), Prefs.terminalSizes.upperBound), cursor: cursor,
-            blink: blink && !reduce, look: CoreLook(mode: look, opacity: opacity, blur: blur))
+            blink: blink && !reduce, look: CoreLook(mode: opaque ? .solid : look, opacity: opacity, blur: blur))
     }
 }
