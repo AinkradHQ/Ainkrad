@@ -96,14 +96,14 @@ pub fn run(state: &State) -> Result<()> {
         };
         tokio::spawn(frames.take(from_core, Arc::clone(&hello) as Hello));
         let stopped = tokio::select! {
-            linked = link::run(&credentials, || hello(), down, up, Backoff::default()) => linked?,
-            _ = tokio::signal::ctrl_c() => Stopped::Shutdown,
-            _ = terminate.recv() => Stopped::Shutdown,
+            linked = link::run(&credentials, || hello(), down, up, Backoff::default()) => linked,
+            _ = tokio::signal::ctrl_c() => Ok(Stopped::Shutdown),
+            _ = terminate.recv() => Ok(Stopped::Shutdown),
         };
-        // Terminals end with the machine: nothing is left running behind it.
+        // Terminals end with the machine, however it stops: nothing is left running behind it.
         terminals.end_all();
         let _ = std::fs::remove_file(state.dir().join(crate::terminal::local::FILE));
-        match stopped {
+        match stopped? {
             Stopped::Shutdown => Ok(()),
             Stopped::Revoked => Err(Error::Revoked {
                 core: credentials.core_url.clone(),

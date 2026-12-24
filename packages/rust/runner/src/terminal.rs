@@ -20,10 +20,11 @@ use ainkrad_protocol::link::term::{
     self, Connected, Exit, Folder, MAX_PER_MACHINE, Mark, Open, Opened,
 };
 use ainkrad_protocol::link::{Down, Up};
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{MasterPty, native_pty_system};
 use rustix::process::{Pid, kill_process_group};
 use tokio::sync::mpsc;
 
+mod command;
 mod exec;
 mod folder;
 pub mod local;
@@ -32,25 +33,12 @@ mod ring;
 mod session;
 mod startup;
 
+use command::{pty_error, size};
 use exec::Files;
 use folder::resolve;
 use pump::{Cmd, Shared};
 pub(crate) use session::positive;
 use session::{reap, signal_of};
-
-/// Variables a shell inherits from the machine; everything else (tokens included) stays out.
-const ALLOWED_ENV: &[&str] = &[
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "PATH",
-    "LANG",
-    "TMPDIR",
-    "TZ",
-    "SSH_AUTH_SOCK",
-];
-/// Variable prefixes a shell inherits.
-const ALLOWED_PREFIXES: &[&str] = &["LC_", "XDG_"];
 
 /// Every terminal this machine runs.
 #[derive(Clone)]
@@ -88,9 +76,12 @@ const LOGIN_EVERY: Duration = Duration::from_millis(250);
 /// The most frames kept for a terminal still opening; later ones are dropped.
 const WAITING_FRAMES: usize = 1024;
 
+/// The most input frames queued for a shell (each at most 64 KiB); see [`Term::apply`].
+const INPUT_FRAMES: usize = 64;
+
 struct Term {
     master: Box<dyn MasterPty + Send>,
-    input: sync_mpsc::Sender<Vec<u8>>,
+    input: sync_mpsc::SyncSender<Vec<u8>>,
     /// Its ring and the local viewers' feed.
     shared: Arc<Shared>,
     cmds: mpsc::UnboundedSender<Cmd>,
@@ -136,11 +127,6 @@ impl Terminals {
             inner.ssh = path;
         }
         self
-    }
-
-    /// The machine user's shell: `$SHELL`, else `/bin/sh`.
-    pub fn login_shell() -> PathBuf {
-        std::env::var_os("SHELL").map_or_else(|| "/bin/sh".into(), PathBuf::from)
     }
 
     /// The terminals running or opening now, for `hello`.
@@ -195,14 +181,9 @@ impl Terminals {
     }
 
     /// An open terminal's output and its input, for a viewer on this computer.
-    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, sync_mpsc::Sender<Vec<u8>>)> {
-        match self
-            .inner
-            .lock()
-            .iter()
-            .find(|(term_id, _)| term_id.as_str() == id)
-        {
-            Some((_, Slot::Open(term))) => Some((Arc::clone(&term.shared), term.input.clone())),
+    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, sync_mpsc::SyncSender<Vec<u8>>)> {
+        match self.inner.lock().get(&TerminalId::parse(id)?) {
+            Some(Slot::Open(term)) => Some((Arc::clone(&term.shared), term.input.clone())),
             _ => None,
         }
     }
@@ -243,8 +224,9 @@ impl Term {
 
     fn apply(&mut self, frame: Down) {
         match frame {
+            // Core paces input: only a shell that stopped reading fills the queue; the rest is dropped.
             Down::TermInput(input) => {
-                let _ = self.input.send(input.data);
+                let _ = self.input.try_send(input.data);
             }
             Down::TermResize(resize) => {
                 let (cols, rows) = (resize.cols.max(1), resize.rows.max(1));
@@ -423,7 +405,7 @@ impl Inner {
 
         let shared = Arc::new(Shared::new());
         let (cmds, cmds_rx) = mpsc::unbounded_channel();
-        let (input, input_rx) = sync_mpsc::channel::<Vec<u8>>();
+        let (input, input_rx) = sync_mpsc::sync_channel::<Vec<u8>>(INPUT_FRAMES);
         let read = Arc::clone(&shared);
         std::thread::spawn(move || {
             let mut chunk = vec![0; 32 * 1024];
@@ -439,7 +421,6 @@ impl Inner {
             read.eof.store(true, Ordering::SeqCst);
             read.wake.notify_one();
         });
-        // ponytail: unbounded, since Core caps input at 256 KiB/s; bound it if a stuck shell matters.
         std::thread::spawn(move || {
             while let Ok(data) = input_rx.recv() {
                 if writer
@@ -511,40 +492,5 @@ impl Inner {
                 return;
             }
         }
-    }
-
-    /// `program args` in `cwd`, with the allow-listed environment.
-    fn command(&self, program: &Path, args: &[String], cwd: &Path) -> CommandBuilder {
-        let mut command = CommandBuilder::new(program);
-        command.args(args);
-        command.cwd(cwd);
-        command.env_clear();
-        for (key, value) in std::env::vars_os() {
-            let name = key.to_string_lossy();
-            if ALLOWED_ENV.contains(&name.as_ref())
-                || ALLOWED_PREFIXES.iter().any(|p| name.starts_with(p))
-            {
-                command.env(&key, value);
-            }
-        }
-        // What the machine installed itself (`tools`) comes first.
-        command.env("PATH", crate::tools::path());
-        command.env("SHELL", &self.shell);
-        command.env("TERM", "xterm-256color");
-        command.env("COLORTERM", "truecolor");
-        command
-    }
-}
-
-fn pty_error(error: impl std::fmt::Display) -> String {
-    format!("Couldn't open a terminal: {error}")
-}
-
-fn size(cols: u16, rows: u16) -> PtySize {
-    PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
     }
 }

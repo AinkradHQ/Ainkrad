@@ -175,7 +175,7 @@ fn secret() -> Result<String> {
     let mut bytes = [0u8; 24];
     aws_lc_rs::rand::fill(&mut bytes)
         .map_err(|_| Error::Login("No randomness for a password.".into()))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::text::hex(&bytes))
 }
 
 /// Writes `home`'s sign-ins to [`CREDENTIALS`] (0600), the same bytes for the same sign-ins.

@@ -41,10 +41,16 @@ pub async fn serve(terminals: Terminals, state: State, device_id: String) -> cra
     state.write_private(FILE, file.to_string().as_bytes())?;
     let bearer: Arc<str> = format!("Bearer {token}").into();
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
-        };
-        tokio::spawn(view(stream, terminals.clone(), Arc::clone(&bearer)));
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                tokio::spawn(view(stream, terminals.clone(), Arc::clone(&bearer)));
+            }
+            // Out of file descriptors, say: wait a moment rather than spin.
+            Err(error) => {
+                tracing::warn!(%error, "couldn't take a local terminal viewer");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
     }
 }
 
@@ -82,7 +88,10 @@ async fn view(stream: TcpStream, terminals: Terminals, bearer: Arc<str>) {
             },
             message = socket.next() => match message {
                 Some(Ok(Message::Binary(data))) if data.len() <= MAX_INPUT_FRAME => {
-                    if input.send(data.to_vec()).is_err() {
+                    // Waits for room: a shell that stops reading holds up this viewer's typing.
+                    let input = input.clone();
+                    let sent = tokio::task::spawn_blocking(move || input.send(data.to_vec())).await;
+                    if !matches!(sent, Ok(Ok(()))) {
                         break;
                     }
                 }
@@ -94,7 +103,7 @@ async fn view(stream: TcpStream, terminals: Terminals, bearer: Arc<str>) {
     let _ = socket.close(None).await;
 }
 
-type Attached = (Arc<Shared>, sync_mpsc::Sender<Vec<u8>>, u64);
+type Attached = (Arc<Shared>, sync_mpsc::SyncSender<Vec<u8>>, u64);
 
 /// The terminal a request names, if it carries the token and that terminal is open here.
 #[allow(clippy::result_large_err, reason = "tungstenite's own error response")]
@@ -137,5 +146,5 @@ fn frame(offset: u64, data: &[u8]) -> Message {
 fn token() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
     aws_lc_rs::rand::fill(&mut bytes).map_err(|_| std::io::Error::other("no randomness"))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(crate::text::hex(&bytes))
 }
