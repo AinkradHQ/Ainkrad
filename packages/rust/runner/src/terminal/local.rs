@@ -88,10 +88,7 @@ async fn view(stream: TcpStream, terminals: Terminals, bearer: Arc<str>) {
             },
             message = socket.next() => match message {
                 Some(Ok(Message::Binary(data))) if data.len() <= MAX_INPUT_FRAME => {
-                    // Waits for room: a shell that stops reading holds up this viewer's typing.
-                    let input = input.clone();
-                    let sent = tokio::task::spawn_blocking(move || input.send(data.to_vec())).await;
-                    if !matches!(sent, Ok(Ok(()))) {
+                    if input.send(data.to_vec()).is_err() {
                         break;
                     }
                 }
@@ -103,7 +100,7 @@ async fn view(stream: TcpStream, terminals: Terminals, bearer: Arc<str>) {
     let _ = socket.close(None).await;
 }
 
-type Attached = (Arc<Shared>, sync_mpsc::SyncSender<Vec<u8>>, u64);
+type Attached = (Arc<Shared>, sync_mpsc::Sender<Vec<u8>>, u64);
 
 /// The terminal a request names, if it carries the token and that terminal is open here.
 #[allow(clippy::result_large_err, reason = "tungstenite's own error response")]

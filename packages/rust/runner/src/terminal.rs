@@ -76,12 +76,10 @@ const LOGIN_EVERY: Duration = Duration::from_millis(250);
 /// The most frames kept for a terminal still opening; later ones are dropped.
 const WAITING_FRAMES: usize = 1024;
 
-/// The most input frames queued for a shell (each at most 64 KiB); see [`Term::apply`].
-const INPUT_FRAMES: usize = 64;
-
 struct Term {
     master: Box<dyn MasterPty + Send>,
-    input: sync_mpsc::SyncSender<Vec<u8>>,
+    /// Unbounded, never dropping a keystroke: Core paces its input, and the only other is this computer's own viewer.
+    input: sync_mpsc::Sender<Vec<u8>>,
     /// Its ring and the local viewers' feed.
     shared: Arc<Shared>,
     cmds: mpsc::UnboundedSender<Cmd>,
@@ -181,7 +179,7 @@ impl Terminals {
     }
 
     /// An open terminal's output and its input, for a viewer on this computer.
-    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, sync_mpsc::SyncSender<Vec<u8>>)> {
+    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, sync_mpsc::Sender<Vec<u8>>)> {
         match self.inner.lock().get(&TerminalId::parse(id)?) {
             Some(Slot::Open(term)) => Some((Arc::clone(&term.shared), term.input.clone())),
             _ => None,
@@ -224,9 +222,8 @@ impl Term {
 
     fn apply(&mut self, frame: Down) {
         match frame {
-            // Core paces input: only a shell that stopped reading fills the queue; the rest is dropped.
             Down::TermInput(input) => {
-                let _ = self.input.try_send(input.data);
+                let _ = self.input.send(input.data);
             }
             Down::TermResize(resize) => {
                 let (cols, rows) = (resize.cols.max(1), resize.rows.max(1));
@@ -405,7 +402,7 @@ impl Inner {
 
         let shared = Arc::new(Shared::new());
         let (cmds, cmds_rx) = mpsc::unbounded_channel();
-        let (input, input_rx) = sync_mpsc::sync_channel::<Vec<u8>>(INPUT_FRAMES);
+        let (input, input_rx) = sync_mpsc::channel::<Vec<u8>>();
         let read = Arc::clone(&shared);
         std::thread::spawn(move || {
             let mut chunk = vec![0; 32 * 1024];
