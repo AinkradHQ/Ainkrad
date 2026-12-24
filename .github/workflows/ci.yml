@@ -69,7 +69,11 @@ jobs:
     name: ${{ matrix.dir }}
     needs: repo
     if: needs.repo.outputs.matrix != '[]'
-    runs-on: ${{ matrix.os }}
+    # The Swift job runs on the owner's Mac (a self-hosted runner, label `ainkrad-mac`): GitHub's hosted Macs often go
+    # unassigned until the job is cancelled. A pull request from a fork never runs there; it keeps the hosted Mac.
+    runs-on: >-
+      ${{ matrix.os == 'macos-latest' && github.event.pull_request.head.repo.fork != true
+        && fromJson('["self-hosted", "ainkrad-mac"]') || matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -95,7 +99,7 @@ jobs:
       # and Xcode rebuild what changed, and all of it when the compiler changes. All Swift parts share the one macOS
       # job (`ak ci-matrix`).
       - name: Cache Swift builds
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         uses: actions/cache@v6
         with:
           path: |
@@ -118,9 +122,10 @@ jobs:
           # The same pnpm as packages/ts/editor's packageManager.
           version: 11.8.0
 
+      # Skipped where it's installed already (the self-hosted Mac): `brew install` would update Homebrew there.
       - name: Install XcodeGen
         if: matrix.kind == 'swift'
-        run: brew install xcodegen
+        run: command -v xcodegen || brew install xcodegen
 
       - name: Start Postgres
         if: matrix.kind == 'laravel'
