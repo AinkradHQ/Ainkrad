@@ -200,7 +200,6 @@ private struct MarkdownBlockView: View {
 
     /// Bold, italics, `code` and links inside a line; plain text if it doesn't parse.
     private func inline(_ text: String) -> Text { Text(MarkdownBlock.inlineText(text)) }
-
 }
 
 extension MarkdownBlock {
@@ -213,7 +212,7 @@ extension MarkdownBlock {
         for run in parsed.runs {
             guard let link = run.link, !["http", "https", "mailto"].contains(link.scheme ?? "") else { continue }
             parsed[run.range].link = nil
-            parsed[run.range].inlinePresentationIntent = .code
+            parsed[run.range].inlinePresentationIntent = (run.inlinePresentationIntent ?? []).union(.code)
         }
         return parsed
     }

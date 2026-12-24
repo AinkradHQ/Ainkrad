@@ -11,6 +11,9 @@ struct MarkdownTests {
         let runs = line.runs.filter { $0.link != nil || $0.inlinePresentationIntent == InlinePresentationIntent.code }
         #expect(runs.map { String(line[$0.range].characters) } == ["README.md", "ci", "site"])
         #expect(runs.map { $0.link?.absoluteString } == [nil, nil, "https://example.com"])
+        // A bold link stays bold.
+        let bold = MarkdownBlock.inlineText("**[b.rs](file:///w/b.rs)**").runs.first?.inlinePresentationIntent
+        #expect(bold == [.code, .stronglyEmphasized])
     }
 
     @Test func listsParagraphsAndCodeSplitIntoBlocks() {
