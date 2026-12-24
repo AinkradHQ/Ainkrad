@@ -19,7 +19,7 @@ import SwiftUI
 ///   `rename:<name>` (the inline rename), `open:addMachine`, `open:revoke:<app name>`.
 /// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
 ///   them; `settings:login:<agent>` and `settings:github` open the login sheets (`settings:loginprovider:<id>`
-///   picks OpenCode's provider, `settings:loginstep:token` moves GitHub's to its token); `settings:scroll:<card>` scrolls to a
+///   picks OpenCode's provider, `settings:loginstep:token` / `:code` moves GitHub's to its token or a made-up device code); `settings:scroll:<card>` scrolls to a
 ///   card (`agents`, `github`, `reset`, `unlock`…).
 /// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
 ///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off), `termstat:` (every terminal
@@ -83,6 +83,9 @@ enum DebugSnapshot {
                             settings.logins.loginSheet?.providerID = String(value.dropFirst("loginprovider:".count))
                         } else if value == "loginstep:token" {
                             settings.gitHub.useToken()
+                        } else if value == "loginstep:code" {
+                            settings.gitHub.gitHubSheet = .code(
+                                "WDJB-MJHT", URL(string: "https://github.com/login/device"))
                         } else if value.hasPrefix("scroll:") {
                             shell.settings.scrollTarget = String(value.dropFirst("scroll:".count))
                         } else if let page = SettingsPage(rawValue: value) {
