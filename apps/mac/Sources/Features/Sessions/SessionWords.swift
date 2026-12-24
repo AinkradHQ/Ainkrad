@@ -40,7 +40,10 @@ enum PlainError {
             ("isn't installed", "The agent isn't installed on that machine."),
             ("didn't answer within", "The agent took too long to start. Try again."),
             ("worktree", "The machine couldn't make a working copy of the project."),
-            ("authentication", "The machine couldn't sign in to the repository."),
+            // Git's own words: an agent's provider says "authentication" too, about its key.
+            ("authentication failed for '", "The machine couldn't sign in to the repository."),
+            ("could not read username", "The machine couldn't sign in to the repository."),
+            ("authentication", "The agent's account was refused. Check it in Settings → Logins."),
             ("could not read from remote", "The machine couldn't reach the repository."),
             ("no space left", "That machine is out of disk space."),
             ("stopped while starting", "The agent quit while starting. Try again."),
