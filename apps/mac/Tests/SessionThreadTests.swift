@@ -33,15 +33,49 @@ struct SessionThreadTests {
                 (70, "acp", edit),
             ])
             .items)
-        guard case .thought(_, _, let seconds) = blocks[1], case .steps(_, let rows, let span, _) = blocks[2] else {
+        // The thought before the first step joins its card.
+        guard blocks.count == 2, case .steps(_, let rows, let span, _) = blocks[1],
+            case .thought(let text, let seconds) = rows[0]
+        else {
             Issue.record("Unexpected blocks: \(blocks)")
             return
         }
         let steps = rows.compactMap(\.step)
-        #expect(seconds == 4)
+        #expect(text == "Hmm ok" && seconds == 4)
         #expect(steps.map(\.id) == ["t1", "t2"])
-        #expect(Int(span.upperBound.timeIntervalSince(span.lowerBound)) == 64)
+        #expect(Int(span.upperBound.timeIntervalSince(span.lowerBound)) == 69)
         #expect(StepText.detail(steps[1]) == "+1 −1")
+    }
+
+    /// OpenCode thinks before every tool call and names steps by tool ("read", "glob"), with its working folder (named
+    /// for the session) as their location: one card, readable titles, no session folder on the right.
+    @Test func anAgentThatThinksBeforeEachStepStillWorksInOneCard() throws {
+        let thought = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Look around"}}"#
+        let empty = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" "}}"#
+        let work = "/home/river/.ainkrad/machine/work/ses_01MADEUP"
+        let read =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read","kind":"read","status":"completed","locations":[{"path":"\#(work)/go.mod"}]}"#
+        let glob =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t2","title":"glob","kind":"search","status":"completed","locations":[{"path":"\#(work)"}]}"#
+        let ls =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t3","title":"ls -la api/","kind":"execute","status":"completed","locations":[{"path":"\#(work)"}]}"#
+        let answer = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}"#
+        let blocks = ThreadBlock.blocks(
+            try timeline([
+                (0, "user", #"{"text":"Go"}"#), (1, "acp", thought), (2, "acp", read), (3, "acp", empty),
+                (4, "acp", glob), (5, "acp", thought), (6, "acp", ls), (7, "acp", thought), (8, "acp", answer),
+            ])
+            .items)
+        guard blocks.count == 4, case .steps(_, let rows, _, _) = blocks[1], case .thought = blocks[2],
+            case .answer = blocks[3]
+        else {
+            Issue.record("Unexpected blocks: \(blocks)")
+            return
+        }
+        let steps = rows.compactMap(\.step)
+        #expect(steps.count == 3)
+        #expect(steps.map(StepText.title) == ["Read go.mod", "Searched files", "ls -la api/"])
+        #expect(steps.map(StepText.detail) == [nil, nil, nil])
     }
 
     @Test func anOpenAskWaitsInTheComposerNotTheThread() throws {

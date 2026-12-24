@@ -18,6 +18,8 @@ enum ThreadBlock: Identifiable, Equatable {
     enum Work: Equatable {
         case step(SessionTimeline.Step)
         case ask(SessionTimeline.Ask)
+        /// What it thought before the next step: shown in that step's details, not as a row of its own.
+        case thought(text: String, seconds: Int)
 
         var step: SessionTimeline.Step? { if case .step(let step) = self { step } else { nil } }
     }
@@ -39,16 +41,33 @@ enum ThreadBlock: Identifiable, Equatable {
 
     static func blocks(_ items: [SessionTimeline.Item]) -> [ThreadBlock] {
         var blocks: [ThreadBlock] = []
+        // A thought waits to see what follows: before a step it joins that step's card (agents like OpenCode think
+        // before every tool call, and a row each split the work into a card per step); otherwise it stands alone.
+        var held: (item: SessionTimeline.Item, text: String)?
+        func release() {
+            guard let thought = held else { return }
+            held = nil
+            blocks.append(.thought(id: thought.item.id, text: thought.text, seconds: seconds(thought.item)))
+        }
         for item in items {
+            if case .thought = item.content {} else if case .step = item.content {} else { release() }
             switch item.content {
             case .user(let text): blocks.append(.you(id: item.id, text: text))
             case .message(let message):
                 guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 blocks.append(.answer(id: item.id, text: message.text))
             case .thought(let message):
-                let seconds = Int(item.updatedAt.timeIntervalSince(item.at).rounded())
-                blocks.append(.thought(id: item.id, text: message.text, seconds: seconds))
-            case .step(let step): add(.step(step), item, waited: 0, to: &blocks)
+                release()
+                let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { held = (item, text) }
+            case .step(let step):
+                if let thought = held {
+                    held = nil
+                    add(
+                        .thought(text: thought.text, seconds: seconds(thought.item)), thought.item, waited: 0,
+                        to: &blocks)
+                }
+                add(.step(step), item, waited: 0, to: &blocks)
             // An open ask waits in the composer, where the answer is typed; the card keeps the answered ones as rows,
             // and the time it waited for you doesn't count as work.
             case .ask(let ask) where !ask.isOpen:
@@ -65,7 +84,12 @@ enum ThreadBlock: Identifiable, Equatable {
             case .note(let text): blocks.append(.note(id: item.id, Note(kind: .quiet, text: text)))
             }
         }
+        release()
         return blocks
+    }
+
+    private static func seconds(_ item: SessionTimeline.Item) -> Int {
+        Int(item.updatedAt.timeIntervalSince(item.at).rounded())
     }
 
     /// Adds a row to the steps card at the end, or starts one.

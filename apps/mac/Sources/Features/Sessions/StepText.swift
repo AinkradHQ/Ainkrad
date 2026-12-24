@@ -16,9 +16,22 @@ enum StepText {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
-    /// The agent's title, or the kind's verb and the first path when it sent none.
+    /// The agent's title, or the kind's verb and the file when it sent none, or only its tool's bare name ("read",
+    /// "glob": OpenCode's).
     static func title(_ step: SessionTimeline.Step) -> String {
-        step.title.isEmpty ? [verb(step.kind), step.paths.first].compactMap { $0 }.joined(separator: " ") : step.title
+        let bare = step.kind != .execute && !step.title.contains(" ") && step.title == step.title.lowercased()
+        guard step.title.isEmpty || bare else { return step.title }
+        if let file = file(step) { return "\(verb(step.kind)) \(file)" }
+        return step.kind == .search ? "Searched files" : verb(step.kind)
+    }
+
+    /// The file a file step works on, by name. A command's or a search's location is its working folder (an AI
+    /// Session's is named for the session), which says nothing.
+    private static func file(_ step: SessionTimeline.Step) -> String? {
+        switch step.kind {
+        case .read, .edit, .delete, .move: step.paths.first.map { ($0 as NSString).lastPathComponent }
+        default: nil
+        }
     }
 
     /// The size of edits: added and removed lines, summed.
@@ -47,11 +60,9 @@ enum StepText {
             let total = counts(step.diffs)
             return "+\(total.added) −\(total.removed)"
         }
+        guard let file = file(step) else { return nil }
         if step.paths.count > 1 { return "\(step.paths.count) files" }
-        if let path = step.paths.first, !step.title.contains((path as NSString).lastPathComponent) {
-            return (path as NSString).lastPathComponent
-        }
-        return nil
+        return title(step).contains(file) ? nil : file
     }
 
     static func symbol(_ kind: SessionTimeline.StepKind) -> String {
