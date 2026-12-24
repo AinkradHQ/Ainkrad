@@ -23,8 +23,8 @@ public enum CoreSendKey: String, Sendable, CaseIterable {
 }
 
 /// Where a person writes to an agent: several lines of text over a row of tools, with the send button at the right end.
-/// Return sends and ⇧Return or ⌥Return makes a new line, or ⌘Return sends (`sendKey`). The send button dims while there is nothing to send. One field surface holds
-/// it all, so the tools read as part of the box.
+/// Return sends and ⇧Return or ⌥Return makes a new line, or ⌘Return sends (`sendKey`). The send button dims while
+/// there is nothing to send. One field surface holds it all, so the tools read as part of the box.
 public struct CorePromptBox<Tools: View, Trailing: View>: View {
     let placeholder: String
     @Binding var text: String
