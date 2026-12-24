@@ -4,9 +4,6 @@ import SwiftUI
 
 /// The column a row's symbol sits in, so the titles line up.
 private let symbolColumn: CGFloat = 16
-/// A longer run shows only its last steps until you ask for the rest.
-private let longRun = 6
-private let shownOfLongRun = 4
 /// The tallest an edit's diff and a command's output get before they scroll.
 private let diffHeight: CGFloat = 240
 private let outputHeight: CGFloat = 200
@@ -37,7 +34,7 @@ struct StepsCard: View {
                     return (step, ask)
                 }, uniquingKeysWith: { _, last in last })
             let stepIDs = Set(steps.map(\.id))
-            let first = firstShown
+            let first = showsAll ? 0 : ThreadBlock.firstShown(rows)
             if first > 0 {
                 let hidden = rows[..<first].count { $0.step != nil }
                 Button("Show \(hidden) earlier \(hidden == 1 ? "step" : "steps")") {
@@ -98,17 +95,9 @@ struct StepsCard: View {
 }
 
 extension StepsCard {
-    /// The first row shown: a long run starts at its fourth-last step (with the thought before it).
-    fileprivate var firstShown: Int {
-        guard !showsAll, steps.count > longRun else { return 0 }
-        let stepRows = rows.indices.filter { rows[$0].step != nil }
-        let start = stepRows[stepRows.count - shownOfLongRun]
-        return start > 0 && { if case .thought = rows[start - 1] { true } else { false } }() ? start - 1 : start
-    }
-
     /// What it thought just before the row at `index`.
     fileprivate func thought(before index: Int) -> String? {
-        guard index > 0, case .thought(let text, _) = rows[index - 1] else { return nil }
+        guard index > 0, case .thought(let text) = rows[index - 1] else { return nil }
         return text
     }
 
