@@ -117,7 +117,7 @@ echo "Signed in"
 sleep 600"#;
     let config = format!(
         r#"[agents.gemini]
-name = "Gemini CLI"
+name = "A screen that stays open"
 command = ["gemini", "--acp"]
 
 [agents.gemini.login]

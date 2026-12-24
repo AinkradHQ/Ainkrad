@@ -172,6 +172,9 @@ impl State {
                 if let (toml::Value::Table(agent), Some(toml::Value::Table(default))) =
                     (agent, known.get(id))
                 {
+                    if is_retired(id, agent) {
+                        *agent = default.clone();
+                    }
                     fill_missing(agent, default);
                 }
             }
@@ -313,6 +316,18 @@ impl AgentConfig {
     }
 }
 
+/// An agent as an older default wrote it, untouched (its name and command as shipped): the current
+/// default replaces it. Gemini CLI no longer serves personal accounts; Antigravity took its place.
+fn is_retired(id: &str, agent: &toml::Table) -> bool {
+    let command: Option<Vec<&str>> = agent
+        .get("command")
+        .and_then(toml::Value::as_array)
+        .map(|args| args.iter().filter_map(toml::Value::as_str).collect());
+    id == "gemini"
+        && agent.get("name").and_then(toml::Value::as_str) == Some("Gemini CLI")
+        && command.as_deref() == Some(&["gemini", "--acp"][..])
+}
+
 /// Adds the keys of `defaults` that `table` lacks, table by table; what `table` has stays.
 fn fill_missing(table: &mut toml::Table, defaults: &toml::Table) {
     for (key, default) in defaults {
@@ -408,6 +423,31 @@ command = ["mine"]
         assert!(
             !config.agents.contains_key("claude"),
             "a removed agent stays removed"
+        );
+    }
+
+    #[test]
+    fn a_stock_gemini_cli_becomes_antigravity() {
+        let root = tempfile::tempdir().unwrap();
+        let state = State::at(root.path().join("machine"));
+        fs::create_dir_all(state.dir()).unwrap();
+        let old = r#"[agents.gemini]
+name = "Gemini CLI"
+command = ["gemini", "--acp"]
+[agents.gemini.login]
+command = ["gemini"]
+home_env = "GEMINI_CLI_HOME"
+files = [".gemini/oauth_creds.json"]
+"#;
+        fs::write(state.config_path(), old).unwrap();
+        let gemini = &state.config().unwrap().agents["gemini"];
+        assert_eq!(gemini.name, "Antigravity");
+        assert_eq!(gemini.command[0], "agy");
+        let login = gemini.login.as_ref().unwrap();
+        assert_eq!(login.command, ["agy", "login", "--no-browser"]);
+        assert_eq!(
+            login.files,
+            [".gemini/antigravity-cli/antigravity-oauth-token"]
         );
     }
 
