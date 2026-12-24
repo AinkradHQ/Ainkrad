@@ -246,7 +246,9 @@ struct TerminalScreenTests: TerminalFixtures {
         let item = try #require(model.item("trm_9"))
         #expect(Cover(item: item, link: nil) == .ended(TerminalExit(reason: "exited", code: 1)))
         let hosting = NSHostingView(
+            // Settings → Terminals from the scratch defaults, not the test host's (a see-through look there paints no well).
             rootView: TerminalWell(item: item).environment(model).environment(ShellModel(defaults: scratch.defaults))
+                .defaultAppStorage(scratch.defaults)
                 .frame(width: 900, height: 600))
         hosting.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
         hosting.layoutSubtreeIfNeeded()
