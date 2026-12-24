@@ -1,9 +1,18 @@
+import Foundation
 import Testing
 
 @testable import AinkradUI
 
 /// Agent answers parse into the blocks the conversation draws.
 struct MarkdownTests {
+    @Test func fileLinksReadAsCodeAndWebLinksStayLinks() {
+        let line = MarkdownBlock.inlineText(
+            "See [README.md](file:///w/README.md), [ci](.github/ci.yml) and [site](https://example.com)")
+        let runs = line.runs.filter { $0.link != nil || $0.inlinePresentationIntent == InlinePresentationIntent.code }
+        #expect(runs.map { String(line[$0.range].characters) } == ["README.md", "ci", "site"])
+        #expect(runs.map { $0.link?.absoluteString } == [nil, nil, "https://example.com"])
+    }
+
     @Test func listsParagraphsAndCodeSplitIntoBlocks() {
         let text = """
             In this repo:
