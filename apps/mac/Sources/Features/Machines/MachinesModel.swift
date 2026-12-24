@@ -283,7 +283,7 @@ extension MachinesModel {
                 agents: [
                     agent("claude", "Claude Code", true), agent("codex", "Codex", true),
                     .init(
-                        id: "gemini", name: "Gemini CLI", ready: false, error: "Not installed on this machine.",
+                        id: "gemini", name: "Antigravity", ready: false, error: "Not installed on this machine.",
                         installable: true),
                     .init(
                         id: "opencode", name: "OpenCode", ready: false, error: "Not installed on this machine.",

@@ -48,6 +48,8 @@ async fn each_agent_is_ready_or_says_why_not() {
         name: "Agent".into(),
         command,
         ask_mode: None,
+        authenticate: None,
+        env: Default::default(),
         login: None,
     };
     let agents = BTreeMap::from([

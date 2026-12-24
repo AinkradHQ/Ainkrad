@@ -28,6 +28,8 @@ fn machine(max_sessions: usize) -> Machine {
             format!("{fixtures}/{script}.jsonl"),
         ],
         ask_mode: ask_mode.map(Into::into),
+        authenticate: None,
+        env: Default::default(),
         login: None,
     };
     let config = Config {
@@ -41,6 +43,8 @@ fn machine(max_sessions: usize) -> Machine {
                     name: "Broken".into(),
                     command: vec!["/no/such/agent".into()],
                     ask_mode: None,
+                    authenticate: None,
+                    env: Default::default(),
                     login: None,
                 },
             ),
