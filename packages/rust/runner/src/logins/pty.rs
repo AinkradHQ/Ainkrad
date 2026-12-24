@@ -54,10 +54,7 @@ pub(super) fn run_on_pty(
         .stdin(tty.try_clone().map_err(pty)?)
         .stdout(tty.try_clone().map_err(pty)?)
         .stderr(tty);
-    for home in [&login.home_env, &login.command_home_env]
-        .into_iter()
-        .flatten()
-    {
+    for home in login.homes() {
         command.env(home, folder);
     }
     // Its own process group, so stopping it stops whatever it started too.

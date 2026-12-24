@@ -4,7 +4,6 @@
 //! session opens and the agent doesn't say it is logged out within 3 s. The hello carries the
 //! result, so the app only offers agents that work and can say why the others don't.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -140,7 +139,16 @@ async fn check(config: &AgentConfig, cwd: &Path, log: &Path) -> Result<Offers, F
         why: format!("Couldn't make a folder to try it in: {e}"),
         missing: false,
     })?;
-    let mut agent = match Agent::spawn(&config.command, cwd, &BTreeMap::new(), log) {
+    // What a session sets too: the agent's own variables, and its home in the folder it's tried in.
+    let mut env = config.env.clone();
+    if let Some(home) = config
+        .login
+        .as_ref()
+        .and_then(|login| login.home_env.clone())
+    {
+        env.insert(home, cwd.display().to_string());
+    }
+    let mut agent = match Agent::spawn(&config.command, cwd, &env, log) {
         Ok(agent) => agent,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let program = config.command.first().map_or("", String::as_str);

@@ -41,10 +41,11 @@ const NODE_SHA256: &[(&str, &str)] = &[
 /// The `agy` every Antigravity install uses, then updated by agy itself. A new one takes each
 /// build's `url` and `sha512` from Google's manifests (`<AGY_MANIFESTS>/<platform>.json`).
 const AGY: &str = "1.6.4-4620199824064512";
-/// `agy`'s build for each platform, by its folder and file in Google's bucket, and its checksum.
+/// `agy`'s build for each platform (Node's names, see [`platform`]): its file in Google's bucket,
+/// whose folder takes `arm` for `arm64`, and its checksum.
 const AGY_BUILDS: &[(&str, &str, &str)] = &[
     (
-        "darwin-arm",
+        "darwin-arm64",
         "cli_mac_arm64",
         "e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9",
     ),
@@ -54,7 +55,7 @@ const AGY_BUILDS: &[(&str, &str, &str)] = &[
         "722eef2cb110c311eda0ea161cc87234d87591f52c3af3c87f4f1c64071fd4cbcf273ac4f4670f06d2f17dfc2dfaa493c0eccf3b672d58e97453da4eddc68d3e",
     ),
     (
-        "linux-arm",
+        "linux-arm64",
         "cli_linux_arm64",
         "4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265",
     ),
@@ -65,9 +66,9 @@ const AGY_BUILDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// What installs each agent the machine knows: Node first, then these npm packages. Claude Code
-/// and Codex start through `npx`, which fetches their ACP adapter, so Node is all they need;
-/// Antigravity (`gemini`) is one binary and needs no Node.
+/// The npm packages each agent the machine can install needs after Node; None for one it can't.
+/// Claude Code and Codex start through `npx`, which fetches their ACP adapter, so Node is all they
+/// need. Antigravity (`gemini`) has none: [`install`] downloads its one binary, with no Node.
 pub fn packages(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
         "claude" | "codex" | "gemini" => Some(&[]),
@@ -172,22 +173,25 @@ fn agy(tools: &Path) -> Result<(), String> {
 }
 
 /// This computer's `agy` build: its folder and file in Google's bucket, and its checksum.
-fn agy_build() -> Option<(&'static str, &'static str, &'static str)> {
+fn agy_build() -> Option<(String, &'static str, &'static str)> {
+    let platform = platform()?;
+    let (_, file, sum) = AGY_BUILDS.iter().find(|(name, ..)| *name == platform)?;
+    Some((platform.replace("arm64", "arm"), *file, *sum))
+}
+
+/// This computer as Node names it (`darwin-arm64`, `linux-x64`); None for one Ainkrad doesn't serve.
+fn platform() -> Option<String> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
         "linux" => "linux",
         _ => return None,
     };
     let arch = match std::env::consts::ARCH {
-        "aarch64" => "arm",
+        "aarch64" => "arm64",
         "x86_64" => "x64",
         _ => return None,
     };
-    let folder = format!("{os}-{arch}");
-    AGY_BUILDS
-        .iter()
-        .copied()
-        .find(|(name, ..)| *name == folder)
+    Some(format!("{os}-{arch}"))
 }
 
 /// Node's `bin` folder in `tools`, downloaded the first time.
@@ -223,17 +227,7 @@ fn node(tools: &Path) -> Result<PathBuf, String> {
 
 /// Node's name for this computer, like `darwin-arm64`, and its build's checksum.
 fn node_build() -> Option<(&'static str, &'static str)> {
-    let os = match std::env::consts::OS {
-        "macos" => "darwin",
-        "linux" => "linux",
-        _ => return None,
-    };
-    let arch = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "x64",
-        _ => return None,
-    };
-    let platform = format!("{os}-{arch}");
+    let platform = platform()?;
     NODE_SHA256
         .iter()
         .copied()
@@ -295,8 +289,10 @@ mod tests {
     fn this_computer_has_a_pinned_node() {
         let (_, sum) = node_build().unwrap();
         assert_eq!(sum.len(), 64);
-        let (.., sum) = agy_build().unwrap();
+        let (folder, file, sum) = agy_build().unwrap();
         assert_eq!(sum.len(), 128);
+        // Google's folders say `arm` where its files and Node say `arm64`.
+        assert!(!folder.ends_with("arm64") && file.starts_with("cli_"));
     }
 
     #[test]

@@ -177,6 +177,9 @@ impl State {
                 {
                     if is_retired(id, agent) {
                         *agent = default.clone();
+                    } else if program(agent) != program(default) {
+                        // The owner points it at another agent: the defaults describe this one.
+                        continue;
                     }
                     fill_missing(agent, default);
                 }
@@ -331,6 +334,12 @@ fn is_retired(id: &str, agent: &toml::Table) -> bool {
         && command.as_deref() == Some(&["gemini", "--acp"][..])
 }
 
+/// The program an agent table runs, by file name; None when it names no command.
+fn program(agent: &toml::Table) -> Option<&str> {
+    let first = agent.get("command")?.as_array()?.first()?.as_str()?;
+    Some(first.rsplit('/').next().unwrap_or(first))
+}
+
 /// Adds the keys of `defaults` that `table` lacks, table by table; what `table` has stays.
 fn fill_missing(table: &mut toml::Table, defaults: &toml::Table) {
     for (key, default) in defaults {
@@ -343,6 +352,15 @@ fn fill_missing(table: &mut toml::Table, defaults: &toml::Table) {
                 table.insert(key.clone(), default.clone());
             }
         }
+    }
+}
+
+impl LoginConfig {
+    /// The variables pointing the login command at its folder.
+    pub(crate) fn homes(&self) -> impl Iterator<Item = &String> {
+        [&self.home_env, &self.command_home_env]
+            .into_iter()
+            .flatten()
     }
 }
 
@@ -387,156 +405,4 @@ pub struct LoginConfig {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn mode(path: &Path) -> u32 {
-        fs::metadata(path).unwrap().permissions().mode() & 0o777
-    }
-
-    /// A config from an older version gets a known agent's new login settings; the owner's own
-    /// choices and agents stay as written.
-    #[test]
-    fn an_older_config_gets_new_defaults_for_known_agents() {
-        let root = tempfile::tempdir().unwrap();
-        let state = State::at(root.path().join("machine"));
-        fs::create_dir_all(state.dir()).unwrap();
-        let old = r#"
-[agents.opencode]
-name = "OpenCode"
-command = ["opencode", "acp"]
-[agents.opencode.login]
-command = ["opencode", "auth", "login"]
-[agents.gemini]
-name = "My Gemini"
-command = ["gemini", "--acp"]
-[agents.mine]
-name = "Mine"
-command = ["mine"]
-"#;
-        fs::write(state.config_path(), old).unwrap();
-        let config = state.config().unwrap();
-        assert!(
-            !config.agents["opencode"].needs_login(),
-            "free models need no account"
-        );
-        let gemini = &config.agents["gemini"];
-        assert_eq!(gemini.name, "My Gemini");
-        assert_eq!(
-            gemini.login.as_ref().unwrap().token_env.as_deref(),
-            Some("GEMINI_API_KEY")
-        );
-        assert!(config.agents["mine"].login.is_none());
-        assert!(
-            !config.agents.contains_key("claude"),
-            "a removed agent stays removed"
-        );
-    }
-
-    #[test]
-    fn a_stock_gemini_cli_becomes_antigravity() {
-        let root = tempfile::tempdir().unwrap();
-        let state = State::at(root.path().join("machine"));
-        fs::create_dir_all(state.dir()).unwrap();
-        let old = r#"[agents.gemini]
-name = "Gemini CLI"
-command = ["gemini", "--acp"]
-[agents.gemini.login]
-command = ["gemini"]
-home_env = "GEMINI_CLI_HOME"
-files = [".gemini/oauth_creds.json"]
-"#;
-        fs::write(state.config_path(), old).unwrap();
-        let gemini = &state.config().unwrap().agents["gemini"];
-        assert_eq!(gemini.name, "Antigravity");
-        assert_eq!(gemini.command[0], "agy");
-        let login = gemini.login.as_ref().unwrap();
-        assert_eq!(login.command, ["agy", "login", "--no-browser"]);
-        assert_eq!(
-            login.files,
-            [".gemini/antigravity-cli/antigravity-oauth-token*"]
-        );
-    }
-
-    #[test]
-    fn credentials_are_private_and_round_trip() {
-        let root = tempfile::tempdir().unwrap();
-        let state = State::at(root.path().join("machine"));
-        assert_eq!(state.credentials().unwrap(), None);
-
-        let credentials = Credentials {
-            core_url: "https://core.example".into(),
-            device_id: DeviceId::generate(),
-            token: "ak_run_secret".into(),
-            fingerprint: None,
-        };
-        state.save_credentials(&credentials).unwrap();
-
-        assert_eq!(state.credentials().unwrap(), Some(credentials.clone()));
-        assert_eq!(mode(state.dir()), 0o700);
-        assert_eq!(mode(&state.dir().join("credentials.json")), 0o600);
-        assert!(!format!("{credentials:?}").contains("secret"));
-    }
-
-    #[test]
-    fn a_loose_folder_is_tightened() {
-        let root = tempfile::tempdir().unwrap();
-        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
-        State::at(root.path()).ensure_config().unwrap();
-        assert_eq!(mode(root.path()), 0o700);
-    }
-
-    #[test]
-    fn the_default_config_is_written_once_and_parses() {
-        let root = tempfile::tempdir().unwrap();
-        let state = State::at(root.path());
-        assert!(state.ensure_config().unwrap());
-
-        let config = state.config().unwrap();
-        assert_eq!(config.max_sessions, 4);
-        assert_eq!(
-            config.agents.keys().collect::<Vec<_>>(),
-            ["claude", "codex", "gemini", "opencode"]
-        );
-        assert_eq!(config.agents["claude"].ask_mode.as_deref(), Some("default"));
-
-        fs::write(state.config_path(), "max_sessions = 1\n").unwrap();
-        assert!(!state.ensure_config().unwrap(), "an edited config is kept");
-        assert_eq!(state.config().unwrap().max_sessions, 1);
-    }
-
-    #[test]
-    fn slots_are_kept_in_the_config_with_its_comments() {
-        let root = tempfile::tempdir().unwrap();
-        let state = State::at(root.path());
-        state.ensure_config().unwrap();
-        state.set_max_sessions(7).unwrap();
-        let text = fs::read_to_string(state.config_path()).unwrap();
-        assert!(
-            text.contains("# AI sessions that may run at once"),
-            "{text}"
-        );
-        assert_eq!(text.matches("max_sessions").count(), 1, "{text}");
-        assert_eq!(state.config().unwrap().max_sessions, 7);
-        assert_eq!(state.config().unwrap().agents.len(), 4);
-
-        // A config without the key gets it at the top, outside every table.
-        fs::write(
-            state.config_path(),
-            "[agents.x]\nname = \"X\"\ncommand = [\"x\"]\n",
-        )
-        .unwrap();
-        state.set_max_sessions(2).unwrap();
-        assert_eq!(state.config().unwrap().max_sessions, 2);
-        assert_eq!(mode(&state.config_path()), 0o600);
-    }
-
-    #[test]
-    fn a_damaged_file_says_which() {
-        let root = tempfile::tempdir().unwrap();
-        let state = State::at(root.path());
-        fs::write(root.path().join("credentials.json"), "{").unwrap();
-        let error = state.credentials().unwrap_err().to_string();
-        assert!(error.contains("credentials.json is damaged"), "{error}");
-    }
-}
+mod tests;

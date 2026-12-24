@@ -118,7 +118,7 @@ struct LoginDriverTests {
         #expect(flow.step == .done && finished == 1)
     }
 
-    /// Antigravity's Google sign-in stays in one Mac's keychain: a Gemini API key is its login.
+    /// Antigravity signs in with Google (its page shows a code to paste back) or takes a Gemini API key.
     @Test func antigravitySignsInWithGoogleOrTakesAGeminiKey() {
         let agent = LoginAgent.named("gemini")
         let flow = LoginFlow(

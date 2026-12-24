@@ -102,6 +102,21 @@ files = ["auth.json"]
     );
 }
 
+#[test]
+fn a_login_file_outside_its_folder_is_refused_before_it_runs() {
+    let config = r#"[agents.codex]
+name = "Codex"
+command = ["true"]
+[agents.codex.login]
+command = ["true"]
+home_env = "CODEX_HOME"
+files = ["../../*"]
+"#;
+    let (_root, state) = machine("http://127.0.0.1:9", config);
+    let error = capture(&state, "codex", None).unwrap_err().to_string();
+    assert!(error.contains("leaves the login folder"), "{error}");
+}
+
 /// A login whose screen stays open once signed in, as Gemini's: its settings are written first,
 /// it runs with its variables, takes the pasted code, and ends when its file appears.
 #[test]

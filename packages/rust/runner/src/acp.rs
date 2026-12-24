@@ -21,10 +21,19 @@ pub(crate) fn kept_env() -> impl Iterator<Item = (&'static str, String)> {
 
 /// `arg` with each `${NAME}` of `env` filled in: a command in config.toml can name the session's
 /// folder (`${AINKRAD_AGENT_HOME}`) without a shell.
-fn with_vars(arg: &str, env: &BTreeMap<String, String>) -> String {
-    env.iter().fold(arg.to_owned(), |arg, (name, value)| {
+fn with_vars(arg: &str, env: &BTreeMap<String, String>) -> std::io::Result<String> {
+    let filled = env.iter().fold(arg.to_owned(), |arg, (name, value)| {
         arg.replace(&format!("${{{name}}}"), value)
-    })
+    });
+    match filled.find("${") {
+        Some(at) => Err(std::io::Error::other(format!(
+            "its command uses {}, which isn't set",
+            &filled[at..filled[at..]
+                .find('}')
+                .map_or(filled.len(), |end| at + end + 1)]
+        ))),
+        None => Ok(filled),
+    }
 }
 
 /// An agent process speaking ACP over its stdio.
@@ -48,8 +57,12 @@ impl Agent {
         if let Some(folder) = log.parent() {
             std::fs::create_dir_all(folder)?;
         }
+        let args = args
+            .iter()
+            .map(|arg| with_vars(arg, env))
+            .collect::<std::io::Result<Vec<_>>>()?;
         let mut child = tokio::process::Command::new(program)
-            .args(args.iter().map(|arg| with_vars(arg, env)))
+            .args(args)
             .current_dir(cwd)
             .env_clear()
             .envs(kept_env())
@@ -127,14 +140,15 @@ mod tests {
     #[test]
     fn a_command_names_session_variables() {
         let env = BTreeMap::from([("AINKRAD_AGENT_HOME".to_owned(), "/s/1".to_owned())]);
-        assert_eq!(
-            with_vars("${AINKRAD_AGENT_HOME}/.gemini", &env),
-            "/s/1/.gemini"
+        let filled = |arg| with_vars(arg, &env).unwrap();
+        assert_eq!(filled("${AINKRAD_AGENT_HOME}/.gemini"), "/s/1/.gemini");
+        assert_eq!(filled("$AINKRAD_AGENT_HOME"), "$AINKRAD_AGENT_HOME");
+        assert_eq!(filled("acp"), "acp");
+        // One the start doesn't set never reaches the agent as text.
+        let unset = with_vars("${AINKRAD_AGENT_HOME}/.gemini", &BTreeMap::new()).unwrap_err();
+        assert!(
+            unset.to_string().contains("${AINKRAD_AGENT_HOME}"),
+            "{unset}"
         );
-        assert_eq!(
-            with_vars("$AINKRAD_AGENT_HOME", &env),
-            "$AINKRAD_AGENT_HOME"
-        );
-        assert_eq!(with_vars("acp", &env), "acp");
     }
 }
