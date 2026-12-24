@@ -1,5 +1,8 @@
 import Foundation
+import HTTPTypes
+import OpenAPIRuntime
 import Testing
+import os
 
 @testable import AinkradKit
 
@@ -20,29 +23,40 @@ struct SessionHistoriesTests {
         #expect(message.text == "Hello")
     }
 
-    /// A live row that arrives before the history pages goes on top of them, and the thread folds in one pass.
-    @Test func aHistoryTakesTheLiveRowsThatCameFirstWithoutRefolding() throws {
-        let chunk = #"{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"w "}}"#
-        let live = SessionTimeline(rows: [
-            try row(5_001, "acp", chunk), try row(5_002, "user", #"{"text":"Next","attachments":[]}"#),
-        ])
-        var history = SessionTimeline()
-        let clock = ContinuousClock()
-        var shown = SessionTimeline()
-        let took = try clock.measure {
-            history.apply(try row(1, "user", #"{"text":"Hi","attachments":[]}"#))
-            for seq in 2...5_000 {
-                history.apply(try row(seq, "acp", chunk))
-                // A page of 500 shows with the live rows on top.
-                if seq % 500 == 0 { shown = history.adding(liveFrom: live) }
+    /// Live rows that arrive while the history loads stay on top of each page, and the page that holds one of them
+    /// shows it once.
+    @Test func openingKeepsTheLiveRowsThatCameWhileItLoaded() async throws {
+        let histories = SessionHistories()
+        let chunk = { (text: String) in
+            #"{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"\#(text)"}}"#
+        }
+        let user = { (seq: Int, text: String) in
+            #"{"seq":\#(seq),"at":"2026-12-04T14:24:00Z","kind":"user","data":{"text":"\#(text)","attachments":[]}}"#
+        }
+        let acp = { (seq: Int, text: String) in
+            #"{"seq":\#(seq),"at":"2026-12-04T14:24:00Z","kind":"acp","data":\#(chunk(text))}"#
+        }
+        let pages = [
+            #"{"updates":[\#(user(1, "Hi")),\#(acp(2, "a "))],"next":2}"#,
+            #"{"updates":[\#(acp(3, "b ")),\#(user(4, "More"))],"next":null}"#,
+        ]
+        // Seq 3 is also in the second page; seq 5 comes after the whole history.
+        let early = [
+            try update("ses_1", seq: 3, chunk("b ")),
+            try update("ses_1", seq: 5, #"{"text":"Next","attachments":[]}"#, kind: "user"),
+        ]
+        let transport = PagedTransport(pages) { page in
+            await MainActor.run {
+                if page == 0 {
+                    for event in early { histories.apply(event) }
+                } else {
+                    #expect(texts(histories["ses_1"]) == ["Hi", "a b ", "Next"])
+                }
             }
         }
-        #expect(took < .seconds(1))
-        #expect(shown.items.count == 3)
-        guard case .user("Next") = shown.items.last?.content else {
-            Issue.record("the live row should come last")
-            return
-        }
+        try await histories.open("ses_1", using: connection(transport))
+        #expect(texts(histories["ses_1"]) == ["Hi", "a b ", "More", "Next"])
+        #expect(histories.loaded.contains("ses_1"))
     }
 
     @Test func aThreadNobodyOpenedIgnoresUpdates() throws {
@@ -51,9 +65,43 @@ struct SessionHistoriesTests {
         #expect(histories["ses_2"] == nil)
     }
 
-    private func update(_ session: String, seq: Int, _ data: String) throws -> Event {
+    private func update(_ session: String, seq: Int, _ data: String, kind: String = "acp") throws -> Event {
         let json =
-            #"{"seq":\#(seq + 100),"at":"2026-12-04T10:00:00Z","kind":"session.update","subject":"\#(session)","data":{"seq":\#(seq),"at":"2026-12-04T10:00:00Z","kind":"acp","data":\#(data)}}"#
+            #"{"seq":\#(seq + 100),"at":"2026-12-04T10:00:00Z","kind":"session.update","subject":"\#(session)","data":{"seq":\#(seq),"at":"2026-12-04T10:00:00Z","kind":"\#(kind)","data":\#(data)}}"#
         return try Event(json: Data(json.utf8))
+    }
+}
+
+/// Each item's text: what you wrote, or the answer.
+private func texts(_ timeline: SessionTimeline?) -> [String] {
+    (timeline?.items ?? []).compactMap {
+        switch $0.content {
+        case .user(let text): text
+        case .message(let message): message.text
+        default: nil
+        }
+    }
+}
+
+/// A Core that answers each history request with the next page, after `before` runs with the page's index.
+private struct PagedTransport: ClientTransport {
+    let pages: [String]
+    let before: @Sendable (Int) async -> Void
+    private let sent = OSAllocatedUnfairLock(initialState: 0)
+
+    init(_ pages: [String], before: @escaping @Sendable (Int) async -> Void) {
+        self.pages = pages
+        self.before = before
+    }
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (
+        HTTPResponse, HTTPBody?
+    ) {
+        let page = sent.withLock { sent in
+            defer { sent += 1 }
+            return sent
+        }
+        await before(page)
+        return (HTTPResponse(status: .ok), HTTPBody(pages[page]))
     }
 }
