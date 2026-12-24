@@ -177,6 +177,7 @@ read -r code
 mkdir -p "$HOME/.gemini/antigravity-cli"
 printf '{"refresh_token":"%s"}' "$code" > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
 printf 'session' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"
+: > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-empty"
 printf 'not a token' > "$HOME/.gemini/antigravity-cli/settings.json"
 echo "Signed in as dana@example.com""#;
     let config = format!(
@@ -210,7 +211,8 @@ token_env = "GEMINI_API_KEY"
     };
     // A sign-in, not a key: the key's variable stays unset.
     assert!(env.is_empty());
-    // Every token file it wrote, whatever its version names it; nothing else of its folder.
+    // Every token file it wrote, whatever its version names it; nothing else of its folder, and no
+    // empty file.
     assert_eq!(
         files.keys().collect::<Vec<_>>(),
         [

@@ -265,7 +265,11 @@ pub(super) fn captured(login: &LoginConfig, printed: &str, folder: &Path) -> Res
         for path in found {
             let bytes = fs::read(folder.join(&path))
                 .map_err(|_| Error::Login(format!("The login finished, but left no {path}.")))?;
-            files.insert(path, STANDARD.encode(bytes));
+            // An empty file holds nothing to keep (agy leaves its session file empty), and Core
+            // takes none.
+            if !bytes.is_empty() {
+                files.insert(path, STANDARD.encode(bytes));
+            }
         }
     }
     if env.is_empty() && files.is_empty() {
