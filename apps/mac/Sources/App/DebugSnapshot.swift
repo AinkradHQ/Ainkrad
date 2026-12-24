@@ -297,12 +297,16 @@ enum DebugSnapshot {
                 for x in 0..<width where x0 + x < rep.pixelsWide {
                     var pixel = [Int](repeating: 0, count: 4)
                     rep.getPixel(&pixel, atX: x0 + x, y: y0 + y)
-                    // The well's background (or close to it) is where the terminal shows through.
-                    guard abs(pixel[0] - well.0) + abs(pixel[1] - well.1) + abs(pixel[2] - well.2) < 24 else {
-                        continue
-                    }
+                    // A solid terminal shows through where the window has its background (or close to it); a see-through
+                    // one tints that colour with the wallpaper, so it draws wherever it painted.
+                    guard !screen.solid || abs(pixel[0] - well.0) + abs(pixel[1] - well.1) + abs(pixel[2] - well.2) < 24
+                    else { continue }
                     var drawn = [Int](repeating: 0, count: 4)
                     picture.getPixel(&drawn, atX: x, y: y)
+                    // A see-through terminal leaves its empty cells clear: blend over what the window shows there.
+                    let alpha = drawn[3]
+                    guard alpha > 0 else { continue }
+                    for c in 0..<3 { drawn[c] += pixel[c] * (255 - alpha) / 255 }  // `picture` is premultiplied
                     drawn[3] = pixel.count > 3 ? pixel[3] : 255
                     rep.setPixel(&drawn, atX: x0 + x, y: y0 + y)
                 }

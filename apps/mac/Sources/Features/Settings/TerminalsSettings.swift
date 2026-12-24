@@ -9,6 +9,9 @@ struct TerminalsSettings: View {
     @AppStorage(Prefs.terminalSize) private var size: Int
     @AppStorage(Prefs.terminalCursor) private var cursor: CursorShape
     @AppStorage(Prefs.terminalBlink) private var blink: Bool
+    @AppStorage(Prefs.terminalLook) private var look: SurfaceMode
+    @AppStorage(Prefs.terminalOpacity) private var opacity: Double
+    @AppStorage(Prefs.terminalBlur) private var blur: Double
     @AppStorage(Prefs.startInFocus) private var startInFocus: Bool
     @AppStorage(Prefs.hideRailOnOpen) private var hideRail: Bool
     @AppStorage(Prefs.confirmEnd) private var confirmEnd: Bool
@@ -39,8 +42,16 @@ struct TerminalsSettings: View {
                 }
             }
             GlassSection(
+                "Background", sub: "The theme's colour behind the text: solid, or see-through over the window.",
+                symbol: "square.on.square", hue: .accent, index: 1
+            ) {
+                SurfaceModeTabs(mode: $look)
+            } content: {
+                if look != .solid { LookSliders(mode: look, opacity: $opacity, blur: $blur) }
+            }
+            GlassSection(
                 "Text", sub: "The font and size of terminal text", symbol: Route.terminals.symbol, hue: .accent,
-                index: 1
+                index: 2
             ) {
                 VStack(spacing: 0) {
                     CoreSettingLine("Font") {
@@ -57,7 +68,7 @@ struct TerminalsSettings: View {
             }
             GlassSection(
                 "Cursor", sub: "How the cursor looks where you type", symbol: "character.cursor.ibeam", hue: .accent,
-                index: 2
+                index: 3
             ) {
                 VStack(spacing: 0) {
                     CoreSettingLine("Style") {
@@ -70,7 +81,7 @@ struct TerminalsSettings: View {
             }
             GlassSection(
                 "Opening a terminal", sub: "How much is around a terminal when it opens",
-                symbol: "arrow.up.left.and.arrow.down.right", hue: .accent, index: 3
+                symbol: "arrow.up.left.and.arrow.down.right", hue: .accent, index: 4
             ) {
                 VStack(spacing: 0) {
                     SwitchLine(
@@ -83,7 +94,7 @@ struct TerminalsSettings: View {
             }
             GlassSection(
                 "Ending", sub: "What happens when a terminal ends or rings", symbol: "exclamationmark.triangle",
-                hue: .accent, index: 4
+                hue: .accent, index: 5
             ) {
                 VStack(spacing: 0) {
                     SwitchLine(
@@ -138,7 +149,7 @@ private struct MiniTerminal: View {
         .font(style.font.swiftUI(size))
         .padding(Space.s2h)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(TerminalColors.color(c.background), in: coreShape(Radius.control))
+        .background { TerminalFill(style: style, radius: Radius.control) }
         .accessibilityHidden(true)
     }
 

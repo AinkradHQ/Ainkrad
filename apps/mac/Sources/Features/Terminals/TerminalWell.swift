@@ -27,7 +27,7 @@ struct TerminalWell: View {
                     .onAppear { if place == .app, model.paneID == item.id { link.surface.focus() } }
                     .onChange(of: model.paneID) { _, id in if id == item.id { link.surface.focus() } }
             } else {
-                TerminalColors.color(style.colors.background)
+                Color.clear
             }
             overlay(cover, link: link)
             if let closes = item.closesAt, cover == .none {
@@ -45,7 +45,7 @@ struct TerminalWell: View {
                 .transition(.opacity)
             }
         }
-        .background(TerminalColors.color(style.colors.background), in: coreShape(Radius.cardMac))
+        .background { TerminalFill(style: style) }
         // The bell on the screen you're looking at: one soft wash, never a loop.
         .coreFlash(model.flashes[item.id], radius: Radius.cardMac)
         .clipShape(coreShape(Radius.cardMac))

@@ -75,7 +75,7 @@ struct AppSettingsPage<Content: View>: View {
     var body: some View {
         VStack(spacing: Space.s4) {
             content
-            // After every page's own sections (none has more than five), in the entrance order too.
+            // After every page's own sections (none has more than six), in the entrance order too.
             AppWindowBackgroundSection(app: app, index: 6).settingsCard("windowBackground")
         }
     }

@@ -148,29 +148,31 @@ struct FrameModifier: ViewModifier {
 public struct AppSurfaceFill: View {
     let look: CoreLook
     let radius: CGFloat
+    let tint: Color
     @Environment(\.coreSolidOnly) private var solidOnly
     @Environment(\.corePalette) private var palette
     /// The one tint every surface uses, for every mode (Ahmed, 2026-11-05: the same settings must look the same
     /// everywhere). Neutral since 2026-11-15 (Ahmed: calm, the landing page's tones): near-black at night, light grey by
     /// day, so a white card stands out on a pane.
-    private static let tint = GlassInk.adaptive(Color(hex: 0x0E0F11), day: Color(hex: 0xEEEFF2))
-    /// The Look (Settings, Appearance) as a fill.
-    public init(_ look: CoreLook, radius: CGFloat = Radius.cardMac) {
+    public static let surfaceTint = GlassInk.adaptive(Color(hex: 0x0E0F11), day: Color(hex: 0xEEEFF2))
+    /// The Look (Settings, Appearance) as a fill, in the surfaces' tint or another (a terminal's background).
+    public init(_ look: CoreLook, radius: CGFloat = Radius.cardMac, tint: Color = surfaceTint) {
         self.look = look
         self.radius = radius
+        self.tint = tint
     }
     public var body: some View {
         let shape = coreShape(radius)
         ZStack {
             if solidOnly {
-                shape.fill(Self.tint)
+                shape.fill(tint)
             } else {
                 // Blurred: the tint over frosted glass. Clear: the tint over the sky, sharp. Solid: nearly opaque.
                 if look.mode == .blurred { shape.fill(.ultraThinMaterial).opacity(look.blur) }
                 if look.mode == .solid {
-                    shape.fill(Self.tint.opacity(0.5 + look.opacity * 0.5))
+                    shape.fill(tint.opacity(0.5 + look.opacity * 0.5))
                 } else {
-                    shape.fill(Self.tint.opacity(look.opacity))
+                    shape.fill(tint.opacity(look.opacity))
                 }
             }
         }

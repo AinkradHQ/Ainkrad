@@ -131,7 +131,7 @@ struct TerminalListView: View {
                 .font(style.font.swiftUI(MacTextSize.body))
                 .padding(Space.s4)
                 .frame(width: TerminalMetrics.emptyTerm, alignment: .leading)
-                .background(TerminalColors.color(style.colors.background), in: coreShape(Radius.cardMac))
+                .background { TerminalFill(style: style) }
                 .accessibilityHidden(true)
             // In the island already: no card of its own (the mockup).
             CoreStateCard(

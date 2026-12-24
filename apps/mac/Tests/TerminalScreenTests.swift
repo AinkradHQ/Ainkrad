@@ -145,6 +145,29 @@ struct TerminalScreenTests: TerminalFixtures {
         #expect(ink > 50)
     }
 
+    /// Settings → Terminals → Background: solid paints the theme's colour; see-through leaves empty cells clear for the
+    /// fill behind, while an inverse cell still paints its own.
+    @Test(arguments: [SurfaceMode.solid, .blurred])
+    func aSeeThroughScreenLeavesEmptyCellsClear(mode: SurfaceMode) throws {
+        var style = TerminalStyle()
+        style.look = CoreLook(mode: mode, opacity: 0.5, blur: 1)
+        let surface = TerminalSurface()
+        surface.apply(style)
+        surface.container.frame = CGRect(x: 0, y: 0, width: 400, height: 160)
+        surface.container.layoutSubtreeIfNeeded()
+        surface.feed(Data("\u{1B}[7m INVERSE \u{1B}[0m\r\n".utf8), history: false)
+        let rep = try #require(
+            surface.container.snapshot().cgImage(forProposedRect: nil, context: nil, hints: nil)
+                .map(NSBitmapImageRep.init))
+        // Points to pixels at the snapshot's own scale: 2 on a Retina screen, 1 on CI's.
+        let scale = CGFloat(rep.pixelsWide) / surface.container.frame.width
+        let pixel = { (x: CGFloat, y: CGFloat) in rep.colorAt(x: Int(x * scale), y: Int(y * scale)) }
+        let empty = try #require(rep.colorAt(x: rep.pixelsWide - 20, y: rep.pixelsHigh - 20))
+        #expect(empty.alphaComponent == (mode == .solid ? 1 : 0))
+        let inverse = try #require(pixel(Space.s4 + 2, Space.s3 + 2))
+        #expect(inverse.alphaComponent == 1)
+    }
+
     @Test func replayedHistoryNeverWritesTheClipboard() {
         let board = NSPasteboard.general
         let kept = board.string(forType: .string)
@@ -226,7 +249,9 @@ struct TerminalScreenTests: TerminalFixtures {
         let item = try #require(model.item("trm_9"))
         #expect(Cover(item: item, link: nil) == .ended(TerminalExit(reason: "exited", code: 1)))
         let hosting = NSHostingView(
+            // Settings → Terminals from the scratch defaults, not the test host's (a see-through look there paints no well).
             rootView: TerminalWell(item: item).environment(model).environment(ShellModel(defaults: scratch.defaults))
+                .defaultAppStorage(scratch.defaults)
                 .frame(width: 900, height: 600))
         hosting.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
         hosting.layoutSubtreeIfNeeded()

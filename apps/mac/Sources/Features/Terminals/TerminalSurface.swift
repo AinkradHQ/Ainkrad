@@ -56,6 +56,8 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
         let colors = style.colors
         term.font = style.font.font(CGFloat(style.size))
         term.nativeBackgroundColor = TerminalColors.ns(colors.background)
+        // See-through: the text over `TerminalFill`, which SwiftUI draws behind the well.
+        term.drawsDefaultBackground = style.solid
         term.nativeForegroundColor = TerminalColors.ns(colors.text)
         term.caretColor = TerminalColors.ns(colors.cursor)
         term.installColors(
@@ -75,6 +77,7 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
             }
         term.getTerminal().setCursorStyle(shape)
         container.colors = colors
+        container.solid = style.solid
         container.needsLayout = true
     }
 
@@ -194,6 +197,8 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
 final class SurfaceContainer: NSView {
     var mode = TerminalLayoutMode.fill
     var colors: TerminalColors?
+    /// The terminal's background is solid: the well paints it. See-through, the well stays clear over `TerminalFill`.
+    var solid = true
     weak var term: TerminalView?
     weak var surface: TerminalSurface?
     override var isFlipped: Bool { true }
@@ -216,7 +221,7 @@ final class SurfaceContainer: NSView {
         let background = TerminalColors.ns(colors.background)
         switch mode {
         case .fill:
-            layer?.backgroundColor = background.cgColor
+            layer?.backgroundColor = solid ? background.cgColor : NSColor.clear.cgColor
             term.frame = CGRect(
                 x: inset.left, y: inset.top, width: bounds.width - inset.left - inset.right + strip,
                 height: bounds.height - inset.top - inset.bottom)
