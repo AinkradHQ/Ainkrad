@@ -66,6 +66,16 @@ pub fn tools() -> Value {
     ])
 }
 
+/// How a session's thread names a call to tool `name`: a past-tense sentence and its ACP kind.
+pub(crate) fn step(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "notes_search" => Some(("Searched your notes", "search")),
+        "notes_read" => Some(("Read a note", "read")),
+        "notes_write" => Some(("Wrote a note", "edit")),
+        _ => None,
+    }
+}
+
 /// `tools/call`: a tool's failure is a result with `isError`, so the agent reads it and retries;
 /// an unknown tool is a protocol error.
 pub(super) fn call(

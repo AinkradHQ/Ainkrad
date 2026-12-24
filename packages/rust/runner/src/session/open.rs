@@ -46,6 +46,7 @@ impl Session {
                 .map_err(|e| Stop::Failed(e.to_string()))?
         };
         let folder = crate::logins::folder(&shared.dir, start.session_id.as_str());
+        let login_folder = format!("{}/", folder.display());
         // Blocking: it writes files, and OpenCode's sign-in is loaded by running OpenCode.
         let applied = {
             let (config, login, machine) =
@@ -94,6 +95,7 @@ impl Session {
             config_requests: HashSet::new(),
             redactor,
             hidden: HashSet::new(),
+            login_folder,
             root: format!("{}/", work.display()),
             written: applied.written,
             switch: None,
