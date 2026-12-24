@@ -230,6 +230,10 @@ struct SessionListTests {
             PlainError.sentence("git worktree add failed: fatal: x")
                 == "The machine couldn't make a working copy of the project.")
         #expect(PlainError.sentence("Out of credits") == "Out of credits")
+        let git = "git fetch failed: fatal: Authentication failed for 'https://github.com/river/demo.git/'"
+        #expect(PlainError.sentence(git) == "The machine couldn't sign in to the repository.")
+        #expect(
+            PlainError.sentence("Authentication error: User not found.").hasPrefix("The agent's account was refused"))
         #expect(PlainError.sentence("thread 'main' panicked at src/x.rs:1: boom") == "It stopped with an error.")
         #expect(PlainError.sentence(nil) == "It stopped with an error.")
     }

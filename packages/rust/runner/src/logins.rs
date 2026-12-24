@@ -115,6 +115,16 @@ pub(crate) fn apply(
             _ => {}
         },
     }
+    // The agent's sign-in home (OpenCode's data, CODEX_HOME…) is always this session's own, even with only a key or
+    // no login: the machine's own holds sign-ins Core doesn't own, and they'd go first.
+    let home = config.login.as_ref().and_then(|l| l.home_env.clone());
+    if home.is_some() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)?;
+    }
+    let home = home.map(|name| (name, folder.to_string_lossy().into_owned()));
     let mut redactor = machine.clone();
     let stored = match fs::read(folder.join("login.json")) {
         Ok(bytes) => serde_json::from_slice::<Login>(&bytes).ok(),
@@ -122,7 +132,7 @@ pub(crate) fn apply(
     };
     let Some(login) = stored else {
         return Ok(Applied {
-            env: BTreeMap::new(),
+            env: home.into_iter().collect(),
             redactor,
             written: None,
         });
@@ -137,11 +147,7 @@ pub(crate) fn apply(
         mask_file(&mut redactor, &bytes);
         files.insert(path.clone(), bytes);
     }
-    if let Some(home) = config.login.as_ref().and_then(|l| l.home_env.clone())
-        && !files.is_empty()
-    {
-        env.insert(home, folder.to_string_lossy().into_owned());
-    }
+    env.extend(home);
     let written = Written {
         id: login.id.map(String::from),
         version: login.version,
@@ -428,8 +434,50 @@ mod tests {
         };
         let folder = root.path().join("s1");
         let applied = apply(&folder, &config, Some(&login), false, &Redactor::new()).unwrap();
-        assert!(applied.written.is_none() && applied.env.is_empty());
+        // Its own empty home, never the machine's sign-ins.
+        let home = folder.to_string_lossy().into_owned();
+        assert!(applied.written.is_none());
+        assert_eq!(
+            applied.env,
+            BTreeMap::from([("XDG_DATA_HOME".into(), home)])
+        );
         // The next start writes it again, and tries again.
         assert!(on_disk(&folder).is_none());
+    }
+
+    /// A key-only login, or none, still runs in the session's own sign-in home: with the machine's, OpenCode used its
+    /// own stored OpenRouter key over Core's (2026-12-24, "User not found").
+    #[test]
+    fn the_agent_never_reads_the_machines_own_sign_ins() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let config = AgentConfig {
+            name: "OpenCode".into(),
+            command: vec!["true".into()],
+            ask_mode: None,
+            login: Some(LoginConfig {
+                home_env: Some("XDG_DATA_HOME".into()),
+                optional: true,
+                ..Default::default()
+            }),
+        };
+        let key = Login {
+            id: Some("lgn_1".to_owned().into()),
+            version: 1,
+            env: BTreeMap::from([("OPENROUTER_API_KEY".into(), "or-made-up".into())]),
+            files: BTreeMap::new(),
+        };
+        for (session, login) in [("key", Some(&key)), ("none", None)] {
+            let folder = root.path().join(session);
+            let applied = apply(&folder, &config, login, false, &Redactor::new()).unwrap();
+            assert_eq!(
+                applied.env.get("XDG_DATA_HOME").map(String::as_str),
+                Some(folder.to_str().unwrap())
+            );
+            assert_eq!(
+                fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
     }
 }
