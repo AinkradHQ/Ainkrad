@@ -199,11 +199,22 @@ private struct MarkdownBlockView: View {
     }
 
     /// Bold, italics, `code` and links inside a line; plain text if it doesn't parse.
-    private func inline(_ text: String) -> Text {
-        let parsed =
+    private func inline(_ text: String) -> Text { Text(MarkdownBlock.inlineText(text)) }
+}
+
+extension MarkdownBlock {
+    /// The parsed line. A link to a file (an agent's `[README.md](file:///…)` or a bare path) opens nothing here,
+    /// so it reads as `code`, like the paths around it.
+    static func inlineText(_ text: String) -> AttributedString {
+        var parsed =
             (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
-        return Text(parsed)
+        for run in parsed.runs {
+            guard let link = run.link, !["http", "https", "mailto"].contains(link.scheme ?? "") else { continue }
+            parsed[run.range].link = nil
+            parsed[run.range].inlinePresentationIntent = (run.inlinePresentationIntent ?? []).union(.code)
+        }
+        return parsed
     }
 }
 

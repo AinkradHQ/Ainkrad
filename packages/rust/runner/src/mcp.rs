@@ -19,7 +19,11 @@ use crate::{Error, Result};
 
 mod tools;
 use tools::call;
+pub(crate) use tools::step;
 pub use tools::tools;
+
+/// The server's name in `session/new.mcpServers`: Claude calls its tools `mcp__lore__<tool>`.
+pub(crate) const SERVER: &str = "lore";
 
 /// Core's address.
 pub const CORE_ENV: &str = "AINKRAD_MCP_CORE_URL";
@@ -69,7 +73,7 @@ pub fn server(
         .open(&path)?
         .write_all(credentials.token.as_bytes())?;
     let entry = json!({
-        "name": "lore",
+        "name": SERVER,
         "command": exe,
         "args": ["mcp"],
         "env": [
