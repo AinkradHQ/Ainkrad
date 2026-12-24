@@ -46,14 +46,27 @@ extension View {
         coreModal(isPresented: isPresented) {
             ConfirmCard(
                 title: title, message: message,
-                choices: [
-                    ConfirmChoice("Cancel", symbol: "arrow.uturn.backward") { isPresented.wrappedValue = false },
-                    ConfirmChoice(confirmTitle, symbol: destructive ? "trash" : "checkmark", destructive: destructive) {
-                        isPresented.wrappedValue = false
-                        onConfirm()
-                    },
-                ], cancel: { isPresented.wrappedValue = false }
+                choices: ConfirmChoice.cancelAndConfirm(
+                    confirmTitle, destructive: destructive, isPresented: isPresented, onConfirm: onConfirm),
+                cancel: { isPresented.wrappedValue = false }
             )
         }
+    }
+}
+
+@MainActor
+extension ConfirmChoice {
+    /// Cancel, and the action. The action runs before the confirm closes: closing often clears what the action
+    /// needs (the account a Log Out is for).
+    static func cancelAndConfirm(
+        _ confirmTitle: String, destructive: Bool, isPresented: Binding<Bool>, onConfirm: @escaping () -> Void
+    ) -> [ConfirmChoice] {
+        [
+            ConfirmChoice("Cancel", symbol: "arrow.uturn.backward") { isPresented.wrappedValue = false },
+            ConfirmChoice(confirmTitle, symbol: destructive ? "trash" : "checkmark", destructive: destructive) {
+                onConfirm()
+                isPresented.wrappedValue = false
+            },
+        ]
     }
 }
