@@ -372,6 +372,7 @@ mod tests {
             name: "Codex".into(),
             command: vec!["true".into()],
             ask_mode: None,
+            authenticate: None,
             login: None,
         };
         let start = |session: &str, login: &Login| {
@@ -415,6 +416,7 @@ mod tests {
             name: "OpenCode".into(),
             command: vec!["true".into()],
             ask_mode: None,
+            authenticate: None,
             login: Some(LoginConfig {
                 command: vec![
                     fake.to_string_lossy().into_owned(),
@@ -455,6 +457,7 @@ mod tests {
             name: "OpenCode".into(),
             command: vec!["true".into()],
             ask_mode: None,
+            authenticate: None,
             login: Some(LoginConfig {
                 home_env: Some("XDG_DATA_HOME".into()),
                 optional: true,

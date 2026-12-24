@@ -369,7 +369,7 @@ mod list_tests {
     fn agent(installable: bool, ready: bool) -> AgentInfo {
         AgentInfo {
             id: "gemini".into(),
-            name: "Gemini CLI".into(),
+            name: "Antigravity".into(),
             ready,
             error: None,
             installable,

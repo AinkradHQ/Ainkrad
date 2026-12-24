@@ -63,20 +63,18 @@ optional = true
 home_env = "XDG_DATA_HOME"
 opencode_store = true
 
+# Google's Antigravity CLI (Gemini CLI no longer serves personal accounts). Its data goes in the
+# session's own folder, never the machine's ~/.gemini.
 [agents.gemini]
-name = "Gemini CLI"
-command = ["gemini", "--acp"]
+name = "Antigravity"
+command = ["agy", "acp", "--gemini-dir", "${AINKRAD_AGENT_HOME}/.gemini"]
+authenticate = "gemini-api-key"
 
-# Signs in with a Google account, kept as the files below; an API key, added in the app, works too.
-# Gemini's own screen stays open once signed in: the login ends when oauth_creds.json appears.
+# A Gemini API key, added in the app. agy's Google sign-in lives in the system keychain, which
+# Core can't carry to other machines.
 [agents.gemini.login]
-command = ["gemini"]
 token_env = "GEMINI_API_KEY"
-home_env = "GEMINI_CLI_HOME"
-files = [".gemini/oauth_creds.json", ".gemini/settings.json"]
-done_when = ".gemini/oauth_creds.json"
-env = { NO_BROWSER = "true" }
-seed = { ".gemini/settings.json" = '{"security":{"auth":{"selectedType":"oauth-personal"},"folderTrust":{"enabled":false}}}' }
+home_env = "AINKRAD_AGENT_HOME"
 "#;
 
 /// The state folder.
@@ -291,6 +289,9 @@ pub struct AgentConfig {
     pub command: Vec<String>,
     /// The mode set right after a session opens, so the agent asks before acting.
     pub ask_mode: Option<String>,
+    /// The ACP sign-in method chosen right after `initialize`, when the agent offers it: agy waits
+    /// for one even with its API key set.
+    pub authenticate: Option<String>,
     /// How `ainkrad login <agent>` captures its login, and where a session puts it.
     #[serde(default)]
     pub login: Option<LoginConfig>,

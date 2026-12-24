@@ -101,6 +101,11 @@ impl Session {
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;
         let resumable = init["agentCapabilities"]["loadSession"] == true;
+        if let Some(method) = sign_in(config.authenticate.as_deref(), &init) {
+            session
+                .call("authenticate", json!({ "methodId": method }))
+                .await?;
+        }
         session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
         let mut cwd = json!({ "cwd": work, "mcpServers": [] });
         // The notes tools, when the owner allows AI access: this binary's `mcp`. The machine's
@@ -201,5 +206,29 @@ impl Session {
         }
         session.set_state(SessionState::Working);
         Ok(session)
+    }
+}
+
+/// The sign-in method to choose after `initialize`: the configured one, when the agent offers it.
+fn sign_in<'a>(method: Option<&'a str>, init: &Value) -> Option<&'a str> {
+    let offered = init["authMethods"].as_array()?;
+    method.filter(|method| offered.iter().any(|m| m["id"] == *method))
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    #[test]
+    fn signs_in_only_with_a_method_the_agent_offers() {
+        let init =
+            json!({ "authMethods": [{ "id": "oauth-personal" }, { "id": "gemini-api-key" }] });
+        assert_eq!(
+            sign_in(Some("gemini-api-key"), &init),
+            Some("gemini-api-key")
+        );
+        assert_eq!(sign_in(Some("other"), &init), None);
+        assert_eq!(sign_in(None, &init), None);
+        assert_eq!(sign_in(Some("gemini-api-key"), &json!({})), None);
     }
 }

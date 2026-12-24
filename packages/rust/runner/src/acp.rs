@@ -19,6 +19,14 @@ pub(crate) fn kept_env() -> impl Iterator<Item = (&'static str, String)> {
         .filter_map(|key| std::env::var(key).ok().map(|value| (*key, value)))
 }
 
+/// `arg` with each `${NAME}` of `env` filled in: a command in config.toml can name the session's
+/// folder (`${AINKRAD_AGENT_HOME}`) without a shell.
+fn with_vars(arg: &str, env: &BTreeMap<String, String>) -> String {
+    env.iter().fold(arg.to_owned(), |arg, (name, value)| {
+        arg.replace(&format!("${{{name}}}"), value)
+    })
+}
+
 /// An agent process speaking ACP over its stdio.
 pub(crate) struct Agent {
     child: Child,
@@ -41,7 +49,7 @@ impl Agent {
             std::fs::create_dir_all(folder)?;
         }
         let mut child = tokio::process::Command::new(program)
-            .args(args)
+            .args(args.iter().map(|arg| with_vars(arg, env)))
             .current_dir(cwd)
             .env_clear()
             .envs(kept_env())
@@ -109,5 +117,24 @@ impl Drop for Agent {
             let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
         let _ = self.child.start_kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_names_session_variables() {
+        let env = BTreeMap::from([("AINKRAD_AGENT_HOME".to_owned(), "/s/1".to_owned())]);
+        assert_eq!(
+            with_vars("${AINKRAD_AGENT_HOME}/.gemini", &env),
+            "/s/1/.gemini"
+        );
+        assert_eq!(
+            with_vars("$AINKRAD_AGENT_HOME", &env),
+            "$AINKRAD_AGENT_HOME"
+        );
+        assert_eq!(with_vars("acp", &env), "acp");
     }
 }

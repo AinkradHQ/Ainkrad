@@ -22,6 +22,7 @@ fn sessions(dir: &Path) -> (Sessions, mpsc::Receiver<Up>) {
             format!("{script}/{name}.jsonl"),
         ],
         ask_mode: (name == "claude").then(|| "default".into()),
+        authenticate: None,
         login: None,
     };
     let config = Config {

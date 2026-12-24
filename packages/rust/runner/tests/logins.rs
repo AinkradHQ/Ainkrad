@@ -179,6 +179,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         name: "Codex".into(),
         command: vec!["sh".into(), "-c".into(), start_agent],
         ask_mode: None,
+        authenticate: None,
         login: Some(LoginConfig {
             command: vec!["true".into()],
             token_env: None,

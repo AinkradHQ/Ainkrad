@@ -23,8 +23,10 @@ struct LoginAgent: Identifiable, Hashable, Sendable {
         LoginAgent(
             id: "opencode", name: "OpenCode", symbol: "chevron.left.forwardslash.chevron.right",
             account: "your OpenCode account", takesKey: true, browser: false, providers: true),
+        // Antigravity (`agy`): a Gemini API key; its Google sign-in stays in one Mac's keychain.
         LoginAgent(
-            id: "gemini", name: "Gemini CLI", symbol: "sparkle", account: "your Google account", takesKey: true),
+            id: "gemini", name: "Antigravity", symbol: "sparkle", account: "your Google account", takesKey: true,
+            browser: false),
     ]
 
     static func named(_ id: String) -> LoginAgent {
