@@ -93,6 +93,7 @@ impl Session {
             asks: HashMap::new(),
             config_requests: HashSet::new(),
             redactor,
+            hidden: HashSet::new(),
             root: format!("{}/", work.display()),
             written: applied.written,
             switch: None,
