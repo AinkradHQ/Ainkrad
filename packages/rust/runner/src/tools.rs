@@ -253,19 +253,15 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    hex(&aws_lc_rs::digest::SHA256, bytes)
+    digest(&aws_lc_rs::digest::SHA256, bytes)
 }
 
 fn sha512(bytes: &[u8]) -> String {
-    hex(&aws_lc_rs::digest::SHA512, bytes)
+    digest(&aws_lc_rs::digest::SHA512, bytes)
 }
 
-fn hex(algorithm: &'static aws_lc_rs::digest::Algorithm, bytes: &[u8]) -> String {
-    aws_lc_rs::digest::digest(algorithm, bytes)
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+fn digest(algorithm: &'static aws_lc_rs::digest::Algorithm, bytes: &[u8]) -> String {
+    crate::text::hex(aws_lc_rs::digest::digest(algorithm, bytes).as_ref())
 }
 
 #[cfg(test)]

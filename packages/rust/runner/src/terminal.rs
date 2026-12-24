@@ -20,36 +20,25 @@ use ainkrad_protocol::link::term::{
     self, Connected, Exit, Folder, MAX_PER_MACHINE, Mark, Open, Opened,
 };
 use ainkrad_protocol::link::{Down, Up};
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{MasterPty, native_pty_system};
 use rustix::process::{Pid, kill_process_group};
 use tokio::sync::mpsc;
 
+mod command;
 mod exec;
 mod folder;
+pub mod local;
 mod pump;
 mod ring;
 mod session;
 mod startup;
 
+use command::{pty_error, size};
 use exec::Files;
 use folder::resolve;
 use pump::{Cmd, Shared};
 pub(crate) use session::positive;
 use session::{reap, signal_of};
-
-/// Variables a shell inherits from the machine; everything else (tokens included) stays out.
-const ALLOWED_ENV: &[&str] = &[
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "PATH",
-    "LANG",
-    "TMPDIR",
-    "TZ",
-    "SSH_AUTH_SOCK",
-];
-/// Variable prefixes a shell inherits.
-const ALLOWED_PREFIXES: &[&str] = &["LC_", "XDG_"];
 
 /// Every terminal this machine runs.
 #[derive(Clone)]
@@ -89,7 +78,10 @@ const WAITING_FRAMES: usize = 1024;
 
 struct Term {
     master: Box<dyn MasterPty + Send>,
+    /// Unbounded, never dropping a keystroke: Core paces its input, and the only other is this computer's own viewer.
     input: sync_mpsc::Sender<Vec<u8>>,
+    /// Its ring and the local viewers' feed.
+    shared: Arc<Shared>,
     cmds: mpsc::UnboundedSender<Cmd>,
     /// The shell's pid: its session and process group too.
     pid: Pid,
@@ -133,11 +125,6 @@ impl Terminals {
             inner.ssh = path;
         }
         self
-    }
-
-    /// The machine user's shell: `$SHELL`, else `/bin/sh`.
-    pub fn login_shell() -> PathBuf {
-        std::env::var_os("SHELL").map_or_else(|| "/bin/sh".into(), PathBuf::from)
     }
 
     /// The terminals running or opening now, for `hello`.
@@ -189,6 +176,14 @@ impl Terminals {
         }
         let inner = Arc::clone(&self.inner);
         tokio::spawn(async move { inner.open(open).await });
+    }
+
+    /// An open terminal's output and its input, for a viewer on this computer.
+    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, sync_mpsc::Sender<Vec<u8>>)> {
+        match self.inner.lock().get(&TerminalId::parse(id)?) {
+            Some(Slot::Open(term)) => Some((Arc::clone(&term.shared), term.input.clone())),
+            _ => None,
+        }
     }
 
     /// Ends every terminal's session; the machine is stopping. Blocks for the hangup's grace.
@@ -417,13 +412,12 @@ impl Inner {
                 let Ok(n @ 1..) = reader.read(&mut chunk) else {
                     break;
                 };
-                read.ring().push(&chunk[..n]);
+                read.push(&chunk[..n]);
                 read.wake.notify_one();
             }
             read.eof.store(true, Ordering::SeqCst);
             read.wake.notify_one();
         });
-        // ponytail: unbounded, since Core caps input at 256 KiB/s; bound it if a stuck shell matters.
         std::thread::spawn(move || {
             while let Ok(data) = input_rx.recv() {
                 if writer
@@ -448,6 +442,7 @@ impl Inner {
         }
         let me = Arc::clone(self);
         let term_id = open.term_id.clone();
+        let kept = Arc::clone(&shared);
         tokio::spawn(async move {
             pump::pump(term_id.clone(), shared, cmds_rx, me.up.clone(), pid).await;
             // Dropped outside the lock: ending its session can take a moment.
@@ -457,6 +452,7 @@ impl Inner {
         let mut term = Term {
             master: pty.master,
             input,
+            shared: kept,
             cmds,
             pid,
             size: (cols, rows),
@@ -493,40 +489,5 @@ impl Inner {
                 return;
             }
         }
-    }
-
-    /// `program args` in `cwd`, with the allow-listed environment.
-    fn command(&self, program: &Path, args: &[String], cwd: &Path) -> CommandBuilder {
-        let mut command = CommandBuilder::new(program);
-        command.args(args);
-        command.cwd(cwd);
-        command.env_clear();
-        for (key, value) in std::env::vars_os() {
-            let name = key.to_string_lossy();
-            if ALLOWED_ENV.contains(&name.as_ref())
-                || ALLOWED_PREFIXES.iter().any(|p| name.starts_with(p))
-            {
-                command.env(&key, value);
-            }
-        }
-        // What the machine installed itself (`tools`) comes first.
-        command.env("PATH", crate::tools::path());
-        command.env("SHELL", &self.shell);
-        command.env("TERM", "xterm-256color");
-        command.env("COLORTERM", "truecolor");
-        command
-    }
-}
-
-fn pty_error(error: impl std::fmt::Display) -> String {
-    format!("Couldn't open a terminal: {error}")
-}
-
-fn size(cols: u16, rows: u16) -> PtySize {
-    PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
     }
 }

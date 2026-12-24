@@ -67,6 +67,10 @@ public struct TerminalCursor: Equatable, Sendable {
 /// actor, and reconnects with backoff (0.5 s doubling to 8 s) until it is detached, the terminal ends or is gone.
 /// Typing is cut into frames of at most 32 KiB and paced under Core's 256 KiB/s input cap, so a large paste arrives
 /// whole.
+///
+/// A terminal on this computer's own machine also gets `local`: once Core's replay is over, a second socket to the
+/// machine itself streams the same output (each byte drawn once, whichever copy comes first) and takes the typing,
+/// so a key's echo never crosses the internet. Sizes and claims still go to Core, which still sees all output.
 @MainActor
 public final class TerminalAttachment {
     public typealias Opener = @Sendable (_ after: UInt64) async throws -> any TerminalSocket
@@ -79,6 +83,12 @@ public final class TerminalAttachment {
     public private(set) var lastError: String?
 
     private let open: Opener
+    private let openLocal: Opener?
+    /// The local socket while it is up: typing goes there.
+    private var localSocket: (any TerminalSocket)?
+    private var localLoop: Task<Void, Never>?
+    /// A local socket that won't open this many times in a row stays closed until Core's next attach.
+    static let localTries = 3
     private let sleep: @Sendable (Duration) async throws -> Void
     private let backoff = Backoff(min: .milliseconds(500), max: .seconds(8), stableFor: .seconds(30))
     private var socket: (any TerminalSocket)?
@@ -95,6 +105,9 @@ public final class TerminalAttachment {
     private var generation = 0
     /// Core replays from `after` first, then sends `live`: output before it is history.
     private var replaying = false
+    /// Core's last `size` said this screen sets the size. Typing that goes locally never reaches Core, so the first
+    /// local keystroke after another viewer took the size claims it back, as typing through Core would.
+    private var sizeMine = true
 
     /// The largest input frame sent (Core takes up to 64 KiB), and how much input goes per second (its cap is 256 KiB).
     static let frameLimit = 32 * 1024
@@ -103,10 +116,11 @@ public final class TerminalAttachment {
     static let mostCells = 1000
 
     public init(
-        open: @escaping Opener,
+        open: @escaping Opener, local: Opener? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.open = open
+        openLocal = local
         self.sleep = sleep
     }
 
@@ -126,6 +140,7 @@ public final class TerminalAttachment {
     /// Closes the link here; the terminal keeps running on its machine.
     public func detach() {
         finished = true
+        stopLocal()
         loop?.cancel()
         writer?.cancel()
         socket?.close()
@@ -219,6 +234,7 @@ public final class TerminalAttachment {
             }
             // A loop "Try Now" replaced leaves the new connection alone.
             guard generation == self.generation else { return }
+            stopLocal()
             socket?.close()
             socket = nil
             writer?.cancel()
@@ -247,7 +263,9 @@ public final class TerminalAttachment {
         case .live(let offset):
             replaying = false
             onEvent(.live(offset: offset))
+            startLocal()
         case .size(let cols, let rows, let mine):
+            sizeMine = mine
             onEvent(.size(cols: cols, rows: rows, mine: mine))
         case .exit(let how):
             finished = true
@@ -267,6 +285,21 @@ public final class TerminalAttachment {
             var spent = 0
             while token == writerToken, !outbox.isEmpty, let socket, !Task.isCancelled {
                 let message = outbox.removeFirst()
+                // Typing goes to this computer's machine while its socket is up; it has no cap to pace under.
+                if case .binary = message, let local = localSocket {
+                    do {
+                        try await local.send(message)
+                        if !sizeMine {
+                            sizeMine = true
+                            outbox.insert(TerminalWire.claim, at: 0)
+                        }
+                        continue
+                    } catch {
+                        // Its loop notices and reopens it; this one goes through Core.
+                        localSocket?.close()
+                        localSocket = nil
+                    }
+                }
                 let size = if case .binary(let data) = message { data.count } else { 0 }
                 if ContinuousClock.now - windowStart >= .seconds(1) {
                     windowStart = .now
@@ -284,6 +317,65 @@ public final class TerminalAttachment {
             if token == writerToken { writer = nil }
         }
     }
+}
+
+extension TerminalAttachment {
+    /// Opens the local socket from the cursor and keeps it open while Core's link holds: it feeds its output in as
+    /// Core's is, and comes back after a drop. Gives up until Core's next attach after `localTries` opens in a row
+    /// fail, or at once if not local or the machine dropped output this screen lacks.
+    private func startLocal() {
+        guard let openLocal, localLoop == nil, !finished else { return }
+        let generation = generation
+        localLoop = Task {
+            var failures = 0
+            while !finished, generation == self.generation, socket != nil, failures < Self.localTries {
+                // Only a socket that won't open counts against it; one that dropped is simply reopened.
+                var opened = false
+                do {
+                    let local = try await openLocal(cursor.next)
+                    guard !finished, generation == self.generation, socket != nil, !Task.isCancelled else {
+                        local.close()
+                        return
+                    }
+                    localSocket = local
+                    failures = 0
+                    opened = true
+                    while true {
+                        let message = try await local.receive()
+                        guard !Task.isCancelled else { return }
+                        // Only output: sizes, replays and endings are Core's to say.
+                        guard case .output(let offset, _) = TerminalWire.decode(message) else { continue }
+                        // Past the cursor: the machine no longer holds bytes this screen lacks. Core sends them.
+                        guard offset <= cursor.next else { throw TerminalNotLocal() }
+                        handle(message)
+                    }
+                } catch is TerminalNotLocal {
+                    localSocket?.close()
+                    localSocket = nil
+                    break
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if !opened { failures += 1 }
+                }
+                localSocket?.close()
+                localSocket = nil
+                try? await sleep(.seconds(2))
+            }
+            if generation == self.generation { localLoop = nil }
+        }
+    }
+
+    private func stopLocal() {
+        localLoop?.cancel()
+        localLoop = nil
+        localSocket?.close()
+        localSocket = nil
+    }
+}
+
+/// The terminal isn't on this computer's machine (or that machine isn't running): no local socket.
+public struct TerminalNotLocal: Error {
+    public init() {}
 }
 
 extension CoreConnection {
@@ -308,7 +400,7 @@ extension CoreConnection {
 }
 
 /// `URLSessionWebSocketTask` as a `TerminalSocket`.
-private actor WebSocket: TerminalSocket {
+actor WebSocket: TerminalSocket {
     nonisolated let task: URLSessionWebSocketTask
     /// The first frame, read to prove the upgrade, handed out by the first `receive`.
     private var first: TerminalMessage?

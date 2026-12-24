@@ -201,6 +201,77 @@ struct TerminalAttachmentTests {
         attachment.detach()
     }
 
+    @Test func aLocalSocketDrawsAndTypesOnceCoreIsLiveAndCoreTakesOverWhenItDrops() async throws {
+        let core = ScriptedSocket([size(80, 24, mine: true), live(0)], holdOpen: true)
+        let local = ScriptedSocket([output(0, "abc"), size(1, 1, mine: false)], holdOpen: true)
+        let locals = Opener([local])
+        let attachment = TerminalAttachment(open: Opener([core]).open, local: locals.open, sleep: { _ in })
+        var events: [TerminalEvent] = []
+        attachment.onEvent = { events.append($0) }
+        attachment.start()
+        try await until { events.contains(.output(Data("abc".utf8), history: false)) }
+        #expect(await locals.afters == [0])
+        attachment.send(Data("x".utf8))
+        try await until { await local.sent == [.binary(Data("x".utf8))] }
+        #expect(await core.sent.isEmpty)
+        // Only Core says sizes.
+        #expect(!events.contains(.size(cols: 1, rows: 1, mine: false)))
+        // The local socket drops and won't reopen: typing goes to Core.
+        await local.drop()
+        try await until { await locals.afters.count == 1 + TerminalAttachment.localTries }
+        attachment.send(Data("y".utf8))
+        try await until { await core.sent == [.binary(Data("y".utf8))] }
+        attachment.detach()
+    }
+
+    @Test func typingLocallyClaimsTheSizeBackFromCoreOnce() async throws {
+        let core = ScriptedSocket([size(80, 24, mine: false), live(0)], holdOpen: true)
+        let local = ScriptedSocket([output(0, "")], holdOpen: true)
+        let locals = Opener([local])
+        let attachment = TerminalAttachment(open: Opener([core]).open, local: locals.open, sleep: { _ in })
+        attachment.start()
+        try await until { await locals.afters == [0] }
+        attachment.send(Data("x".utf8))
+        attachment.send(Data("y".utf8))
+        try await until { await local.sent.count == 2 }
+        // Core never sees the typing, so it hears this screen took the size back, once.
+        #expect(await core.sent == [TerminalWire.claim])
+        attachment.detach()
+    }
+
+    @Test func notLocalOrOutputPastTheCursorStopsTheLocalSocketWithoutRetries() async throws {
+        for local in [Opener([], refuseFirst: TerminalNotLocal()), Opener([ScriptedSocket([output(5, "zz")])])] {
+            let core = ScriptedSocket([size(80, 24, mine: true), live(0)], holdOpen: true)
+            let attachment = TerminalAttachment(open: Opener([core]).open, local: local.open, sleep: { _ in })
+            var events: [TerminalEvent] = []
+            attachment.onEvent = { events.append($0) }
+            attachment.start()
+            try await until { await local.afters == [0] }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(await local.afters == [0])
+            #expect(!events.contains { if case .output = $0 { true } else { false } })
+            attachment.send(Data("x".utf8))
+            try await until { await core.sent == [.binary(Data("x".utf8))] }
+            attachment.detach()
+        }
+    }
+
+    #if os(macOS)
+    @Test func theLocalFileNamesItsMachineAndAnotherMachineIsNotLocal() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Asked before the machine wrote its file: the opener still exists, and says not local for now.
+        let open = TerminalLocal.opener("trm_1", machineID: "m1", folder: folder)
+        await #expect(throws: TerminalNotLocal.self) { _ = try await open(0) }
+        try Data(#"{"device_id":"m1","port":4321,"token":"t"}"#.utf8).write(to: folder.appending(path: "local.json"))
+        let found = try #require(TerminalLocal.read(folder))
+        #expect(found.deviceID == "m1" && found.port == 4321 && found.token == "t")
+        let other = TerminalLocal.opener("trm_1", machineID: "m2", folder: folder)
+        await #expect(throws: TerminalNotLocal.self) { _ = try await other(0) }
+    }
+    #endif
+
     @Test func framesDecodeAsCoreSendsThem() {
         #expect(
             TerminalWire.decode(.binary(Data([0, 0, 0, 0, 0, 0, 1, 2]) + Data("hi".utf8)))

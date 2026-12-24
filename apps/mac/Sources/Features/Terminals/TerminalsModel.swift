@@ -185,7 +185,9 @@ final class TerminalsModel {
     func link(_ id: String, in place: TerminalPlace = .app) -> TerminalLink? {
         if let link = links[place]?[id] { return link }
         guard let core = core(), place == .app || !poppedOut.contains(id) else { return nil }
-        let link = TerminalLink(id: id, open: core.terminalOpener(id), knownOffset: offset(id))
+        // A terminal on this Mac's own machine types and draws through it directly, not across the internet and back.
+        let local = item(id).map { TerminalLocal.opener(id, machineID: $0.machineID) }
+        let link = TerminalLink(id: id, open: core.terminalOpener(id), local: local, knownOffset: offset(id))
         link.onBell = { [weak self] in self?.rang(id, in: place) }
         link.onUnsent = { [weak self] in
             self?.showToast(

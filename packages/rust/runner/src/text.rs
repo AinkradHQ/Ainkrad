@@ -1,5 +1,6 @@
 //! Terminal output as plain text: what a terminal shows, without what it only draws. Used by the
-//! login on a pseudo-terminal (to spot its prompts) and by terminals (their last line).
+//! login on a pseudo-terminal (to spot its prompts) and by terminals (their last line). Also
+//! bytes as hex, for tokens and digests.
 
 use std::sync::LazyLock;
 
@@ -26,6 +27,11 @@ static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
 /// What a terminal shows of `text`.
 pub(crate) fn plain(text: &str) -> String {
     ESCAPES.replace_all(text, "").into_owned()
+}
+
+/// `bytes` as lowercase hex.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]
