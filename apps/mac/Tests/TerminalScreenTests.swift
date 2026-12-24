@@ -159,9 +159,12 @@ struct TerminalScreenTests: TerminalFixtures {
         let rep = try #require(
             surface.container.snapshot().cgImage(forProposedRect: nil, context: nil, hints: nil)
                 .map(NSBitmapImageRep.init))
+        // Points to pixels at the snapshot's own scale: 2 on a Retina screen, 1 on CI's.
+        let scale = CGFloat(rep.pixelsWide) / surface.container.frame.width
+        let pixel = { (x: CGFloat, y: CGFloat) in rep.colorAt(x: Int(x * scale), y: Int(y * scale)) }
         let empty = try #require(rep.colorAt(x: rep.pixelsWide - 20, y: rep.pixelsHigh - 20))
         #expect(empty.alphaComponent == (mode == .solid ? 1 : 0))
-        let inverse = try #require(rep.colorAt(x: Int(Space.s4) * 2 + 4, y: Int(Space.s3) * 2 + 4))
+        let inverse = try #require(pixel(Space.s4 + 2, Space.s3 + 2))
         #expect(inverse.alphaComponent == 1)
     }
 
