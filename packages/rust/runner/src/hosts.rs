@@ -38,8 +38,12 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert!(reachable(check(1, "127.0.0.1", open).await));
+        // Bound but not listening: refused, and held, so a parallel test can't take the port in between.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let closed = held.local_addr().unwrap().port();
+        assert!(!reachable(check(2, "127.0.0.1", closed).await));
         drop(listener);
-        assert!(!reachable(check(2, "127.0.0.1", open).await));
         assert!(!reachable(check(3, "no-such-host.invalid", 22).await));
     }
 }
