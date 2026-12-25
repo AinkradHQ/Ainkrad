@@ -2,8 +2,8 @@
 # install.sh downloads from: ainkrad-<os>-<arch>.tar.gz (the binary at the top level; on Linux with
 # ainkrad-core and their SHA256SUMS beside it, for `ainkrad core install`), SHA256SUMS and install.sh.
 # Releasing is pushing a v* tag that matches the workspace version in config/rust/Cargo.toml.
-# The Linux builds publish the release on their own, so a server install never waits on macOS
-# runners (GitHub runs short of them); the macOS files and their sums join it when they are built.
+# The Linux builds publish the release on their own, so a server install never waits on the macOS
+# builds, which run on the owner's Mac; the macOS files and their sums join it when they are built.
 # A pull request that changes this file runs the same build without publishing.
 name: Release
 
@@ -68,16 +68,21 @@ jobs:
           path: ainkrad-${{ matrix.asset }}.tar.gz
           if-no-files-found: error
 
+  # On the owner's Mac (GitHub runs short of hosted macOS runners); a fork's pull request stays on GitHub's.
   macos:
     name: ainkrad-${{ matrix.asset }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ github.event.pull_request.head.repo.fork == true && 'macos-15'
+        || fromJson('["self-hosted", "ainkrad-mac"]') }}
     timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: 2
     strategy:
       fail-fast: true
       matrix:
         include:
-          - { asset: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
-          - { asset: macos-x64, runner: macos-15, target: x86_64-apple-darwin }
+          - { asset: macos-arm64, target: aarch64-apple-darwin }
+          - { asset: macos-x64, target: x86_64-apple-darwin }
     steps: *build
 
   publish:
