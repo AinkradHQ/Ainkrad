@@ -132,7 +132,7 @@ enum Prefs {
 
     // MARK: Terminals
 
-    static let terminalTheme = Pref(key: "mac.terminals.theme", initial: TerminalTheme.graphite)
+    static let terminalTheme = Pref(key: "mac.terminals.theme", initial: TerminalTheme.automatic)
     static let terminalFont = Pref(key: "mac.terminals.font", initial: TerminalFont.meslo)
     static let terminalSize = Pref(key: "mac.terminals.size", initial: 12)
     static let terminalCursor = Pref(key: "mac.terminals.cursor", initial: CursorShape.block)
@@ -187,6 +187,13 @@ enum Prefs {
     static let loreSaveSettle: Duration = .milliseconds(800)
     /// A save that failed is tried again this often.
     static let loreRetryEvery: Duration = .seconds(30)
+
+    // MARK: Shell
+
+    /// The windows open on the strip, in order, and the one focused (nil for the desktop), kept across launches. The
+    /// keys predate the `mac.` names; renaming them would lose every saved strip.
+    static let strip = Pref(key: "shell.strip", initial: [String]())
+    static let stripFocus = Pref<String?>(key: "shell.stripFocus", initial: nil)
 
     // MARK: Lock
 
@@ -283,12 +290,10 @@ enum ModeChoice: String, CaseIterable, Sendable {
 
     /// The agent's mode this choice means, by its id; nil keeps the agent's own first mode (asks first).
     func pick(in modes: [Components.Schemas.Choice]) -> String? {
-        let ids = modes.map { ($0.id, $0.id.lowercased()) }
         switch self {
         case .manual: return nil
-        case .plan: return ids.first { $0.1.contains("plan") }?.0
-        case .auto:
-            return ids.first { $0.1.contains("accept") || $0.1.contains("auto") || $0.1.contains("edit") }?.0
+        case .plan: return modes.first { ModeKind($0.id) == .plan }?.id
+        case .auto: return modes.first { [.auto, .edit].contains(ModeKind($0.id)) }?.id
         }
     }
 }

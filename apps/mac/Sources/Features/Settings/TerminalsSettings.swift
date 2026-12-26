@@ -18,6 +18,7 @@ struct TerminalsSettings: View {
     @AppStorage(Prefs.terminalBell) private var bell: Bool
 
     @TerminalStyleSetting private var style
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: Space.s4) {
@@ -112,7 +113,7 @@ struct TerminalsSettings: View {
 
     /// A palette's colours on its own background: the trailing sample of its row.
     private func sample(_ option: TerminalTheme) -> some View {
-        let c = option.colors
+        let c = option.resolved(scheme).colors
         return Text(
             "\(Text("❯ ").foregroundStyle(TerminalColors.color(c.green)))\(Text("ls ").foregroundStyle(TerminalColors.color(c.blue)))\(Text("src ").foregroundStyle(TerminalColors.color(c.yellow)))\(Text("err").foregroundStyle(TerminalColors.color(c.red)))"
         )

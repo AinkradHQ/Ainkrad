@@ -72,6 +72,16 @@ final class CoreHostsSource: HostsSource, CoreSourced {
         return HostItem(host)
     }
 
+    func hostKeys(_ id: String, from machineID: String, trust: [String]) async throws(CoreError) -> HostKeys {
+        let answer = try await connection().call {
+            try await $0.hostKeys(
+                path: .init(id: id), body: .json(.init(runnerId: machineID, trust: trust.isEmpty ? nil : trust))
+            ).ok.body.json
+        }
+        return HostKeys(
+            known: answer.known, keys: (answer.keys ?? []).map { .init(type: $0._type, fingerprint: $0.fingerprint) })
+    }
+
     func connect(_ id: String, from machineID: String, cols: Int, rows: Int) async throws(CoreError) -> String {
         let terminal = try await connection().call {
             try await $0.connectHost(

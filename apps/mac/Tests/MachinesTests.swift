@@ -35,8 +35,8 @@ struct MachinesTests {
         #expect(slots.free == 2)
         #expect(slots.ready.map(\.id) == ["3"])
         #expect(slots.lights.map { $0?.id } == ["2", "1", nil, nil])
-        #expect(MachineFacts.busyLine(box, slots: slots) == "2 of 4 busy · 1 needs you · 1 ready")
-        #expect(MachineFacts.busyLine(box, slots: slots, short: true) == "2 of 4 busy · 1 ready")
+        #expect(MachineFacts.busyLine(box, slots: slots) == "2 of 4 busy · 1 needs you · 1 to review")
+        #expect(MachineFacts.busyLine(box, slots: slots, short: true) == "2 of 4 busy · 1 to review")
     }
 
     @Test func anOfflineMachineRunsNothingAndUnknownSlotsShowOnlyBusy() {
@@ -67,7 +67,8 @@ struct MachinesTests {
     @Test func onlyAskingSessionsNeedYou() {
         let box = runner("box", online: true, slots: 4)
         let idle = (1...6).map { session("\($0)", on: "box", .waiting) }
-        #expect(MachineFacts.busyLine(box, slots: MachineFacts.slots(box, sessions: idle)) == "0 of 4 busy · 6 ready")
+        #expect(
+            MachineFacts.busyLine(box, slots: MachineFacts.slots(box, sessions: idle)) == "0 of 4 busy · 6 to review")
     }
 
     @Test func anAgentUsesCoresAccountsAndNeverTheMachinesOwn() {
@@ -175,7 +176,7 @@ struct MachinesTests {
         #expect(MachineFacts.ago(now.addingTimeInterval(-86_399), now: now) == "23 h ago")
         #expect(MachineFacts.ago(now.addingTimeInterval(-86_400), now: now) == "1 day ago")
         // How long an asking session has waited, as Projects says it.
-        #expect(BranchWords.span(now.addingTimeInterval(-30), now: now) == "a moment")
+        #expect(BranchWords.span(now.addingTimeInterval(-30), now: now) == "under a minute")
         #expect(BranchWords.span(now.addingTimeInterval(-22 * 60), now: now) == "22 min")
     }
 
@@ -228,6 +229,7 @@ struct MachinesTests {
         #expect(MachineKind(platform: "macos-arm64") == .mac)
         #expect(MachineKind(platform: "linux-aarch64") == .board)
         #expect(MachineKind(platform: "linux-x86_64") == .server)
+        #expect(MachineKind(platform: "linux-aarch64", memoryMb: 24 * 1024) == .server)
         #expect(MachineFacts.platformLine("macos-arm64") == "macOS · Apple silicon")
     }
 

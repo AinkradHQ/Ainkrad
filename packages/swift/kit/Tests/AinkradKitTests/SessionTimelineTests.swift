@@ -176,6 +176,40 @@ struct SessionTimelineTests {
         #expect(end.stopReason == .error && end.error == "Usage limit reached")
     }
 
+    /// A commit after Ainkrad's push leaves the pull request behind, even one made with the shell; a read doesn't.
+    @Test func aCommitAfterThePushIsNew() throws {
+        func after(_ command: String) throws -> Bool {
+            SessionTimeline(rows: [
+                try row(1, "note", #"{"text":"Pushed fix/a in web"}"#),
+                try acp(
+                    2,
+                    #"{"sessionUpdate":"tool_call","toolCallId":"t","title":"Terminal","kind":"execute","status":"completed","rawInput":{"command":"\#(command)"}}"#
+                ),
+            ]).editedSincePush
+        }
+        #expect(try after("echo Thanks >> README.md && git commit -qam thanks"))
+        #expect(try after("git -C x commit -m y"))
+        #expect(try !after("ls"))
+        #expect(try !after("git commit-tree abc"))
+        #expect(try !after(#"git log --grep \"git commit\""#))
+        #expect(try !after(#"echo \"then git commit\""#))
+    }
+
+    @Test func theOpenAskIsTheLatestUnanswered() throws {
+        let ask = { (seq: Int, id: String) in
+            try row(
+                seq, "ask",
+                #"{"ask_id":"\#(id)","tool_call":{"toolCallId":"t\#(id)","title":"Edit"},"options":[{"option_id":"y","name":"Allow","kind":"allow_once"}]}"#
+            )
+        }
+        var timeline = SessionTimeline(rows: [try ask(1, "a1"), try ask(2, "a2")])
+        #expect(timeline.openAsk?.id == "a2")
+        timeline.apply(try row(3, "answer", #"{"ask_id":"a2","option_id":"y"}"#))
+        #expect(timeline.openAsk?.id == "a1")
+        timeline.apply(try row(4, "answer", #"{"ask_id":"a1","option_id":"y"}"#))
+        #expect(timeline.openAsk == nil)
+    }
+
     @Test func rowsThisBuildCantReadAreSkipped() throws {
         let timeline = SessionTimeline(rows: [
             try row(1, "summary", #"{"text":"Done"}"#),

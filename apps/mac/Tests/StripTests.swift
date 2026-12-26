@@ -15,6 +15,20 @@ struct StripTests {
 
     // MARK: Placing
 
+    /// A relaunch brings back the same windows, widths and focus; unreadable or repeated entries are skipped.
+    @Test func theStripComesBackAfterARelaunch() {
+        var strip = Strip()
+        strip.open(.machines)
+        strip.open(.sessions, from: .machines)
+        strip.open(.projects)
+        strip.focus(.sessions)
+        let back = Strip(
+            saved: strip.saved + ["0.7;false;lore", "1.0;false;machines"], focused: strip.focused?.rawValue)
+        #expect(back.saved == strip.saved)
+        #expect(back.focused == .sessions)
+        #expect(Strip(saved: ["junk"], focused: "hosts").focused == nil)
+    }
+
     @Test func startsOnTheDesktopWithNoTabs() {
         let strip = Strip()
         #expect(strip.focused == nil && strip.page == 0 && strip.pageCount == 1 && strip.tabs.isEmpty)
@@ -23,6 +37,22 @@ struct StripTests {
     @Test func theFirstWindowFillsANewScreen() {
         let strip = strip(.sessions)
         #expect(strip.places.map(\.page) == [1] && widths(strip) == [1] && strip.tabs == [.sessions])
+    }
+
+    @Test func aSessionOpenedFromAProjectJoinsItsColumnOnAFullScreen() {
+        var strip = strip(.machines, .projects)
+        strip.open(.sessions, from: .projects)
+        #expect(strip.columns.count == 2 && strip.columns[1].apps == [.projects, .sessions])
+        #expect(strip.focused == .sessions)
+        // A full column: the session swaps in under the project, the other window moves to the next screen.
+        var full = self.strip(.machines, .projects)
+        full.open(.terminals, from: .projects)
+        full.open(.sessions, from: .projects)
+        #expect(full.columns.map(\.apps) == [[.machines], [.projects, .sessions], [.terminals]])
+        #expect(full.focused == .sessions && full.pageCount == 3)
+        var alone = self.strip(.projects)
+        alone.open(.sessions, from: .projects)
+        #expect(alone.columns.count == 2)
     }
 
     @Test func aSecondAndThirdWindowSplitTheScreenEvenly() {

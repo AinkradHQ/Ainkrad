@@ -172,16 +172,22 @@ struct LorePage: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// In a narrow tile it drops the shortcuts, then the template, so it never wraps onto two lines.
     private var hint: some View {
-        HStack(spacing: Space.s1h) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.s1h) {
+                Text("This is today’s note, from the Daily template.")
+                CoreKeycap("⌘N")
+                Text("new note ·")
+                CoreKeycap("⌘K")
+                Text("go to any note ·")
+                CoreKeycap("[[")
+                Text("link a note")
+            }
             Text("This is today’s note, from the Daily template.")
-            CoreKeycap("⌘N")
-            Text("new note ·")
-            CoreKeycap("⌘K")
-            Text("go to any note ·")
-            CoreKeycap("[[")
-            Text("link a note")
+            Text("Today’s note")
         }
+        .lineLimit(1)
         .coreFont(size: MacTextSize.detail)
         .foregroundStyle(GlassInk.tertiary)
         .padding(.bottom, Space.s3)

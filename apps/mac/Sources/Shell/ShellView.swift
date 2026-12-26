@@ -12,10 +12,12 @@ struct ShellView: View {
     @Environment(ShellModel.self) private var shell
     @Environment(SetupModel.self) private var setup
     @Environment(LockModel.self) private var lock
+    @Environment(HostsModel.self) private var hostsModel
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         @Bindable var shell = shell
+        @Bindable var hosts = hostsModel
         ZStack(alignment: .top) {
             StripView()
             // An open dropdown dims the screen behind it (the top bar stays clear); a click on it closes the dropdown.
@@ -35,6 +37,8 @@ struct ShellView: View {
         .background { DesktopWallpaper() }
         // Every modal, from any screen, drawn here over the whole window (`coreModal`); the launcher, Setup and the lock
         // stay above them.
+        // Connect can start from anywhere (Terminals, the launcher), so the fingerprint card hangs here.
+        .coreModal(item: $hosts.fingerprints) { _ in FingerprintSheet() }
         .coreModalHost(dim: Scrim.modal) { shell.modalOpen = $0 }
         .overlay {
             if shell.launcherOpen { LauncherOverlay() }
@@ -93,6 +97,7 @@ struct Greeting: View {
                         .coreFont(size: MacTextSize.row)
                         .opacity(0.85)
                     }
+                    if !setup.visible { GetStarted().padding(.top, Space.s6) }
                 }
                 .foregroundStyle(GlassInk.primary)
                 .shadow(

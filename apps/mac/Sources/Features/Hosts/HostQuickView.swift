@@ -17,7 +17,15 @@ struct HostQuickView: View {
                 VStack(alignment: .leading, spacing: Space.half) {
                     Text(host.name).coreFont(size: MacTextSize.sidebarTitle, weight: .semibold).lineLimit(1)
                         .help(host.name).accessibilityAddTraits(.isHeader)
-                    StateBadge(state.word, tone: state.tone)
+                    HStack(spacing: Space.s2) {
+                        StateBadge(state.word, tone: state.tone)
+                        // "Not checked yet" had no way to check (2026-12-25 walk).
+                        if host.reach == .unknown, model.connectMachine != nil {
+                            Button("Check Now") { model.check(host.id) }
+                                .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                                .help("Ask a machine whether it reaches this host")
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
                 CoreIconButton(symbol: "xmark", label: "Close (esc)") { model.closeQuickView() }

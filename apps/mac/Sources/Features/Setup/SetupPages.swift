@@ -6,6 +6,7 @@ import SwiftUI
 
 struct ConnectPage: View {
     @Environment(SetupModel.self) private var setup
+    @State private var searchedAWhile = false
 
     var body: some View {
         @Bindable var setup = setup
@@ -30,7 +31,13 @@ struct ConnectPage: View {
                     }
                     .transition(.opacity.combined(with: .offset(y: 6)))
                 }
-                CoreSearching(setup.nearby.isEmpty ? "Looking for Cores on this network…" : "Still looking…")
+                if setup.nearby.isEmpty, searchedAWhile {
+                    // It spun forever for a remote Core (2026-12-25 walk): after a while it says so, and points on.
+                    Text("No Core found on this network. Paste its pairing link, or enter its address and code.")
+                        .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                } else {
+                    CoreSearching(setup.nearby.isEmpty ? "Looking for Cores on this network…" : "Still looking…")
+                }
             }
         }
         CoreTextField("Or paste a pairing link", placeholder: "ainkrad://pair?core=…&code=…", text: $setup.linkText)
@@ -39,6 +46,10 @@ struct ConnectPage: View {
             Button("Enter address and code") { setup.go(.manual) }.buttonStyle(CoreButtonStyle(.plain))
         } primary: {
             Button("No Core yet? Set one up →") { setup.go(.whereItRuns) }.buttonStyle(CoreButtonStyle(.plain))
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(8))
+            searchedAWhile = true
         }
     }
 }
@@ -112,7 +123,7 @@ struct InstallPage: View {
     var body: some View {
         SetupHeader("Install the Core", "On the Linux server, run:", back: .whereItRuns)
         GuideStepper()
-        CoreCommand(SetupModel.installCommand)
+        CoreCommand(SetupModel.installCommand, layout: .scrolls)
         Text("It suggests a domain you can change, then ends with a code and a link for this Mac.")
             .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
         SetupFooter {
@@ -227,13 +238,19 @@ struct MachinePage: View {
         if otherComputer, let line = setup.joinLine {
             VStack(alignment: .leading, spacing: Space.s1) {
                 CoreFieldLabel("On another Linux server or Mac, run")
-                CoreCommand(line)
+                // One line that scrolls: wrapped, it broke mid-code ("…/j/1YNY-" / "YP7G | sh", 2026-12-25 walk).
+                CoreCommand(line, layout: .scrolls)
                 Text("Works once, for \(SetupProblem.codeLifetime).").coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.tertiary).padding(.top, Space.s1)
             }
         } else {
-            Button("Other computer…") { otherComputer = true }.buttonStyle(CoreButtonStyle(.plain))
-                .disabled(setup.joinLine == nil)
+            // The same kind of choice as This Mac and the server, not a bare text button.
+            CoreSuggestion(
+                symbol: "terminal", title: "Another computer", detail: "Run one line on a Linux server or Mac"
+            ) {
+                Button("Show Command") { otherComputer = true }.buttonStyle(CoreButtonStyle(.secondary))
+                    .disabled(setup.joinLine == nil)
+            }
         }
     }
 }

@@ -30,9 +30,23 @@ extension HostsModel {
     /// Import N Hosts: the picked ones in one batch, all or none.
     func runImport() {
         guard let draft = importing, draft.ready(hosts: hosts) else { return }
-        let items = draft.items(hosts: hosts)
+        var items = draft.items(hosts: hosts)
         importing = nil
         Task {
+            if draft.bringKeys {
+                let paths = Dictionary(
+                    draft.found.entries.compactMap { e in e.identityFile.map { (e.alias, $0) } },
+                    uniquingKeysWith: { a, _ in a })
+                var ids: [String: String] = [:]
+                for path in Set(items.compactMap { paths[$0.fields.name] }) {
+                    if let id = await keyID(for: path) { ids[path] = id }
+                }
+                for index in items.indices {
+                    if let path = paths[items[index].fields.name], let id = ids[path] {
+                        items[index].fields.auth = .key(id: id)
+                    }
+                }
+            }
             do throws(CoreError) {
                 let made = try await source.importHosts(items)
                 showToast(ToastItem("Imported \(HostWords.hosts(made.count))"))
@@ -40,6 +54,24 @@ extension HostsModel {
                 importing = draft
                 showToast(ToastItem("Unable to import. \(error.line)", kind: .error))
             }
+        }
+    }
+
+    /// The Core key for an IdentityFile: one already saved with its fingerprint, else the file imported. Nil (said in a
+    /// toast) when it can't be read or Core refuses it: that host then signs in as before.
+    private func keyID(for path: String) async -> String? {
+        let name = (path as NSString).lastPathComponent
+        switch KeyFile.read(URL(fileURLWithPath: path)) {
+        case .failure:
+            showToast(ToastItem("Unable to read the key \(name). Add it under Keys.", kind: .error))
+            return nil
+        case .success(let file):
+            if let fingerprint = file.preview?.fingerprint,
+                let saved = keys.first(where: { $0.fingerprint == fingerprint })
+            {
+                return saved.id
+            }
+            return await importKey(named: file.name, privateKey: file.text)?.id
         }
     }
 

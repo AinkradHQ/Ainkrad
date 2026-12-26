@@ -48,6 +48,10 @@ struct StepsCard: View {
                 switch row {
                 case .ask(let ask) where ask.stepID.map(stepIDs.contains) == true: EmptyView()
                 case .thought: EmptyView()
+                // The step it asks about is in the ask box below, command and all: not here a second time.
+                case .step(let step)
+                where waitingForYou && step.status == .pending && step.id == steps.last?.id && answers[step.id] == nil:
+                    EmptyView()
                 case .step(let step):
                     StepRow(
                         step: step, answer: answers[step.id], thought: thought(before: index),
@@ -86,7 +90,10 @@ struct StepsCard: View {
             Spacer(minLength: Space.s2)
             if !diffs.isEmpty {
                 let total = StepText.counts(diffs)
+                // Every edit counts, so a file edited twice counts twice: more than Changes, which shows where the
+                // files ended up (+80 here vs +60 there, 2026-12-25 walk).
                 CoreDiffCounts(added: total.added, removed: total.removed)
+                    .help("Lines these steps edited, each edit counted. Changes shows the files as they are now.")
             }
         }
         .coreFont(size: MacTextSize.detail, weight: .medium)
@@ -158,7 +165,10 @@ private struct StepRow: View {
                         Text(answer.answerLine).coreFont(size: MacTextSize.meta)
                             .foregroundStyle(GlassInk.tertiary).lineLimit(1).fixedSize()
                     }
-                    StepStatusView(status: step.status)
+                    // Declined, "You declined" says it all: "Waiting" and then a red "Failed" beside it read as a fault.
+                    if answer?.allowed != false {
+                        StepStatusView(status: step.status)
+                    }
                     if expandable {
                         CoreDisclosureChevron(open: open).foregroundStyle(GlassInk.tertiary)
                     }

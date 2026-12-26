@@ -95,7 +95,19 @@ struct LoginSheet: View {
         case .start:
             CoreStepText("Continue in your browser", line: "Sign in with \(flow.agent.account), then come back.")
         case .key:
-            CoreStepText("Use an API key", line: "Core keeps it encrypted.") { keyField }
+            CoreStepText(
+                "Use an API key",
+                line: flow.agent.id == "claude"
+                    ? "Or the token claude setup-token gives. Core keeps it encrypted." : "Core keeps it encrypted."
+            ) {
+                VStack(spacing: Space.s3) {
+                    keyField
+                    // A token says nothing about whose it is: the name lists show for it (2026-12-26, his pick).
+                    if flow.agent.id == "claude", flow.key.hasPrefix("sk-ant-oat") {
+                        CoreTextField("Name", placeholder: "Optional, like your email", text: $flow.keyName)
+                    }
+                }
+            }
         case .waiting:
             CoreStepText("Waiting for the browser…", line: "Finish signing in there.")
         case .code:

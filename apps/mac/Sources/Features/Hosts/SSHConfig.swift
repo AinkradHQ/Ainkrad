@@ -2,7 +2,7 @@ import Foundation
 
 /// Import from ~/.ssh/config: this Mac reads its own file and lists every host block in it. A block whose names are all
 /// patterns (`Host *`, `Host *.lab`) is skipped and counted, `HostName`, `User` and `Port` fill the host, an
-/// `IdentityFile` means "this machine's keys" (the key stays on the machine), and `ProxyJump` names the jump host, linked
+/// `IdentityFile` names the key, which the import can bring to Core (the hosts then sign in with it from any machine), and `ProxyJump` names the jump host, linked
 /// when that host is imported too or already in Ainkrad.
 enum SSHConfig {
     /// One `Host` block.
@@ -14,7 +14,8 @@ enum SSHConfig {
         var port = HostAddress.defaultPort
         /// `ProxyJump`'s first hop, as written (`bastion`, `ubuntu@bastion.lab:22`).
         var jump: String?
-        var identityFile = false
+        /// `IdentityFile`'s path, `~` expanded: the key the import can bring along to Core.
+        var identityFile: String?
 
         /// The host it adds, before a group and a jump host are picked.
         var fields: HostFields {
@@ -66,7 +67,7 @@ enum SSHConfig {
                 case "hostname": current?.hostname = value
                 case "user": current?.user = value
                 case "port": current?.port = Int(value) ?? HostAddress.defaultPort
-                case "identityfile": current?.identityFile = true
+                case "identityfile": current?.identityFile = (value as NSString).expandingTildeInPath
                 case "proxyjump":
                     let first = value.split(separator: ",").first.map(String.init)
                     current?.jump = first == "none" ? nil : first

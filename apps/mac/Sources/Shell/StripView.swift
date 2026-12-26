@@ -88,6 +88,8 @@ struct StripView: View {
                         option: true, changed: { shell.dragging(app, by: $0, at: $1) }, ended: { shell.endDrag() })
                 }
             }
+            // Its sheets centre on it and dim it alone (D6).
+            .coreModalArea(dim: Scrim.modal) { shell.modalOpen = $0 }
             .modifier(WindowGrip(app: app, enabled: shell.canDrag && !strip.overview, dragging: dragged != nil))
             .scaleEffect(dragged == nil || reduce ? 1 : 0.96)
             .offset(

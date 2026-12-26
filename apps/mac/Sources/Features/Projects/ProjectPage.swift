@@ -277,6 +277,7 @@ struct HereField: View {
     var big = false
     var close: (() -> Void)?
     @Environment(ProjectsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
     @State private var text = ""
     @FocusState private var typing: Bool
 
@@ -287,6 +288,7 @@ struct HereField: View {
             if header && project.repoList.count > 1 {
                 CoreDropdown(items: focusItems(focus)) { FocusChip(focus: focus, project: project, menu: true) }
                     .help("Pick what the AI Session is about. It still gets every repo.")
+                    .accessibilityLabel("What it's about: \(focus.label(project))")
             } else {
                 FocusChip(focus: focus, project: project, menu: false)
             }
@@ -295,12 +297,22 @@ struct HereField: View {
                 .coreFont(size: MacTextSize.body)
                 .focused($typing)
                 .disabled(blocker != nil)
+                // On the field, not the whole box: there it named the menu and Start the same (2026-12-25 walk).
+                .accessibilityLabel("Task for an AI Session in \(focus.label(project))")
                 .onSubmit(start)
                 .onExitCommand {
                     text = ""
                     typing = false
                     close?()
                 }
+            if blocker != nil {
+                // Every blocker (no machine, offline, no agent) is fixed in Machines: on the machine's page, where it
+                // installs agents, or on the map, where one is added.
+                Button("Open Machines") { shell.openMachine?(model.startMachine(project)) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .fixedSize()
+                    .help("Open Machines to add a machine or install an agent")
+            }
             if !text.isEmpty {
                 Button(model.starting ? "Starting…" : "Start") { start() }
                     .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.starting))
@@ -315,7 +327,6 @@ struct HereField: View {
         .help(blocker ?? "")
         .onAppear { if close != nil || big { typing = true } }
         .onChange(of: model.page.focusRequest) { if header { typing = true } }
-        .accessibilityLabel("Start an AI Session in \(focus.label(project))")
     }
 
     private func start() {

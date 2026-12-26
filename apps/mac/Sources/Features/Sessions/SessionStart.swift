@@ -46,6 +46,17 @@ struct SessionStart: View {
                                 symbol: "bolt.horizontal", title: "\(runner.name) is offline",
                                 text: "An AI Session started now waits, and begins when it connects.", tone: .caution)
                         }
+                        if let runner = model.draft.pinned(in: model.stores), runner.online,
+                            model.draft.agents(in: model.stores).isEmpty
+                        {
+                            CoreNotice(
+                                symbol: "shippingbox", title: "No agent is ready on \(runner.name)",
+                                text: "Install one from its page in Machines, or pick another machine.", tone: .caution
+                            ) {
+                                Button("Open \(runner.name)") { model.openMachine(runner.id) }
+                                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                            }
+                        }
                         if let problem = model.problem {
                             CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
                         }
@@ -113,17 +124,29 @@ private struct WhereLine: View {
                     + stores.runners.records.map { item in
                         CoreDropdownItem(
                             item.name, id: item.id, symbol: "server.rack", enabled: item.online,
-                            checked: item.id == pinned?.id, note: item.online ? stores.slots(of: item) : "Offline"
+                            checked: item.id == pinned?.id, note: note(item)
                         ) { model.draft.runner = item.id }
                     }
             }
             if let runner = pinned {
-                Text(runner.online ? "· " + (stores.slots(of: runner) ?? "online") : "· offline")
+                Text(runner.online ? "· " + (note(runner) ?? "online") : "· offline")
                     .coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.tertiary)
             }
         }
         .lineLimit(1)
+    }
+}
+
+extension WhereLine {
+    /// A machine's note in the menu: offline, no agent ready there, or its free slots. Picking a machine without the
+    /// agent gave no hint before (2026-12-25 walk).
+    fileprivate func note(_ runner: Runner) -> String? {
+        guard runner.online else { return "Offline" }
+        let stores = model.stores
+        let accounts = stores.logins.records.map(LoginAccount.init)
+        let ready = MachineFacts.agents(runner, accounts: accounts).filter(\.ready)
+        return ready.isEmpty ? "No agent ready" : stores.slots(of: runner)
     }
 }
 

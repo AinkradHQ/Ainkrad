@@ -32,6 +32,46 @@ public struct SessionTimeline: Equatable, Sendable {
     /// Every file edit the agent made, in order.
     public var edits: [FileDiff] { steps.flatMap(\.diffs) }
 
+    /// The agent changed files or committed after Ainkrad last pushed (its "Pushed …" note): its pull request lacks
+    /// them. A commit counts too: an agent that edits with the shell (`echo … >> README.md && git commit`) shows no
+    /// diff (2026-12-26 walk). False before any push, or with no note (pushed by an older machine).
+    public var editedSincePush: Bool {
+        guard let pushed = lastPush else { return false }
+        return items[(pushed + 1)...].contains {
+            guard case .step(let step) = $0.content else { return false }
+            return !step.diffs.isEmpty || step.command.map(Self.commits) == true
+        }
+    }
+
+    /// Where the last "Pushed <branch>" note sits in `items`: the machine writes one after each push it makes for a
+    /// pull request (packages/rust/runner, `requests.rs`). Nil before any push, or one from a machine that wrote none.
+    public var lastPush: Int? {
+        items.lastIndex { if case .note(let text) = $0.content { text.hasPrefix("Pushed ") } else { false } }
+    }
+
+    /// The open question, the latest ask not answered yet; nil when nothing waits.
+    public var openAsk: Ask? {
+        for item in items.reversed() { if case .ask(let ask) = item.content, ask.isOpen { return ask } }
+        return nil
+    }
+
+    /// A shell command runs `git commit`, in any part of a `&&`, `;` or `|` chain: `git`, its own options (`-C dir`,
+    /// `-c key=value`, `--no-pager`), then `commit` as its own word. Not `git commit-tree`, and not the words quoted
+    /// in an `echo` or a `git log --grep`.
+    static func commits(_ command: String) -> Bool {
+        // Each quoted string reads as one empty word, so what it says never reads as a command.
+        let unquoted = command.replacing(#/"(?:[^"\\]|\\.)*"|'[^']*'/#, with: "''")
+        return unquoted.split(whereSeparator: { "&|;\n".contains($0) }).contains { part in
+            var words = part.split(whereSeparator: \.isWhitespace)[...]
+            guard words.popFirst() == "git" else { return false }
+            while let word = words.first, word.hasPrefix("-") {
+                words.removeFirst()
+                if word == "-C" || word == "-c" { words = words.dropFirst() }
+            }
+            return words.first == "commit"
+        }
+    }
+
     /// Every row applied, by seq, so a late row can be put in its place.
     private var rows: [SessionUpdateRow] = []
     /// Where a tool call, an ask, or a message with an id sits in `items`.

@@ -22,10 +22,22 @@ struct SessionPanel: View {
         let tab = !showUsage && self.tab == .usage ? .changes : self.tab
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack {
-                CoreTabs(
-                    "Side panel",
-                    tabs: SidePanel.allCases.filter { showUsage || $0 != .usage }.map { CoreTab($0, $0.title) },
-                    selection: Binding(get: { tab }, set: { model.open($0) }))
+                let tabs = SidePanel.allCases.filter { showUsage || $0 != .usage }
+                // A narrow panel cut every tab to "Chan…": then one picker names the tab shown.
+                ViewThatFits(in: .horizontal) {
+                    CoreTabs(
+                        "Side panel", tabs: tabs.map { CoreTab($0, $0.title) },
+                        selection: Binding(get: { tab }, set: { model.open($0) })
+                    )
+                    .fixedSize()
+                    CoreQuietPicker(
+                        symbol: "sidebar.right", title: tab.title, help: "Show another part of the side panel"
+                    ) {
+                        tabs.map { item in
+                            CoreDropdownItem(item.title, id: item.rawValue, checked: item == tab) { model.open(item) }
+                        }
+                    }
+                }
                 Spacer(minLength: 0)
                 CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
             }
@@ -266,6 +278,7 @@ private struct UsageTab: View {
     let session: Session
     let timeline: SessionTimeline?
     @Environment(\.corePalette) private var palette
+    @Environment(SessionsModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
@@ -287,7 +300,12 @@ private struct UsageTab: View {
                 Row(title: "Tokens from cache", value: cached.formatted())
             }
             if let cost = session.usage.costUsd ?? timeline?.usage?.cost {
-                Row(title: "Cost", value: cost.formatted(.currency(code: "USD")))
+                if model.stores.onPlan(session) {
+                    Row(title: "Cost", value: "Part of the plan")
+                        .help("At API prices it would be \(cost.formatted(.currency(code: "USD")))")
+                } else {
+                    Row(title: "Cost", value: cost.formatted(.currency(code: "USD")))
+                }
             }
         }
     }

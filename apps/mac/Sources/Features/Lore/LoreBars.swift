@@ -182,7 +182,7 @@ struct NewNoteButton: View {
 
     var body: some View {
         CoreSplitButton(
-            "New Note", symbol: "plus", kind: .create, size: .large, menu: menu, menuLabel: "New from a template"
+            "New Note", symbol: "plus", kind: .prominent, size: .large, menu: menu, menuLabel: "New from a template"
         ) { model.newNote() }
         .environment(\.coreKeycap, "⌘N")
         .help("A blank note (⌘N)")

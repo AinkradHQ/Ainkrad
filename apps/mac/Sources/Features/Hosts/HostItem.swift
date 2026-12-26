@@ -133,10 +133,10 @@ enum HostWords {
         return parts.joined(separator: " ")
     }
 
-    /// A tile's key chip: "Key: harbor-deploy", "Agent", "Password" or "Password · saved".
+    /// A tile's key chip: "Key: harbor-deploy", "Machine’s keys", "Password" or "Password · saved".
     static func keyChip(_ auth: HostAuth, keys: [SshKeyItem], savedPassword: Bool = false) -> String {
         switch auth {
-        case .agent: "Agent"
+        case .agent: "Machine’s keys"
         case .password: savedPassword ? "Password · saved" : "Password"
         case .key(let id): "Key: \(keys.first { $0.id == id }?.name ?? "removed")"
         }
@@ -173,7 +173,7 @@ enum HostWords {
     static func summary(_ hosts: [HostItem]) -> String {
         guard !hosts.isEmpty else { return "Places you SSH into" }
         let groups = Set(hosts.map(\.group)).count
-        return "\(Self.hosts(hosts.count)) · \(groups == 1 ? "1 group" : "\(groups) groups")"
+        return groups == 1 ? Self.hosts(hosts.count) : "\(Self.hosts(hosts.count)) · \(groups) groups"
     }
 
     /// A key name Core takes (1 to 64 letters, digits, `.`, `_`, `-` and `@`, not starting with `-`), made from any

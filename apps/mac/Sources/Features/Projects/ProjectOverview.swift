@@ -170,7 +170,8 @@ struct PullRequestChips: View {
             ForEach(prs.indices, id: \.self) { i in
                 HStack(spacing: Space.s1) {
                     Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
-                    Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary)
+                    // The number stays whole in a tight row ("#2" was clipped to "#:"); the repo chip gives way.
+                    Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary).fixedSize()
                     if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
                 }
             }
@@ -279,7 +280,7 @@ enum BranchWords {
     /// "22 min", "3 days", "a day": how long something has waited.
     static func span(_ since: Date, now: Date = .now) -> String {
         let short = SessionRow.ago(since, now: now)
-        if short == "now" { return "a moment" }
+        if short == "now" { return "under a minute" }  // "waiting a moment" read as vague (2026-12-25 walk)
         if short == "Yesterday" { return "a day" }
         if short.hasSuffix("min") || short.hasSuffix(" h") || short.hasSuffix("days") { return short }
         return "over a week"
@@ -307,7 +308,7 @@ private struct ReposIsland: View {
     var body: some View {
         let facts = model.repoFacts[project.id]
         let repos = project.repoList
-        CoreIsland("Repos", count: repos.count, fill: fill) {
+        CoreIsland(repos.count == 1 ? "Repo" : "Repos", count: repos.count, fill: fill) {
             CoreIconButton(symbol: "arrow.clockwise", label: "Ask GitHub again for the repos' facts") {
                 refreshing = true
                 Task {

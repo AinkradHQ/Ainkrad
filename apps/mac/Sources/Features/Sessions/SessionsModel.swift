@@ -138,16 +138,27 @@ final class SessionsModel {
     /// here, queued, and goes out when the session is ready for it.
     func sendReply() async {
         guard let id = selection else { return }
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        await sendReply(reply, images: attachments[id] ?? [], to: id, fromDraft: true)
+    }
+
+    /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its images in the box.
+    func sendReply(text: String) async {
+        guard let id = selection else { return }
+        await sendReply(text, to: id, fromDraft: false)
+    }
+
+    private func sendReply(_ raw: String, images: [ImageAttachment] = [], to id: String, fromDraft: Bool) async {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let images = attachments[id] ?? []
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
-            replies[id] = ""
-            attachments[id] = nil
+            if fromDraft {
+                replies[id] = ""
+                attachments[id] = nil
+            }
             pending[id, default: []].append(PendingMessage(text: text, images: images, queued: true))
             return
         }
-        await prompt(text, images: images, to: id)
+        await prompt(text, images: images, to: id, clearsDraft: fromDraft)
     }
 
     /// Images waiting to go with each session's next message.
@@ -168,16 +179,21 @@ final class SessionsModel {
         attachments[id]?.removeAll { $0 == image }
     }
 
-    /// Sends one message to a session that is ready for it. A `queued` one goes out on its own, past the busy box.
-    private func prompt(_ text: String, images: [ImageAttachment] = [], to id: String, queued: Bool = false) async {
+    /// Sends one message to a session that is ready for it. A `queued` one goes out on its own, past the busy box;
+    /// `clearsDraft` empties the box and its images once Core takes it.
+    private func prompt(
+        _ text: String, images: [ImageAttachment] = [], to id: String, queued: Bool = false, clearsDraft: Bool = true
+    ) async {
         let payload = images.isEmpty ? nil : images.map(\.payload)
         await send(queued: queued) { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.promptSession(path: .init(id: id), body: .json(.init(text: text, attachments: payload)))
                     .accepted
             }
-            self.replies[id] = ""
-            if self.attachments[id] == images { self.attachments[id] = nil }
+            if clearsDraft {
+                self.replies[id] = ""
+                if self.attachments[id] == images { self.attachments[id] = nil }
+            }
             self.noteSent(text, to: id)
         }
     }
@@ -228,11 +244,20 @@ final class SessionsModel {
     /// Switches the open session's mode (an id the agent offered).
     func setMode(_ mode: String) async {
         guard let id = selection else { return }
-        await send { core throws(CoreError) in
+        let sent = await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.setSessionMode(path: .init(id: id), body: .json(.init(mode: mode))).accepted
             }
         }
+        guard sent, let session = stores.sessions[id] else { return }
+        let kind = ModeKind(mode)
+        // The next AI Session starts in it too (every session started in Manual again, 2026-12-25 walk); Bypass never
+        // carries over on its own.
+        if kind != .bypass { defaults.set(mode, forKey: Prefs.agentMode(session.agent).key) }
+        // A mode that wouldn't have asked answers what waits now: Bypass any ask, an edits-on-its-own mode only a
+        // file change.
+        let answers = kind == .bypass || ([.auto, .edit].contains(kind) && session.asksToChangeFiles)
+        if answers, session.pendingAsk != nil { _ = await answerFromBell(id, allow: true) }
     }
 
     /// Changes one of the open session's agent settings, like its model; the agent reports the result.
@@ -360,6 +385,8 @@ final class SessionsModel {
 
     /// Shows a toast (with Undo) in the shell; set by the app.
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+    /// Opens a machine's page in Machines (the start page's "No agent is ready on …").
+    @ObservationIgnored var openMachine: (String) -> Void = { _ in }
     /// The session whose name is being edited in the header.
     var renaming: String?
 

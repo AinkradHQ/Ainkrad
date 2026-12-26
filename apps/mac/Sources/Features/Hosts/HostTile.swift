@@ -54,8 +54,12 @@ struct HostTile: View {
                 }
                 Spacer(minLength: Space.s2)
                 TimelineView(.everyMinute) { context in
-                    Text(HostWords.lastConnected(host.lastConnectedAt, now: context.date))
-                        .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
+                    // Its own words on the tile, where no label says what "Never" was about (2026-12-25 walk).
+                    Text(
+                        host.lastConnectedAt == nil
+                            ? "Never connected" : HostWords.lastConnected(host.lastConnectedAt, now: context.date)
+                    )
+                    .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
                 }
             }
             .padding(.top, Space.s3)

@@ -265,16 +265,24 @@ private struct SessionDefaults: View {
                 }
             }
             if reported.modes.isEmpty {
-                CoreSettingLine("Mode", sub: "Manual asks before each edit. Plan thinks first.") {
+                CoreSettingLine(
+                    "Mode", sub: "Manual asks before each edit. Plan thinks first. Reading and searching never ask."
+                ) {
                     CoreSegmented(
                         "Mode", segments: ModeChoice.allCases.map { CoreSegment($0, $0.title) }, selection: $mode,
                         small: true)
                 }
             } else {
-                CoreSettingLine("Mode", sub: "How much it may do before it asks") {
+                // The same words as the composer's mode menu, and what changed: looking around never asks now.
+                CoreSettingLine(
+                    "Mode",
+                    sub: "How much it may do before it asks. Reading and searching never ask. Picking a mode "
+                        + "in an AI Session makes it the default too, except Bypass."
+                ) {
                     CoreSelect(
                         nil, selection: offered($ownMode, in: reported.modes),
-                        options: reported.modes.map { CoreSelectOption($0.id, $0.name) }, accessibilityLabel: "Mode"
+                        options: reported.modes.map { CoreSelectOption($0.id, $0.name, note: ModeWords.note($0.id)) },
+                        accessibilityLabel: "Mode"
                     )
                     .frame(width: SettingsControl.width)
                 }

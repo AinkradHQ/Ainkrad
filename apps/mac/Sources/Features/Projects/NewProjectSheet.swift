@@ -33,7 +33,7 @@ struct NewProjectSheet: View {
                 width: CoreModalWidth.wide
             ) {
                 VStack(alignment: .leading, spacing: Space.s3) {
-                    CoreStepper(["Repos", "Details"], at: draft.step == .repos ? 0 : 1)
+                    CoreStepper(["Choose Repos", "Details"], at: draft.step == .repos ? 0 : 1)
                     if draft.step == .repos { RepoPicker(draft: draft) } else { ProjectDetails(draft: draft) }
                 }
             } footer: {
@@ -404,7 +404,9 @@ private struct BranchRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(pick.fullName.split(separator: "/").last.map(String.init) ?? pick.fullName)
                         .coreFont(size: MacTextSize.body, weight: .medium)
-                    Text(pick.fullName).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                    Text(pick.fullName.split(separator: "/").first.map(String.init) ?? pick.fullName).help(
+                        pick.fullName
+                    ).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                 }
                 .lineLimit(1)
                 Spacer(minLength: Space.s2)

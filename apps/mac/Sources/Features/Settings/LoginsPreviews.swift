@@ -220,7 +220,9 @@ struct GitHubPreview: View {
                     style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: connection.ready ? [] : [3, 3]))
                 HStack(spacing: Space.s1) {
                     StatusDot(color: connection.ready ? GlassInk.green : GlassInk.red, size: Space.s1h)
-                    Text(verbatim: "@\(connection.login)").lineLimit(1)
+                    // Shrinks before it cuts: "@AhmedMEl…" hid whose it was (2026-12-25 walk); the full name on hover.
+                    Text(verbatim: "@\(connection.login)").lineLimit(1).minimumScaleFactor(0.7)
+                        .help("@\(connection.login)")
                 }
                 .coreFont(size: MacTextSize.micro, weight: .semibold)
                 .foregroundStyle(GlassInk.secondary)

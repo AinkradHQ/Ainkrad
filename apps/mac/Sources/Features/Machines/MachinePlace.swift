@@ -130,6 +130,14 @@ struct MachinePlace: View {
                     tone: .caution
                 )
                 .padding(.bottom, Space.s1)
+            } else if MachineFacts.lowMemory(runner), let memory = MachineFacts.memory(runner) {
+                CoreNotice(
+                    symbol: "memorychip", title: "Low memory",
+                    text:
+                        "\(runner.name) has \(memory) of memory, so AI Sessions may be slow. One slot at a time works best.",
+                    tone: .caution
+                )
+                .padding(.bottom, Space.s1)
             }
             heading("Slots", slots.total.map { "\(MachineFacts.plural($0, "AI Session")) at once" + free(slots) } ?? "")
             Tree(inset: Space.s8 + Space.s1, trunk: MapSize.pageBranch - 1, tail: MapSize.pageTail) {
@@ -166,14 +174,14 @@ struct MachinePlace: View {
     // MARK: The column
 
     private var side: some View {
-        let kind = MachineKind(platform: runner.platform)
+        let kind = MachineKind(platform: runner.platform, memoryMb: runner.memoryMb)
         let system = MachineFacts.system(runner.platform)
         let ready = model.agents(of: runner).count(where: \.ready)
         return VStack(alignment: .leading, spacing: Space.s4) {
             VStack(alignment: .leading, spacing: Space.s1) {
-                HStack {
+                // The count beside the heading: at the far end it read as belonging to nothing (2026-12-25 walk).
+                HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
                     Text("Agents and logins").coreFont(size: MacTextSize.body, weight: .semibold)
-                    Spacer()
                     Text(
                         runner.online
                             ? "\(ready) of \(runner.agents.count) ready"
@@ -191,6 +199,7 @@ struct MachinePlace: View {
                 InfoRow("Kind", kind.word)
                 InfoRow("System", system.os)
                 InfoRow("Architecture", system.arch.isEmpty ? "Unknown" : system.arch)
+                if let memory = MachineFacts.memory(runner) { InfoRow("Memory", memory) }
                 InfoRow("Runner", runner.version ?? "Unknown")
                 InfoRow("Last seen", runner.online ? "Now" : runner.lastSeenAt.map { MachineFacts.ago($0) } ?? "Never")
                 if let joined = model.joined(runner) {
@@ -238,7 +247,9 @@ private struct MachineHeader: View {
     var body: some View {
         let slots = model.slots(runner)
         HStack(alignment: .top, spacing: Space.s3) {
-            IconTile(MachineKind(platform: runner.platform).symbol, hue: .slate, size: Space.s8 + Space.s2)
+            IconTile(
+                MachineKind(platform: runner.platform, memoryMb: runner.memoryMb).symbol, hue: .slate,
+                size: Space.s8 + Space.s2)
             VStack(alignment: .leading, spacing: Space.s1h) {
                 if renaming {
                     CoreTextField("", placeholder: runner.name, text: $name).focused(by: $naming)
@@ -424,7 +435,7 @@ private struct SlotBranch: View {
         let project = model.stores.projects[session.projectId]?.name
         let agent = model.stores.agentName(session)
         let ago = MachineFacts.ago(session.updatedAt)
-        // Asking: how long it has waited ("waiting 22 min", "waiting a moment"), as the Projects rows say it.
+        // Asking: how long it has waited ("waiting 22 min", "waiting under a minute"), as the Projects rows say it.
         // Offline: what it waits for comes first (the mockup's `waitBranch`); a working one has no time.
         if !runner.online {
             return (["Waits for \(runner.name)", project, agent].compactMap { $0 }).joined(separator: " · ")

@@ -63,6 +63,14 @@ final class FakeHostsSource: HostsSource {
         return made
     }
 
+    /// What `hostKeys` answers before trust; a trust makes it known.
+    var keysAnswer = HostKeys(known: true)
+    func hostKeys(_ id: String, from machineID: String, trust: [String]) async throws(CoreError) -> HostKeys {
+        try call(trust.isEmpty ? "keys \(id)" : "trust \(id) \(trust.joined(separator: ","))")
+        if !trust.isEmpty { keysAnswer = HostKeys(known: true) }
+        return keysAnswer
+    }
+
     func check(_ id: String, from machineID: String?) async throws(CoreError) -> HostItem {
         try call("check \(id)")
         guard let index = hosts.firstIndex(where: { $0.id == id }) else { throw .notFound(message: "No such host") }

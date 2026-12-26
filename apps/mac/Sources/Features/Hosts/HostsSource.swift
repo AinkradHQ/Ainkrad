@@ -18,6 +18,8 @@ protocol HostsSource: AnyObject {
     func importHosts(_ batch: [ImportItem]) async throws(CoreError) -> [HostItem]
     /// Asks a machine whether it can reach the host now.
     func check(_ id: String, from machineID: String?) async throws(CoreError) -> HostItem
+    /// The host's SSH keys as the machine sees them; with `trust`, the machine adds the keys with those fingerprints.
+    func hostKeys(_ id: String, from machineID: String, trust: [String]) async throws(CoreError) -> HostKeys
     /// Opens a terminal running ssh to the host on a machine; its id. The terminal is in the terminal store already.
     func connect(_ id: String, from machineID: String, cols: Int, rows: Int) async throws(CoreError) -> String
     /// A host's recent sessions, newest first, as last loaded (`loadSessions`).
@@ -32,4 +34,16 @@ protocol HostsSource: AnyObject {
     func generateKey(named name: String) async throws(CoreError) -> SshKeyItem
     func importKey(named name: String, privateKey: String) async throws(CoreError) -> SshKeyItem
     func deleteKey(_ id: String) async throws(CoreError)
+}
+
+/// What a machine knows of a host's SSH keys before a first connect: known, or the keys to compare (the fingerprint
+/// card).
+struct HostKeys: Equatable, Sendable {
+    struct Key: Equatable, Sendable, Identifiable {
+        let type: String
+        let fingerprint: String
+        var id: String { fingerprint }
+    }
+    let known: Bool
+    var keys: [Key] = []
 }

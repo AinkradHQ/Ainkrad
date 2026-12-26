@@ -55,7 +55,7 @@ struct ReviewFixTests {
         #expect(SessionRow.ago(now - 3 * 86_400, now: now, calendar: calendar) == "3 days")
     }
 
-    /// Session.usageLine: tokens and cost as a row says them; nothing before any use.
+    /// Session.usageLine: tokens and cost as a row says them, the cost left out on a plan; nothing before any use.
     @Test func usageReadsAsARowSaysIt() {
         func session(_ input: Int, _ output: Int, _ cost: Double?) -> Session {
             Session(
@@ -63,9 +63,10 @@ struct ReviewFixTests {
                 branches: [], mode: nil, pendingAsk: nil, usage: .init(input: input, output: output, costUsd: cost),
                 error: nil, archived: false, createdAt: .now, updatedAt: .now)
         }
-        #expect(session(0, 0, nil).usageLine == nil)
-        #expect(session(400, 20, nil).usageLine == "420 tokens")
-        #expect(session(12_000, 400, 0.18).usageLine?.hasPrefix("12.4k tokens · ") == true)
+        #expect(session(0, 0, nil).usageLine(cost: true) == nil)
+        #expect(session(400, 20, nil).usageLine(cost: true) == "420 tokens")
+        #expect(session(12_000, 400, 0.18).usageLine(cost: true)?.hasPrefix("12.4k tokens · ") == true)
+        #expect(session(12_000, 400, 0.18).usageLine(cost: false) == "12.4k tokens")
     }
 
     /// #11: owners are kept as words, each once, and an earlier list moves over.

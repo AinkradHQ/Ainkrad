@@ -115,8 +115,11 @@ struct MachineMap: View {
             AddNode().frame(height: MapSize.add.height).coreRise(shown, runners.count + 1)
                 .node(id: "add", width: MapSize.add.width, at: layout.add, into: $heights)
             if !apps.isEmpty, let first = layout.devices.first {
+                // Beside the trunk from Core, never across it (it ran through "Apps signed in to Core").
                 DevicesCaption()
-                    .offset(x: first.minX, y: first.minY - Space.s8 - Space.s2)
+                    .offset(
+                        x: first.minX < layout.core.midX ? layout.core.midX + Space.s3 : first.minX,
+                        y: first.minY - Space.s8 - Space.s2)
             }
             ForEach(Array(zip(apps, layout.devices).enumerated()), id: \.element.0.id) { i, pair in
                 DeviceNode(device: pair.0).coreRise(shown, runners.count + 2 + i).place(pair.1)

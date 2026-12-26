@@ -42,6 +42,11 @@ private struct ThreadScroll: View {
                         ThreadBlockView(block: block, session: session, lastSteps: lastSteps)
                     }
                     let waiting = model.waiting(session.id)
+                    if waiting.isEmpty, session.takesPrompt, case .answer(_, let text)? = blocks.last,
+                        let options = QuestionChoices.parse(text)
+                    {
+                        QuestionChoicesView(options: options)
+                    }
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
                             YouBubble(text: message.text, images: message.images.map(\.name), session: session)
@@ -50,10 +55,10 @@ private struct ThreadScroll: View {
                             }
                         }
                     }
-                    if session.state.isRunning && waiting.isEmpty { WorkingLine(since: session.updatedAt) }
+                    if session.state.isRunning && waiting.isEmpty { WorkingLine() }
                     Color.clear.frame(height: 1).id(Self.end)
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
+                        .onAppear { setAtBottom(true) }
+                        .onDisappear { setAtBottom(false) }
                 }
                 .frame(maxWidth: SessionStart.width, alignment: .leading)
                 .padding(.horizontal, Space.s6)
@@ -67,21 +72,42 @@ private struct ThreadScroll: View {
             .onChange(of: blocks) { _, _ in
                 if atBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
-            .overlay(alignment: .bottom) {
-                if !atBottom {
-                    Button {
-                        withAnimation(Motion.out(Motion.move)) { proxy.scrollTo(Self.end, anchor: .bottom) }
-                    } label: {
-                        Label("Jump to latest", systemImage: "arrow.down")
-                    }
-                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                    .padding(.bottom, Space.s3)
-                    .transition(.opacity)
-                    .help("Scroll to the newest message")
+            // An ask grows the box below and pushed the question it answers out of view (2026-12-25 walk): the newest
+            // line stays in sight, once the box has its new height; unless you scrolled up to read.
+            .onChange(of: session.state.rawValue) { _, state in
+                guard atBottom, state == "asking" || state == "waiting" else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(80))
+                    proxy.scrollTo(Self.end, anchor: .bottom)
                 }
             }
-            .animation(Motion.out(Motion.ui), value: atBottom)
+            .overlay(alignment: .bottom) {
+                // The fade is scoped to the button: animating the whole thread on `atBottom` moved the end marker in
+                // and out of view, which flipped `atBottom` again, and the app hung (2026-12-25 walk).
+                ZStack {
+                    if !atBottom {
+                        Button {
+                            withAnimation(Motion.out(Motion.move)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+                        } label: {
+                            Label("Jump to latest", systemImage: "arrow.down")
+                        }
+                        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                        .padding(.bottom, Space.s3)
+                        .transition(.opacity)
+                        .help("Scroll to the newest message")
+                    }
+                }
+                .animation(Motion.out(Motion.ui), value: atBottom)
+            }
         }
+    }
+
+    /// Without animation, and only on a change: the marker's appear and disappear must never move the layout.
+    private func setAtBottom(_ value: Bool) {
+        guard atBottom != value else { return }
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { atBottom = value }
     }
 
     private static let end = "thread-end"
@@ -118,6 +144,8 @@ private struct ThreadBlockView: View {
                 .foregroundStyle(GlassInk.primary)
         case .thought(_, let text, let seconds):
             ThoughtView(text: text, seconds: seconds)
+        case .plan(_, let text, let approved, let choice):
+            AnsweredPlan(text: text, approved: approved, choice: choice)
         case .steps(let id, let rows, let span, let waited):
             let last = id == lastSteps
             StepsCard(
@@ -144,11 +172,56 @@ private struct ThreadBlockView: View {
     }
 }
 
+/// A plan you answered, folded to one line until asked for: what the work is checked against.
+private struct AnsweredPlan: View {
+    let text: String
+    let approved: Bool
+    let choice: String
+
+    var body: some View {
+        FoldedLine(
+            approved ? "Approved plan" : "Plan sent back",
+            show: choice.isEmpty ? "Show the plan" : "Show the plan. You chose: \(choice)", hide: "Hide the plan"
+        ) {
+            CoreMarkdown(text).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+                .padding(Space.s3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .coreWell(radius: Radius.control)
+        }
+    }
+}
+
 /// The agent's thinking, folded to one line until asked for.
 private struct ThoughtView: View {
     let text: String
     let seconds: Int
+
+    var body: some View {
+        FoldedLine(
+            seconds >= 1 ? "Thought for \(CoreFormat.span(seconds))" : "Thought", show: "Show its thinking",
+            hide: "Hide its thinking"
+        ) {
+            Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                .textSelection(.enabled)
+                .padding(.leading, Space.s4)
+        }
+    }
+}
+
+/// One quiet line with a chevron that opens what it folds underneath: a thought, an answered plan.
+private struct FoldedLine<Content: View>: View {
+    let title: String
+    let show: String
+    let hide: String
+    let content: Content
     @State private var open = false
+
+    init(_ title: String, show: String, hide: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.show = show
+        self.hide = hide
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
@@ -157,31 +230,25 @@ private struct ThoughtView: View {
             } label: {
                 HStack(spacing: Space.s2) {
                     CoreDisclosureChevron(open: open)
-                    Text(seconds >= 1 ? "Thought for \(CoreFormat.span(seconds))" : "Thought")
+                    Text(title)
                 }
                 .coreFont(size: MacTextSize.detail)
                 .foregroundStyle(GlassInk.tertiary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CoreQuietPressStyle())
-            .help(open ? "Hide its thinking" : "Show its thinking")
-            if open {
-                Text(text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-                    .textSelection(.enabled)
-                    .padding(.leading, Space.s4)
-            }
+            .help(open ? hide : show)
+            if open { content }
         }
     }
 }
 
-/// "Working · 12 s" under the last block while it works.
+/// "Working…" under the last block while it works.
 private struct WorkingLine: View {
-    let since: Date
-
     var body: some View {
         HStack(spacing: Space.s2) {
             ProgressView().controlSize(.mini)
-            WorkingTime(since: since)
+            WorkingTime()
         }
         .coreFont(size: MacTextSize.detail)
         .foregroundStyle(GlassInk.tertiary)
@@ -189,15 +256,11 @@ private struct WorkingLine: View {
     }
 }
 
-/// "Working · 12 s", counting up from `since`: the header's state and the line under the last block.
+/// "Working…": the header's state and the line under the last block. No time here: it counted from the
+/// session's last update, so it restarted on each step and three clocks disagreed (2026-12-25 walk). The steps
+/// card's "Working for …" is the one that counts.
 struct WorkingTime: View {
-    let since: Date
-
-    var body: some View {
-        CoreTicking { now in
-            Text("Working · \(CoreFormat.span(Int(now.timeIntervalSince(since))))")
-        }
-    }
+    var body: some View { Text("Working…") }
 }
 
 /// What you wrote, on the right.

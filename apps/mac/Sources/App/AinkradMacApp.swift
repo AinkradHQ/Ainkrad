@@ -86,6 +86,11 @@ struct AinkradMacApp: App {
         projects.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
         let machines = MachinesModel(stores: account.stores) { [account] in account.connection }
         machines.showToast = { [shell] toast in shell.toast = toast }
+        shell.openMachine = { [shell, machines] id in
+            machines.open = id
+            shell.go(.machines)
+        }
+        sessions.openMachine = { [shell] id in shell.openMachine?(id) }
         machines.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
         machines.openProject = { [shell, projects] id in
             projects.open = id

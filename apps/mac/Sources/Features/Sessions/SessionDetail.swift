@@ -36,12 +36,12 @@ struct SessionDetail: View {
                 }
                 .frame(minWidth: 0, maxWidth: .infinity)
                 if let panel = model.panel, !fit.over {
-                    panelView(session, panel, width: fit.width)
+                    panelView(session, panel, width: fit.width, over: false)
                 }
             }
             .overlay(alignment: .trailing) {
                 if let panel = model.panel, fit.over {
-                    panelView(session, panel, width: fit.width)
+                    panelView(session, panel, width: fit.width, over: true)
                         .shadow(
                             color: .black.opacity(Self.overShadow.opacity), radius: Self.overShadow.radius,
                             x: Self.overShadow.x)
@@ -73,8 +73,11 @@ extension SessionDetail {
         return (min(wanted, max(0, available - Space.s3 * 2)), true)
     }
 
-    fileprivate func panelView(_ session: Session, _ tab: SidePanel, width: CGFloat) -> some View {
+    /// `over`: no room beside the conversation, so it floats on it as a pop-up, on the outer surface; its own well alone
+    /// let the conversation show through and both texts overlapped (2026-12-25 walk).
+    fileprivate func panelView(_ session: Session, _ tab: SidePanel, width: CGFloat, over: Bool) -> some View {
         SessionPanel(session: session, tab: tab)
+            .background { if over { Color.clear.coreFrame(radius: Radius.cardMac) } }
             .frame(width: width)
             .overlay(alignment: .leading) { PanelEdge(width: $panelWidth) }
             .padding([.trailing, .vertical], Space.s3)
@@ -135,7 +138,7 @@ private struct SessionHeader: View {
                 HStack(spacing: Space.s2) {
                     StatusDot(color: palette.tone(session.state.tone), size: StatusDot.small)
                     if session.state == .working {
-                        WorkingTime(since: session.updatedAt).foregroundStyle(GlassInk.secondary)
+                        WorkingTime().foregroundStyle(GlassInk.secondary)
                     } else {
                         let review = session.state == .waiting && model.changeCounts(session.id) != nil
                         Text(review ? "Ready to review" : session.state.label).foregroundStyle(GlassInk.secondary)
@@ -233,24 +236,17 @@ private struct PullRequestButton: View {
     var body: some View {
         if session.spansRepos {
             acrossRepos
+        } else if session.pullRequest(session.branch) != nil, model.needsPush(session.id) {
+            pushNew { await model.openPullRequest(session.id, update: true) }
         } else if let url = session.pullRequest(session.branch) {
             Button("View Pull Request") { NSWorkspace.shared.open(url) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                 .help("Open its pull request on GitHub")
         } else {
-            Button {
+            Button(model.pushing == session.id ? "Pushing…" : "Open Pull Request") {
                 Task { await model.openPullRequest(session.id) }
-            } label: {
-                if model.pushing == session.id {
-                    HStack(spacing: Space.s2) {
-                        ProgressView().controlSize(.mini)
-                        Text("Pushing…")
-                    }
-                } else {
-                    Text("Open Pull Request")
-                }
             }
-            .buttonStyle(CoreButtonStyle(.prominent, size: .small))
+            .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.pushing == session.id))
             .disabled(model.pushing != nil)
             .help("Commit and push its branch, then open a pull request on GitHub")
         }
@@ -259,12 +255,27 @@ private struct PullRequestButton: View {
     /// Across repos: one button for every repo's pull request, opening those not open yet and showing the rest.
     @ViewBuilder private var acrossRepos: some View {
         let heads = session.repoHeads
-        if heads.allSatisfy({ $0.prUrl != nil }) {
-            Button("View Pull Requests") {
-                for url in heads.compactMap({ $0.prUrl.flatMap(URL.init(string:)) }) { NSWorkspace.shared.open(url) }
+        if heads.allSatisfy({ $0.prUrl != nil }), model.needsPush(session.id) {
+            pushNew { await model.pushNewChanges(session.id) }
+        } else if heads.allSatisfy({ $0.prUrl != nil }) {
+            // One pull request per repo: pick which to open, not every tab at once.
+            CoreDropdown(
+                items: heads.compactMap { head in
+                    guard let repo = head.repo, let url = head.prUrl.flatMap(URL.init(string:)) else { return nil }
+                    return CoreDropdownItem(
+                        "\(repo) \(url.pullRequestNumber)", id: repo, symbol: "arrow.up.right.square"
+                    ) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            ) {
+                HStack(spacing: Space.s1) {
+                    Text("View Pull Requests")
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
             }
             .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-            .help("Open its pull requests on GitHub: \(heads.compactMap(\.repo).joined(separator: ", "))")
+            .help("Open one of its pull requests on GitHub")
         } else {
             Button(model.pushing == session.id ? "Pushing…" : "Open Pull Requests") {
                 Task { await model.openPullRequests(session.id) }
@@ -275,6 +286,18 @@ private struct PullRequestButton: View {
                 "Commit and push each repo's branch, then open a pull request in each: \(heads.compactMap(\.repo).joined(separator: ", "))"
             )
         }
+    }
+}
+
+extension PullRequestButton {
+    /// The agent changed files after the last push: its pull request lacks them until they go up.
+    func pushNew(_ push: @escaping () async -> Void) -> some View {
+        Button(model.pushing == session.id ? "Pushing…" : "Push New Changes") {
+            Task { await push() }
+        }
+        .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.pushing == session.id))
+        .disabled(model.pushing != nil)
+        .help("Commit and push what it changed since the last push, so its pull request has it")
     }
 }
 
@@ -339,10 +362,12 @@ private struct TitleField: View {
 /// Hides or shows the list (⌃⌘S), so the conversation can take the whole window.
 struct SidebarToggle: View {
     @Environment(SessionsModel.self) private var model
+    /// In a narrow window the list lies over the conversation (`listOver`); it said "Hide" while hidden (2026-12-26).
+    private var shown: Bool { model.narrow ? model.listOver : !model.sidebarHidden }
 
     var body: some View {
         CoreIconButton(
-            symbol: "sidebar.left", label: model.sidebarHidden ? "Show the list (⌃⌘S)" : "Hide the list (⌃⌘S)"
+            symbol: "sidebar.left", label: shown ? "Hide the list (⌃⌘S)" : "Show the list (⌃⌘S)"
         ) {
             model.toggleSidebar()
         }

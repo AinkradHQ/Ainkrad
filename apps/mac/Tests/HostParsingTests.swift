@@ -114,7 +114,7 @@ struct HostParsingTests {
         #expect(found.skipped == ["*", "*.lab"])
         let web = found.entries[0]
         #expect(web.fields == HostFields(name: "web-1", user: "deploy", hostname: "web-1.harbor.dev", port: 22))
-        #expect(web.identityFile)
+        #expect(web.identityFile == NSString(string: "~/.ssh/harbor").expandingTildeInPath)
         #expect(found.entries[1].fields.port == 2200 && found.entries[1].user == "deploy")
         #expect(found.entries[2].jump == "bastion")
         // A block's host defaults to its name; Match ends the block before it.
@@ -158,7 +158,7 @@ struct HostParsingTests {
         let key = SshKeyItem(
             id: "k1", name: "deploy", type: "ed25519", publicKey: "", fingerprint: "", usedBy: 1)
         #expect(HostWords.keyChip(.key(id: "k1"), keys: [key]) == "Key: deploy")
-        #expect(HostWords.keyChip(.agent, keys: []) == "Agent")
+        #expect(HostWords.keyChip(.agent, keys: []) == "Machine’s keys")
         #expect(HostWords.signsIn(.password, keys: []) == "Password at the prompt")
         #expect(HostWords.reach(.offline) == ("Offline", .caution))
         #expect(HostWords.reach(.unknown).word == "Not checked yet")
@@ -170,6 +170,7 @@ struct HostParsingTests {
             HostItem(id: $0.0, fields: HostFields(name: $0.0, group: $0.1, hostname: $0.0))
         }
         #expect(HostWords.summary(hosts) == "3 hosts · 2 groups")
+        #expect(HostWords.summary(Array(hosts.prefix(1))) == "1 host")
         #expect(HostWords.summary([]) == "Places you SSH into")
     }
 

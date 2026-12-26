@@ -54,6 +54,14 @@ extension View {
         modifier(ModalHost(dim: dim, changed: changed))
     }
 
+    /// Draws the modals asked for inside this view over this view alone (a window on the shell's strip), dimming only
+    /// it; they no longer reach the host near the root. A sheet from a tiled window centred on the whole screen, away
+    /// from the window that opened it (2026-12-26, his pick).
+    public func coreModalArea(dim: Double = 0.3, changed: @escaping @MainActor (Bool) -> Void = { _ in }) -> some View {
+        modifier(ModalHost(dim: dim, changed: changed))
+            .transformPreference(CoreModalPreference.self) { $0.removeAll() }
+    }
+
     /// The one modal frame: the content padded on the Look's surface, rounded, raised on a deep shadow, and rising in.
     public func coreModalFrame(width: CGFloat = CoreModalWidth.regular) -> some View {
         padding(Space.s6)

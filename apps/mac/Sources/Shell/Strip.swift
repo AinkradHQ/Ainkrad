@@ -15,6 +15,29 @@ struct Strip: Equatable, Sendable {
         var startsScreen = false
     }
 
+    init() {}
+
+    /// What a relaunch brings back: each column as `width;startsScreen;route,route`, then the focused window. It came
+    /// back empty after every restart (2026-12-25 walk, D7).
+    var saved: [String] {
+        columns.map { "\($0.width);\($0.startsScreen);" + $0.apps.map(\.rawValue).joined(separator: ",") }
+    }
+
+    /// The strip `saved` wrote; columns this build can't read are skipped, and a window is never shown twice.
+    init(saved: [String], focused: String?) {
+        var seen = Set<Route>()
+        for line in saved {
+            let parts = line.split(separator: ";", maxSplits: 2).map(String.init)
+            guard parts.count == 3, let width = Double(parts[0]), Self.widths.contains(width) else { continue }
+            let apps = parts[2].split(separator: ",").compactMap { Route(rawValue: String($0)) }
+                .filter { $0 != .home && seen.insert($0).inserted }
+            guard !apps.isEmpty else { continue }
+            columns.append(
+                Column(apps: Array(apps.prefix(Self.stackLimit)), width: width, startsScreen: parts[1] == "true"))
+        }
+        focus(focused.flatMap(Route.init(rawValue:)))
+    }
+
     /// The widths ⌘R steps through.
     static let widths: [Double] = [1 / 3, 1 / 2, 2 / 3, 1]
     /// Windows in one column, at most.
@@ -88,6 +111,33 @@ struct Strip: Equatable, Sendable {
         }
         if column(of: app) == nil { place(app) }
         focused = app
+    }
+
+    /// Opens `app` from the window `source`: on a screen that already has two windows, under `source` in its column
+    /// rather than as a third one beside it (Open AI Session from a project, 2026-12-26 his pick); else as `open`.
+    mutating func open(_ app: Route, from source: Route) {
+        if column(of: app) == nil, let i = column(of: source), columns(on: page).count >= 2, canStack(app, onto: i) {
+            zoomed = nil
+            overview = false
+            columns[i].apps.append(app)
+            focused = app
+            return
+        }
+        // Its column is already full: `app` swaps in under `source`, and the window it replaces moves to the next screen
+        // (it opened under Machines instead, 2026-12-26 live pass).
+        if column(of: app) == nil, let i = column(of: source), columns(on: page).count >= 2,
+            columns[i].apps.count >= Self.stackLimit, (columns[i].apps + [app]).allSatisfy(\.stacks),
+            let moved = columns[i].apps.last(where: { $0 != source })
+        {
+            zoomed = nil
+            overview = false
+            columns[i].apps = columns[i].apps.filter { $0 != moved } + [app]
+            let after = (columns(on: page).last ?? i) + 1
+            columns.insert(Column(apps: [moved], startsScreen: true), at: after)
+            focused = app
+            return
+        }
+        open(app)
     }
 
     /// Where a new window goes: split the screen evenly (2, then 3 side by side) while every window there can be that

@@ -42,7 +42,7 @@ struct MachinePanel: View {
 
     private func machine(_ runner: Runner) -> some View {
         let slots = model.slots(runner)
-        let kind = MachineKind(platform: runner.platform)
+        let kind = MachineKind(platform: runner.platform, memoryMb: runner.memoryMb)
         return VStack(alignment: .leading, spacing: Space.s3h) {
             header(kind.symbol, runner.name) { MachineState(runner: runner) }
             VStack(alignment: .leading, spacing: Space.s1h) {
@@ -58,6 +58,7 @@ struct MachinePanel: View {
             VStack(spacing: 0) {
                 InfoRow("System", system.os)
                 InfoRow("Architecture", system.arch.isEmpty ? "Unknown" : system.arch)
+                if let memory = MachineFacts.memory(runner) { InfoRow("Memory", memory) }
                 InfoRow("Runner", runner.version ?? "Unknown")
                 InfoRow("Last seen", runner.online ? "Now" : runner.lastSeenAt.map { MachineFacts.ago($0) } ?? "Never")
                 if let joined = model.joined(runner) {
@@ -84,7 +85,7 @@ struct MachinePanel: View {
             }
             VStack(spacing: 0) {
                 InfoRow("System", MachineFacts.platformLine(device.platform))
-                InfoRow("Last seen", DeviceNode.seen(device))
+                InfoRow("Last seen", DeviceNode.seen(device, me: model.me))
                 InfoRow("Paired", device.createdAt.formatted(.dateTime.day().month()))
             }
             HStack {
@@ -178,18 +179,20 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: Space.s2h) {
-            IconTile("sparkle", hue: settled ? .slate : .amber, size: MacSize.controlMd)
+            // Each agent's own mark, as Settings › Logins shows it: one orange sparkle for all read as one warning.
+            CoreMarkTile(agent.id, size: MacSize.controlMd, lit: settled)
             VStack(alignment: .leading, spacing: 0) {
                 Text(agent.name).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
                 Text(line).coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(settled ? GlassInk.tertiary : GlassInk.amberInk)
+                    .foregroundStyle(settled || agent.missing ? GlassInk.tertiary : GlassInk.amberInk)
                     .lineLimit(1)
             }
             Spacer(minLength: Space.s2)
             if installing {
                 Button("Installing…") {}.buttonStyle(CoreButtonStyle(.secondary, size: .small)).disabled(true)
             } else if agent.installable == true {
-                Button("Install") { Task { await model.install(agent, on: runner) } }
+                // After a failed install the same button runs it again, and says so.
+                Button(agent.notInstalled ? "Install" : "Try Again") { Task { await model.install(agent, on: runner) } }
                     .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                     .disabled(!runner.online)
                     .help("Install \(agent.name) on \(runner.name), in its own folder")

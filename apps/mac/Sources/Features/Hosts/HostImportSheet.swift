@@ -31,6 +31,15 @@ struct HostImportSheet: View {
                     }
                     .frame(maxHeight: HostsLayout.importList)
                     .fixedSize(horizontal: false, vertical: true)
+                    if draft.found.entries.contains(where: { draft.picked.contains($0.alias) && $0.identityFile != nil }
+                    ) {
+                        CoreCheckbox(
+                            "Bring the keys these hosts use",
+                            detail: "Saved encrypted on Core, so the hosts connect from any machine.",
+                            isOn: Binding(
+                                get: { model.importing?.bringKeys ?? false }, set: { on in edit { $0.bringKeys = on } })
+                        )
+                    }
                     HStack(spacing: Space.s3) {
                         Text("Add to group").foregroundStyle(GlassInk.secondary)
                         CoreTextField(
@@ -67,8 +76,8 @@ struct HostImportSheet: View {
     private func row(_ entry: SSHConfig.Entry, draft: ImportDraft) -> some View {
         let added = SSHConfig.isAdded(entry, among: model.hosts)
         let jump = draft.jump(of: entry.alias, hosts: model.hosts)
-        // An IdentityFile stays on the machine: the host signs in with the machine's own keys.
-        let detail = HostWords.target(entry.fields) + via(jump) + (entry.identityFile ? " · this machine’s key" : "")
+        let key = entry.identityFile.map { " · key " + ($0 as NSString).lastPathComponent } ?? ""
+        let detail = HostWords.target(entry.fields) + via(jump) + key
         return VStack(alignment: .leading, spacing: Space.s1) {
             HStack(spacing: Space.s2) {
                 CoreCheckbox(

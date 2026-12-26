@@ -200,6 +200,9 @@ struct ImportDraft: Identifiable, Equatable {
     var found: SSHConfig.Found
     var picked: Set<String>
     var group: String
+    /// Bring the picked hosts' IdentityFile keys to Core and sign in with them: the machine that connects is rarely this
+    /// Mac, and has no key of its own (2026-12-25 walk: every imported host ended in "Permission denied (publickey)").
+    var bringKeys = true
     /// Hosts whose jump host stays out: they connect straight, as the person chose.
     var straight: Set<String> = []
 
