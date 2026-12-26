@@ -10,6 +10,11 @@ public final class SessionHistories {
     public private(set) var timelines: [String: SessionTimeline] = [:]
     /// Sessions whose history has finished loading.
     public private(set) var loaded: Set<String> = []
+    /// Live rows not yet in their thread. A streamed answer sends a row every few words, and each one redrew every view
+    /// that reads the thread, so a long thought kept the app at full CPU (2026-12-26). They join their thread together,
+    /// a frame apart.
+    @ObservationIgnored private var pending: [String: [SessionUpdateRow]] = [:]
+    @ObservationIgnored private var flushing: Task<Void, Never>?
 
     public init() {}
 
@@ -31,6 +36,7 @@ public final class SessionHistories {
                 // A row this build can't read at all is skipped; the timeline already tolerates unknown kinds.
                 if let row = try? SessionUpdateRow(row) { history.apply(row) }
             }
+            flush()
             timelines[id] = history.adding(liveFrom: timelines[id] ?? SessionTimeline())
             guard let next = page.next else { break }
             after = next
@@ -43,7 +49,22 @@ public final class SessionHistories {
         guard event.kind == "session.update", timelines[event.subject] != nil,
             let row = try? event.data(as: SessionUpdateRow.self)
         else { return }
-        timelines[event.subject]?.apply(row)
+        pending[event.subject, default: []].append(row)
+        guard flushing == nil else { return }
+        flushing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            self?.flush()
+        }
+    }
+
+    /// Puts the live rows that wait into their threads now, in one change.
+    public func flush() {
+        flushing?.cancel()
+        flushing = nil
+        for (id, rows) in pending {
+            for row in rows { timelines[id]?.apply(row) }
+        }
+        pending = [:]
     }
 
     /// Fills a thread without Core: tests and screenshot previews.
@@ -54,6 +75,9 @@ public final class SessionHistories {
 
     /// Forgets every thread, so each loads again when next opened (after a `.resync`).
     public func reset() {
+        flushing?.cancel()
+        flushing = nil
+        pending = [:]
         timelines = [:]
         loaded = []
     }
