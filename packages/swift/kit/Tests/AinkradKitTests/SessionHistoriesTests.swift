@@ -15,6 +15,9 @@ struct SessionHistoriesTests {
         let chunk = #"{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"Hello"}}"#
         histories.apply(try update("ses_1", seq: 2, chunk))
         histories.apply(try update("ses_1", seq: 2, chunk))
+        // Live rows wait for one change together, a frame later.
+        #expect(histories["ses_1"]?.items.count == 1)
+        histories.flush()
         #expect(histories["ses_1"]?.items.count == 2)
         guard case .message(let message)? = histories["ses_1"]?.items.last?.content else {
             Issue.record("expected the answer")
@@ -62,7 +65,16 @@ struct SessionHistoriesTests {
     @Test func aThreadNobodyOpenedIgnoresUpdates() throws {
         let histories = SessionHistories()
         histories.apply(try update("ses_2", seq: 1, #"{"sessionUpdate":"plan","entries":[]}"#))
+        histories.flush()
         #expect(histories["ses_2"] == nil)
+    }
+
+    @Test func liveRowsJoinTheirThreadOnTheirOwn() async throws {
+        let histories = SessionHistories()
+        histories.load("ses_1", rows: [])
+        histories.apply(try update("ses_1", seq: 1, #"{"text":"Hi","attachments":[]}"#, kind: "user"))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(histories["ses_1"]?.items.count == 1)
     }
 
     private func update(_ session: String, seq: Int, _ data: String, kind: String = "acp") throws -> Event {
