@@ -7,7 +7,15 @@ import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import { closeHistory, undoDepth, redoDepth } from '@tiptap/pm/history'
 import { Mapping, ReplaceStep } from '@tiptap/pm/transform'
 import { extensions, paintNoteLink } from './extensions'
-import { adoptOrigins, canonicalMarkdown, parseMarkdown, serializeMarkdown, type Note } from './markdown'
+import {
+  adoptOrigins,
+  canonicalMarkdown,
+  looksLikeMarkdown,
+  markdownSlice,
+  parseMarkdown,
+  serializeMarkdown,
+  type Note,
+} from './markdown'
 import { post, protocolVersion, readMessage } from './bridge'
 import { hooks } from './hooks'
 import { SlashMenu } from './slash'
@@ -27,20 +35,25 @@ const editor: Editor = new Editor({
   element: document.getElementById('editor')!,
   extensions: extensions(),
   editorProps: {
-    attributes: { class: 'doc', spellcheck: 'true' },
+    // A name VoiceOver reads for the editor, which had none (2026-12-25 walk).
+    attributes: { class: 'doc', spellcheck: 'true', 'aria-label': 'Note' },
+    // Copied from a browser or an editor, the clipboard carries HTML too, and ProseMirror took that: "# Title",
+    // "- [ ]" and "[[Today]]" stayed plain text (2026-12-25 walk). Text that reads as Markdown wins over the HTML.
+    handlePaste: (view, event) => {
+      const text = event.clipboardData?.getData('text/plain') ?? ''
+      const html = event.clipboardData?.getData('text/html') ?? ''
+      // ⇧⌥⌘V pastes plain: the way ProseMirror reads it (Shift held, but not Shift-Insert), from its untyped input.
+      const input = (view as unknown as { input: { shiftKey: boolean; lastKeyCode: number | null } }).input
+      if (input.shiftKey && input.lastKeyCode !== 45) return false
+      if (!html.trim() || !looksLikeMarkdown(text)) return false
+      const tr = view.state.tr.replaceSelection(markdownSlice(view.state.schema, text)).scrollIntoView()
+      view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'))
+      return true
+    },
     // Plain-text paste is Markdown: `# x` pasted from anywhere becomes a heading. ⇧⌥⌘V (plain) stays text.
     clipboardTextParser: (text, _context, plain): Slice => {
       const { schema } = editor
-      if (!plain) {
-        const doc = parseMarkdown(schema, text).doc
-        // The pasted text's own `# ` line is a heading here, not a second title.
-        const blocks: PMNode[] = []
-        doc.forEach((b) =>
-          blocks.push(b.type.name === 'title' ? schema.nodes.heading.create({ level: 1 }, b.content) : b),
-        )
-        const content = blocks[0]?.type.name === 'heading' && !blocks[0].content.size ? blocks.slice(1) : blocks
-        return Slice.maxOpen(Fragment.from(content))
-      }
+      if (!plain) return markdownSlice(schema, text)
       const lines = text.split(/\r?\n/).map((l) => schema.nodes.paragraph.create(null, l ? schema.text(l) : null))
       return Slice.maxOpen(Fragment.from(lines))
     },

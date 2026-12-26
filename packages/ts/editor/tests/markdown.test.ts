@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { getSchema } from '@tiptap/core'
 import { extensions } from '../src/extensions'
-import { canonicalMarkdown, parseMarkdown, serializeMarkdown } from '../src/markdown'
+import { canonicalMarkdown, looksLikeMarkdown, markdownSlice, parseMarkdown, serializeMarkdown } from '../src/markdown'
 
 const schema = getSchema(extensions())
 const parse = (md: string) => parseMarkdown(schema, md)
@@ -281,4 +281,28 @@ describe('front-matter', () => {
     expect(serializeMarkdown({ ...n, doc })).toBe('---\nkey: value\n---\nnew\n')
   })
   test('an empty block', () => expect(serializeMarkdown(parse('---\n---\ntext\n'))).toBe('---\n---\ntext\n'))
+})
+
+describe('pasting', () => {
+  test('Markdown is told from plain prose', () => {
+    expect(looksLikeMarkdown('# Today\n- [ ] milk')).toBe(true)
+    expect(looksLikeMarkdown('see [[Today]]')).toBe(true)
+    expect(looksLikeMarkdown('Just a sentence, nothing more.')).toBe(false)
+    expect(looksLikeMarkdown('- milk\n- eggs')).toBe(true)
+    expect(looksLikeMarkdown('1. Plan\n2. Build')).toBe(true)
+  })
+  test('one list-like line of prose is not Markdown', () => {
+    expect(looksLikeMarkdown('- and then it rained')).toBe(false)
+    expect(looksLikeMarkdown('2026. was good')).toBe(false)
+    expect(looksLikeMarkdown('2026. was good\n2027. will be better')).toBe(false)
+  })
+  test("pasted Markdown's own title is a heading, not a second title", () => {
+    const slice = markdownSlice(schema, '# Groceries\n\n- milk\n')
+    const names: string[] = []
+    slice.content.forEach((b) => names.push(b.type.name))
+    expect(names[0]).toBe('heading')
+    expect(slice.content.firstChild?.attrs.level).toBe(1)
+    expect(slice.content.firstChild?.textContent).toBe('Groceries')
+    expect(names).not.toContain('title')
+  })
 })

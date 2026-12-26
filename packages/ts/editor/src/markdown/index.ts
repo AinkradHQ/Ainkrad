@@ -6,7 +6,7 @@
 import type MarkdownIt from 'markdown-it'
 import type Token from 'markdown-it/lib/token.mjs'
 import type { MarkdownParser } from 'prosemirror-markdown'
-import type { Node as PMNode, Schema } from '@tiptap/pm/model'
+import { Fragment, Slice, type Node as PMNode, type Schema } from '@tiptap/pm/model'
 import { tokenizer } from './tokenizer'
 import { parser } from './parser'
 import { createWriter, type BlockWriter, type ListMarkers } from './serializer'
@@ -69,6 +69,23 @@ function groups(tokens: Token[]): { range: [number, number]; items: [number, num
     if (depth === 0 && range) out.push({ range, items })
   }
   return out
+}
+
+/// Marks that make pasted text Markdown on their own: a heading, a task, a quote, a code fence, a note link.
+const markdownMark = /^(#{1,6} |\s*[-*+] \[[ xX]\] |> |```)|\[\[[^\]]+\]\]/m
+/// A list line counts only with a second one: one line that starts "- " or "2026. " is prose.
+const listLine = /^\s*([-*+]|\d{1,3}[.)]) /gm
+export function looksLikeMarkdown(text: string): boolean {
+  return markdownMark.test(text) || (text.match(listLine)?.length ?? 0) >= 2
+}
+
+/// Pasted Markdown as blocks. Its own `# ` line is a heading here, not a second title.
+export function markdownSlice(schema: Schema, text: string): Slice {
+  const doc = parseMarkdown(schema, text).doc
+  const blocks: PMNode[] = []
+  doc.forEach((b) => blocks.push(b.type.name === 'title' ? schema.nodes.heading.create({ level: 1 }, b.content) : b))
+  const content = blocks[0]?.type.name === 'heading' && !blocks[0].content.size ? blocks.slice(1) : blocks
+  return Slice.maxOpen(Fragment.from(content))
 }
 
 export function parseMarkdown(schema: Schema, markdown: string, origins = new WeakMap<PMNode, Origin>()): Note {
