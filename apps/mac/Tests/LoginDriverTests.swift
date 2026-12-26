@@ -404,3 +404,19 @@ final class FakeProcess: LoginProcess {
         ended?()
     }
 }
+
+@MainActor struct ClaudeTokenTests {
+    @Test func aSetupTokenIsASubscription() {
+        #expect(
+            LoginFlow.secret("claude", "sk-ant-oat01-abc")
+                == .variable(name: "CLAUDE_CODE_OAUTH_TOKEN", value: "sk-ant-oat01-abc", label: "Claude subscription"))
+        #expect(LoginFlow.secret("claude", "sk-ant-api03-x") == .key("sk-ant-api03-x"))
+        #expect(LoginFlow.secret("codex", "sk-ant-oat01-abc") == .key("sk-ant-oat01-abc"))
+    }
+
+    @Test func aNamedTokenKeepsItsName() {
+        #expect(
+            LoginFlow.secret("claude", "sk-ant-oat01-abc", name: " me@example.com ")
+                == .variable(name: "CLAUDE_CODE_OAUTH_TOKEN", value: "sk-ant-oat01-abc", label: "me@example.com"))
+    }
+}

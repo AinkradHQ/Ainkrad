@@ -298,9 +298,11 @@ public struct CoreCodeField<Action: View>: View {
         case .secret:
             withFocus(SecureField(placeholder, text: $text).onSubmit(submit))
                 .textFieldStyle(.plain).font(look).kerning(2)
+                .accessibilityLabel(placeholder)
         case .code:
             withFocus(TextField(placeholder, text: $text).onSubmit(submit))
                 .textFieldStyle(.plain).font(look).kerning(2).autocorrectionDisabled()
+                .accessibilityLabel(placeholder)
         }
     }
 

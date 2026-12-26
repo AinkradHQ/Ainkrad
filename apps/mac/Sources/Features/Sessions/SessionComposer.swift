@@ -20,7 +20,7 @@ struct SessionComposer: View {
     var body: some View {
         @Bindable var model = model
         let timeline = model.stores.histories[session.id]
-        let running = session.state.isRunning
+        let running = session.state.isRunning || session.state == .asking
         VStack(alignment: .leading, spacing: Space.s2) {
             // Your message's own line says it is starting; this notice is for a machine that's away, or another Mac.
             if session.state == .starting,
@@ -46,16 +46,10 @@ struct SessionComposer: View {
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
                 busy: model.sending, sendKey: sendKey, focus: $focused, send: { Task { await model.sendReply() } }
             ) {
-                CoreToolLabel(symbol: "sparkle", title: model.agentName(session))
-                CoreIconButton(symbol: "paperclip", label: "Attach images") { model.attach(pickImages()) }
-                    .help("Attach images to send with your message, or drop or paste them")
-                SessionModeMenu(session: session, option: timeline?.setting("mode"))
-                if let option = timeline?.setting("model") {
-                    SettingMenu(session: session, option: option, symbol: "cpu", help: "Pick the model it answers with")
-                }
-                if let option = timeline?.setting("thought_level") {
-                    SettingMenu(
-                        session: session, option: option, symbol: "gauge.medium", help: "Pick how hard it thinks")
+                // A narrow pane cut every name to "Clau…": then the tools show only their symbols (hover names them).
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.s2) { tools(timeline, compact: false) }.fixedSize()
+                    HStack(spacing: Space.s2) { tools(timeline, compact: true) }
                 }
             } trailing: {
                 if running {
@@ -65,6 +59,9 @@ struct SessionComposer: View {
                         Label("Stop", systemImage: "stop.fill")
                     }
                     .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
+                    // Its own size before the pickers': in a narrow pane "Stop" wrapped to "Sto/p" (2026-12-25 walk).
+                    .fixedSize()
+                    .layoutPriority(1)
                     .keyboardShortcut(".", modifiers: .command)
                     .help("Stop what it's doing (⌘.)")
                 }
@@ -97,10 +94,32 @@ struct SessionComposer: View {
         }
     }
 
+    /// The agent, Attach and the agent's settings; `compact`, symbols only.
+    @ViewBuilder private func tools(_ timeline: SessionTimeline?, compact: Bool) -> some View {
+        let agent = model.agentName(session)
+        if compact {
+            Image(systemName: "sparkle").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                .padding(.horizontal, Space.s2).help(agent)
+        } else {
+            CoreToolLabel(symbol: "sparkle", title: agent)
+        }
+        CoreIconButton(symbol: "paperclip", label: "Attach images") { model.attach(pickImages()) }
+            .help("Attach images to send with your message, or drop or paste them")
+        SessionModeMenu(session: session, option: timeline?.setting("mode"), compact: compact)
+        if let option = timeline?.setting("model") {
+            SettingMenu(
+                session: session, option: option, symbol: "cpu", help: "Pick the model it answers with",
+                compact: compact)
+        }
+        if let option = timeline?.setting("thought_level") {
+            SettingMenu(
+                session: session, option: option, symbol: "gauge.medium", help: "Pick how hard it thinks",
+                compact: compact)
+        }
+    }
+
     private func openAsk(_ timeline: SessionTimeline?) -> SessionTimeline.Ask? {
-        guard session.pendingAsk != nil, let items = timeline?.items else { return nil }
-        for item in items.reversed() { if case .ask(let ask) = item.content, ask.isOpen { return ask } }
-        return nil
+        session.pendingAsk == nil ? nil : timeline?.openAsk
     }
 }
 
@@ -108,19 +127,25 @@ struct SessionComposer: View {
 private struct SessionModeMenu: View {
     let session: Session
     let option: SessionTimeline.ConfigOption?
+    var compact = false
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
         let offered = model.agentInfo(session)?.modes ?? []
-        let choices: [(value: String, name: String)] =
-            option?.options.map { ($0.value, $0.name) } ?? offered.map { ($0.id, $0.name) }
+        let choices: [(value: String, name: String, note: String?)] =
+            option?.options.map { ($0.value, $0.name, $0.description) } ?? offered.map { ($0.id, $0.name, nil) }
         let current = option?.currentValue ?? session.mode ?? choices.first?.value
         let name = choices.first { $0.value == current }?.name ?? current ?? "Default"
-        CoreQuietPicker(symbol: ModeSymbol.of(current), title: name, help: "Pick how much it may do before it asks") {
+        CoreQuietPicker(
+            symbol: ModeSymbol.of(current), title: compact ? "" : name,
+            help: compact
+                ? "Mode: \(name). Pick how much it may do before it asks" : "Pick how much it may do before it asks"
+        ) {
             choices.map { choice in
                 CoreDropdownItem(
                     choice.name, id: choice.value, symbol: ModeSymbol.of(choice.value),
-                    enabled: !session.state.isOver, checked: choice.value == current
+                    enabled: !session.state.isOver, checked: choice.value == current,
+                    note: choice.note ?? ModeWords.note(choice.value)
                 ) {
                     Task { await model.setMode(choice.value) }
                 }
@@ -135,10 +160,12 @@ private struct SettingMenu: View {
     let option: SessionTimeline.ConfigOption
     let symbol: String
     let help: String
+    var compact = false
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        CoreQuietPicker(symbol: symbol, title: option.current?.name ?? option.name, help: help) {
+        let name = option.current?.name ?? option.name
+        CoreQuietPicker(symbol: symbol, title: compact ? "" : name, help: compact ? "\(name). \(help)" : help) {
             option.options.map { choice in
                 CoreDropdownItem(
                     choice.name, id: choice.value, enabled: !session.state.isOver,
@@ -196,11 +223,9 @@ private struct ComposerFooter: View {
     var body: some View {
         HStack(spacing: Space.s3) {
             let base = model.stores.projects[session.projectId]?.defaultBranch
-            CoreToolLabel(
-                symbol: "arrow.triangle.branch",
-                title: session.branch.map { [$0, base].compactMap { $0 }.joined(separator: " → ") } ?? "No branch yet"
-            )
-            .help("The work lands on this branch, made from its base")
+            let line = BranchLine(session: session, base: base)
+            CoreToolLabel(symbol: "arrow.triangle.branch", title: line.title)
+                .help(line.help)
             Spacer(minLength: Space.s2)
             if let usage {
                 let full = usage.nearlyFull
@@ -215,12 +240,40 @@ private struct ComposerFooter: View {
                 .foregroundStyle(full ? palette.tone(.caution) : GlassInk.tertiary)
                 .help("\(usage.used.formatted()) of \(usage.size.formatted()) tokens of context used")
             }
-            if showUsage, let cost = session.usage.costUsd ?? usage?.cost, cost > 0 {
+            if showUsage, !model.stores.onPlan(session), let cost = session.usage.costUsd ?? usage?.cost, cost > 0 {
                 Text(cost.formatted(.currency(code: "USD"))).foregroundStyle(GlassInk.tertiary)
                     .help("What this AI Session has cost so far")
             }
         }
         .coreFont(size: MacTextSize.meta)
+    }
+}
+
+/// The footer's branch words: one repo's "feat/x → main · #13", or across repos "2 branches · #13, #2" with each
+/// repo's branch in the help (it showed one branch for a two-repo session, and never the pull request).
+struct BranchLine {
+    let title: String
+    let help: String
+
+    init(session: Session, base: String?) {
+        func number(_ url: String?) -> String? { url.flatMap(URL.init(string:))?.pullRequestNumber }
+        let heads = session.repoHeads
+        if heads.count > 1 {
+            let numbers = heads.compactMap { number($0.prUrl) }
+            title = (["\(heads.count) branches"] + (numbers.isEmpty ? [] : [numbers.joined(separator: ", ")]))
+                .joined(separator: " · ")
+            help = heads.map { head in
+                ["\(head.repo ?? "repo"): \(head.name)", number(head.prUrl)].compactMap { $0 }.joined(separator: " ")
+            }.joined(separator: "\n")
+        } else if let branch = session.branch {
+            let pr = session.pullRequest(branch)?.pullRequestNumber
+            title = [[branch, base].compactMap { $0 }.joined(separator: " → "), pr].compactMap { $0 }
+                .joined(separator: " · ")
+            help = pr == nil ? "The work lands on this branch, made from its base" : "Its pull request is \(pr ?? "")"
+        } else {
+            title = "No branch yet"
+            help = "The agent makes a branch when it first changes files"
+        }
     }
 }
 

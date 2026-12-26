@@ -289,11 +289,11 @@ extension MachinesModel {
                         id: "opencode", name: "OpenCode", ready: false, error: "Not installed on this machine.",
                         installable: true, installing: true),
                 ], version: "0.4.1",
-                lastSeenAt: now, slots: 4),
+                lastSeenAt: now, slots: 4, memoryMb: 1024),
             Runner(
                 id: "m2", name: "studio-mac", platform: "macos-arm64", online: true,
                 agents: [agent("claude", "Claude Code", true), agent("codex", "Codex", true)], version: "0.4.1",
-                lastSeenAt: now.addingTimeInterval(-40), slots: 2),
+                lastSeenAt: now.addingTimeInterval(-40), slots: 2, memoryMb: 32768),
             Runner(
                 id: "m3", name: "lab-pi", platform: "linux-aarch64", online: false,
                 agents: [agent("claude", "Claude Code", true)], version: "0.3.9",

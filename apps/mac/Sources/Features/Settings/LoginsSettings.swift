@@ -109,7 +109,10 @@ private struct AgentGroup: View {
                     if busy {
                         CoreStatusLine("Adding an account…", color: GlassInk.live, breathe: true)
                     } else {
-                        Text(verbatim: "\(Plural.of(accounts.count, "account")) · Auto")
+                        // "· Auto" meant nothing on its own (2026-12-25 walk): what Auto does, in words.
+                        Text(
+                            verbatim: accounts.count > 1
+                                ? "\(accounts.count) accounts · switches when one hits its limit" : "1 account")
                     }
                 } trailing: {
                     Button {
@@ -164,6 +167,7 @@ private struct AccountLines: View {
     let first: Bool
     let relogin: () -> Void
     @Environment(SettingsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
         Group {
@@ -178,8 +182,15 @@ private struct AccountLines: View {
                     }
                     if first {
                         let count = MachineCount.ready(login.agent, in: model.stores.runners.records)
-                        CoreChip(
-                            "Ready on \(Plural.of(count, "machine"))", symbol: Route.machines.symbol, compact: true)
+                        if count == 0 {
+                            // "Ready on 0 machines" left a new user stuck (2026-12-25 walk): the way on, as a button.
+                            Button("Install on a Machine…") { shell.openMachine?(nil) }
+                                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                                .help("No machine has this agent yet. A machine's page installs it.")
+                        } else {
+                            CoreChip(
+                                "Ready on \(Plural.of(count, "machine"))", symbol: Route.machines.symbol, compact: true)
+                        }
                     }
                 }
             case .limited(let until):
@@ -267,7 +278,8 @@ private struct GitHubCard: View {
             VStack(alignment: .leading, spacing: Space.s1) {
                 CorePreviewSplit {
                     if connections.isEmpty {
-                        CoreSettingLine("GitHub", symbol: githubSymbol, mark: "github") {
+                        // Not "GitHub" again under the card's own "GitHub" title (2026-12-25 walk).
+                        CoreSettingLine("Account", symbol: githubSymbol, mark: "github") {
                             CoreStatusLine(
                                 model.gitHub.gitHubState == .unknown
                                     ? "Checking…" : "Not logged in · Projects can’t open pull requests",
@@ -281,7 +293,7 @@ private struct GitHubCard: View {
                     } else {
                         CorePriorityList(
                             connections, title: { "@\($0.login)" }, kind: \.kindName,
-                            spoken: { $0.ready ? "Ready, \($0.repos) repos" : "Expired" },
+                            spoken: { $0.ready ? "Ready, \($0.repos) repos of its own" : "Expired" },
                             menu: { connection, _ in
                                 (connection.ready
                                     ? []
@@ -299,7 +311,9 @@ private struct GitHubCard: View {
                             move: { model.gitHub.move($0, to: $1) }
                         ) { connection, _ in
                             if connection.ready {
-                                CoreStatusLine("Ready · \(connection.repos) repos", color: GlassInk.green)
+                                // Its own repos: the New Project list also has its organizations' (100 vs 42, 2026-12-25 walk).
+                                CoreStatusLine("Ready · \(connection.repos) repos of its own", color: GlassInk.green)
+                                    .help("Repos it reaches through its organizations show in New Project too")
                             } else {
                                 ExpiredLine { Task { await model.gitHub.logIn() } }
                             }

@@ -154,8 +154,14 @@ extension ProjectsModel {
         let draft = SessionDraft(project: project.id, preset: .stored(defaults))
         guard let runner = draft.runner(in: stores) else { return "Add a machine first: AI Sessions run on one." }
         guard runner.online else { return "\(runner.name) is offline. AI Sessions can start once it's back." }
-        guard draft.agent(in: stores) != nil else { return "\(runner.name) has no agent ready. Set one up there." }
+        // Short: the header's field is narrow, and Open Machines beside it says what to do.
+        guard draft.agent(in: stores) != nil else { return "No agent ready on \(runner.name)." }
         return nil
+    }
+
+    /// The machine a new AI Session in the project starts on, the one `startBlocker` speaks of; nil before any machine.
+    func startMachine(_ project: Project) -> String? {
+        SessionDraft(project: project.id, preset: .stored(defaults)).runner(in: stores)?.id
     }
 
     /// Starts an AI Session in the project, focused where it was started from, and shows it in Overview's Now, where it

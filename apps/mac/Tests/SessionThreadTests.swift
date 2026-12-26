@@ -76,6 +76,21 @@ struct SessionThreadTests {
         #expect(steps.count == 3)
         #expect(steps.map(StepText.title) == ["Read go.mod", "Searched files", "ls -la api/"])
         #expect(steps.map(StepText.detail) == [nil, nil, nil])
+        // A two-line script shows both lines in its one-line row.
+        let script = try timeline([
+            (
+                0, "acp",
+                #"{"sessionUpdate":"tool_call","toolCallId":"s","title":"ls\nwc -l README.md","kind":"execute","status":"completed"}"#
+            )
+        ])
+        #expect(script.steps.map(StepText.title) == ["ls; wc -l README.md"])
+        let search = try timeline([
+            (
+                0, "acp",
+                #"{"sessionUpdate":"tool_call","toolCallId":"q","title":"ToolSearch","kind":"other","status":"completed"}"#
+            )
+        ])
+        #expect(search.steps.map(StepText.title) == ["Loaded a tool"])
     }
 
     /// An answer of only whitespace between a thought and its step isn't a block, so the card stays whole.
@@ -227,7 +242,8 @@ struct SessionThreadTests {
 
     @Test func asksSayWhatTheyWantInOneSentence() {
         #expect(Session.askLine(kind: "edit", title: "Edit README.md") == "Wants to edit README.md")
-        #expect(Session.askLine(kind: "execute", title: "`npm test`") == "Wants to run a command")
+        #expect(Session.askLine(kind: "execute", title: "`npm test`") == "Wants to run npm test")
+        #expect(Session.askLine(kind: "execute", title: "Terminal") == "Wants to run a command")
         #expect(Session.askLine(kind: nil, title: "") == "Asks you something")
     }
 

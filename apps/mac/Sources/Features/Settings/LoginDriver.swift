@@ -145,7 +145,9 @@ enum LoginLaunchError: Error, Equatable {
     var message: String {
         switch self {
         case .noBinary:
-            "This build of Ainkrad doesn't carry its ainkrad command. Use an API key instead."
+            // Says the way out, not only the problem (2026-12-25 walk): `ak mac release` builds the app with it.
+            "This build of Ainkrad has no ainkrad command inside it, which the browser login runs. Use an API key, "
+                + "or build with `ak mac release`."
         case .notConnected: "This Mac isn't connected to a Core."
         case .cantStart(let why): "The login couldn't start: \(why)"
         }

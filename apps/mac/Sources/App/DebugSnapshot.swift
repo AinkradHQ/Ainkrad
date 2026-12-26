@@ -1,4 +1,5 @@
 #if DEBUG
+import AinkradKit
 import AinkradUI
 import AppKit
 import Observation
@@ -19,13 +20,13 @@ import SwiftUI
 ///   `rename:<name>` (the inline rename), `open:addMachine`, `open:revoke:<app name>`.
 /// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
 ///   them; `settings:login:<agent>` and `settings:github` open the login sheets (`settings:loginprovider:<id>`
-///   picks OpenCode's provider, `settings:loginstep:token` / `:code` moves GitHub's to its token or a made-up device code); `settings:scroll:<card>` scrolls to a
+///   picks OpenCode's provider, `settings:loginstart` presses Open Browser…, `settings:loginstep:token` / `:code` moves GitHub's to its token or a made-up device code); `settings:scroll:<card>` scrolls to a
 ///   card (`agents`, `github`, `reset`, `unlock`…).
 /// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
 ///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off), `termstat:` (every terminal
 ///   screen's state as JSON in `$TMPDIR/ainkrad-termstat.json`), `split:` (⌘D: split in two, or close the split).
 /// - Hosts: `hosts:` (the shelf), `host:<name>` (its quick view), `hostpage:<name>` (its page), `hosts:add`,
-///   `hosts:import` (reads this Mac's ~/.ssh/config), `hosts:keys`, `hostsfilter:<project name|all|none>`.
+///   `hosts:import` (reads this Mac's ~/.ssh/config), `hosts:keys`, `hostsimport:<a,b>` (imports those, keys too), `hostdelete:<name>`, `hostconnect:<name>`, `hostsfilter:<project name|all|none>`.
 /// - Lore: `lore:` (the page; `lore:today`, `lore:all`, `lore:trash`, `lore:drawer`, `lore:pin`, `lore:palette`,
 ///   `lore:shortcuts`), `note:<title>` (opens it), `lorepanel:<outline|linked|history|>`, `loreversion:<n|>` (History's
 ///   diff), `loresearch:<words>` (⌘K with them), `lorefilter:<all|today|pinned|folder name>`.
@@ -51,6 +52,30 @@ enum DebugSnapshot {
                     case "session":
                         sessions.selection = sessions.stores.sessions.records.first { $0.title == value }?.id
                     case "list": sessions.toggleSidebar()
+                    // `newsession:<machine>|<prompt>` and `reply:<text>`: start and write through the app's own path.
+                    case "newsession":
+                        let parts = value.split(separator: "|", maxSplits: 1).map(String.init)
+                        sessions.startNew()
+                        sessions.draft.runner = sessions.stores.runners.records.first { $0.name == parts[0] }?.id
+                        sessions.draft.text = parts.count > 1 ? parts[1] : ""
+                        Task { await sessions.start() }
+                    case "reply":
+                        sessions.reply = value
+                        Task { await sessions.sendReply() }
+                    // `answer:<kind>` (allow_once, reject_once, …) presses that option of the open question; `stopsession:` stops it.
+                    case "answer":
+                        let ask = sessions.selection.flatMap { sessions.stores.histories[$0]?.openAsk }
+                        if let ask, let option = ask.options.first(where: { $0.kind?.rawValue == value }) {
+                            Task { await sessions.answer(ask.id, option: option.id) }
+                        }
+                    case "stopsession": Task { await sessions.stop() }
+                    // `sidepanel:<tab>`: the open session's side panel on that tab (`changes`, `plan`, …).
+                    // `closeapp:<route>`: closes that app's tile, as its close button does.
+                    case "closeapp": if let route = Route(rawValue: value) { shell.close(route) }
+                    case "sidepanel": if let tab = SidePanel(rawValue: value) { sessions.open(tab) }
+                    case "endsession": if let id = sessions.selection { Task { await sessions.end(id) } }
+                    // `attach:<image path>`: as if the image were picked in the open panel.
+                    case "attach": sessions.attach([URL(fileURLWithPath: value)].compactMap(ImageAttachment.file))
                     case "pick": projects.draft?.pickLink(value)
                     case "confirm": projects.draft?.step = .confirm
                     case "open":
@@ -77,10 +102,20 @@ enum DebugSnapshot {
                             if shell.strip.openApps.contains(.settings) { shell.close(.settings) }
                         } else if value.hasPrefix("login:") {
                             settings.showLogin(LoginAgent.named(String(value.dropFirst("login:".count))))
+                        } else if value.hasPrefix("logout:") {
+                            // `settings:logout:claude:2`: the agent's 2nd account, as its menu's Log Out, confirmed.
+                            let parts = value.split(separator: ":").map(String.init)
+                            let accounts = parts.count == 3 ? settings.logins.accounts(of: parts[1]) : []
+                            if let n = Int(parts.last ?? ""), accounts.indices.contains(n - 1) {
+                                settings.logins.logOut(accounts[n - 1])
+                            }
                         } else if value == "github" {
                             settings.showGitHubLogin()
                         } else if value.hasPrefix("loginprovider:") {
                             settings.logins.loginSheet?.providerID = String(value.dropFirst("loginprovider:".count))
+                        } else if value == "loginstart" {
+                            // Presses the login sheet's Open Browser…, as a person would.
+                            if let flow = settings.logins.loginSheet { Task { await flow.openBrowser() } }
                         } else if value == "loginstep:token" {
                             settings.gitHub.useToken()
                         } else if value == "loginstep:code" {
@@ -116,10 +151,16 @@ enum DebugSnapshot {
                         terminals.toggleFocus()
                         shell.go(.terminals)
                     case "termstat": termstat(terminals, shell: shell)
+                    // `termtype:<text>`, `\r` for Return: into the open terminal by the link keystrokes take.
+                    case "termtype":
+                        if let id = terminals.openID {
+                            terminals.link(id)?.send(Data(value.replacingOccurrences(of: "\\r", with: "\r").utf8))
+                        }
                     case "split":
                         terminals.toggleSplit()
                         shell.go(.terminals)
-                    case "hosts", "host", "hostpage", "hostsfilter": walk(hosts, key: key, value: value, shell: shell)
+                    case "hosts", "host", "hostpage", "hostsfilter", "hostdelete", "hostconnect", "hostsimport":
+                        walk(hosts, key: key, value: value, shell: shell)
                     case "lore", "note", "lorepanel", "loreversion", "loresearch", "lorefilter":
                         walk(lore, key: key, value: value, shell: shell)
                     case "theme":
@@ -207,6 +248,13 @@ enum DebugSnapshot {
             hosts.back()
             if let named { hosts.glance(named) }
         case ("hostpage", _): if let named { hosts.openPage(named) } else { hosts.back() }
+        case ("hostdelete", _): if let named { hosts.delete(named) }
+        case ("hostconnect", _): if let named { hosts.connect(named) }
+        case ("hostsimport", _):
+            // `hostsimport:web-1,db` imports those aliases from ~/.ssh/config, keys brought along.
+            hosts.startImport()
+            hosts.importing?.picked = Set(value.split(separator: ",").map(String.init))
+            hosts.runImport()
         default:
             let project = hosts.stores.projects.records.first { $0.name == value }?.id
             hosts.pick(project.map(HostFilter.project) ?? HostFilter(raw: value))

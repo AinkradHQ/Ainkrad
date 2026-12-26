@@ -1,16 +1,57 @@
 import AinkradKit
 import Foundation
 
+/// What one of an agent's modes does, guessed from its id: the modes and their names come from the agent, so its
+/// picture, its note and what switching to it answers are read from the words in the id.
+enum ModeKind: Equatable {
+    case plan, bypass, auto, edit, read, manual, other
+
+    init(_ id: String?) {
+        let id = (id ?? "").lowercased()
+        if id.contains("plan") {
+            self = .plan
+        } else if id.contains("bypass") || id.contains("full") || id.contains("yolo") {
+            self = .bypass
+        } else if id.contains("auto") {
+            self = .auto
+        } else if id.contains("accept") || id.contains("edit") || id.contains("write") {
+            self = .edit
+        } else if id.contains("read") {
+            self = .read
+        } else if id == "default" || id.contains("manual") || id.contains("ask") {
+            self = .manual
+        } else {
+            self = .other
+        }
+    }
+}
+
 /// The icon for one of an agent's modes. The modes and their names come from the agent; only the picture is ours.
 enum ModeSymbol {
     static func of(_ id: String?) -> String {
-        let id = (id ?? "").lowercased()
-        if id.contains("plan") { return "list.bullet.rectangle" }
-        if id.contains("bypass") || id.contains("full") || id.contains("yolo") { return "bolt" }
-        if id.contains("auto") { return "wand.and.stars" }
-        if id.contains("edit") || id.contains("write") { return "pencil" }
-        if id.contains("read") { return "eye" }
-        return "hand.raised"
+        switch ModeKind(id) {
+        case .plan: "list.bullet.rectangle"
+        case .bypass: "bolt"
+        case .auto: "wand.and.stars"
+        case .edit: "pencil"
+        case .read: "eye"
+        case .manual, .other: "hand.raised"
+        }
+    }
+}
+
+/// One line under each mode in the composer's menu, for an agent that gives none ("Auto" vs "Bypass permissions"
+/// meant nothing to a new user).
+enum ModeWords {
+    static func note(_ id: String) -> String? {
+        switch ModeKind(id) {
+        case .plan: "Plans first; changes nothing until you approve"
+        case .bypass: "Runs everything without asking, even risky commands"
+        case .auto: "Decides for itself; asks only for risky steps"
+        case .edit: "Edits files without asking; asks before commands"
+        case .manual: "Asks before edits and commands that change things"
+        case .read, .other: nil
+        }
     }
 }
 

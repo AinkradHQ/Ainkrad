@@ -9,11 +9,14 @@ typealias SessionState = Components.Schemas.SessionState
 enum MachineKind: Equatable {
     case server, mac, board
 
-    init(platform: String) {
+    /// An arm Linux machine is a small board only when it is small: an arm64 cloud server with 24 GB read
+    /// "Small board" (2026-12-25 walk). Without a memory figure (an older machine), arm still means a board.
+    init(platform: String, memoryMb: Int? = nil) {
         let parts = platform.lowercased().split(separator: "-")
+        let arm = parts.dropFirst().first.map { $0 == "aarch64" || $0 == "arm64" || $0.hasPrefix("armv") } ?? false
         if parts.first == "macos" {
             self = .mac
-        } else if parts.dropFirst().first.map({ $0 == "aarch64" || $0 == "arm64" || $0.hasPrefix("armv") }) ?? false {
+        } else if arm, (memoryMb ?? 0) < 8192 {
             self = .board
         } else {
             self = .server
@@ -55,6 +58,14 @@ struct SlotCount: Equatable {
         let count = max(total ?? busy, busy)
         return (0..<count).map { $0 < running.count ? running[$0] : nil }
     }
+}
+
+extension Components.Schemas.AgentInfo {
+    /// Not ready, and its machine can install it: an offer (the page's Install), not a problem to fix (2026-12-25 walk).
+    var missing: Bool { !ready && installable == true }
+    /// Not on its machine at all, as the machine says it ("Not installed on this machine."). An install of ours that
+    /// still fails says why instead, so its button runs the install again.
+    var notInstalled: Bool { (error ?? "").hasPrefix("Not installed") }
 }
 
 /// The words and rules of Machines, kept out of the views so they can be tested.
@@ -110,7 +121,7 @@ enum MachineFacts {
         }
     }
 
-    /// "3 of 4 busy · 1 needs you · 2 ready", "2 busy" before the machine says its slot count, or what waits for an
+    /// "3 of 4 busy · 1 needs you · 2 to review", "2 busy" before the machine says its slot count, or what waits for an
     /// offline one. Only a session that asks needs you; a ready one is just idle.
     /// `short` (a map node, beside its lights): the amber light and the live line already say who needs you.
     static func busyLine(_ runner: Runner, slots: SlotCount, short: Bool = false) -> String {
@@ -122,7 +133,8 @@ enum MachineFacts {
         let asking = short ? 0 : slots.running.count { $0.state == .asking }
         return
             ([busy] + [asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you" : nil]
-            + [slots.ready.isEmpty ? nil : "\(slots.ready.count) ready"]).compactMap { $0 }.joined(separator: " · ")
+            // "to review", as the Now list groups them: beside "0 of 4 busy", "5 ready" read as free slots.
+            + [slots.ready.isEmpty ? nil : "\(slots.ready.count) to review"]).compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The map's order: online machines first, then by name.
@@ -213,6 +225,14 @@ enum MachineFacts {
     }
 
     static func plural(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
+
+    /// A machine's memory for people, like "1 GB" or "16 GB"; nil when an older machine didn't say.
+    static func memory(_ runner: Runner) -> String? {
+        runner.memoryMb.map { "\(max(1, Int((Double($0) / 1024).rounded()))) GB" }
+    }
+
+    /// Under 2 GB (the runner's `SMALL_MEMORY_MB`) AI Sessions crawl: a 1 GB server swapped for 12 minutes.
+    static func lowMemory(_ runner: Runner) -> Bool { runner.memoryMb.map { $0 < 2048 } ?? false }
 }
 
 /// Add Machine: a code is made, the line is copied, the machine joins, or the code runs out first.

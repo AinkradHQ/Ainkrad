@@ -40,7 +40,13 @@ struct AskDock: View {
                 ForEach(ordered, id: \.id) { option in
                     let role = Role(option.kind)
                     Button {
-                        Task { await model.answer(ask.id, option: option.id) }
+                        Task {
+                            let taken = await model.answer(ask.id, option: option.id)
+                            // "Always" on a plan also changes the session's mode: say so rather than switch silently.
+                            if taken, ask.plan != nil, role == .allowAlways {
+                                model.showToast(ToastItem("Approved the plan. From now on: \(option.name)"))
+                            }
+                        }
                     } label: {
                         // A narrow window shortens "Always in Sandbox Duo" to "Always" rather than cut it.
                         ViewThatFits(in: .horizontal) {
@@ -141,8 +147,13 @@ struct AskDock: View {
         .map(\.element)
     }
 
+    /// A kind two options share (a plan's "auto-accept edits" and "bypass permissions" are both allow-always) can't
+    /// name either button: those keep the agent's own words, else the card showed "Always | Always".
+    private func shared(_ role: Role) -> Bool { ask.options.filter { Role($0.kind) == role }.count > 1 }
+
     private func short(_ option: SessionTimeline.AskOption, _ role: Role) -> String {
-        switch role {
+        if shared(role) { return option.name }
+        return switch role {
         case .allowAlways: "Always"
         case .rejectAlways: "Never"
         default: title(option, role)
@@ -150,7 +161,8 @@ struct AskDock: View {
     }
 
     private func title(_ option: SessionTimeline.AskOption, _ role: Role) -> String {
-        switch role {
+        if shared(role) { return option.name }
+        return switch role {
         case .allowOnce: "Allow once"
         case .allowAlways: project.map { "Always in \($0)" } ?? "Always allow"
         case .rejectOnce: "Deny"

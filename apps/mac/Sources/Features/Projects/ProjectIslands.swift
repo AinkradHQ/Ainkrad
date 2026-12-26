@@ -221,7 +221,7 @@ struct PulseIsland: View {
                             Text("Nothing is waiting on you.")
                         } else {
                             Text(
-                                "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions")\(showUsage ? " · " + health.weekCost.formatted(.currency(code: "USD")) : "")"
+                                "This week: \(health.weekSessions == 1 ? "1 AI Session" : "\(health.weekSessions) AI Sessions")\(showUsage && health.weekCost > 0 ? " · " + health.weekCost.formatted(.currency(code: "USD")) : "")"
                             )
                         }
                     }
@@ -229,7 +229,8 @@ struct PulseIsland: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Space.s2)
-                if health.weekSessions > 0 { DayBars(days: health.perDay) }
+                // Bars only with at least two days to compare: one bar over six dots read as "……|" (2026-12-25 walk).
+                if health.perDay.count(where: { $0 > 0 }) > 1 { DayBars(days: health.perDay) }
             }
             ForEach(health.repos, id: \.repo) { line in
                 VStack(alignment: .leading, spacing: Space.s1 / 2) {

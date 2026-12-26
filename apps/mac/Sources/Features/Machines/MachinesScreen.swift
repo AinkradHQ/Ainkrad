@@ -87,7 +87,7 @@ struct MachinesScreen: View {
             }
         ) {
             MiniNode(
-                symbol: MachineKind(platform: runner.platform).symbol, title: runner.name,
+                symbol: MachineKind(platform: runner.platform, memoryMb: runner.memoryMb).symbol, title: runner.name,
                 detail: runner.online ? MachineFacts.busyLine(runner, slots: slots, short: true) : "Offline")
         }
     }

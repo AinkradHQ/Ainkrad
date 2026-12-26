@@ -64,9 +64,14 @@ struct AgentChip: View {
     let agent: Components.Schemas.AgentInfo
 
     var body: some View {
+        // Not installed is an offer (the page's Install), not a warning: a quiet chip without the triangle.
         CoreChip(
-            agent.ready ? agent.name : "\(agent.name) · \(MachineFacts.reason(agent).lowercased())",
-            symbol: agent.ready ? "checkmark" : "exclamationmark.triangle"
+            agent.ready
+                ? agent.name
+                : agent.missing
+                    ? "\(agent.name) · not installed"
+                    : "\(agent.name) · \(MachineFacts.reason(agent).lowercased())",
+            symbol: agent.ready ? "checkmark" : agent.missing ? "arrow.down.square" : "exclamationmark.triangle"
         )
         .help(agent.ready ? "\(agent.name) is ready" : "\(agent.name) can't start: \(MachineFacts.reason(agent))")
     }
@@ -152,7 +157,9 @@ struct MachineNode: View {
         } label: {
             VStack(alignment: .leading, spacing: Space.s2h) {
                 HStack(spacing: Space.s2h) {
-                    IconTile(MachineKind(platform: runner.platform).symbol, hue: .slate, size: MacSize.controlLg)
+                    IconTile(
+                        MachineKind(platform: runner.platform, memoryMb: runner.memoryMb).symbol, hue: .slate,
+                        size: MacSize.controlLg)
                     VStack(alignment: .leading, spacing: Space.half) {
                         Text(runner.name).coreFont(size: MacTextSize.title, weight: .semibold)
                             .foregroundStyle(GlassInk.primary).lineLimit(1)
@@ -284,8 +291,10 @@ struct DeviceNode: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(device.name).coreFont(size: MacTextSize.body, weight: .semibold)
                         .foregroundStyle(GlassInk.primary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    Text(Self.seen(device)).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-                        .lineLimit(1)
+                    Text(Self.seen(device, me: model.me)).coreFont(size: MacTextSize.detail).foregroundStyle(
+                        GlassInk.tertiary
+                    )
+                    .lineLimit(1)
                 }
                 Spacer(minLength: Space.s2)
                 trailing.hidden()
@@ -326,7 +335,9 @@ struct DeviceNode: View {
         (device.lastSeenAt.map { now.timeIntervalSince($0) > MapMotion.oldDevice }) ?? true
     }
 
-    static func seen(_ device: Device) -> String {
+    /// This Mac is talking to Core as you look: "active now", not the age of its last sign-in (2026-12-25 walk).
+    static func seen(_ device: Device, me: String? = nil) -> String {
+        if device.id == me { return "active now" }
         guard let seen = device.lastSeenAt else { return "not seen yet" }
         let ago = MachineFacts.ago(seen)
         return ago == "now" ? "active now" : "last seen \(ago)"

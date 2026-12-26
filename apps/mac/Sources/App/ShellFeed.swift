@@ -28,7 +28,8 @@ final class ShellFeed {
         guard stores.sessions.loaded else { return }
         let sessions = stores.sessions.records
         shell.asks = sessions.filter(\.needsYou).map { item($0, title: $0.askSummary ?? $0.title) }
-        shell.running = sessions.filter(\.state.isRunning).map { item($0, title: $0.title) }
+        // Waiting on you is still running: the bar said "No AI Sessions running" beside "1 needs you" (2026-12-25 walk).
+        shell.running = sessions.filter { $0.state.isRunning || $0.state == .asking }.map { item($0, title: $0.title) }
         shell.projects = stores.projects.records.map {
             ShellItem(id: $0.id, title: $0.name, detail: $0.repoUrl ?? "No repository")
         }

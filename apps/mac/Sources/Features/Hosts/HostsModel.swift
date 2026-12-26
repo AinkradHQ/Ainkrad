@@ -36,6 +36,8 @@ final class HostsModel {
     var keyNameProblem: String?
     /// Hosts being connected to (Connect shows busy).
     var connecting: Set<String> = []
+    /// A first connect waits on this: the host's keys, for Trust and Connect (the fingerprint card).
+    var fingerprints: FingerprintAsk?
     /// Deleted here, waiting out the Undo toast before Core is told.
     var hidden: Set<String> = []
     /// Bumped when the filter changes: the tiles rise once more.
@@ -176,6 +178,14 @@ final class HostsModel {
         Task {
             defer { connecting.remove(host.id) }
             do throws(CoreError) {
+                // A host the machine doesn't know yet: the card first, not ssh's yes/no prompt in the terminal
+                // (2026-12-26).
+                let keys = try await source.hostKeys(host.id, from: machine.id, trust: [])
+                if !keys.known {
+                    fingerprints = FingerprintAsk(
+                        host: host.id, name: host.name, machine: machine.id, machineName: machine.name, keys: keys.keys)
+                    return
+                }
                 let size = TerminalMetrics.openSize
                 let terminal = try await source.connect(host.id, from: machine.id, cols: size.cols, rows: size.rows)
                 defaults.set(machine.id, forKey: Prefs.hostsMachine.key)
@@ -184,6 +194,24 @@ final class HostsModel {
             } catch {
                 showToast(ToastItem("Unable to connect to \(host.name). \(error.line)", kind: .error))
             }
+        }
+    }
+
+    /// Trust and Connect on the fingerprint card: the machine adds the keys shown, then the connect goes on.
+    func trustAndConnect() {
+        guard let ask = fingerprints else { return }
+        fingerprints = nil
+        connecting.insert(ask.host)
+        Task {
+            do throws(CoreError) {
+                _ = try await source.hostKeys(ask.host, from: ask.machine, trust: ask.keys.map(\.fingerprint))
+            } catch {
+                connecting.remove(ask.host)
+                showToast(ToastItem("Unable to trust \(ask.name). \(error.line)", kind: .error))
+                return
+            }
+            connecting.remove(ask.host)
+            connect(ask.host, from: ask.machine)
         }
     }
 
@@ -362,4 +390,15 @@ final class HostsModel {
         CoreClipboard.copy(command(host))
         showToast(ToastItem("Copied the SSH command for \(host.name)"))
     }
+}
+
+/// The fingerprint card's question: a host the connecting machine has never seen, and the keys it shows.
+struct FingerprintAsk: Identifiable, Equatable {
+    let host: String
+    let name: String
+    let machine: String
+    /// The machine's name, for the card's words.
+    let machineName: String
+    let keys: [HostKeys.Key]
+    var id: String { host }
 }

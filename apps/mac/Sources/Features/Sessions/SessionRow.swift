@@ -17,6 +17,7 @@ struct SessionRow: View {
     let action: () -> Void
     @State private var hover = false
     @Environment(\.corePalette) private var palette
+    @Environment(SessionsModel.self) private var model
     /// Settings → AI Sessions → Show tokens and cost.
     @AppStorage(Prefs.showUsage) private var showUsage: Bool
 
@@ -64,7 +65,8 @@ struct SessionRow: View {
                 + Text(" · " + (session.askSummary ?? "Asks you something")).foregroundStyle(GlassInk.secondary))
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                let usage = showUsage ? session.usageLine.map { " · \($0)" } ?? "" : ""
+                let usage =
+                    showUsage ? session.usageLine(cost: !model.stores.onPlan(session)).map { " · \($0)" } ?? "" : ""
                 Text("\(lastAction ?? session.state.label) · \(Self.ago(session.updatedAt, now: context.date))\(usage)")
                     .foregroundStyle(GlassInk.secondary)
             }

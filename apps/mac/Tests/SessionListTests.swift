@@ -80,9 +80,17 @@ struct SessionListTests {
 
     @Test func theAskSaysWhatItWants() throws {
         #expect(try asking("edit", "Edit src/a.ts").askSummary == "Wants to edit src/a.ts")
-        #expect(try asking("execute", "pnpm build").askSummary == "Wants to run a command")
+        #expect(try asking("execute", "pnpm build").askSummary == "Wants to run pnpm build")
         #expect(try asking("fetch", "https://example.com").askSummary == "Wants to read a web page")
         #expect(session("a", "p1", .working).askSummary == nil)
+    }
+
+    @Test func onlyAFileChangeAskIsOneAnEditsModeAnswers() throws {
+        #expect(try asking("edit", "Edit src/a.ts").asksToChangeFiles)
+        #expect(try !asking("execute", "pnpm build").asksToChangeFiles)
+        #expect(!session("a", "p1", .working).asksToChangeFiles)
+        #expect(ModeKind("bypassPermissions") == .bypass && ModeKind("acceptEdits") == .edit)
+        #expect(ModeKind("auto") == .auto && ModeKind("plan") == .plan && ModeKind("default") == .manual)
     }
 
     @MainActor @Test func aDraftStartsWhereYouWorkedLastOnThatProjectsMachine() {

@@ -47,6 +47,9 @@ final class ShellModel {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         settings = SettingsNavigator(defaults: defaults)
+        strip = Strip(
+            saved: defaults.stringArray(forKey: Prefs.strip.key) ?? Prefs.strip.initial,
+            focused: defaults.string(forKey: Prefs.stripFocus.key))
     }
     /// The screen asked for while the shell was locked, opened when it unlocks.
     @ObservationIgnored private var heldRoute: Route?
@@ -73,7 +76,13 @@ final class ShellModel {
     /// Settings shown as the overlay over the screen (the default way to open them).
     var settingsOpen = false { didSet { if settingsOpen { openMenu = nil } } }
     /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop.
-    var strip = Strip()
+    var strip = Strip() {
+        didSet {
+            guard strip != oldValue else { return }
+            defaults.set(strip.saved, forKey: Prefs.strip.key)
+            defaults.set(strip.focused?.rawValue, forKey: Prefs.stripFocus.key)
+        }
+    }
     var route: Route { strip.focused ?? .home }
     var launcherOpen = false { didSet { if launcherOpen { openMenu = nil } } }
     /// The status dropdown that is open, if any: one at a time.
@@ -105,6 +114,9 @@ final class ShellModel {
     @ObservationIgnored var newTerminal: (@MainActor (Bool) -> Void)?
     /// Opens one AI Session; set by the app.
     @ObservationIgnored var openSession: (@MainActor (String) -> Void)?
+    /// Opens Machines on one machine's page, or on the map when nil; set by the app. Every "no agent ready" button
+    /// goes there, where a machine installs its agents.
+    @ObservationIgnored var openMachine: (@MainActor (String?) -> Void)?
     /// Connects to a host; set by the app.
     @ObservationIgnored var connectHost: (@MainActor (String) -> Void)?
     /// Does something in Lore (it is in front by then); set by the app.
@@ -367,7 +379,15 @@ final class ShellModel {
             }
         case .openSession(let id):
             openSession?(id)
-            go(.sessions)
+            // From a project it joins the project's column, not a third one (D5).
+            if route == .projects, !locked, stripInFront {
+                launcherOpen = false
+                openMenu = nil
+                settingsOpen = false
+                strip.open(.sessions, from: .projects)
+            } else {
+                go(.sessions)
+            }
         case .connectHost(let id):
             // Connecting opens the terminal in Terminals: Hosts never comes in front on the way.
             connectHost?(id)

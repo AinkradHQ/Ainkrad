@@ -100,10 +100,23 @@ struct HostsModelTests: TerminalFixtures {
         model.openTerminal = { opened = $0 }
         model.connect("h2")
         try await until { opened != nil }
-        #expect(source.asked == ["connect h2 m1"])
+        #expect(source.asked == ["keys h2", "connect h2 m1"])
         #expect(opened == "term-h2")
         #expect(scratch.defaults.string(forKey: Prefs.hostsMachine.key) == "m1")
         #expect(model.connecting.isEmpty)
+    }
+
+    @Test func aHostTheMachineDoesntKnowAsksFirstAndTrustConnects() async throws {
+        let (model, source, _) = model()
+        source.keysAnswer = HostKeys(known: false, keys: [.init(type: "ED25519", fingerprint: "SHA256:abc")])
+        var opened: String?
+        model.openTerminal = { opened = $0 }
+        model.connect("h2")
+        try await until { model.fingerprints != nil }
+        #expect(source.asked == ["keys h2"] && opened == nil)
+        model.trustAndConnect()
+        try await until { opened != nil }
+        #expect(source.asked == ["keys h2", "trust h2 SHA256:abc", "keys h2", "connect h2 m1"])
     }
 
     @Test func connectWithNoMachineOnlineSaysSoAndAsksNothing() {

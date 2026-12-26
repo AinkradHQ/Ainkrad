@@ -13,10 +13,11 @@ enum SessionActions {
     /// Stop, Review Changes, Rename… and Copy Branch Name.
     private static func work(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
         var items: [CoreDropdownItem] = []
-        if session.state.isRunning {
+        // Waiting for an answer is still its turn: Stop ends it without answering.
+        if session.state.isRunning || session.state == .asking {
             items.append(CoreDropdownItem("Stop", symbol: "stop") { Task { await model.stop(session.id) } })
         }
-        if session.state != .starting {
+        if session.state != .starting, model.changeCounts(session.id) != nil {
             items.append(
                 CoreDropdownItem("Review Changes", symbol: "plusminus") {
                     model.selection = session.id
@@ -49,10 +50,12 @@ enum SessionActions {
                         NSWorkspace.shared.open(url)
                     })
                 // A turn after the pull request opened leaves its changes here until they are pushed.
-                items.append(
-                    CoreDropdownItem("Push New Changes", symbol: "arrow.up.circle", enabled: model.pushing == nil) {
-                        Task { await model.openPullRequest(session.id, update: true) }
-                    })
+                if model.needsPush(session.id) {
+                    items.append(
+                        CoreDropdownItem("Push New Changes", symbol: "arrow.up.circle", enabled: model.pushing == nil) {
+                            Task { await model.openPullRequest(session.id, update: true) }
+                        })
+                }
             } else {
                 items.append(
                     CoreDropdownItem("Open Pull Request", symbol: "arrow.triangle.pull", enabled: model.pushing == nil)
@@ -79,10 +82,12 @@ enum SessionActions {
         guard let repo = head.repo else { return [] }
         let id = "\(repo) \(head.name)"
         if let url = head.prUrl.flatMap(URL.init(string:)) {
+            let view = CoreDropdownItem(
+                "View Pull Request in \(repo)", id: "view \(id)", symbol: "arrow.up.right.square"
+            ) { NSWorkspace.shared.open(url) }
+            if !model.needsPush(session.id) { return [view] }
             return [
-                CoreDropdownItem("View Pull Request in \(repo)", id: "view \(id)", symbol: "arrow.up.right.square") {
-                    NSWorkspace.shared.open(url)
-                },
+                view,
                 CoreDropdownItem(
                     "Push New Changes in \(repo)", id: "push \(id)", symbol: "arrow.up.circle",
                     enabled: model.pushing == nil

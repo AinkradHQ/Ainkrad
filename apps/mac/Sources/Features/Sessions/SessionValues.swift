@@ -56,14 +56,15 @@ struct PendingMessage: Equatable {
 }
 
 extension Session {
-    /// What it has used, as a row says it: "12.4k tokens · $0.18"; nil before it used any.
-    var usageLine: String? {
+    /// What it has used, as a row says it: "12.4k tokens · $0.18"; nil before it used any. Without the cost for a
+    /// session on a subscription (`CoreStores.onPlan`).
+    func usageLine(cost withCost: Bool) -> String? {
         let tokens = usage.input + usage.output
         guard tokens > 0 else { return nil }
         let count =
             tokens >= 1000
             ? "\((Double(tokens) / 1000).formatted(.number.precision(.fractionLength(1))))k" : "\(tokens)"
-        let cost = usage.costUsd.map { " · " + $0.formatted(.currency(code: "USD")) } ?? ""
+        let cost = withCost ? usage.costUsd.map { " · " + $0.formatted(.currency(code: "USD")) } ?? "" : ""
         return "\(count) tokens\(cost)"
     }
 
@@ -103,6 +104,12 @@ extension CoreStores {
         // A Ready session gives its slot up when another needs it: only running ones count.
         let busy = sessions.records.filter { $0.runnerId == runner.id && $0.state.isBusy }.count
         return busy >= total ? "all \(total) busy, it waits" : "\(total - busy) of \(total) free"
+    }
+
+    /// It runs on a subscription (a plan, not billed per token): what the agent reports as cost is only what the API
+    /// would have charged, so it isn't shown as money spent (2026-12-25 walk).
+    func onPlan(_ session: Session) -> Bool {
+        session.loginId.flatMap { logins[$0] }?.kind == .subscription
     }
 
     /// What the session's machine says about its agent: its name, modes and models.

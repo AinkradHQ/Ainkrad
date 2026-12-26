@@ -46,12 +46,21 @@ extension Session {
         return Self.askLine(kind: call["kind"] as? String, title: call["title"] as? String)
     }
 
+    /// The open question asks to change files (an edit, delete or move), not to run a command or read a page.
+    var asksToChangeFiles: Bool {
+        ["edit", "delete", "move"].contains(pendingAsk?.toolCall.value["kind"] as? String ?? "")
+    }
+
     /// One sentence for what an ask wants, used by the row, the bell and the ask card alike.
     nonisolated static func askLine(kind: String?, title: String?) -> String {
         let title = title.flatMap { $0.isEmpty ? nil : $0 }
         switch kind {
         case "edit", "delete", "move": return title.map { "Wants to \($0.lowercasedFirst)" } ?? "Wants to change files"
-        case "execute": return "Wants to run a command"
+        // The command itself, so the Now list and the bell say what would run (2026-12-26 live pass).
+        case "execute":
+            let command = title?.trimmingCharacters(in: CharacterSet(charactersIn: "` ")) ?? ""
+            guard !command.isEmpty, command != "Terminal" else { return "Wants to run a command" }
+            return "Wants to run \(command.count > 60 ? String(command.prefix(59)) + "…" : command)"
         case "fetch": return "Wants to read a web page"
         case "switch_mode": return "Has a plan, and wants to start on it"
         default: return title.map { "Asks: \($0)" } ?? "Asks you something"

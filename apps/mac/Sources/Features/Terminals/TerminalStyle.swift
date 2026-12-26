@@ -5,16 +5,22 @@ import SwiftUI
 /// The colours inside every terminal (Settings → Terminals → Theme); the window around it stays glass. The mockup's four
 /// palettes (`parts.css`).
 enum TerminalTheme: String, CaseIterable, Sendable {
-    case graphite, midnight, ember, paper
+    /// Graphite at night, Paper by day: the terminal follows the window's appearance (the default).
+    case automatic, graphite, midnight, ember, paper
 
-    var title: String { rawValue.capitalized }
+    var title: String { self == .automatic ? "Match Appearance" : rawValue.capitalized }
+
+    /// The palette drawn: Automatic picks by the appearance; the others are themselves.
+    func resolved(_ scheme: ColorScheme) -> TerminalTheme {
+        self == .automatic ? (scheme == .light ? .paper : .graphite) : self
+    }
     /// Dark text on a light background: its blur is a light one.
     var isLight: Bool { self == .paper }
 
     /// Background, text, dim, then green, red, yellow, blue, magenta, cyan, bright white and the cursor.
     var colors: TerminalColors {
         switch self {
-        case .graphite:
+        case .automatic, .graphite:
             TerminalColors(
                 0x111317, 0xD9DCE2, 0x7D8490, 0x7FDDA4, 0xFF8C82, 0xE9C271, 0x86B9FF, 0xCBA6FF, 0x82D7DF, 0xFFFFFF,
                 0xD9DCE2)
@@ -180,12 +186,13 @@ struct TerminalStyleSetting: DynamicProperty {
     @AppStorage(Prefs.terminalBlur) private var blur: Double
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
 
     init() {}
 
     var wrappedValue: TerminalStyle {
         TerminalStyle(
-            theme: theme, font: font,
+            theme: theme.resolved(scheme), font: font,
             size: min(max(size, Prefs.terminalSizes.lowerBound), Prefs.terminalSizes.upperBound), cursor: cursor,
             blink: blink && !reduce, look: CoreLook(mode: opaque ? .solid : look, opacity: opacity, blur: blur))
     }

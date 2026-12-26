@@ -197,7 +197,7 @@ struct TerminalHeader: View {
             // the actions come first, at 640 and 900 too).
             ViewThatFits(in: .horizontal) {
                 placeText(place)
-                placeText(item.folder.label)
+                if !titleHasFolder { placeText(item.folder.label) }
                 Color.clear.frame(width: 0, height: 0)
             }
             .layoutPriority(-1)
@@ -220,9 +220,13 @@ struct TerminalHeader: View {
         return look.tone == .live ? nil : look.word
     }
 
+    /// A shell's own title ("ubuntu@box: ~") already ends with the folder: the place line leaves it out.
+    private var titleHasFolder: Bool { item.title.hasSuffix(item.folder.label) }
+
     /// "studio-mac · ~", with the branch when there is room.
     private var place: String {
-        var parts = [model.machine(item.machineID)?.name ?? "Machine", item.folder.label]
+        var parts = [model.machine(item.machineID)?.name ?? "Machine"]
+        if !titleHasFolder { parts.append(item.folder.label) }
         if let branch = item.branch, width == .wide { parts.append(branch) }
         return parts.joined(separator: " · ")
     }

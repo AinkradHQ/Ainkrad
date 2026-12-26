@@ -80,7 +80,8 @@ struct AddMachineSheet: View {
             let ready = runner.map { model.agents(of: $0).count(where: \.ready) } ?? 0
             MiniMap(link: .live) {
                 MiniNode(
-                    symbol: MachineKind(platform: runner?.platform ?? "").symbol, title: runner?.name ?? "Your machine",
+                    symbol: MachineKind(platform: runner?.platform ?? "", memoryMb: runner?.memoryMb).symbol,
+                    title: runner?.name ?? "Your machine",
                     detail: "Online · \(MachineFacts.plural(ready, "agent")) ready", online: true)
             }
         case .expired:

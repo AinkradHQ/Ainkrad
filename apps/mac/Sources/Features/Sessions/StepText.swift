@@ -20,10 +20,17 @@ enum StepText {
     /// "glob": OpenCode's).
     static func title(_ step: SessionTimeline.Step) -> String {
         if let tool = tool(step.title) { return tool }
+        // Claude loading one of its own tools before using it (its todo tool, 2026-12-26).
+        if step.title == "ToolSearch" { return "Loaded a tool" }
         // Antigravity names a file step "File README.md": the kind's verb says more.
         let named = step.title.hasPrefix("File ") && file(step) != nil
         let bare = step.kind != .execute && !step.title.contains(" ") && step.title == step.title.lowercased()
-        guard step.title.isEmpty || bare || named else { return step.title }
+        // A row shows one line: a script's lines read as `a; b`, not just `a` (2026-12-26 live pass).
+        guard step.title.isEmpty || bare || named else {
+            guard step.kind == .execute, step.title.contains("\n") else { return step.title }
+            return step.title.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }.joined(separator: "; ")
+        }
         if let file = file(step) { return "\(verb(step.kind)) \(file)" }
         return step.kind == .search ? "Searched files" : verb(step.kind)
     }

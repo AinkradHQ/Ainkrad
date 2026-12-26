@@ -34,7 +34,9 @@ struct NewTerminalSheet: View {
             CoreSheet(
                 "New Terminal", symbol: Route.terminals.symbol,
                 subtitle: draft.step == .machine
-                    ? "Where should the shell run?" : "Which folder on \(machine?.name ?? "the machine")?",
+                    // Why this Mac isn't listed (2026-12-26, his pick: no local shell for now).
+                    ? "Terminals run on your machines. To use this Mac, add it as a machine."
+                    : "Which folder on \(machine?.name ?? "the machine")?",
                 width: CoreModalWidth.wide
             ) {
                 VStack(alignment: .leading, spacing: Space.s2) {

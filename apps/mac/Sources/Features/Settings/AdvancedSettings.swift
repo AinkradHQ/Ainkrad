@@ -24,10 +24,10 @@ struct AdvancedSettings: View {
                 CorePreviewSplit {
                     CoreSettingLine(
                         "Install the ainkrad command",
-                        sub: "Links it into /usr/local/bin. Comes with the first release."
+                        sub: "Links it into /usr/local/bin. Not available yet."
                     ) {
                         Button("Install…") {
-                            shell.toast = ToastItem("The ainkrad command comes with the first release", kind: .info)
+                            shell.toast = ToastItem("Installing the ainkrad command isn't available yet", kind: .info)
                         }
                         .buttonStyle(CoreButtonStyle(.secondary))
                     }

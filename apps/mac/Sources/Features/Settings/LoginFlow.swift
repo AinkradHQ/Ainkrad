@@ -57,6 +57,8 @@ final class LoginFlow: Identifiable {
     private(set) var machine = LoginMachine()
     var code = ""
     var key = ""
+    /// What to call a Claude token's account (a token says no email); empty: "Claude subscription".
+    var keyName = ""
     /// The API key is on its way to Core.
     private(set) var saving = false
     /// The account Core added, once done: its id and label (the CLI's done line, or the API key's answer).
@@ -201,13 +203,23 @@ final class LoginFlow: Identifiable {
     /// What the login command adds: the picked provider's browser sign-in, for OpenCode.
     var signInArguments: [String] { agent.providers ? provider.signInArguments : [] }
 
+    /// Claude takes the token `claude setup-token` prints (a subscription, not an API key) in the same field: it
+    /// was the only login that works on a machine without a browser, and there was nowhere to paste it.
+    static func secret(_ agent: String, _ text: String, name: String = "") -> LoginSecret {
+        guard agent == "claude", text.hasPrefix("sk-ant-oat") else { return .key(text) }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .variable(
+            name: "CLAUDE_CODE_OAUTH_TOKEN", value: text, label: name.isEmpty ? "Claude subscription" : name)
+    }
+
     /// Save: the key goes to Core (`POST /logins`, or `PUT /logins/{id}` on Log In Again). A refused key is cleared.
     func saveTheKey() async {
         let text = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard machine.step == .key, !text.isEmpty, !saving else { return }
         let secret: LoginSecret =
             agent.providers
-            ? .variable(name: provider.variable, value: text, label: "\(provider.name) · OpenCode") : .key(text)
+            ? .variable(name: provider.variable, value: text, label: "\(provider.name) · OpenCode")
+            : Self.secret(agent.id, text, name: keyName)
         saving = true
         defer { saving = false }
         switch await saveKey(secret) {

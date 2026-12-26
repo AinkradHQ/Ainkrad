@@ -148,7 +148,7 @@ struct HostShelfView: View {
             VStack(alignment: .leading, spacing: Space.s5) {
                 ForEach(shelves) { shelf in
                     VStack(alignment: .leading, spacing: Space.s2) {
-                        shelfHead(shelf)
+                        shelfHead(shelf, counted: shelves.count > 1)
                         CoreTileGrid(minimum: HostsLayout.tileMin, columns: columns) {
                             ForEach(shelf.hosts) { host in
                                 HostTile(host: host, index: index[host.id] ?? 0, morph: morph, glide: glide).id(host.id)
@@ -178,10 +178,14 @@ struct HostShelfView: View {
     }
 
     /// A group's heading: its name, how many, and + for one more in it.
-    private func shelfHead(_ shelf: HostShelf.Shelf) -> some View {
+    /// `counted`: with one group the header's count already says it ("Hosts · 2 hosts" twice, 2026-12-25 walk).
+    private func shelfHead(_ shelf: HostShelf.Shelf, counted: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
             Text(shelf.group).coreFont(size: MacTextSize.title, weight: .semibold).accessibilityAddTraits(.isHeader)
-            Text(HostWords.hosts(shelf.hosts.count)).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+            if counted {
+                Text(HostWords.hosts(shelf.hosts.count)).coreFont(size: MacTextSize.meta)
+                    .foregroundStyle(GlassInk.tertiary)
+            }
             Spacer(minLength: 0)
             CoreIconButton(symbol: "plus", label: "Add a host to \(shelf.group)") { model.add(group: shelf.group) }
         }

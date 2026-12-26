@@ -17,7 +17,7 @@ struct MachinesSettings: View {
                 hue: .accent, index: 2
             ) {
                 SwitchLine(
-                    title: "Use this Mac as a machine", sub: "Comes with the first release.", isOn: .constant(false)
+                    title: "Use this Mac as a machine", sub: "Not available yet.", isOn: .constant(false)
                 )
                 .disabled(true)
             }

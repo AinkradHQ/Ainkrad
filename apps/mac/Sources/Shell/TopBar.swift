@@ -113,8 +113,9 @@ private struct WindowTab: View {
             }
             .buttonStyle(CoreQuietButtonStyle(radius: 4))
             .foregroundStyle(on ? GlassInk.primary : GlassInk.secondary)
-            .opacity(hover ? 0.8 : 0)
-            .allowsHitTesting(hover)
+            // The front window's close always shows, quietly: hover-only, closing read as ⌘W only (2026-12-25 walk).
+            .opacity(hover ? 0.8 : on ? 0.4 : 0)
+            .allowsHitTesting(hover || on)
             .help(ShellShortcut.closeWindow.help)
             .accessibilityLabel("Close \(app.title)")
             .padding(.trailing, Space.s1)
@@ -158,7 +159,11 @@ private struct StripMap: View {
         .coreAnimation(Motion.out(Motion.move), value: strip)
         .contentShape(Rectangle())
         .onTapGesture { shell.toggleOverview() }
-        .help("Screen \(strip.page + 1) of \(strip.pageCount). \(ShellShortcut.overview.help)")
+        // Says what the bars are: a new user read them as two meaningless pills (2026-12-25 walk).
+        .help(
+            "Your open windows, one bar each, on screen \(strip.page + 1) of \(strip.pageCount). Click for the "
+                + ShellShortcut.overview.help
+        )
         .accessibilityElement()
         .accessibilityLabel("Screen \(strip.page + 1) of \(strip.pageCount)")
         .accessibilityAddTraits(.isButton)
@@ -271,7 +276,7 @@ struct StatusLook {
         case .asks:
             symbol = "bell"
             let asks = shell.asks?.count ?? 0
-            label = asks == 0 ? "Nothing needs you" : "\(asks) need you"
+            label = asks == 0 ? "Nothing needs you" : asks == 1 ? "1 needs you" : "\(asks) need you"
             if asks > 0 {
                 mark = GlassInk.red
                 ring = true

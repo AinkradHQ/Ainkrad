@@ -17,6 +17,9 @@ enum ThreadBlock: Identifiable, Equatable {
     case steps(id: Int, [Work], span: ClosedRange<Date>, waited: TimeInterval)
     /// A line about how a turn ended or the session changed: "You stopped it", an error.
     case note(id: Int, Note)
+    /// A plan you answered: kept in the thread to check the work against (it vanished once approved). `approved` is
+    /// false when you sent it back.
+    case plan(id: Int, text: String, approved: Bool, choice: String)
 
     /// One row of a steps card.
     enum Work: Equatable {
@@ -38,7 +41,8 @@ enum ThreadBlock: Identifiable, Equatable {
 
     var id: Int {
         switch self {
-        case .you(let id, _), .answer(let id, _), .thought(let id, _, _), .steps(let id, _, _, _), .note(let id, _):
+        case .you(let id, _), .answer(let id, _), .thought(let id, _, _), .steps(let id, _, _, _), .note(let id, _),
+            .plan(let id, _, _, _):
             id
         }
     }
@@ -77,6 +81,9 @@ enum ThreadBlock: Identifiable, Equatable {
                 add(.step(step), item, waited: 0, to: &blocks)
             // An open ask waits in the composer, where the answer is typed; the card keeps the answered ones as rows,
             // and the time it waited for you doesn't count as work.
+            case .ask(let ask) where !ask.isOpen && !(ask.plan ?? "").isEmpty:
+                let approved = ask.chosen.map { $0.kind == .allowOnce || $0.kind == .allowAlways } ?? false
+                append(.plan(id: item.id, text: ask.plan ?? "", approved: approved, choice: ask.chosen?.name ?? ""))
             case .ask(let ask) where !ask.isOpen:
                 add(.ask(ask), item, waited: item.updatedAt.timeIntervalSince(item.at), to: &blocks)
             case .ask: continue

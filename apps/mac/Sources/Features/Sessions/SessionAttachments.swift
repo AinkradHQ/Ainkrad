@@ -77,8 +77,11 @@ struct AttachmentStrip: View {
                             Image(systemName: "photo").foregroundStyle(GlassInk.tertiary)
                         }
                     }
-                    .frame(width: Self.thumbnail, height: Self.thumbnail)
-                    .clipShape(coreShape(Radius.control))
+                    .frame(width: Self.thumbnail - Space.s1, height: Self.thumbnail - Space.s1)
+                    .clipShape(coreShape(Radius.control - Space.s1 / 2))
+                    // A dark image vanished on the dark composer, leaving only its ×: it sits in a lighter well.
+                    .padding(Space.s1 / 2)
+                    .coreWell(radius: Radius.control)
                     .help(image.name)
                     CoreIconButton(symbol: "xmark", label: "Remove \(image.name)") { remove(image) }
                         .controlSize(.mini)
