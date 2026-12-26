@@ -34,6 +34,7 @@ use crate::workspace::Workspace;
 
 mod heard;
 mod open;
+mod readonly;
 mod slots;
 mod turn;
 
@@ -74,6 +75,19 @@ enum Command {
     },
 }
 
+/// The machine is stopping: an agent that dies now dies with it, and its session comes back at
+/// the next start, so it keeps its login and isn't failed (a deploy's restart cost a session
+/// its login, 2026-12-26).
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn stopping_now() {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(crate) fn stopping() -> bool {
+    STOPPING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 impl Sessions {
     /// Sessions keeping their worktrees, rows and logs in the state folder `dir`, sending to
     /// Core through `up`. `token` is masked wherever it shows up. Sessions a previous run left
@@ -99,6 +113,7 @@ impl Sessions {
             wanted: AtomicUsize::new(0),
             park: Notify::new(),
             said: Mutex::new(HashMap::new()),
+            told: Mutex::new(HashMap::new()),
         });
         let mut live = HashMap::new();
         for (id, meta) in restored {
@@ -149,6 +164,9 @@ impl Sessions {
                 option_id,
             } => self.send(&session_id, Command::Answer { ask_id, option_id }),
             Down::SessionCancel { session_id } => self.send(&session_id, Command::Cancel),
+            Down::SessionTell { session_id, text } => {
+                self.shared.tell(session_id.as_str(), text);
+            }
             Down::SessionLogin {
                 session_id,
                 login,
@@ -261,13 +279,16 @@ impl Sessions {
     }
 }
 
+/// How long a Ready session keeps its agent running before it stops it.
+const IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// Why a session stops early.
 enum Stop {
     /// Core ended it.
     Ended,
     /// Something went wrong, said for the person.
     Failed(String),
-    /// Idle, it gave its slot to a session that needed one.
+    /// Idle, it gave its slot to a session that needed one, or stayed idle too long.
     Parked,
     /// It stopped its agent to start it again on another account, with the turns still to run.
     Switch(Login, VecDeque<Turn>),
@@ -343,6 +364,12 @@ impl Session {
                 let note = "This agent can't see images, so it gets the text only.";
                 self.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
             }
+            let mut blocks = blocks;
+            let told = self.shared.take_told(self.id.as_str());
+            if !told.is_empty() {
+                let text = format!("(From Ainkrad, not the person: {})", told.join(" "));
+                blocks.insert(0, json!({ "type": "text", "text": text }));
+            }
             let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
             let result = match self.call("session/prompt", prompt).await {
                 Ok(result) => result,
@@ -384,8 +411,10 @@ impl Session {
     }
 
     /// Between turns: waits for the next prompt, still taking what the agent sends. Gives its slot
-    /// up when another session waits for one.
+    /// up when another session waits for one, or after `IDLE`: each idle agent held 100+ MB, and a
+    /// small machine swapped (2026-12-25 walk). The next prompt resumes it.
     async fn idle(&mut self) -> Result<Turn, Stop> {
+        let deadline = tokio::time::Instant::now() + IDLE;
         loop {
             if let Some(login) = self.switch.take() {
                 return Err(Stop::Switch(login, VecDeque::new()));
@@ -399,6 +428,7 @@ impl Session {
                     }
                     continue;
                 }
+                () = tokio::time::sleep_until(deadline) => return Err(Stop::Parked),
             };
             match heard {
                 Heard::Core(None) => return Err(Stop::Ended),

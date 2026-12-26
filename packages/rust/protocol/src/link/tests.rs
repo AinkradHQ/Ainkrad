@@ -117,6 +117,11 @@ fn frames_across_repos_match_contract() {
                       "repos": [{ "repo": "api", "current": "fix/a", "names": ["fix/a"] }] }
     }));
     assert_eq!(pushed.branches.unwrap().repos[0].repo, "api");
+    let keys: HostKeysReply = round_trip(json!({
+        "known": false, "keys": [{ "type": "ED25519", "fingerprint": "SHA256:AbC" }]
+    }));
+    assert_eq!(keys.keys[0].kind, "ED25519");
+    round_trip::<HostKeysReply>(json!({ "known": true }));
     let code: Up =
         round_trip(json!({ "t": "reply", "req": 9, "ok": false, "code": "repo_required" }));
     assert!(matches!(

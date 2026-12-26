@@ -77,6 +77,60 @@ pub fn packages(agent: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// Fills npx's cache for an agent started as `npx -y <package> …`, with no time limit: the agent check stops at 180 s,
+/// and on a slow server the first download ran past it every time, leaving a half-written npx folder that made every
+/// later try fail too (2026-12-25 walk). A broken folder of the package is removed and the fetch tried once more.
+/// Blocking. True when an npx agent's package is in the cache now.
+pub fn warm_npx(command: &[String]) -> bool {
+    let Some(package) = (match command {
+        [npx, rest @ ..] if npx == "npx" => rest.iter().find(|arg| !arg.starts_with('-')),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let fetch = || {
+        Command::new("npm")
+            .args(["exec", "--yes", "--prefer-offline", "--package"])
+            .arg(package)
+            .args(["--", "node", "--version"])
+            .env_clear()
+            .envs(kept_env())
+            .env("PATH", path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if fetch() {
+        return true;
+    }
+    // ponytail: npm's default cache folder only; follow `npm config get cache` if someone moves it.
+    let name = package
+        .rsplit_once('@')
+        .filter(|(n, _)| !n.is_empty())
+        .map_or(package.as_str(), |(n, _)| n);
+    let npx = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join(".npm/_npx");
+    // A folder npm never finished has no package.json (it is written last); else it names the package.
+    // ponytail: one npx folder still being filled by another start would be taken too; npx just fills it again.
+    for entry in fs::read_dir(&npx).into_iter().flatten().flatten() {
+        let broken = match fs::read_to_string(entry.path().join("package.json")) {
+            Ok(text) => text.contains(name),
+            Err(_) => true,
+        };
+        if broken {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let fetched = fetch();
+    if !fetched {
+        tracing::warn!(package, "npm couldn't fetch the agent ahead of its check");
+    }
+    fetched
+}
+
 /// The tools folder in a machine's state folder.
 pub fn dir(state: &Path) -> PathBuf {
     state.join("tools")

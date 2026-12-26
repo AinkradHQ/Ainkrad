@@ -1660,6 +1660,48 @@ paths:
         "503": { $ref: "#/components/responses/RunnerOffline" }
         "504": { $ref: "#/components/responses/RunnerTimeout" }
 
+  /hosts/{id}/keys:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: hostKeys
+      tags: [Hosts]
+      summary: The host's SSH keys as a machine sees them, before a first connect
+      description: |
+        Without `trust`: `known` when the machine's known_hosts already has the host, else the keys a scan found, for
+        the person to compare before connecting. With `trust` (fingerprints from that answer): the machine scans again
+        and adds the keys whose fingerprints match, so a key that changed in between is never trusted. A host behind
+        jump hosts answers `known` (its keys can't be scanned from the machine). No event.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                runner_id: { type: string, description: "The machine that connects; the first one online when left out" }
+                trust: { type: array, maxItems: 16, items: { type: string, maxLength: 128 }, description: "SHA256 fingerprints to trust" }
+      responses:
+        "200":
+          description: Known, or the keys to compare
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [known]
+                properties:
+                  known: { type: boolean }
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, fingerprint]
+                      properties:
+                        type: { type: string, example: ED25519 }
+                        fingerprint: { type: string, example: "SHA256:2bL…" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
   /hosts/{id}/connections:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
@@ -2563,6 +2605,7 @@ components:
         version: { type: [string, "null"] }
         last_seen_at: { type: [string, "null"], format: date-time }
         slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
+        memory_mb: { type: integer, description: "Its memory in MB, from its last hello; older machines leave it out" }
     LoginInfo:
       type: object
       description: An agent account. Sessions use an agent's first usable account (ready, or limited past limited_until) unless one is pinned.

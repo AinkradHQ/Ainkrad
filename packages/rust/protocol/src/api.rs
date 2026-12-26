@@ -285,6 +285,9 @@ pub struct Runner {
     /// How many sessions it runs at once, from its last hello.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slots: Option<u32>,
+    /// Its memory in MB, from its last hello.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
 }
 
 /// An agent a machine has configured, from its hello.

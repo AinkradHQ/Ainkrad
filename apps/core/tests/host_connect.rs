@@ -388,3 +388,41 @@ async fn a_check_asks_a_machine_to_dial_and_keeps_the_answer_a_minute(app: Appli
         "behind_jump"
     );
 }
+
+#[laravel::test]
+async fn a_host_that_shows_no_keys_says_so(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner) = paired(&app, app::models::Kind::Runner).await;
+    let core = serve(&app).await;
+    // Bound, never listening: nothing answers the scan.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = held.local_addr().unwrap().port();
+    let host = app
+        .post("/api/hosts")
+        .token(&token)
+        .json(json!({ "name": "quiet", "hostname": "127.0.0.1", "port": port }))
+        .await
+        .json();
+    let host = host["id"].as_str().unwrap();
+    let dir = Dir::new();
+    let (_terminals, _machine) = machine_from(&core, &runner, &runner_token, |to_core| {
+        Terminals::new(&dir.0, "/bin/sh".into(), to_core)
+    });
+    until("the machine is online", async || {
+        app.get("/api/runners").token(&token).await.json()[0]["online"] == true
+    })
+    .await;
+    let answer = app
+        .post(format!("/api/hosts/{host}/keys"))
+        .token(&token)
+        .json(json!({}))
+        .await;
+    answer.assert_status(422);
+    assert!(
+        answer
+            .json()
+            .to_string()
+            .contains("didn't show its SSH keys")
+    );
+}

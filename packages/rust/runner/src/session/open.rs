@@ -61,6 +61,14 @@ impl Session {
         .map_err(|e| Stop::Failed(format!("Couldn't write the {} login: {e}", config.name)))?;
         let mut redactor = applied.redactor;
         let mut env = config.env.clone();
+        // Claude's todo tool is off over the SDK until asked for, so it couldn't share a plan and
+        // wrote one as text (2026-12-26 live pass); with these it loads TodoWrite and the app shows
+        // the plan card. A machine's config.toml can still set them otherwise.
+        if start.agent == "claude" {
+            for key in ["CLAUDE_CODE_ENABLE_TODO_TOOLS", "CLAUDE_CODE_ENABLE_TASKS"] {
+                env.entry(key.to_owned()).or_insert_with(|| "1".to_owned());
+            }
+        }
         env.extend(start.env.clone());
         env.extend(applied.env);
         let exe = std::env::current_exe().unwrap_or_default();
@@ -111,7 +119,12 @@ impl Session {
                 .await?;
         }
         session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
-        let mut cwd = json!({ "cwd": work, "mcpServers": [] });
+        // Claude Code signs every commit "Co-Authored-By: Claude" and every PR "Generated with
+        // Claude Code": the work is the person's, so both go (Claude's adapter passes these SDK
+        // settings through; other agents ignore `_meta.claudeCode`).
+        let meta = json!({ "claudeCode": { "options": { "settings": {
+            "attribution": { "commit": "", "pr": "" }, "includeCoAuthoredBy": false } } } });
+        let mut cwd = json!({ "cwd": work, "mcpServers": [], "_meta": meta });
         // The notes tools, when the owner allows AI access: this binary's `mcp`. The machine's
         // token goes in a 0600 file the session removes, never in the agent's environment, which
         // an agent may print to its log.
@@ -135,7 +148,8 @@ impl Session {
         // ACP's `systemPrompt` (unstable): agents that offer it learn to branch like a developer.
         let system_prompt = &init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"];
         let takes_prompt = system_prompt.is_object() || *system_prompt == true;
-        if takes_prompt && let Some(text) = instructions(start) {
+        if takes_prompt {
+            let text = instructions(start);
             cwd["systemPrompt"] =
                 json!({ "mode": "append", "content": [{ "type": "text", "text": text }] });
         }

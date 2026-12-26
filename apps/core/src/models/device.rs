@@ -50,6 +50,8 @@ pub struct Device {
     pub agents: Option<serde_json::Value>,
     /// How many sessions a machine runs at once, from its last hello.
     pub slots: Option<i32>,
+    /// A machine's memory in MB, from its last hello.
+    pub memory_mb: Option<i32>,
     pub last_seen_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
     /// When Core last asked the machine to clean its old workspaces ([`crate::machine_clean`]).
@@ -87,6 +89,7 @@ impl Device {
                 .unwrap_or_default(),
             version: self.version.clone(),
             slots: self.slots.and_then(|n| u32::try_from(n).ok()),
+            memory_mb: self.memory_mb.and_then(|n| u64::try_from(n).ok()),
             last_seen_at: self.last_seen_at,
         }
     }

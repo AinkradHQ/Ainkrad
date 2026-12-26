@@ -147,10 +147,18 @@ pub async fn open_pr(
         .filter(|subject| !subject.is_empty())
         .unwrap_or_else(|| session.title.clone());
     let base = (repo.base != "HEAD").then_some(repo.base.as_str());
-    let body = format!(
-        "From an AI Session. Its task:\n\n> {}",
-        session.prompt.replace('\n', "\n> ")
+    let siblings: Vec<String> = (session.branches.0.iter())
+        .filter(|b| b.repo.is_some() && b.repo.as_deref() != Some(repo.name.as_str()))
+        .filter_map(|b| b.pr_url.clone())
+        .collect();
+    let body = pr_body(
+        &session.prompt,
+        &pushed.commits,
+        &siblings,
+        pushed.template.as_deref(),
     );
+    // Resolved before GitHub is asked, so an opened pull request is never reported as an error.
+    let hub = laravel::resolve::<Hub>().await?;
     let pr = crate::github::open_pr(
         &repo.url,
         &pushed.branch,
@@ -164,11 +172,57 @@ pub async fn open_pr(
     save_branches(&mut session, None, (&tag, &pushed.branch), Some(pr.clone())).await?;
     // For the project's timeline: a pull request found open again isn't news.
     if !known {
+        // The machine pushed before GitHub was asked, so only Core has the link: the agent hears
+        // it at its next turn (it looked for one with `gh` and found none, 2026-12-26).
+        let text = format!(
+            "the session's pull request for branch `{}` in `{}` is {pr}.",
+            pushed.branch, repo.name
+        );
+        let frame = Down::SessionTell {
+            session_id: session.id.clone().into(),
+            text,
+        };
+        hub.send(&session.runner_id, frame).await;
         let number = pr.rsplit('/').next().and_then(|n| n.parse::<u64>().ok());
         let data = json!({ "repo": repo.name, "number": number, "url": pr });
         event_log::append(project_timeline::PR_OPENED, &session.id, data).await?;
     }
     Ok(session)
+}
+
+/// A pull request's description: what its commits say, the task it came from, the session's pull
+/// requests in its other repos, then the repo's own template for the person to fill in. It was the
+/// raw prompt alone, the same in every repo (2026-12-25 walk).
+// ponytail: a pull request opened first doesn't link the ones opened after it; edit its body on
+// GitHub if that matters.
+fn pr_body(
+    prompt: &str,
+    commits: &[String],
+    siblings: &[String],
+    template: Option<&str>,
+) -> String {
+    let mut body = String::new();
+    if !commits.is_empty() {
+        body.push_str("## Summary\n\n");
+        for subject in commits.iter().rev() {
+            body.push_str(&format!("- {subject}\n"));
+        }
+        body.push('\n');
+    }
+    body.push_str(&format!(
+        "## Task\n\n> {}\n",
+        prompt.trim().replace('\n', "\n> ")
+    ));
+    if !siblings.is_empty() {
+        body.push_str("\n## Related pull requests\n\n");
+        for url in siblings {
+            body.push_str(&format!("- {url}\n"));
+        }
+    }
+    if let Some(template) = template.map(str::trim).filter(|t| !t.is_empty()) {
+        body.push_str(&format!("\n---\n\n{template}\n"));
+    }
+    body
 }
 
 /// Renames the branch the session is on in `repo` (or makes one for changes made without),
@@ -263,9 +317,26 @@ fn pick<'a>(session: &'a Session, asked: Option<&str>) -> laravel::Result<Option
             Some(repo) => Ok(Some(repo)),
             None => Err(invalid_repo(NO_SUCH_REPO)),
         },
-        None if session.across_repos() => Err(invalid_repo(REPO_REQUIRED)),
+        // Across repos, the one repo it made branches in, when there is just one (the app's menu
+        // asks without a repo until a second repo has a branch).
+        None if session.across_repos() => only_branched(repos, &session.branches.0)
+            .map(Some)
+            .ok_or_else(|| invalid_repo(REPO_REQUIRED)),
         None => Ok(repos.first()),
     }
+}
+
+/// The session's repo that all its branches are in, when they are all in one.
+fn only_branched<'a>(
+    repos: &'a [SessionRepo],
+    branches: &[ainkrad_protocol::api::SessionBranch],
+) -> Option<&'a SessionRepo> {
+    let mut named = branches.iter().filter_map(|branch| branch.repo.as_deref());
+    let first = named.next()?;
+    if named.any(|other| other != first) {
+        return None;
+    }
+    repos.iter().find(|repo| repo.name == first)
 }
 
 fn invalid_repo(message: &str) -> laravel::Error {
@@ -331,4 +402,53 @@ fn said(code: Option<ReplyError>) -> Option<&'static str> {
         ReplyError::NoSuchRepo => NO_SUCH_REPO,
         ReplyError::Other => return None,
     })
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use crate::models::SessionRepo;
+    use ainkrad_protocol::api::SessionBranch;
+
+    #[test]
+    fn the_one_repo_with_branches_is_picked_and_two_still_ask() {
+        let repo = |name: &str| SessionRepo {
+            name: name.into(),
+            url: String::new(),
+            base: "main".into(),
+            current: None,
+        };
+        let branch = |repo: &str| SessionBranch {
+            repo: Some(repo.into()),
+            name: "b".into(),
+            pr_url: None,
+        };
+        let repos = [repo("api"), repo("web")];
+        let one = super::only_branched(&repos, &[branch("web"), branch("web")]);
+        assert_eq!(one.map(|r| r.name.as_str()), Some("web"));
+        assert!(super::only_branched(&repos, &[branch("api"), branch("web")]).is_none());
+        assert!(super::only_branched(&repos, &[]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod pr_body_tests {
+    #[test]
+    fn the_body_sums_up_commits_links_siblings_and_keeps_the_template() {
+        let commits = ["feat: add shout".to_owned(), "test: cover shout".to_owned()];
+        let siblings = ["https://github.com/o/web/pull/2".to_owned()];
+        let body = super::pr_body(
+            "Add shout\nwith tests",
+            &commits,
+            &siblings,
+            Some("## Checklist\n- [ ] tests"),
+        );
+        assert!(
+            body.starts_with("## Summary\n\n- test: cover shout\n- feat: add shout\n"),
+            "{body}"
+        );
+        assert!(body.contains("> Add shout\n> with tests"));
+        assert!(body.contains("## Related pull requests\n\n- https://github.com/o/web/pull/2"));
+        assert!(body.ends_with("---\n\n## Checklist\n- [ ] tests\n"));
+        assert!(!super::pr_body("Go", &[], &[], None).contains("Summary"));
+    }
 }

@@ -45,17 +45,7 @@ pub fn run(state: &State) -> Result<()> {
             _ = terminate.recv() => return Ok(()),
         };
         let agents = Arc::new(AgentList::new(found));
-        let latest = Arc::clone(&agents);
         let probed = config.clone();
-        tokio::spawn(async move {
-            let mut every = tokio::time::interval(Duration::from_secs(600));
-            every.tick().await;
-            loop {
-                every.tick().await;
-                let since = latest.installs();
-                latest.checked(agents::probe_all(&probed, &dir).await, since);
-            }
-        });
         // The same count the sessions use, so Core never plans on a slot this machine lacks.
         let slots = Arc::new(AtomicU32::new(
             u32::try_from(config.max_sessions.max(1)).unwrap_or(1),
@@ -77,13 +67,38 @@ pub fn run(state: &State) -> Result<()> {
         });
         let said = Arc::clone(&slots);
         let listed = Arc::clone(&agents);
+        let memory_mb = crate::join::memory_mb();
         let hello = Arc::new(move || Up::Hello {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform(),
             agents: listed.list(),
             sessions: outbox.marks(),
             slots: Some(said.load(Ordering::SeqCst)),
+            memory_mb,
             terminals: running.marks(),
+        });
+        // npx agents download on their first start, which a slow server can't finish inside the check: fetch them
+        // first, with no time limit and without holding the hello, then check again and say so. Then every 10 minutes,
+        // in the same task, so two checks never overlap.
+        let (latest, said_hello, tell) = (Arc::clone(&agents), Arc::clone(&hello), to_core.clone());
+        tokio::spawn(async move {
+            let since = latest.installs();
+            let commands: Vec<Vec<String>> = probed.agents.values().map(|a| a.command.clone()).collect();
+            let warmed = tokio::task::spawn_blocking(move || commands.iter().filter(|c| tools::warm_npx(c)).count())
+                .await
+                .unwrap_or(0);
+            // Only when something isn't working yet: another full check would only load a small server again.
+            if warmed > 0 && latest.list().iter().any(|agent| !agent.ready && !agent.installing) {
+                latest.checked(agents::probe_all(&probed, &dir).await, since);
+                let _ = tell.send(said_hello()).await;
+            }
+            let mut every = tokio::time::interval(Duration::from_secs(600));
+            every.tick().await;
+            loop {
+                every.tick().await;
+                let since = latest.installs();
+                latest.checked(agents::probe_all(&probed, &dir).await, since);
+            }
         });
         let frames = Frames {
             state: state.clone(),
@@ -97,8 +112,9 @@ pub fn run(state: &State) -> Result<()> {
         tokio::spawn(frames.take(from_core, Arc::clone(&hello) as Hello));
         let stopped = tokio::select! {
             linked = link::run(&credentials, || hello(), down, up, Backoff::default()) => linked,
-            _ = tokio::signal::ctrl_c() => Ok(Stopped::Shutdown),
-            _ = terminate.recv() => Ok(Stopped::Shutdown),
+            // Each signal sets the flag inside its own future, so it's set before the link drops.
+            _ = async { tokio::signal::ctrl_c().await.ok(); crate::session::stopping_now() } => Ok(Stopped::Shutdown),
+            _ = async { terminate.recv().await; crate::session::stopping_now() } => Ok(Stopped::Shutdown),
         };
         // Terminals end with the machine, however it stops: nothing is left running behind it.
         terminals.end_all();
@@ -154,6 +170,17 @@ impl Frames {
                     let up = self.to_core.clone();
                     tokio::spawn(async move {
                         let _ = up.send(hosts::check(req, &host, port).await).await;
+                    });
+                }
+                Down::HostKeys {
+                    req,
+                    host,
+                    port,
+                    trust,
+                } => {
+                    let up = self.to_core.clone();
+                    tokio::spawn(async move {
+                        let _ = up.send(hosts::keys(req, &host, port, &trust).await).await;
                     });
                 }
                 Down::WorkspaceClean { github } => {
@@ -268,6 +295,8 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::RunnerSlots { .. } => "runner.slots",
         Down::AgentInstall { .. } => "agent.install",
         Down::HostCheck { .. } => "host.check",
+        Down::HostKeys { .. } => "host.keys",
+        Down::SessionTell { .. } => "session.tell",
         Down::WorkspaceClean { .. } => "workspace.clean",
         Down::TermOpen(_) => "term.open",
         Down::TermInput(_) => "term.input",
@@ -315,6 +344,7 @@ mod tests {
                 agents: vec![],
                 sessions: vec![],
                 slots: Some(said.load(Ordering::SeqCst)),
+                memory_mb: None,
                 terminals: vec![],
             }),
         ));

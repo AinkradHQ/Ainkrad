@@ -52,6 +52,7 @@ async fn linked(app: &Application, token: &str) -> Socket {
         agents: serde_json::from_value(serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }])).unwrap(),
         sessions: vec![],
         slots: None,
+        memory_mb: None,
         terminals: vec![],
     };
     up(&mut socket, serde_json::to_value(hello).unwrap()).await;

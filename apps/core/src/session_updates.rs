@@ -35,12 +35,13 @@ pub async fn ingest(
     if owned(runner, session_id).await?.is_none() {
         return Ok(None);
     }
-    let (last, session, refusal) = db::transaction(async |_| {
+    let (last, session, refusal, worked) = db::transaction(async |_| {
         let mut session = locked(session_id).await?;
         let mut last = last_seq(session_id).await?;
         // The agent's own refusal (the machine names the account it ran on): a usage limit or a
-        // rejected login may switch the account. Only the batch's last one counts.
+        // rejected login may switch the account.
         let mut refusal = None;
+        let mut worked = false;
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
         // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
@@ -66,18 +67,32 @@ pub async fn ingest(
                 })
                 .await?;
             changed |= session_state::apply(&mut snapshot, Input::Row(&row.update));
-            if let Update::TurnEnd {
-                error: Some(error),
-                login_id: Some(login),
-                ..
-            }
-            | Update::State {
-                error: Some(error),
-                login_id: Some(login),
-                ..
-            } = &row.update
-            {
-                refusal = Some((error.clone(), login.to_string()));
+            // The batch's last refusal or completed turn decides: a refusal after a good turn
+            // marks the account, a good turn after a refusal clears it.
+            match &row.update {
+                Update::TurnEnd {
+                    error: Some(error),
+                    login_id: Some(login),
+                    ..
+                }
+                | Update::State {
+                    error: Some(error),
+                    login_id: Some(login),
+                    ..
+                } => {
+                    refusal = Some((error.clone(), login.to_string()));
+                    worked = false;
+                }
+                // Only a turn the agent finished proves its account works, not a cancelled one.
+                Update::TurnEnd {
+                    error: None,
+                    stop_reason,
+                    ..
+                } if stop_reason == "end_turn" => {
+                    refusal = None;
+                    worked = true;
+                }
+                _ => {}
             }
             event_log::append("session.update", session_id, &row).await?;
             last = row.seq as i64;
@@ -85,7 +100,7 @@ pub async fn ingest(
         if changed {
             save(&mut session, snapshot).await?;
         }
-        Ok((last, session, refusal))
+        Ok((last, session, refusal, worked))
     })
     .await?;
     // Apart from the ack, which never waits on it: it reads accounts and tells the machine over
@@ -93,6 +108,9 @@ pub async fn ingest(
     laravel::task::spawn(async move {
         if let Some((error, login)) = refusal {
             crate::login_switch::after_refusal(&session, &error, &login).await;
+        }
+        if let Some(login) = session.login_id.as_deref().filter(|_| worked) {
+            crate::logins::worked(login).await;
         }
         let id = session.id.clone();
         if let Err(error) = crate::session_actions::answer_if_allowed(session).await {

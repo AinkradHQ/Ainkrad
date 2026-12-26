@@ -6,9 +6,9 @@ use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
 
@@ -24,8 +24,10 @@ pub(super) fn run_on_pty(
     program: &str,
     args: &[String],
     folder: &Path,
-    mut on: impl FnMut(Prompt) -> Option<String>,
+    on: impl FnMut(Prompt) -> Option<String> + Send + 'static,
 ) -> Result<Captured> {
+    let on = Arc::new(Mutex::new(on));
+    let ask = |prompt| (on.lock().unwrap_or_else(PoisonError::into_inner))(prompt);
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     let pty =
         |e: std::io::Error| Error::Login(format!("Couldn't open a terminal for the login: {e}"));
@@ -82,6 +84,14 @@ pub(super) fn run_on_pty(
     // text stood when the code was typed, so only what follows can say it was refused.
     let (mut opened, mut answered, mut typed_at, mut shown) = (false, false, 0, false);
     let mut chunk = [0u8; 4096];
+    // The token on screen is the end, whether or not it exits: Claude Code's own browser sign-in shows it and then
+    // waits for a key, so the login sat at "Paste the code" after the browser said it was done (2026-12-25 walk).
+    let token = login
+        .token_pattern
+        .as_deref()
+        .and_then(|p| Regex::new(p).ok());
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let reaped = Arc::new(Mutex::new(false));
     loop {
         let read = match master.read(&mut chunk) {
             Ok(0) => break,
@@ -101,14 +111,24 @@ pub(super) fn run_on_pty(
             // ponytail: a short wait for the write to land; read the file's whole JSON if one is ever cut.
             std::thread::sleep(std::time::Duration::from_millis(500));
             stop(child.id());
-            let _ = child.wait();
+            let _ = reap(&mut child, &reaped);
+            return captured(login, &text, folder);
+        }
+        // Only once a line ends after it: a token split across two reads would be cut short.
+        if let Some(token) = &token
+            && token
+                .find(&text)
+                .is_some_and(|found| text[found.end()..].contains('\n'))
+        {
+            stop(child.id());
+            let _ = reap(&mut child, &reaped);
             return captured(login, &text, folder);
         }
         if answered {
             // A refused code waits for Enter to start over: stop there and say why.
             if let Some(why) = refused(&text[typed_at..]) {
                 stop(child.id());
-                let _ = child.wait();
+                let _ = reap(&mut child, &reaped);
                 return Err(Error::Login(why));
             }
             continue;
@@ -116,31 +136,43 @@ pub(super) fn run_on_pty(
         // Before the browser opens, so the code is on the sheet when the page asks for it.
         if !shown && let Some(code) = device_code(&text) {
             shown = true;
-            on(Prompt::Device(code));
+            ask(Prompt::Device(code));
         }
         if !opened && let Some(url) = first_url(&text) {
             opened = true;
-            on(Prompt::Open(url));
+            ask(Prompt::Open(url));
         }
         if !answered && CODE_PROMPT.is_match(&text) {
             answered = true;
             typed_at = text.len();
-            let typed = match on(Prompt::Code) {
-                Some(code) => master
-                    .write_all(format!("{}\r", code.trim()).as_bytes())
-                    .map_err(pty),
-                None => Err(Error::Login("The login was cancelled.".into())),
-            };
-            if let Err(error) = typed {
-                stop(child.id());
-                let _ = child.wait();
-                return Err(error);
-            }
+            // Asked on its own thread: the code comes from stdin, and waiting there stopped this loop reading, so the
+            // agent froze writing its screen and a sign-in that needed no code never finished (2026-12-25 walk).
+            let (on, pid, stopped) = (Arc::clone(&on), child.id(), Arc::clone(&cancelled));
+            let reaped = Arc::clone(&reaped);
+            let mut writer = master.try_clone().map_err(pty)?;
+            std::thread::spawn(move || {
+                match (on.lock().unwrap_or_else(PoisonError::into_inner))(Prompt::Code) {
+                    Some(code) => {
+                        let _ = type_line(&mut writer, code.trim());
+                    }
+                    // Cancelled: the agent stops, and the login ends as not finished.
+                    None => {
+                        stopped.store(true, SeqCst);
+                        // Held while stopping, so the child can't be reaped (and its pid reused) in between.
+                        let reaped = reaped.lock().unwrap_or_else(PoisonError::into_inner);
+                        if !*reaped {
+                            stop(pid);
+                        }
+                    }
+                }
+            });
         }
     }
-    let status = child
-        .wait()
-        .map_err(|e| Error::Login(format!("`{program}` failed: {e}")))?;
+    let status =
+        reap(&mut child, &reaped).map_err(|e| Error::Login(format!("`{program}` failed: {e}")))?;
+    if cancelled.load(SeqCst) {
+        return Err(Error::Login("The login was cancelled.".into()));
+    }
     text.push_str(&plain(&String::from_utf8_lossy(&raw)));
     finished(login, program, status, &text, folder)
 }
@@ -235,6 +267,13 @@ fn first_url(text: &str) -> Option<String> {
 }
 
 /// Kills the login's process group.
+/// Waits for the child, after marking it reaped: from then its pid may be another process's, so
+/// the code thread must not stop it.
+fn reap(child: &mut Child, reaped: &Mutex<bool>) -> std::io::Result<ExitStatus> {
+    *reaped.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    child.wait()
+}
+
 fn stop(pid: u32) {
     let group = i32::try_from(pid).ok().and_then(crate::terminal::positive);
     if let Some(group) = group {
@@ -289,6 +328,18 @@ fn watch_stops(pid: u32, scratch: &Path) -> std::io::Result<Watch> {
         std::process::exit(i32::try_from(code.load(SeqCst)).unwrap_or(1));
     });
     Ok(watch)
+}
+
+/// Types `line`, then Enter on its own. A terminal UI built on Ink (Claude Code's) reads one chunk
+/// with text and `\r` as a paste, so an Enter sent with the code never submitted it: the login sat at
+/// "Paste code here" (2026-12-25 walk).
+fn type_line(terminal: &mut impl Write, line: &str) -> std::io::Result<()> {
+    terminal.write_all(line.as_bytes())?;
+    terminal.flush()?;
+    // ponytail: a fixed pause for the UI to take the paste; a slow machine may need longer.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    terminal.write_all(b"\r")?;
+    terminal.flush()
 }
 
 #[cfg(test)]

@@ -206,6 +206,7 @@ WorkingDirectory={MACHINE_HOME}
 Environment=HOME={MACHINE_HOME} AINKRAD_MACHINE_DIR={MACHINE_DIR} RUST_LOG=info
 Environment=PATH={MACHINE_HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart={CLI} machine run
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=3

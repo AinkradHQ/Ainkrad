@@ -1,7 +1,7 @@
 //! The live progress line of `ainkrad core install` on a terminal: a bar, how far it is, the step
 //! being done and how long it has taken, redrawn in place while the step runs.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,11 @@ const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧'
 
 /// Runs `work` while the line shows step `done + 1` of at most `total`, then leaves the line as it is.
 pub fn during<T>(done: usize, total: usize, label: &str, work: impl FnOnce() -> T) -> T {
+    // Not a terminal (a log, `| tee`): no redraws, which flooded it with one frame per 100 ms. `end` still
+    // writes the step's line once.
+    if !std::io::stdout().is_terminal() {
+        return work();
+    }
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -63,8 +68,26 @@ fn line(mark: &str, done: usize, total: usize, label: &str, took: Option<Duratio
 
 fn draw(line: &str) {
     let mut out = std::io::stdout().lock();
+    if !out.is_terminal() {
+        let _ = write!(out, "{}", strip(line));
+        return;
+    }
     let _ = write!(out, "\r\x1b[K{line}");
     let _ = out.flush();
+}
+
+/// The line without its colours, for a log.
+fn strip(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn columns() -> usize {
@@ -95,6 +118,14 @@ mod tests {
             "Install postgresql and caddy with apt"
         );
         assert_eq!(label("start Core"), "Start Core");
+    }
+
+    #[test]
+    fn a_log_gets_the_line_without_colours() {
+        assert_eq!(
+            strip("  \x1b[32m✓\x1b[0m \x1b[36m━\x1b[2m━\x1b[0m done"),
+            "  ✓ ━━ done"
+        );
     }
 
     #[test]

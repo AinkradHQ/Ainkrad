@@ -19,7 +19,19 @@ pub struct Pushed {
     pub branch: String,
     /// The subject of its last commit.
     pub subject: String,
+    /// The subjects of the commits no remote branch had before this push, newest first.
+    pub commits: Vec<String>,
+    /// The repo's pull request template, if it has one.
+    pub template: Option<String>,
 }
+
+/// Where GitHub looks for a repo's pull request template, first match wins.
+const TEMPLATES: [&str; 4] = [
+    ".github/pull_request_template.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    "pull_request_template.md",
+    "docs/pull_request_template.md",
+];
 
 impl Workspace {
     /// Pushes `branch` of `repo` (the one checked out, when `None`) to `origin`. On the branch
@@ -75,11 +87,32 @@ impl Workspace {
         }
         let tip = format!("refs/heads/{branch}");
         let refspec = format!("{tip}:{tip}");
+        // Before the push: the commits no remote branch has yet are the ones this push sends.
+        let commits = git(
+            work,
+            ["log", "-20", "--format=%s", &tip, "--not", "--remotes"],
+        )
+        .map(|out| {
+            text(&out)
+                .lines()
+                .map(str::to_owned)
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
         run(work, ["push", "-q", "origin", &refspec], &[0], env)?;
         let subject = text(&git(work, ["log", "-1", "--format=%s", &tip])?)
             .trim()
             .to_owned();
-        Ok(Pushed { branch, subject })
+        let template = (TEMPLATES.iter())
+            .find_map(|path| std::fs::read_to_string(work.join(path)).ok())
+            .map(|text| text.chars().take(8 * 1024).collect());
+        Ok(Pushed {
+            branch,
+            subject,
+            commits,
+            template,
+        })
     }
 
     /// Renames the branch checked out in `repo` to `name`, or makes `name` there when its

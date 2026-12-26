@@ -57,6 +57,7 @@ async fn linked(core: &str, token: &str) -> Socket {
         agents: serde_json::from_value(serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }])).unwrap(),
         sessions: vec![],
         slots: None,
+        memory_mb: None,
         terminals: vec![],
     };
     socket
@@ -562,6 +563,7 @@ async fn an_agent_that_needs_an_account_starts_only_with_one_of_cores(app: Appli
         ],
         sessions: vec![],
         slots: None,
+        memory_mb: None,
         terminals: vec![],
     };
     machine

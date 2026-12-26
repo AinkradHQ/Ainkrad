@@ -108,6 +108,19 @@ pub struct GitHub {
     /// have different owners.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub owners: std::collections::BTreeMap<String, String>,
+    /// Who the job commits as: the GitHub account of `token`. Older Cores leave it out, and the
+    /// machine falls back to its own git identity, or Ainkrad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<GitIdentity>,
+}
+
+/// A git author: the account's name (its login when it has none) and an email GitHub links to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitIdentity {
+    /// Like `Ada Lovelace`.
+    pub name: String,
+    /// Like `1234+ada@users.noreply.github.com`.
+    pub email: String,
 }
 
 impl std::fmt::Debug for GitHub {

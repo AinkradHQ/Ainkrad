@@ -37,6 +37,8 @@ ask_mode = "default"
 # How `ainkrad login <agent>` logs in once for every machine: Core keeps what this leaves.
 [agents.claude.login]
 command = ["claude", "setup-token"]
+# It opens its own sign-in page, which finishes by itself; a second page from Ainkrad only confused.
+opens_browser = true
 token_env = "CLAUDE_CODE_OAUTH_TOKEN"
 token_pattern = "sk-ant-oat01-[A-Za-z0-9_-]+"
 
@@ -147,13 +149,15 @@ impl State {
     }
 
     /// Writes [`DEFAULT_CONFIG`] unless a config is already there, which is kept as the owner
-    /// left it. Returns whether it wrote one.
+    /// left it. Returns whether it wrote one. A small machine starts with one slot: four agents
+    /// swapped a 1 GB server until a session showed nothing for 12 minutes (2026-12-25 walk).
     pub fn ensure_config(&self) -> Result<bool> {
         let path = self.config_path();
         if path.exists() {
             return Ok(false);
         }
-        self.write(&path, DEFAULT_CONFIG.as_bytes())?;
+        let small = crate::join::memory_mb().is_some_and(|mb| mb < crate::join::SMALL_MEMORY_MB);
+        self.write(&path, default_config(small).as_bytes())?;
         Ok(true)
     }
 
@@ -296,6 +300,15 @@ pub struct Config {
     pub agents: BTreeMap<String, AgentConfig>,
 }
 
+/// [`DEFAULT_CONFIG`], with one slot for a small machine.
+fn default_config(small: bool) -> String {
+    if small {
+        DEFAULT_CONFIG.replacen("max_sessions = 4", "max_sessions = 1", 1)
+    } else {
+        DEFAULT_CONFIG.to_owned()
+    }
+}
+
 fn default_max_sessions() -> usize {
     4
 }
@@ -407,6 +420,10 @@ pub struct LoginConfig {
     /// ([`crate::logins::opencode`]) in place of `files`.
     #[serde(default)]
     pub opencode_store: bool,
+    /// The login opens the browser itself: `ainkrad login --json` says where, but opens nothing (Claude Code's own
+    /// page finishes on its own; a second one, for the paste-code flow, left people on the wrong tab).
+    #[serde(default)]
+    pub opens_browser: bool,
 }
 
 #[cfg(test)]

@@ -64,6 +64,7 @@ fn hello() -> Up {
         }],
         sessions: vec![],
         slots: Some(3),
+        memory_mb: None,
         terminals: vec![],
     }
 }
@@ -310,6 +311,7 @@ async fn slots_change_through_the_link_and_come_back_in_its_hello(app: Applicati
                 agents,
                 sessions,
                 slots: Some(6),
+                memory_mb: None,
                 terminals: vec![],
             };
             let reply = Up::Reply {
@@ -412,6 +414,7 @@ async fn a_missing_agent_installs_through_the_link(app: Application) {
                     agents,
                     sessions,
                     slots,
+                    memory_mb: None,
                     terminals: vec![],
                 });
             }

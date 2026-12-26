@@ -13,6 +13,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ainkrad_protocol::api::Update;
 use ainkrad_protocol::ids::SessionId;
 use ainkrad_protocol::link::{GitHub, PUSH_WITHIN, PushReply, REPLY_WITHIN, ReplyError, Up};
 use serde_json::{Value, json};
@@ -96,12 +97,25 @@ pub(crate) async fn push(shared: Arc<Shared>, req: u64, session_id: SessionId, t
             let env = crate::github::env(Some(&held.0), &exe);
             let (repo, branch) = (to.repo.as_deref(), to.branch.as_deref());
             let pushed = shared.workspace.push(id, repo, branch, &to.message, &env)?;
+            let place = repo.map(|repo| format!(" in {repo}")).unwrap_or_default();
+            shared.tell(
+                id,
+                format!(
+                    "it pushed branch `{}`{place} and opened or updated its pull request on GitHub. \
+                     Keep committing on that branch; the person pushes new commits from Ainkrad.",
+                    pushed.branch
+                ),
+            );
+            let line = format!("Pushed {}{place}", pushed.branch);
+            shared.outbox.push(&SessionId::from(id.to_owned()), Update::Note { text: line });
             let branches = shared.workspace.branches(id).ok().inspect(|branches| {
                 shared.said_branches(id, branches.clone());
             });
             let reply = PushReply {
                 branch: pushed.branch,
                 subject: pushed.subject,
+                commits: pushed.commits,
+                template: pushed.template,
                 branches,
             };
             Ok(serde_json::to_value(reply).unwrap_or_default())
