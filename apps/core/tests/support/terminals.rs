@@ -96,6 +96,15 @@ pub fn machine_from(
                 if let ainkrad_protocol::link::Down::HostCheck { req, host, port } = frame {
                     let reply = ainkrad_runner::hosts::check(req, &host, port).await;
                     let _ = to_core.send(reply).await;
+                } else if let ainkrad_protocol::link::Down::HostKeys {
+                    req,
+                    host,
+                    port,
+                    trust,
+                } = frame
+                {
+                    let reply = ainkrad_runner::hosts::keys(req, &host, port, &trust).await;
+                    let _ = to_core.send(reply).await;
                 } else if frame.is_term() {
                     handles.handle(frame);
                 }
@@ -107,6 +116,7 @@ pub fn machine_from(
             agents: vec![],
             sessions: vec![],
             slots: None,
+            memory_mb: None,
             terminals: marks.marks(),
         };
         let _ = link::run(&credentials, hello, down, up, FAST).await;

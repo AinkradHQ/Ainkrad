@@ -184,6 +184,7 @@ Wants=network-online.target
 [Service]
 ExecStart={} machine run
 Environment={} {} RUST_LOG=info
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=3

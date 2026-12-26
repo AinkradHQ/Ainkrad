@@ -25,17 +25,7 @@ const KEPT: Duration = Duration::from_secs(60);
 /// minute per host and machine.
 pub async fn check(host: &Host, runner: Option<String>) -> laravel::Result<api::Host> {
     let hub = laravel::resolve::<Hub>().await?;
-    let runner = match runner {
-        Some(runner) => runner,
-        None => Device::query()
-            .filter(Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null())
-            .order_by(Device::id)
-            .pluck(Device::id)
-            .await?
-            .into_iter()
-            .find(|id| hub.online(id))
-            .ok_or_else(|| problem(503, "No machine is online to check from."))?,
-    };
+    let runner = machine(&hub, runner).await?;
     let reach = laravel::resolve::<Reach>().await?;
     if reach.fresh(&host.id, &runner) {
         return super::show(host).await;
@@ -64,6 +54,21 @@ pub async fn check(host: &Host, runner: Option<String>) -> laravel::Result<api::
     };
     reach.set(&host.id, &runner, status);
     super::show(host).await
+}
+
+/// `runner`, else the first machine online.
+pub(super) async fn machine(hub: &Hub, runner: Option<String>) -> laravel::Result<String> {
+    match runner {
+        Some(runner) => Ok(runner),
+        None => Device::query()
+            .filter(Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null())
+            .order_by(Device::id)
+            .pluck(Device::id)
+            .await?
+            .into_iter()
+            .find(|id| hub.online(id))
+            .ok_or_else(|| problem(503, "No machine is online to ask.")),
+    }
 }
 
 /// The last check of each host from each machine: Core restarting forgets them (`unknown`).

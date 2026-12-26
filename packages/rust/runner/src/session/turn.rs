@@ -75,12 +75,24 @@ impl Session {
 /// The fallback branch naming, for a repo that has no rule of its own.
 const NAMING: &str = "use <type>/<short-kebab-summary>, where type is feat, fix, docs, refactor, \
                       test, perf or chore, like fix/login-redirect";
+/// Ainkrad draws the agent's plan updates as a card with progress; a plan written as text stays text.
+const PLAN: &str = "When a task has more than one step, share your plan with your plan tool \
+                    (TodoWrite or the plan update), not only as text: Ainkrad shows it as a plan \
+                    card with progress.";
 /// What the agent never does: the person pushes from Ainkrad.
 const NO_PUSH: &str = "Never push and never open pull requests: the person does that from Ainkrad.";
 
-/// How a session without a branch is told to make its own, the way a developer on each repo
-/// would; nothing for a session without a repo, or one started on a branch.
-pub(super) fn instructions(start: &SessionStart) -> Option<String> {
+/// What every session is told: to share its plan with the plan tool, and, without a branch, to make
+/// its own the way a developer on each repo would.
+pub(super) fn instructions(start: &SessionStart) -> String {
+    match branch_instructions(start) {
+        Some(text) => format!("{text} {PLAN}"),
+        None => PLAN.to_owned(),
+    }
+}
+
+/// Nothing for a session without a repo, or one started on a branch.
+fn branch_instructions(start: &SessionStart) -> Option<String> {
     // A branch to start on is for a single repo; across repos each worktree starts detached.
     let on_a_branch = start.repos.len() < 2 && start.branch.is_some();
     let text = match start.repos.as_slice() {
@@ -150,13 +162,37 @@ pub(super) fn mode_ids(answer: &Value) -> Vec<String> {
 }
 
 /// Every string in `value` with the worktree `root` taken out, so `/…/work/ses_1/src/a.rs` reads `src/a.rs`.
+/// A command's leading `cd <worktree> && ` goes too, and the bare worktree reads `.` (2026-12-25 walk:
+/// steps showed the machine's work path).
 pub(super) fn relative(value: &mut Value, root: &str) {
+    let bare = root.trim_end_matches('/');
     match value {
-        Value::String(s) if s.contains(root) => *s = s.replace(root, ""),
+        Value::String(s) if !bare.is_empty() && s.contains(bare) => {
+            let cd = format!("cd {bare} && ");
+            let rest = s.strip_prefix(&cd).unwrap_or(s);
+            *s = dot(&rest.replace(root, ""), bare);
+        }
         Value::Array(items) => items.iter_mut().for_each(|item| relative(item, root)),
         Value::Object(map) => map.values_mut().for_each(|field| relative(field, root)),
         _ => {}
     }
+}
+
+/// `text` with each whole `bare` path read as `.`, but not a sibling it starts (`/s/ses_1` in
+/// `/s/ses_10` or `/s/ses_1.bak`).
+fn dot(text: &str, bare: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(bare) {
+        let after = &rest[at + bare.len()..];
+        let names_on = (after.chars().next())
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        out.push_str(&rest[..at]);
+        out.push_str(if names_on { bare } else { "." });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -171,6 +207,13 @@ mod tests {
         assert_eq!(update["title"], "Read src/a.rs");
         assert_eq!(update["locations"][0]["path"], "b.rs");
         assert_eq!(update["content"][0]["path"], "/elsewhere/c.rs");
+        let mut command =
+            json!({ "title": "cd /s/work/ses_1 && ls /s/work/ses_1/src /s/work/ses_1" });
+        relative(&mut command, "/s/work/ses_1/");
+        assert_eq!(command["title"], "ls src .");
+        let mut siblings = json!("ls /s/work/ses_10/x /s/work/ses_1.bak '/s/work/ses_1'");
+        relative(&mut siblings, "/s/work/ses_1/");
+        assert_eq!(siblings, "ls /s/work/ses_10/x /s/work/ses_1.bak '.'");
     }
 
     #[test]
@@ -202,20 +245,18 @@ mod tests {
         };
         let across =
             json!([{ "name": "api", "url": "a" }, { "name": "web", "url": "w", "base": "dev" }]);
-        let text = instructions(&start(across.clone(), Some("ignored"))).unwrap();
+        let text = instructions(&start(across.clone(), Some("ignored")));
         assert!(text.contains("`api/` (detached at origin/main), `web/` (detached at origin/dev)"));
-        assert!(text.ends_with("mainly about `web/`."), "{text}");
-        let single = instructions(&start(json!([]), None)).unwrap();
+        assert!(text.contains("mainly about `web/`."), "{text}");
+        let single = instructions(&start(json!([]), None));
         assert!(
             single.starts_with("You work in a git worktree that starts detached at origin/main.")
         );
-        assert!(instructions(&start(json!([]), Some("fix/a"))).is_none());
+        assert_eq!(instructions(&start(json!([]), Some("fix/a"))), PLAN);
         let mut prefixed = start(json!([]), None);
         prefixed.branch_prefix = Some("ahmed/".into());
-        assert!(
-            instructions(&prefixed).unwrap().ends_with(
-                "Start every branch name with `ahmed/`, like `ahmed/fix/login-redirect`."
-            )
-        );
+        assert!(instructions(&prefixed).ends_with(&format!(
+            "Start every branch name with `ahmed/`, like `ahmed/fix/login-redirect`. {PLAN}"
+        )));
     }
 }

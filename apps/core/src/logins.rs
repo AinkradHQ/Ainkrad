@@ -257,6 +257,29 @@ pub async fn mark(account: &mut Login, until: Option<Timestamp>) -> laravel::Res
     Ok(())
 }
 
+/// A turn on `id` went through: a mark from an earlier refusal or limit no longer holds. Only re-adding
+/// the login cleared it, so a refusal that wasn't the account's fault (its folder deleted at a machine
+/// restart, 2026-12-26) left it "refused" for good.
+pub async fn worked(id: &str) {
+    let Some(mut account) = readable(id).await else {
+        return;
+    };
+    if account.state == AccountState::Ready {
+        return;
+    }
+    let cleared = async {
+        update!(account {
+            state: AccountState::Ready,
+            limited_until: None
+        })
+        .await?;
+        event_log::append("login.updated", &account.id, account.to_api()).await
+    };
+    if let Err(error) = cleared.await {
+        tracing::warn!(id, %error, "couldn't clear a login's mark after a turn went through");
+    }
+}
+
 /// Moves `id` to `priority` among `agent`'s rows (1 first; past the end is last), numbering the
 /// others again around it. Call inside a transaction.
 pub(crate) async fn place(agent: &str, id: &str, priority: u32) -> laravel::Result<()> {

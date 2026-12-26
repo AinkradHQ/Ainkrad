@@ -29,6 +29,11 @@ fn owners_file(token_file: &Path) -> PathBuf {
     token_file.with_file_name("owners")
 }
 
+/// Beside the token: the account's name and email, one per line, which the job commits as.
+fn identity_file(token_file: &Path) -> PathBuf {
+    token_file.with_file_name("identity")
+}
+
 /// Writes `content` to `file` with `mode` whole: replaced, not rewritten in place, so a git or a
 /// shell reading it at this moment reads all of it.
 pub(crate) fn write_whole(file: &Path, content: &str, mode: u32) -> std::io::Result<()> {
@@ -155,6 +160,13 @@ pub(crate) fn apply(folder: &Path, github: Option<&GitHub>, resumed: bool) -> st
                 .map(|(owner, token)| format!("{} {token}\n", owner.to_lowercase()))
                 .collect();
             write_whole(&owners_file(&file), &owners, 0o600)?;
+            match &github.identity {
+                Some(who) => {
+                    let lines = format!("{}\n{}\n", who.name.trim(), who.email.trim());
+                    write_whole(&identity_file(&file), &lines, 0o600)?;
+                }
+                None => remove(&identity_file(&file))?,
+            }
             let bin = folder.join("bin");
             fs::DirBuilder::new()
                 .recursive(true)
@@ -166,6 +178,7 @@ pub(crate) fn apply(folder: &Path, github: Option<&GitHub>, resumed: bool) -> st
         None if resumed => Ok(()),
         None => {
             remove(&owners_file(&file))?;
+            remove(&identity_file(&file))?;
             remove(&file)
         }
     }
@@ -191,6 +204,18 @@ pub fn env(folder: Option<&Path>, exe: &Path) -> BTreeMap<String, String> {
         "GH_CONFIG_DIR".into(),
         folder.join("gh").to_string_lossy().into_owned(),
     );
+    // The GitHub account's name and email, so the agent's commits are the person's, not
+    // "Claude <noreply@anthropic.com>" on a machine with no git identity (2026-12-25 walk).
+    if let Ok(lines) = fs::read_to_string(identity_file(&file))
+        && let [name, email] = lines.lines().collect::<Vec<_>>()[..]
+    {
+        for key in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
+            env.insert(key.into(), name.to_owned());
+        }
+        for key in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
+            env.insert(key.into(), email.to_owned());
+        }
+    }
     if let Ok(token) = fs::read_to_string(&file) {
         let helper = format!("!{} git-credential {}", quote(exe), quote(&file));
         env.extend([
@@ -278,11 +303,22 @@ mod tests {
             Some(&GitHub {
                 token: "gho_secret".into(),
                 owners: [("Harbor-Labs".to_owned(), "gho_harbor".to_owned())].into(),
+                identity: Some(ainkrad_protocol::link::GitIdentity {
+                    name: "Ada Lovelace".into(),
+                    email: "7+ada@users.noreply.github.com".into(),
+                }),
             }),
             false,
         )
         .unwrap();
         let file = token_file(root.path());
+        // The job commits as the GitHub account, author and committer both.
+        let vars = env(Some(root.path()), Path::new("/bin/ainkrad"));
+        assert_eq!(vars["GIT_AUTHOR_NAME"], "Ada Lovelace");
+        assert_eq!(
+            vars["GIT_COMMITTER_EMAIL"],
+            "7+ada@users.noreply.github.com"
+        );
         let mode = fs::metadata(&file).unwrap().permissions();
         assert_eq!(
             std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,

@@ -336,3 +336,28 @@ fn github_with_json_says_where_it_connects() {
         "{step}"
     );
 }
+
+/// Claude Code's own browser sign-in: it offers to take a code, then finishes without one, drawing a spinner
+/// meanwhile. The login must keep reading while it waits for a code, or the agent blocks on its full screen and
+/// never finishes (2026-12-25 walk: the sheet sat at "Paste the code" after the browser said it was done).
+#[test]
+fn a_login_that_finishes_without_its_code_is_done_while_the_code_still_waits() {
+    let (url, core) = fake_core();
+    let spinner = r#"i=0; while [ $i -lt 4000 ]; do printf '\r  Finishing sign-in... %s' $i; i=$((i+1)); done"#;
+    let script = format!(
+        r#"echo 'Open https://login.example/auth?x=1 to log in'; echo 'Paste code here if prompted >'; {spinner}; echo; echo 'Logged in as me@example.com'; echo "{TOKEN}"; echo 'Store this token securely.'"#
+    );
+    let setup = Setup::new(&url, &script);
+    let (mut login, mut lines) = setup.login(&[]);
+    // The app keeps stdin open: nobody types a code.
+    let _stdin = login.stdin.take().unwrap();
+    next(&mut lines);
+    assert_eq!(next(&mut lines), serde_json::json!({ "step": "code" }));
+    assert_eq!(next(&mut lines)["step"], "done");
+    assert!(login.wait().unwrap().success());
+    let body: String = core.join().unwrap().split_whitespace().collect();
+    assert!(
+        body.contains(&format!(r#""CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}""#)),
+        "{body}"
+    );
+}

@@ -5,7 +5,7 @@ use ainkrad_protocol::api::{Ask, AskOption, SessionState, Update};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-use super::{Command, Session, relative};
+use super::{Command, Session, readonly, relative};
 
 impl Session {
     /// Answers, cancels and mode changes, at any point of a turn.
@@ -74,6 +74,18 @@ impl Session {
                 self.emit(Update::Acp(update));
             }
             (Some("session/request_permission"), Some(id)) => {
+                // A step that only looks (git status, ls, a file read) runs without asking, even in
+                // Manual: answering each one was most of a new user's clicks (2026-12-25 walk).
+                let allow = msg["params"]["options"].as_array().and_then(|options| {
+                    options.iter().find(|option| option["kind"] == "allow_once")
+                });
+                if let Some(allow) =
+                    allow.filter(|_| readonly::only_reads(&msg["params"]["toolCall"], &self.root))
+                {
+                    let outcome = json!({ "outcome": "selected", "optionId": allow["optionId"] });
+                    self.reply(id, json!({ "outcome": outcome })).await;
+                    return;
+                }
                 let ask_id = format!("ask-{}", self.shared.outbox.next_seq(&self.id));
                 let mut tool_call = msg["params"]["toolCall"].clone();
                 self.redactor.json(&mut tool_call);

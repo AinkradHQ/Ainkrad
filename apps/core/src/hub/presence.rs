@@ -60,6 +60,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
         platform,
         agents,
         slots,
+        memory_mb,
         ..
     } = hello
     else {
@@ -80,6 +81,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
             platform,
             agents,
             slots: slots.and_then(|n| i32::try_from(n).ok()),
+            memory_mb: memory_mb.and_then(|n| i32::try_from(n).ok()),
             last_seen_at: Some(laravel::now().timestamp())
         })
         .await?;

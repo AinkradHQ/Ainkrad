@@ -89,6 +89,9 @@ pub(crate) struct Shared {
     /// The branches Core last heard of per session, from a row or a reply, so an unchanged
     /// list isn't sent again.
     pub(super) said: Mutex<HashMap<String, BranchesReply>>,
+    /// What Ainkrad did in a session's worktree that its agent should hear at its next turn, like
+    /// a push: the agent said "no pull request exists yet" after Ainkrad opened two (2026-12-25 walk).
+    pub(super) told: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl Shared {
@@ -119,6 +122,18 @@ impl Shared {
     pub(crate) fn forget(&self, session: &str) {
         let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         said.remove(session);
+    }
+
+    /// Keeps `line` for `session`'s agent, which hears it at the start of its next turn.
+    pub(crate) fn tell(&self, session: &str, line: String) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.entry(session.to_owned()).or_default().push(line);
+    }
+
+    /// What `session`'s agent hasn't heard yet, once.
+    pub(super) fn take_told(&self, session: &str) -> Vec<String> {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.remove(session).unwrap_or_default()
     }
 
     /// Records the branches Core now knows of for `session`; whether they differ from before.
@@ -161,8 +176,12 @@ pub(super) async fn resume(
                 break turn;
             }
             match commands.recv().await {
+                // Closed: Core ended it, or the machine is stopping, when it resumes at the next start
+                // on this login (2026-12-26: idle sessions lost theirs at every restart).
                 None => {
-                    forget(&shared, &id);
+                    if !crate::session::stopping() {
+                        forget(&shared, &id);
+                    }
                     return;
                 }
                 Some(Command::Prompt(turn)) => break turn,
@@ -243,6 +262,8 @@ async fn serve(
     let _slot = shared.slot().await;
     let mut session = match Session::open(Arc::clone(&shared), &start, commands).await {
         Ok(session) => session,
+        // It couldn't start because the machine is stopping: it resumes at the next start.
+        Err(_) if crate::session::stopping() => return None,
         Err(stop) => {
             // It never ran: Core's login and tokens go now, not at the next machine start.
             forget(&shared, &id);
@@ -266,6 +287,11 @@ async fn serve(
         let state = crate::state::State::at(&shared.dir);
         let _ = tokio::task::spawn_blocking(move || crate::logins::upload(&state, &written)).await;
     }
+    // Stopped with the machine (its agent died, or Core's channel closed, which reads as Ended):
+    // the session resumes at the next start, on this login.
+    if matches!(result, Err(Stop::Failed(_) | Stop::Ended)) && crate::session::stopping() {
+        return None;
+    }
     if !matches!(result, Err(Stop::Parked | Stop::Switch(..))) {
         forget(&shared, &id);
     }
@@ -280,7 +306,7 @@ async fn serve(
         }
         // Dropping the session stops its agent; the slot goes with `_slot`.
         Err(Stop::Parked) => {
-            tracing::info!(session = %id, "gave its agent's slot to another session");
+            tracing::info!(session = %id, "stopped its agent while idle (to free its slot, or idle too long); the next prompt resumes it");
             Some((session.park(), None, VecDeque::new()))
         }
         Err(Stop::Switch(login, pending)) => {
@@ -291,10 +317,12 @@ async fn serve(
     }
 }
 
-/// Removes what Core lent a session, its login and GitHub tokens, once it is done with them.
+/// Removes what Core lent a session, its login and GitHub tokens, once it is done with them, and
+/// what its agent was still to hear.
 fn forget(shared: &Shared, id: &SessionId) {
     crate::logins::forget(&shared.dir, id.as_str());
     crate::github::forget(&shared.dir, id.as_str());
+    shared.take_told(id.as_str());
 }
 
 #[cfg(test)]
@@ -340,5 +368,25 @@ mod tests {
         settles(&sessions, 8).await;
         sessions.resize(12);
         settles(&sessions, 12).await;
+    }
+
+    #[tokio::test]
+    async fn what_an_agent_is_told_is_heard_once_and_goes_with_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            max_sessions: 1,
+            agents: Default::default(),
+        };
+        let (up, _from) = mpsc::channel(8);
+        let sessions = Sessions::new(dir.path(), config, "ak_run_secret", up);
+        let shared = &sessions.shared;
+        shared.tell("ses_1", "pushed".into());
+        shared.tell("ses_1", "opened".into());
+        assert_eq!(shared.take_told("ses_1"), ["pushed", "opened"]);
+        assert!(shared.take_told("ses_1").is_empty());
+        let id = SessionId::generate();
+        shared.tell(id.as_str(), "pushed".into());
+        forget(shared, &id);
+        assert!(shared.told.lock().unwrap().is_empty());
     }
 }

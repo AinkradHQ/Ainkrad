@@ -147,18 +147,25 @@ seed = {{ ".gemini/settings.json" = '{{"security":{{"auth":{{"selectedType":"oau
     let (root, state) = machine("http://127.0.0.1:9", &config);
     let scratch = root.path().join(".capture-gemini");
     let started = std::time::Instant::now();
-    let mut asked = vec![];
-    let (value, _) =
-        ainkrad_runner::logins::capture_value_on_pty(&state, "gemini", &scratch, &[], |prompt| {
-            asked.push(format!("{prompt:?}"));
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = std::sync::Arc::clone(&asked);
+    let (value, _) = ainkrad_runner::logins::capture_value_on_pty(
+        &state,
+        "gemini",
+        &scratch,
+        &[],
+        move |prompt| {
+            heard.lock().unwrap().push(format!("{prompt:?}"));
             matches!(prompt, ainkrad_runner::logins::Prompt::Code)
                 .then(|| "4/0made-up-code".to_owned())
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "it waited for the screen to close"
     );
+    let asked = asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 2, "{asked:?}");
     let ainkrad_protocol::api::LoginValue::Subscription { files, .. } = value else {
         panic!("files expected")
@@ -211,14 +218,21 @@ token_env = "GEMINI_API_KEY"
     );
     let (root, state) = machine("http://127.0.0.1:9", &config);
     let scratch = root.path().join(".capture-gemini");
-    let mut asked = vec![];
-    let (value, email) =
-        ainkrad_runner::logins::capture_value_on_pty(&state, "gemini", &scratch, &[], |prompt| {
-            asked.push(format!("{prompt:?}"));
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = std::sync::Arc::clone(&asked);
+    let (value, email) = ainkrad_runner::logins::capture_value_on_pty(
+        &state,
+        "gemini",
+        &scratch,
+        &[],
+        move |prompt| {
+            heard.lock().unwrap().push(format!("{prompt:?}"));
             matches!(prompt, ainkrad_runner::logins::Prompt::Code)
                 .then(|| "4/0made-up-code".to_owned())
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
+    let asked = asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert_eq!(email.as_deref(), Some("dana@example.com"));
     let ainkrad_protocol::api::LoginValue::Subscription { env, files } = value else {

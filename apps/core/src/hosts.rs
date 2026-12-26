@@ -17,6 +17,7 @@ use crate::models::{AuthKind, Host, SshKey, Terminal};
 use crate::terminals::{self, NewTerminal};
 
 pub mod connections;
+pub mod keys;
 pub mod passwords;
 pub mod reach;
 mod rules;

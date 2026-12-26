@@ -19,16 +19,19 @@ use crate::tools;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-/// How long an agent gets to start and open a session. `npx` may download it the first time.
-const START: Duration = Duration::from_secs(60);
-/// Probes every configured agent at once, in the state folder `dir`. `logs/probe-<id>.log` gets
-/// each agent's stderr.
+/// How long an agent gets to start and open a session. `npx` may download it the first time. A small server takes
+/// most of a minute for one: Claude's adapter needed 54 s on 2 cores and 1 GB, and every agent is checked at once,
+/// so 60 s marked both Claude and Codex broken there (2026-12-25 walk).
+const START: Duration = Duration::from_secs(180);
+/// Probes every configured agent, one after another, in the state folder `dir`. `logs/probe-<id>.log` gets each
+/// agent's stderr. One at a time: each starts a whole session, and two at once on a 1 GB server swapped so hard that
+/// neither finished in 3 minutes, though one alone took under one (2026-12-25 walk).
 pub async fn probe_all(config: &Config, dir: &Path) -> Vec<AgentInfo> {
-    let probes = config
-        .agents
-        .iter()
-        .map(|(id, agent)| probe(id, agent, dir));
-    futures_util::future::join_all(probes).await
+    let mut found = Vec::with_capacity(config.agents.len());
+    for (id, agent) in &config.agents {
+        found.push(probe(id, agent, dir).await);
+    }
+    found
 }
 
 /// Probes one agent, as after installing it.
@@ -40,8 +43,12 @@ pub async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
     let (offers, error) = match check(agent, &cwd, &log).await {
         Ok(offers) => (offers, None),
         Err(failed) => {
-            installable = failed.missing && tools::packages(id).is_some();
-            let why = if installable {
+            // Missing, or put there by an install of ours that still fails its check: installing
+            // again can fix it. Else that row had no button left, a dead end (2026-12-25 walk).
+            let ours =
+                tools::dir(dir).join("node").exists() || tools::dir(dir).join("bin").exists();
+            installable = (failed.missing || ours) && tools::packages(id).is_some();
+            let why = if failed.missing && installable {
                 "Not installed on this machine.".to_owned()
             } else {
                 failed.why
@@ -200,6 +207,8 @@ async fn run(agent: &mut Agent, config: &AgentConfig, cwd: &Path) -> Result<Offe
 }
 
 const NOT_LOGGED_IN: &str = "Not logged in.";
+/// How a check that ran out of time begins: on a busy machine that says nothing new about the agent.
+const TIMED_OUT: &str = "It didn't answer within";
 
 async fn call(
     agent: &mut Agent,
@@ -213,7 +222,7 @@ async fn call(
         .map_err(|_| "It stopped while starting.".to_owned())?;
     loop {
         let msg = match timeout_at(deadline, agent.from.recv()).await {
-            Err(_) => return Err(format!("It didn't answer within {} s.", START.as_secs())),
+            Err(_) => return Err(format!("{TIMED_OUT} {} s.", START.as_secs())),
             Ok(None) => return Err("It stopped while starting.".into()),
             Ok(Some(msg)) => msg,
         };
@@ -338,7 +347,16 @@ impl AgentList {
             return;
         }
         for agent in &mut found {
-            if let Some(old) = list.iter().find(|old| old.id == agent.id && old.installing) {
+            // A re-check that only ran out of time keeps a working agent working: a 1 GB server's 10-minute re-check
+            // marked Claude broken there and refused every session until the next one (2026-12-25 walk).
+            let timed_out = agent
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with(TIMED_OUT));
+            if let Some(old) = list
+                .iter()
+                .find(|old| old.id == agent.id && (old.installing || (old.ready && timed_out)))
+            {
                 *agent = old.clone();
             }
         }
@@ -402,5 +420,24 @@ mod list_tests {
         agents.checked(vec![agent(true, false)], since);
         assert!(agents.list()[0].ready);
         assert!(!agents.start_installing("gemini"), "not missing any more");
+    }
+
+    #[test]
+    fn a_re_check_that_times_out_keeps_a_ready_agent_ready_but_a_real_failure_does_not() {
+        let agents = AgentList::new(vec![agent(false, true)]);
+        let failed = |why: &str| AgentInfo {
+            error: Some(why.into()),
+            ..agent(false, false)
+        };
+        agents.checked(
+            vec![failed("It didn't answer within 180 s.")],
+            agents.installs(),
+        );
+        assert!(agents.list()[0].ready);
+        agents.checked(
+            vec![failed("It stopped while starting.")],
+            agents.installs(),
+        );
+        assert!(!agents.list()[0].ready);
     }
 }

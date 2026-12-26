@@ -49,14 +49,15 @@ pub enum Prompt {
 
 /// As [`capture_value`], for an app with no terminal: the command runs on a pseudo-terminal (agent
 /// CLIs often need one), nothing it prints is shown, and `on` hears each [`Prompt`]. For
-/// [`Prompt::Code`] it returns the line to type, or `None` to give up. `extra` goes after the login
+/// [`Prompt::Code`] it returns the line to type, or `None` to give up; it is asked on its own thread, so it may
+/// block (on stdin) while the login goes on and even finishes without a code (Claude Code's browser sign-in). `extra` goes after the login
 /// command's own arguments (OpenCode's provider, `--method` and `--answer`).
 pub fn capture_value_on_pty(
     state: &State,
     agent: &str,
     scratch: &Path,
     extra: &[String],
-    on: impl FnMut(Prompt) -> Option<String>,
+    on: impl FnMut(Prompt) -> Option<String> + Send + 'static,
 ) -> Result<Captured> {
     in_scratch(
         state,

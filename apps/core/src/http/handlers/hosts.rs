@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use ainkrad_protocol::api::{self, Forward, MAX_CELLS};
+use ainkrad_protocol::link::HostKeysReply;
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Rule, Rules, Sometimes, ValidatesRequest};
 
@@ -204,6 +205,15 @@ pub struct Check {
     runner_id: Option<String>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Keys {
+    #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
+    runner_id: Option<String>,
+    #[validate(bail, max_items(16), each(max_length(128)))]
+    trust: Option<Vec<String>>,
+}
+
 /// `GET /api/hosts`.
 pub async fn index() -> laravel::Result<Json<Vec<api::Host>>> {
     Ok(Json(hosts::list().await?))
@@ -272,6 +282,13 @@ pub async fn connect(
 ) -> laravel::Result<(StatusCode, Json<api::Terminal>)> {
     let terminal = hosts::connect(&host, input.runner_id, input.cols, input.rows).await?;
     Ok((StatusCode::CREATED, Json(terminals::show(&terminal).await?)))
+}
+
+/// `POST /api/hosts/{host}/keys`.
+pub async fn keys(host: Host, Valid(input): Valid<Keys>) -> laravel::Result<Json<HostKeysReply>> {
+    Ok(Json(
+        hosts::keys::keys(&host, input.runner_id, input.trust.unwrap_or_default()).await?,
+    ))
 }
 
 /// `POST /api/hosts/{host}/check`.

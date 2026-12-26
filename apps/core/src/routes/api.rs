@@ -125,6 +125,7 @@ pub fn routes(route: &mut Router) {
             route.delete("/hosts/{host}", hosts::destroy);
             route.post("/hosts/{host}/connect", hosts::connect);
             route.post("/hosts/{host}/check", hosts::check);
+            route.post("/hosts/{host}/keys", hosts::keys);
             route.get("/hosts/{host}/connections", host_connections::index);
             route.get("/ssh-keys", ssh_keys::index);
             route.post("/ssh-keys", ssh_keys::store);

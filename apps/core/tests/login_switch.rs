@@ -52,6 +52,7 @@ async fn linked(app: &Application, token: &str) -> Socket {
         agents: serde_json::from_value(serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }])).unwrap(),
         sessions: vec![],
         slots: None,
+        memory_mb: None,
         terminals: vec![],
     };
     up(&mut socket, serde_json::to_value(hello).unwrap()).await;
@@ -306,4 +307,63 @@ async fn only_the_agents_own_refusals_mark_an_account(app: Application) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the account the agent refused wasn't marked expired");
+}
+
+#[laravel::test]
+async fn a_turn_that_goes_through_clears_the_accounts_mark(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner) = paired(&app, app::models::Kind::Runner).await;
+    let first = account(&app, &token, "first@example.com").await;
+    let mut machine = linked(&app, &runner_token).await;
+    let id = start(&app, &mut machine, &token, json!({ "runner_id": runner })).await;
+    let state = async || app.get("/api/logins").token(&token).await.json()[0]["state"].clone();
+    let until = async |want: &str| {
+        for _ in 0..50 {
+            if state().await == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the account never became {want}");
+    };
+
+    // Refused (its login folder was gone after a machine restart, 2026-12-26): marked expired.
+    refused(&mut machine, &id, 1, "Authentication required", &first).await;
+    until("expired").await;
+    // The next turn on the same account works: the mark goes.
+    let good = json!({ "seq": 2, "at": "2026-12-14T10:01:00Z", "kind": "turn_end", "data": { "stop_reason": "end_turn" } });
+    up(
+        &mut machine,
+        json!({ "t": "session.events", "session_id": id, "events": [good] }),
+    )
+    .await;
+    assert!(matches!(next(&mut machine).await, Down::Ack(_)));
+    until("ready").await;
+
+    // One batch, a good turn then a refused one: the last row wins, so the account is marked.
+    let good = json!({ "seq": 3, "at": "2026-12-14T10:02:00Z", "kind": "turn_end", "data": { "stop_reason": "end_turn" } });
+    let bad = json!({ "seq": 4, "at": "2026-12-14T10:03:00Z", "kind": "turn_end", "data": { "stop_reason": "error", "error": "Authentication required", "login_id": first } });
+    up(
+        &mut machine,
+        json!({ "t": "session.events", "session_id": id, "events": [good, bad] }),
+    )
+    .await;
+    assert!(matches!(next(&mut machine).await, Down::Ack(_)));
+    // Core tells the machine why the session stays on the account.
+    assert!(matches!(
+        next(&mut machine).await,
+        Down::SessionLogin { .. }
+    ));
+    until("expired").await;
+
+    // A cancelled turn proves nothing: the mark stays.
+    let cancelled = json!({ "seq": 5, "at": "2026-12-14T10:04:00Z", "kind": "turn_end", "data": { "stop_reason": "cancelled" } });
+    up(
+        &mut machine,
+        json!({ "t": "session.events", "session_id": id, "events": [cancelled] }),
+    )
+    .await;
+    assert!(matches!(next(&mut machine).await, Down::Ack(_)));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(state().await, "expired");
 }

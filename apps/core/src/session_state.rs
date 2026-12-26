@@ -177,6 +177,21 @@ fn move_to(session: &mut Snapshot, to: State) -> bool {
     true
 }
 
+/// Each word that is one of the session's repo names in another case gets the repo's own: agents
+/// start a title with a capital, so "ainkrad-sandbox" read "Ainkrad-sandbox" (2026-12-25 walk).
+fn repo_case(title: &str, repos: &[&str]) -> String {
+    title
+        .split(' ')
+        .map(|word| {
+            repos
+                .iter()
+                .find(|repo| repo.eq_ignore_ascii_case(word))
+                .map_or(word, |repo| *repo)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The agent named the session, or reported its cost. Any agent update means it started.
 fn acp_update(session: &mut Snapshot, acp: &Value) {
     if session.state == State::Starting {
@@ -188,7 +203,8 @@ fn acp_update(session: &mut Snapshot, acp: &Value) {
                 .as_str()
                 .filter(|title| !title.trim().is_empty())
             {
-                session.title = crate::sessions::title_for(title);
+                let names: Vec<&str> = session.repos.iter().map(|r| r.name.as_str()).collect();
+                session.title = repo_case(&crate::sessions::title_for(title), &names);
             }
         }
         // A new call becomes the step; its own update may name it better ("Read File", then "Read README.md").
@@ -463,6 +479,15 @@ mod tests {
             Input::Machine(&SessionState::Unknown("paused".into()), None),
         );
         assert_eq!(s.state, State::Interrupted);
+    }
+
+    #[test]
+    fn a_title_keeps_the_repos_own_case() {
+        assert_eq!(
+            repo_case("Ainkrad-sandbox src file overview", &["ainkrad-sandbox"]),
+            "ainkrad-sandbox src file overview"
+        );
+        assert_eq!(repo_case("Fix the login", &[]), "Fix the login");
     }
 
     #[test]

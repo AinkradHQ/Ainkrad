@@ -183,6 +183,25 @@ pub fn platform() -> String {
     format!("{}-{arch}", std::env::consts::OS)
 }
 
+/// This computer's memory in MB: `MemTotal` on Linux, `hw.memsize` on macOS; `None` if unread.
+pub fn memory_mb() -> Option<u64> {
+    if cfg!(target_os = "linux") {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+        let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        return Some(kb / 1024);
+    }
+    let out = Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    let bytes: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    Some(bytes / (1024 * 1024))
+}
+
+/// Under this much memory a machine starts with one slot, and the Mac says it is low.
+pub const SMALL_MEMORY_MB: u64 = 2048;
+
 /// This computer's name, without `.local`; `Machine` if it has none.
 pub fn host_name() -> String {
     Command::new("hostname")
@@ -367,6 +386,11 @@ mod tests {
             encoded("roll back \"now\"&é"),
             "roll%20back%20%22now%22%26%C3%A9"
         );
+    }
+
+    #[test]
+    fn memory_is_read() {
+        assert!(memory_mb().is_some_and(|mb| mb > 0));
     }
 
     #[test]

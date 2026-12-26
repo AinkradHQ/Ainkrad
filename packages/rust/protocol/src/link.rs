@@ -43,6 +43,9 @@ pub enum Up {
         /// How many sessions it runs at once (`max_sessions`); older machines leave it out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slots: Option<u32>,
+        /// Its memory in MB; older machines leave it out. A small machine makes AI Sessions slow.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory_mb: Option<u64>,
         /// The terminals it runs; Core ends the ones it doesn't list (machine restarted).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         terminals: Vec<term::Mark>,
@@ -159,10 +162,37 @@ pub struct PushReply {
     pub branch: String,
     /// Its last commit's subject.
     pub subject: String,
+    /// The subjects of the commits this push sent that no remote branch had, newest first (at most
+    /// 20): the pull request's summary. Older machines leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<String>,
+    /// The repo's pull request template, when it has one (at most 8 KB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
     /// The session's branches after the push; left out when they couldn't be read, and Core
     /// keeps the list it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branches: Option<BranchesReply>,
+}
+
+/// The reply to [`Down::HostKeys`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostKeysReply {
+    /// The machine's `known_hosts` has the host (or, with `trust`, now has it).
+    pub known: bool,
+    /// The keys a scan found, when not `known`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<HostKey>,
+}
+
+/// One SSH key of a host, as the fingerprint card shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostKey {
+    /// The key type, like `ED25519`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Its SHA256 fingerprint (`SHA256:…`).
+    pub fingerprint: String,
 }
 
 /// Where a machine's copy of a session stands, sent in [`Up::Hello`].
@@ -226,6 +256,15 @@ pub enum Down {
         login: Option<Login>,
         /// What the person reads, like "Switched to work@example.com".
         note: String,
+    },
+    /// Something Ainkrad did for the session that its agent should know, like the pull request it
+    /// opened: the agent hears `text` at the start of its next turn. No reply, no row.
+    #[serde(rename = "session.tell")]
+    SessionTell {
+        /// The session.
+        session_id: SessionId,
+        /// One sentence for the agent.
+        text: String,
     },
     /// Stop the current turn.
     #[serde(rename = "session.cancel")]
@@ -369,6 +408,23 @@ pub enum Down {
         host: String,
         /// 1 to 65535.
         port: u16,
+    },
+    /// The host's SSH keys as the machine sees them, before a first connect, answered by
+    /// [`Up::Reply`] with a [`HostKeysReply`]. With `trust` empty: `{known: true}` when the
+    /// machine's `known_hosts` has the host, else `{known: false, keys: [{type, fingerprint}]}`
+    /// from a key scan. With `trust`: the keys scanned again whose SHA256 fingerprints are in it
+    /// are added to `known_hosts`, then `{known: true}`; a key that changed since is not.
+    #[serde(rename = "host.keys")]
+    HostKeys {
+        /// Echoed in the reply.
+        req: u64,
+        /// A host name or an IP address.
+        host: String,
+        /// 1 to 65535.
+        port: u16,
+        /// The fingerprints the person trusted (`SHA256:…`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trust: Vec<String>,
     },
     /// Remove the workspaces of ended sessions whose work is all on their origin. Core sends it
     /// once a day, with its GitHub tokens, so a private repo's origin can be checked.

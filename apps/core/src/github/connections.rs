@@ -5,7 +5,7 @@
 
 use ainkrad_protocol::api::GitHubConnection;
 use ainkrad_protocol::ids::LoginId;
-use ainkrad_protocol::link::GitHub as StartGitHub;
+use ainkrad_protocol::link::{GitHub as StartGitHub, GitIdentity};
 use laravel::db;
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -192,24 +192,34 @@ pub async fn for_start(owner: Option<&str>) -> laravel::Result<Option<StartGitHu
 }
 
 /// The tokens for a job on repos of `wanted` (first owner first): the first owner's token, and
-/// each owner's own, so repos of different owners each get one that reaches them.
+/// each owner's own, so repos of different owners each get one that reaches them. The commit
+/// `identity` is always the first owner's account (or the first usable one), whichever owner a
+/// repo belongs to.
 pub async fn for_owners(wanted: &[String]) -> laravel::Result<Option<StartGitHub>> {
     let usable: Vec<Login> = (rows().await?.into_iter())
         .filter(|row| row.state == AccountState::Ready && token_of(row).is_some())
         .collect();
-    let reaching = |owner: &str| {
-        (usable.iter())
-            .find(|row| owners(row).iter().any(|o| o.eq_ignore_ascii_case(owner)))
-            .and_then(token_of)
+    let reaching_row = |owner: &str| {
+        (usable.iter()).find(|row| owners(row).iter().any(|o| o.eq_ignore_ascii_case(owner)))
     };
-    let first = wanted.first().and_then(|owner| reaching(owner));
-    let Some(token) = first.or_else(|| usable.first().and_then(token_of)) else {
+    let first = wanted.first().and_then(|owner| reaching_row(owner));
+    let Some(row) = first.or_else(|| usable.first()) else {
+        return Ok(None);
+    };
+    let Some(token) = token_of(row) else {
         return Ok(None);
     };
     let owners = (wanted.iter())
-        .filter_map(|owner| reaching(owner).map(|token| (owner.to_lowercase(), token)))
+        .filter_map(|owner| {
+            let token = reaching_row(owner).and_then(token_of)?;
+            Some((owner.to_lowercase(), token))
+        })
         .collect();
-    Ok(Some(StartGitHub { token, owners }))
+    Ok(Some(StartGitHub {
+        token,
+        owners,
+        identity: Some(identity(row)),
+    }))
 }
 
 /// The tokens for `runner`'s daily clean: only for the owners of repos its sessions worked on,
@@ -270,7 +280,8 @@ async fn describe(token: &str, scopes: Vec<String>) -> laravel::Result<Option<(S
     // organizations aren't counted. Count /user/repos pages if that matters.
     let repos = user["public_repos"].as_u64().unwrap_or(0)
         + user["total_private_repos"].as_u64().unwrap_or(0);
-    let meta = json!({ "login": login, "kind": "user", "scopes": scopes, "owners": owners, "repos": repos });
+    let meta = json!({ "login": login, "kind": "user", "scopes": scopes, "owners": owners, "repos": repos,
+        "id": user["id"], "name": user["name"] });
     Ok(Some((login, meta)))
 }
 
@@ -304,6 +315,22 @@ fn token_of(row: &Login) -> Option<String> {
 fn owners(row: &Login) -> Vec<String> {
     let meta = row.meta.clone().unwrap_or_default();
     serde_json::from_value(meta["owners"].clone()).unwrap_or_else(|_| vec![row.label.clone()])
+}
+
+/// Who a job commits as: the account's name, else its login, and its noreply email, which GitHub
+/// links to the account. Connections made before Core kept the id get the id-less noreply form.
+fn identity(row: &Login) -> GitIdentity {
+    let meta = row.meta.clone().unwrap_or_default();
+    let login = meta["login"].as_str().unwrap_or(&row.label).to_owned();
+    let name = (meta["name"].as_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(&login)
+        .to_owned();
+    let email = match meta["id"].as_u64() {
+        Some(id) => format!("{id}+{login}@users.noreply.github.com"),
+        None => format!("{login}@users.noreply.github.com"),
+    };
+    GitIdentity { name, email }
 }
 
 fn scopes(row: &Login) -> Vec<String> {

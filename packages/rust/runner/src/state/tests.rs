@@ -17,6 +17,11 @@ name = "OpenCode"
 command = ["opencode", "acp"]
 [agents.opencode.login]
 command = ["opencode", "auth", "login"]
+[agents.claude]
+name = "Claude Code"
+command = ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100"]
+[agents.claude.login]
+command = ["claude", "setup-token"]
 [agents.gemini]
 name = "My Gemini"
 command = ["gemini", "--acp"]
@@ -35,8 +40,11 @@ command = ["mine"]
     assert_eq!(gemini.name, "My Gemini");
     assert!(gemini.login.is_none() && gemini.env.is_empty());
     assert!(config.agents["mine"].login.is_none());
+    // Written before `opens_browser` was: Claude's login still opens its own page.
+    let claude = config.agents["claude"].login.as_ref().unwrap();
+    assert!(claude.opens_browser);
     assert!(
-        !config.agents.contains_key("claude"),
+        !config.agents.contains_key("codex"),
         "a removed agent stays removed"
     );
 }
@@ -146,4 +154,12 @@ fn a_damaged_file_says_which() {
     fs::write(root.path().join("credentials.json"), "{").unwrap();
     let error = state.credentials().unwrap_err().to_string();
     assert!(error.contains("credentials.json is damaged"), "{error}");
+}
+
+#[test]
+fn a_small_machine_starts_with_one_slot() {
+    let one: Config = toml::from_str(&default_config(true)).unwrap();
+    assert_eq!(one.max_sessions, 1);
+    let four: Config = toml::from_str(&default_config(false)).unwrap();
+    assert_eq!(four.max_sessions, 4);
 }

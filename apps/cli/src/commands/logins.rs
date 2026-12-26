@@ -214,15 +214,28 @@ fn login_for_app(name: &str, target: &Target) -> Result<()> {
 fn capture_for_app(name: &str, target: &Target) -> Result<LoginInfo> {
     let connection = Connection::load()?;
     let scratch = path()?.with_file_name(format!(".capture-{name}"));
+    let state = State::locate()?;
+    let opens_browser = state
+        .config()
+        .ok()
+        .and_then(|c| {
+            c.agents
+                .get(name)
+                .and_then(|a| a.login.as_ref())
+                .map(|l| l.opens_browser)
+        })
+        .unwrap_or(false);
     let (value, email) = ainkrad_runner::logins::capture_value_on_pty(
-        &State::locate()?,
+        &state,
         name,
         &scratch,
         target.via,
-        |prompt| match prompt {
+        move |prompt| match prompt {
             Prompt::Open(url) => {
                 say(&json!({ "step": "open", "url": url }));
-                open(&url);
+                if !opens_browser {
+                    open(&url);
+                }
                 None
             }
             Prompt::Device(code) => {
