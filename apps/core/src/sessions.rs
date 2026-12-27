@@ -355,7 +355,8 @@ async fn pick_runner(
     }
     let mut fit: Vec<Device> = with_agent
         .into_iter()
-        .filter(|runner| !runner.outdated())
+        // Outdated, or waiting for a quiet moment to update: a new AI Session would keep it waiting.
+        .filter(|runner| !runner.outdated() && !runner.waits_to_update())
         .collect();
     if fit.is_empty() {
         return Err(problem(

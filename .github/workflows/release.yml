@@ -38,6 +38,9 @@ jobs:
         run: |
           version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' config/rust/Cargo.toml)"
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but config/rust/Cargo.toml says $version"; exit 1; }
+          # Core keeps its own workspace: a version left behind there would look older than every release.
+          core="$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"/\1/p' apps/core/Cargo.toml)"
+          [ "v$core" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but apps/core/Cargo.toml says $core"; exit 1; }
 
       - name: Pinned Rust
         run: |

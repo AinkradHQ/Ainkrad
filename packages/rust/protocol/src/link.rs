@@ -53,6 +53,10 @@ pub enum Up {
         /// gives no new AI Sessions to a machine whose API is older than its own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         api: Option<u32>,
+        /// The update this machine is on now, if any: each hello says it again, so Core never shows
+        /// one a restart ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        update: Option<crate::api::MachineUpdate>,
     },
     /// New history rows: batches of up to 64, or every 100 ms.
     #[serde(rename = "session.events")]

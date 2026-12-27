@@ -77,6 +77,7 @@ pub fn run(state: &State) -> Result<()> {
             memory_mb,
             terminals: running.marks(),
             api: Some(ainkrad_protocol::API),
+            update: crate::self_update::state(),
         });
         // npx agents download on their first start, which a slow server can't finish inside the check: fetch them
         // first, with no time limit and without holding the hello, then check again and say so. Then every 10 minutes,
@@ -360,6 +361,7 @@ mod tests {
                 memory_mb: None,
                 terminals: vec![],
                 api: None,
+                update: None,
             }),
         ));
 

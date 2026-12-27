@@ -66,13 +66,6 @@ pub enum UpdateState {
     Failed,
 }
 
-/// `PATCH /api/updates`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdatesPatch {
-    /// Install updates on their own.
-    pub auto: bool,
-}
-
 /// How a machine's update is going, from the machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineUpdate {

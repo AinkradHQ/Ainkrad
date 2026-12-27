@@ -152,7 +152,15 @@ async fn check_and_install() -> laravel::Result<()> {
         .filter(Session::state.is_in(State::BUSY))
         .exists()
         .await?;
-    if now.auto && now.installable && now.available.is_some() && quiet {
+    // One that failed for this release waits for Try Again: it would back up, fail and roll back daily.
+    let failed_before = now.run.as_ref().is_some_and(|run| {
+        run.state == UpdateState::Failed
+            && now
+                .available
+                .as_ref()
+                .is_some_and(|release| release.version == run.version)
+    });
+    if now.auto && now.installable && now.available.is_some() && quiet && !failed_before {
         install().await?;
     }
     Ok(())

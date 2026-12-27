@@ -107,6 +107,14 @@ impl Device {
     pub fn outdated(&self) -> bool {
         self.version.is_some() && self.api.unwrap_or(1) < ainkrad_protocol::API as i32
     }
+
+    /// A machine waiting for its AI Sessions to finish before it updates.
+    pub fn waits_to_update(&self) -> bool {
+        self.update_state
+            .clone()
+            .and_then(|state| serde_json::from_value::<api::MachineUpdate>(state).ok())
+            .is_some_and(|update| update.state == api::MachineUpdateState::Waiting)
+    }
 }
 
 impl Authenticatable for Device {

@@ -6,8 +6,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ainkrad_protocol::api::{MachineUpdate, MachineUpdateState, SessionState};
@@ -20,10 +20,20 @@ use crate::release;
 /// One update at a time; a second ask only can make the waiting one go now.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static NOW: AtomicBool = AtomicBool::new(false);
+/// The last state said to Core, said again in every hello (`state`).
+static STATE: Mutex<Option<MachineUpdate>> = Mutex::new(None);
 /// Told once the new binary is in place: the machine stops for its service to restart it.
 pub(crate) static RESTART: Notify = Notify::const_new();
 /// How often a waiting update looks whether the AI Sessions here are done.
 const QUIET_CHECK: Duration = Duration::from_secs(10);
+
+/// The update this machine is on, for its hello.
+pub(crate) fn state() -> Option<MachineUpdate> {
+    STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
 
 /// Starts the update Core asked for, unless one runs already.
 pub(crate) fn start(
@@ -47,6 +57,9 @@ pub(crate) fn start(
                 version: version.clone(),
                 error,
             };
+            *STATE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(update.clone());
             async move {
                 let _ = up.send(Up::RunnerUpdate(update)).await;
             }
@@ -66,8 +79,15 @@ where
     F: Fn(MachineUpdateState, Option<String>) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
+    // The file itself, not a link to it: a link replaced by the new binary would stop being a link.
     let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
         .map_err(|error| format!("This machine can't find its own binary: {error}"))?;
+    if exe.to_string_lossy().contains("/Cellar/") {
+        return Err(
+            "Homebrew installed this machine: update it with brew upgrade ainkrad.".to_owned(),
+        );
+    }
     if in_app(&exe) {
         say(MachineUpdateState::WithApp, None).await;
         RUNNING.store(false, Ordering::SeqCst);

@@ -63,6 +63,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
         slots,
         memory_mb,
         api,
+        update,
         ..
     } = hello
     else {
@@ -78,11 +79,8 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
                 "the machine was revoked before it said hello",
             ));
         }
-        // An update that went in, or one for a version it has now, is over.
-        let update_state = device.update_state.clone().filter(|update| {
-            serde_json::from_value::<MachineUpdate>(update.clone())
-                .is_ok_and(|update| ainkrad_update::newer(&update.version, &version))
-        });
+        // What the machine says it is on now: an update a restart ended is gone.
+        let update_state = update.and_then(|update| serde_json::to_value(update).ok());
         update!(device {
             version: Some(version),
             api: api.and_then(|n| i32::try_from(n).ok()),

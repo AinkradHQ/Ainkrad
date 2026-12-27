@@ -46,6 +46,7 @@ async fn linked(
         memory_mb: None,
         terminals: vec![],
         api,
+        update: None,
     };
     laravel::task::spawn(async move { link::run(&credentials, hello, down, up, FAST).await });
     let welcome = timeout(Duration::from_secs(5), from_core.recv())
@@ -77,10 +78,8 @@ async fn update_now_asks_the_machine_and_shows_what_it_says(app: Application) {
         .json(json!({ "now": true }))
         .await;
     asked.assert_status(202);
-    assert_eq!(
-        asked.json()["update"],
-        json!({ "state": "installing", "version": CORE })
-    );
+    // The machine says how it goes: Core shows nothing until it does.
+    assert!(asked.json().get("update").is_none());
     let frame = timeout(Duration::from_secs(5), from_core.recv())
         .await
         .unwrap()
@@ -89,6 +88,17 @@ async fn update_now_asks_the_machine_and_shows_what_it_says(app: Application) {
         panic!("{frame:?}");
     };
     assert_eq!((version.as_str(), now), (CORE, true));
+
+    let installing = MachineUpdate {
+        state: MachineUpdateState::Installing,
+        version: CORE.into(),
+        error: None,
+    };
+    to_core.send(Up::RunnerUpdate(installing)).await.unwrap();
+    until("the machine's state is shown", async || {
+        runner(&app, &token, &id).await["update"]["state"] == "installing"
+    })
+    .await;
 
     let failed = MachineUpdate {
         state: MachineUpdateState::Failed,
