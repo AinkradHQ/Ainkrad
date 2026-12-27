@@ -132,7 +132,7 @@ private struct Hero {
         let target = updates.target ?? ""
         let ready = updates.ready
         if let part = updates.running, case .running(let step) = part.state {
-            (symbol, title, busy) = ("arrow.down.circle", "Updating to \(target)", true)
+            (symbol, title, busy) = ("arrow.down.circle", "Updating to \(part.next ?? target)", true)
             line = "\(part.kind == .app ? "This app" : part.name): \(step)"
         } else if let part = updates.failed, case .failed(let why) = part.state {
             (symbol, hue, title, line) = ("exclamationmark.triangle", .red, "\(part.name) didn't update", why)
@@ -146,7 +146,7 @@ private struct Hero {
             line = "This app finishes when it restarts, or the next time you quit."
             action = .restart
         } else if let part = parts.first(where: { $0.state == .waiting }) {
-            (symbol, title) = ("hourglass", "\(target) waits for \(part.name)")
+            (symbol, title) = ("hourglass", "\(part.next ?? target) waits for \(part.name)")
             line = "\(part.name) is running an AI Session. It updates when that finishes."
             action = .updateNow(part)
         } else {
@@ -223,7 +223,7 @@ private struct UpdateNode: View {
     }
 
     private var line: String {
-        let target = updates.target ?? ""
+        let target = part.next ?? ""
         switch part.state {
         case .current: return part.version
         case .ready: return "\(part.version) → \(target)"

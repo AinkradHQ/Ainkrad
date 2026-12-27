@@ -32,8 +32,9 @@ struct MachineUpdateLine: View {
     }
 
     private var look: (String, Color)? {
-        let target = updates.target ?? ""
-        switch updates.part(runner.id)?.state {
+        let part = updates.part(runner.id)
+        let target = part?.next ?? ""
+        switch part?.state {
         case .ready: return ("Update \(target) ready", GlassInk.primary)
         case .waiting: return ("\(target) waits for its AI Sessions", palette.tone(.caution))
         case .running: return ("Installing \(target)…", palette.tone(.caution))
@@ -69,7 +70,7 @@ struct MachineUpdateSection: View {
     }
 
     private func words(_ part: UpdatesModel.Part) -> (String, String)? {
-        let target = updates.target ?? ""
+        let target = part.next ?? ""
         switch part.state {
         case .ready: return ("Ainkrad \(target) is ready", "Installs at a quiet moment, when nothing runs here.")
         case .waiting: return ("\(target) waits for its AI Sessions", "It installs when they finish, or now.")

@@ -10,25 +10,30 @@ struct UpdatesTests {
     @Test func versionsCompareByTheirNumbers() {
         #expect(UpdatesModel.older("0.1.0", than: "0.1.1"))
         #expect(UpdatesModel.older("0.9.0", than: "0.10.0"))
-        #expect(!UpdatesModel.older("0.10.0-dev", than: "0.10.0"))
+        #expect(UpdatesModel.older("0.10.0-dev", than: "0.10.0"))
+        #expect(!UpdatesModel.older("0.10.0+abc", than: "0.10.0"))
+        #expect(!UpdatesModel.older("0.2", than: "0.2.0"))
         #expect(!UpdatesModel.older("0.2.0", than: "0.1.9"))
     }
 
-    @Test func machinesFollowTheVersionCoreInstalls() {
+    @Test func machinesFollowCoresOwnVersionNotItsNewerRelease() {
         let (model, stores) = made()
         stores.runners.load([
-            runner("lab", version: "0.1.0"), runner("pi", version: "0.1.0", online: false),
-            runner("mac", version: "0.1.0", update: .init(state: .withApp, version: "0.1.1")),
+            runner("lab", version: "0.1.0"), runner("old", version: "0.0.9"),
+            runner("pi", version: "0.0.9", online: false),
+            runner("mac", version: "0.0.9", update: .init(state: .withApp, version: "0.1.0")),
         ])
         model.remember(updates(available: "0.1.1"))
         #expect(model.target == "0.1.1")
-        #expect(model.part("core")?.state == .ready)
-        #expect(model.part("lab")?.state == .ready)
+        #expect(model.part("core")?.state == .ready && model.part("core")?.next == "0.1.1")
+        // On Core's version: current until Core moves; Core would refuse to update it now.
+        #expect(model.part("lab")?.state == .current)
+        #expect(model.part("old")?.state == .ready && model.part("old")?.next == "0.1.0")
         #expect(model.part("pi")?.state == .offline)
         #expect(model.part("mac")?.state == .withApp)
         #expect(model.readyCount == 2)
-        #expect(UpdatesModel.names(model.ready) == "Core and lab")
-        #expect(model.versionLine(runner("pi", version: "0.1.0")) == "0.1.0 → 0.1.1")
+        #expect(UpdatesModel.names(model.ready) == "Core and old")
+        #expect(model.versionLine(runner("pi", version: "0.0.9")) == "0.0.9 → 0.1.0")
     }
 
     @Test func aRunningCoreShowsItsStepAndAFailedOneItsReason() {

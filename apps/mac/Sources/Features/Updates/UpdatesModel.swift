@@ -33,6 +33,9 @@ final class UpdatesModel {
         let symbol: String
         /// The version it runs now.
         let version: String
+        /// The version it goes to: Core's newer release for Core, Core's version for a machine (machines follow
+        /// Core), the downloaded one for this app.
+        let next: String?
         let state: State
     }
 
@@ -75,16 +78,16 @@ final class UpdatesModel {
     var failed: Part? { parts.first { if case .failed = $0.state { true } else { false } } }
     var ready: [Part] { parts.filter { $0.state == .ready } }
 
-    /// The machine runs an older version than Core installs.
+    /// The machine runs an older version than Core: Core asks it to follow.
     func behind(_ runner: Runner) -> Bool {
-        guard let version = runner.version, let target else { return false }
-        return Self.older(version, than: target)
+        guard let version = runner.version, let current = core?.current else { return false }
+        return Self.older(version, than: current)
     }
 
     /// The runner row: "0.4.1 → 0.4.2" while it is behind.
     func versionLine(_ runner: Runner) -> String {
         guard let version = runner.version else { return "Unknown" }
-        return behind(runner) ? "\(version) → \(target ?? "")" : version
+        return behind(runner) ? "\(version) → \(core?.current ?? "")" : version
     }
 
     /// "Core, lab-box and this Mac".
@@ -108,7 +111,9 @@ final class UpdatesModel {
             state = .failed(core.run?.error ?? "The new Core didn't start; the one before is back.")
         default: state = core.available == nil ? .current : .ready
         }
-        return Part(id: "core", kind: .core, name: "Core", symbol: "server.rack", version: core.current, state: state)
+        return Part(
+            id: "core", kind: .core, name: "Core", symbol: "server.rack", version: core.current,
+            next: core.available?.version, state: state)
     }
 
     private func machinePart(_ runner: Runner) -> Part {
@@ -129,28 +134,37 @@ final class UpdatesModel {
             }
         }
         let symbol = runner.platform.lowercased().contains("mac") ? "laptopcomputer" : "terminal"
-        return Part(id: runner.id, kind: .machine, name: runner.name, symbol: symbol, version: version, state: state)
+        return Part(
+            id: runner.id, kind: .machine, name: runner.name, symbol: symbol, version: version,
+            next: core?.current, state: state)
     }
 
     private var appPart: Part {
         let state: Part.State
+        var next: String?
         switch app.state {
-        case .ready: state = .restart
-        case .downloading(let version): state = .running(step: "Downloading \(version)…")
+        case .ready(let version): (state, next) = (.restart, version)
+        case .downloading(let version): (state, next) = (.running(step: "Downloading \(version)…"), version)
         case .failed(let why): state = .failed(why)
         case .unavailable, .idle, .checking: state = .current
         }
         return Part(
-            id: "app", kind: .app, name: "Ainkrad for Mac", symbol: "macwindow", version: AppVersion.short, state: state
+            id: "app", kind: .app, name: "Ainkrad for Mac", symbol: "macwindow", version: AppVersion.short,
+            next: next, state: state
         )
     }
 
-    /// `a` is an older `major.minor.patch` than `b`; anything after the numbers (`-dev`) is ignored.
+    /// `a` is an older `major.minor.patch` than `b`, as Core compares them (`ainkrad_update::newer`): a missing part
+    /// counts as 0, build metadata after `+` is ignored, and a pre-release (`-dev`) is older than its release.
     nonisolated static func older(_ a: String, than b: String) -> Bool {
-        func numbers(_ v: String) -> [Int] {
-            v.split(separator: "-").first.map { $0.split(separator: ".").map { Int($0) ?? 0 } } ?? []
+        func order(_ version: String) -> ([Int], Bool) {
+            let version = version.split(separator: "+", omittingEmptySubsequences: false).first ?? ""
+            let parts = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            let numbers = (parts.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
+            return ((numbers + [0, 0, 0]).prefix(3).map { $0 }, parts.count == 1)
         }
-        return numbers(a).lexicographicallyPrecedes(numbers(b))
+        let (x, y) = (order(a), order(b))
+        return x.0 == y.0 ? !x.1 && y.1 : x.0.lexicographicallyPrecedes(y.0)
     }
 
     // MARK: Loading
@@ -275,7 +289,7 @@ final class UpdatesModel {
     /// The failure's details for Copy Details: the part, its versions and the reason; never a secret.
     func details(_ part: Part) -> String {
         guard case .failed(let why) = part.state else { return "" }
-        return "\(part.name) \(part.version) → \(target ?? "?"): \(why)"
+        return "\(part.name) \(part.version) → \(part.next ?? "?"): \(why)"
     }
 }
 
