@@ -77,7 +77,11 @@ pub fn latest(dry: bool) -> Result<()> {
     ready("update")?;
     // Gone first, so a request that fails never fires the path unit again.
     let _ = remove(REQUEST);
-    let base = release::base();
+    // Where Core looks (`UPDATES_URL`), so this installs the release Core found; GitHub's when unset.
+    let base = read(ENV)?
+        .and_then(|env| setting(&env, "UPDATES_URL"))
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(release::base);
     let manifest = release::latest(&base).map_err(Error::Cli)?;
     let current = build(Path::new(super::BIN)).unwrap_or_default();
     let current = current.split_whitespace().next().unwrap_or_default();
