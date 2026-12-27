@@ -256,14 +256,15 @@ fn logged_out(msg: &Value) -> bool {
     msg["method"] == "auth/status_update" && msg["params"]["state"] == "unauthenticated"
 }
 
-/// The agent's last words on stderr, short enough for one line in the app.
+/// The agent's last words on stderr, short enough for one line in the app; npm's reason when `npx` failed to start it.
 fn last_line(log: &Path) -> Option<String> {
     let text = std::fs::read_to_string(log).ok()?;
-    let line = text
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
+    let line = crate::tools::npm_reason(&text).or_else(|| {
+        text.lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+    })?;
     Some(line.chars().take(200).collect())
 }
 
