@@ -288,6 +288,13 @@ final class UpdatesModel {
         showToast(ToastItem(message, action: news))
     }
 
+    /// The failure in one line. Core's reason is its server's own output, so Copy Details keeps it; a machine's is
+    /// one plain sentence.
+    func failure(_ part: Part) -> String {
+        guard case .failed(let why) = part.state else { return "" }
+        return part.kind == .core ? "Core \(core?.current ?? "") is back, as it was." : why
+    }
+
     /// The failure's details for Copy Details: the part, its versions and the reason; never a secret.
     func details(_ part: Part) -> String {
         guard case .failed(let why) = part.state else { return "" }

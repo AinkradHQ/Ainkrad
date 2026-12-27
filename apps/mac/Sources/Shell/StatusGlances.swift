@@ -89,7 +89,7 @@ struct UpdateGlance {
         let ready = updates.ready
         if let failed = updates.failed {
             (mark, label, action) = (GlassInk.red, "the update didn't finish", .retry)
-            (title, line) = ("\(failed.name) didn't update", updates.details(failed))
+            (title, line) = ("\(failed.name) didn't update", updates.failure(failed))
         } else if updates.updating {
             (mark, label, action) = (GlassInk.amber, "updating to \(target)", .none)
             (title, line) = ("Updating to \(target)", "Core first, then machines, then this app.")

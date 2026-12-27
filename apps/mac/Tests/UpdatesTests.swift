@@ -73,7 +73,7 @@ struct UpdatesTests {
             updates(
                 available: "0.1.1", run: .init(state: .failed, version: "0.1.1", error: "`migrate` failed", at: .now)))
         #expect(UpdatesHero(model).title == "Core didn't update")
-        #expect(UpdatesHero(model).line == "Core 0.1.0 is back, as it was. Copy Details says what went wrong.")
+        #expect(UpdatesHero(model).line == "Core 0.1.0 is back, as it was.")
         var refused = updates(available: nil)
         refused.checkError = "the release isn't signed with Ainkrad's release key"
         model.remember(refused)

@@ -134,11 +134,10 @@ struct UpdatesHero {
         if let part = updates.running, case .running(let step) = part.state {
             (symbol, title, busy) = ("arrow.down.circle", "Updating to \(part.next ?? target)", true)
             line = "\(part.kind == .app ? "This app" : part.name): \(step.sentence)"
-        } else if let part = updates.failed, case .failed(let why) = part.state {
-            // Core's reason is the server's own output (Copy Details has it); a machine's is one plain sentence.
-            let back = "Core \(updates.core?.current ?? "") is back, as it was. Copy Details says what went wrong."
-            (symbol, hue, title) = ("exclamationmark.triangle", .red, "\(part.name) didn't update")
-            line = part.kind == .core ? back : why
+        } else if let part = updates.failed {
+            (symbol, hue, title, line) = (
+                "exclamationmark.triangle", .red, "\(part.name) didn't update", updates.failure(part)
+            )
             action = .retry(part)
         } else if !ready.isEmpty {
             (symbol, title) = ("arrow.down.circle", "Ainkrad \(target) is ready")
