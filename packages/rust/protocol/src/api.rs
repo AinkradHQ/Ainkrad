@@ -19,6 +19,7 @@ mod lore;
 mod project_page;
 mod session;
 mod terminal;
+mod updates;
 pub use backups::*;
 pub use hosts::*;
 pub use logins::*;
@@ -26,6 +27,7 @@ pub use lore::*;
 pub use project_page::*;
 pub use session::*;
 pub use terminal::*;
+pub use updates::*;
 
 /// `GET /api/health`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -288,6 +290,12 @@ pub struct Runner {
     /// Its memory in MB, from its last hello.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
+    /// Its API is older than Core's: it gets no new AI Sessions until it updates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
+    /// How its update is going, while one is under way or after one failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<MachineUpdate>,
 }
 
 /// An agent a machine has configured, from its hello.

@@ -7,9 +7,9 @@ use std::path::Path;
 use ainkrad_runner::Result;
 
 use super::files::{CLI, HOME, OPT, UNIT, UNIT_FILE, USER};
-use super::machine_here;
 use super::services::{caddy_out, database_exists, firewall_out};
 use super::system::{Steps, fail, io, ready, remove, run, sql, works};
+use super::{machine_here, updater};
 
 /// `sudo ainkrad core uninstall [--purge]`.
 pub fn uninstall(purge: bool) -> Result<()> {
@@ -35,6 +35,7 @@ pub fn uninstall(purge: bool) -> Result<()> {
         })?;
     }
     machine_here::remove_all(&steps, purge)?;
+    updater::remove_all(&steps)?;
     caddy_out(&steps)?;
     firewall_out(&steps)?;
     if Path::new(OPT).exists() {

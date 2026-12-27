@@ -15,6 +15,8 @@ pub fn configure() -> ApplicationBuilder {
             ("CORE_NAME", "Test Core"),
             // No daily backup from the tests' ticks; tests that back up name their own folder.
             ("BACKUP_HOUR", "99"),
+            // No daily look for a release either; tests that look name their own address.
+            ("UPDATES_URL", ""),
             (
                 "PG_RESTORE",
                 concat!(

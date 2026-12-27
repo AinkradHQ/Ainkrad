@@ -346,19 +346,26 @@ async fn pick_runner(
             .iter()
             .any(|info| info.id == agent && info.ready)
     };
-    let mut fit: Vec<Device> = online.into_iter().filter(has_agent).collect();
-    if fit.is_empty() {
+    let with_agent: Vec<Device> = online.into_iter().filter(has_agent).collect();
+    if with_agent.is_empty() {
         return Err(problem(
             422,
             format!("No online machine has {agent} ready. Install it on one in Machines."),
         ));
     }
+    let mut fit: Vec<Device> = with_agent
+        .into_iter()
+        .filter(|runner| !runner.outdated())
+        .collect();
+    if fit.is_empty() {
+        return Err(problem(
+            422,
+            format!("Every machine with {agent} needs an update first. Update one in Machines."),
+        ));
+    }
     let ids: Vec<String> = fit.iter().map(|runner| runner.id.clone()).collect();
     let busy = Session::query()
-        .filter(
-            Session::runner_id.is_in(&ids)
-                & Session::state.is_in([State::Starting, State::Working, State::Asking]),
-        )
+        .filter(Session::runner_id.is_in(&ids) & Session::state.is_in(State::BUSY))
         .get()
         .await?;
     let ran: Vec<String> = db::table("sessions")

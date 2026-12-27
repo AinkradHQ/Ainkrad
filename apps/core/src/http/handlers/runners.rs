@@ -76,6 +76,27 @@ pub async fn install_agent(
     Ok((StatusCode::ACCEPTED, Json(runner.to_runner(true))))
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateMachine {
+    #[serde(default)]
+    now: bool,
+}
+
+/// `POST /api/runners/{device}/update`: update the machine to Core's version; with `now`,
+/// without waiting for its AI Sessions.
+pub async fn update_machine(
+    device: Device,
+    Valid(input): Valid<UpdateMachine>,
+) -> laravel::Result<(StatusCode, Json<api::Runner>)> {
+    let device = machine(device)?;
+    crate::machine_update::ask(&device, input.now).await?;
+    let device = Device::find(&device.id)
+        .await?
+        .ok_or_else(|| problem(404, "Machine not found."))?;
+    Ok((StatusCode::ACCEPTED, Json(device.to_runner(true))))
+}
+
 /// The device as a machine: another kind, or a revoked one, isn't found.
 fn machine(device: Device) -> laravel::Result<Device> {
     if device.kind != Kind::Runner || device.revoked_at.is_some() {

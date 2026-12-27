@@ -23,7 +23,11 @@ pub fn fail<T>(message: impl Into<String>) -> Result<T> {
 pub struct Steps {
     pub dry: bool,
     bar: Option<Bar>,
+    /// Told each step as it starts (Core's update status).
+    report: Option<Report>,
 }
+
+type Report = Box<dyn Fn(&str)>;
 
 struct Bar {
     total: usize,
@@ -33,7 +37,19 @@ struct Bar {
 
 impl Steps {
     pub fn new(dry: bool) -> Self {
-        Self { dry, bar: None }
+        Self {
+            dry,
+            bar: None,
+            report: None,
+        }
+    }
+
+    /// These steps, each also told to `report` as it starts.
+    pub fn reporting(self, report: impl Fn(&str) + 'static) -> Self {
+        Self {
+            report: Some(Box::new(report)),
+            ..self
+        }
     }
 
     /// With the live line when stdout is a terminal. `total` is the most steps this can take.
@@ -44,13 +60,20 @@ impl Steps {
             done: Cell::new(0),
             start: Instant::now(),
         });
-        Self { dry, bar }
+        Self {
+            dry,
+            bar,
+            report: None,
+        }
     }
 
     pub fn step(&self, what: &str, work: impl FnOnce() -> Result<()>) -> Result<()> {
         if self.dry {
             println!("  would  {what}");
             return Ok(());
+        }
+        if let Some(report) = &self.report {
+            report(what);
         }
         let Some(bar) = &self.bar else {
             println!("  •  {what}");

@@ -16,7 +16,9 @@ pub mod logins;
 pub mod machine;
 pub mod mcp;
 pub mod outbox;
+pub mod release;
 mod requests;
+mod self_update;
 pub mod service;
 pub mod session;
 pub mod state;
@@ -58,6 +60,9 @@ pub enum Error {
         /// What failed.
         reason: String,
     },
+    /// The machine put a new version in place and stopped, for its service to start it.
+    #[error("Updated: the machine service starts the new version.")]
+    Updated,
     /// Core no longer knows this machine's token.
     #[error(
         "This machine was removed from Core at {core} (its folder: {}). Run `ainkrad machine \

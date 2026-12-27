@@ -59,6 +59,7 @@ async fn linked(core: &str, token: &str) -> Socket {
         slots: None,
         memory_mb: None,
         terminals: vec![],
+        api: None,
     };
     socket
         .send(Message::text(serde_json::to_string(&hello).unwrap()))
@@ -565,6 +566,7 @@ async fn an_agent_that_needs_an_account_starts_only_with_one_of_cores(app: Appli
         slots: None,
         memory_mb: None,
         terminals: vec![],
+        api: None,
     };
     machine
         .send(Message::text(serde_json::to_string(&hello).unwrap()))

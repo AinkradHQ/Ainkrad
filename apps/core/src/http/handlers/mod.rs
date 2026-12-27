@@ -23,3 +23,4 @@ pub mod session_history;
 pub mod sessions;
 pub mod ssh_keys;
 pub mod terminals;
+pub mod updates;

@@ -6,7 +6,7 @@ use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
     backups, devices, events, github, health, host_connections, hosts, link, logins, lore_folders,
     lore_notes, lore_pages, lore_settings, me, pair, project_page, project_repos, projects,
-    runners, session_actions, session_history, sessions, ssh_keys, terminals,
+    runners, session_actions, session_history, sessions, ssh_keys, terminals, updates,
 };
 use crate::http::middleware::ai_session;
 
@@ -33,6 +33,10 @@ pub fn routes(route: &mut Router) {
             route
                 .post("/core/backups", backups::store)
                 .middleware(Timeout::none());
+            route.get("/updates", updates::index);
+            route.patch("/updates", updates::update);
+            route.post("/updates", updates::store);
+            route.post("/updates/check", updates::check);
             route.get("/devices", devices::index);
             route.patch("/devices/{device}", devices::update);
             route.delete("/devices/{device}", devices::destroy);
@@ -42,6 +46,7 @@ pub fn routes(route: &mut Router) {
             route.get("/runners/here", runners::here);
             route.post("/runners/here", runners::join_here);
             route.patch("/runners/{device}", runners::update);
+            route.post("/runners/{device}/update", runners::update_machine);
             route.post(
                 "/runners/{device}/agents/{agent}/install",
                 runners::install_agent,

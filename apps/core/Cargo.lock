@@ -68,6 +68,7 @@ dependencies = [
  "ainkrad-lore",
  "ainkrad-protocol",
  "ainkrad-runner",
+ "ainkrad-update",
  "axum",
  "futures-util",
  "hex",
@@ -118,6 +119,7 @@ version = "0.1.0"
 dependencies = [
  "ainkrad-protocol",
  "ainkrad-redact",
+ "ainkrad-update",
  "aws-lc-rs",
  "base64 0.23.1",
  "futures-util",
@@ -137,6 +139,17 @@ dependencies = [
  "toml",
  "tracing",
  "ureq",
+]
+
+[[package]]
+name = "ainkrad-update"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

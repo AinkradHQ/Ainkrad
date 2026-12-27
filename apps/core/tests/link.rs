@@ -66,6 +66,7 @@ fn hello() -> Up {
         slots: Some(3),
         memory_mb: None,
         terminals: vec![],
+        api: None,
     }
 }
 
@@ -313,6 +314,7 @@ async fn slots_change_through_the_link_and_come_back_in_its_hello(app: Applicati
                 slots: Some(6),
                 memory_mb: None,
                 terminals: vec![],
+                api: None,
             };
             let reply = Up::Reply {
                 req,
@@ -416,6 +418,7 @@ async fn a_missing_agent_installs_through_the_link(app: Application) {
                     slots,
                     memory_mb: None,
                     terminals: vec![],
+                    api: None,
                 });
             }
             frames.push(Up::Reply {

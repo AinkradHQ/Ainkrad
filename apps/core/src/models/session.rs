@@ -18,6 +18,11 @@ pub enum State {
     Failed,
 }
 
+impl State {
+    /// A session in these may be using its machine and files.
+    pub const BUSY: [State; 3] = [State::Starting, State::Working, State::Asking];
+}
+
 impl From<State> for api::SessionState {
     fn from(state: State) -> Self {
         match state {

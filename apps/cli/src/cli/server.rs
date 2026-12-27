@@ -38,11 +38,16 @@ pub enum CoreCommand {
     /// If the new one doesn't come up, the one before is put back. A migration that already ran
     /// stays; it then says so, and how to restore the backup.
     ///
-    /// Example: sudo ainkrad core update --from ainkrad-core-linux-arm64.tar.gz
+    /// Examples: sudo ainkrad core update --latest
+    ///           sudo ainkrad core update --from ainkrad-core-linux-arm64.tar.gz
     Update {
         /// A folder or .tar.gz with ainkrad-core and its SHA256SUMS.
+        #[arg(long, required_unless_present = "latest", conflicts_with = "latest")]
+        from: Option<PathBuf>,
+        /// The newest release, downloaded and checked against Ainkrad's release key. What the
+        /// app's Update button runs, through the server's update service.
         #[arg(long)]
-        from: PathBuf,
+        latest: bool,
         /// Only print what it would do.
         #[arg(long)]
         dry_run: bool,

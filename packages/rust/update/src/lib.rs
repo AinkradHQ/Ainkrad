@@ -82,8 +82,13 @@ impl Manifest {
 
     /// True when this release is newer than `current` (both `major.minor.patch`).
     pub fn newer_than(&self, current: &str) -> bool {
-        parts(&self.version) > parts(current)
+        newer(&self.version, current)
     }
+}
+
+/// True when `version` is newer than `current` (both `major.minor.patch`).
+pub fn newer(version: &str, current: &str) -> bool {
+    parts(version) > parts(current)
 }
 
 /// `major.minor.patch` as numbers; anything after a `-` or `+`, or not a number, counts as 0.

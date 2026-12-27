@@ -22,7 +22,7 @@ use crate::models::Device;
 mod presence;
 
 use presence::online;
-pub use presence::{install_agent, offline, set_slots};
+pub use presence::{install_agent, offline, set_slots, update_state};
 
 /// The first frame, `hello`, must come this soon.
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
@@ -299,6 +299,11 @@ async fn relay(
     // shortly after it links, then hourly.
     let first = Instant::now() + crate::machine_clean::FIRST_CHECK;
     let mut clean = tokio::time::interval_at(first, crate::machine_clean::CHECK_EVERY);
+    // Machines follow Core to its version: checked once the machine has said hello, then hourly.
+    let mut update = tokio::time::interval_at(
+        Instant::now() + crate::machine_update::FIRST_CHECK,
+        crate::machine_update::CHECK_EVERY,
+    );
     let mut heard = Instant::now();
     loop {
         tokio::select! {
@@ -342,6 +347,15 @@ async fn relay(
                 }
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%runner, %error, "couldn't check the machine's clean"),
+            },
+            _ = update.tick() => match crate::machine_update::due(runner).await {
+                Ok(Some(frame)) => {
+                    if send(socket, &frame).await.is_err() {
+                        return "the connection broke";
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%runner, %error, "couldn't check the machine's update"),
             },
             _ = ping.tick() => {
                 if heard.elapsed() > SILENT_FOR {
@@ -410,6 +424,7 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
         frame @ (Up::TermOutput(_) | Up::TermReplay(_) | Up::TermLine { .. }) => {
             crate::terminals::relay_frame(hub, runner, frame).await
         }
+        Up::RunnerUpdate(update) => update_state(runner, update).await,
         Up::Pong | Up::Unknown => Ok(()),
     };
     if let Err(error) = result {
