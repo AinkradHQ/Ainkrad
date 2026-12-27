@@ -67,6 +67,20 @@ struct UpdatesTests {
         #expect(model.readyCount == 0 && !model.updating)
     }
 
+    @Test func theHeroSaysCoreIsBackAndWhenItCouldNotLook() {
+        let (model, _) = made()
+        model.remember(
+            updates(
+                available: "0.1.1", run: .init(state: .failed, version: "0.1.1", error: "`migrate` failed", at: .now)))
+        #expect(UpdatesHero(model).title == "Core didn't update")
+        #expect(UpdatesHero(model).line == "Core 0.1.0 is back, as it was. Copy Details says what went wrong.")
+        var refused = updates(available: nil)
+        refused.checkError = "the release isn't signed with Ainkrad's release key"
+        model.remember(refused)
+        #expect(UpdatesHero(model).title == "Unable to look for updates")
+        #expect(UpdatesHero(model).line == "The release isn't signed with Ainkrad's release key")
+    }
+
     // MARK: Helpers
 
     private func made() -> (UpdatesModel, CoreStores) {

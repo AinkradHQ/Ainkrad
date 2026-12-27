@@ -38,7 +38,7 @@ private struct UpdateHero: View {
     @State private var confirming: UpdatesModel.Part?
 
     var body: some View {
-        let hero = Hero(updates)
+        let hero = UpdatesHero(updates)
         // The buttons beside the words, or under them when the card is narrow.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.s4) {
@@ -65,7 +65,7 @@ private struct UpdateHero: View {
         }
     }
 
-    private func words(_ hero: Hero) -> some View {
+    private func words(_ hero: UpdatesHero) -> some View {
         HStack(spacing: Space.s4) {
             IconTile(hero.symbol, hue: hero.hue, size: 44, bounce: hero.title)
             VStack(alignment: .leading, spacing: 2) {
@@ -76,7 +76,7 @@ private struct UpdateHero: View {
         }
     }
 
-    @ViewBuilder private func actions(_ hero: Hero) -> some View {
+    @ViewBuilder private func actions(_ hero: UpdatesHero) -> some View {
         HStack(spacing: Space.s2) {
             switch hero.action {
             case .update(let count):
@@ -111,7 +111,7 @@ private struct UpdateHero: View {
 }
 
 /// What the hero card says, in the mockup's order: running, failed, ready, restart, waiting, all clear.
-private struct Hero {
+struct UpdatesHero {
     enum Action {
         case update(Int)
         case retry(UpdatesModel.Part)
@@ -133,9 +133,12 @@ private struct Hero {
         let ready = updates.ready
         if let part = updates.running, case .running(let step) = part.state {
             (symbol, title, busy) = ("arrow.down.circle", "Updating to \(part.next ?? target)", true)
-            line = "\(part.kind == .app ? "This app" : part.name): \(step)"
+            line = "\(part.kind == .app ? "This app" : part.name): \(step.sentence)"
         } else if let part = updates.failed, case .failed(let why) = part.state {
-            (symbol, hue, title, line) = ("exclamationmark.triangle", .red, "\(part.name) didn't update", why)
+            // Core's reason is the server's own output (Copy Details has it); a machine's is one plain sentence.
+            let back = "Core \(updates.core?.current ?? "") is back, as it was. Copy Details says what went wrong."
+            (symbol, hue, title) = ("exclamationmark.triangle", .red, "\(part.name) didn't update")
+            line = part.kind == .core ? back : why
             action = .retry(part)
         } else if !ready.isEmpty {
             (symbol, title) = ("arrow.down.circle", "Ainkrad \(target) is ready")
@@ -149,6 +152,9 @@ private struct Hero {
             (symbol, title) = ("hourglass", "\(part.next ?? target) waits for \(part.name)")
             line = "\(part.name) is running an AI Session. It updates when that finishes."
             action = .updateNow(part)
+        } else if let why = updates.core?.checkError {
+            (symbol, hue, title, line) = ("exclamationmark.triangle", .red, "Unable to look for updates", why.sentence)
+            action = .check
         } else {
             (hue, title) = (.green, "Everything is up to date")
             let checked = updates.core?.checkedAt.map { " · checked \($0.formatted(.relative(presentation: .named)))" }
@@ -217,6 +223,8 @@ private struct UpdateNode: View {
         .background(GlassInk.well, in: coreShape(Radius.control))
         .opacity(part.state == .offline ? 0.55 : 1)
         .accessibilityElement(children: .combine)
+        // VoiceOver says "right arrow" for →.
+        .accessibilityLabel("\(part.name), \(line.replacingOccurrences(of: " → ", with: ", update to "))")
         .updateNowConfirm(part.name, isPresented: $confirming) {
             Task { await updates.updateMachine(part.id, now: true) }
         }
@@ -227,7 +235,7 @@ private struct UpdateNode: View {
         switch part.state {
         case .current: return part.version
         case .ready: return "\(part.version) → \(target)"
-        case .running(let step): return step
+        case .running(let step): return step.sentence
         case .waiting: return "Waits for an AI Session"
         case .failed: return "Didn't update"
         case .offline: return "Offline · \(part.version)"

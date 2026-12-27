@@ -121,7 +121,7 @@ private struct UpdateBlock: View {
                 }
                 switch update.action {
                 case .update:
-                    Button("Update All") { Task { await updates.updateAll() } }
+                    Button(updates.readyCount > 1 ? "Update All" : "Update") { Task { await updates.updateAll() } }
                         .buttonStyle(CoreButtonStyle(.prominent))
                 case .retry:
                     Button("Try Again") {

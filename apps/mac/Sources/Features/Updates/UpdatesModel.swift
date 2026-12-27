@@ -265,7 +265,9 @@ final class UpdatesModel {
         do throws(CoreError) {
             let updates = try await core.checkUpdates()
             remember(updates)
-            if let why = updates.checkError { showToast(ToastItem("Unable to look for updates. \(why)", kind: .error)) }
+            if let why = updates.checkError {
+                showToast(ToastItem("Unable to look for updates. \(why.sentence)", kind: .error))
+            }
         } catch {
             showToast(ToastItem(error.line, kind: .error))
         }
@@ -291,6 +293,11 @@ final class UpdatesModel {
         guard case .failed(let why) = part.state else { return "" }
         return "\(part.name) \(part.version) → \(part.next ?? "?"): \(why)"
     }
+}
+
+extension String {
+    /// Core's reasons start in lowercase, as error text does; on screen they read as a sentence.
+    var sentence: String { prefix(1).uppercased() + dropFirst() }
 }
 
 extension AppUpdater.State {
