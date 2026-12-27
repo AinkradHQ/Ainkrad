@@ -5,6 +5,11 @@
 //! - `release sign <key file> <version> <SHA256SUMS> <notes file>`: writes `latest.json` and
 //!   `latest.json.sig` here, and checks them against the built-in key, so a release signed with the
 //!   wrong key fails here and not on every computer that tries to update.
+//! - `release build-number <version>`: the Mac app's build number for `version`, always higher for
+//!   a newer version, which is how Sparkle tells which build is newer.
+//! - `release appcast <key file> <version> <archive> <url> <notes file>`: writes `appcast.xml` here,
+//!   Sparkle's feed with the one release: `<archive>`'s size and ed25519 signature, downloaded from
+//!   `<url>`.
 
 use std::fs;
 use std::io::Write;
@@ -18,7 +23,9 @@ fn main() -> ExitCode {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["key", file] => key(file),
         ["sign", key, version, sums, notes] => write(key, version, sums, notes),
-        _ => Err("usage: release key <file> | release sign <key file> <version> <SHA256SUMS> <notes file>".into()),
+        ["build-number", version] => build_number(version).map(|n| println!("{n}")),
+        ["appcast", key, version, archive, url, notes] => appcast(key, version, archive, url, notes),
+        _ => Err("usage: release key <file> | sign <key file> <version> <SHA256SUMS> <notes file> | build-number <version> | appcast <key file> <version> <archive> <url> <notes file>".into()),
     };
     match run {
         Ok(()) => ExitCode::SUCCESS,
@@ -53,5 +60,51 @@ fn write(key: &str, version: &str, sums: &str, notes: &str) -> Result<(), String
     fs::write("latest.json", &json).map_err(|e| format!("latest.json: {e}"))?;
     fs::write("latest.json.sig", &signature).map_err(|e| format!("latest.json.sig: {e}"))?;
     println!("latest.json: {} files, signed", manifest.files.len());
+    Ok(())
+}
+
+/// `major * 1_000_000 + minor * 1_000 + patch`: 0.2.1 is 2001.
+fn build_number(version: &str) -> Result<u64, String> {
+    let parts: Vec<u64> = version
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("{version} isn't major.minor.patch"))?;
+    match parts[..] {
+        [major, minor, patch] if minor < 1000 && patch < 1000 => {
+            Ok(major * 1_000_000 + minor * 1_000 + patch)
+        }
+        _ => Err(format!("{version} isn't major.minor.patch")),
+    }
+}
+
+fn appcast(key: &str, version: &str, archive: &str, url: &str, notes: &str) -> Result<(), String> {
+    let bytes = fs::read(archive).map_err(|e| format!("{archive}: {e}"))?;
+    let key = fs::read_to_string(key).map_err(|e| format!("{key}: {e}"))?;
+    let signature = sign(&key, &bytes).map_err(|e| e.to_string())?;
+    let notes = fs::read_to_string(notes).map_err(|e| format!("{notes}: {e}"))?;
+    // A CDATA section can't hold its own end marker: split it across two.
+    let notes = notes.trim().replace("]]>", "]]]]><![CDATA[>");
+    let build = build_number(version)?;
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Ainkrad</title>
+    <item>
+      <title>{version}</title>
+      <sparkle:version>{build}</sparkle:version>
+      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[{notes}]]></description>
+      <enclosure url="{url}" length="{length}" type="application/octet-stream" sparkle:edSignature="{signature}"/>
+    </item>
+  </channel>
+</rss>
+"#,
+        length = bytes.len(),
+    );
+    fs::write("appcast.xml", xml).map_err(|e| format!("appcast.xml: {e}"))?;
+    println!("appcast.xml: {version} (build {build}), signed");
     Ok(())
 }
