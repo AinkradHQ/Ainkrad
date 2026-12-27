@@ -16,6 +16,7 @@ struct AinkradMacApp: App {
     @State private var hosts: HostsModel
     @State private var lore: LoreModel
     @State private var settingsModel: SettingsModel
+    @State private var updates: UpdatesModel
     private let feed: ShellFeed
     private let alerts: SessionAlerts
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
@@ -145,6 +146,11 @@ struct AinkradMacApp: App {
         }
         #endif
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
+        let updates = UpdatesModel(stores: account.stores) { [account] in account.connection }
+        updates.showToast = { [shell] toast in shell.toast = toast }
+        #if DEBUG
+        if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
+        #endif
         account.stores.onEvent = { [projects, machines, terminals, hosts, settingsModel] event in
             projects.heard(event)
             machines.heard(event)
@@ -180,7 +186,7 @@ struct AinkradMacApp: App {
         #if DEBUG
         DebugSnapshot.listen(
             shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals, hosts: hosts,
-            lore: lore, settings: settingsModel)
+            lore: lore, settings: settingsModel, updates: updates)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
@@ -189,6 +195,7 @@ struct AinkradMacApp: App {
         _hosts = State(initialValue: hosts)
         _lore = State(initialValue: lore)
         _settingsModel = State(initialValue: settingsModel)
+        _updates = State(initialValue: updates)
         menus = MenuMirror(shell: shell, terminals: terminals, hosts: hosts, lore: lore)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
@@ -219,6 +226,7 @@ struct AinkradMacApp: App {
                     .environment(hosts)
                     .environment(lore)
                     .environment(settingsModel)
+                    .environment(updates)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     // Loops rest while the window is hidden, minimised or covered.
@@ -227,6 +235,7 @@ struct AinkradMacApp: App {
                     .onChange(of: theme) { theme.apply() }
                     .task { await account.restore() }
                     .task(id: account.connectionID) { await account.follow() }
+                    .task(id: account.connectionID) { await updates.watchCore() }
                     .task { await lock.watchTheMac() }
                     // `ainkrad://pair?core=…&code=…`, clicked where the Core printed it.
                     .onOpenURL { setup.open($0) }

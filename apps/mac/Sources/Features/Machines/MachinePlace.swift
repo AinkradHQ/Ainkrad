@@ -10,6 +10,7 @@ struct MachinePlace: View {
     let runner: Runner
     let width: CGFloat
     @Environment(MachinesModel.self) private var model
+    @Environment(UpdatesModel.self) private var updates
 
     private var wide: Bool { width >= MachinesLayout.wide }
     private var narrow: Bool { width < MachinesLayout.narrow }
@@ -194,13 +195,14 @@ struct MachinePlace: View {
                     AgentRow(agent: $0, runner: runner, place: .page(online: runner.online))
                 }
             }
+            MachineUpdateSection(runner: runner)
             VStack(alignment: .leading, spacing: 0) {
                 Text("System").coreFont(size: MacTextSize.body, weight: .semibold).padding(.bottom, Space.s1)
                 InfoRow("Kind", kind.word)
                 InfoRow("System", system.os)
                 InfoRow("Architecture", system.arch.isEmpty ? "Unknown" : system.arch)
                 if let memory = MachineFacts.memory(runner) { InfoRow("Memory", memory) }
-                InfoRow("Runner", runner.version ?? "Unknown")
+                InfoRow("Runner", updates.versionLine(runner))
                 InfoRow("Last seen", runner.online ? "Now" : runner.lastSeenAt.map { MachineFacts.ago($0) } ?? "Never")
                 if let joined = model.joined(runner) {
                     InfoRow("Joined", joined.formatted(.dateTime.day().month()))

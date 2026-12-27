@@ -1,3 +1,4 @@
+import AinkradKit
 import AinkradUI
 import Foundation
 import SwiftUI
@@ -7,6 +8,8 @@ import Testing
 
 @MainActor
 struct ShellModelTests {
+    private let updates = UpdatesModel(stores: CoreStores()) { nil }
+
     private func items(_ n: Int) -> [ShellItem] { (0..<n).map { ShellItem(id: "\($0)", title: "t\($0)", detail: "") } }
 
     @Test func aScreenAskedForWhileLockedOpensOnUnlock() {
@@ -22,27 +25,27 @@ struct ShellModelTests {
     @Test func unknownCountsStayQuiet() {
         let shell = ShellModel()
         #expect(shell.link == .notConnected)
-        #expect(StatusLook(.machines, shell).mark == nil && StatusLook(.running, shell).badge == 0)
-        #expect(StatusLook(.asks, shell).label == "Nothing needs you")
+        #expect(StatusLook(.machines, shell, updates).mark == nil && StatusLook(.running, shell, updates).badge == 0)
+        #expect(StatusLook(.asks, shell, updates).label == "Nothing needs you")
     }
 
     @Test func runningSessionsShowTheirCount() {
         let shell = ShellModel()
         shell.running = items(1)
-        #expect(StatusLook(.running, shell).label == "1 AI Session running")
-        #expect(StatusLook(.running, shell).badge == 1)
+        #expect(StatusLook(.running, shell, updates).label == "1 AI Session running")
+        #expect(StatusLook(.running, shell, updates).badge == 1)
         shell.running = items(3)
-        #expect(StatusLook(.running, shell).label == "3 AI Sessions running")
-        #expect(StatusLook(.running, shell).badge == 3)
+        #expect(StatusLook(.running, shell, updates).label == "3 AI Sessions running")
+        #expect(StatusLook(.running, shell, updates).badge == 3)
         shell.running = []
-        #expect(StatusLook(.running, shell).badge == 0)
+        #expect(StatusLook(.running, shell, updates).badge == 0)
     }
 
     @Test func theBellMarksAndRingsWhenSomethingNeedsYou() {
         let shell = ShellModel()
-        #expect(StatusLook(.asks, shell).mark == nil && !StatusLook(.asks, shell).ring)
+        #expect(StatusLook(.asks, shell, updates).mark == nil && !StatusLook(.asks, shell, updates).ring)
         shell.asks = items(1)
-        #expect(StatusLook(.asks, shell).mark == GlassInk.red && StatusLook(.asks, shell).ring)
+        #expect(StatusLook(.asks, shell, updates).mark == GlassInk.red && StatusLook(.asks, shell, updates).ring)
     }
 
     @Test func coreMarksOnlyWhenInTrouble() {
@@ -52,7 +55,7 @@ struct ShellModelTests {
         ]
         for (link, mark) in marks {
             shell.link = link
-            #expect(StatusLook(.core, shell).mark == mark, "\(link)")
+            #expect(StatusLook(.core, shell, updates).mark == mark, "\(link)")
         }
     }
 
@@ -60,11 +63,11 @@ struct ShellModelTests {
         let shell = ShellModel()
         shell.machinesTotal = 2
         shell.machinesOnline = 2
-        #expect(StatusLook(.machines, shell).mark == nil)
+        #expect(StatusLook(.machines, shell, updates).mark == nil)
         shell.machinesOnline = 1
-        #expect(StatusLook(.machines, shell).mark == GlassInk.amber)
+        #expect(StatusLook(.machines, shell, updates).mark == GlassInk.amber)
         shell.machinesOnline = 0
-        #expect(StatusLook(.machines, shell).mark == GlassInk.red)
+        #expect(StatusLook(.machines, shell, updates).mark == GlassInk.red)
     }
 
     @Test func aDropOnNothingFloatsBackAndOnAWindowStacks() {

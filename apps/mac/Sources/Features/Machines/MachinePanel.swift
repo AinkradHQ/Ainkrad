@@ -7,6 +7,7 @@ import SwiftUI
 struct MachinePanel: View {
     let id: String
     @Environment(MachinesModel.self) private var model
+    @Environment(UpdatesModel.self) private var updates
 
     var body: some View {
         // Picking another machine crossfades the content inside the same panel.
@@ -49,6 +50,7 @@ struct MachinePanel: View {
                 title("Slots", MachineFacts.busyLine(runner, slots: slots))
                 SlotWells(runner: runner, slots: slots)
             }
+            MachineUpdateSection(runner: runner)
             VStack(alignment: .leading, spacing: Space.s1) {
                 title("Agents and logins", nil)
                 if runner.agents.isEmpty { NoAgentsLine(runner: runner) }
@@ -59,7 +61,7 @@ struct MachinePanel: View {
                 InfoRow("System", system.os)
                 InfoRow("Architecture", system.arch.isEmpty ? "Unknown" : system.arch)
                 if let memory = MachineFacts.memory(runner) { InfoRow("Memory", memory) }
-                InfoRow("Runner", runner.version ?? "Unknown")
+                InfoRow("Runner", updates.versionLine(runner))
                 InfoRow("Last seen", runner.online ? "Now" : runner.lastSeenAt.map { MachineFacts.ago($0) } ?? "Never")
                 if let joined = model.joined(runner) {
                     InfoRow("Joined", joined.formatted(.dateTime.day().month()))

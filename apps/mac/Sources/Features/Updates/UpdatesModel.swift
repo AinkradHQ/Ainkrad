@@ -1,0 +1,325 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import Observation
+
+/// Ainkrad updating itself, for Settings › General › Updates, the top bar and Machines (Ahmed, 2026-12-27, the
+/// approved mockups `Designs/rebuild/settings` and `updates-bar`): Core's state from `/api/updates`, each machine's from
+/// the runners list, and this app's from Sparkle. Core runs the updates: Core first, then the machines follow it to its
+/// version, then this app finishes when it restarts.
+@MainActor @Observable
+final class UpdatesModel {
+    /// One thing that updates: Core, a machine, or this app.
+    struct Part: Identifiable, Equatable {
+        enum Kind: Equatable { case core, machine, app }
+        enum State: Equatable {
+            case current
+            /// A newer version waits for Update.
+            case ready
+            case running(step: String)
+            /// A machine waits for its AI Sessions to finish.
+            case waiting
+            case failed(String)
+            case offline
+            /// A machine inside the app: it updates with the app.
+            case withApp
+            /// This app has the new version; it finishes on restart.
+            case restart
+        }
+
+        let id: String
+        let kind: Kind
+        let name: String
+        let symbol: String
+        /// The version it runs now.
+        let version: String
+        let state: State
+    }
+
+    private(set) var core: Updates?
+    /// The release notes of the newest release seen, kept once Core is on it, for What's New.
+    private(set) var release: Release?
+    private(set) var checking = false
+    /// What's New is open.
+    var showingNews = false
+    let app: AppUpdater
+    @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+    @ObservationIgnored private let stores: CoreStores
+    @ObservationIgnored private let connection: () -> CoreConnection?
+    @ObservationIgnored private var watch: Task<Void, Never>?
+    #if DEBUG
+    /// `-shellPreview`: made-up updates that no Core replaces.
+    @ObservationIgnored var previewing = false
+    #endif
+
+    init(stores: CoreStores, app: AppUpdater = AppUpdater(), connection: @escaping () -> CoreConnection?) {
+        self.stores = stores
+        self.app = app
+        self.connection = connection
+    }
+
+    // MARK: What it shows
+
+    /// The version Core installs, or runs when it is the newest: what every part ends up on.
+    var target: String? { core?.available?.version ?? core?.current }
+
+    var parts: [Part] {
+        guard let core else { return [] }
+        return [corePart(core)] + stores.runners.records.sorted { $0.name < $1.name }.map(machinePart) + [appPart]
+    }
+
+    func part(_ id: String) -> Part? { parts.first { $0.id == id } }
+
+    /// The part that is updating now, the first that failed, and those that wait for Update.
+    var running: Part? { parts.first { if case .running = $0.state { true } else { false } } }
+    var failed: Part? { parts.first { if case .failed = $0.state { true } else { false } } }
+    var ready: [Part] { parts.filter { $0.state == .ready } }
+
+    /// The machine runs an older version than Core installs.
+    func behind(_ runner: Runner) -> Bool {
+        guard let version = runner.version, let target else { return false }
+        return Self.older(version, than: target)
+    }
+
+    /// The runner row: "0.4.1 → 0.4.2" while it is behind.
+    func versionLine(_ runner: Runner) -> String {
+        guard let version = runner.version else { return "Unknown" }
+        return behind(runner) ? "\(version) → \(target ?? "")" : version
+    }
+
+    /// "Core, lab-box and this Mac".
+    static func names(_ parts: [Part]) -> String {
+        parts.map { $0.kind == .app ? "this Mac" : $0.name }.formatted(.list(type: .and))
+    }
+
+    /// How many parts wait for Update: the Updates tab's count and the top bar's square.
+    var readyCount: Int { parts.filter { $0.state == .ready || $0.state == .restart }.count }
+
+    /// Something is updating or waits: the top bar's square goes amber.
+    var updating: Bool {
+        running != nil || parts.contains { $0.state == .waiting }
+    }
+
+    private func corePart(_ core: Updates) -> Part {
+        let state: Part.State
+        switch core.run?.state {
+        case .running: state = .running(step: core.run?.step ?? "Installing \(core.run?.version ?? "")…")
+        case .failed where core.run?.version == core.available?.version:
+            state = .failed(core.run?.error ?? "The new Core didn't start; the one before is back.")
+        default: state = core.available == nil ? .current : .ready
+        }
+        return Part(id: "core", kind: .core, name: "Core", symbol: "server.rack", version: core.current, state: state)
+    }
+
+    private func machinePart(_ runner: Runner) -> Part {
+        let version = runner.version ?? "?"
+        let state: Part.State
+        switch runner.update?.state {
+        case .withApp: state = .withApp
+        case .waiting: state = .waiting
+        case .installing: state = .running(step: "Installing \(runner.update?.version ?? "")…")
+        case .failed: state = .failed(runner.update?.error ?? "It kept the version it has.")
+        case nil:
+            if !runner.online {
+                state = .offline
+            } else if behind(runner) {
+                state = .ready
+            } else {
+                state = .current
+            }
+        }
+        let symbol = runner.platform.lowercased().contains("mac") ? "laptopcomputer" : "terminal"
+        return Part(id: runner.id, kind: .machine, name: runner.name, symbol: symbol, version: version, state: state)
+    }
+
+    private var appPart: Part {
+        let state: Part.State
+        switch app.state {
+        case .ready: state = .restart
+        case .downloading(let version): state = .running(step: "Downloading \(version)…")
+        case .failed(let why): state = .failed(why)
+        case .unavailable, .idle, .checking: state = .current
+        }
+        return Part(
+            id: "app", kind: .app, name: "Ainkrad for Mac", symbol: "macwindow", version: AppVersion.short, state: state
+        )
+    }
+
+    /// `a` is an older `major.minor.patch` than `b`; anything after the numbers (`-dev`) is ignored.
+    nonisolated static func older(_ a: String, than b: String) -> Bool {
+        func numbers(_ v: String) -> [Int] {
+            v.split(separator: "-").first.map { $0.split(separator: ".").map { Int($0) ?? 0 } } ?? []
+        }
+        return numbers(a).lexicographicallyPrecedes(numbers(b))
+    }
+
+    // MARK: Loading
+
+    /// Core's state while connected: now, then hourly (Core itself looks daily); while Core updates, every few seconds
+    /// until it is back on the new version.
+    func watchCore() async {
+        while !Task.isCancelled {
+            await load()
+            try? await Task.sleep(for: .seconds(3600))
+        }
+    }
+
+    /// Core's state now; while Core updates, again every few seconds until it is back on the new version.
+    func load() async {
+        guard let core = connection() else {
+            #if DEBUG
+            if previewing { return }
+            #endif
+            self.core = nil
+            return
+        }
+        do throws(CoreError) {
+            remember(try await core.updates())
+        } catch {
+            // Core is restarting into its update: keep what was shown, the next look finds it.
+        }
+        if self.core?.run?.state == .running { follow() }
+    }
+
+    /// Takes Core's answer: what shows, the notes kept for What's New, and the toast once Core's update is done.
+    func remember(_ updates: Updates) {
+        let finished = core?.run?.state == .running && updates.run?.state == .done
+        core = updates
+        if let available = updates.available { release = available }
+        if finished { announce("Core updated to \(updates.current)") }
+    }
+
+    private func follow() {
+        guard watch == nil else { return }
+        watch = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard let core = connection() else { continue }
+                if let updates = try? await core.updates() { remember(updates) }
+                if self.core?.run?.state != .running { break }
+            }
+            self?.watch = nil
+        }
+    }
+
+    // MARK: Actions
+
+    /// Update All: Core first (machines follow it once it is back), else every machine behind Core, then this app.
+    func updateAll() async {
+        guard let core = connection() else { return }
+        do throws(CoreError) {
+            if self.core?.available != nil {
+                // The app looks too, so its download is ready by the time Core and the machines are.
+                app.check()
+                remember(try await core.installUpdate())
+                follow()
+                return
+            }
+            for part in parts where part.kind == .machine && part.state == .ready {
+                stores.runners.upsert(try await core.upgradeRunner(id: part.id, now: false))
+            }
+            if app.state.isReady { app.restart() }
+        } catch {
+            showToast(ToastItem(error.line, kind: .error))
+        }
+    }
+
+    /// One part again: Try Again on a failure.
+    func retry(_ part: Part) async {
+        switch part.kind {
+        case .core: await updateAll()
+        case .machine: await updateMachine(part.id, now: false)
+        case .app: app.check()
+        }
+    }
+
+    /// A machine to Core's version; `now` stops its AI Sessions to do it.
+    func updateMachine(_ id: String, now: Bool) async {
+        guard let core = connection() else { return }
+        do throws(CoreError) {
+            stores.runners.upsert(try await core.upgradeRunner(id: id, now: now))
+        } catch {
+            showToast(ToastItem(error.line, kind: .error))
+        }
+    }
+
+    func check() async {
+        guard let core = connection(), !checking else { return }
+        checking = true
+        defer { checking = false }
+        app.check()
+        do throws(CoreError) {
+            let updates = try await core.checkUpdates()
+            remember(updates)
+            if let why = updates.checkError { showToast(ToastItem("Unable to look for updates. \(why)", kind: .error)) }
+        } catch {
+            showToast(ToastItem(error.line, kind: .error))
+        }
+    }
+
+    func setAutomatic(_ on: Bool) async {
+        guard let core = connection() else { return }
+        app.setAutomatic(on)
+        do throws(CoreError) {
+            remember(try await core.setAutomaticUpdates(on))
+        } catch {
+            showToast(ToastItem(error.line, kind: .error))
+        }
+    }
+
+    private func announce(_ message: String) {
+        let news: ToastAction? = release.map { _ in .custom("What's New") { [weak self] in self?.showingNews = true } }
+        showToast(ToastItem(message, action: news))
+    }
+
+    /// The failure's details for Copy Details: the part, its versions and the reason; never a secret.
+    func details(_ part: Part) -> String {
+        guard case .failed(let why) = part.state else { return "" }
+        return "\(part.name) \(part.version) → \(target ?? "?"): \(why)"
+    }
+}
+
+extension AppUpdater.State {
+    var isReady: Bool {
+        if case .ready = self { true } else { false }
+    }
+}
+
+#if DEBUG
+extension UpdatesModel {
+    /// For `-shellPreview` (after `MachinesModel.preview`, whose machines run 0.4.1): Core on 0.4.1 with 0.4.2 out.
+    /// `-updatesPreview running|failed|waiting|current` shows that state instead of "ready".
+    func preview() {
+        previewing = true
+        let scene = UserDefaults.standard.string(forKey: "updatesPreview") ?? "ready"
+        let release = Release(
+            version: "0.4.2",
+            notes: "- **Updates install themselves.** Core, machines and this app update at a quiet moment.\n"
+                + "- A new AI Session is ready about a second sooner.\n- The plan strip hides once a session ends.")
+        let run: UpdateRun? =
+            switch scene {
+            case "running": .init(state: .running, version: "0.4.2", step: "Backing up the database…", at: .now)
+            case "failed":
+                .init(state: .failed, version: "0.4.2", error: "The new Core didn't answer; 0.4.1 is back.", at: .now)
+            default: nil
+            }
+        let current = scene == "current" || scene == "waiting"
+        remember(
+            Updates(
+                current: current ? "0.4.2" : "0.4.1", available: current ? nil : release,
+                checkedAt: .now.addingTimeInterval(-7200), auto: true, installable: true, run: run))
+        self.release = release
+        if current {
+            for runner in stores.runners.records where runner.online {
+                stores.runners.edit(runner.id) { $0.version = "0.4.2" }
+            }
+        }
+        if scene == "waiting" {
+            stores.runners.edit("m1") {
+                $0.version = "0.4.1"
+                $0.update = .init(state: .waiting, version: "0.4.2")
+            }
+        }
+    }
+}
+#endif

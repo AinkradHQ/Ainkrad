@@ -17,9 +17,9 @@ enum SettingsGroup: CaseIterable, Sendable {
 
 /// A tab inside a Settings page.
 enum SettingsTab: String, Sendable {
-    case look, wallpaper
+    case thisMac, notifications, updates, look, wallpaper
 
-    var title: String { rawValue.capitalized }
+    var title: String { self == .thisMac ? "This Mac" : rawValue.capitalized }
 }
 
 /// One Settings page: where it is listed, what it is called, and its tabs (none for most).
@@ -74,6 +74,7 @@ enum SettingsPage: String, CaseIterable, Sendable {
 
     var tabs: [SettingsTab] {
         switch self {
+        case .general: [.thisMac, .notifications, .updates]
         case .appearance: [.look, .wallpaper]
         default: []
         }

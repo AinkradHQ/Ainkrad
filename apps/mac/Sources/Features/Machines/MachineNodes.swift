@@ -177,6 +177,7 @@ struct MachineNode: View {
                     }
                     if !runner.agents.isEmpty { AgentChips(agents: model.agents(of: runner)) }
                     LiveLine(runner: runner, slots: slots)
+                    MachineUpdateLine(runner: runner)
                 }
                 .opacity(runner.online ? 1 : MapInk.offline)
             }

@@ -9,7 +9,13 @@ struct SettingsView: View {
     var inOverlay = false
     @Environment(ShellModel.self) private var shell
     @Environment(SettingsModel.self) private var model
+    @Environment(UpdatesModel.self) private var updates
     @State private var compact = false
+
+    /// A tab's count: Updates shows how many parts wait for Update.
+    private func count(_ tab: SettingsTab) -> String? {
+        tab == .updates && updates.readyCount > 0 ? "\(updates.readyCount)" : nil
+    }
 
     /// Narrower than this, Settings go compact.
     private nonisolated static let compactWidth: CGFloat = 760
@@ -35,7 +41,7 @@ struct SettingsView: View {
                 if let tab = navigator.tab {
                     CoreTabs(
                         "\(navigator.page.title) tabs",
-                        tabs: navigator.page.tabs.map { CoreTab($0, $0.title) },
+                        tabs: navigator.page.tabs.map { CoreTab($0, $0.title, count: count($0)) },
                         selection: Binding(get: { tab }, set: { navigator.select($0) }))
                 }
                 // The scroller runs to the panel's right edge: the page's margin is inside it.
@@ -106,7 +112,7 @@ private struct SettingsContent: View {
     var body: some View {
         Group {
             switch page {
-            case .general: GeneralSettings()
+            case .general: GeneralSettings(tab: tab ?? .thisMac)
             case .appearance: AppearanceSettings(tab: tab ?? .look)
             case .keyboard: KeyboardSettings()
             case .lock: LockSettings()

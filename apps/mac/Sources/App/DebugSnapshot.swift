@@ -21,7 +21,8 @@ import SwiftUI
 /// - Settings: `settings:<page>` opens Settings on that page (`general`, `sessions`, `logins`…), `settings:` closes
 ///   them; `settings:login:<agent>` and `settings:github` open the login sheets (`settings:loginprovider:<id>`
 ///   picks OpenCode's provider, `settings:loginstart` presses Open Browser…, `settings:loginstep:token` / `:code` moves GitHub's to its token or a made-up device code); `settings:scroll:<card>` scrolls to a
-///   card (`agents`, `github`, `reset`, `unlock`…).
+///   card (`agents`, `github`, `reset`, `unlock`…); `settings:tab:<tab>` picks a tab of the page (`updates`),
+///   `settings:window` moves them onto the strip.
 /// - Terminals: `terminals:` (the list; `terminals:new` the sheet), `terminal:<#n|id|name>` (opens the n-th in list
 ///   order, or by id or name; `terminal:` back to the list), `focus:` (Focus on or off), `termstat:` (every terminal
 ///   screen's state as JSON in `$TMPDIR/ainkrad-termstat.json`), `split:` (⌘D: split in two, or close the split).
@@ -30,13 +31,14 @@ import SwiftUI
 /// - Lore: `lore:` (the page; `lore:today`, `lore:all`, `lore:trash`, `lore:drawer`, `lore:pin`, `lore:palette`,
 ///   `lore:shortcuts`), `note:<title>` (opens it), `lorepanel:<outline|linked|history|>`, `loreversion:<n|>` (History's
 ///   diff), `loresearch:<words>` (⌘K with them), `lorefilter:<all|today|pinned|folder name>`.
+/// - Updates: `news:` opens What's New.
 /// - Any screen: `theme:<night|day|system>`; `hide:` and `unhide:` (a background copy's loops run as if hidden, or as
 ///   if seen); `quit:` quits as ⌘Q does (through `applicationShouldTerminate`); `locked:<true|false>` locks the shell;
 ///   `menus:<path>` writes the menu bar (titles, enabled) as JSON.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
-        terminals: TerminalsModel, hosts: HostsModel, lore: LoreModel, settings: SettingsModel
+        terminals: TerminalsModel, hosts: HostsModel, lore: LoreModel, settings: SettingsModel, updates: UpdatesModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -95,6 +97,7 @@ enum DebugSnapshot {
                             "overview": .overview, "sessions": .sessions, "branches": .branches, "settings": .settings,
                         ]
                         if let section = all[value] { projects.page.section = section }
+                    case "news": updates.showingNews = true
                     case "settings":
                         if value.isEmpty {
                             // Closes Settings wherever they are: over the screen, or as a window on the strip.
@@ -123,6 +126,10 @@ enum DebugSnapshot {
                                 "WDJB-MJHT", URL(string: "https://github.com/login/device"))
                         } else if value.hasPrefix("scroll:") {
                             shell.settings.scrollTarget = String(value.dropFirst("scroll:".count))
+                        } else if value == "window" {
+                            shell.openSettingsWindow()
+                        } else if value.hasPrefix("tab:"), let tab = SettingsTab(rawValue: String(value.dropFirst(4))) {
+                            shell.settings.select(tab)
                         } else if let page = SettingsPage(rawValue: value) {
                             shell.settings.open(page)
                             if !shell.settingsOpen { shell.go(.settings) }

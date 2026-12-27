@@ -184,9 +184,10 @@ private struct StripMap: View {
 private struct StatusIcon: View {
     let menu: StatusMenu
     @Environment(ShellModel.self) private var shell
+    @Environment(UpdatesModel.self) private var updates
 
     var body: some View {
-        let look = StatusLook(menu, shell)
+        let look = StatusLook(menu, shell, updates)
         Button {
             shell.openMenu = shell.openMenu == menu ? nil : menu
         } label: {
@@ -255,7 +256,7 @@ struct StatusLook {
     /// Changes whenever the state does, so the badge and the square fade.
     var state = ""
 
-    @MainActor init(_ menu: StatusMenu, _ shell: ShellModel) {
+    @MainActor init(_ menu: StatusMenu, _ shell: ShellModel, _ updates: UpdatesModel) {
         switch menu {
         case .machines:
             symbol = Route.machines.symbol
@@ -287,6 +288,9 @@ struct StatusLook {
             label = "\(shell.coreName.map { "\($0) Core" } ?? "Core"): \(shell.link.label)"
             mark = shell.link == .connected || shell.link == .notConnected ? nil : shell.link.color
             state = shell.link.label
+            // Connected: the square says what updates are doing (the approved `updates-bar` mockup).
+            guard shell.link == .connected, let update = UpdateGlance(updates) else { return }
+            (mark, label, state) = (update.mark, "\(label) · \(update.label)", update.label)
         }
     }
 }
