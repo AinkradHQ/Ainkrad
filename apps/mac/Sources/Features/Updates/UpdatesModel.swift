@@ -178,21 +178,33 @@ final class UpdatesModel {
         }
     }
 
-    /// Core's state now; while Core updates, again every few seconds until it is back on the new version.
-    func load() async {
+    /// Core's state now; while Core updates, again every few seconds until it is back on the new version. False when
+    /// Core didn't answer.
+    @discardableResult func load() async -> Bool {
         guard let core = connection() else {
             #if DEBUG
-            if previewing { return }
+            if previewing { return true }
             #endif
             self.core = nil
-            return
+            return true
         }
+        var answered = true
         do throws(CoreError) {
             remember(try await core.updates())
         } catch {
             // Core is restarting into its update: keep what was shown, the next look finds it.
+            answered = false
         }
         if self.core?.run?.state == .running { follow() }
+        return answered
+    }
+
+    /// The live link to Core is back: what it says now. Core can still be starting, so a few tries.
+    func linkUp() async {
+        for _ in 0..<5 {
+            if await load() { return }
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 
     /// Takes Core's answer: what shows, the notes kept for What's New, and the toast once Core's update is done.

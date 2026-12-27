@@ -148,6 +148,8 @@ struct AinkradMacApp: App {
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
         let updates = UpdatesModel(stores: account.stores) { [account] in account.connection }
         updates.showToast = { [shell] toast in shell.toast = toast }
+        // Back after Core restarted (an update it ran on its own, or a rollback): what it says now.
+        account.stores.onLinkUp = { [updates] in Task { await updates.linkUp() } }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif
@@ -236,10 +238,6 @@ struct AinkradMacApp: App {
                     .task { await account.restore() }
                     .task(id: account.connectionID) { await account.follow() }
                     .task(id: account.connectionID) { await updates.watchCore() }
-                    // Back after Core restarted (an update it ran on its own, or a rollback): what it says now.
-                    .onChange(of: account.stores.reachable) { _, up in
-                        if up == true { Task { await updates.load() } }
-                    }
                     .task { await lock.watchTheMac() }
                     // `ainkrad://pair?core=…&code=…`, clicked where the Core printed it.
                     .onOpenURL { setup.open($0) }
