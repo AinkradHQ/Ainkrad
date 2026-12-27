@@ -20,7 +20,8 @@ struct SessionThread: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .accessibilityLabel("Loading the conversation")
         } else {
-            ThreadScroll(blocks: ThreadBlock.blocks(items), session: session)
+            // Its own scroll position and page count for each session.
+            ThreadScroll(blocks: ThreadBlock.blocks(items), session: session).id(session.id)
         }
     }
 }
@@ -32,13 +33,24 @@ private struct ThreadScroll: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
     @State private var atBottom = true
+    /// How many of the newest blocks are drawn; "Show Earlier Messages" adds a page.
+    @State private var limit = Self.page
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Space.s4) {
+                // A plain stack: a lazy one guessed row heights (1756 to 7148 pt for one thread) and a restored session
+                // opened on rows it never built, blank until "Jump to latest" (2026-12-27 live pass). Only the newest
+                // blocks are drawn, so a long session stays cheap.
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    if blocks.count > limit {
+                        Button("Show Earlier Messages") { limit += Self.page }
+                            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                            .frame(maxWidth: .infinity)
+                            .help("Show the \(min(Self.page, blocks.count - limit)) messages before these")
+                    }
                     let lastSteps = blocks.last { if case .steps = $0 { true } else { false } }?.id
-                    ForEach(blocks) { block in
+                    ForEach(blocks.suffix(limit)) { block in
                         ThreadBlockView(block: block, session: session, lastSteps: lastSteps)
                     }
                     let waiting = model.waiting(session.id)
@@ -57,8 +69,6 @@ private struct ThreadScroll: View {
                     }
                     if session.state.isRunning && waiting.isEmpty { WorkingLine() }
                     Color.clear.frame(height: 1).id(Self.end)
-                        .onAppear { setAtBottom(true) }
-                        .onDisappear { setAtBottom(false) }
                 }
                 .frame(maxWidth: SessionStart.width, alignment: .leading)
                 .padding(.horizontal, Space.s6)
@@ -69,6 +79,7 @@ private struct ThreadScroll: View {
             }
             .scrollIndicators(.automatic)
             .threadAnchors()
+            .onBottomChange { setAtBottom($0) }
             .onChange(of: blocks) { _, _ in
                 if atBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
@@ -92,6 +103,9 @@ private struct ThreadScroll: View {
                             Label("Jump to latest", systemImage: "arrow.down")
                         }
                         .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                        // It floats over the thread: on the control surface, like the toast's buttons, or the text
+                        // shows through its tint (2026-12-27).
+                        .coreGlass(radius: Radius.chip)
                         .padding(.bottom, Space.s3)
                         .transition(.opacity)
                         .help("Scroll to the newest message")
@@ -102,7 +116,7 @@ private struct ThreadScroll: View {
         }
     }
 
-    /// Without animation, and only on a change: the marker's appear and disappear must never move the layout.
+    /// Without animation, and only on a change: reaching or leaving the bottom must never move the layout.
     private func setAtBottom(_ value: Bool) {
         guard atBottom != value else { return }
         var quiet = Transaction()
@@ -111,9 +125,23 @@ private struct ThreadScroll: View {
     }
 
     private static let end = "thread-end"
+    private static let page = 60
 }
 
 extension View {
+    /// Whether the scroll view shows its last points. In a plain stack every row "appears" at once, so the end marker's
+    /// `onAppear` can't tell; on macOS 14 it reads as always at the bottom (it follows new content, no "Jump to latest").
+    @ViewBuilder fileprivate func onBottomChange(_ action: @escaping (Bool) -> Void) -> some View {
+        if #available(macOS 15, *) {
+            onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - Space.s8 - Space.s4
+            } action: { _, atBottom in
+                action(atBottom)
+            }
+        } else {
+            self
+        }
+    }
     /// A short thread starts at the top, under the title (the AI Sessions mockup); a long one opens at its newest message.
     @ViewBuilder fileprivate func threadAnchors() -> some View {
         if #available(macOS 15, *) {
