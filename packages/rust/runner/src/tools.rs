@@ -186,15 +186,37 @@ pub fn install(agent: &str, tools: &Path) -> Result<(), String> {
             .map_err(|e| format!("npm didn't start: {e}"))?;
         if !out.status.success() {
             let said = String::from_utf8_lossy(&out.stderr);
-            let last = said
-                .lines()
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or("");
-            return Err(format!("npm couldn't install {package}: {last}"));
+            let reason = npm_reason(&said)
+                .or_else(|| {
+                    said.lines()
+                        .rev()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty())
+                })
+                .unwrap_or("it gave no reason");
+            return Err(format!("npm couldn't install {package}: {reason}"));
         }
     }
     Ok(())
+}
+
+/// npm's own reason, from text holding its errors: the first `npm error` line that isn't a `code`/`syscall`/`errno`
+/// field. Its last line only points at a log file on the machine ("A complete log of this run can be found in: …",
+/// 2026-12-27 walk). None when npm said nothing.
+pub(crate) fn npm_reason(text: &str) -> Option<&str> {
+    let lines = || {
+        text.lines()
+            .filter_map(|line| line.trim().strip_prefix("npm error"))
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+    };
+    lines()
+        .find(|line| {
+            !["code ", "syscall ", "errno "]
+                .iter()
+                .any(|field| line.starts_with(field))
+        })
+        .or_else(|| lines().next())
 }
 
 /// `agy` in `tools/bin`, from the pinned build; agy keeps itself up to date after.
@@ -354,6 +376,24 @@ mod tests {
             sha256(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn npm_reason_skips_fields_and_the_log_line() {
+        let said = "npm error code ECONNREFUSED\nnpm error syscall connect\nnpm error errno ECONNREFUSED\n\
+            npm error FetchError: request to http://127.0.0.1:9/x failed, reason: connect ECONNREFUSED\n\
+            npm error A complete log of this run can be found in: /tmp/log";
+        assert_eq!(
+            npm_reason(said),
+            Some(
+                "FetchError: request to http://127.0.0.1:9/x failed, reason: connect ECONNREFUSED"
+            )
+        );
+        assert_eq!(
+            npm_reason("npm warn deprecated\nnpm error code E404\n"),
+            Some("code E404")
+        );
+        assert_eq!(npm_reason("node: bad option"), None);
     }
 
     /// The real thing: Node from nodejs.org, then OpenCode from npm, and agy from Google. Needs

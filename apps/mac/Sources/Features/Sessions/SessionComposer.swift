@@ -31,7 +31,9 @@ struct SessionComposer: View {
             if let problem = model.problem {
                 CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
             }
-            if let plan = timeline?.plan, !plan.isEmpty, plan.contains(where: { $0.status != .completed }) {
+            // While it works or asks: an agent that never ticks its own steps left "Plan · 0 of 2" under a finished turn
+            // (2026-12-27 live pass). The Plan tab keeps the plan.
+            if running, let plan = timeline?.plan, !plan.isEmpty, plan.contains(where: { $0.status != .completed }) {
                 PlanStrip(plan: plan)
             }
             if let ask = openAsk(timeline) {

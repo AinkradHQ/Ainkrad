@@ -85,6 +85,7 @@ private struct AgentGroup: View {
     let askLogOut: (LoginAccount) -> Void
     let askRename: (LoginAccount) -> Void
     @Environment(SettingsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
         let accounts = model.logins.accounts(of: agent.id)
@@ -126,14 +127,22 @@ private struct AgentGroup: View {
                 .coreFlash(while: model.flash.flashingRow == agent.id)
                 CorePriorityList(
                     accounts, inUse: LoginAccount.inUse(accounts)?.id, title: \.label, spoken: \.spoken,
-                    menu: { login, _ in
-                        // Log In Again is in the menu too, so VoiceOver (which reads a row as one) can reach it.
-                        (login.state == .expired
+                    menu: { login, index in
+                        // Log In Again and Install on a Machine… are in the menu too, so VoiceOver (which reads a row
+                        // as one) can reach them.
+                        (index == firstReady(accounts)
+                            && MachineCount.ready(agent.id, in: model.stores.runners.records) == 0
                             ? [
-                                CoreDropdownItem("Log In Again", symbol: "arrow.clockwise") {
-                                    model.logins.logIn(agent, replacing: login.id)
+                                CoreDropdownItem("Install on a Machine…", symbol: Route.machines.symbol) {
+                                    shell.openMachine?(nil)
                                 }
                             ] : [])
+                            + (login.state == .expired
+                                ? [
+                                    CoreDropdownItem("Log In Again", symbol: "arrow.clockwise") {
+                                        model.logins.logIn(agent, replacing: login.id)
+                                    }
+                                ] : [])
                             + [
                                 CoreDropdownItem("Rename…", symbol: "pencil") { askRename(login) },
                                 CoreDropdownItem(
