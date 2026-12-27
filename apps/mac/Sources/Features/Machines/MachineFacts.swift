@@ -194,6 +194,13 @@ enum MachineFacts {
         return text.isEmpty ? "Not ready" : text
     }
 
+    /// The reason's first sentence, for a chip: a long error ran past the node's edge (2026-12-26 live pass). The whole
+    /// reason stays in the chip's help and on the machine page.
+    static func shortReason(_ agent: Components.Schemas.AgentInfo) -> String {
+        let text = reason(agent)
+        return text.range(of: ". ").map { String(text[..<$0.lowerBound]) } ?? text
+    }
+
     /// Whether the agent can't start a session for want of an account: it needs one and Core holds none. Machines
     /// never use a login of their own.
     static func needsAccount(_ agent: Components.Schemas.AgentInfo, accounts: [LoginAccount]) -> Bool {

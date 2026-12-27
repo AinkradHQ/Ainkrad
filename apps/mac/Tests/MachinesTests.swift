@@ -131,6 +131,13 @@ struct MachinesTests {
         #expect(MachineFacts.reason(agent) == "Not logged in")
     }
 
+    @Test func aChipShowsOnlyTheReasonsFirstSentence() {
+        let agent = Components.Schemas.AgentInfo(
+            id: "claude", name: "Claude Code", ready: false,
+            error: "It didn't answer within 60 s. It said: claude auth status did not answer.")
+        #expect(MachineFacts.shortReason(agent) == "It didn't answer within 60 s")
+    }
+
     @Test func theMapSpreadsNodesAroundCoreWithoutOverlap() {
         for width in [700.0, 1052, 1352] {
             for count in 0...8 {

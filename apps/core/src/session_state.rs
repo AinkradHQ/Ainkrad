@@ -178,15 +178,27 @@ fn move_to(session: &mut Snapshot, to: State) -> bool {
 }
 
 /// Each word that is one of the session's repo names in another case gets the repo's own: agents
-/// start a title with a capital, so "ainkrad-sandbox" read "Ainkrad-sandbox" (2026-12-25 walk).
+/// start a title with a capital, so "ainkrad-sandbox" read "Ainkrad-sandbox" (2026-12-25 walk). A
+/// first word that is a file or path ("Live-pass.txt") gets its small letter back the same way.
 fn repo_case(title: &str, repos: &[&str]) -> String {
     title
         .split(' ')
-        .map(|word| {
-            repos
-                .iter()
-                .find(|repo| repo.eq_ignore_ascii_case(word))
-                .map_or(word, |repo| *repo)
+        .enumerate()
+        .map(|(i, word)| {
+            if let Some(repo) = repos.iter().find(|repo| repo.eq_ignore_ascii_case(word)) {
+                return (*repo).to_owned();
+            }
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first)
+                    if i == 0
+                        && word.contains(['.', '/', '_'])
+                        && !chars.as_str().chars().any(char::is_uppercase) =>
+                {
+                    first.to_lowercase().chain(chars).collect()
+                }
+                _ => word.to_owned(),
+            }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -488,6 +500,12 @@ mod tests {
             "ainkrad-sandbox src file overview"
         );
         assert_eq!(repo_case("Fix the login", &[]), "Fix the login");
+        assert_eq!(
+            repo_case("Live-pass.txt in ainkrad-sandbox", &["ainkrad-sandbox"]),
+            "live-pass.txt in ainkrad-sandbox"
+        );
+        assert_eq!(repo_case("README.md cleanup", &[]), "README.md cleanup");
+        assert_eq!(repo_case("Fix e.g. typos", &[]), "Fix e.g. typos");
     }
 
     #[test]

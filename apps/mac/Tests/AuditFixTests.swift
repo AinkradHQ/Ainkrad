@@ -101,4 +101,20 @@ struct AuditFixTests {
         draft.preset.models = ["codex": "gone"]
         #expect(draft.startModel(in: stores) == nil)
     }
+
+    /// A machine without a login of its own reports no modes: the mode picked in an earlier session still starts the
+    /// next one (they all started in Manual, 2026-12-26 live pass); the machine checks it against the agent.
+    @Test func aSavedModeStartsTheNextSessionWhenTheMachineListsNone() {
+        let stores = CoreStores()
+        stores.runners.load([
+            Runner(
+                id: "on", name: "box", platform: "linux", online: true,
+                agents: [.init(id: "claude", name: "Claude Code", ready: true)], version: nil, lastSeenAt: nil)
+        ])
+        var draft = SessionDraft(runner: "on", agent: "claude")
+        draft.preset.modes = ["claude": "acceptEdits"]
+        #expect(draft.startMode(in: stores) == "acceptEdits")
+        draft.preset.models = ["claude": "opus"]
+        #expect(draft.startModel(in: stores) == "opus")
+    }
 }

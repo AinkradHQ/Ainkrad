@@ -195,7 +195,7 @@ struct PulseIsland: View {
     var body: some View {
         var health = ProjectHealth(
             project: project, sessions: model.sessions(of: project.id), facts: model.repoFacts[project.id], now: .now,
-            staleAfter: Prefs.clampedStale(staleDays), offerCleanup: offerCleanup)
+            staleAfter: Prefs.clampedStale(staleDays), offerCleanup: offerCleanup, onPlan: model.stores.onPlan)
         // An item acted on shows as its done row instead, until Undo brings it back.
         let done = model.page.done
         health.items.removeAll { item in done.contains { $0.id == item.id } }
