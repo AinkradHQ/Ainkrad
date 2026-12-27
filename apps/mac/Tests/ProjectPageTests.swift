@@ -79,6 +79,15 @@ struct ProjectPageTests {
         #expect(health.perDay.last == 1)
     }
 
+    @Test func subscriptionSessionsAddNoCost() {
+        var plan = session("a", .ended, hoursAgo: 2)
+        plan.usage.costUsd = 1.6
+        let health = ProjectHealth(
+            project: atlas(), sessions: [plan], facts: nil, now: now, calendar: utc, onPlan: { $0.id == "a" })
+        #expect(health.weekSessions == 1)
+        #expect(health.weekCost == 0)
+    }
+
     @Test func pulseIsCalmOnlyWithNothingToLookAtAndNoWeek() {
         let empty = ProjectHealth(project: atlas(), sessions: [], facts: nil, now: now)
         #expect(empty.calm)

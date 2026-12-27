@@ -191,10 +191,11 @@ struct ProjectHealth: Equatable {
     static let reviewAfter: TimeInterval = 2 * 86_400
 
     /// `staleAfter` and `offerCleanup`: Settings → Projects → Stale branches; with cleanup off, stale branches are never
-    /// suggested.
+    /// suggested. `onPlan` sessions run on a subscription, so their API-priced cost isn't money spent (I4).
     init(
         project: Project, sessions all: [Session], facts: ProjectFacts?, now: Date, calendar: Calendar = .current,
-        staleAfter: Int = Prefs.staleDays.initial, offerCleanup: Bool = Prefs.offerCleanup.initial
+        staleAfter: Int = Prefs.staleDays.initial, offerCleanup: Bool = Prefs.offerCleanup.initial,
+        onPlan: (Session) -> Bool = { _ in false }
     ) {
         let sessions = all.filter { $0.archived != true }
         var items: [Item] = []
@@ -219,7 +220,7 @@ struct ProjectHealth: Equatable {
         let today = calendar.startOfDay(for: now)
         let week = sessions.filter { now.timeIntervalSince($0.createdAt) < 7 * 86_400 }
         weekSessions = week.count
-        weekCost = week.reduce(0) { $0 + ($1.usage.costUsd ?? 0) }
+        weekCost = week.filter { !onPlan($0) }.reduce(0) { $0 + ($1.usage.costUsd ?? 0) }
         perDay = (0..<7).map { i in
             week.count {
                 calendar.dateComponents([.day], from: calendar.startOfDay(for: $0.createdAt), to: today).day == 6 - i

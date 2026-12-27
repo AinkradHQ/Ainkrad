@@ -70,7 +70,7 @@ struct AgentChip: View {
                 ? agent.name
                 : agent.missing
                     ? "\(agent.name) · not installed"
-                    : "\(agent.name) · \(MachineFacts.reason(agent).lowercased())",
+                    : "\(agent.name) · \(MachineFacts.shortReason(agent).lowercased())",
             symbol: agent.ready ? "checkmark" : agent.missing ? "arrow.down.square" : "exclamationmark.triangle"
         )
         .help(agent.ready ? "\(agent.name) is ready" : "\(agent.name) can't start: \(MachineFacts.reason(agent))")

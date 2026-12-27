@@ -266,7 +266,10 @@ private struct SessionDefaults: View {
             }
             if reported.modes.isEmpty {
                 CoreSettingLine(
-                    "Mode", sub: "Manual asks before each edit. Plan thinks first. Reading and searching never ask."
+                    // The usual row: a machine's check has no login of its own, so agents rarely report modes.
+                    "Mode",
+                    sub: "Manual asks before each edit. Plan thinks first. Reading and searching never ask. Picking "
+                        + "a mode in an AI Session makes it the default too, except Bypass."
                 ) {
                     CoreSegmented(
                         "Mode", segments: ModeChoice.allCases.map { CoreSegment($0, $0.title) }, selection: $mode,

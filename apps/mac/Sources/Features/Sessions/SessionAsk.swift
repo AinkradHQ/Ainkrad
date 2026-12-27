@@ -36,29 +36,12 @@ struct AskDock: View {
                 Spacer(minLength: 0)
             }
             content
-            HStack(spacing: Space.s2) {
-                ForEach(ordered, id: \.id) { option in
-                    let role = Role(option.kind)
-                    Button {
-                        Task {
-                            let taken = await model.answer(ask.id, option: option.id)
-                            // "Always" on a plan also changes the session's mode: say so rather than switch silently.
-                            if taken, ask.plan != nil, role == .allowAlways {
-                                model.showToast(ToastItem("Approved the plan. From now on: \(option.name)"))
-                            }
-                        }
-                    } label: {
-                        // A narrow window shortens "Always in Sandbox Duo" to "Always" rather than cut it.
-                        ViewThatFits(in: .horizontal) {
-                            Text(title(option, role)).lineLimit(1)
-                            Text(short(option, role)).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(CoreButtonStyle(role == .allowOnce ? .prominent : .secondary, size: .large))
-                    .modifier(AskKey(role: role))
-                    .help(option.name)
-                }
+            // Side by side with full titles, then short ones, then one per line: four plan choices were cut to
+            // "De…", "Allo…" in a narrow pane (2026-12-26 live pass).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.s2) { answers(short: false) }
+                HStack(spacing: Space.s2) { answers(short: true) }
+                VStack(spacing: Space.s2) { answers(short: false) }
             }
             .disabled(model.sending)
         }
@@ -68,6 +51,27 @@ struct AskDock: View {
         .transition(.opacity.combined(with: .offset(y: Space.s2)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(question)
+    }
+
+    @ViewBuilder private func answers(short useShort: Bool) -> some View {
+        ForEach(ordered, id: \.id) { option in
+            let role = Role(option.kind)
+            Button {
+                Task {
+                    let taken = await model.answer(ask.id, option: option.id)
+                    // "Always" on a plan also changes the session's mode: say so rather than switch silently.
+                    if taken, ask.plan != nil, role == .allowAlways {
+                        model.showToast(ToastItem("Approved the plan. From now on: \(option.name)"))
+                    }
+                }
+            } label: {
+                Text(useShort ? short(option, role) : title(option, role)).lineLimit(1).fixedSize()
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(CoreButtonStyle(role == .allowOnce ? .prominent : .secondary, size: .large))
+            .modifier(AskKey(role: role))
+            .help(option.name)
+        }
     }
 
     @ViewBuilder private var content: some View {

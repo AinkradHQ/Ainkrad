@@ -305,7 +305,8 @@ enum PermissionLane: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .read: "Read files"
+        // Reads inside the session's folder never ask (the machine answers them), so this lane is only the rest.
+        case .read: "Read outside its folder"
         case .edit: "Edit files"
         case .execute: "Run commands"
         }

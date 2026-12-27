@@ -48,6 +48,9 @@ public struct CoreQuietPicker: View {
             .onHover { hover = $0 }
         }
         .help(help)
+        // VoiceOver read the symbols ("Cpu Chip, Go Down") when a compact picker has no title (2026-12-26 live pass).
+        .accessibilityLabel(help)
+        .accessibilityValue(title)
     }
 }
 

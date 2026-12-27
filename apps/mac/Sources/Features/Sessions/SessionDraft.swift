@@ -53,10 +53,11 @@ struct SessionDraft {
     /// nil (the agent's own first).
     func startMode(in stores: CoreStores) -> String? {
         let offered = modes(in: stores)
-        if let mode, offered.contains(where: { $0.id == mode }) { return mode }
-        if let own = agent(in: stores).flatMap({ preset.modes[$0] }), offered.contains(where: { $0.id == own }) {
-            return own
-        }
+        // A machine's check has no login, so it rarely lists modes: an id this agent gave a session before is sent
+        // as is, and the machine skips it if the agent doesn't offer it (every session started in Manual, 2026-12-26).
+        let ok = { (id: String) in offered.isEmpty || offered.contains { $0.id == id } }
+        if let mode, ok(mode) { return mode }
+        if let own = agent(in: stores).flatMap({ preset.modes[$0] }), ok(own) { return own }
         return preset.mode.pick(in: offered)
     }
 
@@ -70,8 +71,10 @@ struct SessionDraft {
     /// nil (the agent's default).
     func startModel(in stores: CoreStores) -> String? {
         let offered = models(in: stores)
-        if let model, offered.contains(where: { $0.id == model }) { return model }
-        if let own = agent(in: stores).flatMap({ preset.models[$0] }), offered.contains(where: { $0.id == own }) {
+        // As with the mode: the machine checks it against what the agent offers.
+        let ok = { (id: String) in offered.isEmpty || offered.contains { $0.id == id } }
+        if let model, ok(model) { return model }
+        if let own = agent(in: stores).flatMap({ preset.models[$0] }), ok(own) {
             return own
         }
         return preset.model.pick(in: offered)
