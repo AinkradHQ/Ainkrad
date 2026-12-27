@@ -328,6 +328,10 @@ extension UpdatesModel {
                 stores.runners.edit(runner.id) { $0.version = "0.4.2" }
             }
         }
+        if scene == "ready" {
+            // Machines follow Core's own version: one behind it shows the machine's update.
+            stores.runners.edit("m1") { $0.version = "0.4.0" }
+        }
         if scene == "waiting" {
             stores.runners.edit("m1") {
                 $0.version = "0.4.1"
