@@ -183,6 +183,6 @@ public struct CoreDiffCounts: View {
             if removed > 0 { Text("−\(removed)").foregroundStyle(palette.tone(.critical)) }
         }
         .coreFont(size: MacTextSize.meta, weight: .medium, design: .monospaced)
-        .accessibilityLabel("\(added) lines added, \(removed) removed")
+        .accessibilityLabel("\(added) line\(added == 1 ? "" : "s") added, \(removed) removed")
     }
 }
