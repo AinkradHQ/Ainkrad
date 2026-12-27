@@ -89,7 +89,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
             agents,
             slots: slots.and_then(|n| i32::try_from(n).ok()),
             memory_mb: memory_mb.and_then(|n| i32::try_from(n).ok()),
-            last_seen_at: Some(laravel::now().timestamp())
+            last_seen_at: Some(seen_now())
         })
         .await?;
         event_log::append("runner.online", &device.id, device.to_runner(true)).await?;
@@ -115,7 +115,7 @@ pub async fn offline(device: Device) -> laravel::Result<()> {
             return Ok(());
         };
         update!(device {
-            last_seen_at: Some(laravel::now().timestamp())
+            last_seen_at: Some(seen_now())
         })
         .await?;
         event_log::append("runner.offline", &device.id, device.to_runner(false)).await?;
@@ -135,4 +135,11 @@ pub async fn update_state(runner: &str, update: MachineUpdate) -> laravel::Resul
     .await?;
     event_log::append("runner.online", &device.id, device.to_runner(true)).await?;
     Ok(())
+}
+
+/// Now, to the microsecond Postgres keeps: an event built from this device and a later one read back from the
+/// database then carry the same `last_seen_at`, and the app, which keeps the newer copy by that time, takes both.
+fn seen_now() -> laravel::time::Timestamp {
+    let now = laravel::now().timestamp();
+    laravel::time::Timestamp::from_microsecond(now.as_microsecond()).unwrap_or(now)
 }

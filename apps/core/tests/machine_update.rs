@@ -69,6 +69,12 @@ async fn runner(app: &Application, token: &str, id: &str) -> serde_json::Value {
 
 #[laravel::test]
 async fn update_now_asks_the_machine_and_shows_what_it_says(app: Application) {
+    // A time finer than Postgres keeps, as the real clock's is.
+    app.travel_to(
+        "2026-12-27T14:49:25.591543225Z"
+            .parse::<laravel::time::Timestamp>()
+            .unwrap(),
+    );
     let (token, _) = paired(&app, app::models::Kind::App).await;
     let (id, mut from_core, to_core) = linked(&app, "0.0.1", None).await;
 
@@ -110,6 +116,23 @@ async fn update_now_asks_the_machine_and_shows_what_it_says(app: Application) {
         runner(&app, &token, &id).await["update"]["state"] == "failed"
     })
     .await;
+
+    // The app keeps the copy with the newer `last_seen_at`: the hello's event and the update's, read back from the
+    // database, must agree on it, or the app drops the update as older.
+    let events = app.get("/api/events").token(&token).await.json();
+    let seen: Vec<String> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "runner.online" && event["subject"] == id.as_str())
+        .map(|event| event["data"]["last_seen_at"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(seen.len() >= 3, "{seen:?}");
+    let times: Vec<laravel::time::Timestamp> = seen.iter().map(|at| at.parse().unwrap()).collect();
+    assert!(
+        times.windows(2).all(|pair| pair[0] <= pair[1]),
+        "last_seen_at went back: {seen:?}"
+    );
 }
 
 #[laravel::test]
