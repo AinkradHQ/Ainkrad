@@ -146,6 +146,7 @@ struct AinkradMacApp: App {
         }
         #endif
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
+        account.onSignedOut = { [settingsModel] in settingsModel.thisMac.left() }
         let updates = UpdatesModel(stores: account.stores) { [account] in account.connection }
         updates.showToast = { [shell] toast in shell.toast = toast }
         // Back after Core restarted (an update it ran on its own, or a rollback): what it says now.
@@ -153,7 +154,8 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif
-        account.stores.onEvent = { [projects, machines, terminals, hosts, settingsModel] event in
+        account.stores.onEvent = { [account, projects, machines, terminals, hosts, settingsModel] event in
+            account.heard(event)
             projects.heard(event)
             machines.heard(event)
             terminals.heard(event)

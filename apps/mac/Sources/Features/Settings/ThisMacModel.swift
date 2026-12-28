@@ -58,7 +58,6 @@ final class ThisMacModel {
     func disconnect() async {
         do {
             try await context.account.signOut(revoke: true)
-            left()
             context.toast(ToastItem("Disconnected. Setup opens next.", kind: .info))
         } catch {
             context.toast(ToastItem("Unable to disconnect. \(error.line)", kind: .error))
@@ -68,10 +67,10 @@ final class ThisMacModel {
     /// Forget This Core…: signs out here only; nothing on Core is deleted.
     func forget() async {
         try? await context.account.signOut(revoke: false)
-        left()
     }
 
-    private func left() {
+    /// This Mac left its Core, from here or not (`CoreAccount.onSignedOut`): Settings close and Setup starts over.
+    func left() {
         onLeave()
         me = nil
         context.shell.settingsOpen = false

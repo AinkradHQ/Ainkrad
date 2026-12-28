@@ -72,7 +72,7 @@ private struct Glint: View {
     let vertical: Bool
 
     var body: some View {
-        LoopPhase(on: true, leg: .easeInOut(duration: 2.4)) { end in
+        LoopPhase(on: true, leg: .easeInOut(duration: 2.4), every: .seconds(8)) { end in
             GeometryReader { g in
                 let at = end ? 1.1 : -0.2
                 LinearGradient(

@@ -88,7 +88,15 @@ public struct CoreNotice<Action: View>: View {
             action
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(text.isEmpty ? title : "\(title). \(text)")
+        .accessibilityLabel(Self.spoken(title, text))
+    }
+}
+
+extension CoreNotice {
+    /// Title and text read as one: a title that ends its own sentence gets no second period.
+    static func spoken(_ title: String, _ text: String) -> String {
+        guard !text.isEmpty else { return title }
+        return title.last.map { ".?!".contains($0) } == true ? "\(title) \(text)" : "\(title). \(text)"
     }
 }
 

@@ -96,6 +96,28 @@ struct SetupFlowTests {
         #expect(setup.finished)
     }
 
+    @Test func removingThisMacOnCoreForgetsThePairingAtOnce() async throws {
+        let core = FakeCore(["/health": [.health], "/pair/claim": [.claimed], "/runners": [.runners(["studio"])]])
+        let (setup, account, tokens) = make(core)
+        setup.linkText = Self.link
+        await setup.connect()
+        var signedOut = 0
+        account.onSignedOut = { signedOut += 1 }
+        account.heard(try revoked("dev_other"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(account.connection != nil && !tokens.removed)
+        account.heard(try revoked("dev_1"))
+        try await until { account.connection == nil }
+        #expect(tokens.removed && signedOut == 1, "Setup starts over")
+    }
+
+    private func revoked(_ device: String) throws -> Event {
+        try Event(
+            json: Data(
+                #"{"seq":9,"at":"2026-12-10T10:00:00Z","kind":"device.revoked","subject":"\#(device)","data":{}}"#.utf8)
+        )
+    }
+
     @Test func restoreForgetsARevokedTokenAndFlagsAnOldCore() async throws {
         let revoked = FakeCore([
             "/health": [.health], "/me": [.json(401, #"{"error":{"code":"unauthenticated","message":"Revoked."}}"#)],

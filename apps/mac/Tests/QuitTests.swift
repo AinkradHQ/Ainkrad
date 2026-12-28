@@ -163,6 +163,7 @@ struct QuitTests {
         let shown = try #require(panel.shown)
         #expect(shown.level.rawValue > window.level.rawValue)
         #expect(shown.parent === window && shown.frame == window.frame && shown.canBecomeKey)
+        #expect(shown.title == "Quit Ainkrad?", "VoiceOver names the dialog by its title")
         // It follows the window as it resizes.
         window.setFrame(CGRect(x: -20_000, y: -20_000, width: 1200, height: 800), display: false)
         #expect(await until { shown.frame == window.frame })
