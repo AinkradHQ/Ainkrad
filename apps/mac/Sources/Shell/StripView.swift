@@ -26,8 +26,10 @@ struct StripView: View {
                     window(
                         item.app, frame: frame, scale: zoom(layout), tiled: tiled(item.app, layout, width: g.size.width)
                     )
-                    // A window on another page, or under a full-screen one, runs no loops.
+                    // A window on another page, or under a full-screen one, runs no loops and takes no pointer: every
+                    // mouse move hit-tested the hover areas of every window on the strip (2026-12-28 trace).
                     .corePausesLoops(!seen(item.app, frame, layout, width: g.size.width))
+                    .allowsHitTesting(seen(item.app, frame, layout, width: g.size.width))
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)

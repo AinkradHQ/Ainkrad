@@ -57,8 +57,10 @@ struct MainWindow: NSViewRepresentable {
     /// system's own lights (`FullScreenLights`) where they sit in a window. Menu commands stay on their shortcuts.
     /// Re-applied on every activation, because the options only hold while the app is frontmost.
     @MainActor private static func hideChrome(_ window: NSWindow) {
-        guard window.styleMask.contains(.fullScreen) else { return }
-        NSApp.presentationOptions = [.fullScreen, .hideDock, .hideMenuBar]
+        let hidden: NSApplication.PresentationOptions = [.fullScreen, .hideDock, .hideMenuBar]
+        // Set only when they differ: each set is a screen change, and SwiftUI lays the whole window out again for it.
+        guard window.styleMask.contains(.fullScreen), NSApp.presentationOptions != hidden else { return }
+        NSApp.presentationOptions = hidden
     }
 
     @MainActor fileprivate static func attach(_ window: NSWindow) {
