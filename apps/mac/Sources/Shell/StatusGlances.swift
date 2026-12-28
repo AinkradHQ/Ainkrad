@@ -48,12 +48,13 @@ struct RunningGlance: View {
     }
 }
 
-/// The Core: its state, address and version.
+/// The Core: its state, address and version; with an update around, one line about it and its one action.
 struct CoreGlance: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(UpdatesModel.self) private var updates
 
     var body: some View {
-        GlancePanel(title: shell.coreName.map { "\($0) Core" } ?? "Core", width: 280) {
+        GlancePanel(title: shell.coreName.map { "\($0) Core" } ?? "Core", width: 300) {
             GlanceRow("Status") {
                 HStack(spacing: 6) {
                     StatusDot(color: shell.link.color)
@@ -62,7 +63,84 @@ struct CoreGlance: View {
             }
             if let address = shell.coreAddress { GlanceRow("Address") { Text(address).textSelection(.enabled) } }
             if let version = shell.coreVersion { GlanceRow("Version") { Text(version) } }
+            if let update = UpdateGlance(updates) {
+                UpdateBlock(update: update)
+                GlanceButton("Open Updates", symbol: "arrow.down.circle") {
+                    shell.openMenu = nil
+                    shell.settings.open(.general, tab: .updates)
+                    if !shell.settingsOpen { shell.go(.settings) }
+                }
+            }
         }
+    }
+}
+
+/// What the top bar says about updates: nil when everything is up to date.
+struct UpdateGlance {
+    enum Action { case update, retry, restart, none }
+    let mark: Color
+    let label: String
+    let title: String
+    let line: String
+    let action: Action
+
+    @MainActor init?(_ updates: UpdatesModel) {
+        let target = updates.target ?? ""
+        let ready = updates.ready
+        if let failed = updates.failed {
+            (mark, label, action) = (GlassInk.red, "the update didn't finish", .retry)
+            (title, line) = ("\(failed.name) didn't update", updates.failure(failed))
+        } else if updates.updating {
+            (mark, label, action) = (GlassInk.amber, "updating to \(target)", .none)
+            (title, line) = ("Updating to \(target)", "Core first, then machines, then this app.")
+        } else if !ready.isEmpty {
+            (mark, label, action) = (GlassInk.primary, "\(target) is ready", .update)
+            (title, line) = ("Ainkrad \(target) is ready", "For \(UpdatesModel.names(ready))")
+        } else if updates.parts.contains(where: { $0.state == .restart }) {
+            (mark, label, action) = (GlassInk.primary, "restart to finish the update", .restart)
+            (title, line) = ("Restart to finish", "This app finishes when it restarts.")
+        } else {
+            return nil
+        }
+    }
+}
+
+/// The update's line and its one action, in a well under the Core's rows.
+private struct UpdateBlock: View {
+    let update: UpdateGlance
+    @Environment(UpdatesModel.self) private var updates
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(update.title).coreFont(size: MacTextSize.body, weight: .semibold)
+            Text(update.line).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary).lineLimit(2)
+            HStack(spacing: Space.s2) {
+                Spacer(minLength: 0)
+                if update.action == .update, updates.release != nil {
+                    Button("What's New") { updates.showingNews = true }.buttonStyle(CoreButtonStyle(.plain))
+                }
+                switch update.action {
+                case .update:
+                    Button(updates.readyCount > 1 ? "Update All" : "Update") { Task { await updates.updateAll() } }
+                        .buttonStyle(CoreButtonStyle(.prominent))
+                case .retry:
+                    Button("Try Again") {
+                        guard let part = updates.failed else { return }
+                        Task { await updates.retry(part) }
+                    }
+                    .buttonStyle(CoreButtonStyle(.prominent))
+                case .restart:
+                    Button("Restart Ainkrad") { updates.app.restart() }.buttonStyle(CoreButtonStyle(.prominent))
+                case .none:
+                    CoreBusyBar().frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.top, Space.s2)
+        }
+        .padding(Space.s3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GlassInk.well, in: coreShape(Radius.control))
+        .padding(.top, Space.s2)
     }
 }
 

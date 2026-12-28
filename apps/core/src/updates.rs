@@ -135,27 +135,42 @@ pub fn tick() {
     });
 }
 
-/// The look when it is due, then the install when it can run on its own.
+/// The look when it is due, then the install when it can run on its own: every minute, so a release
+/// found earlier installs soon after updates are turned on, or once the AI Sessions finish.
 async fn daily() -> laravel::Result<()> {
     let last = last()
         .await?
         .map(|look| (look.at.as_second(), look.error.is_none()));
-    if due(laravel::now().timestamp().as_second(), last) {
-        check_and_install().await?;
+    let now = if due(laravel::now().timestamp().as_second(), last) {
+        check().await?
+    } else {
+        state().await?
+    };
+    if on_its_own(&now) && quiet().await? {
+        install().await?;
     }
     Ok(())
 }
 
-async fn check_and_install() -> laravel::Result<()> {
-    let now = check().await?;
-    let quiet = !Session::query()
+/// Automatic, installable and newer, not running already, and not a release that failed here: that
+/// one waits for Try Again, or it would back up, fail and roll back every minute.
+fn on_its_own(now: &Updates) -> bool {
+    let Some(release) = &now.available else {
+        return false;
+    };
+    let busy_or_failed = now.run.as_ref().is_some_and(|run| {
+        run.state == UpdateState::Running
+            || (run.state == UpdateState::Failed && run.version == release.version)
+    });
+    now.auto && now.installable && !busy_or_failed
+}
+
+/// No AI Session is starting, working or asking.
+async fn quiet() -> laravel::Result<bool> {
+    Ok(!Session::query()
         .filter(Session::state.is_in(State::BUSY))
         .exists()
-        .await?;
-    if now.auto && now.installable && now.available.is_some() && quiet {
-        install().await?;
-    }
-    Ok(())
+        .await?)
 }
 
 /// Due with no look yet, a day after a good one, or an hour after a failed one.
@@ -257,7 +272,9 @@ fn failed(error: impl std::fmt::Display) -> laravel::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY, RETRY, due};
+    use ainkrad_protocol::api::{Release, UpdateRun, UpdateState, Updates};
+
+    use super::{DAY, RETRY, due, on_its_own};
 
     #[test]
     fn looks_daily_and_retries_hourly() {
@@ -266,5 +283,62 @@ mod tests {
         assert!(due(DAY, Some((0, true))));
         assert!(!due(RETRY - 1, Some((0, false))));
         assert!(due(RETRY, Some((0, false))));
+    }
+
+    #[test]
+    fn installs_on_its_own_only_what_can_and_never_twice() {
+        let run = |state, version: &str| {
+            Some(UpdateRun {
+                state,
+                version: version.into(),
+                step: None,
+                error: None,
+                at: laravel::time::Timestamp::UNIX_EPOCH,
+            })
+        };
+        let ready = Updates {
+            current: "0.1.0".into(),
+            available: Some(Release {
+                version: "0.1.1".into(),
+                notes: String::new(),
+            }),
+            checked_at: None,
+            check_error: None,
+            auto: true,
+            installable: true,
+            run: None,
+        };
+        assert!(on_its_own(&ready));
+        assert!(!on_its_own(&Updates {
+            auto: false,
+            ..ready.clone()
+        }));
+        assert!(!on_its_own(&Updates {
+            installable: false,
+            ..ready.clone()
+        }));
+        assert!(!on_its_own(&Updates {
+            available: None,
+            ..ready.clone()
+        }));
+        assert!(!on_its_own(&Updates {
+            run: run(UpdateState::Running, "0.1.1"),
+            ..ready.clone()
+        }));
+        assert!(!on_its_own(&Updates {
+            run: run(UpdateState::Failed, "0.1.1"),
+            ..ready.clone()
+        }));
+        assert!(
+            on_its_own(&Updates {
+                run: run(UpdateState::Failed, "0.1.0"),
+                ..ready.clone()
+            }),
+            "a newer release after a failure"
+        );
+        assert!(on_its_own(&Updates {
+            run: run(UpdateState::Done, "0.1.0"),
+            ..ready
+        }));
     }
 }

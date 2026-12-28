@@ -55,6 +55,7 @@ async fn linked(app: &Application, token: &str) -> Socket {
         memory_mb: None,
         terminals: vec![],
         api: None,
+        update: None,
     };
     up(&mut socket, serde_json::to_value(hello).unwrap()).await;
     assert!(matches!(next(&mut socket).await, Down::Welcome { .. }));

@@ -86,19 +86,24 @@ impl Manifest {
     }
 }
 
-/// True when `version` is newer than `current` (both `major.minor.patch`).
+/// True when `version` is newer than `current` (both `major.minor.patch`); a pre-release
+/// (`0.2.0-dev`) is older than its release.
 pub fn newer(version: &str, current: &str) -> bool {
-    parts(version) > parts(current)
+    order(version) > order(current)
 }
 
-/// `major.minor.patch` as numbers; anything after a `-` or `+`, or not a number, counts as 0.
-fn parts(version: &str) -> [u64; 3] {
-    let core = version.split(['-', '+']).next().unwrap_or_default();
+/// `major.minor.patch` as numbers (a missing or odd part counts as 0), then whether it is a
+/// release: build metadata after `+` is ignored, anything after `-` makes it a pre-release.
+fn order(version: &str) -> ([u64; 3], bool) {
+    let version = version.split('+').next().unwrap_or_default();
+    let (core, pre) = version
+        .split_once('-')
+        .map_or((version, false), |(core, _)| (core, true));
     let mut out = [0; 3];
     for (slot, part) in out.iter_mut().zip(core.split('.')) {
         *slot = part.parse().unwrap_or(0);
     }
-    out
+    (out, !pre)
 }
 
 /// SHA-256 of `bytes`, lowercase hex, as `sha256sum` writes it.

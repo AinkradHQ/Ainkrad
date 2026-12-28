@@ -6,7 +6,6 @@
 
 use std::time::Duration;
 
-use ainkrad_protocol::api::{MachineUpdate, MachineUpdateState};
 use ainkrad_protocol::link::Down;
 
 use crate::config::core::Core;
@@ -36,7 +35,8 @@ pub async fn due(runner: &str) -> laravel::Result<Option<Down>> {
 }
 
 /// Update Now: asks the linked machine to update to Core's version; with `now`, without waiting
-/// for its AI Sessions.
+/// for its AI Sessions. The machine says how it goes (`runner.update`); a machine from before
+/// updates existed ignores the ask and shows none.
 pub async fn ask(device: &Device, now: bool) -> laravel::Result<()> {
     if !behind(device) {
         return Err(problem(409, "This machine is on Core's version already."));
@@ -45,16 +45,7 @@ pub async fn ask(device: &Device, now: bool) -> laravel::Result<()> {
     if !hub.send(&device.id, frame(now)).await {
         return Err(problem(503, "That machine isn't connected."));
     }
-    let waiting = MachineUpdate {
-        state: if now {
-            MachineUpdateState::Installing
-        } else {
-            MachineUpdateState::Waiting
-        },
-        version: CORE.to_owned(),
-        error: None,
-    };
-    crate::hub::update_state(&device.id, waiting).await
+    Ok(())
 }
 
 const CORE: &str = env!("CARGO_PKG_VERSION");

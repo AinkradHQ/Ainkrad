@@ -53,9 +53,6 @@ enum Prefs {
     /// Quitting asks "Quit Ainkrad?" first (its "Don't ask again" turns this off).
     static let confirmQuit = Pref(key: "mac.general.confirmQuit", initial: true)
 
-    /// Check for updates automatically: kept for Sparkle, which reads it from the first release (E4).
-    static let autoUpdate = Pref(key: "mac.updates.auto", initial: true)
-
     // MARK: AI Sessions
 
     static let agent = Pref(key: "mac.sessions.agent", initial: "claude")

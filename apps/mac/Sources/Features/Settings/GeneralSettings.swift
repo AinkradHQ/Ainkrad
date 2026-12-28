@@ -2,18 +2,22 @@ import AinkradUI
 import ServiceManagement
 import SwiftUI
 
-/// General: This Core, its Backups, Startup, Notifications and Updates; most with a live picture (the mockup's
-/// `generalHTML`).
+/// General, in tabs (Ahmed, 2026-12-27: tabs, not one long page): This Mac (This Core, its Backups and Startup),
+/// Notifications, and Updates; most with a live picture (the mockup's `generalHTML`).
 struct GeneralSettings: View {
+    let tab: SettingsTab
     @Environment(SettingsModel.self) private var model
 
     var body: some View {
         VStack(spacing: Space.s4) {
-            ThisCoreSection()
-            BackupsSection(model: model.backups)
-            StartupSection()
-            NotificationsSection()
-            UpdatesSection()
+            switch tab {
+            case .notifications: NotificationsSection()
+            case .updates: UpdatesSettings()
+            default:
+                ThisCoreSection()
+                BackupsSection(model: model.backups)
+                StartupSection()
+            }
         }
     }
 }
@@ -187,7 +191,7 @@ private struct StartupSection: View {
 private struct NotificationsSection: View {
     var body: some View {
         GlassSection(
-            "Notifications", sub: "When Ainkrad tells you about an AI Session", symbol: "bell", hue: .accent, index: 3
+            "Notifications", sub: "When Ainkrad tells you about an AI Session", symbol: "bell", hue: .accent, index: 0
         ) {
             VStack(alignment: .leading, spacing: Space.s1) {
                 AlertSwitches(kinds: [.needsYou, .finished, .failed])
@@ -254,32 +258,6 @@ extension Prefs.Alert {
         case .machineOffline: .init(title: "lab-box went offline", line: "2 AI Sessions paused", tone: .critical)
         case .agentLoggedOut:
             .init(title: "Codex stopped working", line: "on lab-box · see why in Machines", tone: .caution)
-        }
-    }
-}
-
-// MARK: Updates
-
-private struct UpdatesSection: View {
-    @AppStorage(Prefs.autoUpdate) private var auto: Bool
-    @Environment(ShellModel.self) private var shell
-
-    var body: some View {
-        GlassSection("Updates", sub: "New versions of the app", symbol: "arrow.down.to.line", hue: .accent, index: 4) {
-            CorePreviewSplit {
-                // Kept for Sparkle, which reads it from the first release (E4).
-                SwitchLine(
-                    title: "Check for updates automatically", sub: "Once a day, from the first release", isOn: $auto)
-                CoreSettingLine("Version \(AppVersion.text)", sub: "Updates arrive with the first release.") {
-                    Button("Check Now") {
-                        // Nothing to ask yet: there is nowhere to look until the first release.
-                        shell.toast = ToastItem("Updates arrive with the first release.", kind: .info)
-                    }
-                    .buttonStyle(CoreButtonStyle(.secondary))
-                }
-            } preview: {
-                VersionPreview(version: "\(AppVersion.short) · build \(AppVersion.build)", auto: auto)
-            }
         }
     }
 }

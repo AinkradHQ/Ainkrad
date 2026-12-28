@@ -126,7 +126,7 @@ extension LiveStore.Rules where Record == SshKey {
 
 /// Core's live records for one connection: what every screen lists. Load once, then feed it the event stream; a
 /// `.resync` reloads everything.
-@MainActor
+@MainActor @Observable
 public final class CoreStores {
     public let sessions = LiveStore(.sessions)
     public let projects = LiveStore(.projects)
@@ -149,7 +149,10 @@ public final class CoreStores {
     public private(set) var reachable: Bool?
 
     /// Hears every event after the stores took it, for the few that no store keeps (`github.logged_in`).
-    public var onEvent: (@MainActor (Event) -> Void)?
+    @ObservationIgnored public var onEvent: (@MainActor (Event) -> Void)?
+    /// Hears the live link come up again, after Core restarted or the network came back: what it missed isn't
+    /// always an event (Core's own update state is a file on its server).
+    @ObservationIgnored public var onLinkUp: (@MainActor () -> Void)?
 
     public init() {}
 
@@ -248,7 +251,9 @@ public final class CoreStores {
             case .event(let event):
                 apply(event)
                 reload = Part.reloaded(by: event.kind)
-            case .link(let up): reachable = up
+            case .link(let up):
+                reachable = up
+                if up { onLinkUp?() }
             }
             if pending == nil { pending = await first.value }
             // ponytail: one reload per Lore event; coalesce them if a busy note makes the lists lag.

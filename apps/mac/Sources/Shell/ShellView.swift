@@ -13,11 +13,13 @@ struct ShellView: View {
     @Environment(SetupModel.self) private var setup
     @Environment(LockModel.self) private var lock
     @Environment(HostsModel.self) private var hostsModel
+    @Environment(UpdatesModel.self) private var updatesModel
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         @Bindable var shell = shell
         @Bindable var hosts = hostsModel
+        @Bindable var updates = updatesModel
         ZStack(alignment: .top) {
             StripView()
             // An open dropdown dims the screen behind it (the top bar stays clear); a click on it closes the dropdown.
@@ -39,6 +41,10 @@ struct ShellView: View {
         // stay above them.
         // Connect can start from anywhere (Terminals, the launcher), so the fingerprint card hangs here.
         .coreModal(item: $hosts.fingerprints) { _ in FingerprintSheet() }
+        // What's New opens from the update toast too, wherever it shows.
+        .coreModal(isPresented: $updates.showingNews) {
+            if let release = updates.release { WhatsNewSheet(release: release) { updates.showingNews = false } }
+        }
         .coreModalHost(dim: Scrim.modal) { shell.modalOpen = $0 }
         .overlay {
             if shell.launcherOpen { LauncherOverlay() }

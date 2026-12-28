@@ -83,9 +83,14 @@ fn newer_compares_numbers_not_text() {
     manifest.version = "0.10.0".into();
     assert!(manifest.newer_than("0.9.9"), "0.10 is after 0.9");
     assert!(
-        !manifest.newer_than("0.10.0-dev"),
-        "a build suffix is ignored: the same version"
+        manifest.newer_than("0.10.0-dev"),
+        "a pre-release is older than its release"
     );
+    assert!(
+        !manifest.newer_than("0.10.0+abc123"),
+        "build metadata is ignored"
+    );
+    assert!(!manifest.newer_than("0.10"), "a missing part counts as 0");
 }
 
 #[test]

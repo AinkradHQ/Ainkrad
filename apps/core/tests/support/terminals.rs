@@ -119,6 +119,7 @@ pub fn machine_from(
             memory_mb: None,
             terminals: marks.marks(),
             api: None,
+            update: None,
         };
         let _ = link::run(&credentials, hello, down, up, FAST).await;
         frames.abort();

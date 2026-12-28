@@ -4,13 +4,13 @@
 //! release key and installed as any update is (backup, swap, migrate, check, put back on failure).
 //! How it goes is written beside the request, for Core to show after the restart.
 
+use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 
 use ainkrad_protocol::api::{UpdateRun, UpdateState};
 use ainkrad_runner::{Error, Result, release};
 
-use super::files::{CLI, ENV, setting, with_setting};
+use super::files::{CLI, ENV, UNIT, setting, with_setting};
 use super::release::build;
 use super::system::{Steps, fail, io, owner, read, ready, remove, run, works, write};
 use super::unpack_in;
@@ -77,54 +77,92 @@ pub fn latest(dry: bool) -> Result<()> {
     ready("update")?;
     // Gone first, so a request that fails never fires the path unit again.
     let _ = remove(REQUEST);
+    // Core wrote "running" when it asked, so every way out of here says how it ended; the version
+    // is the one Core asked for until the manifest names it.
+    let version = RefCell::new(asked().unwrap_or_default());
+    let result = install_latest(dry, &version);
+    let version = version.into_inner();
+    if !dry {
+        match &result {
+            Ok(()) => status(UpdateState::Done, &version, None, None),
+            Err(error) => status(UpdateState::Failed, &version, None, Some(error.to_string())),
+        }
+    }
+    result
+}
+
+fn install_latest(dry: bool, version: &RefCell<String>) -> Result<()> {
     // Where Core looks (`UPDATES_URL`), so this installs the release Core found; GitHub's when unset.
     let base = read(ENV)?
         .and_then(|env| setting(&env, "UPDATES_URL"))
         .filter(|url| !url.is_empty())
         .unwrap_or_else(release::base);
     let manifest = release::latest(&base).map_err(Error::Cli)?;
-    let current = build(Path::new(super::BIN)).unwrap_or_default();
-    let current = current.split_whitespace().next().unwrap_or_default();
-    if !manifest.newer_than(current) {
+    let installed = || build(Path::new(super::BIN)).unwrap_or_default();
+    let current = installed();
+    let current = current
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    if !manifest.newer_than(&current) {
+        *version.borrow_mut() = current.clone();
+        // Run once by hand on a server set up before Core could update itself, it sets that up.
+        let steps = Steps::new(dry);
+        if set_up(&steps)? {
+            steps.step("restart Core with its new setting", || {
+                run("systemctl", &["restart", UNIT]).map(drop)
+            })?;
+        }
         println!("Core {current} is the newest release.");
         return Ok(());
     }
-    let version = manifest.version.clone();
-    let say = Rc::new(move |state, step: Option<&str>, error: Option<String>| {
-        if dry {
-            return;
+    *version.borrow_mut() = manifest.version.clone();
+    let wanted = manifest.version.clone();
+    let say = move |step: &str| {
+        if !dry {
+            status(UpdateState::Running, &wanted, Some(step), None);
         }
-        let run = UpdateRun {
-            state,
-            version: version.clone(),
-            step: step.map(str::to_owned),
-            error,
-            at: jiff::Timestamp::now(),
-        };
-        // Core shows it; an update never fails because it couldn't be shown.
-        if let Ok(json) = serde_json::to_string(&run) {
-            let _ = write(STATUS, &json, 0o644, None);
-        }
-    });
-    say(UpdateState::Running, Some("download the new version"), None);
-    let result = (|| {
-        let name =
-            release::asset().map_or_else(|| fail("There is no build for this server."), Ok)?;
-        let bytes = release::fetch(&base, &manifest, &name).map_err(Error::Cli)?;
-        let tarball = unpack_in(dry).join(format!(".download-{}.tar.gz", std::process::id()));
-        std::fs::write(&tarball, bytes).map_err(|source| io(&tarball, source))?;
-        let report = Rc::clone(&say);
-        let steps =
-            Steps::new(dry).reporting(move |what| report(UpdateState::Running, Some(what), None));
-        let done = update_with(&tarball, &steps);
-        let _ = std::fs::remove_file(&tarball);
-        done
-    })();
-    match &result {
-        Ok(()) => say(UpdateState::Done, None, None),
-        Err(error) => say(UpdateState::Failed, None, Some(error.to_string())),
+    };
+    say("download the new version");
+    let name = release::asset().map_or_else(|| fail("There is no build for this server."), Ok)?;
+    let bytes = release::fetch(&base, &manifest, &name).map_err(Error::Cli)?;
+    let tarball = unpack_in(dry).join(format!(".download-{}.tar.gz", std::process::id()));
+    std::fs::write(&tarball, bytes).map_err(|source| io(&tarball, source))?;
+    let done = update_with(&tarball, &Steps::new(dry).reporting(say));
+    let _ = std::fs::remove_file(&tarball);
+    done?;
+    // A release whose Core says another version would look newer every day: it isn't a success.
+    let now = installed();
+    if !dry && now.split_whitespace().next() != Some(manifest.version.as_str()) {
+        return fail(format!(
+            "The release says {}, but the Core it installed is {now}.",
+            manifest.version
+        ));
     }
-    result
+    Ok(())
+}
+
+/// The version Core asked for, from the "running" status it wrote.
+fn asked() -> Option<String> {
+    let text = read(STATUS).ok().flatten()?;
+    serde_json::from_str::<UpdateRun>(&text)
+        .ok()
+        .map(|run| run.version)
+}
+
+/// Writes how the update goes, for Core to show; an update never fails because it couldn't be shown.
+fn status(state: UpdateState, version: &str, step: Option<&str>, error: Option<String>) {
+    let run = UpdateRun {
+        state,
+        version: version.to_owned(),
+        step: step.map(str::to_owned),
+        error,
+        at: jiff::Timestamp::now(),
+    };
+    if let Ok(json) = serde_json::to_string(&run) {
+        let _ = write(STATUS, &json, 0o644, None);
+    }
 }
 
 fn service_unit() -> String {

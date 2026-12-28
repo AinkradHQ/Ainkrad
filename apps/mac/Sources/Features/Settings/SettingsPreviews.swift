@@ -109,25 +109,6 @@ struct BannerPreview: View {
     }
 }
 
-/// Updates: the version as a chip, and how it will be checked.
-struct VersionPreview: View {
-    let version: String
-    let auto: Bool
-
-    var body: some View {
-        HStack(spacing: Space.s1h) {
-            StatusDot(color: GlassInk.tertiary, size: Space.s1h)
-            CoreSwapText(version)
-        }
-        .coreFont(size: MacTextSize.detail, weight: .medium)
-        .foregroundStyle(GlassInk.primary)
-        .padding(.horizontal, Space.s2)
-        .frame(height: Space.s6)
-        .background(GlassInk.well, in: coreShape(Radius.chip))
-        CorePreviewNote(auto ? "Checks once a day" : "Checks when you ask")
-    }
-}
-
 // MARK: Appearance
 
 /// The Look card's mini desktop: a window over the wallpaper that re-themes, with the accent on its selection and

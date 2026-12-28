@@ -30,7 +30,12 @@ fn main() -> ExitCode {
     let Err(error) = run(Cli::parse()) else {
         return ExitCode::SUCCESS;
     };
-    eprintln!("error: {error}");
+    // Not a failure: the machine stops so its service starts the new version (the exit code does that).
+    if matches!(error, Error::Updated) {
+        eprintln!("{error}");
+    } else {
+        eprintln!("error: {error}");
+    }
     match error {
         // The service manager should not restart a machine Core removed. launchd can't skip one
         // exit code, so under it that exit is a clean one.

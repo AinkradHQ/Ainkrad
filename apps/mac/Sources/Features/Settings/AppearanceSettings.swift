@@ -22,10 +22,7 @@ struct AppearanceSettings: View {
     let tab: SettingsTab
 
     var body: some View {
-        switch tab {
-        case .look: LookTab()
-        case .wallpaper: WallpaperTab()
-        }
+        if tab == .wallpaper { WallpaperTab() } else { LookTab() }
     }
 }
 

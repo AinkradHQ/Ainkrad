@@ -11,7 +11,7 @@ struct SettingsNavigatorTests {
 
     @Test func startsOnGeneral() {
         let navigator = SettingsNavigator(defaults: defaults())
-        #expect(navigator.page == .general && navigator.tab == nil)
+        #expect(navigator.page == .general && navigator.tab == .thisMac)
     }
 
     @Test func aPageWithTabsShowsItsFirstUntilOneIsPicked() {

@@ -72,6 +72,7 @@ fn hello() -> Up {
         memory_mb: None,
         terminals: vec![],
         api: None,
+        update: None,
     }
 }
 
