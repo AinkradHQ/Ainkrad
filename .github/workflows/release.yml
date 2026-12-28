@@ -166,6 +166,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       IDENTITY: Ainkrad Code Signing
       ZIP: Ainkrad-macos-arm64.zip
+      # The release tool (packages/rust/update/examples/release.rs) and, under $HOME, the release key it signs with.
+      RELEASE: cargo run -q --release --locked --manifest-path config/rust/Cargo.toml -p ainkrad-update --example release --
+      RELEASE_KEY: .config/ainkrad-release/update.key
     steps:
       - uses: actions/checkout@v7
 
@@ -175,8 +178,7 @@ jobs:
       - name: Build, sign and zip
         run: |
           version="${GITHUB_REF_NAME#v}"
-          release() { cargo run -q --release --locked --manifest-path config/rust/Cargo.toml -p ainkrad-update --example release -- "$@"; }
-          build="$(release build-number "$version")"
+          build="$($RELEASE build-number "$version")"
           make -C apps/mac generate
           xcodebuild -project apps/mac/AinkradMac.xcodeproj -scheme AinkradMac -configuration Release \
             -destination 'platform=macOS,arch=arm64' -derivedDataPath build/mac -skipPackagePluginValidation -quiet \
@@ -188,7 +190,8 @@ jobs:
           plist="$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml" "$plist"
           /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $(cat packages/rust/update/src/release-key.pub)" "$plist"
-          if security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\""; then sign="$IDENTITY"; else
+          # Without -v: that lists only identities macOS trusts, and a self-made certificate isn't one.
+          if security find-identity -p codesigning | grep -qF "\"$IDENTITY\""; then sign="$IDENTITY"; else
             echo "::warning::No \"$IDENTITY\" certificate in this Mac's Keychain: the app is signed ad hoc, and macOS asks for its permissions again after each update."
             sign=-
           fi
@@ -203,7 +206,7 @@ jobs:
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" "$ZIP"
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
-          release appcast "$HOME/.config/ainkrad-release/update.key" "$version" "$ZIP" \
+          $RELEASE appcast "$HOME/$RELEASE_KEY" "$version" "$ZIP" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$ZIP" notes.md
 
       - name: Add it to the release
@@ -213,37 +216,14 @@ jobs:
           { cat others.sums; shasum -a 256 "$ZIP"; } > SHA256SUMS && cat SHA256SUMS
           gh release upload "$GITHUB_REF_NAME" "$ZIP" appcast.xml SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
-      - name: Clean up
-        if: always()
-        run: rm -rf build/mac "$ZIP" appcast.xml notes.md SHA256SUMS others.sums
-
-  # Last, once every file is up: latest.json (the version, its API and every file's SHA-256) and its
-  # ed25519 signature, which Core, machines and the Mac app check before they install an update; then the
-  # draft is published as the latest release.
-  # On the owner's Mac, where the release key lives (~/.config/ainkrad-release/update.key).
-  manifest:
-    name: Sign the manifest
-    needs: mac-app
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: [self-hosted, ainkrad-mac]
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    env:
-      CARGO_BUILD_JOBS: 2
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Pinned Rust
-        run: echo "RUSTUP_TOOLCHAIN=$(grep -E '^channel' config/rust/rust-toolchain.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
-
-      - name: latest.json and its signature
+      # Last, once every file is up: latest.json (the version and every file's SHA-256) and its ed25519 signature,
+      # which Core, machines and the Mac app check before they install an update; then the draft goes public.
+      - name: Sign the manifest and publish
         run: |
-          mkdir signed && cd signed
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
-          cargo run --release --locked --manifest-path ../config/rust/Cargo.toml -p ainkrad-update --example release -- \
-            sign "$HOME/.config/ainkrad-release/update.key" "${GITHUB_REF_NAME#v}" SHA256SUMS notes.md
+          $RELEASE sign "$HOME/$RELEASE_KEY" "${GITHUB_REF_NAME#v}" SHA256SUMS notes.md
           gh release upload "$GITHUB_REF_NAME" latest.json latest.json.sig --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      - name: Clean up
+        if: always()
+        run: rm -rf build/mac "$ZIP" appcast.xml notes.md SHA256SUMS others.sums latest.json latest.json.sig
