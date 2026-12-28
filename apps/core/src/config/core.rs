@@ -30,6 +30,21 @@ pub struct Core {
     /// `ainkrad core install` sets it, with the service that acts on it. Empty: not available.
     #[env("MACHINE_HERE_FILE", default = "")]
     pub machine_here_file: String,
+    /// Where Core leaves an update request for its server's update service (`POST /updates`);
+    /// the service writes how it went beside it. `ainkrad core install` sets it, with the
+    /// service. Empty: this server doesn't update itself.
+    #[env("UPDATE_REQUEST_FILE", default = "")]
+    pub update_request_file: String,
+    /// Where releases are: `latest.json` and its signature are read from here.
+    #[env(
+        "UPDATES_URL",
+        default = "https://github.com/AinkradHQ/Ainkrad/releases/latest/download"
+    )]
+    pub updates_url: String,
+    /// The public key releases are signed with (ed25519, base64). Empty: the one built into
+    /// Ainkrad. Only tests and a test release set it.
+    #[env("UPDATE_KEY", default = "")]
+    pub update_key: String,
     /// The UTC hour (0-23) of the daily backup; 24 or more turns it off.
     #[env("BACKUP_HOUR", default = 3)]
     pub backup_hour: u32,

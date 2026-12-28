@@ -16,6 +16,8 @@ name = "app"
 [dependencies]
 ainkrad-lore = { path = "../../packages/rust/lore" }
 ainkrad-protocol = { path = "../../packages/rust/protocol" }
+# Releases: the signed manifest Core checks before it asks for an update.
+ainkrad-update = { path = "../../packages/rust/update" }
 # The machine link is a raw WebSocket (spike M0-5); the framework serves axum handlers.
 axum = { version = "0.8", features = ["ws"] }
 futures-util = "0.3"

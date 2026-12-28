@@ -144,6 +144,82 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: { code: server_error, message: "Couldn't back up: pg_dump isn't installed on the Core box. Install the PostgreSQL client tools, or set PG_DUMP." } }
 
+  /updates:
+    get:
+      operationId: getUpdates
+      tags: [System and pairing]
+      summary: Core's version, the newest signed release, and how Core's last update went (app tokens only)
+      description: |
+        Core looks for a new release once a day and on `POST /updates/check`: `latest.json` from the release, checked
+        against the release key built into Core. `available` is there only when that release is newer than Core.
+        `run` is written by the server's update service and survives the restart an update causes; while it is
+        `running`, poll this.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+              example:
+                current: "0.1.0"
+                available: { version: "0.1.1", notes: "Updates install themselves." }
+                checked_at: "2026-12-27T03:00:00Z"
+                auto: true
+                installable: true
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    patch:
+      operationId: updateUpdates
+      tags: [System and pairing]
+      summary: Turn automatic updates on or off (app tokens only)
+      description: On (the default), a newer release installs on its own when no AI Session is working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatesPatch" }
+            example: { auto: false }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      operationId: installUpdate
+      tags: [System and pairing]
+      summary: Install the available release on Core's server now (app tokens only)
+      description: |
+        Leaves a request for the server's update service (`ainkrad core update --latest`, as root): download, check,
+        back up, swap, migrate, restart, and the version before put back if the new one doesn't answer. Core
+        restarts on the way; `run` in `GET /updates` says how it went.
+      responses:
+        "202":
+          description: Asked; the update runs on the server
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: Nothing newer, an update already running, or a server without the update service
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "Core is the newest release." } }
+  /updates/check:
+    post:
+      operationId: checkUpdates
+      tags: [System and pairing]
+      summary: Look for a new release now (app tokens only)
+      description: A look that fails answers 200 too, with `check_error`.
+      responses:
+        "200":
+          description: Looked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
   /devices:
     get:
       operationId: listDevices
@@ -586,6 +662,41 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
         "504": { $ref: "#/components/responses/RunnerTimeout" }
+
+  /runners/{id}/update:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: upgradeRunner
+      tags: [Machines]
+      summary: Update the machine to Core's version now
+      description: |
+        Machines follow Core: with automatic updates on, Core asks each machine behind it shortly after it links and
+        hourly; this asks at once. The machine downloads its build of Core's version, checks it against the release
+        key, swaps it in when no AI Session runs there (at once with `now`, which stops them) and restarts. It says how
+        it goes in `update` (watch `runner.online`); its next hello carries the new version, which clears `update`.
+        A machine inside the Mac app answers `with_app`: the app updates it.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                now: { type: boolean, default: false, description: "Don't wait for the AI Sessions running there" }
+      responses:
+        "202":
+          description: Asked; the machine with `update` set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Runner" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The machine is on Core's version already
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "This machine is on Core's version already." } }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /logins:
     get:
@@ -2390,6 +2501,39 @@ components:
         hour: { type: integer, description: "The UTC hour of the daily backup; 24 or more: no daily backup" }
         backups: { type: array, items: { $ref: "#/components/schemas/CoreBackup" }, description: "Newest first" }
         last: { $ref: "#/components/schemas/BackupRun" }
+    Updates:
+      type: object
+      required: [current, auto, installable]
+      properties:
+        current: { type: string, description: "Core's version" }
+        available: { $ref: "#/components/schemas/Release" }
+        checked_at: { type: string, format: date-time, description: "When Core last looked; none yet since it started" }
+        check_error: { type: string, description: "Only when the last look failed: why, in a sentence" }
+        auto: { type: boolean, description: "Updates install on their own when no AI Session is working" }
+        installable: { type: boolean, description: "Core's server has the update service (`ainkrad core install` sets it up)" }
+        run: { $ref: "#/components/schemas/UpdateRun" }
+    Release:
+      type: object
+      required: [version, notes]
+      description: "A signed release newer than Core."
+      properties:
+        version: { type: string }
+        notes: { type: string, description: "What changed, as the release notes say it" }
+    UpdateRun:
+      type: object
+      required: [state, version, at]
+      description: "Core's last update on its server, kept across the restart it causes."
+      properties:
+        state: { type: string, enum: [running, done, failed] }
+        version: { type: string, description: "The version it installs" }
+        step: { type: string, description: "While running: the step it is on" }
+        error: { type: string, description: "Only when it failed: why; the version before is back" }
+        at: { type: string, format: date-time, description: "When it last changed" }
+    UpdatesPatch:
+      type: object
+      required: [auto]
+      properties:
+        auto: { type: boolean }
     Error:
       type: object
       required: [error]
@@ -2606,6 +2750,19 @@ components:
         last_seen_at: { type: [string, "null"], format: date-time }
         slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
         memory_mb: { type: integer, description: "Its memory in MB, from its last hello; older machines leave it out" }
+        outdated: { type: boolean, description: "Its API is older than Core's: no new AI Sessions start there until it updates" }
+        update: { $ref: "#/components/schemas/MachineUpdate" }
+    MachineUpdate:
+      type: object
+      required: [state, version]
+      description: "How a machine's update is going, from the machine; gone once its hello carries the new version."
+      properties:
+        state:
+          type: string
+          enum: [waiting, installing, failed, with_app]
+          description: "waiting: downloaded, installs when its AI Sessions finish; with_app: the Mac app updates it"
+        version: { type: string, description: "The version it installs: Core's" }
+        error: { type: string, description: "Only when it failed: why; it goes on with the version it has" }
     LoginInfo:
       type: object
       description: An agent account. Sessions use an agent's first usable account (ready, or limited past limited_until) unless one is pinned.

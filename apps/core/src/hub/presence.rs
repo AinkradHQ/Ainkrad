@@ -1,6 +1,7 @@
 //! A machine's presence as Core stores it: online on `hello` (with what it reported), offline
 //! when its link ends, and its slots and missing agents, set over the link.
 
+use ainkrad_protocol::api::MachineUpdate;
 use ainkrad_protocol::link::{Down, Up};
 use laravel::db;
 use laravel::model::update;
@@ -61,6 +62,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
         agents,
         slots,
         memory_mb,
+        api,
         ..
     } = hello
     else {
@@ -76,8 +78,15 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
                 "the machine was revoked before it said hello",
             ));
         }
+        // An update that went in, or one for a version it has now, is over.
+        let update_state = device.update_state.clone().filter(|update| {
+            serde_json::from_value::<MachineUpdate>(update.clone())
+                .is_ok_and(|update| ainkrad_update::newer(&update.version, &version))
+        });
         update!(device {
             version: Some(version),
+            api: api.and_then(|n| i32::try_from(n).ok()),
+            update_state,
             platform,
             agents,
             slots: slots.and_then(|n| i32::try_from(n).ok()),
@@ -115,4 +124,17 @@ pub async fn offline(device: Device) -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Stores how the machine's update is going, and says so with `runner.online`.
+pub async fn update_state(runner: &str, update: MachineUpdate) -> laravel::Result<()> {
+    let Some(mut device) = Device::find(runner).await? else {
+        return Ok(());
+    };
+    update!(device {
+        update_state: serde_json::to_value(update).ok()
+    })
+    .await?;
+    event_log::append("runner.online", &device.id, device.to_runner(true)).await?;
+    Ok(())
 }

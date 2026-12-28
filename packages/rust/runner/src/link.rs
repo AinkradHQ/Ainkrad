@@ -71,6 +71,8 @@ pub enum Stopped {
     Shutdown,
     /// Core no longer knows this machine's token: it was removed.
     Revoked,
+    /// A new version is in place (`self_update`): the service starts it.
+    Updated,
 }
 
 /// Keeps the link to Core up until the machine is removed or the sessions close their side of

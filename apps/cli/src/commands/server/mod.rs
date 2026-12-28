@@ -15,6 +15,7 @@ mod status;
 mod system;
 mod uninstall;
 mod update;
+mod updater;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -39,6 +40,7 @@ pub use self::key::import as import_key;
 pub use self::status::{other_build, status};
 pub use self::uninstall::uninstall;
 pub use self::update::update;
+pub use self::updater::latest as update_latest;
 
 /// What `ainkrad core install` was asked for.
 pub struct Install {
@@ -57,7 +59,7 @@ pub fn machine_here() -> Result<()> {
 /// `sudo ainkrad core install`.
 pub fn install(asked: &Install) -> Result<()> {
     ready("install")?;
-    let steps = Steps::live(asked.dry_run, 16);
+    let steps = Steps::live(asked.dry_run, 17);
     let env = read(ENV)?;
     let domain = the_domain(asked.domain.as_deref(), env.as_deref())?;
     let offer = offered(asked.from.as_deref(), asked.dry_run)?;
@@ -106,6 +108,7 @@ pub fn install(asked: &Install) -> Result<()> {
     migrate(&steps, new_core.is_some())?;
     changed |= unit(&steps)?;
     changed |= machine_here::set_up(&steps)?;
+    changed |= updater::set_up(&steps)?;
     if changed || !active(UNIT) || !works("systemctl", &["is-enabled", "--quiet", UNIT]) {
         steps.step("start Core, now and at every boot", || {
             run("systemctl", &["enable", UNIT])?;

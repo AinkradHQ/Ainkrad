@@ -310,7 +310,8 @@ fn node_build() -> Option<(&'static str, &'static str)> {
         .find(|(name, _)| *name == platform)
 }
 
-fn get(url: &str) -> Result<Vec<u8>, String> {
+/// The body at `url`, over HTTPS checked against the system's roots.
+pub(crate) fn get(url: &str) -> Result<Vec<u8>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls_config())
         .timeout_global(Some(Duration::from_secs(600)))

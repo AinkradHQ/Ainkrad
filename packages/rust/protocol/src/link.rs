@@ -49,6 +49,10 @@ pub enum Up {
         /// The terminals it runs; Core ends the ones it doesn't list (machine restarted).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         terminals: Vec<term::Mark>,
+        /// The API version it speaks, [`crate::API`]; older machines leave it out (API 1). Core
+        /// gives no new AI Sessions to a machine whose API is older than its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api: Option<u32>,
     },
     /// New history rows: batches of up to 64, or every 100 ms.
     #[serde(rename = "session.events")]
@@ -104,6 +108,10 @@ pub enum Up {
     /// A terminal's last printed line and the title its shell set; throttled.
     #[serde(rename = "term.line")]
     TermLine(term::Line),
+    /// How the update Core asked for ([`Down::RunnerUpdate`]) is going. Once it is in, the
+    /// machine restarts and says so with its next hello's version.
+    #[serde(rename = "runner.update")]
+    RunnerUpdate(crate::api::MachineUpdate),
     /// The answer to [`Down::Ping`].
     #[serde(rename = "pong")]
     Pong,
@@ -433,6 +441,19 @@ pub enum Down {
         /// Core's GitHub tokens, removed from the machine once the clean is done.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         github: Option<GitHub>,
+    },
+    /// Update to Core's version: the machine downloads its build of `version` from `url`, checks
+    /// it against the release key, and swaps it in once no AI Session runs there (at once with
+    /// `now`, which stops them). It reports with [`Up::RunnerUpdate`].
+    #[serde(rename = "runner.update")]
+    RunnerUpdate {
+        /// The version to install: Core's.
+        version: String,
+        /// The release folder with `latest.json`, its signature and the builds.
+        url: String,
+        /// Don't wait for the AI Sessions running there to finish.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
     },
     /// Open a terminal.
     #[serde(rename = "term.open")]

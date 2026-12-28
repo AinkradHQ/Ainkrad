@@ -65,7 +65,11 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
                 internal_tls,
                 dry_run,
             }),
-            CoreCommand::Update { from, dry_run } => server::update(&from, dry_run),
+            // clap lets through exactly one of --from and --latest.
+            CoreCommand::Update { from, dry_run, .. } => match from {
+                Some(from) => server::update(&from, dry_run),
+                None => server::update_latest(dry_run),
+            },
             CoreCommand::Uninstall { purge } => server::uninstall(purge),
             CoreCommand::Status => server::status(json),
             CoreCommand::KeyImport { file } => server::import_key(&file),

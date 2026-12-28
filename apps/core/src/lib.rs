@@ -19,6 +19,7 @@ pub mod logins;
 pub mod lore;
 pub mod machine_clean;
 pub mod machine_here;
+pub mod machine_update;
 pub mod models;
 pub mod pairing;
 pub mod project_branches;
@@ -34,8 +35,10 @@ pub mod session_machine;
 pub mod session_state;
 pub mod session_updates;
 pub mod sessions;
+pub mod settings;
 pub mod ssh_keys;
 pub mod terminals;
 pub mod testing;
+pub mod updates;
 
 pub use app::{configure, create, serving};

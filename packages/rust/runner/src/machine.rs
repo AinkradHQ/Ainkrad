@@ -76,6 +76,7 @@ pub fn run(state: &State) -> Result<()> {
             slots: Some(said.load(Ordering::SeqCst)),
             memory_mb,
             terminals: running.marks(),
+            api: Some(ainkrad_protocol::API),
         });
         // npx agents download on their first start, which a slow server can't finish inside the check: fetch them
         // first, with no time limit and without holding the hello, then check again and say so. Then every 10 minutes,
@@ -115,12 +116,14 @@ pub fn run(state: &State) -> Result<()> {
             // Each signal sets the flag inside its own future, so it's set before the link drops.
             _ = async { tokio::signal::ctrl_c().await.ok(); crate::session::stopping_now() } => Ok(Stopped::Shutdown),
             _ = async { terminate.recv().await; crate::session::stopping_now() } => Ok(Stopped::Shutdown),
+            _ = async { crate::self_update::RESTART.notified().await; crate::session::stopping_now() } => Ok(Stopped::Updated),
         };
         // Terminals end with the machine, however it stops: nothing is left running behind it.
         terminals.end_all();
         let _ = std::fs::remove_file(state.dir().join(crate::terminal::local::FILE));
         match stopped? {
             Stopped::Shutdown => Ok(()),
+            Stopped::Updated => Err(Error::Updated),
             Stopped::Revoked => Err(Error::Revoked {
                 core: credentials.core_url.clone(),
                 dir: state.dir().to_owned(),
@@ -182,6 +185,15 @@ impl Frames {
                     tokio::spawn(async move {
                         let _ = up.send(hosts::keys(req, &host, port, &trust).await).await;
                     });
+                }
+                Down::RunnerUpdate { version, url, now } => {
+                    crate::self_update::start(
+                        version,
+                        url,
+                        now,
+                        self.to_core.clone(),
+                        self.sessions.outbox(),
+                    );
                 }
                 Down::WorkspaceClean { github } => {
                     tokio::spawn(crate::workspace::clean_for_core(
@@ -293,6 +305,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionFiles { .. } => "session.files",
         Down::SessionRewind { .. } => "session.rewind",
         Down::RunnerSlots { .. } => "runner.slots",
+        Down::RunnerUpdate { .. } => "runner.update",
         Down::AgentInstall { .. } => "agent.install",
         Down::HostCheck { .. } => "host.check",
         Down::HostKeys { .. } => "host.keys",
@@ -346,6 +359,7 @@ mod tests {
                 slots: Some(said.load(Ordering::SeqCst)),
                 memory_mb: None,
                 terminals: vec![],
+                api: None,
             }),
         ));
 

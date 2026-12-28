@@ -17,8 +17,6 @@ use crate::{event_log, github};
 
 /// The most repos one project holds.
 pub const MAX_REPOS: usize = 10;
-/// A session in one of these may be using a repo's worktree on its machine.
-const BUSY: [State; 3] = [State::Starting, State::Working, State::Asking];
 /// The longest repo name: it becomes a folder name in a session.
 const MAX_NAME: usize = 100;
 const BAD_NAME: &str =
@@ -170,7 +168,7 @@ pub async fn remove(project: &mut Project, repo_id: &str) -> laravel::Result<()>
     db::transaction(async |_| {
         lock(project).await?;
         let busy = Session::query()
-            .filter(Session::project_id.eq(&project.id) & Session::state.is_in(BUSY))
+            .filter(Session::project_id.eq(&project.id) & Session::state.is_in(State::BUSY))
             .exists()
             .await?;
         if busy {

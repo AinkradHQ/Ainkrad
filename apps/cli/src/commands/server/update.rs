@@ -5,27 +5,32 @@ use std::path::Path;
 use ainkrad_runner::Result;
 
 use super::files::{BIN, PREVIOUS, UNIT};
-use super::machine_here;
 use super::release::{build, hash, put, take};
 use super::system::{Steps, core_says, fail, io, ready, remove, run};
 use super::{answers, backup, command, installed, migrations, shown, unpack_in};
+use super::{machine_here, updater};
 
 /// `sudo ainkrad core update --from <folder or tarball>`: backup, swap, migrate, restart, check.
 /// If the new Core doesn't come up, the one before is put back.
 pub fn update(from: &Path, dry: bool) -> Result<()> {
     ready("update")?;
+    update_with(from, &Steps::new(dry))
+}
+
+/// [`update`] with these steps (`--latest` reports each one to Core).
+pub fn update_with(from: &Path, steps: &Steps) -> Result<()> {
+    let dry = steps.dry;
     let old = Path::new(BIN);
     if !installed() || !old.exists() {
         return fail(
             "Core isn't installed on this server. Install it: sudo ainkrad core install --domain <name> --from …",
         );
     }
-    let steps = Steps::new(dry);
     let offer = take(from, unpack_in(dry))?;
     let before = build(old).unwrap_or_else(|_| "(one that doesn't run)".into());
     if hash(&offer.core)? == hash(old)? {
-        command(&steps, &offer)?;
-        own_machine(&steps)?;
+        command(steps, &offer)?;
+        services_here(steps)?;
         println!("Core is {before} already.");
         return Ok(());
     }
@@ -58,8 +63,8 @@ pub fn update(from: &Path, dry: bool) -> Result<()> {
     if let Err(error) = swapped {
         return Err(put_back(&error.to_string(), &before, had, &saved));
     }
-    command(&steps, &offer)?;
-    own_machine(&steps)?;
+    command(steps, &offer)?;
+    services_here(steps)?;
     if dry {
         println!("Nothing was changed. Run it without --dry-run to do this.");
         return Ok(());
@@ -71,10 +76,12 @@ pub fn update(from: &Path, dry: bool) -> Result<()> {
     Ok(())
 }
 
-/// The server's own machine after an update: set up if this install predates it, and moved to the
-/// new `ainkrad`. A new setting in Core's `.env` needs Core restarted to be read.
-fn own_machine(steps: &Steps) -> Result<()> {
-    if machine_here::update(steps)? {
+/// The server's own machine and Core's update service after an update: set up if this install
+/// predates them, the machine moved to the new `ainkrad`. A new setting in Core's `.env` needs
+/// Core restarted to be read.
+fn services_here(steps: &Steps) -> Result<()> {
+    // Both, always: an older install gains whichever it lacks.
+    if machine_here::update(steps)? | updater::set_up(steps)? {
         steps.step("restart Core to read its new setting", || {
             run("systemctl", &["restart", UNIT]).map(drop)
         })?;

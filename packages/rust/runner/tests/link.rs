@@ -71,6 +71,7 @@ fn hello() -> Up {
         slots: Some(4),
         memory_mb: None,
         terminals: vec![],
+        api: None,
     }
 }
 
