@@ -40,6 +40,21 @@ struct LayerLoopTests {
         #expect(abs(group.duration - (CoreLayerMotion.restBefore + 0.6 + CoreLayerMotion.restAfter)) < 0.001)
     }
 
+    @Test func aRippleGrowsAboutItsCentreAndFadesAgainAndAgain() throws {
+        let (view, window) = view()
+        defer { window.close() }
+        view.play(.ripple(scale: 2, seconds: 3))
+        let ring = try #require(view.hosted.layer?.animation(forKey: LayerLoopView.key) as? CAAnimationGroup)
+        #expect(ring.repeatCount == .infinity && ring.duration == 3)
+        let grow = try #require(ring.animations?.first as? CABasicAnimation)
+        let grown = try #require(grow.toValue as? NSValue).caTransform3DValue
+        // Twice the size, with the centre (18, 14) of the 36 × 28 layer where it was.
+        let centre = CGPoint(x: 18, y: 14).applying(CATransform3DGetAffineTransform(grown))
+        #expect(grown.m11 == 2 && grown.m22 == 2 && centre == CGPoint(x: 18, y: 14))
+        let fade = try #require(ring.animations?.last as? CABasicAnimation)
+        #expect(fade.keyPath == "opacity" && fade.toValue as? Int == 0)
+    }
+
     /// Paused (the window unseen) or under Reduce Motion, the loop gets no motion: nothing plays. Skipped on a Mac with
     /// Reduce Motion on, where the unpaused case can't play either.
     @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
