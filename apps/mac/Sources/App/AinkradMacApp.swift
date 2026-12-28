@@ -153,7 +153,8 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif
-        account.stores.onEvent = { [projects, machines, terminals, hosts, settingsModel] event in
+        account.stores.onEvent = { [account, projects, machines, terminals, hosts, settingsModel] event in
+            account.heard(event)
             projects.heard(event)
             machines.heard(event)
             terminals.heard(event)

@@ -38,6 +38,8 @@ public actor CoreConnection {
     /// What pairing gives back: the device token to keep (``TokenStore``) and what the Core said about itself.
     public struct Pairing: Sendable {
         public let token: String
+        /// This app's id among Core's devices: `device.revoked` with it means the token no longer works.
+        public let deviceID: String
         public let core: Components.Schemas.Health
     }
 
@@ -58,7 +60,7 @@ public actor CoreConnection {
             try await $0.claimPairing(body: .json(.init(code: code, name: name, kind: .app, platform: platform)))
                 .ok.body.json
         }
-        return Pairing(token: paired.token, core: health)
+        return Pairing(token: paired.token, deviceID: paired.device.id, core: health)
     }
 
     /// Checks that Core is up and speaks this build's API, and returns what it said about

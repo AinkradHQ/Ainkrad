@@ -18,6 +18,8 @@ final class CoreAccount {
     @ObservationIgnored private let transport: any ClientTransport
     /// The connection, once this Mac is paired; nil until then.
     private(set) var connection: CoreConnection?
+    /// This Mac's id among Core's devices, once Core has said it.
+    @ObservationIgnored private var deviceID: String?
     /// Core's sessions, projects and machines, kept live while there is a connection (`follow()`).
     let stores = CoreStores()
     /// Changes whenever the connection does: a view's `.task(id:)` follows the new one.
@@ -56,7 +58,7 @@ final class CoreAccount {
         do {
             let core = try await connection.connect()
             // Health needs no token: `/me` is what tells a revoked one.
-            _ = try await connection.call { try await $0.getMe().ok.body.json }
+            deviceID = try await connection.call { try await $0.getMe().ok.body.json }.device.id
             show(core)
         } catch .unauthenticated {
             await forget(endpoint)
@@ -80,6 +82,7 @@ final class CoreAccount {
         }
         defaults.set(endpoint.url.absoluteString, forKey: Self.endpointKey)
         connection = CoreConnection(endpoint: endpoint, token: paired.token, transport: transport)
+        deviceID = paired.deviceID
         shell.coreAddress = endpoint.display
         show(paired.core)
     }
@@ -130,6 +133,13 @@ final class CoreAccount {
             token: token)
     }
 
+    /// Core removed this Mac (Machines → Apps, or `ainkrad device remove`): forget the pairing now, rather than at the
+    /// next reconnect.
+    func heard(_ event: Event) {
+        guard event.kind == "device.revoked", event.subject == deviceID, let endpoint = savedEndpoint else { return }
+        Task { await forget(endpoint) }
+    }
+
     /// The token was revoked: forget the pairing, so Setup shows again. The Keychain delete is awaited, so a pairing
     /// that follows at once can't have its new token removed by it.
     private func forget(_ endpoint: CoreEndpoint) async {
@@ -138,6 +148,7 @@ final class CoreAccount {
         AppLog.note("signed out of the core")
         defaults.removeObject(forKey: Self.endpointKey)
         connection = nil
+        deviceID = nil
         shell.link = .notConnected
         shell.coreAddress = nil
         shell.coreName = nil
