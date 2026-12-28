@@ -20,6 +20,8 @@ final class CoreAccount {
     private(set) var connection: CoreConnection?
     /// This Mac's id among Core's devices, once Core has said it.
     @ObservationIgnored private var deviceID: String?
+    /// The pairing was forgotten, by whatever way (Settings, a revoked token, Core removing this Mac): Setup starts over.
+    @ObservationIgnored var onSignedOut: (@MainActor () -> Void)?
     /// Core's sessions, projects and machines, kept live while there is a connection (`follow()`).
     let stores = CoreStores()
     /// Changes whenever the connection does: a view's `.task(id:)` follows the new one.
@@ -153,6 +155,7 @@ final class CoreAccount {
         shell.coreAddress = nil
         shell.coreName = nil
         shell.coreVersion = nil
+        onSignedOut?()
     }
 
     /// The name Core lists this Mac under: the one in System Settings → General → About.

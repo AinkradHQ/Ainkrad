@@ -101,12 +101,14 @@ struct SetupFlowTests {
         let (setup, account, tokens) = make(core)
         setup.linkText = Self.link
         await setup.connect()
+        var signedOut = 0
+        account.onSignedOut = { signedOut += 1 }
         account.heard(try revoked("dev_other"))
         try await Task.sleep(for: .milliseconds(50))
         #expect(account.connection != nil && !tokens.removed)
         account.heard(try revoked("dev_1"))
         try await until { account.connection == nil }
-        #expect(tokens.removed)
+        #expect(tokens.removed && signedOut == 1, "Setup starts over")
     }
 
     private func revoked(_ device: String) throws -> Event {
