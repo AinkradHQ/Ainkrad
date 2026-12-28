@@ -22,8 +22,6 @@ pub const RELEASE_KEY: &str = include_str!("release-key.pub");
 pub struct Manifest {
     /// Like `0.1.1`.
     pub version: String,
-    /// The API version Core and its machines and apps speak (`ainkrad_protocol::API`).
-    pub api: u32,
     /// What changed, as the release notes say it.
     #[serde(default)]
     pub notes: String,
@@ -134,7 +132,7 @@ pub fn sign(pkcs8: &str, json: &[u8]) -> Result<String, Error> {
 }
 
 /// The manifest for `version` from a `sha256sum` listing (`<hex>  <name>` per line).
-pub fn from_sums(version: &str, api: u32, notes: &str, sums: &str) -> Manifest {
+pub fn from_sums(version: &str, notes: &str, sums: &str) -> Manifest {
     let files = sums
         .lines()
         .filter_map(|line| line.split_once(char::is_whitespace))
@@ -147,7 +145,6 @@ pub fn from_sums(version: &str, api: u32, notes: &str, sums: &str) -> Manifest {
         .collect();
     Manifest {
         version: version.into(),
-        api,
         notes: notes.trim().into(),
         files,
     }

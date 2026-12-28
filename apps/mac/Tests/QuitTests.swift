@@ -167,8 +167,13 @@ struct QuitTests {
         // It follows the window as it resizes.
         window.setFrame(CGRect(x: -20_000, y: -20_000, width: 1200, height: 800), display: false)
         #expect(await until { shown.frame == window.frame })
+        // Full screen ended: the window moved Spaces without it, so it is put back over the window.
+        window.removeChildWindow(shown)
+        NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+        let back = try #require(panel.shown)
+        #expect(back.parent === window && back.frame == window.frame && !shown.isVisible)
         quit.cancel()
-        #expect(panel.shown == nil && window.childWindows?.contains(shown) != true)
+        #expect(panel.shown == nil && window.childWindows?.isEmpty != false)
     }
 
     // MARK: Lore's part

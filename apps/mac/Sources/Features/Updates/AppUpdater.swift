@@ -45,7 +45,8 @@ final class AppUpdater: NSObject {
 
     /// Looks for a new version now, in the background.
     func check() {
-        guard let updater, state == .idle || isFailed else { return }
+        // A look or a download Sparkle runs on its own answers nothing to a second one.
+        guard let updater, !updater.sessionInProgress, state == .idle || isFailed else { return }
         state = .checking
         updater.checkForUpdatesInBackground()
     }

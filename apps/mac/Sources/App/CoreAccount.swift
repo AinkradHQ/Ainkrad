@@ -57,13 +57,25 @@ final class CoreAccount {
         let connection = CoreConnection(endpoint: endpoint, token: token, transport: transport)
         self.connection = connection
         shell.coreAddress = endpoint.display
+        await read(connection)
+    }
+
+    /// The live link dropped or came back: the top bar says so, and on its return what Core says about itself is read
+    /// again (an update it ran changes its version; a launch while it was down never heard it).
+    func linked(_ up: Bool) async {
+        guard let connection else { return }
+        if up { await read(connection) } else { shell.link = .reconnecting }
+    }
+
+    /// Reads what Core says about itself and this device into the top bar.
+    private func read(_ connection: CoreConnection) async {
         do {
             let core = try await connection.connect()
             // Health needs no token: `/me` is what tells a revoked one.
             deviceID = try await connection.call { try await $0.getMe().ok.body.json }.device.id
             show(core)
         } catch .unauthenticated {
-            await forget(endpoint)
+            await forget(connection.endpoint)
         } catch .incompatible {
             shell.link = .updateCore
         } catch {

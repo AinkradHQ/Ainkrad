@@ -4,7 +4,6 @@
 //! release key and installed as any update is (backup, swap, migrate, check, put back on failure).
 //! How it goes is written beside the request, for Core to show after the restart.
 
-use std::cell::RefCell;
 use std::path::Path;
 
 use ainkrad_protocol::api::{UpdateRun, UpdateState};
@@ -72,16 +71,18 @@ pub fn remove_all(steps: &Steps) -> Result<()> {
     Ok(())
 }
 
-/// `sudo ainkrad core update --latest`: the newest signed release, if it is newer than Core.
+/// `sudo ainkrad core update --latest`: the newest signed release, if it is newer than Core. A dry
+/// run only says what it would do: it leaves Core's request, downloads nothing and writes no status.
 pub fn latest(dry: bool) -> Result<()> {
     ready("update")?;
-    // Gone first, so a request that fails never fires the path unit again.
-    let _ = remove(REQUEST);
+    if !dry {
+        // Gone first, so a request that fails never fires the path unit again.
+        let _ = remove(REQUEST);
+    }
     // Core wrote "running" when it asked, so every way out of here says how it ended; the version
     // is the one Core asked for until the manifest names it.
-    let version = RefCell::new(asked().unwrap_or_default());
-    let result = install_latest(dry, &version);
-    let version = version.into_inner();
+    let mut version = asked().unwrap_or_default();
+    let result = install_latest(dry, &mut version);
     if !dry {
         match &result {
             Ok(()) => status(UpdateState::Done, &version, None, None),
@@ -91,7 +92,8 @@ pub fn latest(dry: bool) -> Result<()> {
     result
 }
 
-fn install_latest(dry: bool, version: &RefCell<String>) -> Result<()> {
+/// Installs the newest release; `version` becomes the one it is about.
+fn install_latest(dry: bool, version: &mut String) -> Result<()> {
     // Where Core looks (`UPDATES_URL`), so this installs the release Core found; GitHub's when unset.
     let base = read(ENV)?
         .and_then(|env| setting(&env, "UPDATES_URL"))
@@ -106,7 +108,15 @@ fn install_latest(dry: bool, version: &RefCell<String>) -> Result<()> {
         .unwrap_or_default()
         .to_owned();
     if !manifest.newer_than(&current) {
-        *version.borrow_mut() = current.clone();
+        // Core saw a newer release that the address here doesn't serve yet (a cache behind):
+        // a failure, so Core waits for Try Again instead of asking every minute.
+        if !version.is_empty() && *version != current {
+            return fail(format!(
+                "Core {version} isn't at the release address yet; it has {}. Try again in a few minutes.",
+                manifest.version
+            ));
+        }
+        version.clone_from(&current);
         // Run once by hand on a server set up before Core could update itself, it sets that up.
         let steps = Steps::new(dry);
         if set_up(&steps)? {
@@ -117,24 +127,25 @@ fn install_latest(dry: bool, version: &RefCell<String>) -> Result<()> {
         println!("Core {current} is the newest release.");
         return Ok(());
     }
-    *version.borrow_mut() = manifest.version.clone();
+    version.clone_from(&manifest.version);
+    if dry {
+        println!("Core {current} would update to {}.", manifest.version);
+        return Ok(());
+    }
     let wanted = manifest.version.clone();
-    let say = move |step: &str| {
-        if !dry {
-            status(UpdateState::Running, &wanted, Some(step), None);
-        }
-    };
+    let say = move |step: &str| status(UpdateState::Running, &wanted, Some(step), None);
     say("download the new version");
     let name = release::asset().map_or_else(|| fail("There is no build for this server."), Ok)?;
     let bytes = release::fetch(&base, &manifest, &name).map_err(Error::Cli)?;
-    let tarball = unpack_in(dry).join(format!(".download-{}.tar.gz", std::process::id()));
+    // In root's own folder, never a shared one another user could plant a link in.
+    let tarball = unpack_in(false).join(format!(".download-{}.tar.gz", std::process::id()));
     std::fs::write(&tarball, bytes).map_err(|source| io(&tarball, source))?;
-    let done = update_with(&tarball, &Steps::new(dry).reporting(say));
+    let done = update_with(&tarball, &Steps::new(false).reporting(say));
     let _ = std::fs::remove_file(&tarball);
     done?;
     // A release whose Core says another version would look newer every day: it isn't a success.
     let now = installed();
-    if !dry && now.split_whitespace().next() != Some(manifest.version.as_str()) {
+    if now.split_whitespace().next() != Some(manifest.version.as_str()) {
         return fail(format!(
             "The release says {}, but the Core it installed is {now}.",
             manifest.version

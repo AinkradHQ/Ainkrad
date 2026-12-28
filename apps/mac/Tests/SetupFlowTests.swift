@@ -111,6 +111,24 @@ struct SetupFlowTests {
         #expect(tokens.removed && signedOut == 1, "Setup starts over")
     }
 
+    @Test func theTopBarFollowsTheLiveLinkAndReadsCoreAgainWhenItIsBack() async {
+        let me =
+            #"{"device":{"id":"dev_1","name":"Mac","kind":"app","platform":"macos-arm64","created_at":"2026-12-10T10:00:00Z"},"core":{"name":"Home","version":"0.1.1","api":1}}"#
+        let newer = FakeCore.Reply.json(200, #"{"ok":true,"api":1,"version":"0.1.1","name":"Home"}"#)
+        // Launched while Core is down; it comes back on a newer version (an update it ran).
+        let core = FakeCore(["/health": [.failure, newer], "/me": [.json(200, me)]])
+        scratch.defaults.set("http://127.0.0.1:7420", forKey: CoreAccount.endpointKey)
+        let shell = ShellModel(defaults: scratch.defaults)
+        let account = CoreAccount(
+            shell: shell, defaults: scratch.defaults, tokens: MemoryTokens("ak_app_old"), transport: core)
+        await account.restore()
+        #expect(shell.link == .reconnecting)
+        await account.linked(true)
+        #expect(shell.link == .connected && shell.coreVersion == "0.1.1")
+        await account.linked(false)
+        #expect(shell.link == .reconnecting)
+    }
+
     private func revoked(_ device: String) throws -> Event {
         try Event(
             json: Data(

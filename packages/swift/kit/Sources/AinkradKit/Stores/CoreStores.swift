@@ -150,9 +150,9 @@ public final class CoreStores {
 
     /// Hears every event after the stores took it, for the few that no store keeps (`github.logged_in`).
     @ObservationIgnored public var onEvent: (@MainActor (Event) -> Void)?
-    /// Hears the live link come up again, after Core restarted or the network came back: what it missed isn't
-    /// always an event (Core's own update state is a file on its server).
-    @ObservationIgnored public var onLinkUp: (@MainActor () -> Void)?
+    /// Hears the live link drop (false) and come up again (true), after Core restarted or the network came back: what
+    /// it missed isn't always an event (Core's own update state and version).
+    @ObservationIgnored public var onLink: (@MainActor (Bool) -> Void)?
 
     public init() {}
 
@@ -253,7 +253,7 @@ public final class CoreStores {
                 reload = Part.reloaded(by: event.kind)
             case .link(let up):
                 reachable = up
-                if up { onLinkUp?() }
+                onLink?(up)
             }
             if pending == nil { pending = await first.value }
             // ponytail: one reload per Lore event; coalesce them if a busy note makes the lists lag.

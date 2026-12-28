@@ -37,8 +37,10 @@ struct QuitConfirmation: View {
 @MainActor
 final class QuitPanel {
     private var panel: NSPanel?
-    /// Keeps the panel on the window's frame as it resizes (a child window moves with its parent, but keeps its size).
-    private var follow: (any NSObjectProtocol)?
+    /// Keeps the panel on the window's frame as it resizes (a child window moves with its parent, but keeps its size),
+    /// and puts it back after full screen starts or ends: the window moves to another Space and leaves its child
+    /// behind, out of sight, while the dialog is still owed.
+    private var follow: [any NSObjectProtocol] = []
 
     #if DEBUG
     /// The panel on screen (and its frame), for tests.
@@ -52,8 +54,8 @@ final class QuitPanel {
                 panel.orderOut(nil)
             }
             panel = nil
-            if let follow { NotificationCenter.default.removeObserver(follow) }
-            follow = nil
+            follow.forEach(NotificationCenter.default.removeObserver)
+            follow = []
             return
         }
         guard let window, panel == nil else { return }
@@ -75,13 +77,24 @@ final class QuitPanel {
         if NSApp.isActive { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
         self.panel = panel
         let number = window.windowNumber
-        follow = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResizeNotification, object: window, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let frame = NSApp.window(withWindowNumber: number)?.frame else { return }
-                self?.panel?.setFrame(frame, display: true)
+        let center = NotificationCenter.default
+        follow = [
+            center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let frame = NSApp.window(withWindowNumber: number)?.frame else { return }
+                    self?.panel?.setFrame(frame, display: true)
+                }
             }
+        ]
+        for moved in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            follow.append(
+                center.addObserver(forName: moved, object: window, queue: .main) { [weak self, weak quit] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let quit, let window = NSApp.window(withWindowNumber: number) else { return }
+                        self.show(false, quit: quit, over: nil)
+                        self.show(true, quit: quit, over: window)
+                    }
+                })
         }
     }
 

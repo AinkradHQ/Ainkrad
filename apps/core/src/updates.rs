@@ -32,6 +32,9 @@ const DAY: i64 = 86_400;
 /// A failed look is tried again after this, not every minute.
 const RETRY: i64 = 3600;
 
+/// One daily run at a time: a look can outlast the minute tick (two 30 s downloads).
+static DAILY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// One look for a release: when, and the newest release or why there was none.
 #[derive(Debug, Serialize, Deserialize)]
 struct Look {
@@ -107,11 +110,13 @@ pub async fn install() -> laravel::Result<Updates> {
         error: None,
         at: laravel::now().timestamp(),
     };
-    put(
-        &status_file(&request),
-        &serde_json::to_vec(&running).map_err(failed)?,
-    )?;
-    put(&request, b"{}")?;
+    let status = status_file(&request);
+    put(&status, &serde_json::to_vec(&running).map_err(failed)?)?;
+    if let Err(error) = put(&request, b"{}") {
+        // Nothing will run: a "running" left behind would hold off every try for half an hour.
+        let _ = fs::remove_file(&status);
+        return Err(error);
+    }
     tracing::info!(version = %running.version, "asked the update service for a new release");
     state().await
 }
@@ -129,6 +134,9 @@ pub fn tick() {
         return;
     }
     laravel::task::spawn(async {
+        let Ok(_one) = DAILY.try_lock() else {
+            return;
+        };
         if let Err(error) = daily().await {
             tracing::warn!(%error, "the daily update didn't run");
         }
@@ -202,10 +210,10 @@ async fn fetch() -> Result<Manifest, String> {
     }
     let json = download(&format!("{url}/latest.json")).await?;
     let signature = download(&format!("{url}/latest.json.sig")).await?;
-    let key = if key.is_empty() {
-        ainkrad_update::RELEASE_KEY
-    } else {
+    let key = if cfg!(debug_assertions) && !key.is_empty() {
         &key
+    } else {
+        ainkrad_update::RELEASE_KEY
     };
     Manifest::verify_with(key, &json, &String::from_utf8_lossy(&signature))
         .map_err(|error| error.to_string())

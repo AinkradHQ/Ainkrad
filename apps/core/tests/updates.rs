@@ -52,7 +52,7 @@ fn installable() -> Application {
 
 /// Release `version` served at [`URL`], signed with `key`.
 fn serving(key: &str, version: &str) -> client::HttpFake {
-    let manifest = ainkrad_update::from_sums(version, 1, "Faster.", "");
+    let manifest = ainkrad_update::from_sums(version, "Faster.", "");
     let json = serde_json::to_string(&manifest).unwrap();
     let signature = ainkrad_update::sign(key, json.as_bytes()).unwrap();
     client::fake()

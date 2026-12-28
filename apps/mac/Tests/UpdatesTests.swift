@@ -81,6 +81,17 @@ struct UpdatesTests {
         #expect(UpdatesHero(model).line == "The release isn't signed with Ainkrad's release key")
     }
 
+    @Test func aWaitingMachineIsSaidToWaitNotToUpdate() throws {
+        let (model, stores) = made()
+        stores.runners.load([runner("build", version: "0.0.9", update: .init(state: .waiting, version: "0.1.0"))])
+        model.remember(updates(available: nil))
+        let glance = try #require(UpdateGlance(model))
+        #expect(glance.label == "0.1.0 waits for build" && glance.title == glance.label)
+        #expect(glance.headline == model.headline && UpdatesHero(model).title == glance.title)
+        #expect(glance.line == "build is running an AI Session. It updates when that finishes.")
+        #expect(UpdatesHero(model).title == glance.title)
+    }
+
     // MARK: Helpers
 
     private func made() -> (UpdatesModel, CoreStores) {
