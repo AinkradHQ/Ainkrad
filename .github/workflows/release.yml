@@ -2,10 +2,10 @@
 # install.sh downloads from: ainkrad-<os>-<arch>.tar.gz (the binary at the top level; on Linux with
 # ainkrad-core and their SHA256SUMS beside it, for `ainkrad core install`), SHA256SUMS and install.sh.
 # Releasing is pushing a v* tag that matches the workspace version in config/rust/Cargo.toml.
-# The Linux builds publish the release on their own, so a server install never waits on the macOS
-# builds, which run on the owner's Mac; the macOS files and their sums join it when they are built.
-# Then the owner's Mac builds the Mac app (Sparkle's appcast.xml beside it) and signs latest.json, the manifest
-# every part checks before it updates.
+# The Linux builds open the release as a draft; the macOS files and their sums join it when they are built on the
+# owner's Mac. Then that Mac builds the Mac app (Sparkle's appcast.xml beside it) and signs latest.json, the manifest
+# every part checks before it updates, and only then publishes the release: until every file is up, Cores, machines,
+# the Mac app and the one-line join all keep reading the release before, which is whole.
 # A pull request that changes this file runs the same build without publishing.
 name: Release
 
@@ -119,7 +119,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --latest
+        run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft
 
   macos-files:
     name: Add the macOS files
@@ -218,7 +218,8 @@ jobs:
         run: rm -rf build/mac "$ZIP" appcast.xml notes.md SHA256SUMS others.sums
 
   # Last, once every file is up: latest.json (the version, its API and every file's SHA-256) and its
-  # ed25519 signature, which Core, machines and the Mac app check before they install an update.
+  # ed25519 signature, which Core, machines and the Mac app check before they install an update; then the
+  # draft is published as the latest release.
   # On the owner's Mac, where the release key lives (~/.config/ainkrad-release/update.key).
   manifest:
     name: Sign the manifest
@@ -245,3 +246,4 @@ jobs:
           cargo run --release --locked --manifest-path ../config/rust/Cargo.toml -p ainkrad-update --example release -- \
             sign "$HOME/.config/ainkrad-release/update.key" "${GITHUB_REF_NAME#v}" SHA256SUMS notes.md
           gh release upload "$GITHUB_REF_NAME" latest.json latest.json.sig --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
