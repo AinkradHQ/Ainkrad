@@ -15,6 +15,10 @@ packages:
   # The terminal engine: Ahmed's fork of SwiftTerm, `ainkrad-no-reflow` (no reflow, resize debounce) plus
   # `fix/metal-optional` (its shader ships as source, so a build needs no Metal Toolchain) and
   # `feat/clear-default-background` (a see-through background, Settings → Terminals), pinned to that commit.
+  # The app's own updates: the release's appcast, each archive checked against the release key (AppUpdater.swift).
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
   SwiftTerm:
     url: https://github.com/AhmedMElhalaby/SwiftTerm
     revision: 7aea211cf292b8f74431d5f34da9418c08b05c84
@@ -43,6 +47,7 @@ targets:
       - package: AinkradUI
       - package: AinkradKit
       - package: SwiftTerm
+      - package: Sparkle
     # Merged with the generated Info.plist: `ainkrad://pair?core=…&code=…` opens the app with Setup filled in.
     info:
       path: Resources/Info.plist
@@ -53,6 +58,9 @@ targets:
         # Setup lists Cores on this network (Core announces _ainkrad._tcp, see apps/core/src/discovery.rs).
         NSBonjourServices: [_ainkrad._tcp]
         NSLocalNetworkUsageDescription: Ainkrad looks for your Core on this network, so you can connect without typing its address.
+        # Sparkle (AppUpdater.swift): the release job adds the feed and the release key, so a local build never updates.
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
     settings:
       base:
         PRODUCT_NAME: Ainkrad

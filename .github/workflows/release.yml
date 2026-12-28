@@ -4,7 +4,8 @@
 # Releasing is pushing a v* tag that matches the workspace version in config/rust/Cargo.toml.
 # The Linux builds publish the release on their own, so a server install never waits on the macOS
 # builds, which run on the owner's Mac; the macOS files and their sums join it when they are built.
-# Then the owner's Mac signs latest.json, the manifest every part checks before it updates.
+# Then the owner's Mac builds the Mac app (Sparkle's appcast.xml beside it) and signs latest.json, the manifest
+# every part checks before it updates.
 # A pull request that changes this file runs the same build without publishing.
 name: Release
 
@@ -146,12 +147,79 @@ jobs:
           cat linux.sums macos.sums > SHA256SUMS && cat SHA256SUMS
           gh release upload "$GITHUB_REF_NAME" ainkrad-macos-*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
+  # The Mac app, on the owner's Mac: built for this version, given Sparkle's feed and the release key, signed with the
+  # owner's own code-signing certificate (the same identity every release, so macOS keeps its permissions across
+  # updates; ad hoc, with a warning, until it exists), zipped, and listed in appcast.xml with its ed25519 signature.
+  mac-app:
+    name: The Mac app
+    needs: macos-files
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: [self-hosted, ainkrad-mac]
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      CARGO_BUILD_JOBS: 2
+      GH_TOKEN: ${{ github.token }}
+      IDENTITY: Ainkrad Code Signing
+      ZIP: Ainkrad-macos-arm64.zip
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pinned Rust
+        run: echo "RUSTUP_TOOLCHAIN=$(grep -E '^channel' config/rust/rust-toolchain.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
+      - name: Build, sign and zip
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          release() { cargo run -q --release --locked --manifest-path config/rust/Cargo.toml -p ainkrad-update --example release -- "$@"; }
+          build="$(release build-number "$version")"
+          make -C apps/mac generate
+          xcodebuild -project apps/mac/AinkradMac.xcodeproj -scheme AinkradMac -configuration Release \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath build/mac -skipPackagePluginValidation -quiet \
+            MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" build
+          app=build/mac/Build/Products/Release/Ainkrad.app
+          cargo build --release --locked -p ainkrad-cli --manifest-path config/rust/Cargo.toml
+          mkdir -p "$app/Contents/Helpers"
+          cp config/rust/target/release/ainkrad "$app/Contents/Helpers/ainkrad"
+          plist="$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml" "$plist"
+          /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $(cat packages/rust/update/src/release-key.pub)" "$plist"
+          if security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\""; then sign="$IDENTITY"; else
+            echo "::warning::No \"$IDENTITY\" certificate in this Mac's Keychain: the app is signed ad hoc, and macOS asks for its permissions again after each update."
+            sign=-
+          fi
+          # Inside out, as Sparkle's docs sign it: its helpers, the framework, the app's ainkrad, then the app.
+          sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
+          for part in "$sparkle/XPCServices/Installer.xpc" "$sparkle/XPCServices/Downloader.xpc" \
+            "$sparkle/Autoupdate" "$sparkle/Updater.app" "$app/Contents/Frameworks/Sparkle.framework" \
+            "$app/Contents/Helpers/ainkrad"; do
+            codesign --force --sign "$sign" --preserve-metadata=entitlements "$part"
+          done
+          codesign --force --sign "$sign" --preserve-metadata=entitlements,requirements,flags "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "$ZIP"
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          release appcast "$HOME/.config/ainkrad-release/update.key" "$version" "$ZIP" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$ZIP" notes.md
+
+      - name: Add it to the release
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --clobber
+          grep -vF " $ZIP" SHA256SUMS > others.sums || true
+          { cat others.sums; shasum -a 256 "$ZIP"; } > SHA256SUMS && cat SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" "$ZIP" appcast.xml SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Clean up
+        if: always()
+        run: rm -rf build/mac "$ZIP" appcast.xml notes.md SHA256SUMS others.sums
+
   # Last, once every file is up: latest.json (the version, its API and every file's SHA-256) and its
   # ed25519 signature, which Core, machines and the Mac app check before they install an update.
   # On the owner's Mac, where the release key lives (~/.config/ainkrad-release/update.key).
   manifest:
     name: Sign the manifest
-    needs: macos-files
+    needs: mac-app
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: [self-hosted, ainkrad-mac]
     timeout-minutes: 15
