@@ -60,6 +60,8 @@ final class QuitPanel {
         let panel = KeyPanel(
             contentRect: window.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
+        // Not drawn (borderless): VoiceOver names the dialog by it.
+        panel.title = "Quit Ainkrad?"
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
