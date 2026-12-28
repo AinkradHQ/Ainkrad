@@ -31,7 +31,7 @@ struct SessionsSidebar: View {
                 CoreSearchField("Find", text: $model.query, keys: "⌥⌘F", focus: $searchFocused)
                 ProjectFilter()
             }
-            LinkNotice()
+            .modifier(LinkNotice())
 
             TimelineView(.everyMinute) { context in
                 content(model.list(at: context.date))
@@ -200,18 +200,20 @@ private struct SessionGroupView: View {
     }
 }
 
-/// Says so when the live link to Core is down; the list keeps what it had and fills in again when Core is back. A
-/// drop shorter than two seconds shows nothing.
-private struct LinkNotice: View {
+/// Says so, under the view it's on, when the live link to Core is down; the list keeps what it had and fills in again
+/// when Core is back. A drop shorter than two seconds shows nothing. A modifier, so the task that times it hangs on a
+/// view that is always there (on an empty view it would never run) and the notice takes no room while hidden.
+private struct LinkNotice: ViewModifier {
     @Environment(SessionsModel.self) private var model
     @State private var shown = false
 
     /// How long the link may be down before the notice shows.
     private static let grace = Duration.seconds(2)
 
-    var body: some View {
+    func body(content: Content) -> some View {
         let down = model.stores.reachable == false
-        Group {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            content
             if shown {
                 CoreNotice(
                     symbol: "bolt.horizontal", title: "Can't reach the Core",
