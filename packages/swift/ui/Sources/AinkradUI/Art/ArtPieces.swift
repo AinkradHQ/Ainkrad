@@ -11,10 +11,15 @@ extension View {
             .overlay { coreShape(radius).strokeBorder(GlassInk.wellEdge.opacity(0.4), lineWidth: 1) }
     }
 
-    /// Floats a few points up and down, slowly, while `on`. Reduce Motion holds it still.
-    public func coreFloat(_ on: Bool = true) -> some View {
-        LoopPhase(on: on, leg: .easeInOut(duration: 2.5), reverses: true) { up in
-            offset(y: up ? -5 : 0)
+    /// Floats a few points up and down, slowly, while `on`. Reduce Motion holds it still. Core Animation moves it
+    /// (`CoreLayerLoop`): a SwiftUI loop re-rendered the window every frame, and kept Setup at a quarter of a core.
+    /// While floating, the view is drawn in its own layer: it takes no click, and only the environment `CoreLayerLoop`
+    /// passes on reaches it. Once `on` ends it is drawn in place again, so its own state changes animate as usual.
+    @ViewBuilder public func coreFloat(_ on: Bool = true) -> some View {
+        if on {
+            hidden().overlay { CoreLayerLoop(.drift(CGSize(width: 0, height: -5), seconds: 2.5), on: on) { self } }
+        } else {
+            self
         }
     }
 
@@ -29,13 +34,15 @@ private struct Ripple: ViewModifier {
     let on: Bool
     let radius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.coreLoopsPaused) private var paused
 
+    /// Core Animation grows and fades the ring (`CoreLayerLoop`): a SwiftUI loop re-rendered the window every frame.
     func body(content: Content) -> some View {
         content
             .background {
-                LoopPhase(on: on, leg: .easeOut(duration: 2.8)) { spread in
+                CoreLayerLoop(.ripple(scale: 1.8, seconds: 2.8), on: on) {
                     coreShape(radius).stroke(GlassInk.live, lineWidth: 1.5)
-                        .scaleEffect(spread ? 1.8 : 1).opacity(on && !reduce ? (spread ? 0 : 0.55) : 0)
+                        .opacity(on && !reduce && !paused ? 0.55 : 0)
                 }
             }
     }

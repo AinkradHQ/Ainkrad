@@ -10,6 +10,8 @@ public enum CoreLayerMotion: Equatable, Sendable {
     case drift(CGSize, seconds: Double)
     /// A bell's swing about its top's centre: a second's rest, the swing, three seconds' rest, again.
     case bellSwing
+    /// Grows from its size to `scale` about its centre while it fades out, `seconds` a ring, again and again.
+    case ripple(scale: CGFloat, seconds: Double)
 
     /// The swing, as the bell's keyframes had it: degrees clockwise, each step's seconds.
     static let swing: [(degrees: Double, seconds: Double)] = [(14, 0.12), (-12, 0.14), (6, 0.12), (-3, 0.1), (0, 0.12)]
@@ -136,6 +138,25 @@ final class LayerLoopView: NSView {
             move.repeatCount = .infinity
             move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             return move
+        case .ripple(let scale, let seconds):
+            guard seconds > 0, size.width > 0, size.height > 0 else { return nil }
+            // About the centre, from the layer's anchor (AppKit's sit at the corner).
+            let x = (0.5 - layer.anchorPoint.x) * size.width
+            let y = (0.5 - layer.anchorPoint.y) * size.height
+            var grown = CATransform3DMakeTranslation(x, y, 0)
+            grown = CATransform3DScale(grown, scale, scale, 1)
+            let grow = CABasicAnimation(keyPath: "transform")
+            grow.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+            grow.toValue = NSValue(caTransform3D: CATransform3DTranslate(grown, -x, -y, 0))
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            let ring = CAAnimationGroup()
+            ring.animations = [grow, fade]
+            ring.duration = seconds
+            ring.repeatCount = .infinity
+            ring.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            return ring
         case .bellSwing:
             guard size.height > 0 else { return nil }
             // The top's centre, from the layer's anchor (AppKit's sit at the corner).
