@@ -34,6 +34,7 @@ ${BOLD}Project${RESET}
   check                      the dependency rule: apps use packages, never each other
   e2e                        the M1 acceptance list against a throwaway Core and machine
   e2e-install                Core's install, update and restore on a throwaway Linux server (Docker)
+  release-notes <tag>        a release's description: what's new, how to get it (--changes: the list only)
   help                       this screen (also -h, --help)
 
 ${BOLD}Core on a server${RESET}
@@ -159,13 +160,13 @@ cmd="${1:-help}"; shift || true
 case "$cmd" in -h|--help) cmd=help ;; esac
 # setup prints its own banner (with the machine); ci-matrix is machine output.
 case "$cmd" in
-  setup|ci-matrix) ;;
+  setup|ci-matrix|release-notes) ;;
   *) branch="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
      banner "$cmd${*:+ $*}${branch:+  ·  $branch}" ;;
 esac
 case "$cmd" in
   help|-h|--help)          help ;;
-  setup|new|check|ci-matrix|e2e|e2e-install) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
+  setup|new|check|ci-matrix|e2e|e2e-install|release-notes) exec "$ROOT/scripts/commands/$cmd.sh" "$@" ;;
   list)                    list ;;
   env)
     if [ -n "${1:-}" ]; then dirs="$(resolve "$1")"; else dirs="$(parts)"; fi

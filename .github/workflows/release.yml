@@ -3,9 +3,9 @@
 # ainkrad-core and their SHA256SUMS beside it, for `ainkrad core install`), SHA256SUMS and install.sh.
 # Releasing is pushing a v* tag that matches the workspace version in config/rust/Cargo.toml.
 # The Linux builds open the release as a draft; the macOS files and their sums join it when they are built on the
-# owner's Mac. Then that Mac builds the Mac app (Sparkle's appcast.xml beside it) and signs latest.json, the manifest
-# every part checks before it updates, and only then publishes the release: until every file is up, Cores, machines,
-# the Mac app and the one-line join all keep reading the release before, which is whole.
+# owner's Mac. Then that Mac builds the Mac app (a disk image to install it, a zip and Sparkle's appcast.xml to update
+# it) and signs latest.json, the manifest every part checks before it updates, and only then publishes the release:
+# until every file is up, Cores, machines, the Mac app and the one-line join all keep reading the release before.
 # A pull request that changes this file runs the same build without publishing.
 name: Release
 
@@ -99,9 +99,6 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          sparse-checkout: apps/cli/install.sh
-          sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -119,7 +116,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft
+        # The description: the icon, what's new since the release before, how to get it (.github/release/).
+        run: |
+          scripts/commands/release-notes.sh "$GITHUB_REF_NAME" > body.md
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --title "Ainkrad ${GITHUB_REF_NAME#v}" \
+            --notes-file body.md --draft
 
   macos-files:
     name: Add the macOS files
@@ -152,7 +153,8 @@ jobs:
 
   # The Mac app, on the owner's Mac: built for this version, given Sparkle's feed and the release key, signed with the
   # owner's own code-signing certificate (the same identity every release, so macOS keeps its permissions across
-  # updates; ad hoc, with a warning, until it exists), zipped, and listed in appcast.xml with its ed25519 signature.
+  # updates; ad hoc, with a warning, until it exists), put in a disk image to install, and zipped and listed in
+  # appcast.xml with its ed25519 signature to update.
   mac-app:
     name: The Mac app
     needs: macos-files
@@ -166,6 +168,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       IDENTITY: Ainkrad Code Signing
       ZIP: Ainkrad-macos-arm64.zip
+      DMG: Ainkrad-macos-arm64.dmg
       # The release tool (packages/rust/update/examples/release.rs) and, under $HOME, the release key it signs with.
       RELEASE: cargo run -q --release --locked --manifest-path config/rust/Cargo.toml -p ainkrad-update --example release --
       RELEASE_KEY: .config/ainkrad-release/update.key
@@ -204,17 +207,25 @@ jobs:
           done
           codesign --force --sign "$sign" --preserve-metadata=entitlements,requirements,flags "$app"
           codesign --verify --deep --strict "$app"
+          # The zip is Sparkle's (updates); the disk image is for a first install: the app beside Applications.
           ditto -c -k --keepParent "$app" "$ZIP"
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          stage="$(mktemp -d)"
+          ditto "$app" "$stage/Ainkrad.app"
+          ln -s /Applications "$stage/Applications"
+          diskutil image create from --format UDZO --volumeName Ainkrad "$stage" "$DMG"
+          rm -rf "$stage"
+          codesign --force --sign "$sign" "$DMG"
+          # What's new only: the notes What's New and the manifest carry, not the whole description.
+          scripts/commands/release-notes.sh "$GITHUB_REF_NAME" --changes > notes.md
           $RELEASE appcast "$HOME/$RELEASE_KEY" "$version" "$ZIP" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$ZIP" notes.md
 
       - name: Add it to the release
         run: |
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --clobber
-          grep -vF " $ZIP" SHA256SUMS > others.sums || true
-          { cat others.sums; shasum -a 256 "$ZIP"; } > SHA256SUMS && cat SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" "$ZIP" appcast.xml SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          grep -vF -e " $ZIP" -e " $DMG" SHA256SUMS > others.sums || true
+          { cat others.sums; shasum -a 256 "$ZIP" "$DMG"; } > SHA256SUMS && cat SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" "$ZIP" "$DMG" appcast.xml SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
       # Last, once every file is up: latest.json (the version and every file's SHA-256) and its ed25519 signature,
       # which Core, machines and the Mac app check before they install an update; then the draft goes public.
@@ -226,4 +237,4 @@ jobs:
 
       - name: Clean up
         if: always()
-        run: rm -rf build/mac "$ZIP" appcast.xml notes.md SHA256SUMS others.sums latest.json latest.json.sig
+        run: rm -rf build/mac "$ZIP" "$DMG" appcast.xml notes.md SHA256SUMS others.sums latest.json latest.json.sig

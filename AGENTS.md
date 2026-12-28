@@ -64,6 +64,7 @@ that an app only fronts, like the machine side (`runner`), is a package too, so 
 | `ak core package [arch]` | only build that package for Linux (`arm64`, `x64`), in Docker |
 | `ak e2e-install` | Core's install, update, uninstall and restore on a throwaway server (systemd in Docker) |
 | `ak db` | start the dev Postgres (Docker) |
+| `ak release-notes <tag>` | a release's description from `.github/release/` (`--changes`: only what's new) |
 | `ak env [part]` | write each app's `.env` from the root `.env` |
 
 Kinds: `rust` · `laravel` · `swift` · `web` (apps) and `rust-lib` · `swift-lib` · `ts-lib` (packages).
