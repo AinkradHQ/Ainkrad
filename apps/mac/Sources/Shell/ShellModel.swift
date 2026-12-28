@@ -26,7 +26,7 @@ enum CoreLink: Equatable, Sendable {
 
 /// A window on its way somewhere: `translation` moves it under the pointer, `location` finds where it would land.
 struct WindowDrag: Equatable, Sendable {
-    let app: Route
+    let app: AppWindow
     var translation: CGSize
     var location: CGPoint
 }
@@ -83,7 +83,7 @@ final class ShellModel {
             defaults.set(strip.focused?.rawValue, forKey: Prefs.stripFocus.key)
         }
     }
-    var route: Route { strip.focused ?? .home }
+    var route: Route { strip.focused?.app ?? .home }
     var launcherOpen = false { didSet { if launcherOpen { openMenu = nil } } }
     /// The status dropdown that is open, if any: one at a time.
     var openMenu: StatusMenu? { didSet { if openMenu != nil { launcherOpen = false } } }
@@ -129,19 +129,37 @@ final class ShellModel {
 
     /// Shows a screen: the desktop, an open window, or a new window for an app that is not open.
     /// Settings open as the overlay unless the person chose a window for them.
-    func go(_ route: Route) {
+    func go(_ route: Route) { open(window(for: route)) }
+
+    /// Shows one window, opening it when it isn't on the strip (a terminal popped out to the first Terminals window).
+    func open(_ window: AppWindow) {
         guard !locked else {
-            heldRoute = route
+            heldRoute = window.app
             return
         }
         launcherOpen = false
         openMenu = nil
-        if route == .settings, SettingsPlace(defaults) == .overlay {
+        if window.app == .settings, SettingsPlace(defaults) == .overlay {
             settingsOpen = true
             return
         }
         settingsOpen = false
-        strip.open(route)
+        strip.open(window)
+    }
+
+    /// The window `go` shows for `route`: the focused one when it is that app's, else its first open window, else its
+    /// first. What opens there (a terminal, a session) goes to that window's model (`AppWindows`).
+    func window(for route: Route) -> AppWindow {
+        if let focused = strip.focused, focused.app == route { return focused }
+        return strip.columns.lazy.flatMap(\.apps).first { $0.app == route } ?? AppWindow(route)
+    }
+
+    /// New Window (⇧⌘N): another window of the focused app, when it has them (Terminals, AI Sessions), on the screen
+    /// in view, empty until you open something in it.
+    func newWindow() {
+        guard stripInFront else { return }
+        guard route.hasWindows else { return say("New Window works in Terminals and AI Sessions") }
+        strip.open(strip.newWindow(of: route))
     }
 
     /// ⌘,: opens Settings, or closes them when they are already in front (the overlay, or their focused window).
@@ -149,7 +167,7 @@ final class ShellModel {
         if settingsOpen {
             settingsOpen = false
         } else if route == .settings {
-            close(.settings)
+            close(AppWindow(.settings))
         } else {
             go(.settings)
         }
@@ -158,12 +176,12 @@ final class ShellModel {
     /// The overlay's "Open in a window": Settings move onto the strip this once.
     func openSettingsWindow() {
         settingsOpen = false
-        strip.open(.settings)
+        strip.open(AppWindow(.settings))
     }
 
     /// The Settings window's "Show over the screen": Settings leave the strip and open as the overlay this once.
     func showSettingsOverScreen() {
-        strip.close(.settings)
+        strip.close(AppWindow(.settings))
         settingsOpen = true
     }
 
@@ -177,21 +195,24 @@ final class ShellModel {
             settingsOpen = false
         } else if route == .terminals, stripInFront, detachTerminal?() == true {
             return
-        } else if route != .home {
-            close(route)
+        } else if let window = strip.focused {
+            strip.close(window)
         }
     }
 
     /// Detaches the open terminal, true when there was one; set by the app.
     @ObservationIgnored var detachTerminal: (@MainActor () -> Bool)?
 
-    func close(_ route: Route) { strip.close(route) }
+    func close(_ window: AppWindow) { strip.close(window) }
 
     /// Nothing covers the strip: no Settings overlay, no launcher. Only then do the screen keys and swipes move it.
     var stripInFront: Bool { !locked && !settingsOpen && !launcherOpen && !modalOpen }
 
     /// A screen's own shortcuts act only while its window is the focused one and nothing covers the strip.
     func takesKeys(_ screen: Route) -> Bool { route == screen && stripInFront }
+
+    /// The same for one window of an app that has several (Terminals, AI Sessions).
+    func takesKeys(_ window: AppWindow) -> Bool { strip.focused == window && stripInFront }
 
     /// The desktop is on screen (or a tile of the overview) and nothing covers it: its greeting shows.
     var desktopInFront: Bool { (route == .home || strip.overview) && !settingsOpen }
@@ -271,6 +292,7 @@ final class ShellModel {
         case .showRunning: toggleMenu(.running)
         case .showNotifications: toggleMenu(.asks)
         case .showCore: toggleMenu(.core)
+        case .newWindow: newWindow()
         case .closeWindow: closeFront()
         case .nextWindow: focusNext(1)
         case .previousWindow: focusNext(-1)
@@ -305,7 +327,7 @@ final class ShellModel {
 
     /// Shows a window that is already on the strip, or the desktop for nil: a tab click, a click on a window, a pick in
     /// the overview. Unlike `go`, Settings stay in their window here.
-    func focusWindow(_ app: Route?) {
+    func focusWindow(_ app: AppWindow?) {
         arrange { $0.focus(app) }
     }
 
@@ -321,7 +343,7 @@ final class ShellModel {
     var canDrag: Bool { stripInFront && strip.zoomed == nil && strip.openApps.count > 1 }
 
     /// The pointer moved while dragging `app`.
-    func dragging(_ app: Route, by translation: CGSize, at location: CGPoint) {
+    func dragging(_ app: AppWindow, by translation: CGSize, at location: CGPoint) {
         guard canDrag else { return }
         drag = WindowDrag(app: app, translation: translation, location: location)
     }
@@ -384,7 +406,7 @@ final class ShellModel {
                 launcherOpen = false
                 openMenu = nil
                 settingsOpen = false
-                strip.open(.sessions, from: .projects)
+                strip.open(window(for: .sessions), from: AppWindow(.projects))
             } else {
                 go(.sessions)
             }

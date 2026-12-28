@@ -229,6 +229,11 @@ final class TerminalsModel {
         links[place]?[id] = nil
     }
 
+    /// Its window closed (a second Terminals window): every screen there lets go; the terminals keep running.
+    func dropScreens() {
+        for id in links[.app].map({ Array($0.keys) }) ?? [] { drop(id) }
+    }
+
     // MARK: Offsets
 
     /// Where the last screen of each terminal stood in its output, by id, in one dictionary: kept across app restarts,

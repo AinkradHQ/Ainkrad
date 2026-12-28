@@ -10,6 +10,7 @@ struct SessionsSettings: View {
     @AppStorage(Prefs.sendKey) private var sendKey: CoreSendKey
     @AppStorage(Prefs.keepDraft) private var keepDraft: Bool
     @AppStorage(Prefs.showUsage) private var showUsage: Bool
+    @AppStorage(Prefs.sessionsStartInFocus) private var startInFocus: Bool
     @AppStorage(PermissionLane.read.pref) private var read: Bool
     @AppStorage(PermissionLane.edit.pref) private var edit: Bool
     @AppStorage(PermissionLane.execute.pref) private var execute: Bool
@@ -27,6 +28,7 @@ struct SessionsSettings: View {
             composer
             permissions
             usage
+            opening
         }
     }
 
@@ -77,6 +79,18 @@ struct SessionsSettings: View {
             } preview: {
                 UsagePreview(shown: showUsage)
             }
+        }
+    }
+
+    private var opening: some View {
+        GlassSection(
+            "Opening an AI Session", sub: "How much is around a conversation when it opens",
+            symbol: "arrow.up.left.and.arrow.down.right", hue: .accent, index: 4
+        ) {
+            SwitchLine(
+                title: "Start AI Sessions in Focus",
+                sub: "Only the conversation, the list hidden. ⇧⌘F or ⌃⌘S shows it.",
+                isOn: $startInFocus)
         }
     }
 }

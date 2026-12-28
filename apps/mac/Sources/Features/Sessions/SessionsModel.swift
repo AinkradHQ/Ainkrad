@@ -12,10 +12,10 @@ final class SessionsModel {
     /// The paired Core, or nil before pairing.
     private let connection: @MainActor () -> CoreConnection?
 
-    /// The open session's id, or nil for none. Kept across launches.
+    /// The open session's id, or nil for none. Kept across launches, in the first window.
     var selection: String? {
         didSet {
-            UserDefaults.standard.set(selection, forKey: Self.selectionKey)
+            if remembers { UserDefaults.standard.set(selection, forKey: Self.selectionKey) }
             listOver = false
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
@@ -69,14 +69,18 @@ final class SessionsModel {
 
     /// Where Settings' session defaults are read (Settings → AI Sessions); tests pass their own.
     @ObservationIgnored let defaults: UserDefaults
+    /// It keeps the open session across launches: the first window does, one New Window opened starts empty.
+    @ObservationIgnored private let remembers: Bool
 
     init(
-        stores: CoreStores, defaults: UserDefaults = .standard, connection: @escaping @MainActor () -> CoreConnection?
+        stores: CoreStores, defaults: UserDefaults = .standard, remembers: Bool = true,
+        connection: @escaping @MainActor () -> CoreConnection?
     ) {
         self.stores = stores
         self.defaults = defaults
+        self.remembers = remembers
         self.connection = connection
-        selection = UserDefaults.standard.string(forKey: Self.selectionKey)
+        selection = remembers ? UserDefaults.standard.string(forKey: Self.selectionKey) : nil
         draft.preset = .stored(defaults)
         watchQueue()
     }
@@ -95,11 +99,12 @@ final class SessionsModel {
         focusRequest += 1
     }
 
-    /// Answers the shell's New AI Session (⌘N, the launcher, the button) once per request.
-    func answerNewSession(_ request: Int) {
+    /// Answers the shell's New AI Session (⌘N, the launcher, the button) once per request; `starts` false only marks it
+    /// answered (a window opened after it was asked).
+    func answerNewSession(_ request: Int, starts: Bool = true) {
         guard request != answeredNewSession else { return }
         answeredNewSession = request
-        startNew()
+        if starts { startNew() }
     }
 
     /// Starts the draft as a new AI Session, then opens it.

@@ -20,6 +20,7 @@ enum TerminalWidth: Equatable {
 struct TerminalsScreen: View {
     @Environment(TerminalsModel.self) private var model
     @Environment(ShellModel.self) private var shell
+    @Environment(\.appWindow) private var window
     @FocusState private var findFocused: Bool
     /// The screen holds keyboard focus when it shows, so ↑ ↓ ↩ reach the list at once.
     @FocusState private var focusedHere: Bool
@@ -74,7 +75,7 @@ struct TerminalsScreen: View {
         .coreModal(item: confirming) { item in EndTerminalSheet(item: item) }
     }
 
-    private var focused: Bool { shell.takesKeys(.terminals) }
+    private var focused: Bool { shell.takesKeys(window) }
 
     private var confirming: Binding<TerminalItem?> {
         Binding(get: { model.item(model.confirming) }, set: { model.confirming = $0?.id })

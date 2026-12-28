@@ -63,6 +63,8 @@ enum Prefs {
     static let sendKey = Pref(key: "mac.sessions.send", initial: CoreSendKey.return)
     static let keepDraft = Pref(key: "mac.sessions.keepDraft", initial: true)
     static let showUsage = Pref(key: "mac.sessions.showUsage", initial: true)
+    /// Opening an AI Session hides the list: only the conversation (Settings → AI Sessions → Opening an AI Session).
+    static let sessionsStartInFocus = Pref(key: "mac.sessions.startInFocus", initial: true)
     /// An agent's account for new sessions: "" is Auto, else a login id (contracts C6, `login_id`).
     static func account(_ agent: String) -> Pref<String> { Pref(key: "mac.sessions.account.\(agent)", initial: "") }
     /// An agent's own model and mode for new sessions, by its id, when its machines report them; "" is its default.
@@ -143,7 +145,7 @@ enum Prefs {
     static let confirmEnd = Pref(key: "mac.terminals.confirmEnd", initial: true)
     /// A notification when a terminal you aren't looking at rings its bell.
     static let terminalBell = Pref(key: "mac.terminals.bell", initial: true)
-    static let startInFocus = Pref(key: "mac.terminals.startInFocus", initial: false)
+    static let startInFocus = Pref(key: "mac.terminals.startInFocus", initial: true)
     static let hideRailOnOpen = Pref(key: "mac.terminals.hideRailOnOpen", initial: false)
     /// The rail's hidden or shown, as last chosen (⌃⌘S).
     static let railHidden = Pref(key: "mac.terminals.railHidden", initial: false)

@@ -9,7 +9,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
     case keyboardShortcuts
     case goDesktop, goSessions, goProjects, goMachines, goTerminals, goHosts, goLore
     case showMachines, showRunning, showNotifications, showCore
-    case closeWindow, nextWindow, previousWindow, cycleWidth, fullScreen, overview
+    case newWindow, closeWindow, nextWindow, previousWindow, cycleWidth, fullScreen, overview
     case moveWindowLeft, moveWindowRight, stackWindow, unstackWindow
     case nextScreen, previousScreen, moveToNextScreen, moveToPreviousScreen, moveToNewScreen
 
@@ -55,7 +55,8 @@ enum ShellShortcut: String, CaseIterable, Sendable {
             .anywhere
         case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore: .apps
         case .showMachines, .showRunning, .showNotifications, .showCore: .topBar
-        case .closeWindow, .nextWindow, .previousWindow, .cycleWidth, .fullScreen, .overview, .moveWindowLeft,
+        case .newWindow, .closeWindow, .nextWindow, .previousWindow, .cycleWidth, .fullScreen, .overview,
+            .moveWindowLeft,
             .moveWindowRight, .stackWindow, .unstackWindow:
             .windows
         case .nextScreen, .previousScreen, .moveToNextScreen, .moveToPreviousScreen, .moveToNewScreen: .screens
@@ -86,6 +87,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .showRunning: "Running AI Sessions Menu"
         case .showNotifications: "Notifications"
         case .showCore: "Home Core Menu"
+        case .newWindow: "New Window"
         case .closeWindow: "Close Window"
         case .nextWindow: "Next Window"
         case .previousWindow: "Previous Window"
@@ -121,6 +123,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goLore: Route.lore.symbol
         case .showNotifications: "bell"
         case .showCore: "server.rack"
+        case .newWindow: "macwindow.badge.plus"
         case .closeWindow: "xmark"
         case .nextWindow: "arrow.right"
         case .previousWindow: "arrow.left"
@@ -193,6 +196,8 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .showRunning: KeyCombo("a", [.command, .shift, .option])
         case .showNotifications: KeyCombo("n", [.command, .shift, .option])
         case .showCore: KeyCombo("c", [.command, .shift, .option])
+        // Another window of Terminals or AI Sessions, as ⌘N is in apps whose ⌘N makes a document.
+        case .newWindow: KeyCombo("n", [.command, .shift])
         case .closeWindow: KeyCombo("w")
         case .nextWindow: KeyCombo("right")
         case .previousWindow: KeyCombo("left")

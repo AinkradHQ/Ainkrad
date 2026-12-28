@@ -253,7 +253,7 @@ private struct PickUp: View {
                     .padding(.bottom, Space.s1)
                 ForEach(Array(recent)) { session in
                     PickUpRow(session: session, project: model.projectName(session.projectId)) {
-                        model.selection = session.id
+                        model.show(session.id)
                     }
                 }
             }

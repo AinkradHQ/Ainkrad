@@ -3,10 +3,11 @@ import AppKit
 import SwiftUI
 
 /// AI Sessions: the list on the left, the open session on the right. Its own keys work only while its window has
-/// focus: ↑ ↓ move through the list, ⌥⌘F finds, ⌃⌘S hides or shows the list.
+/// focus: ↑ ↓ move through the list, ⌥⌘F finds, ⌃⌘S (or ⇧⌘F, Focus) hides or shows the list.
 struct SessionsScreen: View {
     @Environment(SessionsModel.self) private var model
     @Environment(ShellModel.self) private var shell
+    @Environment(\.appWindow) private var window
     @FocusState private var searchFocused: Bool
 
     /// The narrowest conversation that keeps its cards and reply box whole beside the list (a half-screen tile has it).
@@ -43,10 +44,13 @@ struct SessionsScreen: View {
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(.downArrow) { move(1) }
         .background { keys }
-        .onChange(of: shell.newSessionRequest, initial: true) { model.answerNewSession(shell.newSessionRequest) }
+        // New AI Session goes to the window in front (`ShellModel.window(for:)`), never to every window.
+        .onChange(of: shell.newSessionRequest, initial: true) {
+            if shell.strip.focused == window { model.answerNewSession(shell.newSessionRequest) }
+        }
     }
 
-    private var focused: Bool { shell.takesKeys(.sessions) }
+    private var focused: Bool { shell.takesKeys(window) }
 
     private func move(_ delta: Int) -> KeyPress.Result {
         // While a text box has focus the arrows move its cursor, never the list.
@@ -65,6 +69,9 @@ struct SessionsScreen: View {
             .keyboardShortcut("f", modifiers: [.command, .option])
             Button("Show or Hide the List") { model.toggleSidebar() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
+            // Focus, at the Terminals' key: the list hides or comes back.
+            Button("Focus") { model.toggleSidebar() }
+                .keyboardShortcut(TerminalKey.focus.shortcut)
             Button("Show or Hide the Side Panel") { model.togglePanel() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
             Button("Write to the Open AI Session") { model.focusBox() }

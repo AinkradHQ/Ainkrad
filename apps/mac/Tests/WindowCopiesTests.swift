@@ -1,0 +1,89 @@
+import AinkradKit
+import Foundation
+import Testing
+
+@testable import AinkradMac
+
+/// New Window (⇧⌘N): Terminals and AI Sessions open more windows, each with its own model; every other app keeps one.
+/// Opening a terminal or an AI Session starts in Focus unless Settings say otherwise.
+@MainActor
+struct WindowCopiesTests {
+    @Test func aWindowIsNamedByItsAppAndNumber() {
+        #expect(AppWindow(.terminals, copy: 2).rawValue == "terminals~2")
+        #expect(AppWindow(rawValue: "terminals~2") == AppWindow(.terminals, copy: 2))
+        #expect(AppWindow(rawValue: "sessions") == .sessions)
+        #expect(AppWindow(rawValue: "projects~2") == nil, "only Terminals and AI Sessions have more windows")
+        #expect(AppWindow(rawValue: "terminals~0") == nil && AppWindow(rawValue: "terminals~x") == nil)
+        #expect(AppWindow(.sessions, copy: 3).title == "AI Sessions 3")
+    }
+
+    @Test func newWindowTakesTheFirstFreeNumberAndSurvivesARelaunch() {
+        var strip = Strip()
+        strip.open(.terminals)
+        strip.open(strip.newWindow(of: .terminals))
+        strip.open(strip.newWindow(of: .terminals))
+        #expect(strip.focused == AppWindow(.terminals, copy: 3))
+        strip.close(AppWindow(.terminals, copy: 2))
+        #expect(strip.newWindow(of: .terminals) == AppWindow(.terminals, copy: 2), "a closed number is used again")
+        let back = Strip(saved: strip.saved, focused: strip.focused?.rawValue)
+        #expect(back.openApps == strip.openApps && back.focused == AppWindow(.terminals, copy: 3))
+    }
+
+    @Test func newWindowOpensAnotherOfTheAppInFrontOnly() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.terminals)
+        shell.run(.newWindow)
+        #expect(shell.strip.focused == AppWindow(.terminals, copy: 2) && shell.route == .terminals)
+        // Go → Terminals and ⌘T stay on the Terminals window in front.
+        #expect(shell.window(for: .terminals) == AppWindow(.terminals, copy: 2))
+        shell.go(.projects)
+        #expect(shell.window(for: .terminals) == .terminals, "from another app: its first open window")
+        shell.run(.newWindow)
+        #expect(shell.strip.openApps.filter { $0.app == .projects }.count == 1 && shell.toast != nil)
+    }
+
+    @Test func eachWindowHasItsOwnModelUntilItCloses() async {
+        let scratch = Scratch()
+        let shell = ShellModel(defaults: scratch.defaults)
+        let first = TerminalsModel(stores: CoreStores(), defaults: scratch.defaults) { nil }
+        let windows = AppWindows.over(shell, first)
+        shell.go(.terminals)
+        shell.newWindow()
+        let second = AppWindow(.terminals, copy: 2)
+        let copy = windows.terminals(second)
+        #expect(copy !== first && windows.terminals(second) === copy && windows.terminals(.terminals) === first)
+        #expect(windows.frontTerminals === copy && windows.allTerminals.count == 2)
+        #expect(windows.sessions(AppWindow(.sessions, copy: 2)) !== windows.sessions)
+        shell.close(second)
+        #expect(await until { windows.allTerminals.count == 1 }, "a closed window's model goes")
+        #expect(windows.frontTerminals === first)
+    }
+
+    @Test func aNewWindowLeavesAnEarlierNewSessionUnanswered() {
+        let scratch = Scratch()
+        let sessions = SessionsModel(stores: CoreStores(), defaults: scratch.defaults, remembers: false) { nil }
+        sessions.selection = "s1"
+        sessions.answerNewSession(3, starts: false)
+        sessions.answerNewSession(3)
+        #expect(sessions.selection == "s1", "request 3 was before the window: no start screen")
+        sessions.answerNewSession(4)
+        #expect(sessions.selection == nil, "a new request is answered")
+    }
+
+    @Test func openingAnAISessionStartsInFocus() {
+        let scratch = Scratch()
+        let sessions = SessionsModel(stores: CoreStores(), defaults: scratch.defaults, remembers: false) { nil }
+        sessions.show("s1")
+        #expect(sessions.selection == "s1" && sessions.sidebarHidden, "on by default: the list hides")
+        sessions.toggleSidebar()
+        scratch.defaults.set(false, forKey: Prefs.sessionsStartInFocus.key)
+        sessions.show("s2")
+        #expect(sessions.selection == "s2" && !sessions.sidebarHidden, "off: the list stays")
+    }
+
+    @Test func openingATerminalStartsInFocusByDefault() {
+        let model = TerminalsModel(stores: CoreStores(), defaults: Scratch().defaults) { nil }
+        model.open("t1")
+        #expect(model.focus)
+    }
+}
