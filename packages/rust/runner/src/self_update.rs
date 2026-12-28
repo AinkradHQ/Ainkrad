@@ -165,7 +165,11 @@ fn unpack(version: &str, url: &str, exe: &Path) -> Result<PathBuf, String> {
             .arg("--version")
             .output()
             .map_err(|error| format!("The new version doesn't run here: {error}"))?;
-        if !String::from_utf8_lossy(&said.stdout).contains(version) {
+        // The exact word: "0.1.1" is in "0.1.10" too.
+        if !String::from_utf8_lossy(&said.stdout)
+            .split_whitespace()
+            .any(|word| word == version)
+        {
             return Err(format!("The new binary isn't {version}."));
         }
         let new = dir.join(".ainkrad-new");

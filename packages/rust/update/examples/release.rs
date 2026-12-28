@@ -52,7 +52,7 @@ fn key(file: &str) -> Result<(), String> {
 
 fn write(key: &str, version: &str, sums: &str, notes: &str) -> Result<(), String> {
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
-    let manifest = from_sums(version, ainkrad_protocol::API, &read(notes)?, &read(sums)?);
+    let manifest = from_sums(version, &read(notes)?, &read(sums)?);
     let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
     let signature = sign(&read(key)?, &json).map_err(|e| e.to_string())?;
     Manifest::verify(&json, &signature)

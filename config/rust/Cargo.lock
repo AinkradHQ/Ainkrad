@@ -98,7 +98,6 @@ dependencies = [
 name = "ainkrad-update"
 version = "0.1.0"
 dependencies = [
- "ainkrad-protocol",
  "aws-lc-rs",
  "base64",
  "serde",

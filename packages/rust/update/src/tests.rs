@@ -10,7 +10,6 @@ fn signed(manifest: &Manifest) -> (String, Vec<u8>, String) {
 fn release() -> Manifest {
     from_sums(
         "0.1.1",
-        1,
         "Fixes.\n",
         &format!(
             "{}  ainkrad-linux-x64.tar.gz\n{} *SHA256SUMS\n",

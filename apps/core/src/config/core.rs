@@ -41,8 +41,8 @@ pub struct Core {
         default = "https://github.com/AinkradHQ/Ainkrad/releases/latest/download"
     )]
     pub updates_url: String,
-    /// The public key releases are signed with (ed25519, base64). Empty: the one built into
-    /// Ainkrad. Only tests and a test release set it.
+    /// The public key releases are signed with (ed25519, base64), for tests: a debug build only.
+    /// A release build always uses the key built in, as its server's root update and machines do.
     #[env("UPDATE_KEY", default = "")]
     pub update_key: String,
     /// The UTC hour (0-23) of the daily backup; 24 or more turns it off.
