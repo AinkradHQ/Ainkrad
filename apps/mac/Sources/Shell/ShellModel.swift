@@ -160,9 +160,10 @@ final class ShellModel {
     /// in view, empty until you open something in it.
     func newWindow() {
         guard !locked, !modalOpen else { return }
+        guard route.hasWindows else { return say("New Window works in Terminals and AI Sessions") }
         settingsOpen = false
         launcherOpen = false
-        guard route.hasWindows else { return say("New Window works in Terminals and AI Sessions") }
+        openMenu = nil
         strip.open(strip.newWindow(of: route))
     }
 

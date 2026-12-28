@@ -99,6 +99,47 @@ struct WindowCopiesTests {
         #expect(!shell.settingsOpen && shell.strip.focused == AppWindow(.terminals, copy: 2))
     }
 
+    @Test func aClosedAISessionsWindowHandsItsQueueToTheFirst() async {
+        let scratch = Scratch()
+        let shell = ShellModel(defaults: scratch.defaults)
+        let first = TerminalsModel(stores: CoreStores(), defaults: scratch.defaults) { nil }
+        let windows = AppWindows.over(shell, first)
+        let at = Date(timeIntervalSince1970: 0)
+        windows.sessions.stores.sessions.load([
+            Session(
+                id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: .working, branch: "b",
+                branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil), error: nil,
+                archived: false, createdAt: at, updatedAt: at)
+        ])
+        shell.go(.sessions)
+        shell.newWindow()
+        let second = AppWindow(.sessions, copy: 2)
+        let copy = windows.sessions(second)
+        copy.selection = "a"
+        copy.reply = "Also add tests"
+        await copy.sendReply()
+        #expect(copy.waiting("a").first?.queued == true, "the agent is busy: it waits")
+        shell.close(second)
+        #expect(await until { windows.sessions.waiting("a").map(\.text) == ["Also add tests"] }, "never dropped")
+    }
+
+    @Test func aBellStillNotifiesWhenNoWindowInFrontShowsIt() {
+        let (model, scratch) = Terminals().model()
+        var rang: [String] = []
+        model.notifyBell = { rang.append($0.id) }
+        _ = AppWindows.over(ShellModel(defaults: scratch.defaults), model).quietWhenSeen(model)
+        model.rang("a")
+        #expect(rang == ["a"])
+    }
+
+    @Test func newWindowLeavesSettingsOpenWhereItCannotOpenOne() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.projects)
+        shell.settingsOpen = true
+        shell.run(.newWindow)
+        #expect(shell.settingsOpen && shell.toast != nil)
+    }
+
     @Test func aNewWindowLeavesAnEarlierNewSessionUnanswered() {
         let scratch = Scratch()
         let sessions = SessionsModel(stores: CoreStores(), defaults: scratch.defaults, remembers: false) { nil }
@@ -127,3 +168,6 @@ struct WindowCopiesTests {
         #expect(model.focus)
     }
 }
+
+/// The Terminals tests' made-up machine and terminals.
+private struct Terminals: TerminalFixtures {}
