@@ -13,8 +13,14 @@ extension View {
 
     /// Floats a few points up and down, slowly, while `on`. Reduce Motion holds it still. Core Animation moves it
     /// (`CoreLayerLoop`): a SwiftUI loop re-rendered the window every frame, and kept Setup at a quarter of a core.
-    public func coreFloat(_ on: Bool = true) -> some View {
-        hidden().overlay { CoreLayerLoop(.drift(CGSize(width: 0, height: -5), seconds: 2.5), on: on) { self } }
+    /// While floating, the view is drawn in its own layer: it takes no click, and only the environment `CoreLayerLoop`
+    /// passes on reaches it. Once `on` ends it is drawn in place again, so its own state changes animate as usual.
+    @ViewBuilder public func coreFloat(_ on: Bool = true) -> some View {
+        if on {
+            hidden().overlay { CoreLayerLoop(.drift(CGSize(width: 0, height: -5), seconds: 2.5), on: on) { self } }
+        } else {
+            self
+        }
     }
 
     /// Rounded rings that spread from the view and fade, while `on`: something is being looked for or waited on. Still under

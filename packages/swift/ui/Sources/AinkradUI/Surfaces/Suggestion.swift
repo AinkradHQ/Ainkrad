@@ -95,8 +95,8 @@ extension CoreSuggestion where Detail == Text {
     }
 }
 
-/// A search in progress, as a quiet row: three bars that rise and fall, and what is being looked for. Reduce Motion: the
-/// bars breathe.
+/// A search in progress, as a quiet row: three bars that brighten and dim in a wave, and what is being looked for.
+/// Reduce Motion: the bars breathe together.
 public struct CoreSearching: View {
     let text: String
 
