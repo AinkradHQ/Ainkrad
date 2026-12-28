@@ -36,9 +36,10 @@ struct ShellView: View {
                 Color.clear  // keeps the window's full size, so the wallpaper still fills it
             }
         }
-        // Under the launcher, Settings or a modal, the windows and the top bar take no pointer: each mouse move over the
-        // launcher hit-tested every hover area behind it (2026-12-28 trace).
-        .allowsHitTesting(!shell.launcherOpen && !shell.settingsOpen && !shell.modalOpen)
+        // Under the launcher or Settings, the windows and the top bar take no pointer: each mouse move over the launcher
+        // hit-tested every hover area behind it (2026-12-28 trace). Not under a sheet: a window's sheets are drawn in the
+        // strip, and their own dim already holds the pointer.
+        .allowsHitTesting(!shell.launcherOpen && !shell.settingsOpen)
         // The strip and the top bar share one space, so a tab dragged from the bar lands on the strip.
         .overlay {
             if shell.settingsOpen { SettingsOverlay().transition(.opacity) }
