@@ -1,0 +1,60 @@
+import AinkradKit
+import AinkradUI
+import SwiftUI
+
+/// The numbered options an agent's last message offers ("Which would you like? 1. … 2. …"), so they can be picked
+/// with one click: the agent asks in plain text, and the walk had nothing to press (2026-12-25).
+enum QuestionChoices {
+    /// The options, in order, when the message asks a question and lists two to six numbered lines; nil otherwise.
+    static func parse(_ text: String) -> [String]? {
+        guard text.contains("?") else { return nil }
+        var options: [String] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let option = numbered(trimmed, expecting: options.count + 1) else {
+                // Only one run of numbers counts: a later list starts over.
+                if !options.isEmpty, numbered(trimmed, expecting: 1) != nil { options = [] }
+                continue
+            }
+            options.append(option)
+        }
+        return (2...6).contains(options.count) ? options : nil
+    }
+
+    /// "2. Keep both" or "2) **Keep both**" read as option 2, without its markdown emphasis.
+    private static func numbered(_ line: String, expecting n: Int) -> String? {
+        for mark in ["\(n). ", "\(n)) "] where line.hasPrefix(mark) {
+            let rest = line.dropFirst(mark.count).replacingOccurrences(of: "**", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty ? nil : rest
+        }
+        return nil
+    }
+}
+
+/// The options as buttons under the question; a click sends "2. Keep both" as the reply. Typing still works.
+struct QuestionChoicesView: View {
+    let options: [String]
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Text("Pick one, or type your own answer").coreFont(size: MacTextSize.detail)
+                .foregroundStyle(GlassInk.tertiary)
+            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+                Button {
+                    Task { await model.sendReply(text: "\(index + 1). \(option)") }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
+                        Text("\(index + 1)").monospacedDigit().foregroundStyle(GlassInk.tertiary)
+                        Text(option).lineLimit(2).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
+                .help("Answer with option \(index + 1): \(option)")
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+# The Core API client, generated at build time from contracts/openapi.yaml (symlinked here).
+generate:
+  - types
+  - client
+accessModifier: public
+namingStrategy: idiomatic

@@ -23,12 +23,12 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Lint shell scripts
-        run: shellcheck -x scripts/*.sh scripts/commands/*.sh scripts/lib/*.sh
+        run: shellcheck -x ak scripts/*.sh scripts/commands/*.sh scripts/lib/*.sh apps/cli/install.sh apps/core/src/http/handlers/join.sh
 
       - name: Dependency rule
         run: scripts/run.sh check
@@ -39,12 +39,42 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: echo "matrix=$(scripts/run.sh ci-matrix "$BASE")" >> "$GITHUB_OUTPUT"
 
+  deps:
+    name: Rust dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Is there a Rust workspace
+        id: rust
+        run: if [ -f config/rust/Cargo.lock ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install cargo-deny
+        if: steps.rust.outputs.present == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Advisories, licences, bans and sources
+        if: steps.rust.outputs.present == 'true'
+        run: cargo deny --manifest-path config/rust/Cargo.toml --config .github/deny.toml check
+
+      # Core keeps its own workspace and lock file, so it is checked on its own.
+      - name: Advisories, licences, bans and sources (Core)
+        if: hashFiles('apps/core/Cargo.lock') != ''
+        run: cargo deny --manifest-path apps/core/Cargo.toml --config .github/deny.toml check
+
   part:
     name: ${{ matrix.dir }}
     needs: repo
     if: needs.repo.outputs.matrix != '[]'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The Swift job runs on the owner's Mac (a self-hosted runner, label `ainkrad-mac`): GitHub's hosted Macs often go
+    # unassigned until the job is cancelled. A pull request from a fork never runs there; it keeps the hosted Mac.
+    runs-on: >-
+      ${{ matrix.os == 'macos-latest' && github.event.pull_request.head.repo.fork != true
+        && fromJson('["self-hosted", "ainkrad-mac"]') || matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -52,40 +82,116 @@ jobs:
     env:
       PART: ${{ matrix.dir }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          # The macOS job compares with the base to skip iOS builds of packages nothing changed in. The 0 is a
+          # string: a bare 0 is falsy in an expression, so `&& 0 || 1` always gave 1.
+          fetch-depth: ${{ runner.os == 'macOS' && '0' || '1' }}
 
       - name: Cache Rust builds
         if: contains(fromJson('["rust", "rust-lib", "laravel"]'), matrix.kind)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ${{ matrix.kind == 'laravel' && matrix.dir || '.' }}
+          workspaces: ${{ matrix.kind == 'laravel' && matrix.dir || 'config/rust' }}
 
+      # A Swift package builds its dependencies from source (AinkradKit's OpenAPI generator alone takes minutes), so the
+      # packages' .build folders and the app's Xcode build folder (DERIVED_DATA, below) are kept between runs. SwiftPM
+      # and Xcode rebuild what changed, and all of it when the compiler changes. All Swift parts share the one macOS
+      # job (`ak ci-matrix`).
+      - name: Cache Swift builds
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        uses: actions/cache@v6
+        with:
+          path: |
+            packages/swift/*/.build
+            .derived
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('packages/swift/*/Package.resolved', 'packages/swift/*/Package.swift') }}
+          restore-keys: swiftpm-${{ runner.os }}-
+
+      # The Mac app bundles Lore's web note editor (packages/ts/editor), built by its `make generate`.
       - name: Set up Node
-        if: contains(fromJson('["laravel", "web", "ts-lib"]'), matrix.kind)
-        uses: actions/setup-node@v4
+        if: contains(fromJson('["laravel", "web", "ts-lib", "swift"]'), matrix.kind)
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
       - name: Set up pnpm
-        if: contains(fromJson('["web", "ts-lib"]'), matrix.kind)
-        uses: pnpm/action-setup@v4
+        if: contains(fromJson('["web", "ts-lib", "swift"]'), matrix.kind)
+        uses: pnpm/action-setup@v6
         with:
-          version: 10
+          # The same pnpm as packages/ts/editor's packageManager.
+          version: 11.8.0
 
+      # Skipped where it's installed already (the self-hosted Mac): `brew install` would update Homebrew there.
       - name: Install XcodeGen
         if: matrix.kind == 'swift'
-        run: brew install xcodegen
+        run: command -v xcodegen || brew install xcodegen
 
+      - name: Start Postgres
+        if: matrix.kind == 'laravel'
+        run: scripts/run.sh db
+
+      # PART is one part, or (the macOS job) every Swift part, space-separated.
       - name: Lint
-        run: scripts/run.sh lint "$PART"
+        run: for p in $PART; do scripts/run.sh lint "$p"; done
 
+      # A Swift package's iOS build (`make ios`) runs only when the package changed, or for AinkradKit the contract it
+      # generates its client from. Without a base (a manual run), everything builds.
       - name: Test
-        run: scripts/run.sh test "$PART"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DERIVED_DATA: ${{ github.workspace }}/.derived
+          # xcodebuild hands TEST_RUNNER_* to the tests without the prefix: tests that time real frames skip on CI.
+          TEST_RUNNER_CI: "true"
+        run: |
+          for p in $PART; do
+            watch="$p"; [ "$p" = packages/swift/kit ] && watch="$p contracts"
+            skip=''
+            # shellcheck disable=SC2086 # watch is a list of paths
+            if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null && git diff --quiet "$BASE" HEAD -- $watch; then skip=1; fi
+            SKIP_IOS="$skip" scripts/run.sh test "$p"
+          done
+
+  # The M1 acceptance list against a throwaway Core and machine, when the loop's code changed.
+  e2e:
+    name: End to end
+    needs: repo
+    if: >-
+      contains(needs.repo.outputs.matrix, '"apps/core"') ||
+      contains(needs.repo.outputs.matrix, '"apps/cli"') ||
+      contains(needs.repo.outputs.matrix, '"packages/rust/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/core
+            config/rust
+
+      # Core's backups run pg_dump, pg_restore and psql: the same major version as the Postgres
+      # `scripts/run.sh db` starts (postgres:17), from the PostgreSQL apt repository.
+      - name: Install the PostgreSQL 17 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Run the acceptance list
+        env:
+          PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
+          PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
+          PSQL: /usr/lib/postgresql/17/bin/psql
+        run: scripts/run.sh e2e
 
   # One stable check to require in branch protection, whatever parts ran.
   result:
     name: CI result
-    needs: [repo, part]
+    needs: [repo, deps, part, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

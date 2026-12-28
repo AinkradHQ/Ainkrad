@@ -1,0 +1,132 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+
+/// The side panel's tabs.
+enum SidePanel: String, CaseIterable, Sendable {
+    case changes, plan, files, terminal, usage
+
+    var title: String {
+        switch self {
+        case .changes: "Changes"
+        case .plan: "Plan"
+        case .files: "Files"
+        case .terminal: "Terminal"
+        case .usage: "Usage"
+        }
+    }
+}
+
+/// A session's changes against its base branch, from its machine.
+enum Changes: Equatable {
+    case loaded([File])
+    case failed(String)
+
+    struct File: Equatable, Identifiable {
+        let path: String
+        /// added, modified, deleted or renamed.
+        let status: String
+        let patch: String
+        /// The repo it is in, by name; only across repos.
+        var repo: String? = nil
+
+        /// Two repos can each change a README.md: the repo keeps their rows apart.
+        var id: String { "\(repo ?? "")/\(path)" }
+    }
+
+    /// The files under their repo, repos in the order the diff gave them, when they span more than one repo; else one
+    /// group with no repo, as before.
+    static func byRepo(_ files: [File]) -> [(repo: String?, files: [File])] {
+        var order: [String] = []
+        for repo in files.compactMap(\.repo) where !order.contains(repo) { order.append(repo) }
+        guard order.count > 1 else { return [(nil, files)] }
+        let groups: [(repo: String?, files: [File])] = order.map { repo in (repo, files.filter { $0.repo == repo }) }
+        let loose = files.filter { $0.repo == nil }
+        return loose.isEmpty ? groups : groups + [(nil, loose)]
+    }
+}
+
+/// A message for a session that its agent hasn't picked up yet: sent and on its way, or queued here until the
+/// session can take it.
+struct PendingMessage: Equatable {
+    let text: String
+    var images: [ImageAttachment] = []
+    var queued = false
+    var sentAt = Date.now
+}
+
+extension Session {
+    /// What it has used, as a row says it: "12.4k tokens · $0.18"; nil before it used any. Without the cost for a
+    /// session on a subscription (`CoreStores.onPlan`).
+    func usageLine(cost withCost: Bool) -> String? {
+        let tokens = usage.input + usage.output
+        guard tokens > 0 else { return nil }
+        let count =
+            tokens >= 1000
+            ? "\((Double(tokens) / 1000).formatted(.number.precision(.fractionLength(1))))k" : "\(tokens)"
+        let cost = withCost ? usage.costUsd.map { " · " + $0.formatted(.currency(code: "USD")) } ?? "" : ""
+        return "\(count) tokens\(cost)"
+    }
+
+    /// Core takes a new message now: it waits for one, or was interrupted.
+    var takesPrompt: Bool { state == .waiting || state == .interrupted }
+    /// Its branch can go up as a pull request: the agent isn't in the middle of a step.
+    var canOpenPullRequest: Bool { takesPrompt || state.isOver }
+    /// Its files can be put back: the agent isn't working on them.
+    var canRewind: Bool { !state.isBusy }
+    /// The pull request opened from one of its branches, if there is one.
+    func pullRequest(_ branch: String?) -> URL? {
+        (branches ?? []).first { $0.name == branch }?.prUrl.flatMap(URL.init(string:))
+    }
+    /// A name for changes the agent made without a branch, the way a developer would write it: a type from the
+    /// title's words (`fix/`, `docs/`, `test/`, else `feat/`) and the title as a slug.
+    var suggestedBranch: String {
+        let words = title.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)
+        let type =
+            if words.contains(where: { ["fix", "bug", "broken", "crash", "error"].contains($0) }) {
+                "fix"
+            } else if words.contains(where: { ["readme", "docs", "doc", "documentation", "md"].contains($0) }) {
+                "docs"
+            } else if words.contains(where: { ["test", "tests"].contains($0) }) {
+                "test"
+            } else {
+                "feat"
+            }
+        let slug = words.prefix(6).joined(separator: "-")
+        return "\(type)/\(slug.isEmpty ? "change" : String(slug.prefix(48)))"
+    }
+}
+
+extension CoreStores {
+    /// How many more sessions a machine can run now, like "2 of 4 free"; nil when it hasn't said how many it runs.
+    func slots(of runner: Runner) -> String? {
+        guard let total = runner.slots, total > 0 else { return nil }
+        // A Ready session gives its slot up when another needs it: only running ones count.
+        let busy = sessions.records.filter { $0.runnerId == runner.id && $0.state.isBusy }.count
+        return busy >= total ? "all \(total) busy, it waits" : "\(total - busy) of \(total) free"
+    }
+
+    /// It runs on a subscription (a plan, not billed per token): what the agent reports as cost is only what the API
+    /// would have charged, so it isn't shown as money spent (2026-12-25 walk).
+    func onPlan(_ session: Session) -> Bool {
+        session.loginId.flatMap { logins[$0] }?.kind == .subscription
+    }
+
+    /// What the session's machine says about its agent: its name, modes and models.
+    func agentInfo(_ session: Session) -> Components.Schemas.AgentInfo? {
+        runners[session.runnerId]?.agents.first { $0.id == session.agent }
+    }
+
+    /// The agent's name as its machine gives it ("Claude Code"), or its id. The one name used everywhere: the
+    /// window, the bell and the running menu.
+    func agentName(_ session: Session) -> String {
+        agentInfo(session)?.name ?? session.agent.capitalized
+    }
+}
+
+extension SessionTimeline.ContextUsage {
+    /// How full the context is, as the footer and the side panel say it: "42%".
+    var percent: String { "\(Int((fraction * 100).rounded()))%" }
+    /// Nearly full: its meter turns to the caution tone.
+    var nearlyFull: Bool { fraction >= CoreMeter.nearlyFull }
+}

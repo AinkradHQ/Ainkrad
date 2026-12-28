@@ -1,0 +1,63 @@
+[package]
+name = "ainkrad-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Laravel Rust needs the library to be named `app`.
+[lib]
+name = "app"
+
+# Standalone on purpose: Laravel Rust's discovery is hard-wired to its own crate
+# (laravel/rust-framework#822), so Core is not a member of the root workspace.
+[workspace]
+
+[dependencies]
+ainkrad-lore = { path = "../../packages/rust/lore" }
+ainkrad-protocol = { path = "../../packages/rust/protocol" }
+# Releases: the signed manifest Core checks before it asks for an update.
+ainkrad-update = { path = "../../packages/rust/update" }
+# The machine link is a raw WebSocket (spike M0-5); the framework serves axum handlers.
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+hex = "0.4"
+# Upgrade on purpose, one version at a time, reading the bundled UPGRADE.md.
+laravel-rust = { version = "=0.2.0", default-features = false, features = ["database-postgres"] }
+# Bonjour: Core announces itself on the local network (discovery.rs).
+mdns-sd = "0.13"
+mimalloc = "0.1"
+# backups: the database password goes to pg_dump and psql through PGPASSWORD, decoded.
+percent-encoding = "2"
+# Reading an agent's refusal for a usage limit (login_switch.rs).
+regex = "1"
+# Lore: snippets are cut on grapheme boundaries.
+unicode-segmentation = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+# Hosts: ed25519 keys made here, and OpenSSH private keys read for their public half.
+ssh-key = { version = "0.6.7", default-features = false, features = ["std", "ecdsa", "ed25519", "getrandom"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+# The link tests run the machine's real side of the link against Core.
+ainkrad-runner = { path = "../../packages/rust/runner" }
+tokio = { version = "1", features = ["net", "time"] }
+tokio-tungstenite = "0.30"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

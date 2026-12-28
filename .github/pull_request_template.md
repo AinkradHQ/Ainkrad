@@ -17,7 +17,7 @@ Target `development`. Title as a Conventional Commit: `feat(core): add sign-in`.
 
 ## Checklist
 
-- [ ] `scripts/run.sh lint <part>` and `scripts/run.sh test <part>` pass for every part I touched
+- [ ] `ak lint <part>` and `ak test <part>` pass for every part I touched
 - [ ] New or changed behaviour has tests
 - [ ] UI changes include screenshots (light and dark)
 - [ ] No secrets, keys or `.env` files

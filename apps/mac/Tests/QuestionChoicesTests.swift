@@ -1,0 +1,48 @@
+import AinkradKit
+import Foundation
+import Testing
+
+@testable import AinkradMac
+
+struct QuestionChoicesTests {
+    @Test func numberedOptionsUnderAQuestionArePicked() {
+        let text = """
+            I couldn't run it. Which would you like?
+
+            1. **Allow** the command
+            2) Skip the tests
+            3. Stop here
+            """
+        #expect(QuestionChoices.parse(text) == ["Allow the command", "Skip the tests", "Stop here"])
+    }
+
+    @Test func aListWithoutAQuestionOrWithOneItemIsNotAChoice() {
+        #expect(QuestionChoices.parse("Done:\n1. Added shout\n2. Added tests") == nil)
+        #expect(QuestionChoices.parse("Want this?\n1. Yes") == nil)
+    }
+
+    @MainActor @Test func aPickedChoiceGoesOutWithoutTheDraftOrItsImages() async throws {
+        let core = GatedCore()
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let stores = CoreStores()
+        let at = Date(timeIntervalSince1970: 1_797_087_600)
+        stores.sessions.load([
+            Session(
+                id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: .waiting, branch: "b",
+                branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil), error: nil,
+                archived: false, createdAt: at, updatedAt: at)
+        ])
+        let model = SessionsModel(stores: stores) { connection }
+        model.selection = "a"
+        model.reply = "half a thought"
+        model.attach([ImageAttachment(name: "shot.png", mime: .imagePng, data: Data([1]))])
+        let sent = Task { await model.sendReply(text: "2. Keep both") }
+        for _ in 0..<300 where !(await core.holds("/prompt")) { try await Task.sleep(for: .milliseconds(10)) }
+        await core.release("/prompt")
+        await sent.value
+        #expect(model.waiting("a").map(\.text) == ["2. Keep both"])
+        #expect(model.reply == "half a thought")
+        #expect(model.attachments["a"]?.map(\.name) == ["shot.png"])
+    }
+}

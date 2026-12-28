@@ -1,0 +1,53 @@
+import AinkradKit
+import Foundation
+import Observation
+
+/// Keeps the shell's live lists (the bell, the running menu, the launcher, the machine count) in step with Core's
+/// stores: it reads them under observation and writes again whenever any of them changes.
+@MainActor
+final class ShellFeed {
+    private let shell: ShellModel
+    private let stores: CoreStores
+
+    init(shell: ShellModel, stores: CoreStores) {
+        self.shell = shell
+        self.stores = stores
+    }
+
+    /// Starts following the stores; call once.
+    func start() {
+        withObservationTracking {
+            write()
+        } onChange: { [weak self] in
+            // Fires once, before the change lands: read again after it, and watch again.
+            Task { @MainActor in self?.start() }
+        }
+    }
+
+    private func write() {
+        guard stores.sessions.loaded else { return }
+        let sessions = stores.sessions.records
+        shell.asks = sessions.filter(\.needsYou).map { item($0, title: $0.askSummary ?? $0.title) }
+        // Waiting on you is still running: the bar said "No AI Sessions running" beside "1 needs you" (2026-12-25 walk).
+        shell.running = sessions.filter { $0.state.isRunning || $0.state == .asking }.map { item($0, title: $0.title) }
+        shell.projects = stores.projects.records.map {
+            ShellItem(id: $0.id, title: $0.name, detail: $0.repoUrl ?? "No repository")
+        }
+        shell.hosts = stores.hosts.records.map {
+            // The address as every Hosts screen writes it: its port, an IPv6 host bracketed.
+            ShellItem(id: $0.id, title: $0.name, detail: HostWords.target(HostItem($0).fields))
+        }
+        shell.machinesTotal = stores.runners.records.count
+        shell.machinesOnline = stores.runners.records.count(where: \.online)
+    }
+
+    /// "Orbit · Claude Code · studio-mac" under the title.
+    private func item(_ session: Session, title: String) -> ShellItem {
+        let detail = [
+            stores.projects[session.projectId]?.name,
+            stores.agentName(session),
+            stores.runners[session.runnerId]?.name,
+        ]
+        return ShellItem(id: session.id, title: title, detail: detail.compactMap { $0 }.joined(separator: " · "))
+    }
+}

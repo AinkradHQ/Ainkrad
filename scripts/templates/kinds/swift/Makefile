@@ -5,7 +5,7 @@ XCB := xcodebuild -project $(APP).xcodeproj -scheme $(APP) -destination 'platfor
 
 generate: ; xcodegen generate --quiet
 build: generate ; $(XCB) build
-test:  generate ; $(XCB) test
+test:  generate ; $(if $(FILTER),$(error a test filter isn't supported for Swift apps yet; run: ak test <part>))$(XCB) test
 lint:  ; swift format lint --strict -r App Tests
 fmt:   ; swift format -i -r App Tests
 dev:   build ; open "$$($(XCB) -showBuildSettings | awk '/ BUILT_PRODUCTS_DIR /{print $$3}')/$(APP).app"

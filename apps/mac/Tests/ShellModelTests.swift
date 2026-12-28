@@ -1,0 +1,204 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import AinkradMac
+
+@MainActor
+struct ShellModelTests {
+    private let updates = UpdatesModel(stores: CoreStores()) { nil }
+
+    private func items(_ n: Int) -> [ShellItem] { (0..<n).map { ShellItem(id: "\($0)", title: "t\($0)", detail: "") } }
+
+    @Test func aScreenAskedForWhileLockedOpensOnUnlock() {
+        let other = Scratch()
+        let shell = ShellModel(defaults: other.defaults)
+        shell.locked = true
+        shell.go(.sessions)
+        #expect(shell.route != .sessions)
+        shell.locked = false
+        #expect(shell.route == .sessions)
+    }
+
+    @Test func unknownCountsStayQuiet() {
+        let shell = ShellModel()
+        #expect(shell.link == .notConnected)
+        #expect(StatusLook(.machines, shell, updates).mark == nil && StatusLook(.running, shell, updates).badge == 0)
+        #expect(StatusLook(.asks, shell, updates).label == "Nothing needs you")
+    }
+
+    @Test func runningSessionsShowTheirCount() {
+        let shell = ShellModel()
+        shell.running = items(1)
+        #expect(StatusLook(.running, shell, updates).label == "1 AI Session running")
+        #expect(StatusLook(.running, shell, updates).badge == 1)
+        shell.running = items(3)
+        #expect(StatusLook(.running, shell, updates).label == "3 AI Sessions running")
+        #expect(StatusLook(.running, shell, updates).badge == 3)
+        shell.running = []
+        #expect(StatusLook(.running, shell, updates).badge == 0)
+    }
+
+    @Test func theBellMarksAndRingsWhenSomethingNeedsYou() {
+        let shell = ShellModel()
+        #expect(StatusLook(.asks, shell, updates).mark == nil && !StatusLook(.asks, shell, updates).ring)
+        shell.asks = items(1)
+        #expect(StatusLook(.asks, shell, updates).mark == GlassInk.red && StatusLook(.asks, shell, updates).ring)
+    }
+
+    @Test func coreMarksOnlyWhenInTrouble() {
+        let shell = ShellModel()
+        let marks: [(CoreLink, Color?)] = [
+            (.notConnected, nil), (.connected, nil), (.reconnecting, GlassInk.amber), (.updateCore, GlassInk.red),
+        ]
+        for (link, mark) in marks {
+            shell.link = link
+            #expect(StatusLook(.core, shell, updates).mark == mark, "\(link)")
+        }
+    }
+
+    @Test func machinesMarkOnlyWhenSomeAreOffline() {
+        let shell = ShellModel()
+        shell.machinesTotal = 2
+        shell.machinesOnline = 2
+        #expect(StatusLook(.machines, shell, updates).mark == nil)
+        shell.machinesOnline = 1
+        #expect(StatusLook(.machines, shell, updates).mark == GlassInk.amber)
+        shell.machinesOnline = 0
+        #expect(StatusLook(.machines, shell, updates).mark == GlassInk.red)
+    }
+
+    @Test func aDropOnNothingFloatsBackAndOnAWindowStacks() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.stripSize = CGSize(width: 1440, height: 900)
+        shell.dragging(.projects, by: .zero, at: CGPoint(x: -100, y: 450))
+        shell.endDrag()
+        #expect(shell.strip.columns.count == 2 && shell.drag == nil)
+        shell.dragging(.projects, by: .zero, at: CGPoint(x: 360, y: 20))
+        #expect(shell.dropTarget?.action == .stack(onto: 0))
+        shell.endDrag()
+        #expect(shell.strip.columns.map(\.apps) == [[.sessions, .projects]])
+    }
+
+    @Test func aTabInFullScreenSwapsTheFullScreenWindow() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.toggleZoom()
+        shell.focusWindow(.sessions)
+        #expect(shell.strip.zoomed == .sessions && shell.route == .sessions)
+    }
+
+    @Test func screenKeysWaitWhileAnOverlayCoversTheStrip() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.launcherOpen = true
+        shell.focusNext(-1)
+        shell.toggleZoom()
+        #expect(shell.route == .machines && shell.strip.zoomed == nil)
+        shell.launcherOpen = false
+        shell.focusNext(-1)
+        #expect(shell.route == .projects)
+    }
+
+    @Test func answeringRemovesTheQuestionAndClosesTheLauncher() async {
+        let shell = ShellModel()
+        shell.asks = items(2)
+        shell.launcherOpen = true
+        let sent = AsyncStream<(String, Bool)>.makeStream()
+        shell.answerAsk = { id, allow in
+            sent.continuation.yield((id, allow))
+            return nil
+        }
+        shell.perform(.answer(id: "0", allow: true))
+        #expect(shell.asks?.map(\.id) == ["1"])
+        #expect(!shell.launcherOpen)
+        var iterator = sent.stream.makeAsyncIterator()
+        let answer = await iterator.next()
+        #expect(answer?.0 == "0" && answer?.1 == true)
+    }
+
+    @Test func openingASessionGoesToAISessions() {
+        let shell = ShellModel()
+        var opened: String?
+        shell.openSession = { opened = $0 }
+        shell.perform(.openSession(id: "ses_1"))
+        #expect(opened == "ses_1")
+        #expect(shell.route == .sessions)
+    }
+
+    @Test func goingSomewhereClosesOverlays() {
+        let shell = ShellModel()
+        shell.openMenu = .asks
+        shell.launcherOpen = true
+        #expect(shell.openMenu == nil)
+        shell.openMenu = .core
+        #expect(!shell.launcherOpen)
+        shell.go(.projects)
+        #expect(shell.route == .projects && !shell.launcherOpen)
+    }
+
+    @Test func greetingFollowsTheTimeOfDay() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 9))!
+        #expect(ShellModel.greeting(date, calendar: cal) == "Good morning")
+        let late = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 23))!
+        #expect(ShellModel.greeting(late, calendar: cal) == "Good evening")
+    }
+}
+
+@MainActor
+struct SettingsPlaceTests {
+    private let scratch = Scratch()
+
+    private func shell(_ place: SettingsPlace?) -> ShellModel {
+        if let place { scratch.defaults.set(place.rawValue, forKey: SettingsPlace.key) }
+        return ShellModel(defaults: scratch.defaults)
+    }
+
+    @Test func commandCommaTogglesTheOverlay() {
+        let shell = shell(.overlay)
+        shell.toggleSettings()
+        #expect(shell.settingsOpen)
+        shell.toggleSettings()
+        #expect(!shell.settingsOpen)
+    }
+
+    @Test func commandCommaTogglesTheWindow() {
+        let shell = shell(.window)
+        shell.toggleSettings()
+        #expect(shell.route == .settings)
+        shell.toggleSettings()
+        #expect(shell.route == .home && !shell.strip.openApps.contains(.settings))
+    }
+
+    @Test func settingsOpenAsTheOverlayByDefault() {
+        let shell = shell(nil)
+        shell.openMenu = .core
+        shell.go(.settings)
+        #expect(shell.settingsOpen && shell.strip.columns.isEmpty && shell.openMenu == nil)
+        shell.closeFront()
+        #expect(!shell.settingsOpen)
+    }
+
+    @Test func theWindowChoiceOpensThemOnTheStrip() {
+        let shell = shell(.window)
+        shell.go(.settings)
+        #expect(!shell.settingsOpen && shell.route == .settings)
+        shell.closeFront()
+        #expect(shell.route == .home)
+    }
+
+    @Test func openInAWindowMovesTheOverlayToTheStrip() {
+        let shell = shell(nil)
+        shell.go(.settings)
+        shell.openSettingsWindow()
+        #expect(!shell.settingsOpen && shell.route == .settings)
+    }
+}

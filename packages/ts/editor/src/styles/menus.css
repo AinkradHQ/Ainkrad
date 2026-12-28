@@ -1,0 +1,394 @@
+/* Lore editor: the gutter's handles and every pop-up (the / menu, the block menu, the toolbar, the pickers). */
+/* --- gutter ---------------------------------------------------------------------------------------------------- */
+.gut {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+  z-index: 2;
+}
+.gut.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+.bh {
+  width: 24px;
+  height: 26px;
+  border-radius: var(--r6);
+  display: grid;
+  place-items: center;
+  color: var(--ink3);
+  transition: background 0.14s, color 0.14s;
+}
+.bh:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.bh svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 620px) {
+  .gut {
+    flex-direction: column;
+    margin-left: 26px;
+  }
+  .bh {
+    width: 22px;
+    height: 20px;
+  }
+}
+.tadd {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r6);
+  background: var(--well);
+  color: var(--ink3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s, background 0.14s;
+}
+.tadd.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tadd:hover {
+  background: var(--wellh);
+  color: var(--ink);
+}
+.tadd svg {
+  width: 13px;
+  height: 13px;
+}
+.tadd.c {
+  width: 22px;
+}
+.tadd.r {
+  height: 22px;
+}
+body.diffing .gut,
+body.diffing .tadd {
+  display: none;
+}
+
+/* --- pop-ups --------------------------------------------------------------------------------------------------- */
+#pops {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+}
+.popg {
+  position: absolute;
+  z-index: 45;
+  background: var(--pop);
+  box-shadow: inset 0 0 0 1px var(--rim), var(--popshadow);
+  border-radius: 16px;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: normal;
+  animation: pop 0.14s var(--ease);
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .popg {
+    animation: fade 0.14s linear;
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+}
+.menu,
+.tbpop {
+  min-width: 220px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mi {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--r6);
+  color: var(--ink);
+}
+.mi.on {
+  background: var(--sel);
+}
+.mi svg {
+  color: var(--ink2);
+}
+.mi .k,
+.mi .ck {
+  margin-left: auto;
+}
+.mi .k {
+  font-size: 11px;
+  color: var(--ink3);
+}
+.mi .ck {
+  color: var(--ink);
+}
+.mi .g {
+  flex: 1;
+  min-width: 0;
+}
+.mi .g small {
+  display: block;
+  color: var(--ink3);
+  font-size: 11px;
+}
+.mi.dz,
+.mi.dz svg {
+  color: var(--red);
+}
+.mh {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink3);
+  padding: 8px 8px 2px;
+}
+.msep {
+  height: 1px;
+  margin: 4px 8px;
+}
+.knone {
+  padding: 12px 8px 6px;
+  color: var(--ink2);
+}
+.kf {
+  display: flex;
+  gap: 16px;
+  padding: 10px 8px 4px;
+  font-size: 11px;
+  color: var(--ink3);
+}
+.kf > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.keycap {
+  display: inline-grid;
+  place-items: center;
+  height: 18px;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: var(--r6);
+  background: var(--well);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+.kr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: var(--r6);
+  color: var(--ink);
+}
+.kr.on {
+  background: var(--sel);
+}
+.kr.off {
+  color: var(--ink3);
+}
+.kr svg {
+  color: var(--ink3);
+}
+.kr .g {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kr b {
+  font-weight: 500;
+}
+.kr mark {
+  background: none;
+  color: var(--ink);
+  font-weight: 700;
+}
+.kr .k {
+  font-size: 11px;
+  color: var(--ink3);
+}
+.slash {
+  width: 320px;
+  max-height: 420px;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: var(--r6);
+}
+.sr.on {
+  background: var(--sel);
+}
+.sr .g {
+  flex: 1;
+  min-width: 0;
+}
+.sr b {
+  display: block;
+  font-weight: 500;
+  font-size: 13px;
+}
+.sr small {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.btile {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--r8);
+  background: var(--well);
+  display: grid;
+  place-items: center;
+  color: var(--ink2);
+}
+.btile svg {
+  width: 17px;
+  height: 17px;
+}
+.seltb {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 38px;
+  padding: 0 4px;
+  animation-duration: 0.12s;
+}
+.seltb[hidden] {
+  display: none;
+}
+.ib {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r8);
+  display: grid;
+  place-items: center;
+  color: var(--ink2);
+  transition: background 0.18s;
+}
+.ib:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.ib.on {
+  background: var(--sel);
+  color: var(--ink);
+}
+.ib svg {
+  width: 15px;
+  height: 15px;
+}
+.seltb .gap {
+  width: 6px;
+}
+.seltb .btn svg {
+  width: 11px;
+  height: 11px;
+}
+.cbtn {
+  position: relative;
+}
+.cdot {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 5px;
+  height: 3px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.tbpop .field {
+  height: 32px;
+  margin: 2px 2px 4px;
+}
+.sw2 {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--r6);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 12px;
+  box-shadow: inset 0 0 0 1px var(--well);
+}
+.emo {
+  width: 332px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.emo .field {
+  height: 30px;
+}
+.eg {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+.eb {
+  height: 36px;
+  border-radius: var(--r6);
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+}
+.eb.on {
+  background: var(--sel);
+}
+.bghost {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r8);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.92;
+  transform: rotate(-1deg);
+  pointer-events: none;
+  animation: none;
+}
+.bghost svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ink3);
+}

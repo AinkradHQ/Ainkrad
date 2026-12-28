@@ -2,7 +2,7 @@
 # Enforce the layout rule: apps depend on packages, never on another app,
 # and packages never depend on any app.
 #
-#   scripts/run.sh check
+#   ak check
 #
 # Reads local path dependencies in Cargo.toml, Package.swift, project.yml and package.json.
 # shellcheck source=../lib/common.sh

@@ -1,0 +1,466 @@
+/* Lore editor: the blocks (lists, toggles, quotes, callouts, code, tables, pictures) and History's marks. */
+/* --- lists ----------------------------------------------------------------------------------------------------- */
+.doc ul,
+.doc ol {
+  padding: 0;
+  list-style: none;
+}
+.doc li + li,
+.doc li > ul,
+.doc li > ol {
+  margin-top: 6px;
+}
+.doc ul:not([data-type='taskList']) > li:not([data-checked]) {
+  position: relative;
+  padding-inline-start: 24px;
+}
+.doc ul:not([data-type='taskList']) > li:not([data-checked])::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 6.5px;
+  top: calc(0.8em - 2.5px);
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  background: var(--ink2);
+}
+.doc ol {
+  list-style: decimal;
+  padding-inline-start: 24px;
+}
+.doc ol > li {
+  padding-inline-start: 0;
+}
+.doc ol > li::marker {
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+/* A to-do, in a to-do list or among a bulleted list's items (TipTap's view marks it with data-checked). */
+.doc li[data-checked] {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.doc li[data-checked] > label {
+  flex: none;
+  display: grid;
+  margin-top: calc(0.8em - 0.533em);
+  margin-left: 2px;
+}
+.doc li[data-checked] > div {
+  flex: 1;
+  min-width: 0;
+}
+.doc li[data-checked] input {
+  all: unset;
+  /* 16 pt at the 15 pt body, following the text size (audit L-35). */
+  width: 1.067em;
+  height: 1.067em;
+  border-radius: 4px;
+  background: var(--track);
+  cursor: default;
+}
+.doc li[data-checked] input:checked {
+  background: var(--acc)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 11px no-repeat;
+}
+.doc li[data-checked='true'] > div {
+  color: var(--ink3);
+  text-decoration: line-through;
+  text-decoration-color: var(--ink3);
+}
+
+/* --- toggle, quote, callout ------------------------------------------------------------------------------------ */
+.doc .tg {
+  display: flex;
+  gap: 2px;
+  align-items: flex-start;
+}
+.doc .tgl {
+  flex: none;
+  width: 22px;
+  height: 1.6em;
+  border-radius: var(--r6);
+  display: grid;
+  place-items: center;
+  color: var(--ink2);
+}
+.doc .tgl:hover {
+  background: var(--well);
+}
+.doc .tgl svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.2s var(--ease);
+}
+.doc .tg.open > .tgl svg {
+  transform: rotate(90deg);
+}
+.doc .tw {
+  flex: 1;
+  min-width: 0;
+}
+.doc .tch {
+  padding: 4px 0 2px 2px;
+  color: var(--ink2);
+}
+.doc .tch > * + * {
+  margin-top: 4px;
+}
+.doc .tg:not(.open) .tch {
+  display: none;
+}
+.doc blockquote {
+  position: relative;
+  padding-inline-start: 28px;
+  font-size: 1.133em;
+  color: var(--ink2);
+}
+.doc blockquote::before {
+  content: '“';
+  position: absolute;
+  inset-inline-start: 4px;
+  top: calc(0.8em - 17px);
+  font: 30px/1 Georgia, serif;
+  color: var(--ink3);
+}
+.doc .cal {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: var(--r8);
+  background: var(--well);
+}
+.doc .cal[data-kind='tip'] {
+  background: var(--addf);
+}
+.doc .cal[data-kind='important'] {
+  background: var(--livefill);
+}
+.doc .cal[data-kind='warning'] {
+  background: var(--amberfill);
+}
+.doc .cal[data-kind='caution'] {
+  background: var(--redfill);
+}
+.doc .calic {
+  font-size: 20px;
+  line-height: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r6);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.doc .calic:hover {
+  background: var(--wellh);
+}
+.doc .calb {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+}
+.doc .calb > * + * {
+  margin-top: 6px;
+}
+
+/* --- code, divider, table, image ------------------------------------------------------------------------------- */
+.doc .cbk {
+  border-radius: var(--r8);
+  background: var(--code);
+  padding: 4px 4px 12px;
+}
+.doc .cbh {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.7;
+  transition: opacity 0.16s;
+}
+.doc .cbk:hover .cbh {
+  opacity: 1;
+}
+.doc .cbh .sp {
+  flex: 1;
+}
+.doc pre.code {
+  font: 0.867em/1.6 var(--mono);
+  white-space: pre;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px 12px 0;
+}
+.doc pre.code code {
+  font: inherit;
+  background: none;
+  padding: 0;
+  color: var(--ink);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r8);
+  font-weight: 600;
+  font-size: 12px;
+  background: var(--well);
+  white-space: nowrap;
+  transition: background 0.18s, transform 0.14s var(--press);
+}
+.btn:hover {
+  background: var(--wellh);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn.pro {
+  background: var(--btn);
+  color: var(--btnink);
+}
+.btn.pro:hover {
+  background: var(--btnh);
+}
+.btn.plain {
+  background: none;
+  color: var(--ink2);
+}
+.btn.plain:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.btn.sm {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: var(--r6);
+}
+.btn svg {
+  width: 12px;
+  height: 12px;
+}
+.doc .hr {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+}
+.doc .hr::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--ink3);
+  box-shadow: -14px 0 0 var(--ink3), 14px 0 0 var(--ink3);
+}
+.doc .hr.ProseMirror-selectednode::before {
+  background: var(--live);
+  box-shadow: -14px 0 0 var(--live), 14px 0 0 var(--live);
+}
+.doc .tableWrapper {
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 28px 28px 0;
+}
+.doc table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 2px;
+  font-size: 0.933em;
+  table-layout: auto;
+}
+.doc th,
+.doc td {
+  padding: 8px 10px;
+  border-radius: var(--r6);
+  background: var(--well);
+  text-align: start;
+  vertical-align: top;
+  border: none;
+}
+.doc th {
+  font-weight: 600;
+  color: var(--ink2);
+  background: var(--wellh);
+}
+.doc .selectedCell {
+  background: var(--sel);
+}
+.doc .imgb img {
+  /* Its own size, up to the column: a small picture isn't stretched and blurred (audit L-33). */
+  display: block;
+  max-width: 100%;
+  border-radius: var(--r12);
+}
+.doc .imgb figcaption {
+  font-size: 13px;
+  color: var(--ink3);
+  margin-top: 6px;
+  outline: none;
+}
+.doc .imgb figcaption.empty::before {
+  content: attr(data-ph);
+  color: var(--ink3);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.doc .imgerr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 24px 16px;
+  border-radius: var(--r12);
+  background: var(--well);
+  color: var(--ink2);
+  text-align: center;
+  white-space: normal;
+}
+.doc .imgerr svg {
+  width: 22px;
+  height: 22px;
+  color: var(--ink3);
+}
+.doc .imgerr b {
+  font-weight: 600;
+}
+.doc .imgerr small {
+  font-size: 12px;
+  color: var(--ink3);
+  word-break: break-all;
+}
+.doc .drop .derr {
+  font-size: 12px;
+  color: var(--amber);
+}
+.doc .drop {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--r12);
+  background: var(--well);
+  white-space: normal;
+}
+.doc .dropz {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 18px;
+  border-radius: var(--r8);
+  background: var(--well);
+  text-align: center;
+}
+.doc .dropz svg {
+  width: 22px;
+  height: 22px;
+  color: var(--ink3);
+}
+.doc .dropz b {
+  font-weight: 600;
+}
+.doc .dropz small,
+.doc .drop > small {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.doc .drow {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.doc .drow .field {
+  flex: 1;
+  height: 32px;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r8);
+  background: var(--well);
+}
+.tabs button {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r6);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink2);
+  display: inline-flex;
+  align-items: center;
+}
+.tabs button.on {
+  background: var(--sel);
+  color: var(--ink);
+  font-weight: 600;
+}
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r8);
+  background: var(--field);
+  color: var(--ink2);
+}
+
+/* --- diff, jump, drag ------------------------------------------------------------------------------------------ */
+.doc .dadd {
+  background: var(--addf);
+  border-radius: var(--r6);
+  box-shadow: 0 0 0 3px var(--addf);
+}
+.doc .ddel {
+  background: var(--delf);
+  border-radius: var(--r6);
+  box-shadow: 0 0 0 3px var(--delf);
+  color: var(--ink2);
+  text-decoration: line-through;
+  text-decoration-color: var(--red);
+}
+.doc .jump {
+  animation: jump 1.2s var(--ease) both;
+  border-radius: var(--r6);
+}
+@keyframes jump {
+  0%,
+  60% {
+    background: var(--sel);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doc .jump {
+    animation-duration: 0.01s;
+  }
+}
+.doc .dragging {
+  opacity: 0.35;
+}
+.dragging-block,
+.dragging-block * {
+  cursor: grabbing !important;
+}
+.dropline {
+  position: absolute;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--live);
+  pointer-events: none;
+  display: none;
+}
+.dropline.on {
+  display: block;
+}

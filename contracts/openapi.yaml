@@ -1,0 +1,3331 @@
+openapi: 3.1.0
+info:
+  title: Ainkrad Core API
+  version: "1"
+  description: |
+    The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
+    for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
+    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`, `hst_`, `key_`, `hcn_`, `not_`, `nfd_`); events use their integer `seq`. Times are RFC 3339
+    UTC. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
+    `packages/rust/protocol/src/link.rs`, not here; the terminal attach socket's frames are described
+    on `/terminals/{id}/attach`.
+servers:
+  - url: http://127.0.0.1:7420/api
+security:
+  - token: []
+
+tags:
+  - name: System and pairing
+  - name: Projects
+  - name: Machines
+  - name: Logins
+  - name: GitHub
+  - name: Sessions
+  - name: Terminals
+  - name: Hosts
+  - name: Lore
+  - name: Events
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [System and pairing]
+      summary: Is Core up, and which API does it speak
+      security: []
+      responses:
+        "200":
+          description: Up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+              example: { ok: true, api: 1, version: "0.1.0", commit: "9a14039f2c1b", name: "Home" }
+
+  /pair/claim:
+    post:
+      operationId: claimPairing
+      tags: [System and pairing]
+      summary: Trade a one-time code for a device token (throttled 5/min per IP)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, kind, platform]
+              properties:
+                code: { type: string, example: "ABCD-1234" }
+                name: { type: string, example: "Laptop" }
+                kind: { $ref: "#/components/schemas/DeviceKind" }
+                platform: { type: string, example: "macos-arm64" }
+      responses:
+        "200":
+          description: Paired. The token is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Paired" }
+              example:
+                token: "ak_app_…"
+                device: { id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /pair/codes:
+    post:
+      operationId: createPairCode
+      tags: [System and pairing]
+      summary: Make a one-time code for a new app or machine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { $ref: "#/components/schemas/DeviceKind" }
+      responses:
+        "200":
+          description: A code valid for 10 minutes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PairCode" }
+              example:
+                code: "ABCD-1234"
+                expires_at: "2026-12-04T10:10:00Z"
+                install: "curl -fsSL https://core.example/j/ABCD-1234 | sh"
+
+  /core/backups:
+    get:
+      operationId: listCoreBackups
+      tags: [System and pairing]
+      summary: Core's database backups, newest first, and how the last run went (app tokens only)
+      description: |
+        Core backs its database up once a day (`pg_dump --format=custom`) into `folder` as `core-*`, keeping the
+        newest of each UTC day for `keep` days. Back Up Now makes `manual-*` backups, of which the newest
+        `manual_keep` are kept. `before-restore-*` files are the safety copies `ainkrad core restore` makes; Core
+        never deletes them.
+        Only names, sizes and times: a backup's contents never leave the Core box over the API.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CoreBackups" }
+              example:
+                folder: "/opt/ainkrad/storage/backups"
+                keep: 7
+                manual_keep: 3
+                hour: 3
+                backups: [{ name: "core-2026-12-20-030000-412Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" }]
+                last: { at: "2026-12-20T03:00:00Z", ok: true, backup: { name: "core-2026-12-20-030000-412Z.dump", size: 482133, created_at: "2026-12-20T03:00:01Z" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      operationId: createCoreBackup
+      tags: [System and pairing]
+      summary: Back the database up now; answers when it is written (app tokens only)
+      description: |
+        Writes a `manual-*` backup and checks it reads back (`pg_restore --list`), then deletes the oldest
+        `manual-*` past `manual_keep`; daily backups are not touched. A failure keeps every backup there is and is
+        kept as `last` in `GET /core/backups`.
+      responses:
+        "201":
+          description: Written
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CoreBackup" }
+              example: { name: "manual-2026-12-20-141502-087Z.dump", size: 482133, created_at: "2026-12-20T14:15:03Z" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "500":
+          description: The backup failed; the message says why (pg_dump missing or failing, the folder not writable)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "Couldn't back up: pg_dump isn't installed on the Core box. Install the PostgreSQL client tools, or set PG_DUMP." } }
+
+  /updates:
+    get:
+      operationId: getUpdates
+      tags: [System and pairing]
+      summary: Core's version, the newest signed release, and how Core's last update went (app tokens only)
+      description: |
+        Core looks for a new release once a day and on `POST /updates/check`: `latest.json` from the release, checked
+        against the release key built into Core. `available` is there only when that release is newer than Core.
+        `run` is written by the server's update service and survives the restart an update causes; while it is
+        `running`, poll this.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+              example:
+                current: "0.1.0"
+                available: { version: "0.1.1", notes: "Updates install themselves." }
+                checked_at: "2026-12-27T03:00:00Z"
+                auto: true
+                installable: true
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    patch:
+      operationId: updateUpdates
+      tags: [System and pairing]
+      summary: Turn automatic updates on or off (app tokens only)
+      description: On (the default), a newer release installs on its own when no AI Session is working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatesPatch" }
+            example: { auto: false }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      operationId: installUpdate
+      tags: [System and pairing]
+      summary: Install the available release on Core's server now (app tokens only)
+      description: |
+        Leaves a request for the server's update service (`ainkrad core update --latest`, as root): download, check,
+        back up, swap, migrate, restart, and the version before put back if the new one doesn't answer. Core
+        restarts on the way; `run` in `GET /updates` says how it went.
+      responses:
+        "202":
+          description: Asked; the update runs on the server
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: Nothing newer, an update already running, or a server without the update service
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "Core is the newest release." } }
+  /updates/check:
+    post:
+      operationId: checkUpdates
+      tags: [System and pairing]
+      summary: Look for a new release now (app tokens only)
+      description: A look that fails answers 200 too, with `check_error`.
+      responses:
+        "200":
+          description: Looked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /devices:
+    get:
+      operationId: listDevices
+      tags: [System and pairing]
+      summary: Apps and machines
+      responses:
+        "200":
+          description: All devices that are not revoked
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Device" } }
+              example: [{ id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z", last_seen_at: "2026-12-04T11:00:00Z" }]
+
+  /devices/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: renameDevice
+      tags: [System and pairing]
+      summary: Rename a device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string } } }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+              example: { id: "dev_01JF8Z…", name: "Work laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: revokeDevice
+      tags: [System and pairing]
+      summary: Revoke a device's token and close its link
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /me:
+    get:
+      operationId: getMe
+      tags: [System and pairing]
+      summary: This device, and the Core it talks to
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+              example:
+                device: { id: "dev_01JF8Z…", name: "Laptop", kind: app, platform: "macos-arm64", created_at: "2026-12-04T10:00:00Z" }
+                core: { name: "Home", version: "0.1.0", api: 1 }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    delete:
+      operationId: leave
+      tags: [System and pairing]
+      summary: Revoke this device's own token, as `ainkrad machine leave` does
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /projects:
+    get:
+      operationId: listProjects
+      tags: [Projects]
+      summary: All projects
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Project" } }
+              example: [{ id: "prj_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z", repos: [{ id: "rep_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, position: 0 }] }]
+    post:
+      operationId: createProject
+      tags: [Projects]
+      summary: Create a project with up to 10 repos, or none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                repos:
+                  type: array
+                  maxItems: 10
+                  description: "First to last; URLs and names unique in the project (422 otherwise). Send this or repo_url, not both"
+                  items: { $ref: "#/components/schemas/NewProjectRepo" }
+                repo_url: { type: string, description: "Deprecated: One repo, as clients from before repos send it; use repos" }
+                default_branch: { type: string, description: "Deprecated: repo_url's branch, checked like a repo's default_branch; use repos" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /projects/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getProject
+      tags: [Projects]
+      summary: A project with its last 20 sessions
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Project" }
+                  - type: object
+                    properties: { sessions: { type: array, items: { $ref: "#/components/schemas/Session" } } }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateProject
+      tags: [Projects]
+      summary: Change some fields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL: changes it, adds it to a project with none, or null removes it" }
+                default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch. Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteProject
+      tags: [Projects]
+      summary: Delete a project; its sessions are kept, detached
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /projects/{id}/facts:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getProjectFacts
+      tags: [Projects]
+      summary: Facts from GitHub about each repo, for the project's page and card
+      description: |
+        Cached per repo for 10 minutes; one call per project, never per card render. A repo whose
+        facts can't be fetched (not on GitHub, no GitHub login, no access, rate limit, GitHub down)
+        says so in its `fetch_state` and `reason`: the answer is still 200.
+      parameters:
+        - { name: refresh, in: query, schema: { type: boolean, default: false }, description: "Ask GitHub again; at most once a minute per repo" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectFacts" }
+              example:
+                fetched_at: "2026-12-12T10:00:00Z"
+                repos:
+                  - repo: api
+                    fetch_state: ok
+                    languages: [{ name: Rust, share: 0.75 }, { name: Swift, share: 0.25 }]
+                    commits_this_month: 42
+                    weekly_commits: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+                    pending: false
+                    last_commit: { sha: "abc123", message: "Fix the login redirect", at: "2026-12-10T09:00:00Z" }
+                    open_pull_requests:
+                      - { number: 7, title: "Add facts", url: "https://github.com/example/demo/pull/7", branch: "feat/facts", author: octo, created_at: "2026-12-09T09:00:00Z", draft: false }
+                    branches:
+                      - { name: main, last_commit_at: "2026-12-10T09:00:00Z", in_session: false }
+                      - { name: "feat/facts", last_commit_at: "2026-12-09T09:00:00Z", in_session: true }
+                  - { repo: docs, fetch_state: cant_fetch, reason: "Facts come from GitHub repos only.", languages: [], commits_this_month: 0, weekly_commits: [], pending: false, last_commit: null, open_pull_requests: [], branches: [] }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /projects/{id}/timeline:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getProjectTimeline
+      tags: [Projects]
+      summary: What the project's sessions did, newest last, in pages from the newest back
+      description: |
+        From each session's start, its history and the event log. `done` and `pr_opened` come from
+        the event log, which keeps a week at least, so a 30-day view may lack older ones.
+      parameters:
+        - { name: days, in: query, schema: { type: integer, default: 7, minimum: 1, maximum: 30 }, description: "How far back; the app asks 7 or 30" }
+        - { name: before, in: query, schema: { type: string }, description: "A `next` cursor: the page of events before it" }
+        - { name: limit, in: query, schema: { type: integer, default: 200, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Timeline" }
+              example:
+                events:
+                  - { at: "2026-12-12T09:00:00Z", kind: started, session_id: "ses_01JF91…", session_title: "Fix the login redirect" }
+                  - { at: "2026-12-12T09:00:05Z", kind: working, session_id: "ses_01JF91…", session_title: "Fix the login redirect", detail: "Fix the login redirect" }
+                  - { at: "2026-12-12T09:10:00Z", kind: pr_opened, session_id: "ses_01JF91…", session_title: "Fix the login redirect", repo: api, number: 7, detail: "https://github.com/example/demo/pull/7" }
+                next: "1765530000000:ses_01JF91…:0"
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /projects/{id}/repos:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: addProjectRepo
+      tags: [Projects]
+      summary: Add a repo after the project's others; appends project.updated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewProjectRepo" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRepo" }
+              example: { id: "rep_01JF8Z…", name: web, repo_url: "https://github.com/example/demo-web.git", default_branch: main, position: 1 }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /projects/{id}/repos/{repo}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removeProjectRepo
+      tags: [Projects]
+      summary: Remove a repo; those after it move up, and the next becomes the first. Appends project.updated
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: A session of the project is starting, working or asking
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "A session of this project is working; try again when it stops." } }
+
+  /projects/{id}/repos/{repo}/branches:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteProjectRepoBranches
+      tags: [Projects]
+      summary: Delete branches of a GitHub repo of the project
+      description: |
+        Refuses them all if any is one a live AI Session of the project has (`in_session` in the
+        facts), the repo's default branch or a protected branch. A branch already gone counts as
+        deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [names]
+              properties:
+                names: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeletedBranches" }
+              example: { deleted: ["feat/old-idea"], shas: { "feat/old-idea": "4f2a9c1e0b7d" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: A branch must stay, the repo isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "Nothing was deleted. These stay: main (it's the repo's default branch)." } }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502":
+          description: GitHub didn't answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
+    post:
+      operationId: createProjectRepoBranch
+      tags: [Projects]
+      summary: Make a branch of a GitHub repo of the project again, at a commit
+      description: |
+        Undo for a deleted branch: the delete's answer names each branch's last commit (`shas`).
+        Refuses a name that is already a branch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BranchRef" }
+      responses:
+        "201":
+          description: Made
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BranchRef" }
+              example: { name: "feat/old-idea", sha: "4f2a9c1e0b7d" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The branch is there already, the repo isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "feat/old-idea is a branch already." } }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502":
+          description: GitHub didn't answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
+
+  /runners:
+    get:
+      operationId: listRunners
+      tags: [Machines]
+      summary: Machines, whether they are online, and which agents are ready on each
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Runner" } }
+              example:
+                - id: "dev_01JF90…"
+                  name: "build-box"
+                  platform: "linux-x86_64"
+                  online: true
+                  agents: [{ id: claude, name: "Claude Code", ready: true }, { id: codex, name: Codex, ready: false, error: "Not logged in" }]
+                  version: "0.1.0"
+                  last_seen_at: "2026-12-04T11:00:00Z"
+
+  /runners/here:
+    get:
+      operationId: getRunnerHere
+      tags: [Machines]
+      summary: Whether the server Core runs on can join as a machine
+      description: |
+        `ainkrad core install` sets the server up for it: a user of its own (`ainkrad-machine`)
+        that can't read Core's key or database, and a root service that joins it when asked.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunnerHere" }
+              example: { available: true }
+    post:
+      operationId: joinRunnerHere
+      tags: [Machines]
+      summary: Join the server Core runs on as a machine
+      description: |
+        Core leaves a one-time machine code for the server's join service, which joins it as
+        `ainkrad-machine` and starts it. Watch `GET /runners` (or `runner.online`) for it.
+      responses:
+        "202":
+          description: Asked; the machine shows in `GET /runners` once it joined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunnerHere" }
+              example: { available: true }
+        "409":
+          description: This Core's server isn't set up to join (not installed with `ainkrad core install`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "This Core's server can't run AI Sessions. Install Core with ainkrad core install." } }
+
+  /runners/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: updateRunner
+      tags: [Machines]
+      summary: Set how many sessions a machine runs at once
+      description: |
+        Core asks the machine over its link; the machine keeps the count in its `config.toml`,
+        says hello again (so `runner.online` carries the new count) and answers. Returns the
+        machine as Core stored it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slots]
+              properties:
+                slots: { type: integer, minimum: 1, maximum: 16 }
+      responses:
+        "200":
+          description: The machine, with its new slots
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Runner" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
+  /runners/{id}/agents/{agent}/install:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: agent, in: path, required: true, schema: { type: string }, example: gemini }
+    post:
+      operationId: installRunnerAgent
+      tags: [Machines]
+      summary: Install an agent the machine is missing
+      description: |
+        Only for an agent the machine marks `installable`. The machine installs Node and the
+        agent's package into its own folder (no administrator rights), in the background: it says
+        hello at once with the agent `installing`, then again when done, with the agent ready or
+        why not. Watch `runner.online`. Returns the machine as Core stored it.
+      responses:
+        "202":
+          description: Installing; the machine with the agent `installing`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Runner" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
+  /runners/{id}/update:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: upgradeRunner
+      tags: [Machines]
+      summary: Update the machine to Core's version now
+      description: |
+        Machines follow Core: with automatic updates on, Core asks each machine behind it shortly after it links and
+        hourly; this asks at once. The machine downloads its build of Core's version, checks it against the release
+        key, swaps it in when no AI Session runs there (at once with `now`, which stops them) and restarts. It says how
+        it goes in `update` (watch `runner.online`); its next hello carries the new version, which clears `update`.
+        A machine inside the Mac app answers `with_app`: the app updates it.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                now: { type: boolean, default: false, description: "Don't wait for the AI Sessions running there" }
+      responses:
+        "202":
+          description: Asked; the machine with `update` set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Runner" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The machine is on Core's version already
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "This machine is on Core's version already." } }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /logins:
+    get:
+      operationId: listLogins
+      tags: [Logins]
+      summary: Every agent account Core holds, by agent, then priority. Values are never returned.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/LoginInfo" } }
+              example: [{ id: "lgn_01JF8Z…", agent: claude, label: "ahmed@example.com", priority: 1, state: ready, limited_until: null, kind: subscription, version: 2, updated_at: "2026-12-04T10:00:00Z", updated_by: "dev_01JF8Z…" }]
+    post:
+      operationId: addLogin
+      tags: [Logins]
+      summary: Add an agent account after the agent's others (from `ainkrad login <agent>`, or an API key)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  required: [agent]
+                  properties:
+                    agent: { type: string, example: claude }
+                    label: { type: string, maxLength: 100, description: "Shown in lists; \"Account N\" when left out" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /logins/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    put:
+      operationId: replaceLogin
+      tags: [Logins]
+      summary: Log in to an account again (`ainkrad login <agent> --account <id>`). Its value is replaced, its label and place kept, and it is ready again
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  required: [agent]
+                  properties:
+                    agent: { type: string, description: "The account's agent; 422 when it is another's" }
+      responses:
+        "200":
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    patch:
+      operationId: updateLogin
+      tags: [Logins]
+      summary: Rename an account, or move it to another place in its agent's order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label: { type: string, maxLength: 100 }
+                priority: { type: integer, minimum: 1, description: "1 is tried first; the agent's other accounts are numbered again around it. Past the end means last" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteLogin
+      tags: [Logins]
+      summary: Delete an account; with none left, machines fall back to their own CLI login
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /runner/logins:
+    post:
+      operationId: addRunnerLogin
+      tags: [Logins]
+      summary: A machine adds an account it made with `ainkrad login <agent>` (machine token)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  required: [agent]
+                  properties:
+                    agent: { type: string }
+                    label: { type: string, maxLength: 100 }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginInfo" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /runner/logins/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    put:
+      operationId: refreshRunnerLogin
+      tags: [Logins]
+      summary: A machine sends back an account's copy the agent refreshed (machine token)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/LoginValue" }
+                - type: object
+                  properties:
+                    base_version: { type: integer, description: "Rejected with 409 if Core holds a newer version" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginVersion" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /github/login:
+    post:
+      operationId: startGithubLogin
+      tags: [GitHub]
+      summary: Add a GitHub connection with GitHub's device login. Core polls GitHub itself; the result arrives as a `github.logged_in` (data a GitHubConnection) or `github.login_failed` event. An account already connected gets the new token and keeps its place.
+      responses:
+        "200":
+          description: Show the code and the link
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_code, verification_uri, expires_in]
+                properties:
+                  user_code: { type: string }
+                  verification_uri: { type: string }
+                  expires_in: { type: integer, description: Seconds }
+              example: { user_code: "30B4-4D58", verification_uri: "https://github.com/login/device", expires_in: 899 }
+        "502": { description: "GitHub gave no code (Device Flow must be enabled for the OAuth app)" }
+    delete:
+      operationId: cancelGithubLogin
+      tags: [GitHub]
+      summary: Cancel the device login in progress. Core stops polling GitHub, so a code approved afterwards adds nothing. Always succeeds.
+      responses:
+        "204": { description: Cancelled }
+
+  /github/token:
+    post:
+      operationId: addGithubToken
+      tags: [GitHub]
+      summary: Add a GitHub connection from a personal access token instead of the device login. Core asks GitHub whose it is; an account already connected gets the new token and keeps its place. Also logged as `github.logged_in`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, maxLength: 255, description: "A classic or fine-grained personal access token" }
+      responses:
+        "201":
+          description: Connected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GitHubConnection" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502": { description: "GitHub didn't answer" }
+
+  /github:
+    get:
+      operationId: listGithubConnections
+      tags: [GitHub]
+      summary: The GitHub connections, in the order Core tries them. Each repo uses the first usable one that reaches its owner.
+      parameters:
+        - { name: refresh, in: query, description: "Ask GitHub again for each ready connection's owners and repo count. One whose token GitHub refuses comes back expired (and github.updated is sent)", schema: { type: boolean } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/GitHubConnection" } }
+              example: [{ id: "lgn_01JF8Z…", login: "octocat", kind: user, priority: 1, state: ready, repos: 42, owners: [octocat, example], scopes: [repo, "read:org", workflow] }]
+
+  /github/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: updateGithubConnection
+      tags: [GitHub]
+      summary: Move a connection to another place in the order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority]
+              properties:
+                priority: { type: integer, minimum: 1, description: "1 is tried first; past the end means last" }
+      responses:
+        "200":
+          description: Moved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GitHubConnection" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteGithubConnection
+      tags: [GitHub]
+      summary: Remove a connection (deletes its token)
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /github/repos:
+    get:
+      operationId: listGithubRepos
+      tags: [GitHub]
+      summary: Repos the GitHub connections reach, merged and without repeats, for the project picker
+      parameters:
+        - { name: q, in: query, description: "Only the reachable repos whose owner/name holds this, any case (up to 1000 searched)", schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [full_name, clone_url, default_branch, private]
+                  properties:
+                    full_name: { type: string }
+                    clone_url: { type: string }
+                    default_branch: { type: string }
+                    private: { type: boolean }
+                    language: { type: string, description: "Its main language, when GitHub knows one" }
+                    pushed_at: { type: string, format: date-time, description: "When it was last pushed to" }
+              example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true, language: Swift, pushed_at: "2026-12-12T09:30:00Z" }]
+        "409": { description: "No GitHub connection, or GitHub refused every one. A connection GitHub refuses is skipped and marked expired (github.updated), and the others still answer" }
+        "502": { description: "GitHub didn't answer" }
+
+  /github/repos/{owner}/{repo}/branches:
+    parameters:
+      - { name: owner, in: path, required: true, schema: { type: string } }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listGithubBranches
+      tags: [GitHub]
+      summary: A repo's branches for the New Project branch picker, the default first, then by name (at most 1000)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [default_branch, branches]
+                properties:
+                  default_branch: { type: string }
+                  branches:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, protected]
+                      properties:
+                        name: { type: string }
+                        protected: { type: boolean }
+              example: { default_branch: main, branches: [{ name: main, protected: true }, { name: "feat/login", protected: false }] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Not logged in to GitHub, or GitHub no longer accepts the login (the token is then deleted)" }
+        "502": { description: "GitHub didn't answer" }
+
+  /sessions:
+    get:
+      operationId: listSessions
+      tags: [Sessions]
+      summary: AI sessions, newest first
+      parameters:
+        - { name: project, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/SessionState" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Session" } }
+              example: [{ id: "ses_01JF91…", project_id: "prj_01JF8Z…", runner_id: "dev_01JF90…", agent: claude, title: "Fix the login redirect", state: asking, branch: "fix/login-redirect", branches: [{ name: "fix/login-redirect" }], mode: default, pending_ask: { ask_id: "ask_1", tool_call: { toolCallId: "toolu_1", title: "Edit src/auth/redirect.rs", kind: edit }, options: [{ option_id: allow, name: "Allow once", kind: allow_once }, { option_id: reject, name: "Reject", kind: reject_once }] }, usage: { input: 0, output: 0, cost_usd: null }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z" }]
+    post:
+      operationId: createSession
+      tags: [Sessions]
+      summary: Start an AI session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id, agent, prompt]
+              properties:
+                project_id: { type: string }
+                agent: { type: string, example: claude }
+                prompt: { type: string }
+                runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
+                branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
+                mode: { type: string }
+                model: { type: string, description: "One of the models the agent offers; its default when left out" }
+                login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
+                branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
+                allow:
+                  type: array
+                  items: { type: string, enum: [read, edit, execute] }
+                  description: "Lanes of tool kinds Core allows without asking: read covers the ACP kinds read, search and fetch; edit covers edit, delete and move; execute covers execute. An ask whose tool_call kind is in an allowed lane is answered at once with its allow_once option, recorded as a normal answer. Other kinds (think, switch_mode, other) still ask. Empty or left out: everything asks"
+                focus:
+                  type: object
+                  description: "What the work is about (\"Start from here\"). The agent is told the repo; the branch and pull request are kept for later clients"
+                  required: [repo]
+                  properties:
+                    repo: { type: string, description: "One of the project's repos, by name (422 otherwise)" }
+                    branch: { type: string }
+                    pr: { type: integer, minimum: 1, description: "A pull request number on that repo" }
+      responses:
+        "201":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+              examples: { session: { $ref: "#/components/examples/Session" } }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getSession
+      tags: [Sessions]
+      summary: One session
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+              examples: { session: { $ref: "#/components/examples/Session" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateSession
+      tags: [Sessions]
+      summary: Rename or archive a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+                archived: { type: boolean, description: "true puts it away, false brings it back" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteSession
+      tags: [Sessions]
+      summary: Delete an ended session from every list; restore brings it back
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /sessions/{id}/pr:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: openSessionPullRequest
+      tags: [Sessions]
+      summary: Push one of the session's branches, then open its pull request on that repo's GitHub (or return the open one)
+      description: |
+        On the branch checked out, what is left uncommitted is committed first. The pull request's
+        title is the branch's last commit. A session across repos needs `repo` (422 without it, or
+        with one it doesn't have).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repo: { type: string, description: "Which of its repos, by name; required across repos" }
+                branch: { type: string, description: "One of its branches in that repo; the one checked out when left out. In a worktree with no branch yet, the name for a new one" }
+                draft: { type: boolean, default: false, description: "Open it as a draft" }
+                reviewers:
+                  type: array
+                  maxItems: 15
+                  items: { type: string, example: "octocat" }
+                  description: "Who to ask for a review once it opens: GitHub logins, or teams as `org/team`. A request GitHub refuses is logged and the pull request is still returned"
+      responses:
+        "200":
+          description: The pull request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502": { description: "GitHub refused or didn't answer" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/branch:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: nameSessionBranch
+      tags: [Sessions]
+      summary: Rename the branch the session is on (in one repo), or name one for changes made without; not once its pull request is open
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                repo: { type: string, description: "Which of its repos, by name; required across repos (422)" }
+                name: { type: string, example: "fix/login-redirect" }
+      responses:
+        "200":
+          description: The session, with its branches
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/revert:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: revertSessionHunk
+      tags: [Sessions]
+      summary: Take one hunk of the session's changes back, in its worktree
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patch]
+              properties:
+                repo: { type: string, description: "The file's repo, as the diff gave it; required across repos (422)" }
+                patch: { type: string, description: "A file header and one hunk, as the diff gave them" }
+      responses:
+        "204": { description: Taken back }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/rewind:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: rewindSession
+      tags: [Sessions]
+      summary: Put the session's files back as they were before one of your messages (its checkpoint)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [checkpoint]
+              properties:
+                checkpoint: { type: string, description: "From the message's user row" }
+      responses:
+        "204": { description: Put back }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/restore:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: restoreSession
+      tags: [Sessions]
+      summary: Bring a deleted session back (Undo)
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict", description: "This AI Session wasn't deleted." }
+
+  /sessions/{id}/updates:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listSessionUpdates
+      tags: [Sessions]
+      summary: The session's history, in pages of up to 500
+      parameters:
+        - { name: after, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 500, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updates]
+                properties:
+                  updates: { type: array, items: { $ref: "#/components/schemas/SessionUpdateRow" } }
+                  next: { type: [integer, "null"], description: "Pass as `after` for the next page; null at the end" }
+              example:
+                updates:
+                  - { seq: 1, at: "2026-12-04T10:00:00Z", kind: user, data: { text: "Fix the login redirect", attachments: [] } }
+                  - { seq: 2, at: "2026-12-04T10:00:02Z", kind: acp, data: { sessionUpdate: agent_message_chunk, content: { type: text, text: "Looking at the redirect." } } }
+                next: null
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /sessions/{id}/prompt:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: promptSession
+      tags: [Sessions]
+      summary: Send the next user turn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+                attachments:
+                  type: array
+                  maxItems: 4
+                  description: Images sent with it, up to 5 MB each
+                  items:
+                    type: object
+                    required: [type, mime_type, data]
+                    properties:
+                      type: { type: string, enum: [image] }
+                      mime_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp] }
+                      data: { type: string, description: Base64 }
+                      name: { type: string }
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { description: "The body is larger than every image at its largest plus the text" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/answer:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: answerSession
+      tags: [Sessions]
+      summary: Answer the open permission request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ask_id, option_id]
+              properties: { ask_id: { type: string }, option_id: { type: string } }
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: cancelSession
+      tags: [Sessions]
+      summary: Stop the current turn
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/mode:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: setSessionMode
+      tags: [Sessions]
+      summary: Switch the agent's mode (an ACP mode id)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [mode], properties: { mode: { type: string } } }
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/config:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: setSessionConfig
+      tags: [Sessions]
+      summary: Change one of the agent's settings, like its model or effort (an ACP session config option)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, value]
+              properties:
+                id: { type: string, description: "The setting's id, as the agent reported it" }
+                value: { type: string, description: "One of its values" }
+      responses:
+        "202": { description: "Sent to the machine; the new settings arrive as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/end:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: endSession
+      tags: [Sessions]
+      summary: End the session and free the agent
+      responses:
+        "202": { description: "Sent to the machine; the result arrives as session updates" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/files:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listSessionFiles
+      tags: [Sessions]
+      summary: The files in the session's worktree, for @ mentions (from its machine)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files]
+                properties:
+                  files: { type: array, items: { type: string } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /sessions/{id}/diff:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getSessionDiff
+      tags: [Sessions]
+      summary: The session's changes against its base (the machine runs git diff)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files]
+                properties:
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, status, patch]
+                      properties:
+                        repo: { type: string, description: "The repo it is in, by name; only across repos" }
+                        path: { type: string, description: "Its path in its repo" }
+                        status: { type: string, enum: [added, modified, deleted, renamed] }
+                        patch: { type: string }
+              example: { files: [{ path: "README.md", status: modified, patch: "@@ -1 +1,2 @@\n # demo\n+hello\n" }] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /terminals:
+    get:
+      operationId: listTerminals
+      tags: [Terminals]
+      summary: Every terminal, newest first, with its live last line
+      description: |
+        Running ones, ones whose machine is offline, and ended ones (Core removes an ended terminal an hour
+        after it ended). `last_line` is only in these answers and in `GET /terminals/lines`: no output is
+        ever stored, so the `terminal.*` events never carry it.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Terminal" } }
+              example:
+                - { id: "trm_01JF92…", runner_id: "dev_01JF90…", folder: { kind: home }, title: "Home", state: running, last_line: "~ %", created_at: "2026-12-14T10:00:00Z", updated_at: "2026-12-14T10:00:00Z" }
+                - { id: "trm_01JF93…", runner_id: "dev_01JF90…", folder: { kind: session, id: "ses_01JF91…" }, title: "Fix the login redirect", state: ended, reason: exited, exit_code: 0, created_at: "2026-12-14T09:00:00Z", updated_at: "2026-12-14T09:30:00Z", ended_at: "2026-12-14T09:30:00Z" }
+    post:
+      operationId: createTerminal
+      tags: [Terminals]
+      summary: Open a terminal on a machine
+      description: |
+        A login shell (`$SHELL -l`) on a new pseudo-terminal on the machine, in its own process group, with
+        an allow-listed environment. A machine runs at most 32 (409 past that). Terminals end when their
+        machine restarts. Attach with `GET /terminals/{id}/attach`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runner_id, folder, cols, rows]
+              properties:
+                runner_id: { type: string }
+                folder: { $ref: "#/components/schemas/TerminalFolder" }
+                cols: { type: integer, minimum: 1, maximum: 1000 }
+                rows: { type: integer, minimum: 1, maximum: 1000 }
+                title: { type: string, maxLength: 100, description: "Its label; Home, the project and repo, or the session's title when left out. Not a rename: the shell's title still shows over it (Restart passes the old name here)" }
+      responses:
+        "201":
+          description: Opened
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+              example: { id: "trm_01JF92…", runner_id: "dev_01JF90…", folder: { kind: project, id: "prj_01JF8Z…", repo: demo }, title: "demo", state: running, created_at: "2026-12-14T10:00:00Z", updated_at: "2026-12-14T10:00:00Z" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /terminals/lines:
+    get:
+      operationId: streamTerminalLines
+      tags: [Terminals]
+      summary: |
+        Live rows as Server-Sent Events: `event: terminal.line`, `data: TerminalLine` (the last line and, for
+        an unrenamed terminal, its shell's title). It starts with every row Core holds, then each change (at
+        most two a second per terminal). Never stored: no ids, no resume.
+      responses:
+        "200":
+          description: The stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: "event: terminal.line\ndata: {\"id\":\"trm_01JF92…\",\"text\":\"Compiling core v0.1.0\",\"shell_title\":\"cargo build\",\"paused\":false}\n\n"
+
+  /terminals/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getTerminal
+      tags: [Terminals]
+      summary: One terminal
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateTerminal
+      tags: [Terminals]
+      summary: Rename a terminal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteTerminal
+      tags: [Terminals]
+      summary: End a terminal; on an ended one, remove it
+      description: |
+        A running (or machine-offline) terminal ends at once (`reason: ended`, `terminal.exited`) and its
+        machine ends its whole session (now, or when it is back): it hangs up the shell, then kills every
+        process the terminal started, background and `nohup` jobs included. An ended one is removed
+        (`terminal.deleted`, 204).
+      responses:
+        "200":
+          description: Ended
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /terminals/{id}/signal:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: signalTerminal
+      tags: [Terminals]
+      summary: "Running command…: Stop (INT), Pause (TSTP), Continue (CONT) or Force quit (KILL)"
+      description: |
+        Sent to the terminal's foreground process group; only these four are allowed. After TSTP the shell
+        takes the terminal back, so CONT reaches the shell, not the stopped job: to resume a paused job, type
+        `fg` (`paused` on the terminal says when there is one).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signal]
+              properties:
+                signal: { type: string, enum: [INT, TSTP, CONT, KILL] }
+      responses:
+        "204": { description: Sent }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /terminals/{id}/attach:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: attachTerminal
+      tags: [Terminals]
+      summary: Attach to a terminal (WebSocket, binary both ways)
+      description: |
+        Upgrade to a WebSocket (token in `Authorization`). Frames:
+
+        - **Binary, Core → app:** 8 bytes of big-endian absolute offset, then the output bytes that start
+          there. Offsets count every byte the terminal printed since it opened; keep the end of the last
+          frame and send it as `after` when you attach again.
+        - **Binary, app → Core:** typed bytes; at most 64 KiB a frame (bigger closes with 1009), paced to
+          256 KiB/s. An empty frame is ignored.
+        - **Text, Core → app (JSON):** `{"t":"size","cols","rows","mine"}` on attach and whenever the size
+          changes (`mine: false` → "Sized by another device"); `{"t":"reset","offset"}` when `after` is no
+          longer held: clear the screen, the whole ring (1 MB) follows from `offset`; `{"t":"live","offset"}`
+          when the replay is over (`offset` = its end, where live output starts; sent even when nothing was
+          replayed); `{"t":"exit","reason","code"?,"signal"?,"error"?}` when it ends (`error`: why it couldn't start, for
+          `failed`), then close 1000.
+        - **Text, app → Core (JSON):** `{"t":"resize","cols","rows"}`, and `{"t":"claim"}` ("Take it back":
+          this socket sets the size from now on, with its last resize). The last socket that typed or
+          claimed sets the size: a resize from another socket waits until it types or claims. A socket that
+          attaches while no attached socket sets the size sets it (`mine: true`), and when the sizing socket
+          leaves, the newest one left takes over. Every input byte counts as typing, so only the socket
+          whose last `size` said `mine: true` answers terminal queries (DA, DSR); the others send nothing
+          on their own. Attaching counts as use: it resets the idle clock and clears `closes_at`.
+
+        Every attach goes in this order: `size` → `reset` (only when `after` is gone) → replayed bytes
+        (history, from `after` or the whole ring when left out) → `live` → live bytes. Replayed bytes must
+        never answer terminal queries; live ones may.
+        Close codes: 1000 the terminal ended (after `exit`, or at once when it ended as you attached), 1009
+        an input frame over 64 KiB, 4001 this socket fell behind (attach again with `after`), 4002 the
+        machine went offline (attach again when it is back).
+      parameters:
+        - { name: after, in: query, description: "The offset you hold output up to", schema: { type: integer, minimum: 0 } }
+      responses:
+        "101": { description: Switching to the WebSocket }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /hosts:
+    get:
+      operationId: listHosts
+      tags: [Hosts]
+      summary: Every host, by name
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Host" } }
+              example:
+                - { id: "hst_01JFA0…", name: web, group: Production, user: deploy, hostname: web.example.com, port: 22, auth: { kind: key, key_id: "key_01JFA1…" }, forwards: [{ local_port: 5432, remote_host: localhost, remote_port: 5432 }], options: { ServerAliveInterval: "30" }, projects: ["prj_01JF8Z…"], status: reachable, checked_at: "2026-12-17T10:01:00Z", last_connected_at: "2026-12-17T10:00:00Z", created_at: "2026-12-17T09:00:00Z", updated_at: "2026-12-17T10:00:00Z" }
+    post:
+      operationId: createHost
+      tags: [Hosts]
+      summary: Add a host
+      description: |
+        Says `host.created`. `user`, `hostname` and every `remote_host` are checked strictly, since they reach `ssh`
+        on a machine (never through a shell): a host is a DNS name or an IPv4 address (letters, digits, `.`, `-`, `_`,
+        starting with a letter or digit, at most 253) or an IPv6 address; a user is letters, digits, `.`, `-` and `_`,
+        not starting with `-`, at most 64.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewHost" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+              example: { id: "hst_01JFA0…", name: "web.example.com", user: deploy, hostname: web.example.com, port: 22, auth: { kind: agent }, forwards: [], options: {}, projects: [], status: unknown, created_at: "2026-12-17T09:00:00Z", updated_at: "2026-12-17T09:00:00Z" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /hosts/import:
+    post:
+      operationId: importHosts
+      tags: [Hosts]
+      summary: Add several hosts at once (Import from ~/.ssh/config)
+      description: |
+        All or none: one invalid item refuses the batch, with its errors under `hosts.<index>.<field>`. An item's
+        `jump_host` names its jump host: another item of the batch, or a host already added. An item can't carry a
+        `password` (422 at `hosts.<index>.password`): set it on the host once it's added. One `host.created` each.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hosts]
+              properties:
+                hosts:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { $ref: "#/components/schemas/NewHost" }
+      responses:
+        "201":
+          description: Added, in the order sent
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Host" } }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /hosts/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getHost
+      tags: [Hosts]
+      summary: One host
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateHost
+      tags: [Hosts]
+      summary: Change a host; only the fields sent change, null clears one
+      description: "Says `host.updated`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditHost" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteHost
+      tags: [Hosts]
+      summary: Delete a host (409 while another host jumps through it)
+      description: "Says `host.deleted` ({id}). Its terminals keep running."
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /hosts/{id}/connect:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: connectHost
+      tags: [Hosts]
+      summary: Open a terminal running ssh to the host
+      description: |
+        A terminal like `POST /terminals` (listed in Terminals, attached the same way), titled with the host's name and
+        carrying `host_id`; it runs `ssh` with an argument vector Core builds, never a shell string. A stored key (the
+        host's, and its jump host's) goes to that machine for the terminal's life only: written `0600` in a private
+        folder that is removed when the terminal ends. A stored password answers ssh's first password prompt; host-key prompts, passphrases and other passwords are typed in the
+        terminal. ssh runs in the machine user's home folder (the terminal's `path`). Restarting a host's terminal is
+        another connect. Once ssh logs in (it takes the terminal over), Core says `host.updated` with
+        `last_connected_at`: a connect left at a prompt never sets it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runner_id, cols, rows]
+              properties:
+                runner_id: { type: string }
+                cols: { type: integer, minimum: 1, maximum: 1000 }
+                rows: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        "201":
+          description: Opened
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+              example: { id: "trm_01JFA2…", runner_id: "dev_01JF90…", folder: { kind: home }, title: web, state: running, host_id: "hst_01JFA0…", created_at: "2026-12-17T10:00:00Z", updated_at: "2026-12-17T10:00:00Z" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /hosts/{id}/check:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: checkHost
+      tags: [Hosts]
+      summary: Whether a machine reaches the host's port
+      description: |
+        A machine tries a TCP connection to hostname:port for at most 3 s. A host behind jump hosts can only be reached
+        through them, so its outermost jump host is dialled instead: `behind_jump` when that answers, `offline` when
+        not. The answer is kept in memory for a minute per host and machine, so calling this on show is cheap; Core
+        never checks by itself. `status` shows the latest answer from any machine. No event.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                runner_id: { type: string, description: "The machine that tries; the first one online when left out" }
+      responses:
+        "200":
+          description: Checked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
+  /hosts/{id}/keys:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: hostKeys
+      tags: [Hosts]
+      summary: The host's SSH keys as a machine sees them, before a first connect
+      description: |
+        Without `trust`: `known` when the machine's known_hosts already has the host, else the keys a scan found, for
+        the person to compare before connecting. With `trust` (fingerprints from that answer): the machine scans again
+        and adds the keys whose fingerprints match, so a key that changed in between is never trusted. A host behind
+        jump hosts answers `known` (its keys can't be scanned from the machine). No event.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                runner_id: { type: string, description: "The machine that connects; the first one online when left out" }
+                trust: { type: array, maxItems: 16, items: { type: string, maxLength: 128 }, description: "SHA256 fingerprints to trust" }
+      responses:
+        "200":
+          description: Known, or the keys to compare
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [known]
+                properties:
+                  known: { type: boolean }
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, fingerprint]
+                      properties:
+                        type: { type: string, example: ED25519 }
+                        fingerprint: { type: string, example: "SHA256:2bL…" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+        "504": { $ref: "#/components/responses/RunnerTimeout" }
+
+  /hosts/{id}/connections:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listHostConnections
+      tags: [Hosts]
+      summary: The host's recent sessions, newest first
+      description: |
+        One row per connect, written when its terminal opens and closed when it ends, so it outlives the terminal
+        (Core removes ended terminals after an hour). Core keeps the last 50 per host; deleting the host deletes them.
+        Never any output. No event of its own: refresh it on `terminal.created` and `terminal.exited` for a terminal
+        with this `host_id` (and on `host.updated`, which a login says).
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 20, minimum: 1, maximum: 50 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/HostConnection" } }
+              example:
+                - { id: "hcn_01JFA3…", host_id: "hst_01JFA0…", runner_id: "dev_01JF90…", terminal_id: "trm_01JFA2…", state: running, started_at: "2026-12-17T10:00:00Z" }
+                - { id: "hcn_01JFA1…", host_id: "hst_01JFA0…", runner_id: "dev_01JF90…", terminal_id: "trm_01JF99…", state: ended, started_at: "2026-12-16T09:00:00Z", ended_at: "2026-12-16T09:40:00Z", reason: exited, exit_code: 0 }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /ssh-keys:
+    get:
+      operationId: listSshKeys
+      tags: [Hosts]
+      summary: Every SSH key Core holds, by name; never a private key
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/SshKey" } }
+              example:
+                - { id: "key_01JFA1…", name: laptop, type: ssh-ed25519, public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB… laptop", fingerprint: "SHA256:2bJ1…", encrypted: false, created_at: "2026-12-17T09:00:00Z", used_by: ["hst_01JFA0…"] }
+    post:
+      operationId: createSshKey
+      tags: [Hosts]
+      summary: Generate an ed25519 key, or import one
+      description: |
+        Without `private_key`, Core generates an ed25519 key. With it, Core imports an OpenSSH private key (`-----BEGIN
+        OPENSSH PRIVATE KEY-----`); one with a passphrase stays encrypted, and ssh asks for the passphrase in the
+        terminal: Core never sees it. The private key is stored encrypted with Core's key and never sent back. Says
+        `ssh_key.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, pattern: "^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}$", description: "Unique; up to 64 letters, digits, ., _, - and @, not starting with -. A generated key also carries it as its comment. Keys named before this rule keep their names" }
+                private_key: { type: string, maxLength: 16384 }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SshKey" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /ssh-keys/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      operationId: deleteSshKey
+      tags: [Hosts]
+      summary: Delete a key no host uses (409 otherwise)
+      description: "Says `ssh_key.deleted` ({id})."
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/folders:
+    get:
+      operationId: listNoteFolders
+      tags: [Lore]
+      summary: Every live folder, by position
+      description: |
+        One level only. Core seeds the `daily` and `templates` folders (and the Daily, Meeting and Checklist
+        templates) the first time any Lore route is used, a read included, so a fresh Core lists three notes: the
+        templates. Those two folders can be renamed but not deleted. Clients show Daily first and Templates last,
+        whatever their position.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteFolder" } }
+              example:
+                - { id: "nfd_01JFB0…", name: Daily, kind: daily, position: 0, note_count: 12, created_at: "2026-12-19T09:00:00Z" }
+                - { id: "nfd_01JFB1…", name: Harbor, position: 1, note_count: 6, created_at: "2026-12-19T09:00:00Z" }
+                - { id: "nfd_01JFB2…", name: Templates, kind: templates, position: 2, note_count: 3, created_at: "2026-12-19T09:00:00Z" }
+    post:
+      operationId: createNoteFolder
+      tags: [Lore]
+      summary: Add a folder
+      description: "Says `note_folder.created`. Names are trimmed and unique among live folders (any case)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100, description: "No control characters" }
+                position: { type: integer, description: "Last when left out" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteFolder" }
+              example: { id: "nfd_01JFB3…", name: Travel, position: 3, note_count: 0, created_at: "2026-12-19T10:00:00Z" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /lore/folders/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    patch:
+      operationId: updateNoteFolder
+      tags: [Lore]
+      summary: Rename or reorder a folder; only the fields sent change
+      description: "Says `note_folder.updated`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                position: { type: integer }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteFolder" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteNoteFolder
+      tags: [Lore]
+      summary: Delete a folder; its notes move to Trash (409 for Daily and Templates)
+      description: |
+        The folder is kept, hidden, so Undo works: `POST /lore/folders/{id}/restore`. Says `note.trashed` for each of
+        its notes, then `note_folder.deleted` ({id, name}).
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/folders/{id}/restore:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: restoreNoteFolder
+      tags: [Lore]
+      summary: Undo a folder delete; the notes trashed with it come back too
+      description: "Says `note_folder.restored`, then `note.restored` for each note. 409 if a live folder took its name."
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteFolder" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/notes:
+    get:
+      operationId: listNotes
+      tags: [Lore]
+      summary: Notes without their bodies, newest change first
+      parameters:
+        - { name: folder, in: query, description: "A folder id, or `none` for the notes in no folder", schema: { type: string } }
+        - { name: pinned, in: query, description: "Only pinned notes", schema: { type: boolean } }
+        - { name: trashed, in: query, description: "The Trash instead of live notes (newest deleted first)", schema: { type: boolean, default: false } }
+        - { name: sort, in: query, schema: { type: string, enum: [updated, title], default: updated } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 5000, default: 1000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteSummary" } }
+              example:
+                - { id: "not_01JFB5…", folder_id: "nfd_01JFB1…", title: "Release 2.4 checklist", preview: "Harbor 2.4 ships on Monday 21 Dec. Follow Harbor deploy step by step…", pinned: true, version: 14, word_count: 412, tasks: { done: 2, total: 4 }, linked_count: 3, updated_by: studio-mac, created_at: "2026-12-16T16:30:00Z", updated_at: "2026-12-19T10:12:00Z" }
+                - { id: "not_01JFB6…", folder_id: "nfd_01JFB0…", title: "Saturday 19 December", preview: "Finish the Release 2.4 checklist, buy lentils, reply to Mira…", pinned: false, version: 3, word_count: 46, tasks: { done: 1, total: 4 }, linked_count: 0, day: "2026-12-19", updated_by: studio-mac, created_at: "2026-12-19T08:02:00Z", updated_at: "2026-12-19T10:40:00Z" }
+    post:
+      operationId: createNote
+      tags: [Lore]
+      summary: Add a note, blank or from a template
+      description: |
+        Version 1, saved with this device's name. From a template, the body is the template's with `{{title}}` (the
+        `title` sent, else "Untitled") and `{{date}}` (`date`, else Core's UTC date) filled in; other `{{placeholders}}`
+        stay for the person. Says `note.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewNote" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+              example: { id: "not_01JFB7…", folder_id: "nfd_01JFB1…", title: "Queue worker split", preview: "", pinned: false, version: 1, word_count: 0, linked_count: 0, updated_by: studio-mac, created_at: "2026-12-19T10:50:00Z", updated_at: "2026-12-19T10:50:00Z", body: "", links_out: [] }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /lore/notes/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getNote
+      tags: [Lore]
+      summary: One note with its body (a trashed one too)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+              example: { id: "not_01JFB6…", folder_id: "nfd_01JFB0…", title: "Saturday 19 December", preview: "Finish the Release 2.4 checklist, buy lentils, reply to Mira…", pinned: false, version: 3, word_count: 46, tasks: { done: 1, total: 4 }, linked_count: 0, day: "2026-12-19", updated_by: studio-mac, created_at: "2026-12-19T08:02:00Z", updated_at: "2026-12-19T10:40:00Z", body: "# Saturday 19 December\n## Plan\n- [x] Finish the [[Release 2.4 checklist]]\n- [ ] Buy lentils for the [[Lentil soup]]\n", links_out: [{ title: "Release 2.4 checklist", note_id: "not_01JFB5…" }, { title: "Lentil soup" }] }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateNote
+      tags: [Lore]
+      summary: Save a note; only the fields sent change
+      description: |
+        `title` or `body` need `base_version`: the version the client edited from. Each save that changes the title
+        or body makes a new version, kept in History with this device's name; pinning and moving don't.
+
+        - `base_version` is the current version: saved as sent.
+        - It is older: Core merges line by line (base → current, base → sent). If the two sides changed different
+          lines, the merge is saved and the answer carries `merged_from` (the device and lines merged in, for "Merged
+          changes from air-mac"). The title follows the same rule: a title the client didn't change keeps the current one.
+        - Both sides changed the same lines, or both renamed it differently: **409** with a `NoteConflict` body: the
+          current note (with its body and `updated_by`), the text the client sent, the overlapping regions and the
+          title clash. Nothing is saved; to resolve, send the chosen text and title with `base_version` set to
+          `conflict.head.version`. When either side is more than 2,000 line edits from the base, Core doesn't diff
+          it: `regions` is one region at line 1 with empty `base`, `head` and `yours` (the whole note); pick between
+          `conflict.head.body` and `conflict.yours`. Only this case sends a region with all three texts empty.
+
+        A body without a change saves nothing and answers the note. Line endings are stored as `\n`. Says `note.updated`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditNote" }
+      responses:
+        "200":
+          description: Saved (maybe merged)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+              example: { id: "not_01JFB5…", folder_id: "nfd_01JFB1…", title: "Release 2.4 checklist", preview: "Harbor 2.4 ships on Monday 21 Dec.", pinned: true, version: 16, word_count: 418, tasks: { done: 2, total: 4 }, linked_count: 3, updated_by: studio-mac, created_at: "2026-12-16T16:30:00Z", updated_at: "2026-12-19T10:42:00Z", body: "# Release 2.4 checklist\n…", links_out: [{ title: "Harbor deploy", note_id: "not_01JFB8…" }], merged_from: { version: 15, device: air-mac, at: "2026-12-19T10:41:00Z", lines: 2, section: "What is new" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            Both sides changed the same lines (a `NoteConflict`, `error.code` conflict), or `base_version` is newer than
+            the note (an `Error`: reload it). A trashed note can't be edited (an `Error`): restore it first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteConflict" }
+              example:
+                error: { code: conflict, message: "air-mac changed the same lines: pick which to keep." }
+                conflict:
+                  base_version: 14
+                  head: { id: "not_01JFB5…", folder_id: "nfd_01JFB1…", title: "Release 2.4 checklist", preview: "Harbor 2.4 ships on Monday 21 Dec.", pinned: true, version: 15, word_count: 414, linked_count: 3, updated_by: air-mac, created_at: "2026-12-16T16:30:00Z", updated_at: "2026-12-19T10:41:00Z", body: "# Release 2.4 checklist\n- [ ] Tell the ops channel the window by Friday\n", links_out: [] }
+                  yours: "# Release 2.4 checklist\n- [ ] Tell #harbor-ops the window by Friday noon\n"
+                  regions: [{ line: 2, base: "- [ ] Tell the ops channel the window\n", head: "- [ ] Tell the ops channel the window by Friday\n", yours: "- [ ] Tell #harbor-ops the window by Friday noon\n" }]
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: trashNote
+      tags: [Lore]
+      summary: Move a note to Trash
+      description: "Kept until Trash is emptied; restore it with `POST /lore/notes/{id}/restore` (Undo). Says `note.trashed`."
+      responses:
+        "204": { description: In Trash }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/restore:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: restoreNote
+      tags: [Lore]
+      summary: Take a note out of Trash, back into its folder
+      description: "A deleted folder comes back with it. A today note whose day another live note holds now comes back as an ordinary note (without `day`): Today stays the newer one. 409 when a live folder took its deleted folder's name. Says `note.restored` (and `note_folder.restored`)."
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/notes/{id}/duplicate:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: duplicateNote
+      tags: [Lore]
+      summary: Copy a note into the same folder, titled "… copy", at version 1
+      description: "Says `note.created`."
+      responses:
+        "201":
+          description: Copied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/versions:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: listNoteVersions
+      tags: [Lore]
+      summary: Every version of a note, newest first, without bodies
+      description: "Every save from every device is kept. No event of its own: refresh it on `note.updated`."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteVersion" } }
+              example:
+                - { n: 3, at: "2026-12-19T10:12:00Z", device: studio-mac, device_id: "dev_01JF8Z…", kind: merged, title: "Release 2.4 checklist", words_added: 2, words_removed: 0 }
+                - { n: 2, at: "2026-12-18T18:40:00Z", device: build-box, device_id: "dev_01JF90…", kind: edited, title: "Release 2.4 checklist", words_added: 38, words_removed: 0 }
+                - { n: 1, at: "2026-12-16T16:30:00Z", device: studio-mac, device_id: "dev_01JF8Z…", kind: created, title: "Release 2.4 checklist", words_added: 120, words_removed: 0 }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/versions/{n}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: getNoteVersion
+      tags: [Lore]
+      summary: One version with its title and body (for the diff in History)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteVersionBody" }
+              example: { n: 2, at: "2026-12-18T18:40:00Z", device: build-box, device_id: "dev_01JF90…", kind: edited, title: "Release 2.4 checklist", words_added: 38, words_removed: 0, body: "# Release 2.4 checklist\n…" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/notes/{id}/versions/{n}/restore:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      operationId: restoreNoteVersion
+      tags: [Lore]
+      summary: Put an old version back, as a new version (the current one stays in History)
+      description: "Says `note.updated`. 409 for a trashed note."
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/notes/{id}/links:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      operationId: getNoteLinks
+      tags: [Lore]
+      summary: The live notes that link here (`[[Title]]`), and those that mention the title without a link
+      description: |
+        Links match the title in any case; each hit carries the line that links or mentions it, with `ranges` over
+        the `[[…]]` or the mention. At most 50 of each, newest change first.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteLinks" }
+              example:
+                linked:
+                  - { note: { id: "not_01JFB8…", folder_id: "nfd_01JFB1…", title: "Harbor deploy", preview: "How we ship Harbor to production.", pinned: false, version: 9, word_count: 640, linked_count: 5, updated_by: air-mac, created_at: "2026-11-02T09:00:00Z", updated_at: "2026-12-18T17:00:00Z" }, snippet: "This release: see [[Release 2.4 checklist]].", ranges: [[18, 43]] }
+                mentioned:
+                  - { note: { id: "not_01JFB9…", folder_id: "nfd_01JFB1…", title: "On-call handbook", preview: "Who to page, which dashboards.", pinned: false, version: 4, word_count: 210, linked_count: 0, updated_by: studio-mac, created_at: "2026-11-12T09:00:00Z", updated_at: "2026-12-12T09:00:00Z" }, snippet: "During the release 2.4 checklist window, page the platform crew first.", ranges: [[11, 32]] }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /lore/search:
+    get:
+      operationId: searchNotes
+      tags: [Lore]
+      summary: Full-text search over titles and bodies, best first
+      description: |
+        `q` is read as a web search (`websearch_to_tsquery`, English stemming: words, "quoted phrases", `-word`, `or`).
+        Title matches rank first; a title within a typo or two (trigram word similarity of 0.7) also matches. Each
+        hit's `snippet` is the one line that matched best (a body line over the title), cut to about 200 characters
+        around its first match with `…`, and Markdown markers removed; `ranges` cover the matched words. A hit on the
+        title alone shows the title. With `titles=true`, only titles are searched, more loosely (for the `[[` picker,
+        prefixes included), and `snippet` is the preview.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: titles, in: query, schema: { type: boolean, default: false } }
+        - { name: exact, in: query, description: "With titles: only notes titled exactly q, in any case", schema: { type: boolean, default: false } }
+        - { name: trashed, in: query, description: "Search Trash too", schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteHit" } }
+              example:
+                - { note: { id: "not_01JFBA…", folder_id: "nfd_01JFB1…", title: "Rollback runbook", preview: "Roll back in under five minutes: pin the previous tag, then…", pinned: false, version: 6, word_count: 300, linked_count: 2, updated_by: studio-mac, created_at: "2026-11-20T09:00:00Z", updated_at: "2026-12-15T09:00:00Z" }, snippet: "Roll back in under five minutes: pin the previous tag, then…", ranges: [[0, 4], [5, 9]] }
+        "400": { description: "q is missing or too long (an Error, code bad_request, with fields)" }
+
+  /lore/today:
+    get:
+      operationId: getTodayNote
+      tags: [Lore]
+      summary: Today's note, made from the Daily template the first time it is asked for
+      description: |
+        The live note of the Daily folder whose `day` is `date`. When there is none, Core makes it: titled like
+        "Saturday 19 December", in the Daily folder, from `template_id` or else the seeded Daily template (found by
+        what it is, so renaming it keeps it; Core's own text when it was deleted), and says `note.created`. Ask with
+        the client's own date: Core can't know the person's time zone.
+      parameters:
+        - { name: date, in: query, description: "YYYY-MM-DD; Core's UTC date when left out. Anything else, malformed or not a day on the calendar, is a 422 at `date`", schema: { type: string, format: date } }
+        - { name: template_id, in: query, description: "A note of the Templates folder (Settings → Lore → Today note)", schema: { type: string } }
+      responses:
+        "200":
+          description: Today's note
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /lore/trash:
+    delete:
+      operationId: emptyTrash
+      tags: [Lore]
+      summary: Delete every note in Trash forever, with its versions
+      description: "Says `note.deleted` ({id, title}) for each."
+      responses:
+        "200":
+          description: Emptied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrashEmptied" }
+              example: { deleted: 3 }
+
+  /lore/trash/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      operationId: deleteNoteForever
+      tags: [Lore]
+      summary: Delete one note in Trash forever, with its versions (409 for a live note)
+      description: "Says `note.deleted` ({id, title})."
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /lore/settings:
+    get:
+      operationId: getLoreSettings
+      tags: [Lore]
+      summary: Lore's settings kept in Core (Settings → Apps → Lore)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoreSettings" }
+              example: { ai_access: true }
+    patch:
+      operationId: updateLoreSettings
+      tags: [Lore]
+      summary: Change Lore's settings; only the fields sent change
+      description: |
+        `ai_access` off: sessions started from now on get no notes tools, and every `/runner/lore/*` call is refused
+        with 403 at once, sessions already running included.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ai_access: { type: boolean }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoreSettings" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /runner/lore/folders:
+    parameters: [{ $ref: "#/components/parameters/AiSession" }]
+    get:
+      operationId: listRunnerNoteFolders
+      tags: [Lore]
+      summary: "AI access (machine token): the folders, as `GET /lore/folders`"
+      description: |
+        The `/runner/lore/*` routes are the only Lore a machine token reaches: what `ainkrad mcp` (the notes tools of
+        an AI Session) needs. Each needs `X-Ainkrad-Session`, one of this machine's sessions that hasn't ended, failed
+        or been deleted, and `ai_access` on;
+        otherwise 403.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteFolder" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /runner/lore/search:
+    parameters: [{ $ref: "#/components/parameters/AiSession" }]
+    get:
+      operationId: searchRunnerNotes
+      tags: [Lore]
+      summary: "AI access (machine token): search, as `GET /lore/search`"
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: titles, in: query, schema: { type: boolean, default: false } }
+        - { name: exact, in: query, description: "With titles: only notes titled exactly q, in any case", schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/NoteHit" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /runner/lore/notes:
+    parameters: [{ $ref: "#/components/parameters/AiSession" }]
+    post:
+      operationId: createRunnerNote
+      tags: [Lore]
+      summary: "AI access (machine token): add a note, as `POST /lore/notes`"
+      description: "Version 1 is saved as \"AI Session · <its project>\" (the session's title when it has no project)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewNote" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /runner/lore/notes/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/AiSession" }]
+    get:
+      operationId: getRunnerNote
+      tags: [Lore]
+      summary: "AI access (machine token): one note with its body, as `GET /lore/notes/{id}`"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateRunnerNote
+      tags: [Lore]
+      summary: "AI access (machine token): save a note, as `PATCH /lore/notes/{id}` (merge, or 409 with both sides)"
+      description: "The version is saved as \"AI Session · <its project>\", so History says which session wrote it."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditNote" }
+      responses:
+        "200":
+          description: Saved (maybe merged)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Both sides changed the same lines (a `NoteConflict`), or the note changed or is in Trash (an `Error`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NoteConflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /events:
+    get:
+      operationId: listEvents
+      tags: [Events]
+      summary: A page of events after a cursor (max 1000)
+      parameters:
+        - name: after
+          in: query
+          description: The last seq the client has. 0 starts at the oldest event kept; a cursor whose next events were pruned, or one past the newest event, is 410.
+          schema: { type: integer, default: 0 }
+        - { name: limit, in: query, schema: { type: integer, default: 1000, maximum: 1000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Event" } }
+              example: [{ seq: 42, at: "2026-12-04T10:00:00Z", kind: "session.updated", subject: "ses_01JF91…", data: {} }]
+        "410": { $ref: "#/components/responses/CursorExpired" }
+
+  /events/stream:
+    get:
+      operationId: streamEvents
+      tags: [Events]
+      summary: |
+        Live events as Server-Sent Events: `event: <kind>`, `id: <seq>`, `data: <Event JSON>`, and a
+        keepalive comment every 15 s. Without `Last-Event-ID` it starts with the next event;
+        reconnect with it to resume after that seq (410 if those events were pruned).
+      parameters:
+        - { name: Last-Event-ID, in: header, schema: { type: integer } }
+      responses:
+        "200":
+          description: The stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: "event: session.updated\nid: 42\ndata: {\"seq\":42,\"at\":\"2026-12-04T10:00:00Z\",\"kind\":\"session.updated\",\"subject\":\"ses_01JF91…\",\"data\":{}}\n\n"
+        "410": { $ref: "#/components/responses/CursorExpired" }
+
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: A device token from `/pair/claim`. App tokens start `ak_app_`, machine tokens `ak_run_`.
+
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Agent: { name: agent, in: path, required: true, schema: { type: string, example: claude } }
+    AiSession: { name: X-Ainkrad-Session, in: header, required: true, description: "The AI Session the call is for: one of this machine's sessions", schema: { type: string, example: "ses_01JFC2…" } }
+
+  schemas:
+    Health:
+      type: object
+      required: [ok, api, version, name]
+      properties:
+        ok: { type: boolean }
+        api: { type: integer }
+        version: { type: string }
+        commit: { type: string, description: "The git commit this Core was built from, ending in `-dirty` when it had uncommitted changes. Absent when the build didn't say." }
+        name: { type: string }
+    CoreBackup:
+      type: object
+      required: [name, size, created_at]
+      description: "A backup file in Core's backups folder: `core-<UTC time>.dump` (daily), `manual-<UTC time>.dump` (Back Up Now) or `before-restore-<UTC time>.dump` (a restore's safety copy)."
+      properties:
+        name: { type: string }
+        size: { type: integer, format: int64, description: "Bytes" }
+        created_at: { type: string, format: date-time }
+    BackupRun:
+      type: object
+      required: [at, ok]
+      description: "How the last backup run went, kept across restarts."
+      properties:
+        at: { type: string, format: date-time, description: "When it started" }
+        ok: { type: boolean }
+        error: { type: string, description: "Only when it failed: why, in a sentence" }
+        backup: { $ref: "#/components/schemas/CoreBackup" }
+    CoreBackups:
+      type: object
+      required: [folder, keep, manual_keep, hour, backups]
+      properties:
+        folder: { type: string, description: "Where the backups are kept, on the Core box" }
+        keep: { type: integer, description: "For how many days a daily backup is kept (the newest of each UTC day)" }
+        manual_keep: { type: integer, description: "How many Back Up Now backups are kept, apart from the daily ones" }
+        hour: { type: integer, description: "The UTC hour of the daily backup; 24 or more: no daily backup" }
+        backups: { type: array, items: { $ref: "#/components/schemas/CoreBackup" }, description: "Newest first" }
+        last: { $ref: "#/components/schemas/BackupRun" }
+    Updates:
+      type: object
+      required: [current, auto, installable]
+      properties:
+        current: { type: string, description: "Core's version" }
+        available: { $ref: "#/components/schemas/Release" }
+        checked_at: { type: string, format: date-time, description: "When Core last looked; none yet since it started" }
+        check_error: { type: string, description: "Only when the last look failed: why, in a sentence" }
+        auto: { type: boolean, description: "Updates install on their own when no AI Session is working" }
+        installable: { type: boolean, description: "Core's server has the update service (`ainkrad core install` sets it up)" }
+        run: { $ref: "#/components/schemas/UpdateRun" }
+    Release:
+      type: object
+      required: [version, notes]
+      description: "A signed release newer than Core."
+      properties:
+        version: { type: string }
+        notes: { type: string, description: "What changed, as the release notes say it" }
+    UpdateRun:
+      type: object
+      required: [state, version, at]
+      description: "Core's last update on its server, kept across the restart it causes."
+      properties:
+        state: { type: string, enum: [running, done, failed] }
+        version: { type: string, description: "The version it installs" }
+        step: { type: string, description: "While running: the step it is on" }
+        error: { type: string, description: "Only when it failed: why; the version before is back" }
+        at: { type: string, format: date-time, description: "When it last changed" }
+    UpdatesPatch:
+      type: object
+      required: [auto]
+      properties:
+        auto: { type: boolean }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [bad_request, unauthenticated, forbidden, not_found, conflict, cursor_expired, invalid, rate_limited, runner_offline, runner_timeout] }
+            message: { type: string }
+            fields: { type: object, additionalProperties: { type: array, items: { type: string } } }
+    DeviceKind: { type: string, enum: [app, runner] }
+    Device:
+      type: object
+      required: [id, name, kind, platform, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/DeviceKind" }
+        platform: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    Paired:
+      type: object
+      required: [token, device]
+      properties:
+        token: { type: string, description: "Shown once. ak_app_… or ak_run_…" }
+        device: { $ref: "#/components/schemas/Device" }
+    PairCode:
+      type: object
+      required: [code, expires_at]
+      properties:
+        code: { type: string }
+        expires_at: { type: string, format: date-time }
+        install: { type: string, description: "The one line that installs and joins a machine, for kind runner. It fetches GET /j/{code} (outside /api): a shell script with this Core and the code filled in." }
+    Me:
+      type: object
+      required: [device, core]
+      properties:
+        device: { $ref: "#/components/schemas/Device" }
+        core:
+          type: object
+          required: [name, version, api]
+          properties: { name: { type: string }, version: { type: string }, api: { type: integer } }
+    Project:
+      type: object
+      required: [id, name, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL; use repos" }
+        default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch; use repos" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        repos:
+          type: array
+          description: "Its repos, first to last. Core always sends it; events stored before projects held several lack it"
+          items: { $ref: "#/components/schemas/ProjectRepo" }
+    ProjectRepo:
+      type: object
+      required: [id, name, repo_url, default_branch, position]
+      properties:
+        id: { type: string }
+        name: { type: string, description: "Short and unique in the project, like api" }
+        repo_url: { type: string }
+        default_branch: { type: [string, "null"], description: "The branch sessions start from; the repo's default when null" }
+        position: { type: integer, description: "Its place in the project, from 0" }
+    NewProjectRepo:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, description: "https://, ssh:// or git@" }
+        name: { type: string, description: "Letters, digits, ., _ and -; the last part of the URL without .git when left out" }
+        default_branch: { type: string, description: "On a https://github.com repo with a GitHub login on Core: filled from GitHub when left out, and checked there (422 if the repo lacks it)" }
+    ProjectFacts:
+      type: object
+      required: [repos, fetched_at]
+      properties:
+        repos: { type: array, items: { $ref: "#/components/schemas/RepoFacts" } }
+        fetched_at: { type: string, format: date-time }
+    RepoFacts:
+      type: object
+      required: [repo, fetch_state, languages, commits_this_month, weekly_commits, pending, last_commit, open_pull_requests, branches]
+      properties:
+        repo: { type: string, description: "The repo's name in the project" }
+        fetch_state: { type: string, enum: [ok, cant_fetch] }
+        reason: { type: string, description: "Why the facts can't be fetched, as a sentence; only with cant_fetch" }
+        languages:
+          type: array
+          description: Largest first; the shares add up to 1
+          items: { type: object, required: [name, share], properties: { name: { type: string }, share: { type: number } } }
+        commits_this_month: { type: integer, description: "On the default branch" }
+        weekly_commits: { type: array, items: { type: integer }, description: "The last 12 weeks, oldest first; empty while pending" }
+        pending: { type: boolean, description: "GitHub is still counting the weekly commits; ask again in a moment" }
+        last_commit:
+          type: [object, "null"]
+          required: [sha, message, at]
+          properties: { sha: { type: string }, message: { type: string, description: "Its first line" }, at: { type: string, format: date-time } }
+        open_pull_requests:
+          type: array
+          items:
+            type: object
+            required: [number, title, url, branch, author, created_at, draft]
+            properties:
+              number: { type: integer }
+              title: { type: string }
+              url: { type: string }
+              branch: { type: string }
+              author: { type: [string, "null"] }
+              created_at: { type: string, format: date-time }
+              draft: { type: boolean }
+        branches:
+          type: array
+          description: Most recently committed to first
+          items:
+            type: object
+            required: [name, last_commit_at, in_session]
+            properties:
+              name: { type: string }
+              last_commit_at: { type: [string, "null"], format: date-time }
+              in_session: { type: boolean, description: "A live AI Session of the project has it, so it can't be deleted" }
+        merged_pull_requests:
+          type: array
+          description: The most recently merged (up to 30), newest first; for the timeline's pr_merged
+          items:
+            type: object
+            required: [number, url, branch, merged_at]
+            properties:
+              number: { type: integer }
+              url: { type: string }
+              branch: { type: string }
+              merged_at: { type: string, format: date-time }
+    Timeline:
+      type: object
+      required: [events, next]
+      properties:
+        events: { type: array, items: { $ref: "#/components/schemas/TimelineEvent" }, description: "Oldest first" }
+        next: { type: [string, "null"], description: "Pass as `before` for the earlier page; null when there is none" }
+    TimelineEvent:
+      type: object
+      required: [at, kind, session_id, session_title]
+      properties:
+        at: { type: string, format: date-time }
+        kind:
+          type: string
+          enum: [started, working, asked, answered, ready, pr_opened, pr_merged, done, failed]
+          description: Clients skip kinds they don't know
+        session_id: { type: string }
+        session_title: { type: string }
+        repo: { type: string, description: "For pr_opened and pr_merged: the repo, by name in the project" }
+        number: { type: integer, description: "For pr_opened and pr_merged: the pull request's number" }
+        detail: { type: string, description: "The prompt (working), the question (asked), the error (failed) or the pull request's address (pr_opened, pr_merged)" }
+    DeletedBranches:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: array, items: { type: string }, description: "Gone now, deleted here or before; a branch GitHub refused isn't listed" }
+        shas:
+          type: object
+          additionalProperties: { type: string }
+          description: "Each branch deleted here and its last commit, by name, for Undo (POST the same path); missing when GitHub didn't say"
+    BranchRef:
+      type: object
+      required: [name, sha]
+      properties:
+        name: { type: string }
+        sha: { type: string, description: "The commit the branch points at" }
+    AgentInfo:
+      type: object
+      required: [id, name, ready]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        ready: { type: boolean }
+        error: { type: string }
+        installable:
+          type: boolean
+          description: Its program is missing and the machine can install it (`installRunnerAgent`). Missing means false.
+        installing:
+          type: boolean
+          description: The machine is installing it now. Missing means false.
+        needs_login:
+          type: boolean
+          description: A session needs one of Core's accounts for it; without one Core refuses to start it. Missing means false.
+        modes:
+          type: array
+          description: The modes it offers; a new session starts in the first. Missing when unknown.
+          items: { $ref: "#/components/schemas/Choice" }
+        models:
+          type: array
+          description: The models it offers; a new session starts with the first. Missing when unknown.
+          items: { $ref: "#/components/schemas/Choice" }
+    Choice:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    RunnerHere:
+      type: object
+      required: [available]
+      properties:
+        available: { type: boolean, description: "The server Core runs on can join as a machine" }
+    Runner:
+      type: object
+      required: [id, name, platform, online, agents, version, last_seen_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        online: { type: boolean }
+        agents: { type: array, items: { $ref: "#/components/schemas/AgentInfo" } }
+        version: { type: [string, "null"] }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
+        memory_mb: { type: integer, description: "Its memory in MB, from its last hello; older machines leave it out" }
+        outdated: { type: boolean, description: "Its API is older than Core's: no new AI Sessions start there until it updates" }
+        update: { $ref: "#/components/schemas/MachineUpdate" }
+    MachineUpdate:
+      type: object
+      required: [state, version]
+      description: "How a machine's update is going, from the machine; gone once its hello carries the new version."
+      properties:
+        state:
+          type: string
+          enum: [waiting, installing, failed, with_app]
+          description: "waiting: downloaded, installs when its AI Sessions finish; with_app: the Mac app updates it"
+        version: { type: string, description: "The version it installs: Core's" }
+        error: { type: string, description: "Only when it failed: why; it goes on with the version it has" }
+    LoginInfo:
+      type: object
+      description: An agent account. Sessions use an agent's first usable account (ready, or limited past limited_until) unless one is pinned.
+      required: [id, agent, label, priority, state, kind, version, updated_at, updated_by]
+      properties:
+        id: { type: string, example: "lgn_01JF8Z…" }
+        agent: { type: string }
+        label: { type: string }
+        priority: { type: integer, description: "1 is tried first, per agent" }
+        state:
+          type: string
+          enum: [ready, limited, expired]
+          description: "limited: the agent reported a usage limit, until limited_until. expired: the agent refused the login; add it again"
+        limited_until: { type: [string, "null"], format: date-time }
+        kind: { type: string, enum: [subscription, api_key] }
+        version: { type: integer }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    GitHubConnection:
+      type: object
+      required: [id, login, kind, priority, state, repos, owners, scopes]
+      properties:
+        id: { type: string, example: "lgn_01JF8Z…" }
+        login: { type: string, description: "The GitHub account" }
+        kind: { type: string, enum: [user, org], description: "user: a person's account (a device login or a token)" }
+        priority: { type: integer, description: "1 is tried first" }
+        state: { type: string, enum: [ready, expired], description: "expired: GitHub refused its token; connect it again" }
+        repos: { type: integer, description: "How many repos it reaches, from its last login or refresh" }
+        owners: { type: array, items: { type: string }, description: "The account and its organizations: the repo owners it reaches" }
+        scopes: { type: array, items: { type: string } }
+    LoginValue:
+      oneOf:
+        - type: object
+          title: subscription
+          required: [kind]
+          properties:
+            kind: { const: subscription }
+            env: { type: object, additionalProperties: { type: string } }
+            files: { type: object, additionalProperties: { type: string, contentEncoding: base64 } }
+        - type: object
+          title: api_key
+          required: [kind, value]
+          properties:
+            kind: { const: api_key }
+            value: { type: string }
+    SessionState:
+      type: string
+      enum: [starting, working, waiting, asking, interrupted, ended, failed]
+      description: |
+        working: a turn is running. waiting: the turn ended, ready for a prompt. asking: a
+        permission request is open. interrupted: the machine restarted mid-turn; a prompt resumes
+        it. failed: the agent could not start (see `error`).
+    Session:
+      type: object
+      required: [id, project_id, runner_id, agent, title, state, branch, mode, usage, created_at, updated_at]
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        runner_id: { type: string }
+        agent: { type: string }
+        title: { type: string }
+        state: { $ref: "#/components/schemas/SessionState" }
+        branch: { type: [string, "null"], description: "The branch checked out now; null before the agent makes one" }
+        branches:
+          type: array
+          description: >-
+            Every branch the session made, oldest first, each with its pull request once opened. Core always
+            sends it; events stored before it existed leave it out, so clients read it as empty then.
+          items: { $ref: "#/components/schemas/SessionBranch" }
+        mode: { type: [string, "null"] }
+        login_id: { type: [string, "null"], description: "The agent account it runs on; null when Core holds none for the agent" }
+        step:
+          type: string
+          maxLength: 61
+          description: What it is doing right now (its latest tool call's title, one line), while it works or asks; left out otherwise
+        pending_ask:
+          # Core always sends it, as null when nothing is asked. A plain optional $ref rather than
+          # oneOf [Ask, null], which the Swift client generator can't read (it dropped the field).
+          $ref: "#/components/schemas/Ask"
+          description: The open question, or null when nothing is asked.
+        usage:
+          type: object
+          required: [input, output, cost_usd]
+          properties:
+            input: { type: integer }
+            output: { type: integer }
+            cached: { type: integer, description: "Input tokens read from or written to the prompt cache, apart from input." }
+            cost_usd: { type: [number, "null"] }
+        error: { type: string }
+        prompt:
+          type: string
+          description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
+        archived:
+          type: boolean
+          description: >-
+            Put away: lists leave it out, search still finds it. Core always sends it; events stored before it
+            existed leave it out, so clients read it as false then.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SessionBranch:
+      type: object
+      required: [name]
+      properties:
+        repo: { type: string, description: "The repo it is in, by name in the project. Core always sends it for a session on a repo; events stored before sessions spanned repos lack it" }
+        name: { type: string, example: "fix/login-redirect" }
+        pr_url: { type: string, description: "The pull request opened from it, once there is one." }
+    Ask:
+      type: object
+      required: [ask_id, tool_call, options]
+      properties:
+        ask_id: { type: string }
+        tool_call: { type: object, description: "The ACP tool call that needs permission, unchanged" }
+        options:
+          type: array
+          items:
+            type: object
+            required: [option_id, name, kind]
+            properties:
+              option_id: { type: string }
+              name: { type: string }
+              kind: { type: string, description: "allow_once, allow_always, reject_once or reject_always" }
+    SessionUpdateRow:
+      type: object
+      required: [seq, at, kind, data]
+      properties:
+        seq: { type: integer }
+        at: { type: string, format: date-time }
+        kind: { type: string, enum: [user, acp, ask, answer, turn_end, state, branches, gap, note] }
+        data:
+          type: object
+          description: |
+            user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
+            tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
+            turn_end: {stop_reason, usage?, error?, login_id?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
+            account it ran on). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
+            branches: {current?, names, repos?}: the branches it made, after a turn; across repos, repos: [{repo, current?, names}] instead. gap: {from, to}.
+            note: {text}: a quiet line for the person, like "Switched to work@example.com".
+    Event:
+      type: object
+      required: [seq, at, kind, subject, data]
+      properties:
+        seq: { type: integer }
+        at: { type: string, format: date-time }
+        kind:
+          type: string
+          description: |
+            project.created, project.updated, project.deleted, session.created, session.updated, session.deleted,
+            session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
+            github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
+            github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
+            login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            account ids; reason limit or expired; to null when the session stayed, because it is pinned or
+            no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
+            Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
+            ssh_key.created (data: SshKey, never a private key), ssh_key.deleted (data: {id}),
+            note.created, note.updated, note.trashed, note.restored, note.deleted (data: {id, title, folder_id?, version, device?}:
+            never a body; device is the saving device's name, on created and updated), note_folder.created, note_folder.updated,
+            note_folder.deleted, note_folder.restored (data: {id, name}). Clients skip kinds they don't know.
+        subject: { type: string }
+        data: { type: object }
+
+    TerminalFolder:
+      type: object
+      required: [kind]
+      description: "Where a terminal opens. home; project {id, repo?} (a checkout of that repo, the first when left out, made on the machine beside the sessions' worktrees); session {id, repo?} (its worktree; the session must run on that machine). Clients skip kinds they don't know."
+      properties:
+        kind: { type: string, enum: [home, project, session] }
+        id: { type: string, maxLength: 64, description: "The project or session (required for those kinds)" }
+        repo: { type: string, maxLength: 100, description: "One of its repos, by name" }
+    Terminal:
+      type: object
+      required: [id, runner_id, folder, title, state, created_at, updated_at]
+      properties:
+        id: { type: string, example: "trm_01JF92…" }
+        runner_id: { type: string }
+        folder: { $ref: "#/components/schemas/TerminalFolder" }
+        title: { type: string, description: "Its name as stored: the folder's label (Home, the project and repo, or the session's title) or a person's rename. Events carry the same" }
+        shell_title: { type: string, description: "The title its shell set (OSC 0/2), for a terminal no one renamed: show it over title. Only in GET answers (live in GET /terminals/lines as TerminalLine.shell_title); never stored or in events" }
+        state: { type: string, enum: [running, machine_offline, ended], description: "machine_offline: its machine's link is down; it comes back running, or ends with reason machine_restarted" }
+        last_line: { type: string, description: "The last line it printed, without colours. REST only: never in events, never stored" }
+        reason: { type: string, enum: [exited, ended, idle, machine_restarted, machine_removed, failed], description: "Why it ended. machine_removed: its machine was removed from Core" }
+        exit_code: { type: integer }
+        signal: { type: string, example: KILL }
+        error: { type: string, description: "Why it couldn't start" }
+        closes_at: { type: string, format: date-time, description: "Unwatched and idle for 24 h: it closes at this time (an hour later) unless someone attaches or types" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        path: { type: string, description: "Its folder on the machine, absolute, once the machine opened it (Copy Folder Path)" }
+        paused: { type: boolean, default: false, description: "As TerminalLine.paused: only in GET answers (left out when false), never stored or in events" }
+        host_id: { type: string, description: "The host it is an ssh session to (POST /hosts/{id}/connect); folder is home; ssh runs in the machine user's home. A host's recent sessions are GET /hosts/{id}/connections" }
+    TerminalLine:
+      type: object
+      required: [id]
+      description: "A row's live state: each event carries both current values, never stored."
+      properties:
+        id: { type: string }
+        text: { type: string, description: "Its last non-empty printed line, escapes stripped; absent until it printed one" }
+        shell_title: { type: string, description: "The title its shell set (OSC 0/2), only for a terminal no one renamed: show it over Terminal.title (the same value as Terminal.shell_title). Absent when none" }
+        paused: { type: boolean, default: false, description: "A job of its shell is stopped (⌃Z) and the shell has the terminal back: show Paused and offer Resume (type `fg`). Sent whenever it changes; never stored" }
+    NewHost:
+      type: object
+      required: [hostname]
+      description: "A host to add (POST, and each item of an import). Names are trimmed. A jump host may have its own, 3 hops at most, never a loop."
+      properties:
+        name: { type: string, maxLength: 100, description: "Unique (any case); the hostname when left out" }
+        group: { type: string, maxLength: 100 }
+        user: { type: string, maxLength: 64, description: "Absent: ssh's own default (the machine's user or its ssh config)" }
+        hostname: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535, default: 22 }
+        auth: { $ref: "#/components/schemas/HostAuth" }
+        jump_host_id: { type: string }
+        jump_host: { type: string, maxLength: 100, description: "The jump host by name, any case (an import's ProxyJump): another item of the same import or a host already added" }
+        forwards: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/Forward" }, description: "Each local_port once" }
+        options: { $ref: "#/components/schemas/SshOptions" }
+        projects: { type: array, maxItems: 100, items: { type: string } }
+        notes: { type: string, maxLength: 5000 }
+        os: { type: string, maxLength: 50 }
+        password: { type: string, writeOnly: true, maxLength: 1024, description: "POST only (not in an import). Only with auth password: stored encrypted, answers ssh's first password prompt (a wrong one is asked again in the terminal). Never sent back: see Host.has_password. Not with a jump host. No control characters" }
+    EditHost:
+      type: object
+      description: "PATCH /hosts/{id}: only the fields sent change. For group, user, jump_host_id, notes and os, an empty string or null clears it. The same rules as NewHost."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        group: { type: string, maxLength: 100, description: "\"\" or null clears it" }
+        user: { type: string, maxLength: 64, description: "\"\" or null clears it" }
+        hostname: { type: string, minLength: 1, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        auth: { $ref: "#/components/schemas/HostAuth" }
+        jump_host_id: { type: string, description: "\"\" or null clears it" }
+        forwards: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/Forward" } }
+        options: { $ref: "#/components/schemas/SshOptions" }
+        projects: { type: array, maxItems: 100, items: { type: string } }
+        notes: { type: string, maxLength: 5000, description: "\"\" or null clears it" }
+        os: { type: string, maxLength: 50, description: "\"\" or null clears it" }
+        password: { type: string, writeOnly: true, maxLength: 1024, description: "Only with auth password. Absent keeps the stored one; \"\" or null clears it; choosing another auth clears it too" }
+    Host:
+      type: object
+      required: [id, name, hostname, port, auth, forwards, options, projects, status, created_at, updated_at]
+      description: "In host.* events, status and checked_at are as Core knew them then (kept in memory, never stored)."
+      properties:
+        id: { type: string, example: "hst_01JFA0…" }
+        name: { type: string }
+        group: { type: string }
+        user: { type: string, description: "Absent: ssh's own default" }
+        hostname: { type: string }
+        port: { type: integer }
+        auth: { $ref: "#/components/schemas/HostAuth" }
+        jump_host_id: { type: string, description: "Connected through first (ProxyJump); it may have its own jump host, 3 hops at most" }
+        forwards: { type: array, items: { $ref: "#/components/schemas/Forward" } }
+        options: { $ref: "#/components/schemas/SshOptions" }
+        projects: { type: array, items: { type: string } }
+        notes: { type: string }
+        os: { type: string, description: "A hint for its icon, like ubuntu or macos" }
+        last_connected_at: { type: string, format: date-time, description: "When ssh last logged in to it" }
+        status: { type: string, enum: [reachable, behind_jump, offline, unknown], description: "From the last check (POST /hosts/{id}/check), from any machine; behind_jump: its outermost jump host answered (it can't be dialled itself); unknown until one since Core started" }
+        checked_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        has_password: { type: boolean, readOnly: true, default: false, description: "A password is stored for it; the password itself is never in any answer or event" }
+    HostAuth:
+      type: object
+      required: [kind]
+      description: "agent: the machine's own keys and ssh-agent (the default). key {key_id}: a key Core holds. password: keys aren't offered; a stored password (Host.has_password) answers ssh's first password prompt, else, or when it is wrong, the person types it. Clients skip kinds they don't know."
+      properties:
+        kind: { type: string, enum: [agent, key, password] }
+        key_id: { type: string, description: "For key" }
+    Forward:
+      type: object
+      required: [local_port, remote_host, remote_port]
+      description: "ssh -L localhost:local_port:remote_host:remote_port"
+      properties:
+        local_port: { type: integer, minimum: 1, maximum: 65535 }
+        remote_host: { type: string, maxLength: 253, description: "Checked like hostname" }
+        remote_port: { type: integer, minimum: 1, maximum: 65535 }
+    SshOptions:
+      type: object
+      description: "Extra ssh options (-o), as text. Only these keys and values; any other is refused."
+      additionalProperties: false
+      properties:
+        ConnectTimeout: { type: string, pattern: "^[1-9][0-9]{0,2}$", description: "Seconds, 1 to 600, no leading zero" }
+        ServerAliveInterval: { type: string, pattern: "^(0|[1-9][0-9]{0,3})$", description: "Seconds, 0 to 3600, no leading zero" }
+        ServerAliveCountMax: { type: string, pattern: "^[1-9][0-9]{0,2}$", description: "1 to 100, no leading zero" }
+        StrictHostKeyChecking: { type: string, enum: [ask, accept-new] }
+        Compression: { type: string, enum: ["yes", "no"] }
+    HostConnection:
+      type: object
+      required: [id, host_id, runner_id, terminal_id, state, started_at]
+      description: "One time a host was connected to. Never any output."
+      properties:
+        id: { type: string, example: "hcn_01JFA3…" }
+        host_id: { type: string }
+        runner_id: { type: string, description: "The machine ssh ran on" }
+        terminal_id: { type: string, description: "Its terminal: attach while running (reopen = connect again once it ended; the terminal itself goes an hour after it ends)" }
+        state: { type: string, enum: [running, ended], description: "running while its terminal is live (or its machine is offline for now)" }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        reason: { type: string, enum: [exited, ended, idle, machine_restarted, machine_removed, failed], description: "As Terminal.reason" }
+        exit_code: { type: integer }
+        signal: { type: string, example: HUP }
+    SshKey:
+      type: object
+      required: [id, name, type, public_key, fingerprint, created_at, used_by]
+      properties:
+        id: { type: string, example: "key_01JFA1…" }
+        name: { type: string }
+        type: { type: string, example: ssh-ed25519, description: "ssh's name for its type" }
+        public_key: { type: string, description: "One line, for authorized_keys" }
+        fingerprint: { type: string, example: "SHA256:2bJ1…" }
+        encrypted: { type: boolean, default: false, description: "It has a passphrase, which ssh asks for in the terminal" }
+        created_at: { type: string, format: date-time }
+        used_by: { type: array, items: { type: string }, description: "Hosts that log in with it, or jump through a host that does" }
+    NoteFolder:
+      type: object
+      required: [id, name, position, note_count, created_at]
+      description: "A folder of Lore notes; one level, no folders inside."
+      properties:
+        id: { type: string, example: "nfd_01JFB1…" }
+        name: { type: string }
+        kind: { type: string, enum: [daily, templates], description: "Absent for an ordinary folder. Daily holds the today notes; Templates holds the templates (its notes are the New Note ⌄ menu). Neither can be deleted. Clients skip kinds they don't know" }
+        position: { type: integer, description: "Ascending" }
+        note_count: { type: integer, description: "Its live notes" }
+        created_at: { type: string, format: date-time }
+    NoteSummary:
+      type: object
+      required: [id, title, preview, pinned, version, word_count, linked_count, created_at, updated_at]
+      description: "A note without its body: lists, search hits, links."
+      properties:
+        id: { type: string, example: "not_01JFB5…" }
+        folder_id: { type: string, description: "Absent: in no folder" }
+        title: { type: string, description: "1 to 200 characters, no control characters, no `[[`, `]]` or `|` (so it can be linked). Not unique: a link goes to the newest-changed live note of that title" }
+        preview: { type: string, description: "The first lines of text after the first heading, Markdown markers removed, up to 300 characters" }
+        pinned: { type: boolean }
+        version: { type: integer, description: "The newest version's n; send it back as `base_version`" }
+        word_count: { type: integer }
+        tasks: { $ref: "#/components/schemas/NoteTasks" }
+        linked_count: { type: integer, description: "Live notes that link here" }
+        day: { type: string, format: date, description: "Only on a today note: its day" }
+        updated_by: { type: string, description: "The device that saved the newest version, by name" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        deleted_at: { type: string, format: date-time, description: "In Trash since" }
+    NoteTasks:
+      type: object
+      required: [done, total]
+      description: "Its checklist (`- [ ]` and `- [x]` lines); absent when it has none."
+      properties:
+        done: { type: integer }
+        total: { type: integer }
+    Note:
+      description: "A note with its body (GET, and every write's answer)."
+      allOf:
+        - { $ref: "#/components/schemas/NoteSummary" }
+        - type: object
+          required: [body, links_out]
+          properties:
+            body: { type: string, description: "Markdown, up to 1,000,000 bytes, `\\n` line endings; tabs and newlines are the only control characters" }
+            links_out: { type: array, items: { $ref: "#/components/schemas/NoteLink" }, description: "Its wikilinks in order, each title once (`[[Title]]`, `[[Title|alias]]`; not inside code)" }
+            merged_from: { $ref: "#/components/schemas/MergedFrom" }
+    NoteLink:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, description: "As written" }
+        note_id: { type: string, description: "The live note it opens; absent when there is none yet (draw it as a missing link)" }
+    MergedFrom:
+      type: object
+      required: [version, device, at, lines]
+      description: "Only in a save's answer, when Core merged another device's changes into it."
+      properties:
+        version: { type: integer, description: "The version merged with (the newest before this save)" }
+        device: { type: string, description: "The device that saved the version merged with (the latest by, when several saved since the base), by name" }
+        at: { type: string, format: date-time }
+        lines: { type: integer, description: "How many lines of theirs came in" }
+        section: { type: string, description: "The heading above the first of them, when there is one" }
+    NewNote:
+      type: object
+      description: "POST /lore/notes. Send `body` or `template_id`, not both."
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200, description: "Trimmed. `Untitled` when left out (a template's own title names the template and is not used)" }
+        body: { type: string, maxLength: 1000000 }
+        folder_id: { type: string, description: "A live folder; none when left out" }
+        template_id: { type: string, description: "A note of the Templates folder" }
+        date: { type: string, format: date, description: "The client's own date (YYYY-MM-DD), for a template's `{{date}}`; Core's UTC date when left out. Anything else is a 422 at `date`, as on `/lore/today`" }
+        pinned: { type: boolean, default: false }
+    EditNote:
+      type: object
+      description: "PATCH /lore/notes/{id}. `base_version` is required with `title` or `body`."
+      properties:
+        base_version: { type: integer, minimum: 1 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 1000000 }
+        folder_id: { type: [string, "null"], description: "A live folder; \"\" (or null) for none. Clients whose generated code drops a null send \"\"" }
+        pinned: { type: boolean }
+    NoteConflict:
+      type: object
+      required: [error, conflict]
+      description: "The 409 of a save whose lines overlap another device's: an Error with the conflict beside it."
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [conflict] }
+            message: { type: string }
+        conflict:
+          type: object
+          required: [base_version, head, yours, regions]
+          properties:
+            base_version: { type: integer, description: "As sent" }
+            head: { $ref: "#/components/schemas/Note" }
+            yours: { type: string, description: "The body as sent (the current body when none was sent)" }
+            title:
+              type: object
+              required: [base, head, yours]
+              description: "Only when both sides renamed the note, differently"
+              properties:
+                base: { type: string }
+                head: { type: string }
+                yours: { type: string }
+            regions:
+              type: array
+              description: "Where both sides changed the same lines, in order; everything else merged cleanly. Empty when only the title clashed"
+              items:
+                type: object
+                required: [line, base, head, yours]
+                properties:
+                  line: { type: integer, description: "Where it starts in head.body, from 1" }
+                  base: { type: string, description: "The lines as they were at base_version (may be empty: both inserted here)" }
+                  head: { type: string, description: "Those lines now" }
+                  yours: { type: string, description: "Those lines as sent" }
+    NoteVersion:
+      type: object
+      required: [n, at, device, kind, title, words_added, words_removed]
+      properties:
+        n: { type: integer, description: "1 is the first; one per save that changed the title or body" }
+        at: { type: string, format: date-time }
+        device: { type: string, description: "The device that saved it, by name as it was then (an app, a laptop's CLI, a machine)" }
+        device_id: { type: string, description: "Absent when that device is gone" }
+        kind: { type: string, enum: [created, edited, merged, restored], description: "merged: a save Core merged with another device's; restored: an old version put back. Clients show kinds they don't know as edited" }
+        title: { type: string }
+        words_added: { type: integer, description: "Against the version before" }
+        words_removed: { type: integer }
+    NoteVersionBody:
+      allOf:
+        - { $ref: "#/components/schemas/NoteVersion" }
+        - type: object
+          required: [body]
+          properties:
+            body: { type: string }
+    LoreSettings:
+      type: object
+      required: [ai_access]
+      properties:
+        ai_access: { type: boolean, description: "AI Sessions can search, read and write notes (the notes tools of `ainkrad mcp`). On by default" }
+    NoteHit:
+      type: object
+      required: [note, snippet, ranges]
+      description: "A search hit, a backlink or a mention."
+      properties:
+        note: { $ref: "#/components/schemas/NoteSummary" }
+        snippet: { type: string, description: "One line, up to about 200 characters (… where it was cut)" }
+        ranges:
+          type: array
+          description: "What matched, as [start, end) offsets into snippet in UTF-16 code units (NSRange, JavaScript)"
+          items: { type: array, items: { type: integer }, minItems: 2, maxItems: 2 }
+    NoteLinks:
+      type: object
+      required: [linked, mentioned]
+      properties:
+        linked: { type: array, items: { $ref: "#/components/schemas/NoteHit" }, description: "Notes with a [[link]] here; snippet is the linking line" }
+        mentioned: { type: array, items: { $ref: "#/components/schemas/NoteHit" }, description: "Notes whose text holds the title (any case, as whole words) without linking it" }
+    TrashEmptied:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer }
+  examples:
+    Project:
+      value:
+        id: "prj_01JF8Z…"
+        name: demo
+        repo_url: "https://github.com/example/demo.git"
+        default_branch: main
+        created_at: "2026-12-04T10:00:00Z"
+        updated_at: "2026-12-04T10:00:00Z"
+        repos:
+          - { id: "rep_01JF8Z…", name: demo, repo_url: "https://github.com/example/demo.git", default_branch: main, position: 0 }
+    Session:
+      value:
+        id: "ses_01JF91…"
+        project_id: "prj_01JF8Z…"
+        runner_id: "dev_01JF90…"
+        agent: claude
+        title: "Fix the login redirect"
+        state: working
+        branch: "fix/login-redirect"
+        branches: [{ name: "fix/login-redirect" }]
+        mode: default
+        pending_ask: null
+        usage: { input: 0, output: 0, cost_usd: null }
+        archived: false
+        created_at: "2026-12-04T10:00:00Z"
+        updated_at: "2026-12-04T10:00:00Z"
+
+  responses:
+    LoginVersion:
+      description: Stored
+      content:
+        application/json:
+          schema: { type: object, required: [version], properties: { version: { type: integer } } }
+          example: { version: 3 }
+    Unauthenticated:
+      description: Missing or revoked token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: unauthenticated, message: "Log in again: this device's token was revoked." } }
+    Forbidden:
+      description: Not allowed for this token or right now
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: forbidden, message: "The owner turned off notes for AI Sessions." } }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: not_found, message: "Project not found." } }
+    Conflict:
+      description: The current state does not allow it
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: conflict, message: "This session has ended." } }
+    RateLimited:
+      description: Too many tries; wait for Retry-After
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: rate_limited, message: "Too many tries. Wait a minute, then try again." } }
+    Invalid:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: invalid, message: "Check the highlighted fields.", fields: { name: ["The name is required."] } } }
+    CursorExpired:
+      description: The cursor is older than the retention window; reload state and start over
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: cursor_expired, message: "Those events are gone. Reload." } }
+    RunnerOffline:
+      description: The session's machine is not connected
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: runner_offline, message: "build-box is offline." } }
+    RunnerTimeout:
+      description: The machine is connected but didn't answer in time
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: runner_timeout, message: "The machine didn't answer in time. Try again." } }

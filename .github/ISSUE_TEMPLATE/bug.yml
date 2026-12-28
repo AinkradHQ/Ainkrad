@@ -10,7 +10,7 @@ body:
     attributes:
       label: Part
       description: Where did it happen?
-      options: [core, runner, cli, mac, mobile, windows, web, not sure]
+      options: [mac app, core, machine, cli, install or updates, not sure]
     validations:
       required: true
   - type: textarea

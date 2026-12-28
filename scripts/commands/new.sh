@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Start a new part: scaffolds it with its own tool and gives it the standard Makefile.
 #
-#   scripts/run.sh new                  guided: asks for the kind and the name
-#   scripts/run.sh new <kind> <name>    direct
+#   ak new                  guided: asks for the kind and the name
+#   ak new <kind> <name>    direct
 #
 # CI picks a new part up by itself — no workflow edits needed.
 # shellcheck source=../lib/common.sh
@@ -11,7 +11,7 @@
 # kind | where it goes | what it is
 KINDS=(
   "rust|apps|Rust app — a binary in the Cargo workspace (runner, cli)"
-  "laravel|apps|Laravel Rust app — server with Inertia + React (core)"
+  "laravel|apps|Laravel Rust API server, own Cargo workspace (core)"
   "swift|apps|SwiftUI macOS app — XcodeGen project with tests (mac)"
   "web|apps|Web app — Vite + React + TypeScript"
   "rust-lib|packages/rust|Shared Rust crate, named ainkrad-<name>"
@@ -40,7 +40,7 @@ if [ -z "$KIND" ] || [ -z "$NAME" ]; then
   [ -n "$NAME" ] || NAME="$(ask "Name (lowercase, e.g. runner)")"
 fi
 
-[ -n "$(kind_field "$KIND" 1)" ] || die "unknown kind '$KIND' — run: scripts/run.sh new --help"
+[ -n "$(kind_field "$KIND" 1)" ] || die "unknown kind '$KIND' — run: ak new --help"
 [[ "$NAME" =~ ^[a-z][a-z0-9-]*$ ]] || die "name must be lowercase-kebab, like 'runner' or 'design-kit'"
 
 PASCAL="$(echo "$NAME" | awk -F- '{for(i=1;i<=NF;i++) printf toupper(substr($i,1,1)) substr($i,2)}')"
@@ -61,7 +61,8 @@ fi
 # Root config for a language is created the first time a part of that language is added.
 ensure_root() {
   local f; for f in "$@"; do
-    [ -e "$ROOT/$f" ] || { cp "$TEMPLATES/root/$f" "$ROOT/$f"; ok "added $f to the repo root"; }
+    [ -e "$ROOT/$f" ] && continue
+    mkdir -p "$(dirname "$ROOT/$f")" && cp "$TEMPLATES/root/$f" "$ROOT/$f" && ok "added $f"
   done
 }
 # Copies every template file of the kind, filling placeholders in names and contents.
@@ -80,16 +81,26 @@ rm -rf "$DIR"
 case "$KIND" in
   rust|rust-lib)
     require cargo "brew install rustup && rustup-init"
-    ensure_root Cargo.toml rust-toolchain.toml
+    ensure_root config/rust/Cargo.toml config/rust/rust-toolchain.toml
     cargo new "$([ "$KIND" = rust ] && echo --bin || echo --lib)" --vcs none --quiet --name "ainkrad-$NAME" "$DIR"
+    # The workspace isn't above the crate, so cargo doesn't join them: list it there, and point
+    # it back (apps/x -> ../.., packages/rust/x -> ../../..).
+    sed -i.bak -e "s|^members = \[|members = [\"../../$DIR\", |" -e "s|, \]|]|" config/rust/Cargo.toml && rm config/rust/Cargo.toml.bak
+    up=".."; slashes="${DIR//[!\/]/}"
+    for ((i = 0; i < ${#slashes}; i++)); do up="../$up"; done
+    sed -i.bak "/^name = /a\\
+workspace = \"$up/config/rust\"
+" "$DIR/Cargo.toml" && rm "$DIR/Cargo.toml.bak"
     ;;
   laravel)
     require laravel "curl -fsSL https://laravel.com/install.sh | sh"
-    ensure_root Cargo.toml rust-toolchain.toml
-    # Laravel Rust keeps its own Cargo workspace, so the root workspace must skip it.
-    sed -i.bak "s|^exclude = \[|exclude = [\"$DIR\", |" Cargo.toml && rm Cargo.toml.bak
+    # Laravel Rust keeps its own Cargo workspace; only the Rust pin is shared.
+    ensure_root config/rust/rust-toolchain.toml
     (cd apps && laravel new "$NAME" --rust)
     rm -rf "$DIR/.git"   # the monorepo owns version control
+    # The repo keeps one .gitignore and rustfmt defaults. Its AI files (.agents/, AGENTS.md,
+    # CLAUDE.md), .cargo/ and storage/ stay on disk for local use; the root .gitignore skips them.
+    rm -f "$DIR"/{.gitattributes,.gitignore,rustfmt.toml}
     ;;
   swift)
     require xcodegen "brew install xcodegen"
@@ -119,7 +130,7 @@ ok "created $DIR"
 echo
 hint "Next:"
 case "$DIR" in
-  apps/*) hint "  scripts/run.sh dev $NAME     run it" ;;
+  apps/*) hint "  ak dev $NAME     run it" ;;
   *)      hint "  Use it from an app by its path: $DIR" ;;
 esac
-hint "  scripts/run.sh test $NAME    test it"
+hint "  ak test $NAME    test it"

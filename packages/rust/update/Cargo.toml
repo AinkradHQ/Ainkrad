@@ -1,0 +1,18 @@
+[package]
+name = "ainkrad-update"
+workspace = "../../../config/rust"
+description = "The signed release manifest every Ainkrad part checks before it installs an update."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

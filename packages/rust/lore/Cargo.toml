@@ -1,0 +1,14 @@
+[package]
+name = "ainkrad-lore"
+workspace = "../../../config/rust"
+description = "Lore's pure note logic: wikilinks, word and task counts, previews, and the 3-way line merge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+diffy.workspace = true
+
+[lints]
+workspace = true

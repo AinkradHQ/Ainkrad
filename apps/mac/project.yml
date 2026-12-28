@@ -1,0 +1,89 @@
+name: AinkradMac
+options:
+  deploymentTarget: { macOS: "14.0" }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    # Zero warnings is the bar: a warning fails the build.
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+packages:
+  AinkradUI:
+    path: ../../packages/swift/ui
+  AinkradKit:
+    path: ../../packages/swift/kit
+  # The terminal engine: Ahmed's fork of SwiftTerm, `ainkrad-no-reflow` (no reflow, resize debounce) plus
+  # `fix/metal-optional` (its shader ships as source, so a build needs no Metal Toolchain) and
+  # `feat/clear-default-background` (a see-through background, Settings → Terminals), pinned to that commit.
+  # The app's own updates: the release's appcast, each archive checked against the release key (AppUpdater.swift).
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
+  SwiftTerm:
+    url: https://github.com/AhmedMElhalaby/SwiftTerm
+    revision: 7aea211cf292b8f74431d5f34da9418c08b05c84
+targets:
+  AinkradMac:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      # Every wallpaper's previews, and Tide in full (the default); the others download on first pick (Wallpapers.swift).
+      - path: Resources/Wallpapers
+        buildPhase: resources
+      # The app icon (Icon Composer). The in-app mark is the same drawing in code, in the main ink (AinkradMark.swift).
+      - path: Resources/AppIcon.icon
+        type: file
+        buildPhase: resources
+      # The terminal font: MesloLGS NF (Apache 2.0, licence beside it), registered for this process only, so it has
+      # Nerd Font glyphs without anything installed on the Mac.
+      - path: Resources/Fonts
+        buildPhase: resources
+      # Lore's web note editor: one self-contained page (no network), built from packages/ts/editor by `make generate`.
+      - path: ../../packages/ts/editor/dist/LoreEditor
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: AinkradUI
+      - package: AinkradKit
+      - package: SwiftTerm
+      - package: Sparkle
+    # Merged with the generated Info.plist: `ainkrad://pair?core=…&code=…` opens the app with Setup filled in.
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: com.ainkrad.mac.pair
+            CFBundleURLSchemes: [ainkrad]
+        # Setup lists Cores on this network (Core announces _ainkrad._tcp, see apps/core/src/discovery.rs).
+        NSBonjourServices: [_ainkrad._tcp]
+        NSLocalNetworkUsageDescription: Ainkrad looks for your Core on this network, so you can connect without typing its address.
+        # Sparkle (AppUpdater.swift): the release job adds the feed and the release key, so a local build never updates.
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
+    settings:
+      base:
+        PRODUCT_NAME: Ainkrad
+        PRODUCT_MODULE_NAME: AinkradMac
+        PRODUCT_BUNDLE_IDENTIFIER: com.ainkrad.mac
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Ainkrad
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  AinkradMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies: [{ target: AinkradMac }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        # The app's product is "Ainkrad", not the target name XcodeGen assumes.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Ainkrad.app/Contents/MacOS/Ainkrad
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  AinkradMac:
+    build: { targets: { AinkradMac: all } }
+    test: { targets: [AinkradMacTests] }

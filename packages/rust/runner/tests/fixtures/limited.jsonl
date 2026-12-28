@@ -1,0 +1,8 @@
+{"dir":"out","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/demo","mcpServers":[]}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-limited"}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-limited","prompt":[{"type":"text","text":"Go"}]}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"Internal error","data":{"message":"You've hit your usage limit. Try again in 2 hours.","codexErrorInfo":"usageLimitExceeded"}}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"acp-limited","cwd":"/work/demo","mcpServers":[]}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":4,"result":{}}}
