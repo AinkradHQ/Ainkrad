@@ -97,6 +97,7 @@ private struct WindowTab: View {
                     .textFieldStyle(.plain)
                     .coreFont(size: MacTextSize.body, weight: .semibold)
                     .focused($typing)
+                    .frame(maxWidth: Self.widest)
                     .fixedSize()
                     .onSubmit(save)
                     .onAppear { typing = true }
@@ -108,7 +109,7 @@ private struct WindowTab: View {
                     .accessibilityLabel("Window name")
             } else {
                 Text(shell.title(app)).coreFont(size: MacTextSize.body, weight: on ? .semibold : .regular)
-                    .lineLimit(1)
+                    .lineLimit(1).frame(maxWidth: Self.widest, alignment: .leading)
             }
             // The close button's slot: always there, so hover never moves the tab.
             Color.clear.frame(width: Self.close, height: Self.close)
@@ -151,6 +152,10 @@ private struct WindowTab: View {
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { shell.focusWindow(app) }
         .accessibilityAction(named: "Rename") { draft = shell.title(app) }
+        // Clicking another window or leaving this tab's row (another screen) ends the rename, keeping what was typed:
+        // a click on something that takes no focus doesn't end the field's editing by itself.
+        .onChange(of: shell.strip.focused) { save() }
+        .onDisappear(perform: save)
     }
 
     /// Return or a click elsewhere keeps the name typed; Esc keeps the old one.
@@ -161,6 +166,8 @@ private struct WindowTab: View {
     }
 
     private static let close: CGFloat = 20
+    /// The widest a name shows; a longer one ends in "…".
+    private static let widest = Space.s8 * 6
 }
 
 // MARK: Strip map
