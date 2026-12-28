@@ -4,6 +4,7 @@
 # Releasing is pushing a v* tag that matches the workspace version in config/rust/Cargo.toml.
 # The Linux builds publish the release on their own, so a server install never waits on the macOS
 # builds, which run on the owner's Mac; the macOS files and their sums join it when they are built.
+# Then the owner's Mac signs latest.json, the manifest every part checks before it updates.
 # A pull request that changes this file runs the same build without publishing.
 name: Release
 
@@ -144,3 +145,32 @@ jobs:
           grep -v ' ainkrad-macos-' SHA256SUMS > linux.sums || true
           cat linux.sums macos.sums > SHA256SUMS && cat SHA256SUMS
           gh release upload "$GITHUB_REF_NAME" ainkrad-macos-*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+
+  # Last, once every file is up: latest.json (the version, its API and every file's SHA-256) and its
+  # ed25519 signature, which Core, machines and the Mac app check before they install an update.
+  # On the owner's Mac, where the release key lives (~/.config/ainkrad-release/update.key).
+  manifest:
+    name: Sign the manifest
+    needs: macos-files
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: [self-hosted, ainkrad-mac]
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      CARGO_BUILD_JOBS: 2
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pinned Rust
+        run: echo "RUSTUP_TOOLCHAIN=$(grep -E '^channel' config/rust/rust-toolchain.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
+      - name: latest.json and its signature
+        run: |
+          mkdir signed && cd signed
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          cargo run --release --locked --manifest-path ../config/rust/Cargo.toml -p ainkrad-update --example release -- \
+            sign "$HOME/.config/ainkrad-release/update.key" "${GITHUB_REF_NAME#v}" SHA256SUMS notes.md
+          gh release upload "$GITHUB_REF_NAME" latest.json latest.json.sig --repo "$GITHUB_REPOSITORY" --clobber
