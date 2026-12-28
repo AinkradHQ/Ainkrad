@@ -65,7 +65,10 @@ jobs:
             cp apps/core/target/${{ matrix.target }}/release/ainkrad-core pack/
             (cd pack && sha256sum ainkrad ainkrad-core > SHA256SUMS)
           fi
-          tar -czf ainkrad-${{ matrix.asset }}.tar.gz -C pack .
+          # Plain names, no "./": Core and machines update by asking tar for `ainkrad-core` and `ainkrad`,
+          # and GNU tar doesn't match those to `./ainkrad-core`.
+          (cd pack && tar -czf ../ainkrad-${{ matrix.asset }}.tar.gz *)
+          tar -tzf ainkrad-${{ matrix.asset }}.tar.gz | grep -qx ainkrad
 
       - uses: actions/upload-artifact@v7
         with:
