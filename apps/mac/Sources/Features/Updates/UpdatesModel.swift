@@ -100,9 +100,57 @@ final class UpdatesModel {
     /// How many parts wait for Update: the Updates tab's count and the top bar's square.
     var readyCount: Int { parts.filter { $0.state == .ready || $0.state == .restart }.count }
 
-    /// Something is updating or waits: the top bar's square goes amber.
-    var updating: Bool {
-        running != nil || parts.contains { $0.state == .waiting }
+    /// Something is updating or waits: the links on the map run.
+    var updating: Bool { running != nil || waiting != nil }
+
+    /// The one thing to say about updates now, as Settings' hero card and the top bar both say it, in the mockup's
+    /// order: one running, one failed, those ready, a restart, a machine waiting, a look that failed, all clear.
+    enum Headline: Equatable {
+        case running(Part, step: String)
+        case failed(Part)
+        case ready([Part])
+        case restart
+        case waiting(Part)
+        case checkFailed(String)
+        case current
+    }
+
+    var headline: Headline {
+        if let part = running, case .running(let step) = part.state { return .running(part, step: step) }
+        if let part = failed { return .failed(part) }
+        let ready = ready
+        if !ready.isEmpty { return .ready(ready) }
+        if parts.contains(where: { $0.state == .restart }) { return .restart }
+        if let part = waiting { return .waiting(part) }
+        if let why = core?.checkError { return .checkFailed(why.sentence) }
+        return .current
+    }
+
+    /// The headline's title and line.
+    func words(_ headline: Headline) -> (title: String, line: String) {
+        let target = target ?? ""
+        switch headline {
+        case .running(let part, let step):
+            return (
+                "Updating to \(part.next ?? target)", "\(part.kind == .app ? "This app" : part.name): \(step.sentence)"
+            )
+        case .failed(let part):
+            return ("\(part.name) didn't update", failure(part))
+        case .ready(let parts):
+            return ("Ainkrad \(target) is ready", "For \(Self.names(parts))")
+        case .restart:
+            return ("Restart to finish", "This app finishes when it restarts, or the next time you quit.")
+        case .waiting(let part):
+            return (
+                "\(part.next ?? target) waits for \(part.name)",
+                "\(part.name) is running an AI Session. It updates when that finishes."
+            )
+        case .checkFailed(let why):
+            return ("Unable to look for updates", why)
+        case .current:
+            let checked = core?.checkedAt.map { " · checked \($0.formatted(.relative(presentation: .named)))" }
+            return ("Everything is up to date", "Ainkrad \(core?.current ?? "")\(checked ?? "")")
+        }
     }
 
     private func corePart(_ core: Updates) -> Part {
@@ -187,6 +235,8 @@ final class UpdatesModel {
             #if DEBUG
             if previewing { return true }
             #endif
+            watch?.cancel()
+            watch = nil
             self.core = nil
             return true
         }
@@ -213,6 +263,8 @@ final class UpdatesModel {
     func remember(_ updates: Updates) {
         let finished = core?.run?.state == .running && updates.run?.state == .done
         core = updates
+        // This app's own daily look follows Core's switch, whoever flipped it.
+        app.setAutomatic(updates.auto)
         if let available = updates.available { release = available }
         if finished { announce("Core updated to \(updates.current)") }
     }
@@ -220,11 +272,11 @@ final class UpdatesModel {
     private func follow() {
         guard watch == nil else { return }
         watch = Task { [weak self] in
-            while let self, !Task.isCancelled {
+            while let self, !Task.isCancelled, self.core?.run?.state == .running {
                 try? await Task.sleep(for: .seconds(3))
-                guard let core = connection() else { continue }
+                // Signed out meanwhile: nothing to follow.
+                guard let core = connection() else { break }
                 if let updates = try? await core.updates() { remember(updates) }
-                if self.core?.run?.state != .running { break }
             }
             self?.watch = nil
         }
@@ -289,7 +341,6 @@ final class UpdatesModel {
 
     func setAutomatic(_ on: Bool) async {
         guard let core = connection() else { return }
-        app.setAutomatic(on)
         do throws(CoreError) {
             remember(try await core.setAutomaticUpdates(on))
         } catch {
@@ -307,14 +358,6 @@ final class UpdatesModel {
     func failure(_ part: Part) -> String {
         guard case .failed(let why) = part.state else { return "" }
         return part.kind == .core ? "Core \(core?.current ?? "") is back, as it was." : why
-    }
-
-    /// What a waiting machine waits for, as the hero and the top bar say it.
-    func waits(_ part: Part) -> (title: String, line: String) {
-        (
-            "\(part.next ?? target ?? "") waits for \(part.name)",
-            "\(part.name) is running an AI Session. It updates when that finishes."
-        )
     }
 
     /// The failure's details for Copy Details: the part, its versions and the reason; never a secret.

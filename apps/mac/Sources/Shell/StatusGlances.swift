@@ -75,35 +75,25 @@ struct CoreGlance: View {
     }
 }
 
-/// What the top bar says about updates: nil when everything is up to date.
+/// What the top bar says about the model's headline: nil when there is nothing to do.
 struct UpdateGlance {
-    enum Action { case update, retry, restart, waits, none }
+    let headline: UpdatesModel.Headline
     let mark: Color
     let label: String
     let title: String
     let line: String
-    let action: Action
 
     @MainActor init?(_ updates: UpdatesModel) {
+        headline = updates.headline
         let target = updates.target ?? ""
-        let ready = updates.ready
-        if let failed = updates.failed {
-            (mark, label, action) = (GlassInk.red, "the update didn't finish", .retry)
-            (title, line) = ("\(failed.name) didn't update", updates.failure(failed))
-        } else if updates.running != nil {
-            (mark, label, action) = (GlassInk.amber, "updating to \(target)", .none)
-            (title, line) = ("Updating to \(target)", "Core first, then machines, then this app.")
-        } else if !ready.isEmpty {
-            (mark, label, action) = (GlassInk.primary, "\(target) is ready", .update)
-            (title, line) = ("Ainkrad \(target) is ready", "For \(UpdatesModel.names(ready))")
-        } else if updates.parts.contains(where: { $0.state == .restart }) {
-            (mark, label, action) = (GlassInk.primary, "restart to finish the update", .restart)
-            (title, line) = ("Restart to finish", "This app finishes when it restarts.")
-        } else if let part = updates.waiting {
-            (title, line) = updates.waits(part)
-            (mark, label, action) = (GlassInk.amber, title, .waits)
-        } else {
-            return nil
+        (title, line) = updates.words(headline)
+        switch headline {
+        case .running: (mark, label) = (GlassInk.amber, "updating to \(target)")
+        case .failed: (mark, label) = (GlassInk.red, "the update didn't finish")
+        case .ready: (mark, label) = (GlassInk.primary, "\(target) is ready")
+        case .restart: (mark, label) = (GlassInk.primary, "restart to finish the update")
+        case .waiting: (mark, label) = (GlassInk.amber, title)
+        case .checkFailed, .current: return nil
         }
     }
 }
@@ -117,8 +107,7 @@ private struct UpdateBlock: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(update.title).coreFont(size: MacTextSize.body, weight: .semibold)
             Text(update.line).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary).lineLimit(2)
-            // Waiting isn't work under way: no bar, and Update Now… is a step away in Updates.
-            if update.action != .waits { actions }
+            actions
         }
         .padding(Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -126,29 +115,34 @@ private struct UpdateBlock: View {
         .padding(.top, Space.s2)
     }
 
-    private var actions: some View {
+    /// Waiting isn't work under way: no bar, and Update Now… is a step away in Updates.
+    @ViewBuilder private var actions: some View {
+        switch update.headline {
+        case .ready(let parts):
+            row {
+                if updates.release != nil {
+                    Button("What's New") { updates.showingNews = true }.buttonStyle(CoreButtonStyle(.plain))
+                }
+                Button(parts.count > 1 ? "Update All" : "Update") { Task { await updates.updateAll() } }
+                    .buttonStyle(CoreButtonStyle(.prominent))
+            }
+        case .failed(let part):
+            row {
+                Button("Try Again") { Task { await updates.retry(part) } }.buttonStyle(CoreButtonStyle(.prominent))
+            }
+        case .restart:
+            row { Button("Restart Ainkrad") { updates.app.restart() }.buttonStyle(CoreButtonStyle(.prominent)) }
+        case .running:
+            CoreBusyBar().frame(maxWidth: .infinity).padding(.top, Space.s2)
+        case .waiting, .checkFailed, .current:
+            EmptyView()
+        }
+    }
+
+    private func row(@ViewBuilder _ buttons: () -> some View) -> some View {
         HStack(spacing: Space.s2) {
             Spacer(minLength: 0)
-            if update.action == .update, updates.release != nil {
-                Button("What's New") { updates.showingNews = true }.buttonStyle(CoreButtonStyle(.plain))
-            }
-            switch update.action {
-            case .update:
-                Button(updates.readyCount > 1 ? "Update All" : "Update") { Task { await updates.updateAll() } }
-                    .buttonStyle(CoreButtonStyle(.prominent))
-            case .retry:
-                Button("Try Again") {
-                    guard let part = updates.failed else { return }
-                    Task { await updates.retry(part) }
-                }
-                .buttonStyle(CoreButtonStyle(.prominent))
-            case .restart:
-                Button("Restart Ainkrad") { updates.app.restart() }.buttonStyle(CoreButtonStyle(.prominent))
-            case .none:
-                CoreBusyBar().frame(maxWidth: .infinity)
-            case .waits:
-                EmptyView()
-            }
+            buttons()
         }
         .padding(.top, Space.s2)
     }

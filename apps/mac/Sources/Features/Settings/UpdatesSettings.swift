@@ -110,7 +110,7 @@ private struct UpdateHero: View {
     }
 }
 
-/// What the hero card says, in the mockup's order: running, failed, ready, restart, waiting, all clear.
+/// What the hero card shows for the model's headline: its icon and the one action beside the words.
 struct UpdatesHero {
     enum Action {
         case update(Int)
@@ -120,45 +120,24 @@ struct UpdatesHero {
         case check, none
     }
 
-    var symbol = "checkmark"
+    var symbol = "arrow.down.circle"
     var hue = Hue.accent
-    var title = ""
-    var line = ""
+    let title: String
+    let line: String
     var busy = false
     var action = Action.none
 
     @MainActor init(_ updates: UpdatesModel) {
-        let parts = updates.parts
-        let target = updates.target ?? ""
-        let ready = updates.ready
-        if let part = updates.running, case .running(let step) = part.state {
-            (symbol, title, busy) = ("arrow.down.circle", "Updating to \(part.next ?? target)", true)
-            line = "\(part.kind == .app ? "This app" : part.name): \(step.sentence)"
-        } else if let part = updates.failed {
-            (symbol, hue, title, line) = (
-                "exclamationmark.triangle", .red, "\(part.name) didn't update", updates.failure(part)
-            )
-            action = .retry(part)
-        } else if !ready.isEmpty {
-            (symbol, title) = ("arrow.down.circle", "Ainkrad \(target) is ready")
-            line = "For \(UpdatesModel.names(ready))"
-            action = .update(ready.count)
-        } else if parts.contains(where: { $0.state == .restart }) {
-            (symbol, title) = ("arrow.clockwise", "Restart to finish")
-            line = "This app finishes when it restarts, or the next time you quit."
-            action = .restart
-        } else if let part = updates.waiting {
-            symbol = "hourglass"
-            (title, line) = updates.waits(part)
-            action = .updateNow(part)
-        } else if let why = updates.core?.checkError {
-            (symbol, hue, title, line) = ("exclamationmark.triangle", .red, "Unable to look for updates", why.sentence)
-            action = .check
-        } else {
-            (hue, title) = (.green, "Everything is up to date")
-            let checked = updates.core?.checkedAt.map { " · checked \($0.formatted(.relative(presentation: .named)))" }
-            line = "Ainkrad \(updates.core?.current ?? "")\(checked ?? "")"
-            action = .check
+        let headline = updates.headline
+        (title, line) = updates.words(headline)
+        switch headline {
+        case .running: busy = true
+        case .failed(let part): (symbol, hue, action) = ("exclamationmark.triangle", .red, .retry(part))
+        case .ready(let parts): action = .update(parts.count)
+        case .restart: (symbol, action) = ("arrow.clockwise", .restart)
+        case .waiting(let part): (symbol, action) = ("hourglass", .updateNow(part))
+        case .checkFailed: (symbol, hue, action) = ("exclamationmark.triangle", .red, .check)
+        case .current: (symbol, hue, action) = ("checkmark", .green, .check)
         }
     }
 }
@@ -258,6 +237,8 @@ private struct UpdateNode: View {
 
 private struct AutomaticSection: View {
     @Environment(UpdatesModel.self) private var updates
+    /// The switch as flipped, until Core answers: it never snaps back mid-request, and does if Core refuses.
+    @State private var asked: Bool?
 
     var body: some View {
         GlassSection("Automatic updates", symbol: "power", hue: .accent, index: 2) {
@@ -266,8 +247,14 @@ private struct AutomaticSection: View {
                 sub: "At a quiet moment, when nothing is running. Core backs up its database first, and if a new "
                     + "Core doesn't start, the one before comes back.",
                 isOn: Binding(
-                    get: { updates.core?.auto ?? true },
-                    set: { on in Task { await updates.setAutomatic(on) } }))
+                    get: { asked ?? updates.core?.auto ?? true },
+                    set: { on in
+                        asked = on
+                        Task {
+                            await updates.setAutomatic(on)
+                            asked = nil
+                        }
+                    }))
             if updates.core?.installable == false {
                 SettingsFoot(
                     symbol: "info.circle",

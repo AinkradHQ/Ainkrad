@@ -87,7 +87,7 @@ struct UpdatesTests {
         model.remember(updates(available: nil))
         let glance = try #require(UpdateGlance(model))
         #expect(glance.label == "0.1.0 waits for build" && glance.title == glance.label)
-        #expect(glance.action == .waits, "no busy bar: nothing is under way")
+        #expect(glance.headline == model.headline && UpdatesHero(model).title == glance.title)
         #expect(glance.line == "build is running an AI Session. It updates when that finishes.")
         #expect(UpdatesHero(model).title == glance.title)
     }
