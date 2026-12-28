@@ -12,10 +12,10 @@ final class SessionsModel {
     /// The paired Core, or nil before pairing.
     private let connection: @MainActor () -> CoreConnection?
 
-    /// The open session's id, or nil for none. Kept across launches.
+    /// The open session's id, or nil for none. Kept across launches, in the first window.
     var selection: String? {
         didSet {
-            UserDefaults.standard.set(selection, forKey: Self.selectionKey)
+            if remembers { UserDefaults.standard.set(selection, forKey: Self.selectionKey) }
             listOver = false
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
@@ -69,14 +69,18 @@ final class SessionsModel {
 
     /// Where Settings' session defaults are read (Settings → AI Sessions); tests pass their own.
     @ObservationIgnored let defaults: UserDefaults
+    /// It keeps the open session across launches: the first window does, one New Window opened starts empty.
+    @ObservationIgnored private let remembers: Bool
 
     init(
-        stores: CoreStores, defaults: UserDefaults = .standard, connection: @escaping @MainActor () -> CoreConnection?
+        stores: CoreStores, defaults: UserDefaults = .standard, remembers: Bool = true,
+        connection: @escaping @MainActor () -> CoreConnection?
     ) {
         self.stores = stores
         self.defaults = defaults
+        self.remembers = remembers
         self.connection = connection
-        selection = UserDefaults.standard.string(forKey: Self.selectionKey)
+        selection = remembers ? UserDefaults.standard.string(forKey: Self.selectionKey) : nil
         draft.preset = .stored(defaults)
         watchQueue()
     }
@@ -95,11 +99,12 @@ final class SessionsModel {
         focusRequest += 1
     }
 
-    /// Answers the shell's New AI Session (⌘N, the launcher, the button) once per request.
-    func answerNewSession(_ request: Int) {
+    /// Answers the shell's New AI Session (⌘N, the launcher, the button) once per request; `starts` false only marks it
+    /// answered (a window opened after it was asked).
+    func answerNewSession(_ request: Int, starts: Bool = true) {
         guard request != answeredNewSession else { return }
         answeredNewSession = request
-        startNew()
+        if starts { startNew() }
     }
 
     /// Starts the draft as a new AI Session, then opens it.
@@ -227,6 +232,14 @@ final class SessionsModel {
                 await self.flushQueues()
                 self.watchQueue()
             }
+        }
+    }
+
+    /// A second window closed: what it queued for its sessions is sent from here, never dropped.
+    func takeQueue(from other: SessionsModel) {
+        for (id, messages) in other.pending {
+            let queued = messages.filter(\.queued)
+            if !queued.isEmpty { pending[id, default: []] += queued }
         }
     }
 
@@ -431,56 +444,6 @@ final class SessionsModel {
     /// The session whose branch is being renamed (Rename Branch…), and in which repo across repos.
     var naming: String?
     var namingRepo: String?
-
-    /// Renames a session; a blank name keeps the old one.
-    func rename(_ id: String, to title: String) async {
-        renaming = nil
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, title != stores.sessions[id]?.title else { return }
-        await edit(id, .init(title: title))
-    }
-
-    /// Archives a session (out of the list, still found by Find), with Undo; or brings it back.
-    func archive(_ id: String, _ archived: Bool = true) async {
-        await edit(id, .init(archived: archived))
-        if archived, problem == nil {
-            if selection == id { selection = nil }
-            showToast(
-                ToastItem(
-                    "AI Session archived", help: "Find still finds it",
-                    action: .undo { [weak self] in Task { await self?.archive(id, false) } }))
-        }
-    }
-
-    /// Deletes an ended session from every list, with Undo.
-    func delete(_ id: String) async {
-        await send { core throws(CoreError) in
-            _ = try await core.call { try await $0.deleteSession(path: .init(id: id)).noContent }
-            self.stores.sessions.remove(id)
-            if self.selection == id { self.selection = nil }
-            self.showToast(
-                ToastItem(
-                    "AI Session deleted",
-                    action: .undo { [weak self] in Task { await self?.restore(id) } }))
-        }
-    }
-
-    private func restore(_ id: String) async {
-        await send { core throws(CoreError) in
-            let session = try await core.call { try await $0.restoreSession(path: .init(id: id)).ok.body.json }
-            self.stores.sessions.upsert(session)
-            self.selection = session.id
-        }
-    }
-
-    private func edit(_ id: String, _ body: Operations.UpdateSession.Input.Body.JsonPayload) async {
-        await send { core throws(CoreError) in
-            let session = try await core.call {
-                try await $0.updateSession(path: .init(id: id), body: .json(body)).ok.body.json
-            }
-            self.stores.sessions.upsert(session)
-        }
-    }
 
     /// Stops what a session is doing (the open one by default); it keeps its history and can be written to again.
     func stop(_ session: String? = nil) async {

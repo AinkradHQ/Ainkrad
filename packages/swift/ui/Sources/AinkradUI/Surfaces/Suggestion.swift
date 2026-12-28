@@ -95,8 +95,8 @@ extension CoreSuggestion where Detail == Text {
     }
 }
 
-/// A search in progress, as a quiet row: three bars that rise and fall, and what is being looked for. Reduce Motion: the
-/// bars breathe.
+/// A search in progress, as a quiet row: three bars that brighten and dim in a wave, and what is being looked for.
+/// Reduce Motion: the bars breathe together.
 public struct CoreSearching: View {
     let text: String
 
@@ -105,16 +105,14 @@ public struct CoreSearching: View {
     public var body: some View {
         HStack(spacing: Space.s3) {
             HStack(spacing: 3) {
+                // A wave on Core Animation (`BreathingDot`): a SwiftUI loop re-rendered the window every frame.
                 ForEach(0..<3, id: \.self) { i in
-                    LoopPhase(
-                        on: true,
-                        leg: .easeInOut(duration: 0.6), reverses: true, start: .milliseconds(150 * i)
-                    ) { low in
-                        coreShape(1).fill(GlassInk.tertiary)
-                            .frame(width: 4, height: 12)
-                            .scaleEffect(y: low ? 0.6 : 1)
-                            .opacity(low ? 0.3 : 1)
-                    }
+                    #if os(macOS)
+                    BreathingDot(color: GlassInk.tertiary, radius: 1, period: 1.2, behind: 0.15 * Double(i))
+                        .frame(width: 4, height: 12)
+                    #else
+                    coreShape(1).fill(GlassInk.tertiary).frame(width: 4, height: 12)
+                    #endif
                 }
             }
             .coreBreathingUnderReduceMotion()

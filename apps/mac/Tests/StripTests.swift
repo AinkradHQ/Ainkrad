@@ -5,7 +5,7 @@ import Testing
 
 struct StripTests {
     /// Opens `apps` one after another from the desktop.
-    private func strip(_ apps: Route...) -> Strip {
+    private func strip(_ apps: AppWindow...) -> Strip {
         var strip = Strip()
         for app in apps { strip.open(app) }
         return strip
@@ -290,7 +290,7 @@ struct StripTests {
 struct StripLayoutTests {
     private let size = CGSize(width: 1440, height: 900)
 
-    private func layout(_ apps: Route...) -> StripLayout {
+    private func layout(_ apps: AppWindow...) -> StripLayout {
         var strip = Strip()
         for app in apps { strip.open(app) }
         return StripLayout(size: size, strip: strip)
@@ -321,7 +321,7 @@ struct StripLayoutTests {
 
     @Test func inTheOverviewTheNewScreenTileTakesADrop() {
         var strip = Strip()
-        for app: Route in [.sessions, .projects] { strip.open(app) }
+        for app: AppWindow in [.sessions, .projects] { strip.open(app) }
         strip.toggleOverview()
         let layout = StripLayout(size: size, strip: strip)
         let tile = layout.viewRect(layout.newScreen)
@@ -342,7 +342,7 @@ struct StripLayoutTests {
 // MARK: Arranging from the keyboard
 
 @Suite struct StripKeyboardTests {
-    private func strip(_ apps: Route...) -> Strip {
+    private func strip(_ apps: AppWindow...) -> Strip {
         var strip = Strip()
         for app in apps { strip.open(app) }
         return strip
