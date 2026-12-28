@@ -19,8 +19,9 @@ How to work in this repository, for people and AI agents. Read it before your fi
 | `packages/ts/<name>` | shared web packages, named `@ainkrad/<name>` |
 | `contracts/` | the API schema — the single source every client follows |
 | `config/rust/` | the Cargo workspace (`Cargo.toml`, `Cargo.lock`, build output in `target/`) and `rust-toolchain.toml` |
+| `.github/` | CI and release workflows, the release description (`release/`), issue and PR templates, `SECURITY.md` |
 | `ak` → `scripts/run.sh` | the one entry point: `./ak setup` once, then `ak` from any folder in the repo; no arguments for help |
-| `scripts/commands/` | one file per command: `setup`, `new`, `check`, `ci-matrix`; `<app>-<command>.sh` adds one to an app (`ak core deploy`) |
+| `scripts/commands/` | one file per command: `setup`, `new`, `check`, `ci-matrix`, `release-notes`; `<app>-<command>.sh` adds one to an app (`ak core deploy`) |
 | `scripts/lib/common.sh` | shared helpers: messages, prompts, part lookup, templates |
 | `scripts/templates/` | `root/`: shared language config; `kinds/<kind>/`: what each new part starts with |
 
@@ -134,15 +135,32 @@ root `.env` only, because app `.env` files are overwritten. A new setting goes i
 ## CI
 
 `.github/workflows/ci.yml` runs shellcheck and the dependency rule, then `lint` and `test` for each
-part whose files changed: macOS for Swift parts, Linux for the rest. When Core, the CLI or a Rust
-package changed, it also runs `ak e2e`. `cargo deny` checks the Rust
-dependencies for advisories, licences and sources (`.github/deny.toml`). A change outside `apps/`
-checks every part. The **CI result** check sums them up, and branch protection requires it.
+part whose files changed: the Swift parts together on the owner's Mac (a self-hosted runner,
+label `ainkrad-mac`), the rest on Linux. When Core, the CLI or a Rust package changed, it also runs
+`ak e2e`. `cargo deny` checks the Rust dependencies for advisories, licences and sources
+(`.github/deny.toml`). A change outside `apps/` checks every part. The **CI result** check sums
+them up, and branch protection requires it.
 
-`.github/workflows/release.yml` publishes a release when a `v*` tag matching the version in
-`config/rust/Cargo.toml` is pushed: `ainkrad-<os>-<arch>.tar.gz` for macOS and Linux (arm64, x64)
-and `SHA256SUMS`, which the one-line machine join downloads. A pull request that changes the
-workflow runs the build without publishing. Releasing is the owner's call.
+## Releases
+
+Releasing is the owner's call: push a `v*` tag matching the version in `config/rust/Cargo.toml`
+and `apps/core/Cargo.toml`. `.github/workflows/release.yml` then:
+
+1. builds `ainkrad-<os>-<arch>.tar.gz` for Linux and macOS (arm64, x64) and opens the release as a
+   **draft**, its description from `.github/release/` (preview it with `ak release-notes <tag>`);
+2. on the owner's Mac, builds the Mac app, signs it with the owner's "Ainkrad Code Signing"
+   certificate, and adds `Ainkrad-macos-arm64.dmg` (to install), `Ainkrad-macos-arm64.zip` and
+   `appcast.xml` (Sparkle's updates);
+3. signs `latest.json` with the release key (`~/.config/ainkrad-release/update.key`, never in the
+   repo) and only then **publishes** the release.
+
+Until that last step, Cores, machines, the Mac app and the one-line install keep reading the
+release before. Core, machines and the Mac app then update themselves: each checks
+`latest.json.sig` against the key built into `packages/rust/update` before installing. A pull
+request that changes the workflow runs the build without publishing.
+
+The owner's Mac runner must run inside the logged-in session (no `SessionCreate` in its
+LaunchAgent), or `codesign` can't reach the certificate's key (`errSecInternalComponent`).
 
 ## Don't
 
