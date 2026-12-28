@@ -165,7 +165,8 @@ struct WindowSurface: View {
     @ViewBuilder private var screen: some View {
         switch app.app {
         case .home: EmptyView()
-        case .sessions: SessionsScreen().environment(windows.sessions(app))
+        case .sessions:
+            SessionsScreen().environment(windows.sessions(app)).environment(windows.panelTerminals(app))
         case .projects: ProjectsScreen()
         case .machines: MachinesScreen()
         case .terminals: TerminalsScreen().environment(windows.terminals(app))

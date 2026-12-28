@@ -44,9 +44,9 @@ struct SessionsScreen: View {
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(.downArrow) { move(1) }
         .background { keys }
-        // New AI Session goes to the window in front (`ShellModel.window(for:)`), never to every window.
+        // New AI Session goes to the window it brought forward, never to every window.
         .onChange(of: shell.newSessionRequest, initial: true) {
-            if shell.strip.focused == window { model.answerNewSession(shell.newSessionRequest) }
+            if shell.newSessionWindow == window { model.answerNewSession(shell.newSessionRequest) }
         }
     }
 

@@ -206,6 +206,7 @@ struct AinkradMacApp: App {
             shell.go(.terminals)
         }
         terminals.notifyBell = { [alerts] item in alerts.terminalBell(item) }
+        _ = windows.quietWhenSeen(terminals)
         // Back in front: the terminal on screen is seen, so its "Bell rang" goes.
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main

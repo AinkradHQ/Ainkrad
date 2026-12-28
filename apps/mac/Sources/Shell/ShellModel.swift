@@ -52,7 +52,7 @@ final class ShellModel {
             focused: defaults.string(forKey: Prefs.stripFocus.key))
     }
     /// The screen asked for while the shell was locked, opened when it unlocks.
-    @ObservationIgnored private var heldRoute: Route?
+    @ObservationIgnored private var heldWindow: AppWindow?
     /// A modal is up (`coreModalHost`): the strip's keys and swipes wait for it.
     var modalOpen = false
     /// The window is in full screen: the top bar holds the system's lights (`FullScreenLights`). Set by the top bar.
@@ -62,9 +62,9 @@ final class ShellModel {
         didSet {
             guard locked else {
                 // A screen asked for while it was held (Go → AI Sessions at launch, under the lock) opens now.
-                if let route = heldRoute {
-                    heldRoute = nil
-                    go(route)
+                if let window = heldWindow {
+                    heldWindow = nil
+                    open(window)
                 }
                 return
             }
@@ -102,6 +102,8 @@ final class ShellModel {
     var machinesTotal: Int?
     /// Bumped by New AI Session; the AI Sessions window answers with its start screen.
     private(set) var newSessionRequest = 0
+    /// The AI Sessions window that answers it: the one New AI Session brought forward, never every window.
+    private(set) var newSessionWindow: AppWindow?
     /// Bumped by New Project…: Projects answers it by opening its sheet.
     private(set) var newProjectRequest = 0
     /// Bumped by Add Machine…: Machines answers it by opening its sheet.
@@ -134,7 +136,7 @@ final class ShellModel {
     /// Shows one window, opening it when it isn't on the strip (a terminal popped out to the first Terminals window).
     func open(_ window: AppWindow) {
         guard !locked else {
-            heldRoute = window.app
+            heldWindow = window
             return
         }
         launcherOpen = false
@@ -157,7 +159,9 @@ final class ShellModel {
     /// New Window (⇧⌘N): another window of the focused app, when it has them (Terminals, AI Sessions), on the screen
     /// in view, empty until you open something in it.
     func newWindow() {
-        guard stripInFront else { return }
+        guard !locked, !modalOpen else { return }
+        settingsOpen = false
+        launcherOpen = false
         guard route.hasWindows else { return say("New Window works in Terminals and AI Sessions") }
         strip.open(strip.newWindow(of: route))
     }
@@ -372,6 +376,7 @@ final class ShellModel {
         case .newSession:
             // AI Sessions picks this up and shows its start screen with the cursor in the box.
             newSessionRequest += 1
+            newSessionWindow = window(for: .sessions)
             go(.sessions)
         case .newSessionAdvanced: say("New AI Session (advanced) isn't built yet")
         case .addMachine:

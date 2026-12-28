@@ -1,9 +1,11 @@
+import AppKit
 import Foundation
 import Observation
 
 /// The models of Terminals' and AI Sessions' windows. The first window of each uses the app's own model; each window
 /// New Window opens gets its own, made when it first shows and dropped once it closes, so it has its own open terminal
-/// or session, list and Focus over the same Core records.
+/// or session, list and Focus over the same Core records. An extra AI Sessions window also has its own Terminals model
+/// for its side panel: one terminal screen can't be drawn in two windows.
 @MainActor @Observable
 final class AppWindows {
     @ObservationIgnored let terminals: TerminalsModel
@@ -12,7 +14,7 @@ final class AppWindows {
     @ObservationIgnored private let makeTerminals: (AppWindow) -> TerminalsModel
     @ObservationIgnored private let makeSessions: (AppWindow) -> SessionsModel
     @ObservationIgnored private var terminalCopies: [AppWindow: TerminalsModel] = [:]
-    @ObservationIgnored private var sessionCopies: [AppWindow: SessionsModel] = [:]
+    @ObservationIgnored private var sessionCopies: [AppWindow: (sessions: SessionsModel, panel: TerminalsModel)] = [:]
 
     init(
         shell: ShellModel, terminals: TerminalsModel, sessions: SessionsModel,
@@ -29,17 +31,34 @@ final class AppWindows {
     func terminals(_ window: AppWindow) -> TerminalsModel {
         guard window.copy > 1 else { return terminals }
         if let model = terminalCopies[window] { return model }
-        let model = makeTerminals(window)
+        let model = quietWhenSeen(makeTerminals(window))
         terminalCopies[window] = model
         return model
     }
 
-    func sessions(_ window: AppWindow) -> SessionsModel {
-        guard window.copy > 1 else { return sessions }
-        if let model = sessionCopies[window] { return model }
+    func sessions(_ window: AppWindow) -> SessionsModel { sessionCopy(window)?.sessions ?? sessions }
+
+    /// The Terminals model an AI Sessions window's side panel draws with.
+    func panelTerminals(_ window: AppWindow) -> TerminalsModel { sessionCopy(window)?.panel ?? terminals }
+
+    private func sessionCopy(_ window: AppWindow) -> (sessions: SessionsModel, panel: TerminalsModel)? {
+        guard window.copy > 1 else { return nil }
+        if let copy = sessionCopies[window] { return copy }
         let model = makeSessions(window)
-        sessionCopies[window] = model
-        return model
+        let panel = quietWhenSeen(makeTerminals(window))
+        panel.panelInFront = { [shell, weak model, weak panel] id in
+            guard let model, let panel, NSApp.isActive, shell.takesKeys(window) else { return false }
+            return model.panel == .terminal && panel.item(id)?.folder.sessionID == model.selection
+        }
+        panel.openInTerminals = { [weak self] id, inFocus in
+            guard let self else { return }
+            let terminals = frontTerminals
+            terminals.open(id, fromList: false)
+            if inFocus, !terminals.focus { terminals.setFocus(true) }
+            shell.go(.terminals)
+        }
+        sessionCopies[window] = (model, panel)
+        return (model, panel)
     }
 
     /// The model of the Terminals window `go` shows: the focused one, else the first open.
@@ -47,10 +66,28 @@ final class AppWindows {
     /// The same for AI Sessions.
     var frontSessions: SessionsModel { sessions(shell.window(for: .sessions)) }
 
-    /// Every Terminals model alive: Core's events and quitting reach each.
-    var allTerminals: [TerminalsModel] { [terminals] + terminalCopies.values }
+    /// Every Terminals model alive, side panels' included: Core's events and quitting reach each.
+    var allTerminals: [TerminalsModel] { [terminals] + terminalCopies.values + sessionCopies.values.map(\.panel) }
 
-    /// A window closed: its model goes, its screens let go first (a later window with its number starts empty).
+    /// The terminal is on screen in the window in front, with Ainkrad active: its bell needs no notification, whichever
+    /// window's model heard it.
+    func inFrontShows(_ id: String) -> Bool {
+        guard NSApp.isActive, let window = shell.strip.focused, window.app == .terminals, shell.takesKeys(window) else {
+            return false
+        }
+        let model = terminals(window)
+        return model.openID == id || model.splitID == id
+    }
+
+    /// A bell this model hears posts no notification while the window in front shows its terminal.
+    func quietWhenSeen(_ model: TerminalsModel) -> TerminalsModel {
+        let notify = model.notifyBell
+        model.notifyBell = { [weak self] item in if self?.inFrontShows(item.id) != true { notify(item) } }
+        return model
+    }
+
+    /// A window closed: its model goes, its screens let go first and what it queued goes on from the first window (a
+    /// later window with its number starts empty).
     private func follow() {
         let open = withObservationTracking {
             shell.strip.openApps
@@ -58,6 +95,10 @@ final class AppWindows {
             Task { @MainActor in self?.follow() }
         }
         for (window, model) in terminalCopies where !open.contains(window) { model.dropScreens() }
+        for (window, copy) in sessionCopies where !open.contains(window) {
+            copy.panel.dropScreens()
+            sessions.takeQueue(from: copy.sessions)
+        }
         terminalCopies = terminalCopies.filter { open.contains($0.key) }
         sessionCopies = sessionCopies.filter { open.contains($0.key) }
     }

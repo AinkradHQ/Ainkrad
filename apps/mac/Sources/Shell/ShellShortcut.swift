@@ -56,8 +56,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore: .apps
         case .showMachines, .showRunning, .showNotifications, .showCore: .topBar
         case .newWindow, .closeWindow, .nextWindow, .previousWindow, .cycleWidth, .fullScreen, .overview,
-            .moveWindowLeft,
-            .moveWindowRight, .stackWindow, .unstackWindow:
+            .moveWindowLeft, .moveWindowRight, .stackWindow, .unstackWindow:
             .windows
         case .nextScreen, .previousScreen, .moveToNextScreen, .moveToPreviousScreen, .moveToNewScreen: .screens
         }

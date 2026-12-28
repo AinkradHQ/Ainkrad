@@ -42,9 +42,13 @@ extension TerminalsModel {
     func popOut(_ id: String, focus inFocus: Bool) {
         drop(id, from: .panel)
         poppedOut.insert(id)
-        open(id, fromList: false)
-        if inFocus, !focus { setFocus(true) }
-        showApp()
+        if let openInTerminals {
+            openInTerminals(id, inFocus)
+        } else {
+            open(id, fromList: false)
+            if inFocus, !focus { setFocus(true) }
+            showApp()
+        }
         showToast(ToastItem("Moved to Terminals. It keeps running in the AI Session’s folder."))
     }
 }

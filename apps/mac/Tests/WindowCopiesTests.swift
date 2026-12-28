@@ -59,6 +59,46 @@ struct WindowCopiesTests {
         #expect(windows.frontTerminals === first)
     }
 
+    @Test func eachAISessionsWindowDrawsItsPanelWithItsOwnTerminals() {
+        let scratch = Scratch()
+        let shell = ShellModel(defaults: scratch.defaults)
+        let first = TerminalsModel(stores: CoreStores(), defaults: scratch.defaults) { nil }
+        let windows = AppWindows.over(shell, first)
+        let second = AppWindow(.sessions, copy: 2)
+        #expect(windows.panelTerminals(.sessions) === first, "the first window's panel shares Terminals' model")
+        let panel = windows.panelTerminals(second)
+        #expect(panel !== first && windows.panelTerminals(second) === panel)
+        #expect(windows.allTerminals.contains { $0 === panel }, "Core's events reach the panel too")
+    }
+
+    @Test func newAISessionGoesToTheWindowItBringsForward() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.run(.newSession)
+        #expect(shell.newSessionWindow == .sessions)
+        shell.newWindow()
+        shell.run(.newSession)
+        #expect(shell.newSessionWindow == AppWindow(.sessions, copy: 2) && shell.newSessionRequest == 2)
+    }
+
+    @Test func aWindowAskedForWhileLockedOpensOnUnlock() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.terminals)
+        shell.newWindow()
+        shell.go(.projects)
+        shell.locked = true
+        shell.open(AppWindow(.terminals, copy: 2))
+        shell.locked = false
+        #expect(shell.strip.focused == AppWindow(.terminals, copy: 2))
+    }
+
+    @Test func newWindowWorksOverTheSettingsOverlay() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.terminals)
+        shell.settingsOpen = true
+        shell.run(.newWindow)
+        #expect(!shell.settingsOpen && shell.strip.focused == AppWindow(.terminals, copy: 2))
+    }
+
     @Test func aNewWindowLeavesAnEarlierNewSessionUnanswered() {
         let scratch = Scratch()
         let sessions = SessionsModel(stores: CoreStores(), defaults: scratch.defaults, remembers: false) { nil }
