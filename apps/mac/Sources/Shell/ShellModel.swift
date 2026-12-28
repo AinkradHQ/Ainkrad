@@ -83,8 +83,10 @@ final class ShellModel {
     /// A window's name on its tab: the one given to it, else its app's ("Terminals 2").
     func title(_ window: AppWindow) -> String { names[window] ?? window.title }
 
-    /// Names a window; a blank name gives back its app's.
+    /// Names an open window; a blank name gives back its app's. A window closed mid-rename keeps no name, so the next
+    /// window with its number starts plain.
     func rename(_ window: AppWindow, to name: String) {
+        guard strip.openApps.contains(window) else { return }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         names[window] = name.isEmpty || name == window.title ? nil : name
     }

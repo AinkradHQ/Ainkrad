@@ -38,6 +38,7 @@ struct WindowCopiesTests {
         #expect(shell.title(second) == "Terminals 2", "a blank name gives back the app's")
         shell.rename(second, to: "Builds")
         shell.close(second)
+        shell.rename(second, to: "Builds")
         shell.newWindow()
         #expect(shell.title(second) == "Terminals 2", "a closed window's name goes with it")
     }
