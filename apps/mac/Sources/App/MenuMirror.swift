@@ -38,9 +38,10 @@ final class MenuMirror: ObservableObject {
 
 extension MenuMirror {
     /// The menu bar's state from the shell and the apps that add menus.
-    convenience init(shell: ShellModel, terminals: TerminalsModel, hosts: HostsModel, lore: LoreModel) {
+    convenience init(shell: ShellModel, windows: AppWindows, hosts: HostsModel, lore: LoreModel) {
         self.init {
-            State(
+            let terminals = windows.frontTerminals
+            return State(
                 locked: shell.locked,
                 terminal: TerminalMenuState(terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
                 host: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)),

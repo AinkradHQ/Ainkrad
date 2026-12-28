@@ -86,7 +86,7 @@ extension SessionsModel {
     /// Opens the `n`th session in the list's order (⌘1…9).
     func jump(_ n: Int) {
         let order = list().order
-        if order.indices.contains(n - 1) { selection = order[n - 1].id }
+        if order.indices.contains(n - 1) { show(order[n - 1].id) }
     }
 
     /// The project's name, or nil when this Mac doesn't know it.
@@ -126,6 +126,14 @@ extension SessionsModel {
         withAnimation(Motion.out(Motion.move)) {
             if narrow { listOver.toggle() } else { sidebarHidden.toggle() }
         }
+    }
+
+    /// Opens a session: from the list, ⌘1…⌘9, a notification, a project, a start. Settings may open it in Focus: only
+    /// the conversation, the list hidden until ⇧⌘F or ⌃⌘S (a narrow window's list already slides away).
+    func show(_ id: String) {
+        selection = id
+        guard Prefs.sessionsStartInFocus.read(defaults), !narrow, !sidebarHidden else { return }
+        withAnimation(Motion.out(Motion.move)) { sidebarHidden = true }
     }
 
     /// Shows the list, beside the conversation or, in a narrow window, over it.

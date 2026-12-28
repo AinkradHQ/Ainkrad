@@ -434,7 +434,7 @@ struct HostsModelTests: TerminalFixtures {
         stores.terminals.load([terminal("t1", age: 10)])
         let shell = ShellModel(defaults: scratch.defaults)
         let terminals = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
-        let hosts = HostsModel.wired(shell: shell, stores: stores, terminals: terminals) { nil }
+        let hosts = HostsModel.wired(shell: shell, stores: stores, windows: .over(shell, terminals)) { nil }
         shell.go(.hosts)
         hosts.openTerminal("t1")
         #expect(shell.route == .terminals && terminals.openID == "t1" && terminals.selection == "t1")

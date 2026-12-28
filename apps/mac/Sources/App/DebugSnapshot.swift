@@ -37,8 +37,8 @@ import SwiftUI
 ///   `menus:<path>` writes the menu bar (titles, enabled) as JSON.
 enum DebugSnapshot {
     @MainActor static func listen(
-        _ shell: ShellModel, projects: ProjectsModel, sessions: SessionsModel, machines: MachinesModel,
-        terminals: TerminalsModel, hosts: HostsModel, lore: LoreModel, settings: SettingsModel, updates: UpdatesModel
+        _ shell: ShellModel, projects: ProjectsModel, windows: AppWindows, machines: MachinesModel,
+        hosts: HostsModel, lore: LoreModel, settings: SettingsModel, updates: UpdatesModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -46,13 +46,20 @@ enum DebugSnapshot {
             guard let text = note.object as? String, let colon = text.firstIndex(of: ":") else { return }
             let (key, value) = (String(text[..<colon]), String(text[text.index(after: colon)...]))
             MainActor.assumeIsolated {
+                // Terminals and AI Sessions: the window in front (or the first), as the menus act on.
+                let (terminals, sessions) = (windows.frontTerminals, windows.frontSessions)
                 // No animation: a test copy in the background may never finish a transition (the Settings scrim stayed).
                 var still = Transaction()
                 still.disablesAnimations = true
                 withTransaction(still) {
                     switch key {
                     case "session":
-                        sessions.selection = sessions.stores.sessions.records.first { $0.title == value }?.id
+                        // Opened as a click on its row opens it (in Focus when Settings say so).
+                        if let id = sessions.stores.sessions.records.first(where: { $0.title == value })?.id {
+                            sessions.show(id)
+                        } else {
+                            sessions.selection = nil
+                        }
                     case "list": sessions.toggleSidebar()
                     // `newsession:<machine>|<prompt>` and `reply:<text>`: start and write through the app's own path.
                     case "newsession":
@@ -72,8 +79,8 @@ enum DebugSnapshot {
                         }
                     case "stopsession": Task { await sessions.stop() }
                     // `sidepanel:<tab>`: the open session's side panel on that tab (`changes`, `plan`, …).
-                    // `closeapp:<route>`: closes that app's tile, as its close button does.
-                    case "closeapp": if let route = Route(rawValue: value) { shell.close(route) }
+                    // `closeapp:<window>`: closes that window (`terminals`, `terminals~2`), as its close button does.
+                    case "closeapp": if let window = AppWindow(rawValue: value) { shell.strip.close(window) }
                     case "sidepanel": if let tab = SidePanel(rawValue: value) { sessions.open(tab) }
                     case "endsession": if let id = sessions.selection { Task { await sessions.end(id) } }
                     // `attach:<image path>`: as if the image were picked in the open panel.
@@ -102,7 +109,7 @@ enum DebugSnapshot {
                         if value.isEmpty {
                             // Closes Settings wherever they are: over the screen, or as a window on the strip.
                             shell.settingsOpen = false
-                            if shell.strip.openApps.contains(.settings) { shell.close(.settings) }
+                            if shell.strip.openApps.contains(AppWindow(.settings)) { shell.close(AppWindow(.settings)) }
                         } else if value.hasPrefix("login:") {
                             settings.showLogin(LoginAgent.named(String(value.dropFirst("login:".count))))
                         } else if value.hasPrefix("logout:") {
@@ -146,7 +153,7 @@ enum DebugSnapshot {
                             ? Int(value.dropFirst()).flatMap { order.indices.contains($0 - 1) ? order[$0 - 1] : nil }
                             : order.first { $0.id == value } ?? order.first { $0.title == value }
                         if let item {
-                            terminals.open(item.id, fromList: false)
+                            terminals.open(item.id)
                         } else {
                             terminals.back()
                         }

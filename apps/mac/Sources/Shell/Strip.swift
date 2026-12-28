@@ -7,7 +7,7 @@ import Foundation
 struct Strip: Equatable, Sendable {
     struct Column: Equatable, Identifiable, Sendable {
         let id = UUID()
-        var apps: [Route]
+        var apps: [AppWindow]
         /// The share of a screen's width: 1 is the whole screen.
         var width: Double = 1
         /// It begins a screen even when the screen before has room: set when a width change leaves a screen part empty,
@@ -25,17 +25,17 @@ struct Strip: Equatable, Sendable {
 
     /// The strip `saved` wrote; columns this build can't read are skipped, and a window is never shown twice.
     init(saved: [String], focused: String?) {
-        var seen = Set<Route>()
+        var seen = Set<AppWindow>()
         for line in saved {
             let parts = line.split(separator: ";", maxSplits: 2).map(String.init)
             guard parts.count == 3, let width = Double(parts[0]), Self.widths.contains(width) else { continue }
-            let apps = parts[2].split(separator: ",").compactMap { Route(rawValue: String($0)) }
-                .filter { $0 != .home && seen.insert($0).inserted }
+            let apps = parts[2].split(separator: ",").compactMap { AppWindow(rawValue: String($0)) }
+                .filter { $0.app != .home && seen.insert($0).inserted }
             guard !apps.isEmpty else { continue }
             columns.append(
                 Column(apps: Array(apps.prefix(Self.stackLimit)), width: width, startsScreen: parts[1] == "true"))
         }
-        focus(focused.flatMap(Route.init(rawValue:)))
+        focus(focused.flatMap(AppWindow.init(rawValue:)))
     }
 
     /// The widths ⌘R steps through.
@@ -54,9 +54,9 @@ struct Strip: Equatable, Sendable {
         return fresh
     }
     /// The focused window; nil is the desktop.
-    private(set) var focused: Route?
+    private(set) var focused: AppWindow?
     /// Full screen (⌘F): the window filling the screen. While set, every window on that screen takes turns.
-    private(set) var zoomed: Route?
+    private(set) var zoomed: AppWindow?
     /// Overview (⌘O): the whole strip zoomed out to fit.
     private(set) var overview = false
 
@@ -86,11 +86,17 @@ struct Strip: Equatable, Sendable {
     }
 
     /// The windows on the page on screen, in order: the top bar's tabs. The desktop has none.
-    var tabs: [Route] { columns(on: page).flatMap { columns[$0].apps } }
+    var tabs: [AppWindow] { columns(on: page).flatMap { columns[$0].apps } }
 
-    var openApps: Set<Route> { Set(columns.flatMap(\.apps)) }
+    var openApps: Set<AppWindow> { Set(columns.flatMap(\.apps)) }
 
-    func column(of app: Route) -> Int? { columns.firstIndex { $0.apps.contains(app) } }
+    /// The window New Window opens for `app`: its first number not open now.
+    func newWindow(of app: Route) -> AppWindow {
+        let open = openApps
+        return (1...).lazy.map { AppWindow(app, copy: $0) }.first { !open.contains($0) }!
+    }
+
+    func column(of app: AppWindow) -> Int? { columns.firstIndex { $0.apps.contains(app) } }
 
     private func columns(on page: Int) -> [Int] {
         guard page > 0 else { return [] }
@@ -102,10 +108,10 @@ struct Strip: Equatable, Sendable {
 
     /// Shows `app`: the desktop for `.home`; an open window gets the focus; anything else opens on the screen in view
     /// (see `place`).
-    mutating func open(_ app: Route) {
+    mutating func open(_ app: AppWindow) {
         zoomed = nil
         overview = false
-        guard app != .home else {
+        guard app.app != .home else {
             focused = nil
             return
         }
@@ -115,7 +121,7 @@ struct Strip: Equatable, Sendable {
 
     /// Opens `app` from the window `source`: on a screen that already has two windows, under `source` in its column
     /// rather than as a third one beside it (Open AI Session from a project, 2026-12-26 his pick); else as `open`.
-    mutating func open(_ app: Route, from source: Route) {
+    mutating func open(_ app: AppWindow, from source: AppWindow) {
         if column(of: app) == nil, let i = column(of: source), columns(on: page).count >= 2, canStack(app, onto: i) {
             zoomed = nil
             overview = false
@@ -143,7 +149,7 @@ struct Strip: Equatable, Sendable {
     /// Where a new window goes: split the screen evenly (2, then 3 side by side) while every window there can be that
     /// narrow; past that, stack it under the focused window when both can share a column; otherwise a new screen at
     /// 100%, right after the one in view.
-    private mutating func place(_ app: Route) {
+    private mutating func place(_ app: AppWindow) {
         let here = columns(on: page)
         let at = here.last.map { $0 + 1 } ?? 0
         let share = 1 / Double(here.count + 1)
@@ -167,7 +173,7 @@ struct Strip: Equatable, Sendable {
     /// Closes `app`'s window. Its room goes back to the windows on its screen; when it had the focus, a neighbour on
     /// the same screen takes it (else the window before, else the desktop). In full screen the next window on the
     /// screen fills it instead.
-    mutating func close(_ app: Route) {
+    mutating func close(_ app: AppWindow) {
         guard let i = column(of: app) else { return }
         if zoomed == app {
             let tabs = tabs
@@ -196,7 +202,7 @@ struct Strip: Equatable, Sendable {
     /// Focuses `app`'s window, or the desktop for nil: a tab, a click on a window, a pick in the overview (which closes
     /// it). A window that is not open is ignored. In full screen a window on the same screen takes the screen, as the
     /// mockup's tabs do; one on another screen leaves full screen.
-    mutating func focus(_ app: Route?) {
+    mutating func focus(_ app: AppWindow?) {
         overview = false
         guard let app else {
             focused = nil
@@ -217,7 +223,7 @@ struct Strip: Equatable, Sendable {
             focus(tabs[at + delta])
             return
         }
-        let order: [Route?] = [nil] + columns.flatMap(\.apps)
+        let order: [AppWindow?] = [nil] + columns.flatMap(\.apps)
         let at = order.firstIndex(of: focused) ?? 0
         let target = min(max(at + delta, 0), order.count - 1)
         guard target != at else { return }
@@ -295,7 +301,7 @@ struct Strip: Equatable, Sendable {
 
     /// Moves `app` into a column of its own at `index` (an index among the columns before the move), on the screen it
     /// is dropped on: the one of the column it lands after, else before.
-    mutating func move(_ app: Route, to index: Int) {
+    mutating func move(_ app: AppWindow, to index: Int) {
         let at = min(max(index, 0), columns.count)
         let neighbour = at > 0 ? at - 1 : at
         move(app, to: at, joining: columns.indices.contains(neighbour) ? places[neighbour].page : nil)
@@ -303,7 +309,7 @@ struct Strip: Equatable, Sendable {
 
     /// Moves `app` to the screen `delta` screens away (⌃⌘← ⌃⌘→): after its windows going right, before them going left.
     /// Past the last screen, or before the first, it gets a new one.
-    mutating func moveToScreen(_ app: Route, by delta: Int) {
+    mutating func moveToScreen(_ app: AppWindow, by delta: Int) {
         guard let from = column(of: app), delta != 0 else { return }
         let target = places[from].page + delta
         let there = columns(on: target)
@@ -316,7 +322,7 @@ struct Strip: Equatable, Sendable {
 
     /// One place left (-1) or right (+1). A window alone in its column swaps sides with the column beside it, on to the
     /// next screen past the edge of its own; a stacked one steps out of its stack into a column of its own on that side.
-    mutating func shift(_ app: Route, by delta: Int) {
+    mutating func shift(_ app: AppWindow, by delta: Int) {
         guard let c = column(of: app), delta != 0 else { return }
         guard columns[c].apps.count == 1 else { return move(app, to: delta > 0 ? c + 1 : c, joining: places[c].page) }
         let to = delta > 0 ? c + 2 : c - 1
@@ -325,19 +331,19 @@ struct Strip: Equatable, Sendable {
     }
 
     /// Stacks `app` under the windows of the column on its left, or on its right when it is the first.
-    mutating func stackBeside(_ app: Route) {
+    mutating func stackBeside(_ app: AppWindow) {
         guard let c = column(of: app) else { return }
         stack(app, onto: c > 0 ? c - 1 : c + 1)
     }
 
     /// Takes `app` out of its stack into a column of its own, just right of it. Alone in its column, nothing changes.
-    mutating func unstack(_ app: Route) {
+    mutating func unstack(_ app: AppWindow) {
         guard let c = column(of: app), columns[c].apps.count > 1 else { return }
         move(app, to: c + 1, joining: places[c].page)
     }
 
     /// Moves `app` onto a screen of its own, at full width: at the end of the strip, or at column `index`.
-    mutating func moveToNewScreen(_ app: Route, at index: Int? = nil) {
+    mutating func moveToNewScreen(_ app: AppWindow, at index: Int? = nil) {
         guard let from = column(of: app) else { return }
         let source = columns[from].id
         columns.insert(Column(apps: [app]), at: index ?? columns.count)
@@ -346,14 +352,14 @@ struct Strip: Equatable, Sendable {
     }
 
     /// Whether `app` can stack onto the column at `index`: another column, with room, and every window there stacks.
-    func canStack(_ app: Route, onto index: Int) -> Bool {
+    func canStack(_ app: AppWindow, onto index: Int) -> Bool {
         guard columns.indices.contains(index), !columns[index].apps.contains(app) else { return false }
         return columns[index].apps.count < Self.stackLimit && (columns[index].apps + [app]).allSatisfy(\.stacks)
     }
 
     /// Stacks `app` under the windows of the column at `index`, when it can (`canStack`). A column it leaves empty gives
     /// its room back.
-    mutating func stack(_ app: Route, onto index: Int) {
+    mutating func stack(_ app: AppWindow, onto index: Int) {
         guard let from = column(of: app), canStack(app, onto: index) else { return }
         columns[index].apps.append(app)
         leave(columns[from].id, app)
@@ -362,7 +368,7 @@ struct Strip: Equatable, Sendable {
 
     /// Puts `app` in a new column at `at`. It joins `page`, which its columns then share evenly as they do for a new
     /// window; when they would be too narrow it keeps its column's width.
-    private mutating func move(_ app: Route, to at: Int, joining page: Int?) {
+    private mutating func move(_ app: AppWindow, to at: Int, joining page: Int?) {
         guard let from = column(of: app) else { return }
         let source = columns[from].id
         let leavesEmpty = columns[from].apps == [app]
@@ -388,10 +394,10 @@ struct Strip: Equatable, Sendable {
     }
 
     /// Whether every one of `apps` still works at `share` of a screen.
-    private func fits(_ apps: [Route], _ share: Double) -> Bool { apps.allSatisfy { $0.minWidth <= share + 0.001 } }
+    private func fits(_ apps: [AppWindow], _ share: Double) -> Bool { apps.allSatisfy { $0.minWidth <= share + 0.001 } }
 
     /// Takes `app` out of the column `source`; a column left empty gives its room back.
-    private mutating func leave(_ source: Column.ID, _ app: Route) {
+    private mutating func leave(_ source: Column.ID, _ app: AppWindow) {
         guard let i = columns.firstIndex(where: { $0.id == source }) else { return }
         columns[i].apps.removeAll { $0 == app }
         if columns[i].apps.isEmpty { removeColumn(i) }
@@ -409,13 +415,13 @@ struct Strip: Equatable, Sendable {
     }
 
     /// After a move the window has the focus. The overview stays open, so more windows can be sorted there.
-    private mutating func settle(on app: Route) {
+    private mutating func settle(on app: AppWindow) {
         zoomed = nil
         focused = app
     }
 }
 
-extension Route {
+extension AppWindow {
     /// The narrowest share of a screen the app still works in. A live AI Session (E3) will need the whole width.
     var minWidth: Double { 1 / 3 }
     /// Whether the app can share a column with another window, one above the other.

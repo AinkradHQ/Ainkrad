@@ -73,12 +73,12 @@ private struct TabRow: View {
         .coreGlass(radius: Radius.cardMac)
         .opacity(tabs.isEmpty ? 0 : 1)
         .coreAnimation(Motion.out(Motion.ui), value: tabs)
-        .coreAnimation(Motion.out(Motion.ui), value: shell.route)
+        .coreAnimation(Motion.out(Motion.ui), value: shell.strip.focused)
     }
 }
 
 private struct WindowTab: View {
-    let app: Route
+    let app: AppWindow
     let highlight: Namespace.ID
     @Environment(ShellModel.self) private var shell
     /// Its tooltip shows the close keys.
@@ -86,9 +86,9 @@ private struct WindowTab: View {
     @State private var hover = false
 
     var body: some View {
-        let on = shell.route == app
+        let on = shell.strip.focused == app
         HStack(spacing: Space.s2) {
-            Image(systemName: app.symbol).coreFont(size: MacTextSize.body, weight: .medium)
+            Image(systemName: app.app.symbol).coreFont(size: MacTextSize.body, weight: .medium)
             Text(app.title).coreFont(size: MacTextSize.body, weight: on ? .semibold : .regular).lineLimit(1)
             // The close button's slot: always there, so hover never moves the tab.
             Color.clear.frame(width: Self.close, height: Self.close)

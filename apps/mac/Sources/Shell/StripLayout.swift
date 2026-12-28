@@ -43,7 +43,7 @@ struct StripLayout {
     }
 
     /// Each window's frame: its column's, shared top to bottom when windows stack.
-    var windows: [(app: Route, frame: CGRect)] {
+    var windows: [(app: AppWindow, frame: CGRect)] {
         zip(strip.columns, columnFrames).flatMap { column, frame in
             let n = CGFloat(column.apps.count)
             let height = (frame.height - Self.gap * (n - 1)) / n
@@ -111,7 +111,7 @@ struct StripLayout {
     /// edge it goes in between; in the overview, over the new-screen tile, it gets a screen of its own; elsewhere
     /// nothing, and the window floats back. Only x counts, as in the mockup: a tab dragged along the top bar lands on
     /// the window under it.
-    func target(at point: CGPoint, dragging app: Route) -> DropTarget? {
+    func target(at point: CGPoint, dragging app: AppWindow) -> DropTarget? {
         let x = stripPoint(point).x
         if strip.overview, x >= newScreen.minX - Self.gap, x <= newScreen.maxX + Self.gap {
             return DropTarget(action: .newScreen, hint: viewRect(newScreen))

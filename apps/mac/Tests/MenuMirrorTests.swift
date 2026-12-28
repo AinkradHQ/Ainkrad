@@ -16,7 +16,7 @@ struct MenuMirrorTests {
         let terminals = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
         let hosts = HostsModel(stores: stores, source: FakeHostsSource(hosts: []), defaults: scratch.defaults)
         let lore = LoreModel(source: FakeLoreSource(), defaults: scratch.defaults, pending: .memory)
-        let mirror = MenuMirror(shell: shell, terminals: terminals, hosts: hosts, lore: lore)
+        let mirror = MenuMirror(shell: shell, windows: .over(shell, terminals), hosts: hosts, lore: lore)
         var published = 0
         let watch = mirror.objectWillChange.sink { published += 1 }
         defer { watch.cancel() }

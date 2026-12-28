@@ -66,6 +66,9 @@ final class TerminalsModel {
     /// Whether an AI Session's panel showing this terminal is in front (Ainkrad active, its Terminal tab open); set by
     /// the app.
     @ObservationIgnored var panelInFront: (String) -> Bool = { _ in false }
+    /// Pop Out from an extra AI Sessions window's panel, whose model has no Terminals window: opens the terminal (in
+    /// Focus or not) in the Terminals window in front; set by the app. Nil opens it here.
+    @ObservationIgnored var openInTerminals: ((String, Bool) -> Void)?
 
     /// The open terminal; nil shows the list.
     var openID: String? { didSet { if openID != oldValue { restLinks() } } }
@@ -227,6 +230,12 @@ final class TerminalsModel {
     func drop(_ id: String, from place: TerminalPlace = .app) {
         links[place]?[id]?.detach()
         links[place]?[id] = nil
+    }
+
+    /// Its window closed (a second Terminals or AI Sessions window): every screen there lets go; the terminals keep
+    /// running.
+    func dropScreens() {
+        for (place, byID) in links { for id in byID.keys { drop(id, from: place) } }
     }
 
     // MARK: Offsets

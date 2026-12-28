@@ -17,6 +17,7 @@ struct AinkradMacApp: App {
     @State private var lore: LoreModel
     @State private var settingsModel: SettingsModel
     @State private var updates: UpdatesModel
+    @State private var windows: AppWindows
     private let feed: ShellFeed
     private let alerts: SessionAlerts
     @AppStorage(AppTheme.key) private var theme = AppTheme.system
@@ -80,7 +81,6 @@ struct AinkradMacApp: App {
         #endif
         let sessions = SessionsModel(stores: account.stores) { [account] in account.connection }
         shell.answerAsk = { [sessions] id, allow in await sessions.answerFromBell(id, allow: allow) }
-        shell.openSession = { [sessions] id in sessions.selection = id }
         sessions.showToast = { [shell] toast in shell.toast = toast }
         let projects = ProjectsModel(stores: account.stores) { [account] in account.connection }
         projects.showToast = { [shell] toast in shell.toast = toast }
@@ -102,13 +102,48 @@ struct AinkradMacApp: App {
         #endif
         let terminals = TerminalsModel(stores: account.stores) { [account] in account.connection }
         terminals.showToast = { [shell] toast in shell.toast = toast }
-        terminals.inFront = { [shell] in NSApp.isActive && shell.takesKeys(.terminals) }
-        terminals.showApp = { [shell] in shell.go(.terminals) }
+        terminals.inFront = { [shell] in NSApp.isActive && shell.takesKeys(AppWindow(.terminals)) }
+        terminals.showApp = { [shell] in shell.open(AppWindow(.terminals)) }
         terminals.showMachine = { [shell, machines] id in
             machines.open = id
             shell.go(.machines)
         }
-        let hosts = HostsModel.wired(shell: shell, stores: account.stores, terminals: terminals) {
+        let alerts = SessionAlerts(shell: shell, stores: account.stores)
+        self.alerts = alerts
+        let windows = AppWindows(
+            shell: shell, terminals: terminals, sessions: sessions,
+            makeTerminals: { [shell, account, alerts, machines] window in
+                let model = TerminalsModel(stores: account.stores) { [account] in account.connection }
+                model.showToast = { [shell] toast in shell.toast = toast }
+                model.inFront = { [shell] in NSApp.isActive && shell.takesKeys(window) }
+                model.showApp = { [shell] in shell.open(window) }
+                model.showMachine = { [shell, machines] id in
+                    machines.open = id
+                    shell.go(.machines)
+                }
+                model.notifyBell = { [alerts] item in alerts.terminalBell(item) }
+                return model
+            },
+            makeSessions: { [shell, account] _ in
+                let model = SessionsModel(stores: account.stores, remembers: false) { [account] in account.connection }
+                model.showToast = { [shell] toast in shell.toast = toast }
+                model.openMachine = { [shell] id in shell.openMachine?(id) }
+                // A New AI Session asked for before the window opened isn't its to answer.
+                model.answerNewSession(shell.newSessionRequest, starts: false)
+                return model
+            })
+        shell.openSession = { [windows] id in windows.frontSessions.show(id) }
+        shell.detachTerminal = { [windows] in
+            let terminals = windows.frontTerminals
+            guard terminals.openID != nil else { return false }
+            terminals.detach()
+            return true
+        }
+        shell.newTerminal = { [windows] advanced in
+            let terminals = windows.frontTerminals
+            if advanced { terminals.showSheet() } else { terminals.quickOpen() }
+        }
+        let hosts = HostsModel.wired(shell: shell, stores: account.stores, windows: windows) {
             [account] in account.connection
         }
         let lore = LoreModel.wired(shell: shell, stores: account.stores) { [account] in account.connection }
@@ -131,14 +166,6 @@ struct AinkradMacApp: App {
             let event = NSAppleEventManager.shared().currentAppleEvent
             return event?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) == nil
         }
-        shell.detachTerminal = { [terminals] in
-            guard terminals.openID != nil else { return false }
-            terminals.detach()
-            return true
-        }
-        shell.newTerminal = { [terminals] advanced in
-            if advanced { terminals.showSheet() } else { terminals.quickOpen() }
-        }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") {
             terminals.preview()
@@ -159,42 +186,47 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif
-        account.stores.onEvent = { [weak account, projects, machines, terminals, hosts, settingsModel] event in
+        account.stores.onEvent = { [weak account, projects, machines, windows, hosts, settingsModel] event in
             account?.heard(event)
             projects.heard(event)
             machines.heard(event)
-            terminals.heard(event)
+            for terminals in windows.allTerminals { terminals.heard(event) }
             hosts.source.heard(event)
             settingsModel.heard(event)
             AppLog.note(event)
         }
         feed = ShellFeed(shell: shell, stores: account.stores)
         feed.start()
-        alerts = SessionAlerts(shell: shell, stores: account.stores)
-        alerts.isShowing = { [shell, sessions] id in
-            NSApp.isActive && shell.route == .sessions && shell.stripInFront && sessions.selection == id
+        alerts.isShowing = { [shell, windows] id in
+            guard let window = shell.strip.focused, window.app == .sessions else { return false }
+            return NSApp.isActive && shell.stripInFront && windows.sessions(window).selection == id
         }
-        alerts.openTerminal = { [shell, terminals] id in
-            terminals.open(id, fromList: false)
+        alerts.openTerminal = { [shell, windows] id in
+            windows.frontTerminals.open(id)
             shell.go(.terminals)
         }
         terminals.notifyBell = { [alerts] item in alerts.terminalBell(item) }
+        _ = windows.quietWhenSeen(terminals)
         // Back in front: the terminal on screen is seen, so its "Bell rang" goes.
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [terminals] _ in MainActor.assumeIsolated { terminals.cameToFront() } }
-        terminals.panelInFront = { [shell, sessions, terminals] id in
-            NSApp.isActive && shell.takesKeys(.sessions) && sessions.panel == .terminal
+        ) { [windows] _ in MainActor.assumeIsolated { for t in windows.allTerminals { t.cameToFront() } } }
+        terminals.panelInFront = { [shell, windows, terminals] id in
+            guard let window = shell.strip.focused, window.app == .sessions, shell.takesKeys(window) else {
+                return false
+            }
+            let sessions = windows.sessions(window)
+            return NSApp.isActive && sessions.panel == .terminal
                 && terminals.item(id)?.folder.sessionID == sessions.selection
         }
         // Before Ainkrad quits, every terminal screen keeps where it stood ("Resumed" after a restart).
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [terminals] _ in MainActor.assumeIsolated { terminals.keepOffsets() } }
+        ) { [windows] _ in MainActor.assumeIsolated { for t in windows.allTerminals { t.keepOffsets() } } }
         alerts.start()
         #if DEBUG
         DebugSnapshot.listen(
-            shell, projects: projects, sessions: sessions, machines: machines, terminals: terminals, hosts: hosts,
+            shell, projects: projects, windows: windows, machines: machines, hosts: hosts,
             lore: lore, settings: settingsModel, updates: updates)
         #endif
         _sessions = State(initialValue: sessions)
@@ -205,7 +237,8 @@ struct AinkradMacApp: App {
         _lore = State(initialValue: lore)
         _settingsModel = State(initialValue: settingsModel)
         _updates = State(initialValue: updates)
-        menus = MenuMirror(shell: shell, terminals: terminals, hosts: hosts, lore: lore)
+        _windows = State(initialValue: windows)
+        menus = MenuMirror(shell: shell, windows: windows, hosts: hosts, lore: lore)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -236,6 +269,7 @@ struct AinkradMacApp: App {
                     .environment(lore)
                     .environment(settingsModel)
                     .environment(updates)
+                    .environment(windows)
                     .environment(Wallpapers.shared)
                     .coreTheme()
                     // Loops rest while the window is hidden, minimised or covered.
@@ -254,7 +288,9 @@ struct AinkradMacApp: App {
         .defaultSize(ShellView.designSize)
         .windowResizability(.contentMinSize)
         .commands {
-            ShellCommands(shell: shell, keys: keys, menus: menus.state, terminals: terminals, hosts: hosts, lore: lore)
+            ShellCommands(
+                shell: shell, keys: keys, menus: menus.state, windows: windows, hosts: hosts,
+                lore: lore)
         }
     }
 }
@@ -268,7 +304,7 @@ struct ShellCommands: Commands {
     @ObservedObject var keys: ShortcutStore
     /// What the menus show (`MenuMirror`): the models are only for the items' actions.
     let menus: MenuMirror.State
-    let terminals: TerminalsModel
+    let windows: AppWindows
     let hosts: HostsModel
     let lore: LoreModel
 
@@ -278,6 +314,8 @@ struct ShellCommands: Commands {
     private var terminalMenu: TerminalMenuState { menus.terminal }
     private var hostMenu: HostMenuState { menus.host }
     private var loreMenu: LoreMenuState { menus.lore }
+    /// The Terminal menu acts on the Terminals window in front; read when an item is chosen, never in `body`.
+    private var terminals: TerminalsModel { windows.frontTerminals }
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { item(.settings) }
@@ -296,7 +334,10 @@ struct ShellCommands: Commands {
             item(.addHost)
         }
         // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
-        CommandGroup(replacing: .saveItem) { item(.closeWindow, title: terminalMenu.open ? "Detach Terminal" : nil) }
+        CommandGroup(replacing: .saveItem) {
+            item(.newWindow)
+            item(.closeWindow, title: terminalMenu.open ? "Detach Terminal" : nil)
+        }
         CommandMenu("Go") {
             item(.goTo)
             Divider()
@@ -305,7 +346,7 @@ struct ShellCommands: Commands {
             items(.topBar)
         }
         CommandGroup(before: .windowArrangement) {
-            items(.windows, except: [.closeWindow])
+            items(.windows, except: [.closeWindow, .newWindow])
             Divider()
             items(.screens)
             Divider()
