@@ -137,6 +137,7 @@ struct WindowSurface: View {
     var focused = false
     /// Beside another window on its screen (or in the overview).
     var tiled = false
+    @Environment(ShellModel.self) private var shell
     @Environment(WindowLookPrefs.self) private var windowLook
     @Environment(AppWindows.self) private var windows
 
@@ -158,7 +159,7 @@ struct WindowSurface: View {
             .shadow(color: GlassInk.shade(0.22), radius: 18, y: 6)
             .coreAnimation(Motion.out(Motion.ui), value: tiled)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(app.title)
+            .accessibilityLabel(shell.title(app))
             .accessibilityAddTraits(focused ? .isSelected : [])
     }
 

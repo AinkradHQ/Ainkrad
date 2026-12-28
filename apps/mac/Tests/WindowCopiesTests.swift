@@ -27,6 +27,21 @@ struct WindowCopiesTests {
         #expect(strip.newWindow(of: .terminals) == AppWindow(.terminals, copy: 2), "a closed number is used again")
     }
 
+    @Test func aWindowKeepsItsNameUntilItCloses() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.terminals)
+        shell.newWindow()
+        let second = AppWindow(.terminals, copy: 2)
+        shell.rename(second, to: "  API logs ")
+        #expect(shell.title(second) == "API logs" && shell.title(.terminals) == "Terminals")
+        shell.rename(second, to: " ")
+        #expect(shell.title(second) == "Terminals 2", "a blank name gives back the app's")
+        shell.rename(second, to: "Builds")
+        shell.close(second)
+        shell.newWindow()
+        #expect(shell.title(second) == "Terminals 2", "a closed window's name goes with it")
+    }
+
     @Test func newWindowOpensAnotherOfTheAppInFrontOnly() {
         let shell = ShellModel(defaults: Scratch().defaults)
         shell.go(.terminals)

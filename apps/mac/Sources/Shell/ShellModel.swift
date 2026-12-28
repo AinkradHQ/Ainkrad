@@ -74,7 +74,20 @@ final class ShellModel {
     var settingsOpen = false { didSet { if settingsOpen { openMenu = nil } } }
     /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop. Every launch
     /// starts on the empty desktop: no window comes back.
-    var strip = Strip()
+    var strip = Strip() {
+        didSet { if !names.isEmpty { names = names.filter { strip.openApps.contains($0.key) } } }
+    }
+    /// The names given to windows (double-click a tab); a window keeps its name until it closes.
+    private(set) var names: [AppWindow: String] = [:]
+
+    /// A window's name on its tab: the one given to it, else its app's ("Terminals 2").
+    func title(_ window: AppWindow) -> String { names[window] ?? window.title }
+
+    /// Names a window; a blank name gives back its app's.
+    func rename(_ window: AppWindow, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        names[window] = name.isEmpty || name == window.title ? nil : name
+    }
     var route: Route { strip.focused?.app ?? .home }
     var launcherOpen = false { didSet { if launcherOpen { openMenu = nil } } }
     /// The status dropdown that is open, if any: one at a time.
