@@ -77,7 +77,7 @@ struct CoreGlance: View {
 
 /// What the top bar says about updates: nil when everything is up to date.
 struct UpdateGlance {
-    enum Action { case update, retry, restart, none }
+    enum Action { case update, retry, restart, waits, none }
     let mark: Color
     let label: String
     let title: String
@@ -90,7 +90,7 @@ struct UpdateGlance {
         if let failed = updates.failed {
             (mark, label, action) = (GlassInk.red, "the update didn't finish", .retry)
             (title, line) = ("\(failed.name) didn't update", updates.failure(failed))
-        } else if updates.updating {
+        } else if updates.running != nil {
             (mark, label, action) = (GlassInk.amber, "updating to \(target)", .none)
             (title, line) = ("Updating to \(target)", "Core first, then machines, then this app.")
         } else if !ready.isEmpty {
@@ -99,6 +99,9 @@ struct UpdateGlance {
         } else if updates.parts.contains(where: { $0.state == .restart }) {
             (mark, label, action) = (GlassInk.primary, "restart to finish the update", .restart)
             (title, line) = ("Restart to finish", "This app finishes when it restarts.")
+        } else if let part = updates.waiting {
+            (title, line) = updates.waits(part)
+            (mark, label, action) = (GlassInk.amber, title, .waits)
         } else {
             return nil
         }
@@ -114,32 +117,39 @@ private struct UpdateBlock: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(update.title).coreFont(size: MacTextSize.body, weight: .semibold)
             Text(update.line).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary).lineLimit(2)
-            HStack(spacing: Space.s2) {
-                Spacer(minLength: 0)
-                if update.action == .update, updates.release != nil {
-                    Button("What's New") { updates.showingNews = true }.buttonStyle(CoreButtonStyle(.plain))
-                }
-                switch update.action {
-                case .update:
-                    Button(updates.readyCount > 1 ? "Update All" : "Update") { Task { await updates.updateAll() } }
-                        .buttonStyle(CoreButtonStyle(.prominent))
-                case .retry:
-                    Button("Try Again") {
-                        guard let part = updates.failed else { return }
-                        Task { await updates.retry(part) }
-                    }
-                    .buttonStyle(CoreButtonStyle(.prominent))
-                case .restart:
-                    Button("Restart Ainkrad") { updates.app.restart() }.buttonStyle(CoreButtonStyle(.prominent))
-                case .none:
-                    CoreBusyBar().frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.top, Space.s2)
+            // Waiting isn't work under way: no bar, and Update Now… is a step away in Updates.
+            if update.action != .waits { actions }
         }
         .padding(Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(GlassInk.well, in: coreShape(Radius.control))
+        .padding(.top, Space.s2)
+    }
+
+    private var actions: some View {
+        HStack(spacing: Space.s2) {
+            Spacer(minLength: 0)
+            if update.action == .update, updates.release != nil {
+                Button("What's New") { updates.showingNews = true }.buttonStyle(CoreButtonStyle(.plain))
+            }
+            switch update.action {
+            case .update:
+                Button(updates.readyCount > 1 ? "Update All" : "Update") { Task { await updates.updateAll() } }
+                    .buttonStyle(CoreButtonStyle(.prominent))
+            case .retry:
+                Button("Try Again") {
+                    guard let part = updates.failed else { return }
+                    Task { await updates.retry(part) }
+                }
+                .buttonStyle(CoreButtonStyle(.prominent))
+            case .restart:
+                Button("Restart Ainkrad") { updates.app.restart() }.buttonStyle(CoreButtonStyle(.prominent))
+            case .none:
+                CoreBusyBar().frame(maxWidth: .infinity)
+            case .waits:
+                EmptyView()
+            }
+        }
         .padding(.top, Space.s2)
     }
 }

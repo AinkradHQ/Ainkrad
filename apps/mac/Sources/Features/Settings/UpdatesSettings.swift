@@ -147,9 +147,9 @@ struct UpdatesHero {
             (symbol, title) = ("arrow.clockwise", "Restart to finish")
             line = "This app finishes when it restarts, or the next time you quit."
             action = .restart
-        } else if let part = parts.first(where: { $0.state == .waiting }) {
-            (symbol, title) = ("hourglass", "\(part.next ?? target) waits for \(part.name)")
-            line = "\(part.name) is running an AI Session. It updates when that finishes."
+        } else if let part = updates.waiting {
+            symbol = "hourglass"
+            (title, line) = updates.waits(part)
             action = .updateNow(part)
         } else if let why = updates.core?.checkError {
             (symbol, hue, title, line) = ("exclamationmark.triangle", .red, "Unable to look for updates", why.sentence)

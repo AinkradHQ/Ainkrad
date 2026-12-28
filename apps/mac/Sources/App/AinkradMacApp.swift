@@ -150,7 +150,12 @@ struct AinkradMacApp: App {
         let updates = UpdatesModel(stores: account.stores) { [account] in account.connection }
         updates.showToast = { [shell] toast in shell.toast = toast }
         // Back after Core restarted (an update it ran on its own, or a rollback): what it says now.
-        account.stores.onLinkUp = { [updates] in Task { await updates.linkUp() } }
+        account.stores.onLink = { [account, updates] up in
+            Task {
+                await account.linked(up)
+                if up { await updates.linkUp() }
+            }
+        }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif

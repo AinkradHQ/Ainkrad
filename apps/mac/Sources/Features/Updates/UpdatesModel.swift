@@ -77,6 +77,8 @@ final class UpdatesModel {
     var running: Part? { parts.first { if case .running = $0.state { true } else { false } } }
     var failed: Part? { parts.first { if case .failed = $0.state { true } else { false } } }
     var ready: [Part] { parts.filter { $0.state == .ready } }
+    /// A machine holding its update until its AI Sessions finish.
+    var waiting: Part? { parts.first { $0.state == .waiting } }
 
     /// The machine runs an older version than Core: Core asks it to follow.
     func behind(_ runner: Runner) -> Bool {
@@ -305,6 +307,14 @@ final class UpdatesModel {
     func failure(_ part: Part) -> String {
         guard case .failed(let why) = part.state else { return "" }
         return part.kind == .core ? "Core \(core?.current ?? "") is back, as it was." : why
+    }
+
+    /// What a waiting machine waits for, as the hero and the top bar say it.
+    func waits(_ part: Part) -> (title: String, line: String) {
+        (
+            "\(part.next ?? target ?? "") waits for \(part.name)",
+            "\(part.name) is running an AI Session. It updates when that finishes."
+        )
     }
 
     /// The failure's details for Copy Details: the part, its versions and the reason; never a secret.
