@@ -140,6 +140,7 @@ struct DragHandle: NSViewRepresentable {
     let changed: (_ translation: CGSize, _ location: CGPoint) -> Void
     let ended: () -> Void
     var tapped: (() -> Void)? = nil
+    var doubleTapped: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> HandleView { HandleView() }
     func updateNSView(_ view: HandleView, context: Context) {
@@ -151,6 +152,7 @@ struct DragHandle: NSViewRepresentable {
         view.changed = changed
         view.ended = ended
         view.tapped = tapped
+        view.doubleTapped = doubleTapped
     }
 
     final class HandleView: NSView {
@@ -159,6 +161,7 @@ struct DragHandle: NSViewRepresentable {
         var changed: (CGSize, CGPoint) -> Void = { _, _ in }
         var ended: () -> Void = {}
         var tapped: (() -> Void)?
+        var doubleTapped: (() -> Void)?
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -174,6 +177,7 @@ struct DragHandle: NSViewRepresentable {
         /// sits on moves, and a rebuilt view no longer gets the drag's events.
         override func mouseDown(with event: NSEvent) {
             guard let height = window?.contentView?.bounds.height else { return }
+            if event.clickCount == 2, let doubleTapped { return doubleTapped() }
             if grab { NSCursor.closedHand.set() }
             let (grab, ended, tapped) = (grab, ended, tapped)
             DragTracker.start(at: event, height: height, changed: changed) { [weak self] moved in

@@ -302,25 +302,14 @@ struct TerminalHeader: View {
 private struct TerminalPane: View {
     let item: TerminalItem
     @Environment(TerminalsModel.self) private var model
-    @State private var hovering = false
 
     var body: some View {
         let on = model.paneID == item.id
+        // In Focus only the terminal shows, even on hover: the head comes back when Focus ends.
         VStack(alignment: .leading, spacing: model.focus ? 0 : Space.s1h) {
             if !model.focus { head(on: on) }
             TerminalWell(item: item, dimmed: !on)
-                .overlay(alignment: .topTrailing) {
-                    // In Focus the head is a small label that shows on hover.
-                    if model.focus {
-                        head(on: on).padding(.trailing, Space.half)
-                            .coreGlass(radius: Radius.control)
-                            .padding(Space.s1h)
-                            .opacity(hovering ? 1 : 0)
-                    }
-                }
         }
-        .onHover { hovering = $0 }
-        .animation(Motion.out(Motion.hover), value: hovering)
         .simultaneousGesture(TapGesture().onEnded { model.paneID = item.id })
     }
 

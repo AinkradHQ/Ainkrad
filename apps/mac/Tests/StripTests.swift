@@ -15,23 +15,20 @@ struct StripTests {
 
     // MARK: Placing
 
-    /// A relaunch brings back the same windows, widths and focus; unreadable or repeated entries are skipped.
-    @Test func theStripComesBackAfterARelaunch() {
-        var strip = Strip()
-        strip.open(.machines)
-        strip.open(.sessions, from: .machines)
-        strip.open(.projects)
-        strip.focus(.sessions)
-        let back = Strip(
-            saved: strip.saved + ["0.7;false;lore", "1.0;false;machines"], focused: strip.focused?.rawValue)
-        #expect(back.saved == strip.saved)
-        #expect(back.focused == .sessions)
-        #expect(Strip(saved: ["junk"], focused: "hosts").focused == nil)
-    }
-
     @Test func startsOnTheDesktopWithNoTabs() {
         let strip = Strip()
         #expect(strip.focused == nil && strip.page == 0 && strip.pageCount == 1 && strip.tabs.isEmpty)
+    }
+
+    /// Every launch starts on the desktop; what an earlier build saved of the strip is cleared, not brought back.
+    @MainActor @Test func aLaunchOpensNoWindowsAndClearsTheOldSavedStrip() {
+        let defaults = Scratch().defaults
+        defaults.set(["0.5;false;sessions", "0.5;false;projects"], forKey: "shell.strip")
+        defaults.set("projects", forKey: "shell.stripFocus")
+        Prefs.migrate(defaults)
+        let shell = ShellModel(defaults: defaults)
+        #expect(shell.strip.tabs.isEmpty && shell.route == .home)
+        #expect(defaults.object(forKey: "shell.strip") == nil && defaults.object(forKey: "shell.stripFocus") == nil)
     }
 
     @Test func theFirstWindowFillsANewScreen() {

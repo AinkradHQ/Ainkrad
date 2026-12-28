@@ -47,9 +47,6 @@ final class ShellModel {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         settings = SettingsNavigator(defaults: defaults)
-        strip = Strip(
-            saved: defaults.stringArray(forKey: Prefs.strip.key) ?? Prefs.strip.initial,
-            focused: defaults.string(forKey: Prefs.stripFocus.key))
     }
     /// The screen asked for while the shell was locked, opened when it unlocks.
     @ObservationIgnored private var heldWindow: AppWindow?
@@ -75,13 +72,23 @@ final class ShellModel {
     }
     /// Settings shown as the overlay over the screen (the default way to open them).
     var settingsOpen = false { didSet { if settingsOpen { openMenu = nil } } }
-    /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop.
+    /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop. Every launch
+    /// starts on the empty desktop: no window comes back.
     var strip = Strip() {
-        didSet {
-            guard strip != oldValue else { return }
-            defaults.set(strip.saved, forKey: Prefs.strip.key)
-            defaults.set(strip.focused?.rawValue, forKey: Prefs.stripFocus.key)
-        }
+        didSet { if !names.isEmpty { names = names.filter { strip.openApps.contains($0.key) } } }
+    }
+    /// The names given to windows (double-click a tab); a window keeps its name until it closes.
+    private(set) var names: [AppWindow: String] = [:]
+
+    /// A window's name on its tab: the one given to it, else its app's ("Terminals 2").
+    func title(_ window: AppWindow) -> String { names[window] ?? window.title }
+
+    /// Names an open window; a blank name gives back its app's. A window closed mid-rename keeps no name, so the next
+    /// window with its number starts plain.
+    func rename(_ window: AppWindow, to name: String) {
+        guard strip.openApps.contains(window) else { return }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        names[window] = name.isEmpty || name == window.title ? nil : name
     }
     var route: Route { strip.focused?.app ?? .home }
     var launcherOpen = false { didSet { if launcherOpen { openMenu = nil } } }

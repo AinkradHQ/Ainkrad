@@ -12,9 +12,8 @@ extension Motion {
 }
 
 extension Motion {
-    /// How long things stay: a passing hint or note, a revealed edge after the pointer leaves (a toast: `ToastItem`).
+    /// How long a passing hint or note stays (a toast: `ToastItem`).
     public static let note: Double = 2.6
-    public static let linger: Double = 1.5
 }
 
 extension View {

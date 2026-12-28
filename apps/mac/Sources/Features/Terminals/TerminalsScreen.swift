@@ -39,7 +39,7 @@ struct TerminalsScreen: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
-            .overlay { if model.focus, model.openID != nil { TerminalFocusLayer(width: width) } }
+            .overlay { if model.focus, model.openID != nil { TerminalFocusLayer() } }
             .onChange(of: width == .narrow, initial: true) { _, narrow in model.narrow = narrow }
         }
         .coreAnimation(Motion.out(Motion.ui), value: model.openID == nil)
