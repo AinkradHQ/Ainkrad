@@ -47,9 +47,6 @@ final class ShellModel {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         settings = SettingsNavigator(defaults: defaults)
-        strip = Strip(
-            saved: defaults.stringArray(forKey: Prefs.strip.key) ?? Prefs.strip.initial,
-            focused: defaults.string(forKey: Prefs.stripFocus.key))
     }
     /// The screen asked for while the shell was locked, opened when it unlocks.
     @ObservationIgnored private var heldWindow: AppWindow?
@@ -75,14 +72,9 @@ final class ShellModel {
     }
     /// Settings shown as the overlay over the screen (the default way to open them).
     var settingsOpen = false { didSet { if settingsOpen { openMenu = nil } } }
-    /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop.
-    var strip = Strip() {
-        didSet {
-            guard strip != oldValue else { return }
-            defaults.set(strip.saved, forKey: Prefs.strip.key)
-            defaults.set(strip.focused?.rawValue, forKey: Prefs.stripFocus.key)
-        }
-    }
+    /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop. Every launch
+    /// starts on the empty desktop: no window comes back.
+    var strip = Strip()
     var route: Route { strip.focused?.app ?? .home }
     var launcherOpen = false { didSet { if launcherOpen { openMenu = nil } } }
     /// The status dropdown that is open, if any: one at a time.

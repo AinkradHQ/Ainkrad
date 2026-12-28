@@ -11,7 +11,7 @@ struct AppWindow: Hashable, Sendable {
         self.copy = copy
     }
 
-    /// What `Strip.saved` writes: the app, then `~2`, `~3` for its second and third windows.
+    /// Its name in the debug bridge (`closeapp:`): the app, then `~2`, `~3` for its second and third windows.
     var rawValue: String { copy == 1 ? app.rawValue : "\(app.rawValue)~\(copy)" }
 
     init?(rawValue: String) {

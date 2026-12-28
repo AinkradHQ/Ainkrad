@@ -187,13 +187,6 @@ enum Prefs {
     /// A save that failed is tried again this often.
     static let loreRetryEvery: Duration = .seconds(30)
 
-    // MARK: Shell
-
-    /// The windows open on the strip, in order, and the one focused (nil for the desktop), kept across launches. The
-    /// keys predate the `mac.` names; renaming them would lose every saved strip.
-    static let strip = Pref(key: "shell.strip", initial: [String]())
-    static let stripFocus = Pref<String?>(key: "shell.stripFocus", initial: nil)
-
     // MARK: Lock
 
     /// Use Touch ID on the lock screen.
@@ -211,6 +204,8 @@ enum Prefs {
         if let list = defaults.stringArray(forKey: owners.key) {
             defaults.set(list.joined(separator: ", "), forKey: owners.key)
         }
+        // The strip isn't brought back any more: every launch starts on the desktop.
+        for key in ["shell.strip", "shell.stripFocus"] { defaults.removeObject(forKey: key) }
     }
 }
 

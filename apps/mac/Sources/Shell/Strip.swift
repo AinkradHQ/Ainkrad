@@ -17,27 +17,6 @@ struct Strip: Equatable, Sendable {
 
     init() {}
 
-    /// What a relaunch brings back: each column as `width;startsScreen;route,route`, then the focused window. It came
-    /// back empty after every restart (2026-12-25 walk, D7).
-    var saved: [String] {
-        columns.map { "\($0.width);\($0.startsScreen);" + $0.apps.map(\.rawValue).joined(separator: ",") }
-    }
-
-    /// The strip `saved` wrote; columns this build can't read are skipped, and a window is never shown twice.
-    init(saved: [String], focused: String?) {
-        var seen = Set<AppWindow>()
-        for line in saved {
-            let parts = line.split(separator: ";", maxSplits: 2).map(String.init)
-            guard parts.count == 3, let width = Double(parts[0]), Self.widths.contains(width) else { continue }
-            let apps = parts[2].split(separator: ",").compactMap { AppWindow(rawValue: String($0)) }
-                .filter { $0.app != .home && seen.insert($0).inserted }
-            guard !apps.isEmpty else { continue }
-            columns.append(
-                Column(apps: Array(apps.prefix(Self.stackLimit)), width: width, startsScreen: parts[1] == "true"))
-        }
-        focus(focused.flatMap(AppWindow.init(rawValue:)))
-    }
-
     /// The widths ⌘R steps through.
     static let widths: [Double] = [1 / 3, 1 / 2, 2 / 3, 1]
     /// Windows in one column, at most.

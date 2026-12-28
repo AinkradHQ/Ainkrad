@@ -17,7 +17,7 @@ struct WindowCopiesTests {
         #expect(AppWindow(.sessions, copy: 3).title == "AI Sessions 3")
     }
 
-    @Test func newWindowTakesTheFirstFreeNumberAndSurvivesARelaunch() {
+    @Test func newWindowTakesTheFirstFreeNumber() {
         var strip = Strip()
         strip.open(.terminals)
         strip.open(strip.newWindow(of: .terminals))
@@ -25,8 +25,6 @@ struct WindowCopiesTests {
         #expect(strip.focused == AppWindow(.terminals, copy: 3))
         strip.close(AppWindow(.terminals, copy: 2))
         #expect(strip.newWindow(of: .terminals) == AppWindow(.terminals, copy: 2), "a closed number is used again")
-        let back = Strip(saved: strip.saved, focused: strip.focused?.rawValue)
-        #expect(back.openApps == strip.openApps && back.focused == AppWindow(.terminals, copy: 3))
     }
 
     @Test func newWindowOpensAnotherOfTheAppInFrontOnly() {
