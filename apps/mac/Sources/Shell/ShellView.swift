@@ -21,13 +21,20 @@ struct ShellView: View {
         @Bindable var hosts = hostsModel
         @Bindable var updates = updatesModel
         ZStack(alignment: .top) {
-            StripView()
-            // An open dropdown dims the screen behind it (the top bar stays clear); a click on it closes the dropdown.
-            Group {
-                if shell.openMenu != nil { Scrim(opacity: Scrim.popup) { shell.openMenu = nil }.transition(.opacity) }
+            // Until this Mac has a Core, Setup sits on the wallpaper alone: no windows, no top bar.
+            if !setup.visible {
+                StripView()
+                // An open dropdown dims the screen behind it (the top bar stays clear); a click on it closes the dropdown.
+                Group {
+                    if shell.openMenu != nil {
+                        Scrim(opacity: Scrim.popup) { shell.openMenu = nil }.transition(.opacity)
+                    }
+                }
+                .coreAnimation(Motion.out(Motion.ui), value: shell.openMenu != nil)
+                TopBar()
+            } else {
+                Color.clear  // keeps the window's full size, so the wallpaper still fills it
             }
-            .coreAnimation(Motion.out(Motion.ui), value: shell.openMenu != nil)
-            TopBar()
         }
         // The strip and the top bar share one space, so a tab dragged from the bar lands on the strip.
         .overlay {
