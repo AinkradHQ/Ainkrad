@@ -211,10 +211,15 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
     };
     match (given, response.status().as_u16()) {
         (Some(branch), 200) => Ok(Some(branch.to_owned())),
-        (Some(_), 404) if repo_visible(&owner, &repo, &token).await => Err(problem(
-            422,
-            "The repo has no branch with that name. Leave the branch empty to use its default.",
-        )),
+        (Some(branch), 404) => match repo_state(&owner, &repo, &token).await {
+            // A repo with no commits has a default branch name but no branch yet: keep the name.
+            RepoState::Empty(default) if default == branch => Ok(Some(branch.to_owned())),
+            RepoState::Gone => Ok(None),
+            _ => Err(problem(
+                422,
+                "The repo has no branch with that name. Leave the branch empty to use its default.",
+            )),
+        },
         (None, 200) => Ok(response.json::<Value>()?["default_branch"]
             .as_str()
             .map(str::to_owned)),
@@ -323,11 +328,39 @@ async fn request_reviews(
     }
 }
 
-/// A 404 on a branch only means "no such branch" when the repo itself is visible.
-async fn repo_visible(owner: &str, repo: &str, token: &str) -> bool {
-    client::get(format!("{API}/repos/{owner}/{repo}"))
+/// What a 404 on a branch means: "no such branch" when the repo is visible and has branches.
+enum RepoState {
+    /// Not visible to this account (or GitHub didn't answer).
+    Gone,
+    /// Visible, with no branches at all; holds its default branch name.
+    Empty(String),
+    Has,
+}
+
+async fn repo_state(owner: &str, repo: &str, token: &str) -> RepoState {
+    let about = client::get(format!("{API}/repos/{owner}/{repo}"))
         .token(token)
         .accept_json()
-        .await
-        .is_ok_and(|response| response.successful())
+        .await;
+    let about = match about {
+        Ok(response) if response.successful() => response,
+        _ => return RepoState::Gone,
+    };
+    let default = about
+        .json::<Value>()
+        .ok()
+        .and_then(|about| about["default_branch"].as_str().map(str::to_owned));
+    let branches = client::get(format!("{API}/repos/{owner}/{repo}/branches?per_page=1"))
+        .token(token)
+        .accept_json()
+        .await;
+    match (default, branches) {
+        (Some(default), Ok(list))
+            if list.successful()
+                && list.json::<Value>().is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty)) =>
+        {
+            RepoState::Empty(default)
+        }
+        _ => RepoState::Has,
+    }
 }
