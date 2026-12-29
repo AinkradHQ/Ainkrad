@@ -36,15 +36,11 @@ pub fn run(state: &State) -> Result<()> {
         let mut terminate = signal(SignalKind::terminate()).map_err(io)?;
         let (down, from_core) = mpsc::channel::<Down>(256);
         let (to_core, up) = mpsc::channel::<Up>(256);
-        // Checked before connecting, so the first hello already says which agents work. Later
-        // checks reach Core with the next hello, after a reconnect.
+        // The link comes up at once, each agent "Checking…" until its check below: checking first kept
+        // the machine offline for as long as every check took, minutes on a slow server or an npx
+        // download (an e2e restart waited 60 s for Codex's).
         let dir = state.dir().to_owned();
-        let found = tokio::select! {
-            found = agents::probe_all(&config, &dir) => found,
-            _ = tokio::signal::ctrl_c() => return Ok(()),
-            _ = terminate.recv() => return Ok(()),
-        };
-        let agents = Arc::new(AgentList::new(found));
+        let agents = Arc::new(AgentList::new(agents::checking(&config)));
         let probed = config.clone();
         // The same count the sessions use, so Core never plans on a slot this machine lacks.
         let slots = Arc::new(AtomicU32::new(
@@ -84,6 +80,11 @@ pub fn run(state: &State) -> Result<()> {
         // in the same task, so two checks never overlap.
         let (latest, said_hello, tell) = (Arc::clone(&agents), Arc::clone(&hello), to_core.clone());
         tokio::spawn(async move {
+            // One by one, each said as soon as it is known: Claude works without waiting for Codex.
+            for (id, agent) in &probed.agents {
+                latest.found(agents::probe(id, agent, &dir).await);
+                let _ = tell.send(said_hello()).await;
+            }
             let since = latest.installs();
             let commands: Vec<Vec<String>> = probed.agents.values().map(|a| a.command.clone()).collect();
             let warmed = tokio::task::spawn_blocking(move || commands.iter().filter(|c| tools::warm_npx(c)).count())

@@ -311,6 +311,27 @@ mod tests {
         assert_eq!(listed[0].id, "acceptEdits");
         assert_eq!(first(offers.modes.clone(), Some("none"))[0].id, "default");
     }
+
+    #[test]
+    fn a_first_check_that_ran_out_of_time_stays_checking() {
+        let info = |error: Option<String>| AgentInfo {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            ready: error.is_none(),
+            error,
+            installable: false,
+            installing: false,
+            needs_login: false,
+            modes: Vec::new(),
+            models: Vec::new(),
+        };
+        let checking = info(Some(ainkrad_protocol::api::AGENT_CHECKING.into()));
+        let list = AgentList::new(vec![checking.clone()]);
+        list.found(info(Some(format!("{TIMED_OUT} 180 s."))));
+        assert_eq!(list.list(), [checking]);
+        list.found(info(None));
+        assert!(list.list()[0].ready);
+    }
 }
 
 /// The agents a machine's hello lists, kept current by the periodic check and by installs.
@@ -321,8 +342,27 @@ pub(crate) struct AgentList {
     installs: AtomicU64,
 }
 
+/// Each configured agent as the first hello says it, before any check: not ready, "Checking…".
+pub(crate) fn checking(config: &Config) -> Vec<AgentInfo> {
+    config
+        .agents
+        .iter()
+        .map(|(id, agent)| AgentInfo {
+            id: id.clone(),
+            name: agent.name.clone(),
+            ready: false,
+            error: Some(ainkrad_protocol::api::AGENT_CHECKING.to_owned()),
+            installable: false,
+            installing: false,
+            needs_login: agent.needs_login(),
+            modes: Vec::new(),
+            models: Vec::new(),
+        })
+        .collect()
+}
+
 impl AgentList {
-    /// The list from the first check.
+    /// The list before any check ends ([`checking`]).
     pub(crate) fn new(list: Vec<AgentInfo>) -> Self {
         Self {
             list: Mutex::new(list),
@@ -362,6 +402,23 @@ impl AgentList {
             }
         }
         *list = found;
+    }
+
+    /// One agent's first check: it replaces its "Checking…". One that only ran out of time stays
+    /// "Checking…", so Core keeps what it knew: the machine is linked now, and a session starting the
+    /// same agent on a 1 GB server can slow the check past its limit (2026-12-25 walk). The next
+    /// check settles it.
+    pub(crate) fn found(&self, found: AgentInfo) {
+        if found
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(TIMED_OUT))
+        {
+            return;
+        }
+        if let Some(known) = self.lock().iter_mut().find(|known| known.id == found.id) {
+            *known = found;
+        }
     }
 
     /// Marks a missing agent `installing`; false when it isn't missing or is installing already.

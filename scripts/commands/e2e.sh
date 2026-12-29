@@ -78,7 +78,11 @@ second_config="$T/machine2/config.toml"
 awk '/^\[agents\.claude\]$/ { c = 1 } c && /^command = / { print "command = [\"/nonexistent/claude\"]"; c = 0; next } { print }' \
   "$second_config" > "$second_config.new" && mv "$second_config.new" "$second_config"
 AINKRAD_MACHINE_DIR="$T/machine2" "$A" machine run >> "$T/machine2.log" 2>&1 & second_pid=$!
-until_ 60 bash -c "\"$A\" machines --json | grep -c '\"online\": *true' | grep -q 2" || fail "the second machine didn't come online"
+# Online, and its Claude checked (a machine links before its checks): only then does "not ready" mean missing.
+second_checked() {
+  [ "$("$A" machines --json | py "any(m['name'] == 'e2e-second' and m['online'] and any(a['id'] == 'claude' and (a.get('ready') or a.get('error') not in (None, 'Checking…')) for a in m.get('agents') or []) for m in d)")" = True ]
+}
+until_ 60 second_checked || fail "the second machine didn't come online with its Claude checked"
 second_has="$("$A" machines --json | py "any(a['id'] == 'claude' and a.get('ready') for m in d if m['name'] == 'e2e-second' for a in m.get('agents') or [])")"
 [ "$second_has" = "False" ] || fail "e2e-second has Claude Code ready, so Core's pick would prove nothing"
 pass "e2e-second online, without Claude Code"

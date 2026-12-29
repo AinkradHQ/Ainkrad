@@ -298,6 +298,10 @@ pub struct Runner {
     pub update: Option<MachineUpdate>,
 }
 
+/// An agent's `error` until its first check after the machine starts: the machine links before it
+/// checks its agents. Core keeps what it knew of the agent meanwhile.
+pub const AGENT_CHECKING: &str = "Checking…";
+
 /// An agent a machine has configured, from its hello.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentInfo {

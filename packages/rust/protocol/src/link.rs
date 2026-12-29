@@ -29,7 +29,7 @@ pub const PUSH_WITHIN: Duration = Duration::from_secs(60);
 #[serde(tag = "t")]
 pub enum Up {
     /// The first frame after connecting; sent again on a live link when what it reports changed
-    /// (its slots).
+    /// (its slots, or an agent's check: a machine links before it checks its agents).
     #[serde(rename = "hello")]
     Hello {
         /// The machine's `ainkrad` version.

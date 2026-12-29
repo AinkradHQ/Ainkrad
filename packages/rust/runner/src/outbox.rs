@@ -240,22 +240,24 @@ impl Outbox {
         if let Err(e) = appended {
             tracing::warn!(session = %id, error = %e, "couldn't keep a row on disk");
         }
-        drop(disk);
-        // A failed session isn't picked up again after a restart.
+        // A failed session isn't picked up again after a restart. Marked in place under the disk lock,
+        // like `ack`: a copy saved after it let a state saved meanwhile undo `failed`.
         if let Update::State {
             state: SessionState::Failed,
             ..
         } = &row.update
         {
-            let meta = self.lock().get_mut(id).and_then(|buffer| {
+            let failed = self.lock().get_mut(id).and_then(|buffer| {
                 buffer.failed = true;
-                buffer.meta.clone()
-            });
-            if let Some(mut meta) = meta {
+                let meta = buffer.meta.as_mut()?;
                 meta.state = SessionState::Failed;
-                self.save(id, &meta);
+                Some((meta.clone(), buffer.last_seq))
+            });
+            if let Some((meta, seq)) = failed {
+                self.write_meta(id, &meta, seq);
             }
         }
+        drop(disk);
         self.wake.notify_one();
         row.seq
     }
@@ -279,6 +281,11 @@ impl Outbox {
             buffer.meta = Some(meta.clone());
             buffer.last_seq
         };
+        self.write_meta(id, meta, seq);
+    }
+
+    /// Writes `meta.json`; the caller holds the disk lock.
+    fn write_meta(&self, id: &SessionId, meta: &Meta, seq: u64) {
         let folder = self.dir.join(id.as_str());
         let written = fs::create_dir_all(&folder).and_then(|()| {
             let text = serde_json::to_string_pretty(&(meta, seq)).unwrap_or_default();
@@ -310,7 +317,7 @@ impl Outbox {
             .disk
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (remaining, meta) = {
+        let remaining = {
             let mut inner = self.lock();
             let Some(buffer) = inner.get_mut(&ack.session_id) else {
                 return;
@@ -322,16 +329,24 @@ impl Outbox {
             }
             let rows = lines(&buffer.rows);
             buffer.bytes = rows.len();
-            (rows, buffer.meta.clone())
+            rows
         };
         let path = self.dir.join(ack.session_id.as_str()).join("rows.jsonl");
         if let Err(e) = write_atomic(&path, remaining.as_bytes()) {
             tracing::warn!(session = %ack.session_id, error = %e, "couldn't drop acked rows on disk");
         }
-        drop(disk);
-        if let Some(meta) = meta {
-            self.save(&ack.session_id, &meta);
+        // meta.json keeps the last seq once rows.jsonl is empty. It is written as the session stands
+        // now, under the disk lock `save` takes too: a copy read before the rows were written could
+        // undo a state saved meanwhile (an `asking` turned back into `working` lost the open
+        // question at the next hello).
+        let current = self
+            .lock()
+            .get(&ack.session_id)
+            .and_then(|buffer| Some((buffer.meta.clone()?, buffer.last_seq)));
+        if let Some((meta, seq)) = current {
+            self.write_meta(&ack.session_id, &meta, seq);
         }
+        drop(disk);
         self.forget_if_sent(&ack.session_id);
     }
 
