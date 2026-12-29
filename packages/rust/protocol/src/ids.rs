@@ -70,6 +70,10 @@ id!(
     ProjectId, "prj"
 );
 id!(
+    /// A decision Core made: `dec_…`.
+    DecisionId, "dec"
+);
+id!(
     /// A repo of a project: `rep_…`.
     ProjectRepoId, "rep"
 );

@@ -24,6 +24,7 @@ tags:
   - name: Terminals
   - name: Hosts
   - name: Lore
+  - name: Decisions
   - name: Events
 
 paths:
@@ -2413,6 +2414,76 @@ paths:
               schema: { $ref: "#/components/schemas/NoteConflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
+  /decisions:
+    get:
+      operationId: listDecisions
+      tags: [Decisions]
+      summary: What Core chose by itself, newest first
+      description: |
+        Every choice Core makes by itself is recorded with each option it considered: rejected with a reason, or
+        scored. The facts a decision was given stay in Core.
+      parameters:
+        - { name: kind, in: query, schema: { type: string }, description: "Only this kind, like session.machine" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Decision" } }
+              example:
+                - id: "dec_01JF8Z…"
+                  at: "2026-12-29T10:00:00Z"
+                  kind: session.machine
+                  subject: "ses_01JF8Z…"
+                  mode: shadow
+                  decider: rules
+                  chosen: "dev_01JF8Z…"
+                  candidates:
+                    - { id: "dev_01JF8Z…", label: build-box, scores: [{ name: free_slots, value: 2 }, { name: ran_project, value: 1 }] }
+                    - { id: "dev_01JF90…", label: lab-pi, rejected: "It is offline" }
+                  agrees: true
+                  expected: "dev_01JF8Z…"
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /decision-kinds:
+    get:
+      operationId: listDecisionKinds
+      tags: [Decisions]
+      summary: The kinds of decision Core makes, and how each runs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/DecisionKind" } }
+              example: [{ id: session.machine, title: "Which machine an AI Session runs on", mode: shadow }]
+
+  /decision-kinds/{id}:
+    patch:
+      operationId: updateDecisionKind
+      tags: [Decisions]
+      summary: Make a kind of decision run in shadow or live
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, example: session.machine }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { $ref: "#/components/schemas/DecisionMode" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecisionKind" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
   /events:
     get:
       operationId: listEvents
@@ -2913,7 +2984,7 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            decision.made (data: Decision), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
@@ -3216,6 +3287,52 @@ components:
           required: [body]
           properties:
             body: { type: string }
+    DecisionMode:
+      type: string
+      enum: [shadow, live]
+      description: "shadow: the code from before still chooses, and the decision is recorded beside it with whether the two agree. live: the decision is what happens"
+    DecisionKind:
+      type: object
+      required: [id, title, mode]
+      properties:
+        id: { type: string, example: session.machine }
+        title: { type: string, description: "What it decides, for people" }
+        mode: { $ref: "#/components/schemas/DecisionMode" }
+    DecisionCandidate:
+      type: object
+      required: [id, label]
+      description: "One option as a decision saw it: rejected with a reason, or scored"
+      properties:
+        id: { type: string }
+        label: { type: string }
+        rejected: { type: string, description: "Why a rule took it out, in one sentence. Absent: it was scored" }
+        scores:
+          type: array
+          description: "In order of weight: the first decides, the next breaks ties. Higher wins"
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: { type: string, example: free_slots }
+              value: { type: integer, format: int64 }
+    Decision:
+      type: object
+      required: [id, at, kind, mode, decider, candidates]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        kind: { type: string, example: session.machine }
+        subject: { type: string, description: "What it was made for, like the AI Session's id" }
+        mode: { $ref: "#/components/schemas/DecisionMode" }
+        decider: { type: string, description: "rules (Core's rules and scores) or human (the person asked for the option)" }
+        chosen: { type: string, description: "The chosen candidate's id. Absent: every option was ruled out" }
+        blocked: { type: string, description: "Why nothing could be chosen" }
+        candidates:
+          type: array
+          description: "Every option in the order it was considered"
+          items: { $ref: "#/components/schemas/DecisionCandidate" }
+        agrees: { type: boolean, description: "In shadow: whether the code from before chose the same" }
+        expected: { type: string, description: "In shadow: what the code from before chose" }
     LoreSettings:
       type: object
       required: [ai_access]

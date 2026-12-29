@@ -1,0 +1,265 @@
+//! Which machine an AI Session runs on: the one the person asked for, else among the online
+//! machines with the agent ready and no update waiting, the one with the most free slots, then
+//! one that ran the project before (its repos are there already).
+
+use ainkrad_decide::{Candidate, Choice, Ranking, Rules};
+use laravel::db;
+use serde::{Deserialize, Serialize};
+
+use super::Kind;
+use crate::hub::Hub;
+use crate::models::{Device, Kind as DeviceKind, Session, State};
+
+/// The kind.
+pub const KIND: Kind = Kind {
+    id: "session.machine",
+    title: "Which machine an AI Session runs on",
+    rules: 1,
+    again: |facts| Some(decide(&serde_json::from_value(facts.clone()).ok()?).1),
+};
+
+/// What the decision is given.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Facts {
+    /// The agent the session runs.
+    pub agent: String,
+    /// The machine the person asked for.
+    pub asked: Option<String>,
+    /// Every machine that hasn't been removed.
+    pub machines: Vec<Machine>,
+}
+
+/// One machine as the decision sees it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    pub online: bool,
+    /// The session's agent is installed and ready on it.
+    pub agent_ready: bool,
+    /// Outdated, or waiting for a quiet moment to update: a new session would keep it waiting.
+    pub needs_update: bool,
+    /// Its slots less the sessions busy on it.
+    pub free_slots: i64,
+    /// A session of the project ran on it.
+    pub ran_project: bool,
+}
+
+impl Choice for Machine {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn label(&self) -> &str {
+        &self.name
+    }
+}
+
+/// Decides, and says who did: `human` when the person asked for a machine, else `rules`.
+pub fn decide(facts: &Facts) -> (&'static str, Ranking) {
+    let Some(asked) = &facts.asked else {
+        return ("rules", rules(&facts.agent).rank(&facts.machines));
+    };
+    let candidates: Vec<Candidate> = (facts.machines.iter())
+        .map(|machine| Candidate {
+            id: machine.id.clone(),
+            label: machine.name.clone(),
+            rejected: None,
+            scores: vec![],
+        })
+        .collect();
+    let chosen = candidates
+        .iter()
+        .any(|machine| &machine.id == asked)
+        .then(|| asked.clone());
+    let blocked = chosen
+        .is_none()
+        .then(|| "That machine was removed. Pick another one.".to_owned());
+    (
+        "human",
+        Ranking {
+            chosen,
+            blocked,
+            candidates,
+        },
+    )
+}
+
+fn rules(agent: &str) -> Rules<Machine> {
+    let not_ready = format!("{agent} isn't ready on it");
+    Rules::new()
+        .filter(
+            "No machine is online. Join one, or start one that has joined.",
+            |machine: &Machine| (!machine.online).then(|| "It is offline".to_owned()),
+        )
+        .filter(
+            format!("No online machine has {agent} ready. Install it on one in Machines."),
+            move |machine| (!machine.agent_ready).then(|| not_ready.clone()),
+        )
+        .filter(
+            format!("Every machine with {agent} needs an update first. Update one in Machines."),
+            |machine| {
+                machine
+                    .needs_update
+                    .then(|| "It needs an update first".to_owned())
+            },
+        )
+        .score("free_slots", |machine| machine.free_slots)
+        .score("ran_project", |machine| i64::from(machine.ran_project))
+}
+
+/// The facts for a session of `agent` on `project`, with the machines they are about.
+pub async fn facts(
+    hub: &Hub,
+    asked: Option<String>,
+    agent: &str,
+    project: &str,
+) -> laravel::Result<(Facts, Vec<Device>)> {
+    let runners = Device::query()
+        .filter(Device::kind.eq(DeviceKind::Runner) & Device::revoked_at.is_null())
+        .get()
+        .await?;
+    let ids: Vec<String> = runners.iter().map(|runner| runner.id.clone()).collect();
+    let busy = Session::query()
+        .filter(Session::runner_id.is_in(&ids) & Session::state.is_in(State::BUSY))
+        .get()
+        .await?;
+    let ran: Vec<String> = db::table("sessions")
+        .filter(db::col("runner_id").is_in(&ids) & db::col("project_id").eq(project))
+        .pluck("runner_id")
+        .await?;
+    let machines = (runners.iter())
+        .map(|runner| {
+            let held = busy
+                .iter()
+                .filter(|session| session.runner_id == runner.id)
+                .count();
+            Machine {
+                id: runner.id.clone(),
+                name: runner.name.clone(),
+                online: hub.online(&runner.id),
+                agent_ready: runner
+                    .to_runner(true)
+                    .agents
+                    .iter()
+                    .any(|info| info.id == agent && info.ready),
+                needs_update: runner.outdated() || runner.waits_to_update(),
+                free_slots: i64::from(runner.slots.unwrap_or(1))
+                    - i64::try_from(held).unwrap_or(i64::MAX),
+                ran_project: ran.contains(&runner.id),
+            }
+        })
+        .collect();
+    Ok((
+        Facts {
+            agent: agent.to_owned(),
+            asked,
+            machines,
+        },
+        runners,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(name: &str, free_slots: i64) -> Machine {
+        Machine {
+            id: format!("dev_{name}"),
+            name: name.into(),
+            online: true,
+            agent_ready: true,
+            needs_update: false,
+            free_slots,
+            ran_project: false,
+        }
+    }
+
+    fn facts(machines: Vec<Machine>) -> Facts {
+        Facts {
+            agent: "claude".into(),
+            asked: None,
+            machines,
+        }
+    }
+
+    #[test]
+    fn the_most_free_slots_win_then_the_machine_that_knows_the_project() {
+        let knows = Machine {
+            ran_project: true,
+            ..machine("b", 2)
+        };
+        let (decider, ranking) = decide(&facts(vec![machine("a", 1), knows, machine("c", 2)]));
+        assert_eq!(
+            (decider, ranking.chosen.as_deref()),
+            ("rules", Some("dev_b"))
+        );
+    }
+
+    #[test]
+    fn each_rule_that_leaves_no_machine_says_what_to_do() {
+        let offline = Machine {
+            online: false,
+            ..machine("a", 1)
+        };
+        let no_agent = Machine {
+            agent_ready: false,
+            ..machine("a", 1)
+        };
+        let outdated = Machine {
+            needs_update: true,
+            ..machine("a", 1)
+        };
+        let said = |machines| decide(&facts(machines)).1.blocked.unwrap_or_default();
+        assert_eq!(
+            said(vec![]),
+            "No machine is online. Join one, or start one that has joined."
+        );
+        assert_eq!(
+            said(vec![offline]),
+            "No machine is online. Join one, or start one that has joined."
+        );
+        assert_eq!(
+            said(vec![no_agent]),
+            "No online machine has claude ready. Install it on one in Machines."
+        );
+        assert_eq!(
+            said(vec![outdated]),
+            "Every machine with claude needs an update first. Update one in Machines."
+        );
+    }
+
+    #[test]
+    fn a_machine_the_person_asked_for_is_taken_even_offline() {
+        let offline = Machine {
+            online: false,
+            ..machine("a", 0)
+        };
+        let asked = Facts {
+            asked: Some("dev_a".into()),
+            ..facts(vec![offline, machine("b", 5)])
+        };
+        let (decider, ranking) = decide(&asked);
+        assert_eq!(
+            (decider, ranking.chosen.as_deref()),
+            ("human", Some("dev_a"))
+        );
+        let gone = Facts {
+            asked: Some("dev_x".into()),
+            ..facts(vec![machine("b", 5)])
+        };
+        assert_eq!(
+            decide(&gone).1.blocked.as_deref(),
+            Some("That machine was removed. Pick another one.")
+        );
+    }
+
+    #[test]
+    fn recorded_facts_decide_the_same_again() {
+        let facts = facts(vec![machine("a", 1), machine("b", 3)]);
+        let again = serde_json::to_value(&facts)
+            .ok()
+            .and_then(|recorded| (KIND.again)(&recorded));
+        assert_eq!(again, Some(decide(&facts).1));
+    }
+}

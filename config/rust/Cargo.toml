@@ -4,7 +4,7 @@
 # rust-toolchain.toml beside it pins Rust: `ak` and CI apply it through RUSTUP_TOOLCHAIN.
 [workspace]
 resolver = "3"
-members = ["../../apps/cli", "../../packages/rust/lore", "../../packages/rust/protocol", "../../packages/rust/redact", "../../packages/rust/runner", "../../packages/rust/update"]
+members = ["../../packages/rust/decide", "../../apps/cli", "../../packages/rust/lore", "../../packages/rust/protocol", "../../packages/rust/redact", "../../packages/rust/runner", "../../packages/rust/update"]
 
 [workspace.package]
 version = "0.1.1"

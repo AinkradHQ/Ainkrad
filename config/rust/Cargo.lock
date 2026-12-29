@@ -38,6 +38,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ainkrad-decide"
+version = "0.1.1"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "ainkrad-lore"
 version = "0.1.1"
 dependencies = [
@@ -48,6 +55,7 @@ dependencies = [
 name = "ainkrad-protocol"
 version = "0.1.1"
 dependencies = [
+ "ainkrad-decide",
  "jiff",
  "serde",
  "serde_json",
