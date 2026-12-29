@@ -244,7 +244,7 @@ extension TerminalsModel {
         guard !looking else { return }
         bells[id] = .now
         if focus, inFront() {
-            focusToast = FocusToast(id: id, words: t.bellWords)
+            focusToast = FocusToast(id: id, words: t.bellWords(lastLine(id)))
             toastTimer?.cancel()
             toastTimer = Task { [weak self] in
                 // Its toast has a button ("Show"): it stays as long as any toast with one.
@@ -254,6 +254,6 @@ extension TerminalsModel {
             }
             return
         }
-        if Prefs.terminalBell.read(defaults) { notifyBell(t) }
+        if Prefs.terminalBell.read(defaults) { notifyBell(TerminalBell(id: id, words: t.bellWords(lastLine(id)))) }
     }
 }

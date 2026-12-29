@@ -165,6 +165,15 @@ pub struct TerminalLine {
     /// offer Resume. Never stored.
     #[serde(default)]
     pub paused: bool,
+    /// The CPU its processes use, in percent of one core, when its machine says. Never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<u32>,
+    /// Their memory in use in MB, when its machine says. Never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u32>,
+    /// When it last printed, since Core started relaying it. Never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_at: Option<Timestamp>,
 }
 
 /// A text frame from Core on the attach socket.

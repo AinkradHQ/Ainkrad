@@ -78,6 +78,9 @@ fn main() {
                 out.flush().unwrap();
                 std::process::exit(1);
             }
+            "spin" => loop {
+                std::hint::spin_loop();
+            },
             "hang" => loop {
                 std::thread::park();
             },

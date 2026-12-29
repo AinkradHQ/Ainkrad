@@ -73,6 +73,12 @@ struct Live {
     sizer: Option<u64>,
     viewers: HashMap<u64, Viewer>,
     last_line: Option<String>,
+    /// What its processes use, as its machine last said: CPU in percent of one core, memory in
+    /// MB; never stored.
+    cpu: Option<u32>,
+    memory_mb: Option<u32>,
+    /// When it last printed; never stored.
+    output_at: Option<laravel::time::Timestamp>,
     /// The last output, input or attach.
     active: Instant,
     /// Idle and told it closes.
@@ -118,6 +124,9 @@ impl Relay {
             sizer: None,
             viewers: HashMap::new(),
             last_line: None,
+            cpu: None,
+            memory_mb: None,
+            output_at: None,
             active: Instant::now(),
             warned,
         });
@@ -182,6 +191,7 @@ impl Relay {
             return false;
         };
         live.active = Instant::now();
+        live.output_at = Some(laravel::time::Timestamp::now());
         live.viewers
             .retain(|_, viewer| viewer.deliver(offset, data.clone()));
         true
@@ -248,7 +258,7 @@ impl Relay {
             .flatten()
     }
 
-    /// A new last line or shell title, either kept until the next; says the row's state to
+    /// A new last line, shell title or usage, each kept until the next; says the row's state to
     /// `GET /terminals/lines`. `false` for a terminal Core doesn't relay.
     pub fn status(&self, id: &str, line: term::Line) -> bool {
         let mut terms = self.lock();
@@ -258,6 +268,8 @@ impl Relay {
         live.last_line = line.text.or(live.last_line.take());
         live.title = line.title.or(live.title.take());
         live.paused = line.paused.unwrap_or(live.paused);
+        live.cpu = line.cpu.or(live.cpu);
+        live.memory_mb = line.memory_mb.or(live.memory_mb);
         let _ = self.lines.send(live.line(id));
         true
     }
@@ -300,7 +312,9 @@ impl Relay {
         let terms = self.lock();
         let now = (terms.iter())
             .map(|(id, live)| live.line(id))
-            .filter(|line| line.text.is_some() || line.shell_title.is_some())
+            .filter(|line| {
+                line.text.is_some() || line.shell_title.is_some() || line.memory_mb.is_some()
+            })
             .collect();
         (now, self.lines.subscribe())
     }
@@ -369,6 +383,9 @@ impl Live {
             text: self.last_line.clone(),
             shell_title: self.shell_title(),
             paused: self.paused,
+            cpu: self.cpu,
+            memory_mb: self.memory_mb,
+            output_at: self.output_at,
         }
     }
 
@@ -419,5 +436,37 @@ impl Viewer {
         };
         self.next = Some(end);
         self.queue.try_send(out).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row's usage stays until its machine says a new one, and its output time comes from Core.
+    #[tokio::test]
+    async fn a_row_keeps_its_usage_and_says_when_it_last_printed() {
+        let relay = Relay {
+            terms: Mutex::new(HashMap::new()),
+            kept: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            lines: broadcast::channel(LINES_BACKLOG).0,
+        };
+        relay.track("trm_1", "dev_1", (80, 24), false, false);
+        let usage = |cpu, memory_mb| term::Line {
+            term_id: "trm_1".to_owned().into(),
+            text: None,
+            title: None,
+            paused: None,
+            cpu,
+            memory_mb,
+        };
+        assert!(relay.status("trm_1", usage(Some(40), Some(120))));
+        assert!(relay.status("trm_1", usage(Some(3), None)));
+        assert!(relay.output("trm_1", 0, Bytes::from_static(b"hi")));
+        let (now, _) = relay.lines();
+        let row = &now[0];
+        assert_eq!((row.cpu, row.memory_mb), (Some(3), Some(120)));
+        assert!(row.output_at.is_some());
     }
 }

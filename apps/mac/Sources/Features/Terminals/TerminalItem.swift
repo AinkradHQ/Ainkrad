@@ -51,7 +51,8 @@ enum TerminalState: Equatable, Sendable {
     var isEnded: Bool { if case .ended = self { true } else { false } }
 }
 
-/// One terminal, as every list shows it (the `terminals` table, plus its last plain line).
+/// One terminal, as every list shows it (the `terminals` table). Its live last line and usage stay in
+/// `TerminalLines`, read only where shown, so a printing terminal doesn't rebuild every row.
 struct TerminalItem: Identifiable, Equatable, Sendable {
     let id: String
     var machineID: String
@@ -59,8 +60,6 @@ struct TerminalItem: Identifiable, Equatable, Sendable {
     var folder: TerminalFolder
     var branch: String?
     var state: TerminalState
-    /// The last line it printed, without colours: the list's live strip.
-    var lastLine: String
     /// Why it couldn't start, for a person.
     var error: String?
     /// Idle and unwatched: Core closes it at this time unless someone uses it.
@@ -72,7 +71,41 @@ struct TerminalItem: Identifiable, Equatable, Sendable {
 
 extension TerminalItem {
     /// What a bell says, in a notification and in Focus's toast: "harbor-web rang · ✓ 54 tests passed".
-    var bellWords: String { lastLine.isEmpty ? "\(title) rang" : "\(title) rang · \(lastLine)" }
+    func bellWords(_ lastLine: String) -> String { lastLine.isEmpty ? "\(title) rang" : "\(title) rang · \(lastLine)" }
+}
+
+/// A terminal rang its bell where no one looks at it: a notification says so.
+struct TerminalBell: Equatable, Sendable {
+    let id: String
+    /// "harbor-web rang · ✓ 54 tests passed".
+    let words: String
+}
+
+/// What a running terminal's row says about it: "Active now · CPU 12% · 340 MB".
+enum TerminalUsageWords {
+    /// Empty until its machine says anything.
+    static func of(_ usage: TerminalUsage?, now: Date) -> String {
+        guard let usage else { return "" }
+        var parts: [String] = []
+        if let at = usage.activeAt { parts.append(activity(at, now: now)) }
+        if let cpu = usage.cpu { parts.append("CPU \(cpu)%") }
+        if let mb = usage.memoryMB { parts.append(memory(mb)) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Active now" within a minute of its last output, then "Quiet for 12 min", "Quiet for 3 h", "Quiet for 2 d".
+    static func activity(_ at: Date, now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(at) / 60)
+        guard minutes >= 1 else { return "Active now" }
+        let span = minutes < 60 ? "\(minutes) min" : minutes < 1440 ? "\(minutes / 60) h" : "\(minutes / 1440) d"
+        return "Quiet for \(span)"
+    }
+
+    /// "340 MB", "1.2 GB", "<1 MB".
+    static func memory(_ mb: Int) -> String {
+        if mb < 1 { return "<1 MB" }
+        return mb < 1024 ? "\(mb) MB" : String(format: "%.1f GB", Double(mb) / 1024)
+    }
 }
 
 /// A machine as the terminals list groups by it.
@@ -169,15 +202,19 @@ enum TerminalList {
     }
 
     /// Terminals grouped under their machines, in the machines' order, oldest first inside each (so ⌘1…⌘9 stay put).
-    /// Only matches of `query` (name, last line, folder or machine); a machine with none is left out.
-    static func groups(_ terminals: [TerminalItem], machines: [TerminalMachine], query: String = "") -> [Group] {
+    /// Only matches of `query` (name, last line, folder or machine); a machine with none is left out. `lastLine` is
+    /// asked only while there is a query.
+    static func groups(
+        _ terminals: [TerminalItem], machines: [TerminalMachine], query: String = "",
+        lastLine: (String) -> String = { _ in "" }
+    ) -> [Group] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return machines.compactMap { machine in
             let own = terminals.filter { t in
                 t.machineID == machine.id
                     && (q.isEmpty
-                        || [t.title, t.lastLine, t.folder.label, machine.name].joined(separator: " ").lowercased()
-                            .contains(q))
+                        || [t.title, lastLine(t.id), t.folder.label, machine.name].joined(separator: " ")
+                            .lowercased().contains(q))
             }
             return own.isEmpty ? nil : Group(machine: machine, terminals: own.sorted { $0.startedAt < $1.startedAt })
         }
