@@ -2451,9 +2451,9 @@ paths:
         it answered). A turn is indexed just after it ends, so a running turn isn't found yet. `q` is read as a web
         search (`websearch_to_tsquery`, English stemming: words, "quoted phrases", `-word`, `or`). The person's own
         words rank over the agent's, the agent's over tool calls, then the newest first. Once the local model is
-        ready (`GET /brain`), prompts and agent messages that mean what `q` says match too, even with none of its
-        words, and the two lists are mixed by place (reciprocal rank fusion, the best 50 of each): a message both
-        find comes first. `snippet` is the part that matched, on one line (the message's start when only its
+        ready (`GET /brain`), the prompts and agent messages nearest to what `q` means match too, even with none of
+        its words (only those about as near as the nearest one, and none when nothing is near), and the two lists
+        are mixed by place (reciprocal rank fusion, the best 50 of each): a message both find comes first. `snippet` is the part that matched, on one line (the message's start when only its
         meaning matched); `ranges` cover the matched words. A deleted session's rows are left out until it is
         restored.
       parameters:

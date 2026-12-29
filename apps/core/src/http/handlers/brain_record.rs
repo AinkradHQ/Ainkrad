@@ -3,7 +3,7 @@
 use ainkrad_protocol::api;
 use laravel::prelude::*;
 
-use crate::brain::record;
+use crate::brain::{record, search};
 use crate::models::Session;
 
 #[laravel::query]
@@ -44,7 +44,7 @@ pub async fn show(Query(input): Query<Status>) -> laravel::Result<Json<api::Brai
 
 /// `GET /api/brain/record?q&project&limit`.
 pub async fn search(Query(input): Query<Search>) -> laravel::Result<Json<Vec<api::RecordHit>>> {
-    let hits = record::search(&input.q, input.project.as_deref(), input.limit).await?;
+    let hits = search::hits(&input.q, input.project.as_deref(), input.limit).await?;
     Ok(Json(hits))
 }
 
@@ -60,6 +60,6 @@ pub async fn search_for_session(
         Some(session) if !input.everywhere => Some(session.project_id),
         _ => None,
     };
-    let hits = record::search(&input.q, project.as_deref(), input.limit).await?;
+    let hits = search::hits(&input.q, project.as_deref(), input.limit).await?;
     Ok(Json(hits))
 }

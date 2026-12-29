@@ -4,9 +4,13 @@
 //! (about 470 MB) are downloaded once from Hugging Face, at a pinned revision and checked against
 //! their hashes, into `storage/models`.
 //!
-//! The vectors live in `brain_record.embedding`, a pgvector column that [`start`] adds once the
-//! server's Postgres has the extension (`ainkrad core install` adds it; Core's own role may not).
-//! Without the extension or the model, search goes by words only.
+//! The vectors live in `brain_meaning`, a table with a pgvector column that [`start`] makes once
+//! the server's Postgres has the extension (`ainkrad core install` adds it; Core's own role may
+//! not). Without the extension or the model, search goes by words only.
+//!
+//! That table is kept out of the backups (`crate::backups`), and a restore loads only what Core
+//! owns: a backup must restore on a server without the extension too, and Core's role can't put
+//! the extension back. The vectors are made again from the record after a restore.
 
 use std::fs;
 use std::io::Write;
@@ -54,8 +58,8 @@ static STARTING: Mutex<()> = Mutex::const_new(());
 
 /// The loaded model.
 pub struct Meaning {
-    /// Its name, kept on every row it made a vector for: another model's vectors aren't compared
-    /// with its own, and are made again.
+    /// Its name, kept with every vector it made: another model's vectors aren't compared with
+    /// its own, and are made again.
     pub name: &'static str,
     model: Model,
 }
@@ -83,12 +87,12 @@ enum Kind {
 /// The model, once it is loaded and this database holds its vectors.
 pub async fn ready() -> laravel::Result<Option<&'static Meaning>> {
     match LOADED.get() {
-        Some(meaning) if column().await? => Ok(Some(meaning)),
+        Some(meaning) if table().await? => Ok(Some(meaning)),
         _ => Ok(None),
     }
 }
 
-/// Makes the record searchable by meaning, if it can be: adds the vector column once Postgres
+/// Makes the record searchable by meaning, if it can be: makes the vectors' table once Postgres
 /// has pgvector, and loads the model (downloading it the first time). Safe to call again: it
 /// goes on from what is missing, and a second call waits for the first.
 pub async fn start() -> laravel::Result<()> {
@@ -97,17 +101,23 @@ pub async fn start() -> laravel::Result<()> {
     if wanted.is_empty() || ready().await?.is_some() {
         return Ok(());
     }
-    if !column().await? {
+    if !table().await? {
         let added = async {
             db::query!("CREATE EXTENSION IF NOT EXISTS vector")
                 .statement()
                 .await?;
-            db::query!("ALTER TABLE brain_record ADD COLUMN IF NOT EXISTS embedding halfvec(384)")
-                .statement()
-                .await
+            db::query!(
+                "CREATE TABLE IF NOT EXISTS brain_meaning (
+                   session_id text, seq bigint, origin text,
+                   model text NOT NULL, embedding halfvec(384) NOT NULL,
+                   PRIMARY KEY (session_id, seq, origin),
+                   FOREIGN KEY (session_id, seq, origin) REFERENCES brain_record ON DELETE CASCADE)"
+            )
+            .statement()
+            .await
         };
         if let Err(error) = added.await {
-            tracing::warn!(%error, "search by meaning is off: Postgres has no pgvector extension (sudo ainkrad core install adds it)");
+            tracing::warn!(%error, "search by meaning is off: the database has no pgvector extension yet (sudo ainkrad core install adds it)");
             return Ok(());
         }
     }
@@ -244,13 +254,10 @@ pub fn literal(vector: &[f32]) -> String {
 }
 
 /// This database's record has the vector column.
-async fn column() -> laravel::Result<bool> {
-    let found = db::query!(
-        "SELECT count(*) FROM information_schema.columns
-         WHERE table_schema = current_schema() AND table_name = 'brain_record' AND column_name = 'embedding'"
-    )
-    .scalar::<i64>()
-    .await?;
+async fn table() -> laravel::Result<bool> {
+    let found = db::query!("SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'brain_meaning'")
+        .scalar::<i64>()
+        .await?;
     Ok(found > Some(0))
 }
 

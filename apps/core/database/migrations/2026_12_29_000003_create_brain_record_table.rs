@@ -5,9 +5,9 @@ use laravel::db::AnyTransaction;
 /// starts at and `through` the last one it covers; a session's highest `through` is where
 /// indexing goes on. A prompt with pasted parts is two rows of one `seq`: what was typed, and
 /// what was pasted. Search is a stored `tsvector` in which the person's own words weigh most,
-/// then the agent's, with a GIN index. The vector that searches by meaning (`embedding`) isn't
-/// made here: it needs the pgvector extension, which a server may gain later, so
-/// `crate::brain::meaning` adds the column when it can.
+/// then the agent's, with a GIN index. The vectors that search by meaning aren't made here: they
+/// need the pgvector extension, which a server may gain later, so `crate::brain::meaning` makes
+/// their table (`brain_meaning`) when it can.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("brain_record", |table| {
@@ -21,8 +21,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.timestamp("at");
             // At most 100 000 characters: a tsvector holds at most 1 MB.
             table.text("body");
-            // The model that made the row's vector; NULL until it has one.
-            table.string("model").nullable();
             // A typed row that says again what an earlier session's typed row said: that row.
             table.string("repeats_session_id").nullable();
             table.big_integer("repeats_seq").nullable();

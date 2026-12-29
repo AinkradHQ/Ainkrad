@@ -3,8 +3,8 @@
 //! In order, each step only if the one before succeeded: pg_restore must be able to read the file;
 //! nothing may be using the database (Core answering on its port, or any other connection); a fresh
 //! safety backup of the database as it is now; then the backup is loaded in ONE transaction:
-//! `DROP SCHEMA public CASCADE`, the backup's SQL from `pg_restore --file=-`, and `COMMIT` written
-//! only once pg_restore exited cleanly. Any failure rolls the whole transaction back, so the
+//! `DROP SCHEMA public CASCADE`, the backup's SQL for that schema from `pg_restore --file=-`, and
+//! `COMMIT` written only once pg_restore exited cleanly. Any failure rolls the whole transaction back, so the
 //! database is either the backup or exactly what it was.
 //!
 //! Dropping the schema rather than `pg_restore --clean`: `--clean` drops only what is in the
@@ -12,6 +12,10 @@
 //! fail on them as Core starts. Dropping `public` needs Core's database role to own the database
 //! (PostgreSQL 15 and later give `public` to the database's owner), as `ainkrad core install`
 //! sets it up.
+//!
+//! Only what is in `public` is loaded, which is all Core has. An extension in the backup isn't:
+//! Core's role may not create one (pgvector, which `ainkrad core install` adds as Postgres's
+//! superuser and `ainkrad core restore` puts back, since dropping `public` drops it too).
 //!
 //! A backup with large objects is refused: pg_restore writes them in their own transactions, so
 //! the one-transaction promise wouldn't hold. Core stores none.
@@ -133,7 +137,7 @@ async fn load(plan: &Restore, url: &str, file: &Path) -> Result<(), String> {
     let (url, password) = split_url(url)?;
     let pg_restore = &plan.backups.pg_restore;
     let mut reader = tokio::process::Command::new(pg_restore)
-        .args(["--no-owner", "--no-acl", "--file=-"])
+        .args(["--no-owner", "--no-acl", "--schema=public", "--file=-"])
         .arg(file)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

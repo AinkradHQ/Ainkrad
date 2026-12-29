@@ -6,3 +6,4 @@
 
 pub mod meaning;
 pub mod record;
+pub mod search;

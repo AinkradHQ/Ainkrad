@@ -20,7 +20,6 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
 use super::meaning::{self, literal};
-use crate::lore::search::{START, STOP, marked};
 use crate::session_updates::{self, PAGE};
 
 /// The most characters of a row that are kept (its migration: a tsvector holds 1 MB).
@@ -31,12 +30,6 @@ const ANSWER: usize = 400;
 const READ: usize = 1000;
 /// Rows given their vector at a time.
 const BATCH: i64 = 16;
-/// The best matches kept from each side, by words and by meaning, before the two are mixed.
-const POOL: i64 = 50;
-/// How far (cosine distance) a row may be from a search and still match by meaning. Measured on
-/// the owner's own turns with e5-small (2026-12-29): half of all unrelated pairs were 0.19 apart
-/// and 99 in 100 were beyond this, while a text and its own rewording were within 0.08.
-const FAR: f64 = 0.11;
 /// How close a typed row must be to an earlier session's to say the same again. Same measure:
 /// rewordings of one instruction were within this, different instructions beyond.
 const SAME: f64 = 0.07;
@@ -316,9 +309,10 @@ pub async fn read() -> laravel::Result<()> {
     let name = model.name;
     loop {
         let rows = db::query!(
-            "SELECT session_id, seq, at, origin, body FROM brain_record
-             WHERE origin IN ('typed', 'agent') AND model IS DISTINCT FROM {name}
-             ORDER BY at, session_id, seq LIMIT {BATCH}"
+            "SELECT r.session_id, r.seq, r.at, r.origin, r.body
+             FROM brain_record r LEFT JOIN brain_meaning m USING (session_id, seq, origin)
+             WHERE r.origin IN ('typed', 'agent') AND m.model IS DISTINCT FROM {name}
+             ORDER BY r.at, r.session_id, r.seq LIMIT {BATCH}"
         )
         .select_as::<Unread>()
         .await?;
@@ -332,21 +326,24 @@ pub async fn read() -> laravel::Result<()> {
             let (session_id, seq, origin, at) = (&row.session_id, row.seq, &row.origin, row.at);
             let vector = literal(&vector);
             db::query!(
-                "UPDATE brain_record
-                 SET embedding = {vector}::halfvec, model = {name}, repeats_session_id = NULL, repeats_seq = NULL
-                 WHERE session_id = {session_id} AND seq = {seq} AND origin = {origin}"
+                "INSERT INTO brain_meaning (session_id, seq, origin, model, embedding)
+                 VALUES ({session_id}, {seq}, {origin}, {name}, {vector}::halfvec)
+                 ON CONFLICT (session_id, seq, origin) DO UPDATE SET model = EXCLUDED.model, embedding = EXCLUDED.embedding"
             )
-            .update()
+            .statement()
             .await?;
+            // ponytail: an exact scan of every typed row for each new one, like the search. Give
+            // `brain_meaning.embedding` an HNSW index once the record is large enough for this to show.
             if row.origin == "typed" && row.body.split_whitespace().count() >= WORDS {
                 db::query!(
-                    "UPDATE brain_record r SET repeats_session_id = e.session_id, repeats_seq = e.seq
-                     FROM (SELECT e.session_id, e.seq
-                           FROM brain_record e JOIN sessions s ON s.id = e.session_id
-                           WHERE e.origin = 'typed' AND e.model = {name} AND e.session_id <> {session_id}
-                             AND e.at <= {at} AND s.deleted_at IS NULL
-                             AND e.embedding <=> {vector}::halfvec <= {SAME}
-                           ORDER BY e.embedding <=> {vector}::halfvec LIMIT 1) e
+                    "UPDATE brain_record r SET (repeats_session_id, repeats_seq) = (
+                       SELECT m.session_id, m.seq
+                       FROM brain_meaning m JOIN brain_record e USING (session_id, seq, origin)
+                            JOIN sessions s ON s.id = m.session_id
+                       WHERE m.origin = 'typed' AND m.model = {name} AND m.session_id <> {session_id}
+                         AND e.at <= {at} AND s.deleted_at IS NULL
+                         AND m.embedding <=> {vector}::halfvec <= {SAME}
+                       ORDER BY m.embedding <=> {vector}::halfvec LIMIT 1)
                      WHERE r.session_id = {session_id} AND r.seq = {seq} AND r.origin = 'typed'"
                 )
                 .update()
@@ -354,107 +351,6 @@ pub async fn read() -> laravel::Result<()> {
             }
         }
     }
-}
-
-#[derive(db::FromRow)]
-struct Hit {
-    session_id: String,
-    session_title: String,
-    project_id: String,
-    seq: i64,
-    at: Timestamp,
-    origin: String,
-    snippet: String,
-}
-
-/// What was said in AI Sessions that matches `q`, best first. By words `q` is read as a web
-/// search, the person's own words over the agent's over tool calls, then the newest. With the
-/// model, rows that mean what `q` says match too, and the two lists are mixed by place
-/// (reciprocal rank fusion): a row both find comes first. In one project with `project`.
-/// Deleted sessions are left out.
-pub async fn search(
-    q: &str,
-    project: Option<&str>,
-    limit: u64,
-) -> laravel::Result<Vec<api::RecordHit>> {
-    let limit = i64::try_from(limit).unwrap_or(100);
-    let options = format!("StartSel={START},StopSel={STOP}");
-    // In both, the tsquery is written inline (not in a CTE) so the planner matches it to the GIN
-    // index. The vector side reads every row of the model: exact, and fast enough without an
-    // index (0.3 s over 300 000 rows, the 2026-12-29 spike).
-    let hits = match meaning::ready().await? {
-        Some(model) => {
-            let (name, vector) = (model.name, literal(&model.query(q).await?));
-            db::query!(
-                "WITH words AS (
-                   SELECT r.session_id, r.seq, r.origin,
-                          row_number() OVER (ORDER BY ts_rank(r.search, websearch_to_tsquery('english', {q})) DESC, r.at DESC) AS place
-                   FROM brain_record r JOIN sessions s ON s.id = r.session_id
-                   WHERE r.search @@ websearch_to_tsquery('english', {q})
-                     AND s.deleted_at IS NULL
-                     AND ({project}::text IS NULL OR s.project_id = {project})
-                   ORDER BY place LIMIT {POOL}),
-                 meant AS (
-                   SELECT r.session_id, r.seq, r.origin,
-                          row_number() OVER (ORDER BY r.embedding <=> {vector}::halfvec, r.at DESC) AS place
-                   FROM brain_record r JOIN sessions s ON s.id = r.session_id
-                   WHERE r.model = {name} AND r.embedding <=> {vector}::halfvec <= {FAR}
-                     AND s.deleted_at IS NULL
-                     AND ({project}::text IS NULL OR s.project_id = {project})
-                   ORDER BY place LIMIT {POOL}),
-                 best AS (
-                   SELECT session_id, seq, origin, sum(1.0 / (60 + place)) AS score
-                   FROM (SELECT * FROM words UNION ALL SELECT * FROM meant) found
-                   GROUP BY session_id, seq, origin)
-                 SELECT r.session_id, s.title AS session_title, s.project_id, r.seq, r.at, r.origin,
-                        ts_headline('english', r.body, websearch_to_tsquery('english', {q}), {options}) AS snippet
-                 FROM best JOIN brain_record r USING (session_id, seq, origin) JOIN sessions s ON s.id = r.session_id
-                 ORDER BY best.score DESC, r.at DESC LIMIT {limit}"
-            )
-            .select_as::<Hit>()
-            .await?
-        }
-        None => {
-            db::query!(
-                "WITH best AS (
-                   SELECT r.session_id, s.title AS session_title, s.project_id, r.seq, r.at, r.origin, r.body,
-                          ts_rank(r.search, websearch_to_tsquery('english', {q})) AS score
-                   FROM brain_record r JOIN sessions s ON s.id = r.session_id
-                   WHERE r.search @@ websearch_to_tsquery('english', {q})
-                     AND s.deleted_at IS NULL
-                     AND ({project}::text IS NULL OR s.project_id = {project})
-                   ORDER BY score DESC, r.at DESC
-                   LIMIT {limit})
-                 SELECT session_id, session_title, project_id, seq, at, origin,
-                        ts_headline('english', body, websearch_to_tsquery('english', {q}), {options}) AS snippet
-                 FROM best ORDER BY score DESC, at DESC"
-            )
-            .select_as::<Hit>()
-            .await?
-        }
-    };
-    Ok(hits
-        .into_iter()
-        .filter_map(|hit| {
-            let (snippet, ranges) = marked(&hit.snippet);
-            Some(api::RecordHit {
-                session_id: hit.session_id.into(),
-                session_title: hit.session_title,
-                project_id: hit.project_id.into(),
-                seq: hit.seq.max(0) as u64,
-                at: hit.at,
-                origin: serde_json::from_value(Value::String(hit.origin)).ok()?,
-                snippet,
-                ranges,
-            })
-        })
-        .collect())
-}
-
-#[derive(db::FromRow)]
-struct Size {
-    messages: i64,
-    embedded: i64,
 }
 
 #[derive(db::FromRow)]
@@ -468,12 +364,22 @@ struct Week {
 /// the same again in each of the last `weeks` weeks (Monday to Sunday, UTC), newest first.
 pub async fn status(weeks: u32) -> laravel::Result<api::BrainStatus> {
     let model = meaning::ready().await?.map(|model| model.name);
-    let size = db::query!(
-        "SELECT count(*) AS messages, count(*) FILTER (WHERE r.model = {model}) AS embedded
-         FROM brain_record r JOIN sessions s ON s.id = r.session_id WHERE s.deleted_at IS NULL"
+    let messages = db::query!(
+        "SELECT count(*) FROM brain_record r JOIN sessions s ON s.id = r.session_id WHERE s.deleted_at IS NULL"
     )
-    .select_as::<Size>()
+    .scalar::<i64>()
     .await?;
+    let embedded = match model {
+        Some(model) => {
+            db::query!(
+                "SELECT count(*) FROM brain_meaning m JOIN sessions s ON s.id = m.session_id
+                 WHERE m.model = {model} AND s.deleted_at IS NULL"
+            )
+            .scalar::<i64>()
+            .await?
+        }
+        None => None,
+    };
     let weeks = i32::try_from(weeks).unwrap_or(i32::MAX);
     let weeks = db::query!(
         "SELECT date_trunc('week', r.at AT TIME ZONE 'UTC')::date AS week,
@@ -487,8 +393,8 @@ pub async fn status(weeks: u32) -> laravel::Result<api::BrainStatus> {
     .await?;
     let count = |n: i64| u64::try_from(n).unwrap_or(0);
     Ok(api::BrainStatus {
-        messages: size.first().map_or(0, |size| count(size.messages)),
-        embedded: size.first().map_or(0, |size| count(size.embedded)),
+        messages: count(messages.unwrap_or(0)),
+        embedded: count(embedded.unwrap_or(0)),
         model: model.map(str::to_owned),
         weeks: weeks
             .into_iter()
