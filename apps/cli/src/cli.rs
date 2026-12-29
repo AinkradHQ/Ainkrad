@@ -203,6 +203,9 @@ pub enum Command {
     /// Show, add or open today's Lore note.
     #[command(subcommand, display_order = 33)]
     Note(NoteCommand),
+    /// Search what was said in AI Sessions.
+    #[command(subcommand, display_order = 34)]
+    Brain(BrainCommand),
     /// List machines, online or not, with the agents ready on each.
     #[command(display_order = 31)]
     Machines,
@@ -367,6 +370,23 @@ pub enum HostCommand {
         /// typed at a hidden prompt, or read from stdin. Never an argument.
         #[arg(long)]
         password: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum BrainCommand {
+    /// Find prompts, agent messages and tool calls of past AI Sessions, best first.
+    ///
+    /// Example: ainkrad brain search "pnpm install" -p orbit-web
+    Search {
+        /// Words to find ("a phrase", -word and or work).
+        query: String,
+        /// Only this project's sessions, by name.
+        #[arg(short, long)]
+        project: Option<String>,
+        /// The most matches to print.
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=50))]
+        limit: u8,
     },
 }
 

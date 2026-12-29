@@ -74,6 +74,7 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "NoteVersion" => parses::<api::NoteVersion>(example),
         "NoteVersionBody" => parses::<api::NoteVersionBody>(example),
         "NoteHit" => parses::<api::NoteHit>(example),
+        "RecordHit" => parses::<api::RecordHit>(example),
         "NoteLinks" => parses::<api::NoteLinks>(example),
         "TrashEmptied" => parses::<api::TrashEmptied>(example),
         "CoreBackup" => parses::<api::CoreBackup>(example),

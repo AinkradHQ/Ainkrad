@@ -104,7 +104,10 @@ fn initialize_list_and_protocol_errors() {
 
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["notes_search", "notes_read", "notes_write"]);
+    assert_eq!(
+        names,
+        ["notes_search", "notes_read", "notes_write", "record_search"]
+    );
     for tool in tools {
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
         assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
@@ -184,9 +187,39 @@ fn search_checks_its_input_before_calling_core() {
         json!({ "query": "x", "limit": 51 }),
         json!({ "query": 3 }),
     ] {
-        let (text, failed, _) = use_tool("notes_search", args.clone(), no_core);
-        assert!(failed, "{args}: {text}");
+        for tool in ["notes_search", "record_search"] {
+            let (text, failed, _) = use_tool(tool, args.clone(), no_core);
+            assert!(failed, "{tool} {args}: {text}");
+        }
     }
+    let args = json!({ "query": "x", "everywhere": "yes" });
+    let (text, failed, _) = use_tool("record_search", args, no_core);
+    assert!(failed, "{text}");
+}
+
+#[test]
+fn record_search_lists_when_where_and_who_said_it() {
+    let hit = json!({ "session_id": "ses_1", "session_title": "Fix the install", "project_id": "prj_1", "seq": 4, "at": "2026-12-19T10:00:00Z", "origin": "typed", "snippet": "Use pnpm here, never npm", "ranges": [[4, 8]] });
+    let (text, failed, calls) = use_tool(
+        "record_search",
+        json!({ "query": "pnpm install", "everywhere": true }),
+        |_, _, _| (200, json!([hit])),
+    );
+    assert!(!failed, "{text}");
+    assert_eq!(
+        calls[0].1,
+        "/api/runner/brain/record?q=pnpm%20install&limit=10&everywhere=true"
+    );
+    assert_eq!(
+        text,
+        "- 2026-12-19 · Fix the install · typed\n  Use pnpm here, never npm"
+    );
+
+    let (text, failed, _) = use_tool("record_search", json!({ "query": "nothing" }), |_, _, _| {
+        (200, json!([]))
+    });
+    assert!(!failed);
+    assert_eq!(text, "Nothing said in a past session matches “nothing”.");
 }
 
 #[test]

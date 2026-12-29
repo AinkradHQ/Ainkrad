@@ -13,8 +13,8 @@ use super::summaries;
 use crate::models::Note;
 
 /// Marks around a match in `ts_headline`'s answer: control characters never stored in a note.
-const START: char = '\u{1}';
-const STOP: char = '\u{2}';
+pub(crate) const START: char = '\u{1}';
+pub(crate) const STOP: char = '\u{2}';
 /// The longest snippet line, in characters.
 const LINE: usize = 200;
 /// How much of a body the snippet reads: as much as `notes.search` indexes (its migration).
@@ -165,7 +165,7 @@ fn like_escaped(s: &str) -> String {
 }
 
 /// `ts_headline`'s text on one line, without inline Markdown, and where its marks were (UTF-16).
-fn marked(raw: &str) -> (String, Vec<[u32; 2]>) {
+pub(crate) fn marked(raw: &str) -> (String, Vec<[u32; 2]>) {
     let chars: Vec<char> = raw.chars().collect();
     let (mut out, mut ranges, mut start) = (String::new(), Vec::new(), None);
     let mut i = 0;

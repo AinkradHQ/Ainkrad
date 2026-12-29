@@ -24,6 +24,7 @@ tags:
   - name: Terminals
   - name: Hosts
   - name: Lore
+  - name: Brain
   - name: Decisions
   - name: Events
 
@@ -2414,6 +2415,52 @@ paths:
               schema: { $ref: "#/components/schemas/NoteConflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
+  /brain/record:
+    get:
+      operationId: searchRecord
+      tags: [Brain]
+      summary: Full-text search over what was said in AI Sessions, best first
+      description: |
+        The record holds every finished turn of every AI Session as rows: a prompt the person typed, a message of
+        the agent (its streamed chunks joined) and each tool call (its title and the first 400 characters of what
+        it answered). A turn is indexed just after it ends, so a running turn isn't found yet. `q` is read as a web
+        search (`websearch_to_tsquery`, English stemming: words, "quoted phrases", `-word`, `or`). The person's own
+        words rank over the agent's, the agent's over tool calls, then the newest first. `snippet` is the part that
+        matched, on one line; `ranges` cover the matched words. A deleted session's rows are left out until it is
+        restored.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: project, in: query, description: "Only this project's sessions", schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/RecordHit" } }
+              example:
+                - { session_id: "ses_01JFC2…", session_title: "Fix the install", project_id: "prj_01JF8Z…", seq: 14, at: "2026-12-20T09:00:00Z", origin: typed, snippet: "Use pnpm in this repo, never npm", ranges: [[4, 8]] }
+        "400": { description: "q is missing or too long (an Error, code bad_request, with fields)" }
+
+  /runner/brain/record:
+    parameters: [{ $ref: "#/components/parameters/AiSession" }]
+    get:
+      operationId: searchRunnerRecord
+      tags: [Brain]
+      summary: "AI access (machine token): an AI Session's search of the record, as `GET /brain/record`"
+      description: "Searches the sessions of the asking session's own project, or every project's with `everywhere`."
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: everywhere, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/RecordHit" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /decisions:
     get:
       operationId: listDecisions
@@ -3419,6 +3466,25 @@ components:
             properties:
               name: { type: string, example: free_slots }
               value: { type: integer, format: int64 }
+    RecordHit:
+      type: object
+      required: [session_id, session_title, project_id, seq, at, origin, snippet, ranges]
+      description: "A message of an AI Session that matched a search of the record."
+      properties:
+        session_id: { type: string }
+        session_title: { type: string }
+        project_id: { type: string }
+        seq: { type: integer, format: int64, description: "Where the message starts in the session's history (GET /sessions/{id}/updates)" }
+        at: { type: string, format: date-time }
+        origin:
+          type: string
+          enum: [typed, agent, tool, file, fetched]
+          description: "Who said it: the person (typed), the agent, or a tool call (file when it read a file, fetched when it fetched from the web)"
+        snippet: { type: string, description: "The part that matched, on one line" }
+        ranges:
+          type: array
+          description: "What matched, as [start, end) offsets into snippet in UTF-16 code units (NSRange, JavaScript)"
+          items: { type: array, items: { type: integer }, minItems: 2, maxItems: 2 }
     Decision:
       type: object
       required: [id, at, kind, level, decider, candidates, open]

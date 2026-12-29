@@ -1,6 +1,6 @@
 //! Core's own periodic work, started with the server (`app::serving`): the terminal sweep and the
-//! daily backup's and the daily update's checks each tick (a minute), and event pruning every
-//! hour.
+//! daily backup's and the daily update's checks each tick (a minute), and event pruning and the
+//! Brain record's catch-up every hour.
 //!
 //! It lives here rather than in the framework's schedule (`console/mod.rs`) because scheduled
 //! tasks only run under `schedule:work` or `schedule:run`, and nothing starts those beside
@@ -28,6 +28,11 @@ pub fn start(every: Duration) {
                 && let Err(error) = crate::event_log::prune().await
             {
                 tracing::error!(%error, "pruning the event log failed");
+            }
+            if n.is_multiple_of(per_hour)
+                && let Err(error) = crate::brain::record::catch_up().await
+            {
+                tracing::error!(%error, "catching the record up failed");
             }
             n = n.wrapping_add(1);
         }

@@ -35,13 +35,15 @@ pub async fn ingest(
     if owned(runner, session_id).await?.is_none() {
         return Ok(None);
     }
-    let (last, session, refusal, worked) = db::transaction(async |_| {
+    let (last, session, refusal, worked, said) = db::transaction(async |_| {
         let mut session = locked(session_id).await?;
         let mut last = last_seq(session_id).await?;
         // The agent's own refusal (the machine names the account it ran on): a usage limit or a
         // rejected login may switch the account.
         let mut refusal = None;
         let mut worked = false;
+        // A turn ended in these rows: what was said in it goes into the Brain's record.
+        let mut said = false;
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
         // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
@@ -67,6 +69,7 @@ pub async fn ingest(
                 })
                 .await?;
             changed |= session_state::apply(&mut snapshot, Input::Row(&row.update));
+            said |= crate::brain::record::ends_turn(&row.update);
             // The batch's last refusal or completed turn decides: a refusal after a good turn
             // marks the account, a good turn after a refusal clears it.
             match &row.update {
@@ -100,7 +103,7 @@ pub async fn ingest(
         if changed {
             save(&mut session, snapshot).await?;
         }
-        Ok((last, session, refusal, worked))
+        Ok((last, session, refusal, worked, said))
     })
     .await?;
     // Apart from the ack, which never waits on it: it reads accounts and tells the machine over
@@ -113,6 +116,9 @@ pub async fn ingest(
             crate::logins::worked(login).await;
         }
         let id = session.id.clone();
+        if said && let Err(error) = crate::brain::record::index(&id).await {
+            tracing::warn!(session = %id, %error, "couldn't index a turn for the record");
+        }
         if let Err(error) = crate::session_actions::answer_if_allowed(session).await {
             tracing::warn!(session = %id, %error, "couldn't answer an allowed ask");
         }
