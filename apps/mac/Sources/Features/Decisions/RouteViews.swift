@@ -10,7 +10,7 @@ struct RouteDots: View {
         let settled = DecisionWords.stage(decision)
         HStack(spacing: Space.half) {
             ForEach(DecisionWords.Stage.allCases, id: \.self) { stage in
-                coreShape(DecisionsLayout.dot.height / 2)
+                coreShape(1)
                     .fill(
                         stage == settled
                             ? GlassInk.primary : stage.rawValue < settled.rawValue ? GlassInk.tertiary : GlassInk.well

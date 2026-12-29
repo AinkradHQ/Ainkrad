@@ -59,7 +59,7 @@ enum DecisionWords {
 
     static func help(_ level: Components.Schemas.DecisionLevel) -> String {
         switch level {
-        case .watch: "Ainkrad only compares its pick with yours, in the background"
+        case .watch: "Ainkrad only records what it would pick. Nothing is checked: checks start at Suggest"
         case .suggest: "Ainkrad asks you when there is more than one option"
         case .act: "Ainkrad does it, and still asks you about a few as a spot check"
         }
@@ -139,9 +139,9 @@ enum DecisionWords {
     static func why(_ decision: CoreDecision) -> String {
         if let blocked = decision.blocked { return blocked }
         if decision.decider == "human" {
-            guard let pick = label(decision.pick, in: decision), decision.right == false else {
-                return decision.right == true
-                    ? "You asked for it. Ainkrad would have picked the same." : "You asked for it."
+            guard let pick = label(decision.pick, in: decision), decision.pick != decision.chosen else {
+                return decision.pick == nil
+                    ? "You asked for it." : "You asked for it. Ainkrad would have picked the same."
             }
             return "You asked for it. Ainkrad would have picked \(pick)."
         }

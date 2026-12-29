@@ -53,8 +53,8 @@ extension DecisionFixtures {
         DecisionKind(
             id: id, title: title, level: level,
             evidence: .init(
-                checked: checked, right: right, atLeast: atLeast, watched: checked / 2, blind: checked - checked / 2,
-                spot: 0, needed: 59, target: 95, ready: checked >= 59 && atLeast >= 95),
+                checked: checked, right: right, atLeast: atLeast, blind: checked, spot: 0, needed: 59, target: 95,
+                ready: checked >= 59 && atLeast >= 95),
             spotIn: 10, back: back)
     }
 
@@ -104,11 +104,11 @@ struct DecisionWordsTests: DecisionFixtures {
     }
 
     @Test func aChoiceThePersonMadeIsTheirs() {
-        let asked = decision("d1", decider: "human", chosen: "m2", right: false)
+        let asked = decision("d1", decider: "human", chosen: "m2")
         #expect(DecisionWords.stage(asked) == .you)
         #expect(DecisionWords.why(asked) == "You asked for it. Ainkrad would have picked build-box.")
         #expect(DecisionWords.notes(asked)[3] == "You asked for studio-mac")
-        let same = decision("d2", decider: "human", right: true)
+        let same = decision("d2", decider: "human")
         #expect(DecisionWords.why(same) == "You asked for it. Ainkrad would have picked the same.")
     }
 
@@ -169,6 +169,8 @@ struct DecisionsModelTests: DecisionFixtures {
         model.query = "nothing like it"
         #expect(model.recent.isEmpty)
         #expect(model.subject(of: model.waiting[0]) == "Fix the login redirect")
+        // A held session's machine is only Ainkrad's pick, which a blind check hides.
+        #expect(model.context(of: model.waiting[0]) == "Northwind Atlas · claude")
     }
 
     @Test func actingAsksFirstAndOnlyWithTheEvidence() {
@@ -200,7 +202,7 @@ struct DecisionScreenShotsTests: DecisionFixtures {
             decision(
                 "r2", kind: DecisionWords.account, subject: "s3", minutesAgo: 48, chosen: "a2", pick: "a1",
                 asked: .suggest, answer: "a2", right: false),
-            decision("r3", subject: "s3", minutesAgo: 190, decider: "human", chosen: "m2", right: false),
+            decision("r3", subject: "s3", minutesAgo: 190, decider: "human", chosen: "m2"),
             decision("r4", minutesAgo: 1600, level: .act, asked: .spot, answer: "m1", right: true),
         ])
         stores.decisionKinds.load(

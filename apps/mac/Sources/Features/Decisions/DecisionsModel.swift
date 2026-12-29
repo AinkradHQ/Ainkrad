@@ -28,6 +28,8 @@ final class DecisionsModel {
     var tab = DecisionsTab.forYou
     /// The search field has the cursor: its own Esc clears it.
     @ObservationIgnored var searching = false
+    /// The decisions whose answer is on its way to Core.
+    @ObservationIgnored private var answering: Set<String> = []
 
     init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
         self.stores = stores
@@ -73,10 +75,11 @@ final class DecisionsModel {
         decision.subject.flatMap { stores.sessions[$0]?.title } ?? "an AI Session"
     }
 
-    /// "Northwind Atlas · claude · on build-box": where the decision's AI Session is.
+    /// "Northwind Atlas · claude · on build-box": where the decision's AI Session is. A held session's machine is
+    /// left out: until its questions are answered it is only Ainkrad's pick, which a blind check hides.
     func context(of decision: CoreDecision) -> String {
         guard let session = decision.subject.flatMap({ stores.sessions[$0] }) else { return "" }
-        let machine = decision.kind == DecisionWords.machine ? nil : stores.runners[session.runnerId]?.name
+        let machine = stores.held(session.id) ? nil : stores.runners[session.runnerId]?.name
         return [stores.projects[session.projectId]?.name, session.agent, machine.map { "on \($0)" }]
             .compactMap(\.self).joined(separator: " · ")
     }
@@ -98,7 +101,10 @@ final class DecisionsModel {
 
     /// Sends the person's choice. A blind answer stays in view until [`dismiss`].
     func answer(_ decision: CoreDecision, with candidate: String) {
+        // One answer per decision: a second key press while the first is on its way is dropped.
+        guard answering.insert(decision.id).inserted else { return }
         send("Couldn't send your answer") { core in
+            defer { self.answering.remove(decision.id) }
             let answered = try await core.call {
                 try await $0.answerDecision(path: .init(id: decision.id), body: .json(.init(chosen: candidate))).ok
                     .body.json
@@ -200,6 +206,14 @@ final class DecisionsModel {
                 showToast(ToastItem("\(failure): \(error.localizedDescription)", kind: .error))
             }
         }
+    }
+}
+
+extension CoreStores {
+    /// A decision about this AI Session waits for the person, so its start is held and its machine and account are
+    /// still open.
+    func held(_ session: String) -> Bool {
+        decisions.records.contains { $0.open && $0.subject == session && $0.asked != .spot }
     }
 }
 

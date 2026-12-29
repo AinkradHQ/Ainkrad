@@ -116,9 +116,11 @@ struct EvidenceFacts: View {
 
     var body: some View {
         VStack(spacing: Space.half) {
-            InfoRow(nil, "You chose yourself, without a pick", "\(evidence.watched)") { EmptyView() }
             InfoRow(nil, "Blind checks", "\(evidence.blind)") { EmptyView() }
             InfoRow(nil, "Spot checks after it acted", "\(evidence.spot)") { EmptyView() }
+            InfoRow(nil, "Suggestions you changed", "\(evidence.checked - evidence.blind - evidence.spot)") {
+                EmptyView()
+            }
             InfoRow(nil, "Right", "\(evidence.right) of \(evidence.checked)") { EmptyView() }
         }
     }

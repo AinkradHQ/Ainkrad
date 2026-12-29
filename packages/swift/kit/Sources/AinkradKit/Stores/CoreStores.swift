@@ -115,12 +115,20 @@ extension LiveStore.Rules where Record == CoreHost {
 }
 
 extension LiveStore.Rules where Record == CoreDecision {
-    /// The newest decisions Core made, newest first. An answer changes a decision without a new time: the latest
-    /// word wins.
+    /// The newest decisions Core made and every one that still waits for an answer, newest first. An answer changes
+    /// a decision without a new time: the latest word wins.
     public static var decisions: Self {
         .init(
             load: { connection throws(CoreError) in
-                try await connection.call { try await $0.listDecisions(query: .init(limit: 200)).ok.body.json }
+                let newest = try await connection.call {
+                    try await $0.listDecisions(query: .init(limit: 200)).ok.body.json
+                }
+                // An old question still holds its AI Session's start: it must not fall off the end.
+                let waiting = try await connection.call {
+                    try await $0.listDecisions(query: .init(open: true, limit: 200)).ok.body.json
+                }
+                let known = Set(newest.map(\.id))
+                return newest + waiting.filter { !known.contains($0.id) }
             },
             upserts: ["decision.made", "decision.answered"],
             version: { _ in .distantPast },

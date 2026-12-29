@@ -194,7 +194,9 @@ private struct SessionHeader: View {
 
     /// "Orbit · claude · Opus 5.5 on studio-mac": what the state doesn't say.
     private var line: String {
-        let machine = model.machineName(session.runnerId).map { " on \($0)" } ?? ""
+        // Held for the person's answer: its machine is still only Ainkrad's pick.
+        let runner = model.stores.held(session.id) ? nil : model.machineName(session.runnerId)
+        let machine = runner.map { " on \($0)" } ?? ""
         let modelName = model.stores.histories[session.id]?.setting("model")?.current?.name
         let agent = [model.agentName(session), modelName].compactMap { $0 }.joined(separator: " · ")
         return [model.projectName(session.projectId), "\(agent)\(machine)"].compactMap { $0 }.joined(separator: " · ")

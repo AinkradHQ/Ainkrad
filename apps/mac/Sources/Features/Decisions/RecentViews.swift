@@ -89,7 +89,9 @@ private struct DecisionRow: View {
 
     /// How the person checked it, when they did.
     private var check: String? {
-        switch decision.asked {
+        // Its AI Session ended before the person answered.
+        if decision.asked != nil, decision.answer == nil { return "Not answered" }
+        return switch decision.asked {
         case .blind: "Blind check"
         case .spot: "Spot check"
         case .suggest: decision.answer == decision.pick ? "You accepted" : "You changed it"

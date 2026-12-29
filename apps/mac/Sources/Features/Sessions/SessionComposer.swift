@@ -14,11 +14,6 @@ struct SessionComposer: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
     @FocusState private var focused: Bool
-
-    /// A decision about this session waits for the person, so its start is held.
-    private var held: Bool {
-        model.stores.decisions.records.contains { $0.open && $0.subject == session.id && $0.asked != .spot }
-    }
     /// Settings → AI Sessions → Send with.
     @AppStorage(Prefs.sendKey) private var sendKey: CoreSendKey
 
@@ -28,7 +23,7 @@ struct SessionComposer: View {
         let running = session.state.isRunning || session.state == .asking
         VStack(alignment: .leading, spacing: Space.s2) {
             // Your message's own line says it is starting; this notice is for a machine that's away, or another Mac.
-            if session.state == .starting, held {
+            if session.state == .starting, model.stores.held(session.id) {
                 HeldNotice()
             } else if session.state == .starting,
                 model.stores.runners[session.runnerId]?.online != true || model.waiting(session.id).isEmpty
