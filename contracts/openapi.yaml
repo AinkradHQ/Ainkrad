@@ -3422,7 +3422,7 @@ components:
               value: { type: integer, format: int64 }
     Decision:
       type: object
-      required: [id, at, kind, level, decider, candidates]
+      required: [id, at, kind, level, decider, candidates, open]
       properties:
         id: { type: string }
         at: { type: string, format: date-time }

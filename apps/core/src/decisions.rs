@@ -121,7 +121,7 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
             "a decision at watch differs from the code before it"
         );
     }
-    let asked = made.ask();
+    let (asked, correct) = (made.ask(), made.correct());
     let saved = db::transaction(async |_| {
         let decision = create!(Decision {
             id: String::from(DecisionId::generate()),
@@ -142,10 +142,15 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
             agrees,
             asked,
             open: asked.is_some(),
-            correct: made.correct(),
+            correct,
         })
         .await?;
-        event_log::append("decision.made", &decision.id, decision.to_api()).await
+        event_log::append("decision.made", &decision.id, decision.to_api()).await?;
+        // Checked as it was made: the kind's evidence changed.
+        if correct.is_some() {
+            trust::review(made.kind).await?;
+        }
+        Ok(())
     })
     .await;
     match saved {

@@ -87,12 +87,15 @@ async fn take_back(kind: &Kind, trust: &mut Trust, why: &str) {
 }
 
 /// After a decision of `kind` was checked: an acting kind whose evidence no longer holds goes
-/// back to suggesting.
+/// back to suggesting, and the apps hear the kind's new evidence either way.
 pub async fn review(kind: &Kind) -> laravel::Result<()> {
     let mut trust = stored(kind).await;
     if trust.level == Level::Act && !evidence(kind).await?.ready {
         take_back(kind, &mut trust, "A check showed it wrong too often.").await;
+        return Ok(());
     }
+    let shown = describe(kind, &trust).await?;
+    event_log::append("decision_kind.changed", kind.id, shown).await?;
     Ok(())
 }
 
