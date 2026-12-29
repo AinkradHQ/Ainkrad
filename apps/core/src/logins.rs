@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use ainkrad_decide::Ranking;
 use ainkrad_protocol::api::{LoginInfo, LoginValue};
 use ainkrad_protocol::ids::LoginId;
 use ainkrad_protocol::link::Login as StartLogin;
@@ -225,36 +224,6 @@ pub async fn first_usable(
             .find(|account| Some(&account.id) == ranking.chosen.as_ref()),
     };
     Ok((account, waits))
-}
-
-/// Records that the person asked for the account `id` for `session`, beside what the rules
-/// would have picked: a choice made without seeing the pick checks the rules.
-pub async fn asked_for(agent: &str, id: &str, session: &str) {
-    let facts = match account::facts(agent, None).await {
-        Ok((facts, _)) => facts,
-        Err(error) => {
-            tracing::error!(%error, "couldn't read the accounts a person chose among");
-            return;
-        }
-    };
-    let own = account::decide(&facts);
-    let ranking = Ranking {
-        chosen: Some(id.to_owned()),
-        blocked: None,
-        candidates: own.candidates,
-    };
-    decisions::record(Made {
-        kind: &account::KIND,
-        subject: Some(session),
-        level: trust::level(&account::KIND).await,
-        decider: "human",
-        pick: own.chosen,
-        can_wait: false,
-        facts: &facts,
-        ranking: &ranking,
-        before: None,
-    })
-    .await;
 }
 
 /// The choice as it was before decisions: what the kind is compared with while it is in shadow.

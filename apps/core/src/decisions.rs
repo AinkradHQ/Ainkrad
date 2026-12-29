@@ -164,7 +164,11 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             return Err(problem(409, "This decision isn't waiting for an answer."));
         };
         if !decision.open {
-            return Err(problem(409, "This decision was answered already."));
+            let why = match decision.answer {
+                Some(_) => "This decision was answered already.",
+                None => "This decision was closed: its AI Session is gone.",
+            };
+            return Err(problem(409, why));
         }
         if !(decision.candidates.0.iter())
             .any(|candidate| candidate.id == chosen && candidate.rejected.is_none())

@@ -5,7 +5,7 @@ use ainkrad_decide::{Choice, Ranking, Rules};
 use laravel::db;
 use serde::{Deserialize, Serialize};
 
-use super::Kind;
+use super::{Kind, Made, trust};
 use crate::logins;
 use crate::models::Login;
 
@@ -100,6 +100,36 @@ pub async fn facts(agent: &str, except: Option<&str>) -> laravel::Result<(Facts,
         },
         readable,
     ))
+}
+
+/// Records that the person asked for the account `id` for `session`, beside what the rules
+/// would have picked. Not a check of the rules: it may be a default, sent with every session.
+pub async fn asked_for(agent: &str, id: &str, session: &str) {
+    let facts = match facts(agent, None).await {
+        Ok((facts, _)) => facts,
+        Err(error) => {
+            tracing::error!(%error, "couldn't read the accounts a person chose among");
+            return;
+        }
+    };
+    let own = decide(&facts);
+    let ranking = Ranking {
+        chosen: Some(id.to_owned()),
+        blocked: None,
+        candidates: own.candidates,
+    };
+    super::record(Made {
+        kind: &KIND,
+        subject: Some(session),
+        level: trust::level(&KIND).await,
+        decider: "human",
+        pick: own.chosen,
+        can_wait: false,
+        facts: &facts,
+        ranking: &ranking,
+        before: None,
+    })
+    .await;
 }
 
 #[cfg(test)]

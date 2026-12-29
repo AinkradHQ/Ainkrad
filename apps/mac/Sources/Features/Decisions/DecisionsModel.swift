@@ -104,7 +104,6 @@ final class DecisionsModel {
         // One answer per decision: a second key press while the first is on its way is dropped.
         guard answering.insert(decision.id).inserted else { return }
         send("Couldn't send your answer") { core in
-            defer { self.answering.remove(decision.id) }
             let answered = try await core.call {
                 try await $0.answerDecision(path: .init(id: decision.id), body: .json(.init(chosen: candidate))).ok
                     .body.json
@@ -116,6 +115,8 @@ final class DecisionsModel {
                 self.revealed = answered
                 self.selection = answered.id
             }
+        } finally: {
+            self.answering.remove(decision.id)
         }
     }
 
@@ -197,8 +198,12 @@ final class DecisionsModel {
     }
 
     /// Runs one call to Core; a failure is a toast that starts with `failure`.
-    private func send(_ failure: String, _ call: @escaping @MainActor (CoreConnection) async throws -> Void) {
+    private func send(
+        _ failure: String, _ call: @escaping @MainActor (CoreConnection) async throws -> Void,
+        finally done: @escaping @MainActor () -> Void = {}
+    ) {
         Task {
+            defer { done() }
             do {
                 guard let core = connection() else { throw CoreError.unreachable }
                 try await call(core)

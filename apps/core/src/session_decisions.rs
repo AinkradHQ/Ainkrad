@@ -39,7 +39,6 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
         Ok((decision, ready))
     })
     .await?;
-    decisions::checked(&decision).await;
     if let Some(session) = ready {
         let sent = match laravel::resolve::<Hub>().await {
             Ok(hub) => sessions::start(&hub, &session).await,
@@ -50,6 +49,7 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             tracing::error!(session = session.id, %error, "couldn't start a session after its answer");
         }
     }
+    decisions::checked(&decision).await;
     Ok(decision)
 }
 

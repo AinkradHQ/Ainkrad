@@ -55,7 +55,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
     let login_pinned = new.login.is_some();
     let (login_id, account_waits) = match new.login.take() {
         Some(pinned) => {
-            logins::asked_for(&new.agent, &pinned.id, id).await;
+            decisions::account::asked_for(&new.agent, &pinned.id, id).await;
             (Some(pinned.id), false)
         }
         None => {

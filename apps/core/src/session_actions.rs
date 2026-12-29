@@ -209,6 +209,10 @@ pub async fn end(session: Session) -> laravel::Result<()> {
     moved(session, Input::Machine(&SessionState::Ended, None)).await?;
     // Ended before the person answered about it: nobody is asked any more.
     crate::decisions::close(&id).await?;
+    // An answer saved just before may have given it another machine: that one hears.
+    let runner = Session::find(&id)
+        .await?
+        .map_or(runner, |session| session.runner_id);
     let hub = laravel::resolve::<Hub>().await?;
     hub.send(
         &runner,
