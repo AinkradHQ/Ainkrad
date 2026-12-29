@@ -3,11 +3,12 @@
 //! Clone and fetch give up when the transfer stalls, so a dead server can't hold the git lock
 //! (and with it every AI Session start on this machine) for long.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, path_arg, run};
-use crate::Result;
+use crate::{Error, Result};
 
 impl Workspace {
     /// The checkout at `work/<key>` of `url`, on `base` (`HEAD`: the repo's default branch),
@@ -45,20 +46,39 @@ impl Workspace {
         run(
             &repo,
             ["remote", "set-head", "origin", "--auto"],
-            &[0],
+            // 1: an empty repo has no head to find; the check below says so.
+            &[0, 1],
             &online,
         )?;
         let branch = if base == "HEAD" {
-            let head = git(
+            let head = run(
                 &repo,
                 ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+                &[0, 128],
+                &BTreeMap::new(),
             )?;
+            if !head.status.success() {
+                return Err(Error::Git(
+                    "The repo has no default branch yet: push a first commit to it.".to_owned(),
+                ));
+            }
             let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
             head.strip_prefix("origin/").unwrap_or(&head).to_owned()
         } else {
             base.to_owned()
         };
         let upstream = format!("origin/{branch}");
+        let found = run(
+            &repo,
+            ["rev-parse", "--verify", "--quiet", &format!("{upstream}^{{commit}}")],
+            &[0, 1],
+            &BTreeMap::new(),
+        )?;
+        if !found.status.success() {
+            return Err(Error::Git(format!(
+                "The repo has no branch `{branch}`: check the project's default branch."
+            )));
+        }
         if work.exists() {
             // Clean and behind: catch up. Anything else (local commits, edits) stays.
             let clean = git(&work, ["status", "--porcelain"]).is_ok_and(|o| o.stdout.is_empty());

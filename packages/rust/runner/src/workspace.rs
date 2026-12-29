@@ -176,7 +176,8 @@ impl Workspace {
         run(
             &repo,
             ["remote", "set-head", "origin", "--auto"],
-            &[0],
+            // 1: an empty repo has no head to find; the check below says so.
+            &[0, 1],
             &online,
         )?;
         let start = format!("origin/{base}");

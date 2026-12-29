@@ -478,3 +478,17 @@ fn a_checkpoint_puts_the_files_back_and_keeps_the_commits() {
     let head = git(&work, &["rev-parse", "HEAD"]);
     assert!(ws.rewind("ses_1", &head).is_err());
 }
+
+#[test]
+fn an_empty_repo_says_to_push_a_first_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bare = tmp.path().join("empty.git");
+    git(tmp.path(), &["init", "--quiet", "--bare", bare.to_str().unwrap()]);
+    let workspace = Workspace::at(tmp.path().join("machine"));
+    let error = workspace
+        .prepare("ses_1", Some(bare.to_str().unwrap()), Some("ainkrad/x"), "HEAD")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("push a first commit"), "{error}");
+    assert!(!workspace.worktree("ses_1").exists());
+}
