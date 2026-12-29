@@ -39,7 +39,7 @@ struct TerminalsScreen: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
-            .overlay { if model.focus, model.openID != nil { TerminalFocusLayer(width: width) } }
+            .overlay { if model.focus, model.openID != nil { TerminalFocusLayer() } }
             .onChange(of: width == .narrow, initial: true) { _, narrow in model.narrow = narrow }
         }
         .coreAnimation(Motion.out(Motion.ui), value: model.openID == nil)
@@ -111,29 +111,21 @@ struct TerminalsScreen: View {
     }
 }
 
-/// The dark strip with a terminal's last line: the list's identity. A new line slides up in; Reduce Motion fades.
-struct LastLineStrip: View {
-    let text: String
-    let look: TerminalLook
-    let style: TerminalStyle
-    var height: CGFloat = MacSize.controlMd
+/// What a running terminal uses, in its rows: "Active now · CPU 12% · 340 MB". The activity words count up by the
+/// minute; nothing animates, as the numbers change every few seconds.
+struct TerminalUsageText: View {
+    let usage: TerminalUsage?
 
     var body: some View {
-        let colors = style.colors
-        let ink =
-            switch look.tone {
-            case .quiet, .offline: colors.dim
-            case .amber: colors.yellow
-            default: colors.text
-            }
-        CoreSwapText(text.isEmpty ? " " : text)
-            .font(style.font.swiftUI(MacTextSize.detail))
-            .foregroundStyle(TerminalColors.color(ink))
-            .lineLimit(1)
-            .padding(.horizontal, Space.s2h)
-            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-            .background(TerminalColors.color(colors.background), in: coreShape(Radius.chip))
-            .clipped()
-            .help(text)
+        if usage?.activeAt != nil {
+            TimelineView(.everyMinute) { context in words(now: context.date) }
+        } else {
+            words(now: .now)
+        }
+    }
+
+    private func words(now: Date) -> some View {
+        Text(TerminalUsageWords.of(usage, now: now)).coreFont(size: MacTextSize.meta).monospacedDigit()
+            .foregroundStyle(GlassInk.tertiary).lineLimit(1)
     }
 }

@@ -41,12 +41,13 @@ final class ShellFeed {
         shell.machinesOnline = stores.runners.records.count(where: \.online)
     }
 
-    /// "Orbit · Claude Code · studio-mac" under the title.
+    /// "Orbit · Claude Code · studio-mac" under the title. A session held for the person's answer has no machine
+    /// yet: the one on it is only Ainkrad's pick.
     private func item(_ session: Session, title: String) -> ShellItem {
         let detail = [
             stores.projects[session.projectId]?.name,
             stores.agentName(session),
-            stores.runners[session.runnerId]?.name,
+            stores.held(session.id) ? nil : stores.runners[session.runnerId]?.name,
         ]
         return ShellItem(id: session.id, title: title, detail: detail.compactMap { $0 }.joined(separator: " · "))
     }

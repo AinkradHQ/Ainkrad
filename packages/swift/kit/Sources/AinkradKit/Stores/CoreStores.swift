@@ -8,6 +8,9 @@ public typealias GitHubConnection = Components.Schemas.GitHubConnection
 /// A place you SSH into (`Host` alone would be Foundation's).
 public typealias CoreHost = Components.Schemas.Host
 public typealias SshKey = Components.Schemas.SshKey
+/// A choice Core made by itself (`Decision` alone reads as any decision).
+public typealias CoreDecision = Components.Schemas.Decision
+public typealias DecisionKind = Components.Schemas.DecisionKind
 
 extension Session: Identifiable {}
 extension Project: Identifiable {}
@@ -16,6 +19,8 @@ extension Login: Identifiable {}
 extension GitHubConnection: Identifiable {}
 extension CoreHost: Identifiable {}
 extension SshKey: Identifiable {}
+extension CoreDecision: Identifiable {}
+extension DecisionKind: Identifiable {}
 
 extension LiveStore.Rules where Record == Session {
     /// AI sessions, the most recently changed first.
@@ -109,6 +114,43 @@ extension LiveStore.Rules where Record == CoreHost {
     }
 }
 
+extension LiveStore.Rules where Record == CoreDecision {
+    /// The newest decisions Core made and every one that still waits for an answer, newest first. An answer changes
+    /// a decision without a new time: the latest word wins.
+    public static var decisions: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                let newest = try await connection.call {
+                    try await $0.listDecisions(query: .init(limit: 200)).ok.body.json
+                }
+                // An old question still holds its AI Session's start: it must not fall off the end.
+                let waiting = try await connection.call {
+                    try await $0.listDecisions(query: .init(open: true, limit: 200)).ok.body.json
+                }
+                let known = Set(newest.map(\.id))
+                return newest + waiting.filter { !known.contains($0.id) }
+            },
+            upserts: ["decision.made", "decision.answered"],
+            version: { _ in .distantPast },
+            order: { $0.id > $1.id }
+        )
+    }
+}
+
+extension LiveStore.Rules where Record == DecisionKind {
+    /// The kinds of decision Core makes, with how far each is trusted. The latest word wins.
+    public static var decisionKinds: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listDecisionKinds().ok.body.json }
+            },
+            upserts: ["decision_kind.changed"],
+            version: { _ in .distantPast },
+            order: { $0.id > $1.id }
+        )
+    }
+}
+
 extension LiveStore.Rules where Record == SshKey {
     /// The keys Core keeps, by name. A key never changes once made (who uses it comes from the hosts).
     public static var sshKeys: Self {
@@ -136,6 +178,8 @@ public final class CoreStores {
     public let terminals = LiveStore(.terminals)
     public let hosts = LiveStore(.hosts)
     public let sshKeys = LiveStore(.sshKeys)
+    public let decisions = LiveStore(.decisions)
+    public let decisionKinds = LiveStore(.decisionKinds)
     /// Lore: live notes (summaries), Trash and folders. Their events carry no records, so a `note.*` or
     /// `note_folder.*` reloads all three (`follow`).
     public let notes = LiveStore(.notes)
@@ -159,6 +203,7 @@ public final class CoreStores {
     /// The stores, one per kind of record, for loading each on its own.
     enum Part: CaseIterable, Sendable {
         case sessions, projects, runners, logins, github, terminals, hosts, sshKeys, notes, trashedNotes, noteFolders
+        case decisions, decisionKinds
 
         /// The lists an event changes without carrying the record: only those are loaded again.
         static func reloaded(by kind: String) -> [Part] {
@@ -197,6 +242,8 @@ public final class CoreStores {
                     case .notes: try await notes.reload(using: connection)
                     case .trashedNotes: try await trashedNotes.reload(using: connection)
                     case .noteFolders: try await noteFolders.reload(using: connection)
+                    case .decisions: try await decisions.reload(using: connection)
+                    case .decisionKinds: try await decisionKinds.reload(using: connection)
                     }
                     return (part, nil)
                 } catch {
@@ -222,6 +269,8 @@ public final class CoreStores {
         terminals.apply(event)
         hosts.apply(event)
         sshKeys.apply(event)
+        decisions.apply(event)
+        decisionKinds.apply(event)
         if event.kind == "github.login_failed" { github.refused(event) }
         histories.apply(event)
         onEvent?(event)

@@ -79,6 +79,9 @@ fn parse_as(schema: &str, example: &Value) -> Option<Result<(), String>> {
         "CoreBackup" => parses::<api::CoreBackup>(example),
         "BackupRun" => parses::<api::BackupRun>(example),
         "CoreBackups" => parses::<api::CoreBackups>(example),
+        "Decision" => parses::<api::Decision>(example),
+        "DecisionKind" => parses::<api::DecisionKind>(example),
+        "Autonomy" => parses::<api::Autonomy>(example),
         _ => return None,
     })
 }

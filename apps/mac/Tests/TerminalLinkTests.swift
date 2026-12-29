@@ -217,8 +217,8 @@ struct TerminalLinkTests: TerminalFixtures {
         let link = TerminalLink(id: "t", open: { _ in throw URLError(.cancelled) }, engine: FakeEngine())
         link.handle(.reconnecting(wait: .zero, machineOffline: true))
         let item = TerminalItem(
-            id: "t", machineID: "m1", title: "t", folder: .home, branch: nil, state: .running, lastLine: "",
-            error: nil, startedAt: now)
+            id: "t", machineID: "m1", title: "t", folder: .home, branch: nil, state: .running, error: nil,
+            startedAt: now)
         #expect(Cover(item: item, link: link, machineOnline: true) == .reconnecting)
         #expect(Cover(item: item, link: link, machineOnline: false) == .offline)
     }

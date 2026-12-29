@@ -23,7 +23,9 @@ struct SessionComposer: View {
         let running = session.state.isRunning || session.state == .asking
         VStack(alignment: .leading, spacing: Space.s2) {
             // Your message's own line says it is starting; this notice is for a machine that's away, or another Mac.
-            if session.state == .starting,
+            if session.state == .starting, model.stores.held(session.id) {
+                HeldNotice()
+            } else if session.state == .starting,
                 model.stores.runners[session.runnerId]?.online != true || model.waiting(session.id).isEmpty
             {
                 StartingNotice(runner: model.stores.runners[session.runnerId], since: session.createdAt)
@@ -363,6 +365,22 @@ struct CommandSuggestions: View {
             ($0 as NSString).lastPathComponent.count < ($1 as NSString).lastPathComponent.count
         }
         return Array((byName + rest).prefix(8))
+    }
+}
+
+/// Before it starts, while Ainkrad asks which machine or account it should get: the answer is given in Decisions.
+private struct HeldNotice: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        CoreNotice(
+            symbol: Route.decisions.symbol, title: "Waiting for your decision",
+            text: "Ainkrad asks which machine or account this AI Session should get. It starts when you answer.",
+            tone: .caution
+        ) {
+            Button("Open Decisions") { shell.go(.decisions) }.buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .environment(\.coreKeycap, Route.decisions.key)
+        }
     }
 }
 

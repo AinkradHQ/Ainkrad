@@ -176,7 +176,9 @@ async fn switch(session: &Session, error: &str, login: &str) -> laravel::Result<
     let next = if session.login_pinned {
         None
     } else {
-        logins::first_usable(&session.agent, Some(&account.id)).await?
+        logins::first_usable(&session.agent, Some(&account.id), Some(&session.id))
+            .await?
+            .0
     };
     // What apps toast: the switch, or why there was none (`to` null).
     let switched = |to: Option<&str>| {

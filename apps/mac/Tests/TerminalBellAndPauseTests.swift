@@ -45,10 +45,8 @@ struct TerminalBellAndPauseTests: TerminalFixtures {
         model.rang("b")
         #expect(notified == ["b"])
         let item = model.item("a")!
-        #expect(item.bellWords == "a rang")
-        var named = item
-        named.lastLine = "✓ 54 tests passed"
-        #expect(named.bellWords == "a rang · ✓ 54 tests passed")
+        #expect(item.bellWords("") == "a rang")
+        #expect(item.bellWords("✓ 54 tests passed") == "a rang · ✓ 54 tests passed")
     }
 
     @Test func theBellClearsOnViewAndNeverOutranksEndedOrPaused() {

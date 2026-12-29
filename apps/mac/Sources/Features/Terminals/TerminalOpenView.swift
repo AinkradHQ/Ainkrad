@@ -96,11 +96,18 @@ private struct RailRow: View {
                             .foregroundStyle(GlassInk.tertiary)
                     }
                 }
-                // A bell says so here, as in the list ("Bell rang · 2 min ago"); otherwise the last line.
-                CoreSwapText(bell ? look.word : item.lastLine.isEmpty ? " " : item.lastLine)
-                    .font(.system(size: MacTextSize.meta, weight: bell ? .semibold : .regular, design: .monospaced))
-                    .foregroundStyle(bell ? look.ink : look.tone == .amber ? GlassInk.amberInk : GlassInk.tertiary)
-                    .padding(.leading, Space.s6)
+                // A bell or a state other than running says so here, as in the list ("Bell rang · 2 min ago",
+                // "Paused"); a running terminal says what it uses.
+                Group {
+                    if look.tone == .live, !offline {
+                        TerminalUsageText(usage: model.usage(item.id))
+                    } else {
+                        Text(look.word).coreFont(size: MacTextSize.meta, weight: bell ? .semibold : .regular)
+                            .foregroundStyle(look.ink).lineLimit(1)
+                    }
+                }
+                .frame(minHeight: MacTextSize.meta + Space.s1, alignment: .leading)
+                .padding(.leading, Space.s6)
             }
             .padding(.horizontal, Space.s3)
             .padding(.vertical, Space.s2)
@@ -302,25 +309,14 @@ struct TerminalHeader: View {
 private struct TerminalPane: View {
     let item: TerminalItem
     @Environment(TerminalsModel.self) private var model
-    @State private var hovering = false
 
     var body: some View {
         let on = model.paneID == item.id
+        // In Focus only the terminal shows, even on hover: the head comes back when Focus ends.
         VStack(alignment: .leading, spacing: model.focus ? 0 : Space.s1h) {
             if !model.focus { head(on: on) }
             TerminalWell(item: item, dimmed: !on)
-                .overlay(alignment: .topTrailing) {
-                    // In Focus the head is a small label that shows on hover.
-                    if model.focus {
-                        head(on: on).padding(.trailing, Space.half)
-                            .coreGlass(radius: Radius.control)
-                            .padding(Space.s1h)
-                            .opacity(hovering ? 1 : 0)
-                    }
-                }
         }
-        .onHover { hovering = $0 }
-        .animation(Motion.out(Motion.hover), value: hovering)
         .simultaneousGesture(TapGesture().onEnded { model.paneID = item.id })
     }
 

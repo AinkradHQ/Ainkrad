@@ -84,12 +84,33 @@ private struct WindowTab: View {
     /// Its tooltip shows the close keys.
     @ObservedObject private var shortcuts = ShortcutStore.shared
     @State private var hover = false
+    /// The name being typed, while the tab is renamed (double-click).
+    @State private var draft: String?
+    @FocusState private var typing: Bool
 
     var body: some View {
         let on = shell.strip.focused == app
         HStack(spacing: Space.s2) {
             Image(systemName: app.app.symbol).coreFont(size: MacTextSize.body, weight: .medium)
-            Text(app.title).coreFont(size: MacTextSize.body, weight: on ? .semibold : .regular).lineLimit(1)
+            if let draft {
+                TextField(app.title, text: Binding(get: { draft }, set: { self.draft = $0 }))
+                    .textFieldStyle(.plain)
+                    .coreFont(size: MacTextSize.body, weight: .semibold)
+                    .focused($typing)
+                    .frame(maxWidth: Self.widest)
+                    .fixedSize()
+                    .onSubmit(save)
+                    .onAppear { typing = true }
+                    .onChange(of: typing) { _, now in if !now { save() } }
+                    .coreEscape {
+                        self.draft = nil
+                        return true
+                    }
+                    .accessibilityLabel("Window name")
+            } else {
+                Text(shell.title(app)).coreFont(size: MacTextSize.body, weight: on ? .semibold : .regular)
+                    .lineLimit(1).frame(maxWidth: Self.widest, alignment: .leading)
+            }
             // The close button's slot: always there, so hover never moves the tab.
             Color.clear.frame(width: Self.close, height: Self.close)
         }
@@ -102,8 +123,11 @@ private struct WindowTab: View {
         .overlay {
             DragHandle(
                 changed: { shell.dragging(app, by: $0, at: $1) }, ended: { shell.endDrag() },
-                tapped: { shell.focusWindow(app) })
+                tapped: { shell.focusWindow(app) }, doubleTapped: { draft = shell.title(app) }
+            )
+            .allowsHitTesting(draft == nil)
         }
+        .help("Double-click to rename")
         .overlay(alignment: .trailing) {
             Button {
                 shell.close(app)
@@ -117,19 +141,33 @@ private struct WindowTab: View {
             .opacity(hover ? 0.8 : on ? 0.4 : 0)
             .allowsHitTesting(hover || on)
             .help(ShellShortcut.closeWindow.help)
-            .accessibilityLabel("Close \(app.title)")
+            .accessibilityLabel("Close \(shell.title(app))")
             .padding(.trailing, Space.s1)
         }
         .onHover { hover = $0 }
         .animation(Motion.out(Motion.hover), value: hover)
         .animation(Motion.out(Motion.hover), value: on)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(app.title)
+        .accessibilityLabel(shell.title(app))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { shell.focusWindow(app) }
+        .accessibilityAction(named: "Rename") { draft = shell.title(app) }
+        // Clicking another window or leaving this tab's row (another screen) ends the rename, keeping what was typed:
+        // a click on something that takes no focus doesn't end the field's editing by itself.
+        .onChange(of: shell.strip.focused) { save() }
+        .onDisappear(perform: save)
+    }
+
+    /// Return or a click elsewhere keeps the name typed; Esc keeps the old one.
+    private func save() {
+        guard let draft else { return }
+        shell.rename(app, to: draft)
+        self.draft = nil
     }
 
     private static let close: CGFloat = 20
+    /// The widest a name shows; a longer one ends in "…".
+    private static let widest = Space.s8 * 6
 }
 
 // MARK: Strip map

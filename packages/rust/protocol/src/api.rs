@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 
 mod backups;
+mod decisions;
 mod hosts;
 mod logins;
 mod lore;
@@ -21,6 +22,7 @@ mod session;
 mod terminal;
 mod updates;
 pub use backups::*;
+pub use decisions::*;
 pub use hosts::*;
 pub use logins::*;
 pub use lore::*;
@@ -297,6 +299,10 @@ pub struct Runner {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<MachineUpdate>,
 }
+
+/// An agent's `error` until its first check after the machine starts: the machine links before it
+/// checks its agents. Core keeps what it knew of the agent meanwhile.
+pub const AGENT_CHECKING: &str = "Checking…";
 
 /// An agent a machine has configured, from its hello.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

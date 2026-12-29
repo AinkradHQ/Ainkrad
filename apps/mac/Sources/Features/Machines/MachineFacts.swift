@@ -66,6 +66,8 @@ extension Components.Schemas.AgentInfo {
     /// Not on its machine at all, as the machine says it ("Not installed on this machine."). An install of ours that
     /// still fails says why instead, so its button runs the install again.
     var notInstalled: Bool { (error ?? "").hasPrefix("Not installed") }
+    /// Its machine is still checking it, just after starting: pending, not a problem.
+    var checking: Bool { !ready && error == "Checking…" }
 }
 
 /// The words and rules of Machines, kept out of the views so they can be tested.

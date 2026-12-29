@@ -1,4 +1,8 @@
+pub mod autonomy;
 pub mod backups;
+pub mod decision_answers;
+pub mod decision_kinds;
+pub mod decisions;
 pub mod devices;
 pub mod events;
 pub mod github;

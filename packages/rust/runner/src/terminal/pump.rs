@@ -162,6 +162,8 @@ pub(crate) async fn pump(
                         text: None,
                         title: None,
                         paused: Some(paused),
+                        cpu: None,
+                        memory_mb: None,
                     });
                     let _ = out.up.send(frame).await;
                 }
@@ -274,6 +276,8 @@ impl Sender {
                 text,
                 title,
                 paused: None,
+                cpu: None,
+                memory_mb: None,
             });
             let _ = self.up.send(frame).await;
         }

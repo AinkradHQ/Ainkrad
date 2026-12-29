@@ -194,8 +194,8 @@ pub struct Attach {
     pub after: Option<u64>,
 }
 
-/// What changed in a terminal's list row, at most twice a second. The line is never stored;
-/// the title becomes the terminal's title unless a person renamed it.
+/// What changed in a terminal's list row, at most twice a second. None of it is stored; the
+/// title becomes the terminal's title unless a person renamed it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     /// The terminal.
@@ -209,6 +209,13 @@ pub struct Line {
     /// Whether a job is stopped with the shell holding the terminal; sent when it changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
+    /// The CPU its processes (every one in its session) use, in percent of one core; sent when it
+    /// changes. Older machines leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<u32>,
+    /// Their memory in use (resident) in MB; sent when it changes. Older machines leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u32>,
 }
 
 /// The terminal's shell started, in `path`.

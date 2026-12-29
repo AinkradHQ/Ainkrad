@@ -78,9 +78,15 @@ enum DebugSnapshot {
                             Task { await sessions.answer(ask.id, option: option.id) }
                         }
                     case "stopsession": Task { await sessions.stop() }
-                    // `sidepanel:<tab>`: the open session's side panel on that tab (`changes`, `plan`, …).
                     // `closeapp:<window>`: closes that window (`terminals`, `terminals~2`), as its close button does.
                     case "closeapp": if let window = AppWindow(rawValue: value) { shell.strip.close(window) }
+                    // `windowname:<window>=<name>`: names that window, as a double-click on its tab does.
+                    case "windowname":
+                        let parts = value.split(separator: "=", maxSplits: 1).map(String.init)
+                        if parts.count == 2, let window = AppWindow(rawValue: parts[0]) {
+                            shell.rename(window, to: parts[1])
+                        }
+                    // `sidepanel:<tab>`: the open session's side panel on that tab (`changes`, `plan`, …).
                     case "sidepanel": if let tab = SidePanel(rawValue: value) { sessions.open(tab) }
                     case "endsession": if let id = sessions.selection { Task { await sessions.end(id) } }
                     // `attach:<image path>`: as if the image were picked in the open panel.

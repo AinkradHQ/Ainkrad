@@ -35,9 +35,16 @@ start_core() {
 # py <expression>: evaluates it with `d` = the JSON on stdin, and prints it.
 py() { python3 -c "import json, sys; d = json.load(sys.stdin); print($1)"; }
 online() { [ "$("$A" machines --json | py 'any(m["name"] == "e2e-machine" and m["online"] for m in d)')" = True ]; }
+# Online, and no agent shown as "Checking…" (a machine links before it checks its agents). On a
+# restart Core shows what it knew meanwhile, so this waits only for agents it never knew.
+# Online, with the agents the run uses checked. Codex and OpenCode, from the default config, are never used here: their
+# check (an npx download on a fresh server) can take minutes and the machine checks agents one by one.
+checked() {
+  [ "$("$A" machines --json | py 'any(m["name"] == "e2e-machine" and m["online"] and all(a.get("error") != "Checking…" for a in m.get("agents") or [] if a["id"] not in ("codex", "opencode")) for m in d)')" = True ]
+}
 start_machine() {
   "$A" machine run >> "$T/machine.log" 2>&1 & machine_pid=$!
-  until_ 60 online || fail "the machine didn't come online"
+  until_ 60 checked || fail "the machine didn't come online with its agents checked"
 }
 session() { "$A" api GET "/sessions/$1"; }
 state_is() { [ "$(session "$1" | py 'd["state"]')" = "$2" ]; }

@@ -92,6 +92,19 @@ struct TerminalAttachmentTests {
         #expect(lines["t"] == "ok" && lines.title("t") == nil)
     }
 
+    /// Usage stays until the machine says a new one; the last output moves the row's time only by half minutes.
+    @Test func usageKeepsItsLastValuesAndActivityMovesByHalfMinutes() {
+        let lines = TerminalLines()
+        let at = Date(timeIntervalSince1970: 1_000)
+        lines.apply(.init(id: "t", cpu: 40, memoryMb: 120, outputAt: at))
+        lines.apply(.init(id: "t", cpu: 3, outputAt: at.addingTimeInterval(10)))
+        #expect(lines.usage("t") == TerminalUsage(cpu: 3, memoryMB: 120, activeAt: at))
+        lines.apply(.init(id: "t", outputAt: at.addingTimeInterval(30)))
+        #expect(lines.usage("t")?.activeAt == at.addingTimeInterval(30))
+        lines.reset()
+        #expect(lines.usage("t") == nil)
+    }
+
     /// A screen that left view closes its socket; back in view, it carries on from where it stood.
     @Test func aRestedLinkCarriesOnFromWhereItStood() async throws {
         let opener = Opener([

@@ -64,16 +64,23 @@ struct AgentChip: View {
     let agent: Components.Schemas.AgentInfo
 
     var body: some View {
-        // Not installed is an offer (the page's Install), not a warning: a quiet chip without the triangle.
+        // Not installed is an offer (the page's Install), and checking is pending: quiet chips without the triangle.
         CoreChip(
             agent.ready
                 ? agent.name
                 : agent.missing
                     ? "\(agent.name) · not installed"
                     : "\(agent.name) · \(MachineFacts.shortReason(agent).lowercased())",
-            symbol: agent.ready ? "checkmark" : agent.missing ? "arrow.down.square" : "exclamationmark.triangle"
+            symbol: agent.ready
+                ? "checkmark"
+                : agent.missing ? "arrow.down.square" : agent.checking ? "clock" : "exclamationmark.triangle"
         )
-        .help(agent.ready ? "\(agent.name) is ready" : "\(agent.name) can't start: \(MachineFacts.reason(agent))")
+        .help(
+            agent.ready
+                ? "\(agent.name) is ready"
+                : agent.checking
+                    ? "The machine is checking \(agent.name)"
+                    : "\(agent.name) can't start: \(MachineFacts.reason(agent))")
     }
 }
 

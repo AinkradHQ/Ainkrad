@@ -14,9 +14,10 @@ use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use serde_json::json;
 
+use crate::decisions::{self, Before, Made, account, trust};
 use crate::event_log;
 use crate::http::errors::problem;
-use crate::models::{AccountState, Device, Login, Secret};
+use crate::models::{AccountState, Device, Level, Login, Secret};
 
 /// Everything a login may hold, files included: an `auth.json` is a few KB.
 const MAX_BYTES: usize = 1 << 20;
@@ -173,12 +174,60 @@ pub async fn delete(id: &str) -> laravel::Result<()> {
     .await
 }
 
-/// The agent's first usable account, other than `except`. One that no longer decrypts is
-/// skipped.
-pub async fn first_usable(agent: &str, except: Option<&str>) -> laravel::Result<Option<Login>> {
+/// The account a session of `agent` uses, other than `except`: decided by [`account`] and
+/// recorded under `session` when one is given. One that no longer decrypts is skipped. True
+/// with it: the choice waits for the person's answer, which only a session that hasn't started
+/// (no `except`) can do.
+pub async fn first_usable(
+    agent: &str,
+    except: Option<&str>,
+    session: Option<&str>,
+) -> laravel::Result<(Option<Login>, bool)> {
     if agent == GITHUB {
-        return Ok(None);
+        return Ok((None, false));
     }
+    let level = trust::level(&account::KIND).await;
+    // Nothing to record and the code from before still chooses: only it runs.
+    if level == Level::Watch && session.is_none() {
+        return Ok((first_usable_before(agent, except).await?, false));
+    }
+    let (facts, accounts) = account::facts(agent, except).await?;
+    // No account at all is nothing to decide: the agent runs on the machine's own login.
+    if facts.accounts.is_empty() {
+        return Ok((None, false));
+    }
+    let ranking = account::decide(&facts);
+    let before = match level {
+        Level::Watch => Some(first_usable_before(agent, except).await?),
+        Level::Suggest | Level::Act => None,
+    };
+    let mut waits = false;
+    if let Some(session) = session {
+        waits = decisions::record(Made {
+            kind: &account::KIND,
+            subject: Some(session),
+            level,
+            decider: "rules",
+            pick: ranking.chosen.clone(),
+            can_wait: except.is_none(),
+            facts: &facts,
+            ranking: &ranking,
+            before: (before.as_ref())
+                .map(|account| Before::of(Ok(account.as_ref().map(|account| account.id.as_str())))),
+        })
+        .await;
+    }
+    let account = match before {
+        Some(account) => account,
+        None => accounts
+            .into_iter()
+            .find(|account| Some(&account.id) == ranking.chosen.as_ref()),
+    };
+    Ok((account, waits))
+}
+
+/// The choice as it was before decisions: what the kind is compared with while it is in shadow.
+async fn first_usable_before(agent: &str, except: Option<&str>) -> laravel::Result<Option<Login>> {
     for id in db::table("logins")
         .filter(db::col("agent").eq(agent))
         .order_by(db::col("priority").asc())

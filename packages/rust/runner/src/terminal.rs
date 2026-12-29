@@ -32,6 +32,7 @@ mod pump;
 mod ring;
 mod session;
 mod startup;
+mod usage;
 
 use command::{pty_error, size};
 use exec::Files;
