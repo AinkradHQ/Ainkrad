@@ -149,6 +149,98 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
         .assert_json_count(0);
 }
 
+/// A restarted machine links before it checks its agents: an agent still "Checking…" keeps what Core
+/// knew of it, so it stays ready for new AI Sessions; one Core never knew shows the check.
+#[laravel::test]
+async fn an_agent_still_being_checked_keeps_what_core_knew(app: Application) {
+    use ainkrad_protocol::api::{AGENT_CHECKING, AgentInfo};
+    let (app_token, _) = paired(&app, "app").await;
+    let (runner_token, runner_id) = paired(&app, "runner").await;
+    let credentials = Credentials {
+        core_url: serve(&app).await,
+        device_id: runner_id.clone().into(),
+        token: runner_token,
+        fingerprint: None,
+    };
+    let link_with = |hello: fn() -> Up| {
+        let credentials = credentials.clone();
+        let (down, from_core) = mpsc::channel(8);
+        let (to_core, up) = mpsc::channel(8);
+        let machine =
+            laravel::task::spawn(
+                async move { link::run(&credentials, hello, down, up, FAST).await },
+            );
+        (machine, from_core, to_core)
+    };
+    let (first, mut from_core, _to_core) = link_with(hello);
+    timeout(Duration::from_secs(5), from_core.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    first.abort();
+
+    fn restarted() -> Up {
+        let checking = |id: &str, name: &str| AgentInfo {
+            id: id.into(),
+            name: name.into(),
+            ready: false,
+            error: Some(AGENT_CHECKING.into()),
+            installable: false,
+            installing: false,
+            needs_login: false,
+            modes: vec![],
+            models: vec![],
+        };
+        let Up::Hello {
+            version,
+            platform,
+            sessions,
+            slots,
+            memory_mb,
+            terminals,
+            api,
+            update,
+            ..
+        } = hello()
+        else {
+            unreachable!()
+        };
+        let agents = vec![
+            checking("claude", "Claude Code"),
+            checking("codex", "Codex"),
+        ];
+        Up::Hello {
+            version,
+            platform,
+            agents,
+            sessions,
+            slots,
+            memory_mb,
+            terminals,
+            api,
+            update,
+        }
+    }
+    let (_second, mut from_core, _to_core) = link_with(restarted);
+    timeout(Duration::from_secs(5), from_core.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    app.get("/api/runners")
+        .token(&app_token)
+        .await
+        .assert_ok()
+        .assert_json(json!([{
+            "id": runner_id,
+            "online": true,
+            "agents": [
+                { "id": "claude", "ready": true },
+                { "id": "codex", "ready": false, "error": AGENT_CHECKING },
+            ],
+        }]));
+}
+
 #[laravel::test]
 async fn a_revoked_machine_says_nothing_when_its_link_ends(app: Application) {
     let (app_token, _) = paired(&app, "app").await;

@@ -29,7 +29,7 @@ final class SetupModel {
     struct Machine: Equatable, Sendable, Identifiable {
         let id: String
         let name: String
-        let readyAgents: [String]
+        var readyAgents: [String]
         /// The one-click way it came through: that choice isn't offered again. Nil for another computer.
         let kind: Adding?
     }
@@ -200,6 +200,12 @@ final class SetupModel {
                 for new in runners where new.online && !seen.contains(new.id) {
                     seen.insert(new.id)
                     joinedOne(new)
+                }
+                // A machine links before it checks its agents: its ready ones come in on later rounds.
+                for runner in runners {
+                    guard let index = joined.firstIndex(where: { $0.id == runner.id }) else { continue }
+                    let ready = runner.agents.filter(\.ready).map(\.name)
+                    if joined[index].readyAgents != ready { joined[index].readyAgents = ready }
                 }
             }
         } catch is CancellationError {

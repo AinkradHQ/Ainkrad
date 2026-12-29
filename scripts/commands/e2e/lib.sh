@@ -35,13 +35,13 @@ start_core() {
 # py <expression>: evaluates it with `d` = the JSON on stdin, and prints it.
 py() { python3 -c "import json, sys; d = json.load(sys.stdin); print($1)"; }
 online() { [ "$("$A" machines --json | py 'any(m["name"] == "e2e-machine" and m["online"] for m in d)')" = True ]; }
-# Online, and its (fake) Claude checked: a machine links before it checks its agents.
-claude_ready() {
-  [ "$("$A" machines --json | py 'any(m["name"] == "e2e-machine" and m["online"] and any(a["id"] == "claude" and a.get("ready") for a in m["agents"]) for m in d)')" = True ]
+# Online, and done checking its agents: a machine links before it checks them.
+checked() {
+  [ "$("$A" machines --json | py 'any(m["name"] == "e2e-machine" and m["online"] and all(a.get("error") != "Checking…" for a in m["agents"]) for m in d)')" = True ]
 }
 start_machine() {
   "$A" machine run >> "$T/machine.log" 2>&1 & machine_pid=$!
-  until_ 60 claude_ready || fail "the machine didn't come online with Claude ready"
+  until_ 60 checked || fail "the machine didn't come online with its agents checked"
 }
 session() { "$A" api GET "/sessions/$1"; }
 state_is() { [ "$(session "$1" | py 'd["state"]')" = "$2" ]; }

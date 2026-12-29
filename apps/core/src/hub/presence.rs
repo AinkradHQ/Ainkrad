@@ -1,7 +1,7 @@
 //! A machine's presence as Core stores it: online on `hello` (with what it reported), offline
 //! when its link ends, and its slots and missing agents, set over the link.
 
-use ainkrad_protocol::api::MachineUpdate;
+use ainkrad_protocol::api::{AGENT_CHECKING, AgentInfo, MachineUpdate};
 use ainkrad_protocol::link::{Down, Up};
 use laravel::db;
 use laravel::model::update;
@@ -54,6 +54,26 @@ pub async fn install_agent(device: Device, agent: String) -> laravel::Result<Dev
         .ok_or_else(|| problem(404, "Machine not found."))
 }
 
+/// The agents a hello reports, each still being checked replaced by what Core knew of it: a restarted
+/// machine links before its checks, and "Checking…" must not read as an agent that stopped working
+/// (no new AI Sessions, a "stopped working" alert).
+fn keep_while_checking(device: &Device, mut agents: Vec<AgentInfo>) -> Vec<AgentInfo> {
+    let known: Vec<AgentInfo> = device
+        .agents
+        .clone()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    for agent in &mut agents {
+        if agent.error.as_deref() != Some(AGENT_CHECKING) {
+            continue;
+        }
+        if let Some(old) = known.iter().find(|old| old.id == agent.id) {
+            *agent = old.clone();
+        }
+    }
+    agents
+}
+
 /// Stores what the machine reported and records `runner.online`.
 pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()> {
     let Up::Hello {
@@ -69,7 +89,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
     else {
         unreachable!("first_frame returns only hello");
     };
-    let agents = serde_json::to_value(agents).ok();
+    let agents = serde_json::to_value(keep_while_checking(device, agents)).ok();
     db::transaction(async |_| {
         // Revoked between the upgrade and hello: its link must not come up.
         let live =

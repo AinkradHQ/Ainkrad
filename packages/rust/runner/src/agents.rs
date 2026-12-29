@@ -321,9 +321,6 @@ pub(crate) struct AgentList {
     installs: AtomicU64,
 }
 
-/// What an agent shows until its first check ends.
-pub(crate) const CHECKING: &str = "Checking…";
-
 /// Each configured agent as the first hello says it, before any check: not ready, "Checking…".
 pub(crate) fn checking(config: &Config) -> Vec<AgentInfo> {
     config
@@ -333,7 +330,7 @@ pub(crate) fn checking(config: &Config) -> Vec<AgentInfo> {
             id: id.clone(),
             name: agent.name.clone(),
             ready: false,
-            error: Some(CHECKING.to_owned()),
+            error: Some(ainkrad_protocol::api::AGENT_CHECKING.to_owned()),
             installable: false,
             installing: false,
             needs_login: agent.needs_login(),
@@ -344,7 +341,7 @@ pub(crate) fn checking(config: &Config) -> Vec<AgentInfo> {
 }
 
 impl AgentList {
-    /// The list from the first check.
+    /// The list before any check ends ([`checking`]).
     pub(crate) fn new(list: Vec<AgentInfo>) -> Self {
         Self {
             list: Mutex::new(list),
