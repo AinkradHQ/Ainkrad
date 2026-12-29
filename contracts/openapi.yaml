@@ -1021,6 +1021,7 @@ paths:
                 project_id: { type: string }
                 agent: { type: string, example: claude }
                 prompt: { type: string }
+                pasted: { $ref: "#/components/schemas/PastedRanges" }
                 runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
@@ -1271,6 +1272,7 @@ paths:
                       mime_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp] }
                       data: { type: string, description: Base64 }
                       name: { type: string }
+                pasted: { $ref: "#/components/schemas/PastedRanges" }
       responses:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2415,6 +2417,29 @@ paths:
               schema: { $ref: "#/components/schemas/NoteConflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
+  /brain:
+    get:
+      operationId: getBrain
+      tags: [Brain]
+      summary: How much the record holds, whether it is searched by meaning, and how often a prompt said the same again
+      description: |
+        `model` is the local model that reads the record (it runs inside Core; nothing said in a session leaves the
+        server); it is left out while search goes by words only: the model is still loading (the first start
+        downloads it), `BRAIN_MODEL` is empty, or the server's Postgres has no pgvector extension. `embedded` counts
+        the messages the model has read, which a search finds by what they mean; tool calls are never among them.
+        `weeks` has a row for each of the last `weeks` weeks (Monday to Sunday, UTC) with a prompt in it, newest
+        first: how many prompts the person typed, and how many of them (of five words or more) said again what a
+        prompt of an earlier session did. Counted once the model has read them. A `weeks` out of range counts as 12.
+      parameters:
+        - { name: weeks, in: query, schema: { type: integer, minimum: 1, maximum: 104, default: 12 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrainStatus" }
+              example: { messages: 1240, embedded: 610, model: multilingual-e5-small, weeks: [{ week: "2026-12-28", typed: 96, repeated: 11 }] }
+
   /brain/record:
     get:
       operationId: searchRecord
@@ -2425,8 +2450,11 @@ paths:
         the agent (its streamed chunks joined) and each tool call (its title and the first 400 characters of what
         it answered). A turn is indexed just after it ends, so a running turn isn't found yet. `q` is read as a web
         search (`websearch_to_tsquery`, English stemming: words, "quoted phrases", `-word`, `or`). The person's own
-        words rank over the agent's, the agent's over tool calls, then the newest first. `snippet` is the part that
-        matched, on one line; `ranges` cover the matched words. A deleted session's rows are left out until it is
+        words rank over the agent's, the agent's over tool calls, then the newest first. Once the local model is
+        ready (`GET /brain`), prompts and agent messages that mean what `q` says match too, even with none of its
+        words, and the two lists are mixed by place (reciprocal rank fusion, the best 50 of each): a message both
+        find comes first. `snippet` is the part that matched, on one line (the message's start when only its
+        meaning matched); `ranges` cover the matched words. A deleted session's rows are left out until it is
         restored.
       parameters:
         - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
@@ -3466,6 +3494,37 @@ components:
             properties:
               name: { type: string, example: free_slots }
               value: { type: integer, format: int64 }
+    PastedRanges:
+      type: array
+      maxItems: 100
+      description: |
+        The parts of the prompt that were pasted and not typed, as `[start, end)` pairs of character positions
+        (Unicode scalar values, from 0) in the prompt as sent. Core keeps them so the Brain's record holds what was
+        pasted (someone else's words, a log, code) apart from what the person wrote: only typed text can become a
+        rule. Left out, the whole prompt counts as typed. A pair that isn't two numbers, or reaches past the text,
+        marks nothing.
+      items:
+        type: array
+        minItems: 2
+        maxItems: 2
+        items: { type: integer, minimum: 0 }
+      example: [[10, 240]]
+    BrainStatus:
+      type: object
+      required: [messages, embedded, weeks]
+      properties:
+        messages: { type: integer, format: int64, description: "Messages in the record" }
+        embedded: { type: integer, format: int64, description: "Those the local model has read" }
+        model: { type: string, description: "The local model; left out while search goes by words only", example: multilingual-e5-small }
+        weeks:
+          type: array
+          items:
+            type: object
+            required: [week, typed, repeated]
+            properties:
+              week: { type: string, format: date, description: "The week's Monday (UTC)" }
+              typed: { type: integer, format: int64, description: "Prompts the person typed" }
+              repeated: { type: integer, format: int64, description: "Those that said again what a prompt of an earlier session did" }
     RecordHit:
       type: object
       required: [session_id, session_title, project_id, seq, at, origin, snippet, ranges]
@@ -3478,8 +3537,8 @@ components:
         at: { type: string, format: date-time }
         origin:
           type: string
-          enum: [typed, agent, tool, file, fetched]
-          description: "Who said it: the person (typed), the agent, or a tool call (file when it read a file, fetched when it fetched from the web)"
+          enum: [typed, pasted, agent, tool, file, fetched]
+          description: "Who said it: the person (typed, or pasted for the parts of a prompt the app marked as pasted), the agent, or a tool call (file when it read a file, fetched when it fetched from the web)"
         snippet: { type: string, description: "The part that matched, on one line" }
         ranges:
           type: array

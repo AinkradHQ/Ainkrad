@@ -13,6 +13,9 @@ pub struct Prompt {
     text: String,
     /// Images sent with it: `{type: "image", mime_type, data, name}`, checked by `session_actions::prompt`.
     attachments: Option<Vec<serde_json::Value>>,
+    /// The parts of `text` that were pasted, not typed: a list of `[start, end)` in characters.
+    #[validate(max_items(100))]
+    pasted: Option<Vec<Vec<u64>>>,
 }
 
 #[laravel::input]
@@ -41,6 +44,8 @@ pub struct Mode {
 }
 
 pub async fn prompt(session: Session, Valid(input): Valid<Prompt>) -> laravel::Result<StatusCode> {
+    let pasted = input.pasted.unwrap_or_default();
+    crate::brain::record::pasted(&session.id, &input.text, &pasted).await?;
     session_actions::prompt(session, input.text, input.attachments.unwrap_or_default()).await?;
     Ok(StatusCode::ACCEPTED)
 }

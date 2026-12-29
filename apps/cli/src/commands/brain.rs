@@ -1,6 +1,6 @@
-//! The Brain: `brain search`, over what was said in AI Sessions.
+//! The Brain: `brain search`, over what was said in AI Sessions, and `brain status`.
 
-use ainkrad_protocol::api::RecordHit;
+use ainkrad_protocol::api::{BrainStatus, RecordHit};
 use ainkrad_runner::Result;
 use ainkrad_runner::join::encoded;
 
@@ -34,6 +34,34 @@ pub fn search(query: &str, project: Option<&str>, limit: u8, json: bool) -> Resu
             ]
         });
         table(&["WHEN", "AI SESSION", "FROM", "MATCH"], rows)
+    });
+    Ok(())
+}
+
+/// `ainkrad brain status`.
+pub fn status(json: bool) -> Result<()> {
+    let status: BrainStatus = Connection::load()?.get("/api/brain")?;
+    show(json, &status, |status| {
+        let meaning = match &status.model {
+            Some(model) => format!("on ({model}), {} messages read", status.embedded),
+            None => "off, search goes by words only".to_owned(),
+        };
+        let mut lines = vec![
+            format!("Record             {} messages", status.messages),
+            format!("Search by meaning  {meaning}"),
+        ];
+        if !status.weeks.is_empty() {
+            let rows = status.weeks.iter().map(|week| {
+                vec![
+                    week.week.to_string(),
+                    week.typed.to_string(),
+                    week.repeated.to_string(),
+                ]
+            });
+            lines.push(String::new());
+            lines.extend(table(&["WEEK OF", "PROMPTS", "SAID AGAIN"], rows));
+        }
+        lines
     });
     Ok(())
 }

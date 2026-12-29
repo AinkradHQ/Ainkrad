@@ -1,4 +1,4 @@
-//! The Brain's record: search over what was said in AI Sessions.
+//! The Brain's record: search over what was said in AI Sessions, and how much it holds.
 
 use ainkrad_protocol::api;
 use laravel::prelude::*;
@@ -28,6 +28,18 @@ pub struct SessionSearch {
     #[default = 10]
     #[validate(min_value(1), max_value(50))]
     limit: u64,
+}
+
+#[laravel::query]
+pub struct Status {
+    #[default = 12]
+    #[validate(min_value(1), max_value(104))]
+    weeks: u32,
+}
+
+/// `GET /api/brain?weeks`.
+pub async fn show(Query(input): Query<Status>) -> laravel::Result<Json<api::BrainStatus>> {
+    Ok(Json(record::status(input.weeks).await?))
 }
 
 /// `GET /api/brain/record?q&project&limit`.

@@ -6,6 +6,7 @@ use ainkrad_runner::Result;
 
 use super::files::{BIN, PREVIOUS, UNIT};
 use super::release::{build, hash, put, take};
+use super::services::vectors;
 use super::system::{Steps, core_says, fail, io, ready, remove, run};
 use super::{answers, backup, command, installed, migrations, shown, unpack_in};
 use super::{machine_here, updater};
@@ -76,13 +77,13 @@ pub fn update_with(from: &Path, steps: &Steps) -> Result<()> {
     Ok(())
 }
 
-/// The server's own machine and Core's update service after an update: set up if this install
-/// predates them, the machine moved to the new `ainkrad`. A new setting in Core's `.env` needs
-/// Core restarted to be read.
+/// The server's own machine, Core's update service and pgvector after an update: set up if this
+/// install predates them, the machine moved to the new `ainkrad`. A new setting in Core's `.env`
+/// needs Core restarted to be read, and so does pgvector to be used at once.
 fn services_here(steps: &Steps) -> Result<()> {
-    // Both, always: an older install gains whichever it lacks.
-    if machine_here::update(steps)? | updater::set_up(steps)? {
-        steps.step("restart Core to read its new setting", || {
+    // All, always: an older install gains whichever it lacks.
+    if machine_here::update(steps)? | updater::set_up(steps)? | vectors(steps)? {
+        steps.step("restart Core to read what is new", || {
             run("systemctl", &["restart", UNIT]).map(drop)
         })?;
     }

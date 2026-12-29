@@ -29,7 +29,7 @@ Commands:
   machines     List machines, online or not, with the agents ready on each
   notes        List Lore notes, newest change first, or search them
   note         Show, add or open today's Lore note
-  brain        Search what was said in AI Sessions
+  brain        Search what was said in AI Sessions, and see how much Core keeps of them
   devices      List the apps and computers connected to Core
   device       Connect or remove an app or computer
   core         Core on its server: install, update, pair, back up, restore, …
@@ -113,12 +113,13 @@ Options:
   -h, --help  Print help
 
 == brain
-Search what was said in AI Sessions
+Search what was said in AI Sessions, and see how much Core keeps of them
 
 Usage: ainkrad brain [OPTIONS] <COMMAND>
 
 Commands:
-  search  Find prompts, agent messages and tool calls of past AI Sessions, best first
+  search  Find prompts, agent messages and tool calls of past AI Sessions, best first: by their words, and by what they mean once Core's local model is ready
+  status  How many messages the record holds, whether search goes by meaning, and how often a prompt said again what an earlier session's did, week by week
   help    Print this message or the help of the given subcommand(s)
 
 Options:

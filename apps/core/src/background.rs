@@ -29,10 +29,13 @@ pub fn start(every: Duration) {
             {
                 tracing::error!(%error, "pruning the event log failed");
             }
-            if n.is_multiple_of(per_hour)
-                && let Err(error) = crate::brain::record::catch_up().await
-            {
-                tracing::error!(%error, "catching the record up failed");
+            // Apart from the tick: the first one downloads the model, and a backlog takes a while to read.
+            if n.is_multiple_of(per_hour) {
+                laravel::task::spawn(async {
+                    if let Err(error) = crate::brain::record::catch_up().await {
+                        tracing::error!(%error, "catching the record up failed");
+                    }
+                });
             }
             n = n.wrapping_add(1);
         }

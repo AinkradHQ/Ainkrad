@@ -41,6 +41,7 @@ pub fn routes(route: &mut Router) {
             route.get("/devices", devices::index);
             route.patch("/devices/{device}", devices::update);
             route.delete("/devices/{device}", devices::destroy);
+            route.get("/brain", brain_record::show);
             route.get("/brain/record", brain_record::search);
             route.get("/decisions", decisions::index);
             route.post("/decisions/{id}/answer", decision_answers::store);

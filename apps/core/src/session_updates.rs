@@ -116,11 +116,18 @@ pub async fn ingest(
             crate::logins::worked(login).await;
         }
         let id = session.id.clone();
-        if said && let Err(error) = crate::brain::record::index(&id).await {
-            tracing::warn!(session = %id, %error, "couldn't index a turn for the record");
-        }
         if let Err(error) = crate::session_actions::answer_if_allowed(session).await {
             tracing::warn!(session = %id, %error, "couldn't answer an allowed ask");
+        }
+        // Last: the model reads the new rows, which can take seconds.
+        if said {
+            let recorded = async {
+                crate::brain::record::index(&id).await?;
+                crate::brain::record::read().await
+            };
+            if let Err(error) = recorded.await {
+                tracing::warn!(session = %id, %error, "couldn't index a turn for the record");
+            }
         }
     });
     Ok(Some(Ack {

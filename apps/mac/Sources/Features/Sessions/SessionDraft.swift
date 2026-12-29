@@ -5,7 +5,11 @@ import Foundation
 /// back to a sensible one, so a person can just type and press Return.
 @MainActor
 struct SessionDraft {
-    var text = ""
+    var text = "" {
+        didSet { pasted.note(from: oldValue, to: text) }
+    }
+    /// What was pasted into `text`.
+    private(set) var pasted = PastedText()
     var project: String?
     /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?

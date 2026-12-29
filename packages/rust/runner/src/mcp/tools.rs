@@ -67,7 +67,7 @@ pub fn tools() -> Value {
         {
             "name": "record_search",
             "title": "Search past sessions",
-            "description": "Full-text search over what was said in the owner's past AI Sessions, best first: what the owner typed, what agents answered and the tools they ran. Use it to find how something was done or decided before. Returns each match with its date, its session and who said it (typed is the owner).",
+            "description": "Search over what was said in the owner's past AI Sessions, best first, by its words and by what it means: what the owner typed, what agents answered and the tools they ran. Use it to find how something was done or decided before. Returns each match with its date, its session and who said it (typed is the owner's own words, pasted is text the owner pasted in).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

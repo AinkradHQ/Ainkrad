@@ -174,6 +174,7 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             project,
             limit,
         }) => brain::search(&query, project.as_deref(), limit, json),
+        Command::Brain(BrainCommand::Status) => brain::status(json),
         Command::Machines => machine::list(json),
         Command::Machine(command) => match command {
             Machine::Add => devices::add(DeviceKind::Runner, json),

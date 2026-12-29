@@ -1,6 +1,7 @@
 //! The Brain (contracts §Brain): the record of what was said in AI Sessions.
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ProjectId, SessionId};
@@ -9,8 +10,10 @@ use crate::ids::{ProjectId, SessionId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordOrigin {
-    /// A prompt the person sent.
+    /// What the person wrote in a prompt.
     Typed,
+    /// What the person pasted into a prompt: someone else's words, a log, code.
+    Pasted,
     /// A message the agent wrote.
     Agent,
     /// A tool call: its title, like the command it ran, and the start of what it answered.
@@ -26,6 +29,7 @@ impl RecordOrigin {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Typed => "typed",
+            Self::Pasted => "pasted",
             Self::Agent => "agent",
             Self::Tool => "tool",
             Self::File => "file",
@@ -54,4 +58,31 @@ pub struct RecordHit {
     /// What matched: `[start, end)` in UTF-16 code units of `snippet`.
     #[serde(default)]
     pub ranges: Vec<[u32; 2]>,
+}
+
+/// `GET /api/brain`: how much the record holds and how it is searched.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrainStatus {
+    /// Messages in the record.
+    pub messages: u64,
+    /// Those the local model has read, so a search finds them by what they mean. Tool calls are
+    /// never among them: they are found by their words.
+    pub embedded: u64,
+    /// The local model, like `multilingual-e5-small`; `None` while search goes by words only
+    /// (the model is still loading, or the server's Postgres has no pgvector).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The last weeks with a prompt in them, newest first.
+    pub weeks: Vec<RecordWeek>,
+}
+
+/// A week of prompts, and how many of them said again what an earlier session's did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordWeek {
+    /// Its Monday (UTC).
+    pub week: Date,
+    /// Prompts the person typed.
+    pub typed: u64,
+    /// Those of five words or more that say the same as a prompt of an earlier session.
+    pub repeated: u64,
 }

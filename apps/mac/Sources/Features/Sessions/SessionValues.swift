@@ -51,6 +51,7 @@ enum Changes: Equatable {
 struct PendingMessage: Equatable {
     let text: String
     var images: [ImageAttachment] = []
+    var pasted = PastedText()
     var queued = false
     var sentAt = Date.now
 }

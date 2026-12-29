@@ -203,7 +203,7 @@ pub enum Command {
     /// Show, add or open today's Lore note.
     #[command(subcommand, display_order = 33)]
     Note(NoteCommand),
-    /// Search what was said in AI Sessions.
+    /// Search what was said in AI Sessions, and see how much Core keeps of them.
     #[command(subcommand, display_order = 34)]
     Brain(BrainCommand),
     /// List machines, online or not, with the agents ready on each.
@@ -375,7 +375,8 @@ pub enum HostCommand {
 
 #[derive(Subcommand)]
 pub enum BrainCommand {
-    /// Find prompts, agent messages and tool calls of past AI Sessions, best first.
+    /// Find prompts, agent messages and tool calls of past AI Sessions, best first: by their
+    /// words, and by what they mean once Core's local model is ready.
     ///
     /// Example: ainkrad brain search "pnpm install" -p orbit-web
     Search {
@@ -388,6 +389,9 @@ pub enum BrainCommand {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=50))]
         limit: u8,
     },
+    /// How many messages the record holds, whether search goes by meaning, and how often a
+    /// prompt said again what an earlier session's did, week by week.
+    Status,
 }
 
 #[derive(Subcommand)]
