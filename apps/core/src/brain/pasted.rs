@@ -1,0 +1,76 @@
+//! What was pasted into a prompt, kept apart from what the person typed: only their own words
+//! can become a rule. The app marks the pasted parts of a prompt it sends ([`keep`]); the record
+//! then stores them as a row of their own ([`split`]).
+
+use std::collections::HashMap;
+
+use laravel::db;
+use sha2::{Digest, Sha256};
+
+/// The pasted parts of prompts, by the prompt's hash: `[start, end)` in characters.
+pub(super) type Marks = HashMap<String, Vec<[u64; 2]>>;
+
+pub(super) fn hash(text: &str) -> String {
+    hex::encode(Sha256::digest(text.as_bytes()))
+}
+
+/// Remembers which parts of a prompt on its way to `session_id` were pasted, as the app marked
+/// them, until its turn is indexed. A machine sends the prompt back word for word, so Core keeps
+/// the marks itself, by the prompt's hash, and a machine needs to know nothing of them.
+pub async fn keep(session_id: &str, text: &str, ranges: &[Vec<u64>]) -> laravel::Result<()> {
+    // Anything that isn't a `[start, end)` pair marks nothing.
+    let ranges: Vec<[u64; 2]> = (ranges.iter())
+        .filter_map(|range| range.as_slice().try_into().ok())
+        .collect();
+    if ranges.is_empty() {
+        return Ok(());
+    }
+    let (hash, ranges) = (hash(text), serde_json::json!(ranges).to_string());
+    db::query!(
+        "INSERT INTO brain_pasted (session_id, hash, ranges) VALUES ({session_id}, {hash}, {ranges}::jsonb)
+         ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+#[derive(db::FromRow)]
+struct Mark {
+    hash: String,
+    ranges: String,
+}
+
+/// The marks kept for the prompts of `session_id`.
+pub(super) async fn marks(session_id: &str) -> laravel::Result<Marks> {
+    let marks = db::query!(
+        "SELECT hash, ranges::text AS ranges FROM brain_pasted WHERE session_id = {session_id}"
+    )
+    .select_as::<Mark>()
+    .await?;
+    Ok(marks
+        .into_iter()
+        .filter_map(|mark| Some((mark.hash, serde_json::from_str(&mark.ranges).ok()?)))
+        .collect())
+}
+
+/// `text` as what was typed and what `marks` say was pasted, each part's pieces joined by a
+/// line break.
+pub(super) fn split(text: &str, marks: &Marks) -> (String, String) {
+    let pasted = marks.get(&hash(text)).map_or(&[][..], Vec::as_slice);
+    let within =
+        |at: usize| (pasted.iter()).any(|[start, end]| (*start..*end).contains(&(at as u64)));
+    let (mut typed, mut said) = (String::new(), String::new());
+    let mut last = None;
+    for (at, c) in text.chars().enumerate() {
+        let pasted = within(at);
+        let part = if pasted { &mut said } else { &mut typed };
+        // Where the other part was cut out, this part's pieces don't run into one another.
+        if last == Some(!pasted) && !part.is_empty() {
+            part.push('\n');
+        }
+        part.push(c);
+        last = Some(pasted);
+    }
+    (typed, said)
+}

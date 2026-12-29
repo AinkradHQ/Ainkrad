@@ -16,10 +16,10 @@ use laravel::db::{self, col};
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
 use super::meaning::{self, literal};
+use super::pasted;
 use crate::session_updates::{self, PAGE};
 
 /// The most characters of a row that are kept (its migration: a tsvector holds 1 MB).
@@ -59,59 +59,6 @@ pub fn ends_turn(update: &Update) -> bool {
     }
 }
 
-/// The pasted parts of prompts, by the prompt's hash: `[start, end)` in characters.
-type Marks = HashMap<String, Vec<[u64; 2]>>;
-
-fn hash(text: &str) -> String {
-    hex::encode(Sha256::digest(text.as_bytes()))
-}
-
-/// Remembers which parts of a prompt on its way to `session_id` were pasted, as the app marked
-/// them, until its turn is indexed. A machine sends the prompt back word for word, so Core keeps
-/// the marks itself, by the prompt's hash, and a machine needs to know nothing of them.
-pub async fn pasted(session_id: &str, text: &str, ranges: &[Vec<u64>]) -> laravel::Result<()> {
-    // Anything that isn't a `[start, end)` pair marks nothing.
-    let ranges: Vec<[u64; 2]> = (ranges.iter())
-        .filter_map(|range| range.as_slice().try_into().ok())
-        .collect();
-    if ranges.is_empty() {
-        return Ok(());
-    }
-    let (hash, ranges) = (hash(text), serde_json::json!(ranges).to_string());
-    db::query!(
-        "INSERT INTO brain_pasted (session_id, hash, ranges) VALUES ({session_id}, {hash}, {ranges}::jsonb)
-         ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges"
-    )
-    .statement()
-    .await?;
-    Ok(())
-}
-
-#[derive(db::FromRow)]
-struct Mark {
-    hash: String,
-    ranges: String,
-}
-
-/// `text` as what was typed and what was pasted, each part's pieces joined by a line break.
-fn split(text: &str, pasted: &[[u64; 2]]) -> (String, String) {
-    let within =
-        |at: usize| (pasted.iter()).any(|[start, end]| (*start..*end).contains(&(at as u64)));
-    let (mut typed, mut said) = (String::new(), String::new());
-    let mut last = None;
-    for (at, c) in text.chars().enumerate() {
-        let pasted = within(at);
-        let part = if pasted { &mut said } else { &mut typed };
-        // Where the other part was cut out, this part's pieces don't run into one another.
-        if last == Some(!pasted) && !part.is_empty() {
-            part.push('\n');
-        }
-        part.push(c);
-        last = Some(pasted);
-    }
-    (typed, said)
-}
-
 /// Indexes the session's turns that finished since the last time. Safe to call twice at once.
 pub async fn index(session_id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
@@ -134,15 +81,7 @@ pub async fn index(session_id: &str) -> laravel::Result<()> {
                 break;
             }
         }
-        let marks: Marks = db::query!(
-            "SELECT hash, ranges::text AS ranges FROM brain_pasted WHERE session_id = {session_id}"
-        )
-        .select_as::<Mark>()
-        .await?
-        .into_iter()
-        .filter_map(|mark| Some((mark.hash, serde_json::from_str(&mark.ranges).ok()?)))
-        .collect();
-        for piece in pieces(&rows, &marks) {
+        for piece in pieces(&rows, &pasted::marks(session_id).await?) {
             db::table("brain_record")
                 .insert(db::values! {
                     session_id: session_id,
@@ -188,7 +127,7 @@ pub async fn catch_up() -> laravel::Result<()> {
 /// The rows of `rows` up to the last turn that finished, as pieces. The last piece reaches to
 /// that turn's end, so the next indexing starts after it. A prompt with `marks` is two pieces:
 /// what was typed, then what was pasted.
-fn pieces(rows: &[SessionUpdateRow], marks: &Marks) -> Vec<Piece> {
+fn pieces(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
     let Some(end) = rows.iter().rposition(|row| ends_turn(&row.update)) else {
         return Vec::new();
     };
@@ -207,8 +146,7 @@ fn pieces(rows: &[SessionUpdateRow], marks: &Marks) -> Vec<Piece> {
         match &row.update {
             Update::User { text, .. } => {
                 message = None;
-                let none = Vec::new();
-                let (typed, pasted) = split(text, marks.get(&hash(text)).unwrap_or(&none));
+                let (typed, pasted) = pasted::split(text, marks);
                 pieces.push(piece(RecordOrigin::Typed, &typed));
                 pieces.push(piece(RecordOrigin::Pasted, &pasted));
             }
@@ -448,7 +386,7 @@ mod tests {
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
             { "kind": "user", "data": { "text": "A turn that hasn't finished" } },
         ]));
-        let pieces = pieces(&rows, &Marks::new());
+        let pieces = pieces(&rows, &pasted::Marks::new());
         let said: Vec<(u64, u64, RecordOrigin, &str)> = (pieces.iter())
             .map(|p| (p.seq, p.through, p.origin, p.body.as_str()))
             .collect();
@@ -473,9 +411,9 @@ mod tests {
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
         ]));
         // Out of range and backwards ranges mark nothing.
-        let marks = Marks::from([
-            (hash(text), vec![[10, 29], [500, 900], [4, 2]]),
-            (hash("Only pasted"), vec![[0, 11]]),
+        let marks = pasted::Marks::from([
+            (pasted::hash(text), vec![[10, 29], [500, 900], [4, 2]]),
+            (pasted::hash("Only pasted"), vec![[0, 11]]),
         ]);
         let pieces = pieces(&rows, &marks);
         let said: Vec<(u64, u64, RecordOrigin, &str)> = (pieces.iter())
@@ -499,6 +437,6 @@ mod tests {
     #[test]
     fn nothing_is_indexed_before_a_turn_ends() {
         let rows = rows(json!([{ "kind": "user", "data": { "text": "Fix the login" } }]));
-        assert_eq!(pieces(&rows, &Marks::new()), []);
+        assert_eq!(pieces(&rows, &pasted::Marks::new()), []);
     }
 }

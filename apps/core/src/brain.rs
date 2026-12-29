@@ -5,5 +5,6 @@
 //! body or a search query; log session ids only.
 
 pub mod meaning;
+pub mod pasted;
 pub mod record;
 pub mod search;
