@@ -352,7 +352,7 @@ async fn repo_state(owner: &str, repo: &str, token: &str) -> RepoState {
     else {
         return RepoState::Unseen;
     };
-    let branches = client::get(format!("{API}/repos/{owner}/{repo}/branches?per_page=1"))
+    let branches = client::get(format!("{API}/repos/{owner}/{repo}/branches"))
         .token(token)
         .accept_json()
         .await;
