@@ -311,6 +311,8 @@ struct Session {
     queued: VecDeque<Turn>,
     /// Whether the agent takes images in a prompt (`promptCapabilities.image`).
     images: bool,
+    /// Whether it takes files inside a prompt (`promptCapabilities.embeddedContext`): a PDF needs it.
+    embedded: bool,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
     /// `session/set_config_option` requests whose answer (the new settings) becomes a config update.
@@ -353,15 +355,14 @@ impl Session {
                 return Err(Stop::Switch(login, pending));
             }
             self.set_state(SessionState::Working);
-            let (blocks, attachments) = turn.blocks(self.images);
+            let (blocks, attachments) = turn.blocks(self.images, self.embedded);
             let checkpoint = self.checkpoint().await;
             self.emit(Update::User {
                 text: turn.text.clone(),
                 attachments,
                 checkpoint,
             });
-            if !turn.images.is_empty() && !self.images {
-                let note = "This agent can't see images, so it gets the text only.";
+            if let Some(note) = turn.unseen(self.images, self.embedded) {
                 self.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
             }
             let mut blocks = blocks;

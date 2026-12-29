@@ -8,28 +8,74 @@ use serde_json::{Value, json};
 
 use super::Session;
 
-/// One prompt: its text and the images sent with it (`{type: "image", mime_type, data, name}`).
+/// One prompt: its text and the attachments sent with it (`{type: "image" | "file", mime_type, data, name}`).
 pub(super) struct Turn {
     pub(super) text: String,
     pub(super) images: Vec<Value>,
 }
 
 impl Turn {
-    /// The ACP prompt blocks (images only when the agent takes them), and the row's attachments:
-    /// each image's name and type, never its bytes.
-    pub(super) fn blocks(&self, images: bool) -> (Vec<Value>, Vec<Value>) {
+    /// The ACP prompt blocks, and the row's attachments: each one's name and type, never its bytes.
+    /// An image goes in only when the agent takes images; a text file is written into the prompt as text,
+    /// for any agent; a PDF goes in only when the agent takes embedded context.
+    pub(super) fn blocks(&self, images: bool, embedded: bool) -> (Vec<Value>, Vec<Value>) {
         let mut blocks = vec![json!({ "type": "text", "text": self.text })];
         let mut attachments = Vec::new();
-        for image in &self.images {
-            if images {
-                blocks.push(json!({ "type": "image", "mimeType": image["mime_type"], "data": image["data"] }));
+        for item in &self.images {
+            let name = item["name"].as_str().unwrap_or("file");
+            if item["type"] == "file" {
+                if item["mime_type"] == "application/pdf" {
+                    if embedded {
+                        blocks.push(json!({ "type": "resource", "resource": {
+                            "uri": format!("file:///attachments/{}", safe(name)),
+                            "mimeType": item["mime_type"],
+                            "blob": item["data"],
+                        } }));
+                    }
+                } else if let Some(text) = decoded(item) {
+                    blocks.push(json!({ "type": "text", "text": format!("File {name}:\n\n````\n{text}\n````") }));
+                }
+            } else if images {
+                blocks.push(json!({ "type": "image", "mimeType": item["mime_type"], "data": item["data"] }));
             }
-            attachments.push(
-                json!({ "type": "image", "name": image["name"], "mime_type": image["mime_type"] }),
-            );
+            attachments.push(json!({ "type": item["type"], "name": item["name"], "mime_type": item["mime_type"] }));
         }
         (blocks, attachments)
     }
+
+    /// What to tell the person when the agent can't take something that was sent.
+    pub(super) fn unseen(&self, images: bool, embedded: bool) -> Option<&'static str> {
+        let has = |file: bool, mime: Option<&str>| {
+            self.images.iter().any(|item| {
+                (item["type"] == "file") == file && mime.is_none_or(|mime| item["mime_type"] == mime)
+            })
+        };
+        match (
+            has(false, None) && !images,
+            has(true, Some("application/pdf")) && !embedded,
+        ) {
+            (true, true) => Some("This agent can't see images or read PDFs, so it gets the rest."),
+            (true, false) => Some("This agent can't see images, so it gets the text only."),
+            (false, true) => Some("This agent can't read PDFs, so it gets the rest."),
+            (false, false) => None,
+        }
+    }
+}
+
+/// A file's text, when its base64 decodes to UTF-8.
+fn decoded(item: &Value) -> Option<String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(item["data"].as_str()?)
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// A file name that is safe in a `file:` URI.
+fn safe(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' })
+        .collect()
 }
 
 impl Session {
@@ -224,7 +270,7 @@ mod tests {
                 json!({ "type": "image", "mime_type": "image/png", "data": "iVBO", "name": "shot.png" }),
             ],
         };
-        let (blocks, rows) = turn.blocks(true);
+        let (blocks, rows) = turn.blocks(true, false);
         assert_eq!(
             blocks[1],
             json!({ "type": "image", "mimeType": "image/png", "data": "iVBO" })
@@ -233,7 +279,28 @@ mod tests {
             rows,
             vec![json!({ "type": "image", "name": "shot.png", "mime_type": "image/png" })]
         );
-        assert_eq!(turn.blocks(false).0.len(), 1);
+        assert_eq!(turn.blocks(false, false).0.len(), 1);
+    }
+
+    #[test]
+    fn files_become_text_or_resources_by_what_the_agent_takes() {
+        let turn = Turn {
+            text: "Read".into(),
+            images: vec![
+                json!({ "type": "file", "mime_type": "text/plain", "data": "aGkgdGhlcmU=", "name": "n.txt" }),
+                json!({ "type": "file", "mime_type": "application/pdf", "data": "JVBE", "name": "my doc.pdf" }),
+            ],
+        };
+        let (blocks, rows) = turn.blocks(false, true);
+        assert_eq!(blocks.len(), 3);
+        assert!(blocks[1]["text"].as_str().unwrap().contains("hi there"));
+        assert_eq!(blocks[2]["resource"]["uri"], "file:///attachments/my_doc.pdf");
+        assert_eq!(blocks[2]["resource"]["blob"], "JVBE");
+        assert_eq!(rows[1], json!({ "type": "file", "name": "my doc.pdf", "mime_type": "application/pdf" }));
+        // Without embedded context only the PDF is left out, and the person is told.
+        assert_eq!(turn.blocks(false, false).0.len(), 2);
+        assert_eq!(turn.unseen(false, false), Some("This agent can't read PDFs, so it gets the rest."));
+        assert_eq!(turn.unseen(false, true), None);
     }
 
     #[test]
