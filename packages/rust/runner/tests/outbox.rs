@@ -485,3 +485,45 @@ async fn an_ack_never_undoes_a_state_saved_meanwhile() {
         "an ack put back a state saved before the last one"
     );
 }
+
+/// A session that failed stays failed after the machine restarts: it is never picked up again as
+/// interrupted.
+#[tokio::test]
+async fn a_failed_session_stays_failed_after_a_restart() {
+    use ainkrad_runner::outbox::{Meta, Outbox};
+    let dir = tempfile::tempdir().unwrap();
+    let id = SessionId::generate();
+    {
+        let (up, _from_machine) = mpsc::channel(16);
+        let (outbox, _) = Outbox::open(dir.path(), up);
+        outbox.save(
+            &id,
+            &Meta {
+                agent: "claude".into(),
+                repo_url: None,
+                repos: Vec::new(),
+                focus: None,
+                branch: None,
+                base: "HEAD".into(),
+                mode: None,
+                acp_id: "acp".into(),
+                state: SessionState::Asking,
+                notes: false,
+            },
+        );
+        outbox.push(
+            &id,
+            Update::State {
+                state: SessionState::Failed,
+                error: Some("the agent exited".into()),
+                login_id: None,
+            },
+        );
+    }
+    let (up, _from_machine) = mpsc::channel(16);
+    let (_, restored) = Outbox::open(dir.path(), up);
+    assert!(
+        restored.iter().all(|(r, _)| r != &id),
+        "a failed session came back"
+    );
+}

@@ -240,22 +240,24 @@ impl Outbox {
         if let Err(e) = appended {
             tracing::warn!(session = %id, error = %e, "couldn't keep a row on disk");
         }
-        drop(disk);
-        // A failed session isn't picked up again after a restart.
+        // A failed session isn't picked up again after a restart. Marked in place under the disk lock,
+        // like `ack`: a copy saved after it let a state saved meanwhile undo `failed`.
         if let Update::State {
             state: SessionState::Failed,
             ..
         } = &row.update
         {
-            let meta = self.lock().get_mut(id).and_then(|buffer| {
+            let failed = self.lock().get_mut(id).and_then(|buffer| {
                 buffer.failed = true;
-                buffer.meta.clone()
-            });
-            if let Some(mut meta) = meta {
+                let meta = buffer.meta.as_mut()?;
                 meta.state = SessionState::Failed;
-                self.save(id, &meta);
+                Some((meta.clone(), buffer.last_seq))
+            });
+            if let Some((meta, seq)) = failed {
+                self.write_meta(id, &meta, seq);
             }
         }
+        drop(disk);
         self.wake.notify_one();
         row.seq
     }
