@@ -41,8 +41,8 @@ struct SessionComposer: View {
             if let ask = openAsk(timeline) {
                 AskDock(ask: ask, project: model.stores.projects[session.projectId]?.name)
             }
-            if let images = model.attachments[session.id], !images.isEmpty {
-                AttachmentStrip(images: images) { model.detach($0) }
+            if let waiting = model.attachments[session.id], !waiting.isEmpty {
+                AttachmentStrip(attachments: waiting) { model.detach($0) }
             }
             CommandSuggestions(
                 text: $model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
@@ -50,12 +50,7 @@ struct SessionComposer: View {
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
                 busy: model.sending, sendKey: sendKey, focus: $focused,
                 hasExtras: !(model.attachments[session.id] ?? []).isEmpty,
-                paste: { [model] board in
-                    let found = Attachment.pasted(board)
-                    guard !found.isEmpty else { return false }
-                    model.attach(found)
-                    return true
-                }, send: { Task { await model.sendReply() } }
+                paste: model.paste, send: { Task { await model.sendReply() } }
             ) {
                 // A narrow pane cut every name to "Clau…": then the tools show only their symbols (hover names them).
                 ViewThatFits(in: .horizontal) {
@@ -85,13 +80,8 @@ struct SessionComposer: View {
         .frame(maxWidth: .infinity)
         .animation(Motion.out(Motion.ui), value: openAsk(timeline)?.id)
         .onChange(of: model.focusRequest) { _, _ in focused = true }
-        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
-            Attachment.load(providers) { [model] in model.attach([$0]) }
-            return true
-        }
-        .onPasteCommand(of: [.png, .tiff, .fileURL]) { providers in
-            Attachment.load(providers) { [model] in model.attach([$0]) }
-        }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: model.take)
+        .onPasteCommand(of: [.png, .tiff, .fileURL]) { model.take($0) }
         // The file list loads the first time an "@" is typed.
         .onChange(of: CommandSuggestions.mention(in: model.reply) != nil) { _, mentioning in
             if mentioning { Task { await model.loadFiles(session.id) } }

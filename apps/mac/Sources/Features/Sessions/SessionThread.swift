@@ -61,7 +61,7 @@ private struct ThreadScroll: View {
                     }
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
-                            YouBubble(text: message.text, images: message.images.map(\.name), session: session)
+                            YouBubble(text: message.text, images: message.attachments.map(\.name), session: session)
                             PendingCaption(message: message, session: session, agent: model.agentName(session)) {
                                 model.unqueue(message, from: session.id)
                             }

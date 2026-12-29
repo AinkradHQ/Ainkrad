@@ -25,7 +25,7 @@ pub async fn prompt(
         Action::Prompt,
         "This session isn't waiting for a prompt.",
     )?;
-    check_images(&attachments)?;
+    check_attachments(&attachments)?;
     let frame = Down::SessionPrompt {
         session_id: session.id.clone().into(),
         text,
@@ -35,16 +35,16 @@ pub async fn prompt(
 }
 
 /// The most attachments (images or files) one prompt carries.
-pub const MAX_IMAGES: usize = 4;
+pub const MAX_ATTACHMENTS: usize = 4;
 /// The most base64 text one attachment may be: base64 grows by a third, so 5 MB is about
 /// 6.7 MB of text.
-pub const MAX_IMAGE_BYTES: usize = 7_000_000;
+pub const MAX_ATTACHMENT_BYTES: usize = 7_000_000;
 /// The largest prompt body: every image at its largest, plus room for the text and the JSON.
-pub const MAX_PROMPT_BODY: usize = MAX_IMAGES * MAX_IMAGE_BYTES + 2_000_000;
+pub const MAX_PROMPT_BODY: usize = MAX_ATTACHMENTS * MAX_ATTACHMENT_BYTES + 2_000_000;
 
-/// Images and files in a prompt: at most [`MAX_IMAGES`] of them, each up to 5 MB. An image is PNG,
+/// Attachments in a prompt: at most [`MAX_ATTACHMENTS`] of them, each up to 5 MB. An image is PNG,
 /// JPEG, GIF or WebP; a file is plain text, Markdown, CSV, JSON or a PDF.
-pub(crate) fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
+pub(crate) fn check_attachments(attachments: &[serde_json::Value]) -> laravel::Result<()> {
     const IMAGES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
     const FILES: [&str; 5] = [
         "text/plain",
@@ -53,7 +53,7 @@ pub(crate) fn check_images(attachments: &[serde_json::Value]) -> laravel::Result
         "application/json",
         "application/pdf",
     ];
-    if attachments.len() > MAX_IMAGES {
+    if attachments.len() > MAX_ATTACHMENTS {
         return Err(problem(422, "Send at most four attachments at a time."));
     }
     for item in attachments {
@@ -70,7 +70,7 @@ pub(crate) fn check_images(attachments: &[serde_json::Value]) -> laravel::Result
                 "Only PNG, JPEG, GIF and WebP images, and text, Markdown, CSV, JSON and PDF files can be sent.",
             ));
         }
-        if data.len() > MAX_IMAGE_BYTES {
+        if data.len() > MAX_ATTACHMENT_BYTES {
             return Err(problem(422, "Each attachment can be at most 5 MB."));
         }
     }

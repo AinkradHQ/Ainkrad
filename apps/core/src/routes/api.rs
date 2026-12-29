@@ -98,7 +98,7 @@ pub fn routes(route: &mut Router) {
                 )
                 .scope_bindings();
             route.get("/sessions", sessions::index);
-            // The first prompt's images and files ride base64 in the JSON, as a prompt's do.
+            // Attachments ride base64 in the JSON: the limit follows theirs.
             route
                 .post("/sessions", sessions::store)
                 .middleware(LimitBody::bytes(crate::session_actions::MAX_PROMPT_BODY));
@@ -113,7 +113,7 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
             route.get("/sessions/{session}/files", session_history::files);
-            // Images ride base64 in the JSON: the limit follows the image limits.
+            // Attachments ride base64 in the JSON: the limit follows theirs.
             route
                 .post("/sessions/{session}/prompt", session_actions::prompt)
                 .middleware(LimitBody::bytes(crate::session_actions::MAX_PROMPT_BODY));

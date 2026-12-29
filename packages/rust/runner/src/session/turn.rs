@@ -11,7 +11,7 @@ use super::Session;
 /// One prompt: its text and the attachments sent with it (`{type: "image" | "file", mime_type, data, name}`).
 pub(super) struct Turn {
     pub(super) text: String,
-    pub(super) images: Vec<Value>,
+    pub(super) attachments: Vec<Value>,
 }
 
 impl Turn {
@@ -21,23 +21,25 @@ impl Turn {
     pub(super) fn blocks(&self, images: bool, embedded: bool) -> (Vec<Value>, Vec<Value>) {
         let mut blocks = vec![json!({ "type": "text", "text": self.text })];
         let mut attachments = Vec::new();
-        for item in &self.images {
+        for item in &self.attachments {
             let name = item["name"].as_str().unwrap_or("file");
-            if item["type"] == "file" {
-                if item["mime_type"] == "application/pdf" {
-                    if embedded {
-                        blocks.push(json!({ "type": "resource", "resource": {
-                            "uri": format!("file:///attachments/{}", safe(name)),
-                            "mimeType": item["mime_type"],
-                            "blob": item["data"],
-                        } }));
-                    }
-                } else if let Some(text) = decoded(item) {
-                    blocks.push(json!({ "type": "text", "text": format!("File {name}:\n\n````\n{text}\n````") }));
-                }
-            } else if images {
-                blocks.push(json!({ "type": "image", "mimeType": item["mime_type"], "data": item["data"] }));
-            }
+            let block = match (item["type"].as_str(), item["mime_type"].as_str()) {
+                (Some("image"), _) => images.then(|| {
+                    json!({ "type": "image", "mimeType": item["mime_type"], "data": item["data"] })
+                }),
+                (Some("file"), Some("application/pdf")) => embedded.then(|| {
+                    json!({ "type": "resource", "resource": {
+                        "uri": format!("file:///attachments/{}", safe(name)),
+                        "mimeType": item["mime_type"],
+                        "blob": item["data"],
+                    } })
+                }),
+                (Some("file"), _) => decoded(item).map(|text| {
+                    json!({ "type": "text", "text": format!("File {name}:\n\n````\n{text}\n````") })
+                }),
+                _ => None,
+            };
+            blocks.extend(block);
             attachments.push(json!({ "type": item["type"], "name": item["name"], "mime_type": item["mime_type"] }));
         }
         (blocks, attachments)
@@ -45,15 +47,10 @@ impl Turn {
 
     /// What to tell the person when the agent can't take something that was sent.
     pub(super) fn unseen(&self, images: bool, embedded: bool) -> Option<&'static str> {
-        let has = |file: bool, mime: Option<&str>| {
-            self.images.iter().any(|item| {
-                (item["type"] == "file") == file && mime.is_none_or(|mime| item["mime_type"] == mime)
-            })
-        };
-        match (
-            has(false, None) && !images,
-            has(true, Some("application/pdf")) && !embedded,
-        ) {
+        let sent = |is: fn(&Value) -> bool| self.attachments.iter().any(is);
+        let blind = !images && sent(|item| item["type"] == "image");
+        let no_pdf = !embedded && sent(|item| item["mime_type"] == "application/pdf");
+        match (blind, no_pdf) {
             (true, true) => Some("This agent can't see images or read PDFs, so it gets the rest."),
             (true, false) => Some("This agent can't see images, so it gets the text only."),
             (false, true) => Some("This agent can't read PDFs, so it gets the rest."),
@@ -62,13 +59,13 @@ impl Turn {
     }
 }
 
-/// A file's text, when its base64 decodes to UTF-8.
+/// A file's text: its base64 decoded, with anything that isn't UTF-8 replaced.
 fn decoded(item: &Value) -> Option<String> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(item["data"].as_str()?)
         .ok()?;
-    String::from_utf8(bytes).ok()
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A file name that is safe in a `file:` URI.
@@ -266,7 +263,7 @@ mod tests {
     fn images_become_blocks_and_rows_keep_only_their_names() {
         let turn = Turn {
             text: "Look".into(),
-            images: vec![
+            attachments: vec![
                 json!({ "type": "image", "mime_type": "image/png", "data": "iVBO", "name": "shot.png" }),
             ],
         };
@@ -286,7 +283,7 @@ mod tests {
     fn files_become_text_or_resources_by_what_the_agent_takes() {
         let turn = Turn {
             text: "Read".into(),
-            images: vec![
+            attachments: vec![
                 json!({ "type": "file", "mime_type": "text/plain", "data": "aGkgdGhlcmU=", "name": "n.txt" }),
                 json!({ "type": "file", "mime_type": "application/pdf", "data": "JVBE", "name": "my doc.pdf" }),
             ],

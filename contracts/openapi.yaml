@@ -1050,6 +1050,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
               examples: { session: { $ref: "#/components/examples/Session" } }
+        "413": { description: "The body is larger than every attachment at its largest plus the text" }
         "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 

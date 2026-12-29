@@ -155,7 +155,7 @@ impl Sessions {
                 &session_id,
                 Command::Prompt(Turn {
                     text,
-                    images: attachments.unwrap_or_default(),
+                    attachments: attachments.unwrap_or_default(),
                 }),
             ),
             Down::SessionAnswer {
@@ -259,7 +259,7 @@ impl Sessions {
         }
     }
 
-    fn start(&mut self, start: SessionStart) {
+    fn start(&mut self, mut start: SessionStart) {
         // The id names its folder and log file: never anything but a session id.
         if SessionId::parse(start.session_id.as_str()).is_none() {
             tracing::warn!("skipped a session.start whose id isn't a session id");
@@ -275,7 +275,7 @@ impl Sessions {
         // No limit here: an open session costs nothing until its agent runs, and that waits for a slot.
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);
-        let attachments = start.attachments.clone();
+        let attachments = std::mem::take(&mut start.attachments);
         tokio::spawn(run(Arc::clone(&self.shared), start, receiver, attachments));
     }
 }

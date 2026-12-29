@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct AttachmentTests {
     private func write(_ name: String, _ text: String) throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: name)
         try text.write(to: url, atomically: true, encoding: .utf8)

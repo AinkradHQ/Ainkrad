@@ -220,7 +220,7 @@ pub(super) async fn resume(
             notes: meta.notes,
         };
         let queued = std::mem::take(&mut pending);
-        match serve(Arc::clone(&shared), start, commands, prompt.images, queued).await {
+        match serve(Arc::clone(&shared), start, commands, prompt.attachments, queued).await {
             Some(((parked, still), switch, left)) => {
                 (meta, commands, login, pending) = (parked, still, switch, left);
             }
@@ -233,14 +233,14 @@ pub(super) async fn run(
     shared: Arc<Shared>,
     start: SessionStart,
     commands: mpsc::UnboundedReceiver<Command>,
-    images: Vec<Value>,
+    attachments: Vec<Value>,
 ) {
     let id = start.session_id.clone();
     if let Some(((meta, commands), login, pending)) = serve(
         Arc::clone(&shared),
         start,
         commands,
-        images,
+        attachments,
         VecDeque::new(),
     )
     .await
@@ -256,7 +256,7 @@ async fn serve(
     shared: Arc<Shared>,
     start: SessionStart,
     commands: mpsc::UnboundedReceiver<Command>,
-    images: Vec<Value>,
+    attachments: Vec<Value>,
     queued: VecDeque<Turn>,
 ) -> Option<(Parked, Option<Login>, VecDeque<Turn>)> {
     let id = start.session_id.clone();
@@ -280,7 +280,7 @@ async fn serve(
     let result = session
         .serve(Turn {
             text: start.prompt,
-            images,
+            attachments,
         })
         .await;
     // Before its login folder can go: the refreshed login is read from there.

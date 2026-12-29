@@ -16,7 +16,7 @@ pub struct NewSession {
     agent: String,
     #[validate(required, max_length(100000))]
     prompt: String,
-    /// Images and files sent with the first prompt, checked by `session_actions::check_images`.
+    /// Images and files sent with the first prompt, checked by `session_actions::check_attachments`.
     attachments: Option<Vec<serde_json::Value>>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     runner_id: Option<String>,
@@ -180,7 +180,7 @@ pub async fn store(
         None => None,
     };
     let attachments = input.attachments.unwrap_or_default();
-    crate::session_actions::check_images(&attachments)?;
+    crate::session_actions::check_attachments(&attachments)?;
     let session = sessions::create(sessions::NewSession {
         project,
         agent: input.agent,

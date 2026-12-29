@@ -1,5 +1,6 @@
 import AinkradKit
 import AinkradUI
+import AppKit
 import Foundation
 import Observation
 import SwiftUI
@@ -148,41 +149,41 @@ final class SessionsModel {
     /// here, queued, and goes out when the session is ready for it.
     func sendReply() async {
         guard let id = selection else { return }
-        await sendReply(reply, images: attachments[id] ?? [], to: id, fromDraft: true)
+        await sendReply(reply, attached: attachments[id] ?? [], to: id, fromDraft: true)
     }
 
-    /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its images in the box.
+    /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its attachments in the box.
     func sendReply(text: String) async {
         guard let id = selection else { return }
         await sendReply(text, to: id, fromDraft: false)
     }
 
-    private func sendReply(_ raw: String, images: [Attachment] = [], to id: String, fromDraft: Bool) async {
+    private func sendReply(_ raw: String, attached: [Attachment] = [], to id: String, fromDraft: Bool) async {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // Core wants words with a prompt: an attachment sent alone says what it is.
-        if text.isEmpty, !images.isEmpty { text = Attachment.caption(images) }
+        if text.isEmpty, !attached.isEmpty { text = Attachment.caption(attached) }
         guard !text.isEmpty else { return }
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
             if fromDraft {
                 replies[id] = ""
                 attachments[id] = nil
             }
-            pending[id, default: []].append(PendingMessage(text: text, images: images, queued: true))
+            pending[id, default: []].append(PendingMessage(text: text, attachments: attached, queued: true))
             return
         }
-        await prompt(text, images: images, to: id, clearsDraft: fromDraft)
+        await prompt(text, attached: attached, to: id, clearsDraft: fromDraft)
     }
 
-    /// Images waiting to go with each session's next message.
+    /// Images and files waiting to go with each session's next message.
     var attachments: [String: [Attachment]] = [:]
 
     /// Adds images and files to the open session's next message, up to four of up to 5 MB each.
-    func attach(_ images: [Attachment]) {
-        guard !images.isEmpty else { return }
+    func attach(_ items: [Attachment]) {
+        guard !items.isEmpty else { return }
         // With no session open, this is the start screen's box: they go with the first prompt.
         let waiting = selection.map { attachments[$0] ?? [] } ?? draft.attachments
-        let fitting = images.filter { $0.data.count <= Attachment.largest }
-        if fitting.count < images.count { problem = "Each attachment can be at most 5 MB." }
+        let fitting = items.filter { $0.data.count <= Attachment.largest }
+        if fitting.count < items.count { problem = "Each attachment can be at most 5 MB." }
         let room = Attachment.most - waiting.count
         if fitting.count > room { problem = "A message carries at most four attachments." }
         let taken = Array(fitting.prefix(max(0, room)))
@@ -193,20 +194,33 @@ final class SessionsModel {
         }
     }
 
-    func detach(_ image: Attachment) {
+    func detach(_ item: Attachment) {
         if let id = selection {
-            attachments[id]?.removeAll { $0 == image }
+            attachments[id]?.removeAll { $0 == item }
         } else {
-            draft.attachments.removeAll { $0 == image }
+            draft.attachments.removeAll { $0 == item }
         }
+    }
+
+    /// Attaches what a drop or a paste of files carries; true so the drop is taken.
+    @discardableResult func take(_ providers: [NSItemProvider]) -> Bool {
+        Attachment.load(providers) { [self] in attach([$0]) }
+        return true
+    }
+
+    /// Attaches the images or files on the pasteboard; false when it holds only text, which the box takes itself.
+    func paste(_ board: NSPasteboard) -> Bool {
+        let found = Attachment.pasted(board)
+        attach(found)
+        return !found.isEmpty
     }
 
     /// Sends one message to a session that is ready for it. A `queued` one goes out on its own, past the busy box;
     /// `clearsDraft` empties the box and its images once Core takes it.
     private func prompt(
-        _ text: String, images: [Attachment] = [], to id: String, queued: Bool = false, clearsDraft: Bool = true
+        _ text: String, attached: [Attachment] = [], to id: String, queued: Bool = false, clearsDraft: Bool = true
     ) async {
-        let payload = images.isEmpty ? nil : images.map(\.payload)
+        let payload = attached.isEmpty ? nil : attached.map(\.payload)
         await send(queued: queued) { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.promptSession(path: .init(id: id), body: .json(.init(text: text, attachments: payload)))
@@ -214,7 +228,7 @@ final class SessionsModel {
             }
             if clearsDraft {
                 self.replies[id] = ""
-                if self.attachments[id] == images { self.attachments[id] = nil }
+                if self.attachments[id] == attached { self.attachments[id] = nil }
             }
             self.noteSent(text, to: id)
         }
@@ -266,7 +280,7 @@ final class SessionsModel {
                 continue
             }
             pending[id]?.remove(at: index)
-            await prompt(message.text, images: message.images, to: id, queued: true)
+            await prompt(message.text, attached: message.attachments, to: id, queued: true)
             if problem != nil, selection == id, reply.isEmpty { reply = message.text }
         }
     }

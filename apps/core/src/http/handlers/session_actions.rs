@@ -11,7 +11,7 @@ use crate::session_actions;
 pub struct Prompt {
     #[validate(required, max_length(100000))]
     text: String,
-    /// Images and files sent with it: `{type: "image" | "file", mime_type, data, name}`, checked by `session_actions::prompt`.
+    /// Images and files sent with it: `{type: "image" | "file", mime_type, data, name}`, checked by `session_actions::check_attachments`.
     attachments: Option<Vec<serde_json::Value>>,
 }
 

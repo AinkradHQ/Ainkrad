@@ -61,18 +61,13 @@ struct SessionStart: View {
                             CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
                         }
                         if !model.draft.attachments.isEmpty {
-                            AttachmentStrip(images: model.draft.attachments) { model.detach($0) }
+                            AttachmentStrip(attachments: model.draft.attachments) { model.detach($0) }
                         }
                         CorePromptBox(
                             "Describe the task…", text: $model.draft.text, minHeight: Self.boxHeight,
                             busy: model.sending, sendKey: sendKey, focus: $typing,
                             hasExtras: !model.draft.attachments.isEmpty,
-                            paste: { [model] board in
-                                let found = Attachment.pasted(board)
-                                guard !found.isEmpty else { return false }
-                                model.attach(found)
-                                return true
-                            },
+                            paste: model.paste,
                             send: { Task { await model.start() } }
                         ) {
                             CoreIconButton(symbol: "paperclip", label: "Attach images or files") {
@@ -91,10 +86,7 @@ struct SessionStart: View {
                 .padding(.horizontal, Space.s6)
                 .padding(.vertical, Space.s8)
                 .frame(maxWidth: .infinity)
-                .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
-                    Attachment.load(providers) { [model] in model.attach([$0]) }
-                    return true
-                }
+                .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: model.take)
             }
             .scrollIndicators(.never)
             .defaultScrollAnchor(.center)

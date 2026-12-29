@@ -62,7 +62,8 @@ struct Attachment: Equatable, Identifiable, Sendable {
 
     /// What is on a pasteboard to attach: copied files, else a copied picture (a screenshot). Empty for plain text.
     @MainActor static func pasted(_ board: NSPasteboard) -> [Attachment] {
-        let urls = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let urls = board.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
         let files = urls.compactMap(file)
         if !files.isEmpty { return files }
         guard board.availableType(from: [.png, .tiff]) != nil,
@@ -91,27 +92,27 @@ struct Attachment: Equatable, Identifiable, Sendable {
 
 /// The images and files waiting to go with the next message, each with a button to take it off.
 struct AttachmentStrip: View {
-    let images: [Attachment]
+    let attachments: [Attachment]
     let remove: (Attachment) -> Void
 
-    /// Each image's square thumbnail.
+    /// Each attachment's square thumbnail.
     private static let thumbnail = Space.s8 + Space.s4
 
     var body: some View {
         HStack(spacing: Space.s2) {
-            ForEach(images) { image in
+            ForEach(attachments) { attachment in
                 ZStack(alignment: .topTrailing) {
                     Group {
-                        if image.isImage, let picture = NSImage(data: image.data) {
+                        if attachment.isImage, let picture = NSImage(data: attachment.data) {
                             Image(nsImage: picture).resizable().scaledToFill()
-                        } else if image.isImage {
+                        } else if attachment.isImage {
                             Image(systemName: "photo").foregroundStyle(GlassInk.tertiary)
                         } else {
                             // A file has no picture: its symbol, and its name under it.
                             VStack(spacing: Space.s1) {
                                 Image(systemName: "doc.text").foregroundStyle(GlassInk.tertiary)
-                                Text(image.name).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
-                                    .lineLimit(1).truncationMode(.middle)
+                                Text(attachment.name).coreFont(size: MacTextSize.meta)
+                                    .foregroundStyle(GlassInk.secondary).lineLimit(1).truncationMode(.middle)
                             }
                             .padding(.horizontal, Space.s1)
                         }
@@ -121,8 +122,8 @@ struct AttachmentStrip: View {
                     // A dark image vanished on the dark composer, leaving only its ×: it sits in a lighter well.
                     .padding(Space.s1 / 2)
                     .coreWell(radius: Radius.control)
-                    .help(image.name)
-                    CoreIconButton(symbol: "xmark", label: "Remove \(image.name)") { remove(image) }
+                    .help(attachment.name)
+                    CoreIconButton(symbol: "xmark", label: "Remove \(attachment.name)") { remove(attachment) }
                         .controlSize(.mini)
                         .offset(x: Space.s1, y: -Space.s1)
                 }
