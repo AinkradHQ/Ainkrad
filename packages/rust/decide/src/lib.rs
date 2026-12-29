@@ -2,6 +2,8 @@
 //! left, and every option keeps the reason it lost. The result ([`Ranking`]) is what the decision
 //! record stores, so a choice can be explained and replayed later.
 
+pub mod trust;
+
 use serde::{Deserialize, Serialize};
 
 /// Something that can be chosen.
