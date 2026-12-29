@@ -8,9 +8,9 @@
 //! the server's Postgres has the extension (`ainkrad core install` adds it; Core's own role may
 //! not). Without the extension or the model, search goes by words only.
 //!
-//! That table is kept out of the backups (`crate::backups`), and a restore loads only what Core
-//! owns: a backup must restore on a server without the extension too, and Core's role can't put
-//! the extension back. The vectors are made again from the record after a restore.
+//! That table is kept out of the backups and a restore leaves the extension out
+//! (`crate::backups`): a backup must restore on a server without the extension too, and Core's
+//! role can't put the extension back. The vectors are made again from the record after a restore.
 
 use std::fs;
 use std::io::Write;
