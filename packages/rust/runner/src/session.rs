@@ -275,7 +275,8 @@ impl Sessions {
         // No limit here: an open session costs nothing until its agent runs, and that waits for a slot.
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);
-        tokio::spawn(run(Arc::clone(&self.shared), start, receiver, Vec::new()));
+        let attachments = start.attachments.clone();
+        tokio::spawn(run(Arc::clone(&self.shared), start, receiver, attachments));
     }
 }
 

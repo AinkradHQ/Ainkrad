@@ -72,6 +72,9 @@ pub struct Session {
     pub base: String,
     #[serde(skip)]
     pub prompt: String,
+    /// The attachments of the first prompt, until the machine's first row arrives.
+    #[serde(skip)]
+    pub start_attachments: Option<serde_json::Value>,
     pub acp_session_id: Option<String>,
     pub pending_ask: Option<serde_json::Value>,
     pub usage: Option<serde_json::Value>,

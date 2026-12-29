@@ -101,6 +101,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
         login_id: None,
         login_pinned: false,
         prompt: "Fix the login".to_owned(),
+        start_attachments: None,
     })
     .await
     .unwrap();
@@ -321,6 +322,7 @@ async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application)
         login_id: None,
         login_pinned: false,
         prompt: "Both".to_owned(),
+        start_attachments: None,
     })
     .await
     .unwrap();

@@ -32,6 +32,9 @@ pub struct SessionStart {
     pub base: String,
     /// The first prompt.
     pub prompt: String,
+    /// Images and files sent with it (`{type: "image" | "file", mime_type, data, name}`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<serde_json::Value>,
     /// An ACP mode id; the machine's ask mode when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,

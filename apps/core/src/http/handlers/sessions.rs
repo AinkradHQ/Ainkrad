@@ -16,6 +16,8 @@ pub struct NewSession {
     agent: String,
     #[validate(required, max_length(100000))]
     prompt: String,
+    /// Images and files sent with the first prompt, checked by `session_actions::check_images`.
+    attachments: Option<Vec<serde_json::Value>>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     runner_id: Option<String>,
     #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
@@ -177,10 +179,13 @@ pub async fn store(
         },
         None => None,
     };
+    let attachments = input.attachments.unwrap_or_default();
+    crate::session_actions::check_images(&attachments)?;
     let session = sessions::create(sessions::NewSession {
         project,
         agent: input.agent,
         prompt: input.prompt,
+        attachments,
         runner_id: input.runner_id,
         branch: input.branch,
         mode: input.mode,

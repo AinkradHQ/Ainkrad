@@ -205,6 +205,7 @@ pub(super) async fn resume(
             branch: meta.branch.clone(),
             base: meta.base.clone(),
             prompt: prompt.text,
+            attachments: Vec::new(),
             mode,
             // The resumed agent session keeps the model it was started with.
             model: None,

@@ -541,6 +541,25 @@ async fn images_in_a_prompt_are_checked(app: Application) {
 }
 
 #[laravel::test]
+async fn a_new_session_checks_the_attachments_of_its_first_prompt(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let (_, runner) = paired(&app, "runner").await;
+    let project = project(&app, &token).await;
+    let exe = json!({ "type": "file", "mime_type": "application/x-msdownload", "data": "TVo=", "name": "a.exe" });
+    app.post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner, "attachments": [exe] }))
+        .await
+        .assert_status(422);
+    let png = json!({ "type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo=", "name": "a.png" });
+    app.post("/api/sessions")
+        .token(&token)
+        .json(json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner, "attachments": [png] }))
+        .await
+        .assert_status(201);
+}
+
+#[laravel::test]
 async fn a_branch_is_used_by_one_session_per_repo(app: Application) {
     let (token, _) = paired(&app, "app").await;
     let (_, runner) = paired(&app, "runner").await;

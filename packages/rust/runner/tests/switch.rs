@@ -76,6 +76,7 @@ async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
         branch: None,
         base: "HEAD".into(),
         prompt: "Go".into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),

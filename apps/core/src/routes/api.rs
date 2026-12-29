@@ -98,7 +98,10 @@ pub fn routes(route: &mut Router) {
                 )
                 .scope_bindings();
             route.get("/sessions", sessions::index);
-            route.post("/sessions", sessions::store);
+            // The first prompt's images and files ride base64 in the JSON, as a prompt's do.
+            route
+                .post("/sessions", sessions::store)
+                .middleware(LimitBody::bytes(crate::session_actions::MAX_PROMPT_BODY));
             route.get("/sessions/{session}", sessions::show);
             route.patch("/sessions/{session}", sessions::update);
             route.delete("/sessions/{session}", sessions::destroy);

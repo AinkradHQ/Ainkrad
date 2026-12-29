@@ -21,6 +21,8 @@ pub struct NewSession {
     pub project: Project,
     pub agent: String,
     pub prompt: String,
+    /// Images and files sent with the first prompt, already checked.
+    pub attachments: Vec<serde_json::Value>,
     pub runner_id: Option<String>,
     pub branch: Option<String>,
     pub mode: Option<String>,
@@ -121,6 +123,8 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
             login_id: login_id.clone(),
             login_pinned,
             prompt: new.prompt.clone(),
+            start_attachments: (!new.attachments.is_empty())
+                .then(|| serde_json::Value::Array(new.attachments.clone())),
         })
         .await?;
         event_log::append("session.created", &session.id, session.to_api()).await?;
@@ -223,6 +227,10 @@ async fn start_frame(session: &Session) -> laravel::Result<Down> {
         branch: session.branch.clone(),
         base: session.base.clone(),
         prompt: session.prompt.clone(),
+        attachments: match &session.start_attachments {
+            Some(serde_json::Value::Array(items)) => items.clone(),
+            _ => Vec::new(),
+        },
         mode: session.mode.clone(),
         model: session.model.clone(),
         env: Default::default(),

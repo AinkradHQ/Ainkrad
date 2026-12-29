@@ -51,6 +51,7 @@ fn start(agent: &str) -> (SessionId, Down) {
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Fix it".into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),

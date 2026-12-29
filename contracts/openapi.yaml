@@ -1020,6 +1020,18 @@ paths:
                 project_id: { type: string }
                 agent: { type: string, example: claude }
                 prompt: { type: string }
+                attachments:
+                  type: array
+                  maxItems: 4
+                  description: "Images and files sent with the first prompt, as with a later prompt (`promptSession`)"
+                  items:
+                    type: object
+                    required: [type, mime_type, data]
+                    properties:
+                      type: { type: string, enum: [image, file] }
+                      mime_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp, text/plain, text/markdown, text/csv, application/json, application/pdf] }
+                      data: { type: string, description: Base64 }
+                      name: { type: string }
                 runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }

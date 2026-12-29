@@ -42,6 +42,7 @@ pub async fn ingest(
         // rejected login may switch the account.
         let mut refusal = None;
         let mut worked = false;
+        let mut began = false;
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
         // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
@@ -94,8 +95,16 @@ pub async fn ingest(
                 }
                 _ => {}
             }
+            began |= matches!(row.update, Update::User { .. });
             event_log::append("session.update", session_id, &row).await?;
             last = row.seq as i64;
+        }
+        // The machine has the first prompt: its images and files needn't be kept for a resend.
+        if began && session.start_attachments.is_some() {
+            db::query!("UPDATE sessions SET start_attachments = NULL WHERE id = {session_id}")
+                .update()
+                .await?;
+            session.start_attachments = None;
         }
         if changed {
             save(&mut session, snapshot).await?;

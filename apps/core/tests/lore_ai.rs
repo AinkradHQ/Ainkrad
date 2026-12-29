@@ -39,6 +39,7 @@ async fn session(project: &str, runner: &str) -> String {
         login_id: None,
         login_pinned: false,
         prompt: "Tidy".to_owned(),
+        start_attachments: None,
     })
     .await
     .unwrap();

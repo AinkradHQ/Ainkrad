@@ -44,7 +44,7 @@ pub const MAX_PROMPT_BODY: usize = MAX_IMAGES * MAX_IMAGE_BYTES + 2_000_000;
 
 /// Images and files in a prompt: at most [`MAX_IMAGES`] of them, each up to 5 MB. An image is PNG,
 /// JPEG, GIF or WebP; a file is plain text, Markdown, CSV, JSON or a PDF.
-fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
+pub(crate) fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
     const IMAGES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
     const FILES: [&str; 5] = [
         "text/plain",

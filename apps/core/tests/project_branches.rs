@@ -99,6 +99,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
         login_id: None,
         login_pinned: false,
         prompt: "Fix the login".to_owned(),
+        start_attachments: None,
     })
     .await
     .unwrap();
