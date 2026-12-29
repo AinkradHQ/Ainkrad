@@ -36,7 +36,7 @@ struct QuestionChoicesTests {
         let model = SessionsModel(stores: stores) { connection }
         model.selection = "a"
         model.reply = "half a thought"
-        model.attach([ImageAttachment(name: "shot.png", mime: .imagePng, data: Data([1]))])
+        model.attach([Attachment(name: "shot.png", mime: .imagePng, data: Data([1]))])
         let sent = Task { await model.sendReply(text: "2. Keep both") }
         for _ in 0..<300 where !(await core.holds("/prompt")) { try await Task.sleep(for: .milliseconds(10)) }
         await core.release("/prompt")

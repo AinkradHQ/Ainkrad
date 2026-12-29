@@ -60,11 +60,25 @@ struct SessionStart: View {
                         if let problem = model.problem {
                             CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
                         }
+                        if !model.draft.attachments.isEmpty {
+                            AttachmentStrip(images: model.draft.attachments) { model.detach($0) }
+                        }
                         CorePromptBox(
                             "Describe the task…", text: $model.draft.text, minHeight: Self.boxHeight,
                             busy: model.sending, sendKey: sendKey, focus: $typing,
+                            hasExtras: !model.draft.attachments.isEmpty,
+                            paste: { [model] board in
+                                let found = Attachment.pasted(board)
+                                guard !found.isEmpty else { return false }
+                                model.attach(found)
+                                return true
+                            },
                             send: { Task { await model.start() } }
                         ) {
+                            CoreIconButton(symbol: "paperclip", label: "Attach images or files") {
+                                model.attach(pickAttachments())
+                            }
+                            .help("Attach images or files to send with your first message, or drop or paste them")
                             AgentPicker()
                             AccountPicker()
                             ModePicker()
@@ -77,6 +91,10 @@ struct SessionStart: View {
                 .padding(.horizontal, Space.s6)
                 .padding(.vertical, Space.s8)
                 .frame(maxWidth: .infinity)
+                .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+                    Attachment.load(providers) { [model] in model.attach([$0]) }
+                    return true
+                }
             }
             .scrollIndicators(.never)
             .defaultScrollAnchor(.center)

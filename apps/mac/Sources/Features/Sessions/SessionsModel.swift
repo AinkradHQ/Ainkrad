@@ -19,7 +19,7 @@ final class SessionsModel {
             listOver = false
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
-                if let oldValue { replies[oldValue] = nil } else { draft.text = "" }
+                if let oldValue { replies[oldValue] = nil } else { draft.text = ""; draft.attachments = [] }
             }
         }
     }
@@ -125,9 +125,13 @@ final class SessionsModel {
         let mode = draft.startMode(in: stores)
         let model = draft.startModel(in: stores)
         let login = draft.loginID(in: stores)
-        let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sent = draft.attachments
+        var prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Core wants words with a prompt: an attachment sent alone says what it is.
+        if prompt.isEmpty, !sent.isEmpty { prompt = Attachment.caption(sent) }
         let body = Operations.CreateSession.Input.Body.JsonPayload(
-            projectId: project.id, agent: agent, prompt: prompt, runnerId: runner, branch: nil, mode: mode, model: model
+            projectId: project.id, agent: agent, prompt: prompt, attachments: sent.isEmpty ? nil : sent.map(\.payload),
+            runnerId: runner, branch: nil, mode: mode, model: model
         ).withSettings(defaults).pinned(to: login)
         await send { core throws(CoreError) in
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
@@ -135,6 +139,7 @@ final class SessionsModel {
             self.noteSent(prompt, to: session.id)
             self.selection = session.id
             self.draft.text = ""
+            self.draft.attachments = []
             SessionAlerts.askOnce()
         }
     }
@@ -152,10 +157,10 @@ final class SessionsModel {
         await sendReply(text, to: id, fromDraft: false)
     }
 
-    private func sendReply(_ raw: String, images: [ImageAttachment] = [], to id: String, fromDraft: Bool) async {
+    private func sendReply(_ raw: String, images: [Attachment] = [], to id: String, fromDraft: Bool) async {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Core wants words with a prompt: an image sent alone says what it is.
-        if text.isEmpty, !images.isEmpty { text = images.count == 1 ? "See the attached image." : "See the attached images." }
+        // Core wants words with a prompt: an attachment sent alone says what it is.
+        if text.isEmpty, !images.isEmpty { text = Attachment.caption(images) }
         guard !text.isEmpty else { return }
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
             if fromDraft {
@@ -169,27 +174,37 @@ final class SessionsModel {
     }
 
     /// Images waiting to go with each session's next message.
-    var attachments: [String: [ImageAttachment]] = [:]
+    var attachments: [String: [Attachment]] = [:]
 
-    /// Adds images to the open session's next message, up to four of up to 5 MB each.
-    func attach(_ images: [ImageAttachment]) {
-        guard let id = selection, !images.isEmpty else { return }
-        let fitting = images.filter { $0.data.count <= ImageAttachment.largest }
-        if fitting.count < images.count { problem = "Each image can be at most 5 MB." }
-        let room = ImageAttachment.most - (attachments[id]?.count ?? 0)
-        if fitting.count > room { problem = "A message carries at most four images." }
-        attachments[id, default: []].append(contentsOf: fitting.prefix(max(0, room)))
+    /// Adds images and files to the open session's next message, up to four of up to 5 MB each.
+    func attach(_ images: [Attachment]) {
+        guard !images.isEmpty else { return }
+        // With no session open, this is the start screen's box: they go with the first prompt.
+        let waiting = selection.map { attachments[$0] ?? [] } ?? draft.attachments
+        let fitting = images.filter { $0.data.count <= Attachment.largest }
+        if fitting.count < images.count { problem = "Each attachment can be at most 5 MB." }
+        let room = Attachment.most - waiting.count
+        if fitting.count > room { problem = "A message carries at most four attachments." }
+        let taken = Array(fitting.prefix(max(0, room)))
+        if let id = selection {
+            attachments[id, default: []].append(contentsOf: taken)
+        } else {
+            draft.attachments.append(contentsOf: taken)
+        }
     }
 
-    func detach(_ image: ImageAttachment) {
-        guard let id = selection else { return }
-        attachments[id]?.removeAll { $0 == image }
+    func detach(_ image: Attachment) {
+        if let id = selection {
+            attachments[id]?.removeAll { $0 == image }
+        } else {
+            draft.attachments.removeAll { $0 == image }
+        }
     }
 
     /// Sends one message to a session that is ready for it. A `queued` one goes out on its own, past the busy box;
     /// `clearsDraft` empties the box and its images once Core takes it.
     private func prompt(
-        _ text: String, images: [ImageAttachment] = [], to id: String, queued: Bool = false, clearsDraft: Bool = true
+        _ text: String, images: [Attachment] = [], to id: String, queued: Bool = false, clearsDraft: Bool = true
     ) async {
         let payload = images.isEmpty ? nil : images.map(\.payload)
         await send(queued: queued) { core throws(CoreError) in

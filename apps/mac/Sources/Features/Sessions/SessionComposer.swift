@@ -51,7 +51,7 @@ struct SessionComposer: View {
                 busy: model.sending, sendKey: sendKey, focus: $focused,
                 hasExtras: !(model.attachments[session.id] ?? []).isEmpty,
                 paste: { [model] board in
-                    let found = ImageAttachment.pasted(board)
+                    let found = Attachment.pasted(board)
                     guard !found.isEmpty else { return false }
                     model.attach(found)
                     return true
@@ -86,11 +86,11 @@ struct SessionComposer: View {
         .animation(Motion.out(Motion.ui), value: openAsk(timeline)?.id)
         .onChange(of: model.focusRequest) { _, _ in focused = true }
         .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
-            ImageAttachment.load(providers) { [model] in model.attach([$0]) }
+            Attachment.load(providers) { [model] in model.attach([$0]) }
             return true
         }
         .onPasteCommand(of: [.png, .tiff, .fileURL]) { providers in
-            ImageAttachment.load(providers) { [model] in model.attach([$0]) }
+            Attachment.load(providers) { [model] in model.attach([$0]) }
         }
         // The file list loads the first time an "@" is typed.
         .onChange(of: CommandSuggestions.mention(in: model.reply) != nil) { _, mentioning in
@@ -114,8 +114,8 @@ struct SessionComposer: View {
         } else {
             CoreToolLabel(symbol: "sparkle", title: agent)
         }
-        CoreIconButton(symbol: "paperclip", label: "Attach images") { model.attach(pickImages()) }
-            .help("Attach images to send with your message, or drop or paste them")
+        CoreIconButton(symbol: "paperclip", label: "Attach images or files") { model.attach(pickAttachments()) }
+            .help("Attach images or files to send with your message, or drop or paste them")
         SessionModeMenu(session: session, option: timeline?.setting("mode"), compact: compact)
         if let option = timeline?.setting("model") {
             SettingMenu(

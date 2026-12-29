@@ -50,7 +50,7 @@ enum Changes: Equatable {
 /// session can take it.
 struct PendingMessage: Equatable {
     let text: String
-    var images: [ImageAttachment] = []
+    var images: [Attachment] = []
     var queued = false
     var sentAt = Date.now
 }
