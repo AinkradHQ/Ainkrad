@@ -48,7 +48,14 @@ struct SessionComposer: View {
                 text: $model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
             CorePromptBox(
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
-                busy: model.sending, sendKey: sendKey, focus: $focused, send: { Task { await model.sendReply() } }
+                busy: model.sending, sendKey: sendKey, focus: $focused,
+                hasExtras: !(model.attachments[session.id] ?? []).isEmpty,
+                paste: { [model] board in
+                    let found = ImageAttachment.pasted(board)
+                    guard !found.isEmpty else { return false }
+                    model.attach(found)
+                    return true
+                }, send: { Task { await model.sendReply() } }
             ) {
                 // A narrow pane cut every name to "Clau…": then the tools show only their symbols (hover names them).
                 ViewThatFits(in: .horizontal) {

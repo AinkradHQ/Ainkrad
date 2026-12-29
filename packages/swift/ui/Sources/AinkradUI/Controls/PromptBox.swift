@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// How far TextEditor indents its first line: the placeholder sits there too.
@@ -32,6 +33,8 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
     let busy: Bool
     let sendKey: CoreSendKey
     let focus: FocusState<Bool>.Binding?
+    let hasExtras: Bool
+    let paste: ((NSPasteboard) -> Bool)?
     let send: () -> Void
     let tools: Tools
     let trailing: Trailing
@@ -41,11 +44,14 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
     ///   - minHeight: the text's height while empty; it grows with the text to about eight lines, then scrolls.
     ///   - busy: sending; the button breathes and ignores a second press.
     ///   - sendKey: Return or ⌘Return sends.
+    ///   - hasExtras: something besides text goes with the message (images), so it can be sent with no text.
+    ///   - paste: offered the pasteboard on ⌘V before the text field takes it; true when it took it (an image).
     ///   - tools: pickers at the bottom left (agent, mode).
     ///   - trailing: anything before the send button (Stop, "More options…").
     public init(
         _ placeholder: String, text: Binding<String>, minHeight: CGFloat = Space.s8, busy: Bool = false,
-        sendKey: CoreSendKey = .return, focus: FocusState<Bool>.Binding? = nil, send: @escaping () -> Void,
+        sendKey: CoreSendKey = .return, focus: FocusState<Bool>.Binding? = nil, hasExtras: Bool = false,
+        paste: ((NSPasteboard) -> Bool)? = nil, send: @escaping () -> Void,
         @ViewBuilder tools: () -> Tools,
         @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) {
@@ -55,13 +61,15 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
         self.busy = busy
         self.sendKey = sendKey
         self.focus = focus
+        self.hasExtras = hasExtras
+        self.paste = paste
         self.send = send
         self.tools = tools()
         self.trailing = trailing()
     }
 
     private var focused: Bool { focus?.wrappedValue ?? ownFocus }
-    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool { !hasExtras && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
@@ -91,6 +99,11 @@ public struct CorePromptBox<Tools: View, Trailing: View>: View {
             .onKeyPress(.return, phases: .down) { press in
                 guard sendKey.sends(press.modifiers) else { return .ignored }
                 submit()
+                return .handled
+            }
+            // The text view keeps ⌘V for text only: an image or a file on the pasteboard is offered first.
+            .onKeyPress(characters: ["v"], phases: .down) { press in
+                guard press.modifiers == .command, let paste, paste(.general) else { return .ignored }
                 return .handled
             }
             .frame(minHeight: minHeight, maxHeight: maxTextHeight)

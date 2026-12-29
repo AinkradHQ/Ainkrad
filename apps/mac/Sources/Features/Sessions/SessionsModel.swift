@@ -153,7 +153,9 @@ final class SessionsModel {
     }
 
     private func sendReply(_ raw: String, images: [ImageAttachment] = [], to id: String, fromDraft: Bool) async {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Core wants words with a prompt: an image sent alone says what it is.
+        if text.isEmpty, !images.isEmpty { text = images.count == 1 ? "See the attached image." : "See the attached images." }
         guard !text.isEmpty else { return }
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
             if fromDraft {

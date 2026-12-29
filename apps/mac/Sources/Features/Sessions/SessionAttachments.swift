@@ -40,6 +40,17 @@ struct ImageAttachment: Equatable, Identifiable, Sendable {
         return ImageAttachment(name: name, mime: .imagePng, data: data)
     }
 
+    /// The images on a pasteboard: copied image files, else a copied picture (a screenshot). Empty for plain text.
+    @MainActor static func pasted(_ board: NSPasteboard) -> [ImageAttachment] {
+        let urls = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let files = urls.compactMap(file)
+        if !files.isEmpty { return files }
+        guard board.availableType(from: [.png, .tiff]) != nil,
+            let image = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first
+        else { return [] }
+        return png(image).map { [$0] } ?? []
+    }
+
     /// Images from item providers (a drop or a paste): each one is handed to `found` as it loads.
     static func load(_ providers: [NSItemProvider], found: @escaping @MainActor @Sendable (ImageAttachment) -> Void) {
         for provider in providers {
