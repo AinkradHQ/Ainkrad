@@ -144,3 +144,31 @@ fn a_stalled_clone_gives_the_git_lock_back() {
     );
     held.lock().unwrap().clear();
 }
+
+#[test]
+fn an_empty_repo_says_to_push_a_first_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let bare = root.path().join("empty.git");
+    git(
+        root.path(),
+        &["init", "--quiet", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
+    let workspace = Workspace::at(root.path().join("machine"));
+    let stall = Duration::from_secs(30);
+    for base in ["HEAD", "main"] {
+        let error = workspace
+            .prepare_project(
+                "terminals/prj_1/empty",
+                bare.to_str().unwrap(),
+                base,
+                "trm_1",
+                stall,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("push a first commit") || error.contains("has no branch `main`"),
+            "{base}: {error}"
+        );
+    }
+}
