@@ -1,0 +1,228 @@
+import AinkradKit
+import AinkradUI
+import Foundation
+import Observation
+
+/// Decisions' state: what waits for the person, what Core decided lately, and how far each kind is trusted. The
+/// records are the shared stores'; this holds what is open on screen and sends the person's answers to Core.
+@MainActor @Observable
+final class DecisionsModel {
+    let stores: CoreStores
+    @ObservationIgnored private let connection: @MainActor () -> CoreConnection?
+    @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+
+    /// Acting is paused everywhere. Nil until Core said.
+    private(set) var paused: Bool?
+    var query = ""
+    /// The waiting decision shown in full; the first one when it is nil or gone.
+    var selection: String?
+    /// The decision whose route and options are open.
+    var opened: String?
+    /// The kind whose evidence is open.
+    var evidence: String?
+    /// The kind the person is about to let act.
+    var promoting: DecisionKind?
+    /// A blind answer just given: it stays in view to show whether Ainkrad picked the same.
+    private(set) var revealed: CoreDecision?
+    /// The narrow layout's tab.
+    var tab = DecisionsTab.forYou
+    /// The search field has the cursor: its own Esc clears it.
+    @ObservationIgnored var searching = false
+    /// The decisions whose answer is on its way to Core.
+    @ObservationIgnored private var answering: Set<String> = []
+
+    init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
+        self.stores = stores
+        self.connection = connection
+    }
+
+    // MARK: Lists
+
+    var kinds: [DecisionKind] { stores.decisionKinds.records }
+
+    /// What waits for an answer, the oldest first, after the blind answer still in view.
+    var waiting: [CoreDecision] {
+        let open = stores.decisions.records.filter(\.open).sorted { $0.at < $1.at }
+        return (revealed.map { [$0] } ?? []) + open
+    }
+
+    /// The waiting decision shown in full.
+    var current: CoreDecision? { waiting.first { $0.id == selection } ?? waiting.first }
+
+    /// The decision in view is the blind answer just given.
+    var revealedInView: Bool { revealed != nil && current?.id == revealed?.id }
+
+    /// Answered and unasked decisions the search finds, newest first, by day.
+    var recent: [(day: Date, decisions: [CoreDecision])] {
+        let found = stores.decisions.records.filter { decision in
+            !decision.open && decision.id != revealed?.id && matches(decision)
+        }
+        return Dictionary(grouping: found) { Calendar.current.startOfDay(for: $0.at) }
+            .sorted { $0.key > $1.key }
+            .map { (day: $0.key, decisions: $0.value) }
+    }
+
+    private func matches(_ decision: CoreDecision) -> Bool {
+        guard !query.isEmpty else { return true }
+        let words =
+            [subject(of: decision), DecisionWords.name(of: decision.kind, in: kinds)]
+            + decision.candidates.map(\.label)
+        return words.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    /// What a decision is about, as the person named it: the AI Session's title.
+    func subject(of decision: CoreDecision) -> String {
+        decision.subject.flatMap { stores.sessions[$0]?.title } ?? "an AI Session"
+    }
+
+    /// "Northwind Atlas · claude · on build-box": where the decision's AI Session is. A held session's machine is
+    /// left out: until its questions are answered it is only Ainkrad's pick, which a blind check hides.
+    func context(of decision: CoreDecision) -> String {
+        guard let session = decision.subject.flatMap({ stores.sessions[$0] }) else { return "" }
+        let machine = stores.held(session.id) ? nil : stores.runners[session.runnerId]?.name
+        return [stores.projects[session.projectId]?.name, session.agent, machine.map { "on \($0)" }]
+            .compactMap(\.self).joined(separator: " · ")
+    }
+
+    // MARK: Core
+
+    /// Reads whether acting is paused.
+    func load() async {
+        guard let connection = connection() else { return }
+        paused = (try? await connection.call { try await $0.getAutonomy().ok.body.json })?.paused ?? paused
+    }
+
+    /// Core's events the stores don't keep.
+    func heard(_ event: Event) {
+        if event.kind == "autonomy.changed", let autonomy = try? event.data(as: Components.Schemas.Autonomy.self) {
+            paused = autonomy.paused
+        }
+    }
+
+    /// Sends the person's choice. A blind answer stays in view until [`dismiss`].
+    func answer(_ decision: CoreDecision, with candidate: String) {
+        // One answer per decision: a second key press while the first is on its way is dropped.
+        guard answering.insert(decision.id).inserted else { return }
+        send("Couldn't send your answer") { core in
+            let answered = try await core.call {
+                try await $0.answerDecision(path: .init(id: decision.id), body: .json(.init(chosen: candidate))).ok
+                    .body.json
+            }
+            self.stores.decisions.upsert(answered)
+            if decision.asked == .suggest {
+                self.selection = nil
+            } else {
+                self.revealed = answered
+                self.selection = answered.id
+            }
+        } finally: {
+            self.answering.remove(decision.id)
+        }
+    }
+
+    /// Accepts Ainkrad's pick of the decision in view, when it was shown.
+    func acceptPick() {
+        guard let decision = current, decision.open, decision.asked == .suggest, let pick = decision.pick else {
+            return
+        }
+        answer(decision, with: pick)
+    }
+
+    /// Answers the decision in view with its `number`th usable option, counted from 1.
+    func choose(_ number: Int) {
+        guard let decision = current, decision.open else { return }
+        let options = DecisionWords.options(of: decision)
+        if options.indices.contains(number - 1) { answer(decision, with: options[number - 1].id) }
+    }
+
+    func dismiss() {
+        revealed = nil
+        selection = nil
+    }
+
+    /// Moves the full view to the next or previous waiting decision.
+    func move(_ step: Int) {
+        let list = waiting
+        guard let index = list.firstIndex(where: { $0.id == current?.id }) else { return }
+        selection = list[min(max(index + step, 0), list.count - 1)].id
+    }
+
+    /// Sets a kind's level. Acting asks first, with the evidence.
+    func set(_ level: Components.Schemas.DecisionLevel, for kind: DecisionKind) {
+        guard level != kind.level else { return }
+        guard level != .act else {
+            if kind.evidence.ready {
+                promoting = kind
+            } else {
+                showToast(ToastItem(DecisionWords.notReady(kind), kind: .info))
+            }
+            return
+        }
+        apply(level, to: kind, undo: kind.level == .act ? nil : kind.level)
+    }
+
+    /// Lets the kind in the sheet act.
+    func promote() {
+        guard let kind = promoting else { return }
+        promoting = nil
+        apply(.act, to: kind, undo: kind.level)
+    }
+
+    private func apply(
+        _ level: Components.Schemas.DecisionLevel, to kind: DecisionKind,
+        undo: Components.Schemas.DecisionLevel?
+    ) {
+        send("Couldn't change \(DecisionWords.name(of: kind.id, in: kinds))") { core in
+            let changed = try await core.call {
+                try await $0.updateDecisionKind(path: .init(id: kind.id), body: .json(.init(level: level))).ok.body
+                    .json
+            }
+            self.stores.decisionKinds.upsert(changed)
+            let message = "\(DecisionWords.name(of: kind.id, in: self.kinds)): \(DecisionWords.title(level))"
+            self.showToast(
+                ToastItem(message, action: undo.map { back in .undo { self.apply(back, to: changed, undo: nil) } }))
+        }
+    }
+
+    /// Pauses acting everywhere, or resumes it.
+    func togglePause() {
+        let next = !(paused ?? false)
+        send(next ? "Couldn't pause autonomy" : "Couldn't resume autonomy") { core in
+            let autonomy = try await core.call {
+                try await $0.updateAutonomy(body: .json(.init(paused: next))).ok.body.json
+            }
+            self.paused = autonomy.paused
+            self.showToast(
+                ToastItem(next ? "Autonomy paused: everything asks you first" : "Autonomy resumed", kind: .info))
+        }
+    }
+
+    /// Runs one call to Core; a failure is a toast that starts with `failure`.
+    private func send(
+        _ failure: String, _ call: @escaping @MainActor (CoreConnection) async throws -> Void,
+        finally done: @escaping @MainActor () -> Void = {}
+    ) {
+        Task {
+            defer { done() }
+            do {
+                guard let core = connection() else { throw CoreError.unreachable }
+                try await call(core)
+            } catch {
+                showToast(ToastItem("\(failure): \(error.localizedDescription)", kind: .error))
+            }
+        }
+    }
+}
+
+extension CoreStores {
+    /// A decision about this AI Session waits for the person, so its start is held and its machine and account are
+    /// still open.
+    func held(_ session: String) -> Bool {
+        decisions.records.contains { $0.open && $0.subject == session && $0.asked != .spot }
+    }
+}
+
+/// The narrow layout's two tabs.
+enum DecisionsTab: Hashable, Sendable {
+    case forYou, trust
+}

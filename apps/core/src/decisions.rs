@@ -1,22 +1,24 @@
 //! Decisions: the choices Core makes by itself, each made by its kind's rules and written to the
-//! decision record with every option's fate. A kind starts in shadow: the code from before still
-//! chooses, and the record says whether the rules would have chosen the same. Live, the rules
-//! choose. Recording never stops what it records: a failure is logged and the choice stands.
+//! decision record with every option's fate. A kind starts at watch: the code from before still
+//! chooses, and the record says whether the rules would have chosen the same. At suggest the
+//! person is asked; at act the rules choose ([`trust`] says when a kind may). Recording never
+//! stops what it records: a failure is logged and the choice stands.
 
 pub mod account;
 pub mod machine;
+pub mod trust;
 
 use ainkrad_decide::Ranking;
-use ainkrad_protocol::api;
 use ainkrad_protocol::ids::DecisionId;
 use laravel::db::{self, Json};
-use laravel::model::create;
+use laravel::lottery::Lottery;
+use laravel::model::{create, update};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::event_log;
 use crate::http::errors::problem;
-use crate::models::{Decision, Mode};
-use crate::{event_log, settings};
+use crate::models::{Ask, Decision, Level};
 
 /// A kind of decision.
 pub struct Kind {
@@ -33,48 +35,7 @@ pub struct Kind {
 /// Every kind Core decides.
 pub const KINDS: [&Kind; 2] = [&machine::KIND, &account::KIND];
 
-fn mode_key(kind: &str) -> String {
-    format!("decisions.{kind}.mode")
-}
-
-/// How `kind` runs: shadow until the owner makes it live. A setting that can't be read is shadow.
-pub async fn mode(kind: &Kind) -> Mode {
-    match settings::get(&mode_key(kind.id)).await {
-        Ok(Some(value)) => serde_json::from_value(value).unwrap_or(Mode::Shadow),
-        Ok(None) => Mode::Shadow,
-        Err(error) => {
-            tracing::warn!(kind = kind.id, %error, "couldn't read a decision kind's mode");
-            Mode::Shadow
-        }
-    }
-}
-
-/// Every kind with how it runs.
-pub async fn kinds() -> Vec<api::DecisionKind> {
-    let mut kinds = Vec::with_capacity(KINDS.len());
-    for kind in KINDS {
-        kinds.push(api::DecisionKind {
-            id: kind.id.into(),
-            title: kind.title.into(),
-            mode: mode(kind).await.into(),
-        });
-    }
-    kinds
-}
-
-/// Makes the kind `id` run in `mode`.
-pub async fn set_mode(id: &str, mode: Mode) -> laravel::Result<api::DecisionKind> {
-    let kind = (KINDS.into_iter().find(|kind| kind.id == id))
-        .ok_or_else(|| problem(404, "There is no such kind of decision."))?;
-    settings::set(&mode_key(kind.id), serde_json::to_value(mode)?).await?;
-    Ok(api::DecisionKind {
-        id: kind.id.into(),
-        title: kind.title.into(),
-        mode: mode.into(),
-    })
-}
-
-/// What the code from before chose, in shadow.
+/// What the code from before chose, at watch.
 pub struct Before {
     /// Its choice; `None` when it refused.
     pub chosen: Option<String>,
@@ -107,18 +68,42 @@ pub struct Made<'a, F> {
     pub kind: &'a Kind,
     /// What it was made for, like the session's id.
     pub subject: Option<&'a str>,
-    pub mode: Mode,
+    pub level: Level,
     /// `rules`, or `human` when the person asked for the option.
     pub decider: &'a str,
+    /// What the kind's own rules pick: the ranking's choice, unless the person asked for theirs.
+    pub pick: Option<String>,
+    /// What it is for hasn't begun and can wait for the person's answer.
+    pub can_wait: bool,
     /// What the kind's rules were given, enough to decide again.
     pub facts: &'a F,
     pub ranking: &'a Ranking,
-    /// In shadow: what the code from before chose.
+    /// At watch: what the code from before chose.
     pub before: Option<Before>,
 }
 
-/// Writes a decision to the record and tells the apps.
-pub async fn record<F: Serialize>(made: Made<'_, F>) {
+impl<F> Made<'_, F> {
+    /// How it goes to the person, if it does: only a choice the rules made among several.
+    fn ask(&self) -> Option<Ask> {
+        let options = (self.ranking.candidates.iter())
+            .filter(|candidate| candidate.rejected.is_none())
+            .count();
+        if self.decider != "rules" || options < 2 {
+            return None;
+        }
+        match self.level {
+            Level::Watch => None,
+            Level::Suggest if !self.can_wait => None,
+            Level::Suggest if Lottery::odds(1, trust::BLIND_IN).draw() => Some(Ask::Blind),
+            Level::Suggest => Some(Ask::Suggest),
+            Level::Act => Lottery::odds(1, trust::SPOT_IN).draw().then_some(Ask::Spot),
+        }
+    }
+}
+
+/// Writes a decision to the record and tells the apps. True: it was put to the person, and
+/// what it is for waits for their answer ([`answer`]).
+pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
     let agrees = made
         .before
         .as_ref()
@@ -127,41 +112,138 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) {
         tracing::warn!(
             kind = made.kind.id,
             subject = made.subject,
-            "a decision in shadow differs from the code before it"
+            "a decision at watch differs from the code before it"
         );
     }
+    let asked = made.ask();
     let saved = db::transaction(async |_| {
         let decision = create!(Decision {
             id: String::from(DecisionId::generate()),
             kind: made.kind.id,
             subject: made.subject.map(str::to_owned),
-            mode: made.mode,
+            level: made.level,
             decider: made.decider,
             rules: made.kind.rules,
             facts: serde_json::to_value(made.facts)?,
             candidates: Json(made.ranking.candidates.clone()),
             chosen: made.ranking.chosen.clone(),
+            pick: made.pick.clone(),
             blocked: made.ranking.blocked.clone(),
             expected: made
                 .before
                 .as_ref()
                 .and_then(|before| before.chosen.clone()),
             agrees,
+            asked,
+            open: asked.is_some(),
         })
         .await?;
         event_log::append("decision.made", &decision.id, decision.to_api()).await
     })
     .await;
-    if let Err(error) = saved {
-        tracing::error!(kind = made.kind.id, %error, "couldn't record a decision");
+    match saved {
+        Ok(_) => asked.is_some_and(Ask::holds),
+        Err(error) => {
+            tracing::error!(kind = made.kind.id, %error, "couldn't record a decision");
+            false
+        }
     }
 }
 
-/// The newest decisions first, of one kind or all.
-pub async fn list(kind: Option<&str>, limit: u32) -> laravel::Result<Vec<Decision>> {
+/// Records the person's answer to an open decision. One they were shown the pick for is
+/// checked only when they changed it: agreeing with a pick you can see proves little.
+pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
+    db::transaction(async |_| {
+        let mut decision = Decision::query()
+            .filter(Decision::id.eq(id))
+            .lock_for_update()
+            .first()
+            .await?
+            .ok_or_else(|| problem(404, "There is no such decision."))?;
+        let Some(asked) = decision.asked else {
+            return Err(problem(409, "This decision isn't waiting for an answer."));
+        };
+        if !decision.open {
+            let why = match decision.answer {
+                Some(_) => "This decision was answered already.",
+                None => "This decision was closed: its AI Session is gone.",
+            };
+            return Err(problem(409, why));
+        }
+        if !(decision.candidates.0.iter())
+            .any(|candidate| candidate.id == chosen && candidate.rejected.is_none())
+        {
+            return Err(problem(422, "Pick one of the options that can be used."));
+        }
+        let same = decision.pick.as_deref() == Some(chosen);
+        let correct = (asked != Ask::Suggest || !same).then_some(same);
+        // A spot check is asked after the fact: what was chosen then stays.
+        let happened = match asked.holds() {
+            true => Some(chosen.to_owned()),
+            false => decision.chosen.clone(),
+        };
+        update!(decision {
+            open: false,
+            answer: Some(chosen.to_owned()),
+            answered_at: Some(laravel::now().timestamp()),
+            chosen: happened,
+            correct,
+        })
+        .await?;
+        event_log::append("decision.answered", &decision.id, decision.to_api()).await?;
+        Ok(decision)
+    })
+    .await
+}
+
+/// After an answer to `decision` is saved for good: its kind's evidence changed. A failure
+/// here is logged, because the answer stands either way.
+pub async fn checked(decision: &Decision) {
+    let Some(kind) = KINDS.into_iter().find(|kind| kind.id == decision.kind) else {
+        return;
+    };
+    if let Err(error) = trust::review(kind).await {
+        tracing::error!(kind = kind.id, %error, "couldn't review a kind after an answer");
+    }
+}
+
+/// The subjects that wait for the person's answer to a decision.
+pub async fn waiting() -> laravel::Result<Vec<String>> {
+    let subjects = Decision::query()
+        .filter(Decision::open.eq(true) & Decision::asked.ne(Ask::Spot))
+        .get()
+        .await?;
+    Ok((subjects.into_iter())
+        .filter_map(|decision| decision.subject)
+        .collect())
+}
+
+/// Closes the open decisions about `subject`, which is gone: nobody is asked about it any more.
+pub async fn close(subject: &str) -> laravel::Result<()> {
+    let open = Decision::query()
+        .filter(Decision::subject.eq(subject) & Decision::open.eq(true))
+        .get()
+        .await?;
+    for mut decision in open {
+        update!(decision { open: false }).await?;
+        event_log::append("decision.answered", &decision.id, decision.to_api()).await?;
+    }
+    Ok(())
+}
+
+/// The newest decisions first: of one kind or all, and only those that wait for an answer
+/// (`open`) or only those that don't.
+pub async fn list(
+    kind: Option<&str>,
+    open: Option<bool>,
+    limit: u32,
+) -> laravel::Result<Vec<Decision>> {
     let mut query = Decision::query();
     if let Some(kind) = kind {
         query = query.filter(Decision::kind.eq(kind));
+    }
+    if let Some(open) = open {
+        query = query.filter(Decision::open.eq(open));
     }
     query
         .order_by(Decision::id.desc())

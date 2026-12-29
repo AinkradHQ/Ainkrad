@@ -6,19 +6,48 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-/// How a kind of decision runs. Stored as `shadow` or `live`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+/// How much a kind of decision may do without the person. Stored as its snake_case name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
-pub enum Mode {
-    Shadow,
-    Live,
+pub enum Level {
+    #[default]
+    Watch,
+    Suggest,
+    Act,
 }
 
-impl From<Mode> for api::DecisionMode {
-    fn from(mode: Mode) -> Self {
-        match mode {
-            Mode::Shadow => Self::Shadow,
-            Mode::Live => Self::Live,
+impl From<Level> for api::DecisionLevel {
+    fn from(level: Level) -> Self {
+        match level {
+            Level::Watch => Self::Watch,
+            Level::Suggest => Self::Suggest,
+            Level::Act => Self::Act,
+        }
+    }
+}
+
+/// How a decision was put to the person. Stored as its snake_case name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Ask {
+    Suggest,
+    Blind,
+    Spot,
+}
+
+impl Ask {
+    /// What the decision is for waits for the answer.
+    pub fn holds(self) -> bool {
+        self != Self::Spot
+    }
+}
+
+impl From<Ask> for api::DecisionAsk {
+    fn from(ask: Ask) -> Self {
+        match ask {
+            Ask::Suggest => Self::Suggest,
+            Ask::Blind => Self::Blind,
+            Ask::Spot => Self::Spot,
         }
     }
 }
@@ -30,16 +59,22 @@ pub struct Decision {
     pub id: String,
     pub kind: String,
     pub subject: Option<String>,
-    pub mode: Mode,
+    pub level: Level,
     pub decider: String,
     pub rules: i32,
     #[serde(skip)]
     pub facts: serde_json::Value,
     pub candidates: Json<Vec<Candidate>>,
     pub chosen: Option<String>,
+    pub pick: Option<String>,
     pub blocked: Option<String>,
     pub expected: Option<String>,
     pub agrees: Option<bool>,
+    pub asked: Option<Ask>,
+    pub open: bool,
+    pub answer: Option<String>,
+    pub answered_at: Option<Timestamp>,
+    pub correct: Option<bool>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -52,13 +87,18 @@ impl Decision {
             at: self.created_at,
             kind: self.kind.clone(),
             subject: self.subject.clone(),
-            mode: self.mode.into(),
+            level: self.level.into(),
             decider: self.decider.clone(),
             chosen: self.chosen.clone(),
             blocked: self.blocked.clone(),
             candidates: self.candidates.0.clone(),
             agrees: self.agrees,
             expected: self.expected.clone(),
+            pick: self.pick.clone(),
+            asked: self.asked.map(Into::into),
+            open: self.open,
+            answer: self.answer.clone(),
+            right: self.correct,
         }
     }
 }

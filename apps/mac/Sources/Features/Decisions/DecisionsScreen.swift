@@ -1,0 +1,175 @@
+import AinkradKit
+import AinkradUI
+import AppKit
+import SwiftUI
+
+/// Decisions (Ahmed, 2026-12-29, the approved mockup `Designs/rebuild/decisions`): what waits for you first, what
+/// Ainkrad decided lately under it, and beside them how far each decision type is trusted. Its keys act only while
+/// its window has focus.
+struct DecisionsScreen: View {
+    @Environment(DecisionsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
+    @FocusState private var findFocused: Bool
+    /// The screen holds keyboard focus when it shows, so ↑ ↓ ⏎ reach the waiting decisions at once.
+    @FocusState private var focusedHere: Bool
+
+    var body: some View {
+        @Bindable var model = model
+        // The width the window offers, never measured from the content.
+        GeometryReader { proxy in
+            let wide = proxy.size.width >= DecisionsLayout.twoColumns
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s5) {
+                    header
+                    if model.paused == true { pausedNotice }
+                    if wide {
+                        HStack(alignment: .top, spacing: Space.s4) {
+                            forYou
+                            TrustIsland().frame(width: DecisionsLayout.trustWidth)
+                        }
+                    } else {
+                        CoreTabs(
+                            "Decisions",
+                            tabs: [
+                                CoreTab(.forYou, "Waiting and Recent", count: waitingCount, attention: true),
+                                CoreTab(.trust, "Trust"),
+                            ], selection: $model.tab)
+                        if model.tab == .forYou { forYou } else { TrustIsland() }
+                    }
+                }
+                .padding(Space.s6)
+                .frame(width: proxy.size.width, alignment: .topLeading)
+            }
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focusedHere)
+        .onAppear { focusedHere = true }
+        .task { await model.load() }
+        .onKeyPress(.upArrow, phases: .down) { press in press.modifiers.held.isEmpty ? key { model.move(-1) } : .ignored
+        }
+        .onKeyPress(.downArrow, phases: .down) { press in
+            press.modifiers.held.isEmpty ? key { model.move(1) } : .ignored
+        }
+        .onKeyPress(.return, phases: .down) { press in
+            press.modifiers.held.isEmpty
+                ? key { model.revealedInView ? model.dismiss() : model.acceptPick() } : .ignored
+        }
+        .onKeyPress(characters: .decimalDigits, phases: .down) { press in
+            guard press.modifiers.held.isEmpty, let number = Int(press.characters) else { return .ignored }
+            return key { model.choose(number) }
+        }
+        .coreEscape(active: focused && !model.searching) {
+            if model.opened != nil {
+                model.opened = nil
+            } else if !model.query.isEmpty {
+                model.query = ""
+            } else {
+                return false
+            }
+            return true
+        }
+        .background { keys }
+        .onChange(of: findFocused) { model.searching = findFocused }
+        .coreModal(item: $model.promoting) { kind in PromoteSheet(kind: kind) }
+    }
+
+    private var focused: Bool { shell.takesKeys(.decisions) }
+
+    private var waitingCount: String? { model.waiting.isEmpty ? nil : "\(model.waiting.count)" }
+
+    private var header: some View {
+        CoreGalleryHeader("Decisions", subtitle: summary) {
+            CoreSearchField(
+                "Find a decision", text: Bindable(model).query, keys: DecisionKey.find.keys, focus: $findFocused,
+                height: MacSize.controlLg)
+        } action: {
+            PauseButton()
+        }
+    }
+
+    /// "3 waiting for you · 1 of 2 types act by themselves".
+    private var summary: String {
+        if model.paused == true { return "Autonomy is paused: everything asks you first" }
+        let waiting = model.waiting.count { $0.open }
+        let acting = model.kinds.count { $0.level == .act }
+        return [
+            waiting == 0 ? "Nothing waiting" : "\(waiting) waiting for you",
+            model.kinds.isEmpty ? nil : "\(acting) of \(model.kinds.count) types act by themselves",
+        ]
+        .compactMap(\.self).joined(separator: " · ")
+    }
+
+    private var pausedNotice: some View {
+        CoreNotice(
+            symbol: "pause", title: "Autonomy is paused",
+            text: "Every decision asks you first. Your levels are kept and come back when you resume.", tone: .caution
+        ) { PauseButton(prominent: true) }
+    }
+
+    private var forYou: some View {
+        VStack(alignment: .leading, spacing: Space.s4) {
+            WaitingIsland()
+            RecentIsland()
+        }
+    }
+
+    /// A key on the waiting decisions, only while no text is being edited.
+    private func key(_ act: () -> Void) -> KeyPress.Result {
+        guard focused, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+        act()
+        return .handled
+    }
+
+    /// Window-scoped shortcuts as hidden buttons: they act only while this window is the focused one.
+    private var keys: some View {
+        Group {
+            Button("Find a Decision") { findFocused = true }.keyboardShortcut(DecisionKey.find.shortcut)
+            Button("Pause Autonomy") { model.togglePause() }.keyboardShortcut(DecisionKey.pause.shortcut)
+        }
+        .coreHiddenShortcuts(active: focused)
+    }
+}
+
+/// Pause Autonomy, or Resume while it is paused. The one switch that makes everything ask first.
+struct PauseButton: View {
+    var prominent = false
+    @Environment(DecisionsModel.self) private var model
+
+    var body: some View {
+        let paused = model.paused == true
+        Button {
+            model.togglePause()
+        } label: {
+            Label(paused ? "Resume Autonomy" : "Pause Autonomy", systemImage: paused ? "play" : "pause")
+        }
+        .buttonStyle(CoreButtonStyle(prominent ? .prominent : .secondary, size: .large))
+        .environment(\.coreKeycap, DecisionKey.pause.keys)
+        .help(
+            paused
+                ? "Give each type its level back" : "Everything asks you first until you resume. Your levels are kept.")
+    }
+}
+
+/// Decisions' own keys, in one table: the binding and the words shown for it.
+enum DecisionKey {
+    case find, pause
+
+    var combo: KeyCombo {
+        switch self {
+        case .find: KeyCombo("f", [.command, .option])
+        case .pause: KeyCombo("p", [.command, .option])
+        }
+    }
+
+    var shortcut: KeyboardShortcut { combo.shortcut }
+    var keys: String { combo.display }
+}
+
+enum DecisionsLayout {
+    /// From this width the trust column sits beside the decisions; under it, the two are tabs.
+    static let twoColumns: CGFloat = 860
+    static let trustWidth: CGFloat = 392
+    /// A route stage's dot in a row.
+    static let dot = CGSize(width: 14, height: 4)
+}

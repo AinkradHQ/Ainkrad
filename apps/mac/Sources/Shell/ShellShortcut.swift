@@ -7,7 +7,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
     case goTo, newSession, newSessionAdvanced, newProject, addMachine, newTerminal, newTerminalAdvanced, addHost,
         settings
     case keyboardShortcuts
-    case goDesktop, goSessions, goProjects, goMachines, goTerminals, goHosts, goLore
+    case goDesktop, goSessions, goProjects, goMachines, goTerminals, goHosts, goLore, goDecisions
     case showMachines, showRunning, showNotifications, showCore
     case newWindow, closeWindow, nextWindow, previousWindow, cycleWidth, fullScreen, overview
     case moveWindowLeft, moveWindowRight, stackWindow, unstackWindow
@@ -53,7 +53,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goTo, .newSession, .newSessionAdvanced, .newProject, .addMachine, .newTerminal, .newTerminalAdvanced,
             .addHost, .settings, .keyboardShortcuts:
             .anywhere
-        case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore: .apps
+        case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore, .goDecisions: .apps
         case .showMachines, .showRunning, .showNotifications, .showCore: .topBar
         case .newWindow, .closeWindow, .nextWindow, .previousWindow, .cycleWidth, .fullScreen, .overview,
             .moveWindowLeft, .moveWindowRight, .stackWindow, .unstackWindow:
@@ -82,6 +82,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goTerminals: Route.terminals.title
         case .goHosts: Route.hosts.title
         case .goLore: Route.lore.title
+        case .goDecisions: Route.decisions.title
         case .showMachines: "Machines Menu"
         case .showRunning: "Running AI Sessions Menu"
         case .showNotifications: "Notifications"
@@ -120,6 +121,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goTerminals: Route.terminals.symbol
         case .goHosts: Route.hosts.symbol
         case .goLore: Route.lore.symbol
+        case .goDecisions: Route.decisions.symbol
         case .showNotifications: "bell"
         case .showCore: "server.rack"
         case .newWindow: "macwindow.badge.plus"
@@ -151,6 +153,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goTerminals: .terminals
         case .goHosts: .hosts
         case .goLore: .lore
+        case .goDecisions: .decisions
         case .settings: .settings
         default: nil
         }
@@ -190,6 +193,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goHosts: KeyCombo("h", [.command, .shift])
         // L is Lore's Linked (⇧⌘L), so Lore takes the O of its name.
         case .goLore: KeyCombo("o", [.command, .shift])
+        case .goDecisions: KeyCombo("i", [.command, .shift])
         // ⌥ added: the same object's menu in the top bar instead of its app.
         case .showMachines: KeyCombo("m", [.command, .shift, .option])
         case .showRunning: KeyCombo("a", [.command, .shift, .option])

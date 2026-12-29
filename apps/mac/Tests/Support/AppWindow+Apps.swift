@@ -9,6 +9,7 @@ extension AppWindow {
     static let terminals = AppWindow(.terminals)
     static let hosts = AppWindow(.hosts)
     static let lore = AppWindow(.lore)
+    static let decisions = AppWindow(.decisions)
     static let settings = AppWindow(.settings)
 }
 

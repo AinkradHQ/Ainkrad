@@ -173,6 +173,7 @@ struct WindowSurface: View {
         case .terminals: TerminalsScreen().environment(windows.terminals(app))
         case .hosts: HostsScreen()
         case .lore: LoreScreen()
+        case .decisions: DecisionsScreen()
         case .settings: SettingsView()
         }
     }

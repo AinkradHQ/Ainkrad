@@ -12,6 +12,7 @@ struct AinkradMacApp: App {
     @State private var sessions: SessionsModel
     @State private var projects: ProjectsModel
     @State private var machines: MachinesModel
+    @State private var decisions: DecisionsModel
     @State private var terminals: TerminalsModel
     @State private var hosts: HostsModel
     @State private var lore: LoreModel
@@ -186,10 +187,13 @@ struct AinkradMacApp: App {
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif
-        account.stores.onEvent = { [weak account, projects, machines, windows, hosts, settingsModel] event in
+        let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
+        decisions.showToast = { [shell] toast in shell.toast = toast }
+        account.stores.onEvent = { [weak account, projects, machines, windows, hosts, settingsModel, decisions] event in
             account?.heard(event)
             projects.heard(event)
             machines.heard(event)
+            decisions.heard(event)
             for terminals in windows.allTerminals { terminals.heard(event) }
             hosts.source.heard(event)
             settingsModel.heard(event)
@@ -232,6 +236,7 @@ struct AinkradMacApp: App {
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
+        _decisions = State(initialValue: decisions)
         _terminals = State(initialValue: terminals)
         _hosts = State(initialValue: hosts)
         _lore = State(initialValue: lore)
@@ -264,6 +269,7 @@ struct AinkradMacApp: App {
                     .environment(sessions)
                     .environment(projects)
                     .environment(machines)
+                    .environment(decisions)
                     .environment(terminals)
                     .environment(hosts)
                     .environment(lore)

@@ -14,7 +14,7 @@ mod session;
 mod ssh_key;
 mod terminal;
 
-pub use decision::{Decision, Mode};
+pub use decision::{Ask, Decision, Level};
 pub use device::{Device, Kind};
 pub use event::Event;
 pub use host::{AuthKind, Host};
