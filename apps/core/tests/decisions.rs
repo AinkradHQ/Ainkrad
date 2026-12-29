@@ -49,7 +49,7 @@ async fn checked(times: usize) {
                 kind,
                 subject: None::<String>,
                 level: Level::Suggest,
-                decider: "human",
+                decider: "rules",
                 rules: 1,
                 facts: json!({}),
                 candidates: Json(vec![]),
@@ -58,7 +58,7 @@ async fn checked(times: usize) {
                 blocked: None::<String>,
                 expected: None::<String>,
                 agrees: None::<bool>,
-                asked: None::<app::models::Ask>,
+                asked: Some(app::models::Ask::Blind),
                 open: false,
                 correct: Some(true),
             })
@@ -182,13 +182,11 @@ async fn a_machine_the_person_asked_for_is_their_decision(app: Application) {
         (&made["decider"], &made["chosen"], &made["agrees"]),
         (&json!("human"), &json!(runner), &json!(true))
     );
-    // Chosen without seeing a pick, and the rules would have picked the same: a checked decision.
-    assert_eq!(
-        (&made["pick"], &made["right"]),
-        (&json!(runner), &json!(true))
-    );
+    // Kept beside the rules' pick, but not a check: it may be a default, sent with every session.
+    assert_eq!(made["pick"], json!(runner));
+    assert!(made.get("right").is_none());
     let kinds = app.get("/api/decision-kinds").token(&token).await.json();
-    assert_eq!(kinds[0]["evidence"]["watched"], 1);
+    assert_eq!(kinds[0]["evidence"]["checked"], 0);
 }
 
 #[laravel::test]
@@ -238,7 +236,7 @@ async fn the_record_decides_the_same_again(app: Application) {
 async fn kinds_start_at_watch_and_act_only_on_evidence(app: Application) {
     let (token, _) = paired(&app, Kind::App).await;
     let kinds = app.get("/api/decision-kinds").token(&token).await.json();
-    let nothing = json!({ "checked": 0, "right": 0, "at_least": 0, "watched": 0, "blind": 0, "spot": 0, "needed": 59, "target": 95, "ready": false });
+    let nothing = json!({ "checked": 0, "right": 0, "at_least": 0, "blind": 0, "spot": 0, "needed": 59, "target": 95, "ready": false });
     assert_eq!(
         kinds,
         json!([
@@ -513,4 +511,79 @@ async fn ending_a_held_session_closes_its_question(app: Application) {
         .await
         .json();
     assert_eq!(open, json!([]));
+}
+
+#[laravel::test]
+async fn a_refused_session_leaves_no_question_behind(app: Application) {
+    let (token, _) = paired(&app, Kind::App).await;
+    let (first_token, _) = paired(&app, Kind::Runner).await;
+    let (second_token, _) = paired(&app, Kind::Runner).await;
+    account(&app, &token, "first@example.com").await;
+    let _first = linked(&app, &first_token).await;
+    let _second = linked(&app, &second_token).await;
+    let body = json!({ "project_id": project(&app, &token).await, "agent": "claude", "prompt": "Fix login", "branch": "fix/a" });
+    let taken = app
+        .post("/api/sessions")
+        .token(&token)
+        .json(body.clone())
+        .await;
+    taken.assert_created();
+    level(&app, &token, "suggest").await;
+    // Two machines to choose from, so the machine is asked about; then the branch is taken: refused.
+    let refused = app.post("/api/sessions").token(&token).json(body).await;
+    refused.assert_status(422);
+
+    let asked = decision(&app, &token, "session.machine").await;
+    assert!(asked.get("asked").is_some());
+    assert_eq!(asked["open"], false);
+    let open = app.get("/api/decisions?open=true").token(&token).await;
+    assert_eq!(open.json().as_array().unwrap().len(), 0);
+}
+
+#[laravel::test]
+async fn a_session_with_two_questions_starts_once_with_both_answers(app: Application) {
+    let (token, _) = paired(&app, Kind::App).await;
+    let (first_token, first_runner) = paired(&app, Kind::Runner).await;
+    let (second_token, _) = paired(&app, Kind::Runner).await;
+    account(&app, &token, "first@example.com").await;
+    let second = account(&app, &token, "second@example.com").await;
+    level(&app, &token, "suggest").await;
+    let mut first_machine = linked(&app, &first_token).await;
+    let mut second_machine = linked(&app, &second_token).await;
+    Lottery::always_lose();
+    let id = post(&app, &token).await;
+
+    let machine = decision(&app, &token, "session.machine").await;
+    let account = decision(&app, &token, "session.account").await;
+    assert_eq!(
+        (&machine["open"], &account["open"]),
+        (&json!(true), &json!(true))
+    );
+    // The machine the rules didn't pick: the start must go there, and nowhere before.
+    let other = (machine["candidates"].as_array().unwrap().iter())
+        .map(|candidate| candidate["id"].as_str().unwrap())
+        .find(|candidate| Some(*candidate) != machine["pick"].as_str())
+        .unwrap()
+        .to_owned();
+    answer(&app, &token, &account, &second).await.assert_ok();
+    answer(&app, &token, &machine, &other).await.assert_ok();
+
+    let chosen = match other == first_runner {
+        true => &mut first_machine,
+        false => &mut second_machine,
+    };
+    assert!(
+        started_with(chosen)
+            .await
+            .contains("token-second@example.com")
+    );
+    let session = app
+        .get(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(
+        (&session["runner_id"], &session["login_id"]),
+        (&json!(other), &json!(second))
+    );
 }

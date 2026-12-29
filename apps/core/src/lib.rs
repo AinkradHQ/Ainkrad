@@ -32,6 +32,7 @@ pub mod routes;
 pub mod secrets;
 pub mod session_actions;
 mod session_branches;
+pub mod session_decisions;
 pub mod session_machine;
 pub mod session_state;
 pub mod session_updates;

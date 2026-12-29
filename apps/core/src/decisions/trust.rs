@@ -58,19 +58,22 @@ async fn store(kind: &Kind, trust: &Trust) -> laravel::Result<api::DecisionKind>
 /// The level `kind` runs at now: the one the person set, but acting only while its rules are
 /// the ones it was trusted with and autonomy isn't paused.
 pub async fn level(kind: &Kind) -> Level {
-    let mut trust = stored(kind).await;
-    if trust.level != Level::Act {
-        return trust.level;
-    }
-    if trust.rules != kind.rules {
-        take_back(kind, &mut trust, "Its rules changed.").await;
-        return Level::Suggest;
-    }
-    if paused().await {
+    let trust = current(kind).await;
+    if trust.level == Level::Act && paused().await {
         Level::Suggest
     } else {
-        Level::Act
+        trust.level
     }
+}
+
+/// What is stored for `kind`, after taking it back from acting if its rules are no longer the
+/// ones it was trusted with.
+async fn current(kind: &Kind) -> Trust {
+    let mut trust = stored(kind).await;
+    if trust.level == Level::Act && trust.rules != kind.rules {
+        take_back(kind, &mut trust, "Its rules changed.").await;
+    }
+    trust
 }
 
 /// Moves an acting kind back to suggesting, and keeps why for the person.
@@ -89,7 +92,7 @@ async fn take_back(kind: &Kind, trust: &mut Trust, why: &str) {
 /// After a decision of `kind` was checked: an acting kind whose evidence no longer holds goes
 /// back to suggesting, and the apps hear the kind's new evidence either way.
 pub async fn review(kind: &Kind) -> laravel::Result<()> {
-    let mut trust = stored(kind).await;
+    let mut trust = current(kind).await;
     if trust.level == Level::Act && !evidence(kind).await?.ready {
         take_back(kind, &mut trust, "A check showed it wrong too often.").await;
         return Ok(());
@@ -111,15 +114,14 @@ pub async fn evidence(kind: &Kind) -> laravel::Result<api::DecisionEvidence> {
         .select(["asked", "correct"])
         .get()
         .await?;
-    let (mut right, mut watched, mut blind, mut spot) = (0, 0, 0, 0);
+    let (mut right, mut blind, mut spot) = (0, 0, 0);
     for (asked, correct) in &checks {
         right += u32::from(*correct);
         match asked.as_deref() {
-            None => watched += 1,
             Some("blind") => blind += 1,
             Some("spot") => spot += 1,
             // A suggestion the person changed.
-            Some(_) => {}
+            _ => {}
         }
     }
     let checked = u32::try_from(checks.len()).unwrap_or(u32::MAX);
@@ -129,7 +131,6 @@ pub async fn evidence(kind: &Kind) -> laravel::Result<api::DecisionEvidence> {
         checked,
         right,
         at_least: bound,
-        watched,
         blind,
         spot,
         needed: NEEDED,
@@ -153,7 +154,7 @@ async fn describe(kind: &Kind, trust: &Trust) -> laravel::Result<api::DecisionKi
 pub async fn kinds() -> laravel::Result<Vec<api::DecisionKind>> {
     let mut kinds = Vec::with_capacity(KINDS.len());
     for kind in KINDS {
-        kinds.push(describe(kind, &stored(kind).await).await?);
+        kinds.push(describe(kind, &current(kind).await).await?);
     }
     Ok(kinds)
 }

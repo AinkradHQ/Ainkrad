@@ -1,0 +1,190 @@
+//! The decisions about a session: which machine it gets, and the person's answers to the ones
+//! that hold its start.
+
+use laravel::db;
+use laravel::model::update;
+
+use crate::decisions::{self, Before, Made, machine, trust};
+use crate::event_log;
+use crate::http::errors::problem;
+use crate::hub::Hub;
+use crate::models::{Ask, Decision, Device, Kind, Level, Session, State};
+use crate::sessions;
+
+/// Records the person's answer to the decision `id`. The session it held gets the machine or
+/// account they chose, and starts once nothing about it is left to answer.
+pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
+    // Read before the lock: the session is locked first, then its decision, the order ending a
+    // session takes them in.
+    let subject = (Decision::query()
+        .filter(Decision::id.eq(id))
+        .first()
+        .await?)
+        .and_then(|decision| decision.subject);
+    let (decision, ready) = db::transaction(async |_| {
+        let session = match &subject {
+            Some(subject) => {
+                (Session::query().filter(Session::id.eq(subject)))
+                    .lock_for_update()
+                    .first()
+                    .await?
+            }
+            None => None,
+        };
+        let decision = decisions::answer(id, chosen).await?;
+        let ready = match session {
+            Some(session) => decided(&decision, session).await?,
+            None => None,
+        };
+        Ok((decision, ready))
+    })
+    .await?;
+    decisions::checked(&decision).await;
+    if let Some(session) = ready {
+        let sent = match laravel::resolve::<Hub>().await {
+            Ok(hub) => sessions::start(&hub, &session).await,
+            Err(error) => Err(error),
+        };
+        // The answer stands: the start goes out on the machine's next hello.
+        if let Err(error) = sent {
+            tracing::error!(session = session.id, %error, "couldn't start a session after its answer");
+        }
+    }
+    Ok(decision)
+}
+
+/// Gives `session` what the person chose in `decision`. The session, when nothing about it
+/// waits any more and it can start. Called with the session's row locked.
+async fn decided(decision: &Decision, mut session: Session) -> laravel::Result<Option<Session>> {
+    let Some(chosen) = decision.chosen.clone() else {
+        return Ok(None);
+    };
+    // A spot check changes nothing, and a session that ended meanwhile takes nothing.
+    if !decision.asked.is_some_and(Ask::holds) || session.state != State::Starting {
+        return Ok(None);
+    }
+    if decision.kind == machine::KIND.id {
+        update!(session { runner_id: chosen }).await?;
+    } else {
+        update!(session {
+            login_id: Some(chosen)
+        })
+        .await?;
+    }
+    event_log::append("session.updated", &session.id, session.to_api()).await?;
+    let waits = decisions::waiting().await?.contains(&session.id);
+    Ok((!waits).then_some(session))
+}
+
+/// The machine `session` runs on, decided by [`machine`] and recorded, and whether the choice
+/// waits for the person's answer. Core's own server is a machine like any other.
+pub(crate) async fn pick_runner(
+    hub: &Hub,
+    asked: Option<String>,
+    agent: &str,
+    project: &str,
+    session: &str,
+) -> laravel::Result<(Device, bool)> {
+    let (facts, runners) = machine::facts(hub, asked.clone(), agent, project).await?;
+    let (decider, ranking) = machine::decide(&facts);
+    let level = trust::level(&machine::KIND).await;
+    let before = match level {
+        Level::Watch => Some(pick_runner_before(hub, asked, agent, project).await),
+        Level::Suggest | Level::Act => None,
+    };
+    let waits = decisions::record(Made {
+        kind: &machine::KIND,
+        subject: Some(session),
+        level,
+        decider,
+        pick: machine::pick(&facts),
+        can_wait: true,
+        facts: &facts,
+        ranking: &ranking,
+        before: (before.as_ref())
+            .map(|picked| Before::of(picked.as_ref().map(|runner| Some(runner.id.as_str())))),
+    })
+    .await;
+    let runner = match before {
+        Some(picked) => picked,
+        None => (runners
+            .into_iter()
+            .find(|runner| Some(&runner.id) == ranking.chosen.as_ref()))
+        .ok_or_else(|| problem(422, ranking.blocked.unwrap_or_default())),
+    }?;
+    Ok((runner, waits))
+}
+
+/// The pick as it was before decisions: what the kind is compared with while it is in shadow.
+async fn pick_runner_before(
+    hub: &Hub,
+    asked: Option<String>,
+    agent: &str,
+    project: &str,
+) -> laravel::Result<Device> {
+    let runners = Device::query()
+        .filter(Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null())
+        .get()
+        .await?;
+    if let Some(asked) = asked {
+        if let Some(runner) = runners.into_iter().find(|runner| runner.id == asked) {
+            return Ok(runner);
+        }
+        return Err(problem(422, "That machine was removed. Pick another one."));
+    }
+    let online: Vec<Device> = runners
+        .into_iter()
+        .filter(|runner| hub.online(&runner.id))
+        .collect();
+    if online.is_empty() {
+        return Err(problem(
+            422,
+            "No machine is online. Join one, or start one that has joined.",
+        ));
+    }
+    let has_agent = |runner: &Device| {
+        runner
+            .to_runner(true)
+            .agents
+            .iter()
+            .any(|info| info.id == agent && info.ready)
+    };
+    let with_agent: Vec<Device> = online.into_iter().filter(has_agent).collect();
+    if with_agent.is_empty() {
+        return Err(problem(
+            422,
+            format!("No online machine has {agent} ready. Install it on one in Machines."),
+        ));
+    }
+    let mut fit: Vec<Device> = with_agent
+        .into_iter()
+        // Outdated, or waiting for a quiet moment to update: a new AI Session would keep it waiting.
+        .filter(|runner| !runner.outdated() && !runner.waits_to_update())
+        .collect();
+    if fit.is_empty() {
+        return Err(problem(
+            422,
+            format!("Every machine with {agent} needs an update first. Update one in Machines."),
+        ));
+    }
+    let ids: Vec<String> = fit.iter().map(|runner| runner.id.clone()).collect();
+    let busy = Session::query()
+        .filter(Session::runner_id.is_in(&ids) & Session::state.is_in(State::BUSY))
+        .get()
+        .await?;
+    let ran: Vec<String> = db::table("sessions")
+        .filter(db::col("runner_id").is_in(&ids) & db::col("project_id").eq(project))
+        .pluck("runner_id")
+        .await?;
+    let free = |runner: &Device| {
+        let held = busy.iter().filter(|s| s.runner_id == runner.id).count();
+        i64::from(runner.slots.unwrap_or(1)) - i64::try_from(held).unwrap_or(i64::MAX)
+    };
+    let knows = |runner: &Device| ran.contains(&runner.id);
+    fit.sort_by(|a, b| {
+        (free(b), knows(b))
+            .cmp(&(free(a), knows(a)))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(fit.swap_remove(0))
+}

@@ -99,12 +99,6 @@ impl<F> Made<'_, F> {
             Level::Act => Lottery::odds(1, trust::SPOT_IN).draw().then_some(Ask::Spot),
         }
     }
-
-    /// Checked without asking: the person chose by themselves, and the rules had a pick.
-    fn correct(&self) -> Option<bool> {
-        (self.decider == "human" && self.ranking.chosen.is_some() && self.pick.is_some())
-            .then(|| self.pick == self.ranking.chosen)
-    }
 }
 
 /// Writes a decision to the record and tells the apps. True: it was put to the person, and
@@ -121,7 +115,7 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
             "a decision at watch differs from the code before it"
         );
     }
-    let (asked, correct) = (made.ask(), made.correct());
+    let asked = made.ask();
     let saved = db::transaction(async |_| {
         let decision = create!(Decision {
             id: String::from(DecisionId::generate()),
@@ -142,15 +136,9 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
             agrees,
             asked,
             open: asked.is_some(),
-            correct,
         })
         .await?;
-        event_log::append("decision.made", &decision.id, decision.to_api()).await?;
-        // Checked as it was made: the kind's evidence changed.
-        if correct.is_some() {
-            trust::review(made.kind).await?;
-        }
-        Ok(())
+        event_log::append("decision.made", &decision.id, decision.to_api()).await
     })
     .await;
     match saved {
@@ -165,16 +153,19 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
 /// Records the person's answer to an open decision. One they were shown the pick for is
 /// checked only when they changed it: agreeing with a pick you can see proves little.
 pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
-    let decision = db::transaction(async |_| {
+    db::transaction(async |_| {
         let mut decision = Decision::query()
             .filter(Decision::id.eq(id))
             .lock_for_update()
             .first()
             .await?
             .ok_or_else(|| problem(404, "There is no such decision."))?;
-        let Some(asked) = decision.asked.filter(|_| decision.open) else {
-            return Err(problem(409, "This decision was answered already."));
+        let Some(asked) = decision.asked else {
+            return Err(problem(409, "This decision isn't waiting for an answer."));
         };
+        if !decision.open {
+            return Err(problem(409, "This decision was answered already."));
+        }
         if !(decision.candidates.0.iter())
             .any(|candidate| candidate.id == chosen && candidate.rejected.is_none())
         {
@@ -198,11 +189,18 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
         event_log::append("decision.answered", &decision.id, decision.to_api()).await?;
         Ok(decision)
     })
-    .await?;
-    if let Some(kind) = KINDS.into_iter().find(|kind| kind.id == decision.kind) {
-        trust::review(kind).await?;
+    .await
+}
+
+/// After an answer to `decision` is saved for good: its kind's evidence changed. A failure
+/// here is logged, because the answer stands either way.
+pub async fn checked(decision: &Decision) {
+    let Some(kind) = KINDS.into_iter().find(|kind| kind.id == decision.kind) else {
+        return;
+    };
+    if let Err(error) = trust::review(kind).await {
+        tracing::error!(kind = kind.id, %error, "couldn't review a kind after an answer");
     }
-    Ok(decision)
 }
 
 /// The subjects that wait for the person's answer to a decision.

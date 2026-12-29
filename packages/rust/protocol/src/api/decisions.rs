@@ -40,8 +40,6 @@ pub struct DecisionEvidence {
     pub right: u32,
     /// The percent right the kind can be counted on for (the 95% lower bound), rounded down.
     pub at_least: u8,
-    /// Checked because the person asked for an option themselves.
-    pub watched: u32,
     /// Checked as blind suggestions.
     pub blind: u32,
     /// Checked as spot checks after acting.

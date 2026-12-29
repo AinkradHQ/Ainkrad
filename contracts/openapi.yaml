@@ -2465,7 +2465,7 @@ paths:
                 - id: session.machine
                   title: "Which machine an AI Session runs on"
                   level: suggest
-                  evidence: { checked: 61, right: 61, at_least: 95, watched: 48, blind: 13, spot: 0, needed: 59, target: 95, ready: true }
+                  evidence: { checked: 61, right: 61, at_least: 95, blind: 61, spot: 0, needed: 59, target: 95, ready: true }
                   spot_in: 10
 
   /decision-kinds/{id}:
@@ -3370,13 +3370,12 @@ components:
       description: "suggest: with the pick shown. blind: without it, so the answer is the person's own. Both hold what the decision is for until the answer. spot: after it was acted on, without the pick; nothing waits"
     DecisionEvidence:
       type: object
-      required: [checked, right, at_least, watched, blind, spot, needed, target, ready]
+      required: [checked, right, at_least, blind, spot, needed, target, ready]
       description: "What the checked decisions of a kind say, under its rules as they are now. Checked: the person chose without seeing the pick, or changed a pick they were shown"
       properties:
         checked: { type: integer }
         right: { type: integer, description: "Checked decisions where the person chose the same" }
         at_least: { type: integer, description: "The percent right the kind can be counted on for: the 95% lower confidence bound, rounded down" }
-        watched: { type: integer, description: "Checked because the person asked for an option themselves" }
         blind: { type: integer, description: "Checked as blind suggestions" }
         spot: { type: integer, description: "Checked as spot checks after acting" }
         needed: { type: integer, description: "The checked decisions a kind needs before it may act" }

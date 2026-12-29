@@ -1,7 +1,7 @@
 use ainkrad_protocol::api;
 use laravel::prelude::*;
 
-use crate::{decisions, sessions};
+use crate::session_decisions;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -15,7 +15,6 @@ pub async fn store(
     Params(id): Params<String>,
     Valid(input): Valid<Answer>,
 ) -> laravel::Result<Json<api::Decision>> {
-    let decision = decisions::answer(&id, &input.chosen).await?;
-    sessions::decided(&decision).await?;
+    let decision = session_decisions::answer(&id, &input.chosen).await?;
     Ok(Json(decision.to_api()))
 }
