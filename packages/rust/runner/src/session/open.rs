@@ -120,7 +120,8 @@ impl Session {
                 .await?;
         }
         session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
-        session.embedded = init["agentCapabilities"]["promptCapabilities"]["embeddedContext"] == true;
+        session.embedded =
+            init["agentCapabilities"]["promptCapabilities"]["embeddedContext"] == true;
         // Claude Code signs every commit "Co-Authored-By: Claude" and every PR "Generated with
         // Claude Code": the work is the person's, so both go (Claude's adapter passes these SDK
         // settings through; other agents ignore `_meta.claudeCode`).

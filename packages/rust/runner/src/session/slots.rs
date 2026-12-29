@@ -220,7 +220,15 @@ pub(super) async fn resume(
             notes: meta.notes,
         };
         let queued = std::mem::take(&mut pending);
-        match serve(Arc::clone(&shared), start, commands, prompt.attachments, queued).await {
+        match serve(
+            Arc::clone(&shared),
+            start,
+            commands,
+            prompt.attachments,
+            queued,
+        )
+        .await
+        {
             Some(((parked, still), switch, left)) => {
                 (meta, commands, login, pending) = (parked, still, switch, left);
             }

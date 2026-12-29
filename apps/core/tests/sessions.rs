@@ -531,8 +531,10 @@ async fn images_in_a_prompt_are_checked(app: Application) {
         .await
         .assert_status(503);
     // So does a text file or a PDF.
-    let notes = json!({ "type": "file", "mime_type": "text/plain", "data": "aGk=", "name": "notes.txt" });
-    let paper = json!({ "type": "file", "mime_type": "application/pdf", "data": "JVBE", "name": "a.pdf" });
+    let notes =
+        json!({ "type": "file", "mime_type": "text/plain", "data": "aGk=", "name": "notes.txt" });
+    let paper =
+        json!({ "type": "file", "mime_type": "application/pdf", "data": "JVBE", "name": "a.pdf" });
     app.post(format!("/api/sessions/{id}/prompt"))
         .token(&token)
         .json(json!({ "text": "Read", "attachments": [notes, paper] }))

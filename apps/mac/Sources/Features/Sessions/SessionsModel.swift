@@ -20,7 +20,12 @@ final class SessionsModel {
             listOver = false
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
-                if let oldValue { replies[oldValue] = nil } else { draft.text = ""; draft.attachments = [] }
+                if let oldValue {
+                    replies[oldValue] = nil
+                } else {
+                    draft.text = ""
+                    draft.attachments = []
+                }
             }
         }
     }
