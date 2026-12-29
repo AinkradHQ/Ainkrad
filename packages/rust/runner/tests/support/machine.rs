@@ -19,6 +19,8 @@ pub struct Machine {
     pub exits: std::collections::HashMap<TerminalId, Exit>,
     /// The last `term.line` text and title per terminal.
     pub lines: std::collections::HashMap<TerminalId, (Option<String>, Option<String>)>,
+    /// The last CPU (percent) and memory (MB) each terminal was said to use.
+    pub usage: std::collections::HashMap<TerminalId, (Option<u32>, Option<u32>)>,
     /// Whether each terminal was last said to be paused.
     pub paused: std::collections::HashMap<TerminalId, bool>,
     /// The folder each terminal opened in (`term.opened`).
@@ -52,6 +54,7 @@ impl Machine {
             opened: Default::default(),
             connected: Default::default(),
             paused: Default::default(),
+            usage: Default::default(),
             _dir: dir,
         }
     }
@@ -123,6 +126,9 @@ impl Machine {
             let seen = self.lines.entry(line.term_id.clone()).or_default();
             seen.0 = line.text.clone().or(seen.0.take());
             seen.1 = line.title.clone().or(seen.1.take());
+            let usage = self.usage.entry(line.term_id.clone()).or_default();
+            usage.0 = line.cpu.or(usage.0);
+            usage.1 = line.memory_mb.or(usage.1);
         }
         if let Up::TermLine(line) = &frame
             && let Some(paused) = line.paused

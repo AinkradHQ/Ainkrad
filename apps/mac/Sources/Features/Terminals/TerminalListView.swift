@@ -225,7 +225,7 @@ struct GroupHead: View {
     }
 }
 
-/// One terminal: its state, name, folder, the strip of its last line, its state in words and its age.
+/// One terminal: its state, name, folder, what it uses, its state in words and its age.
 private struct TerminalRow: View {
     let item: TerminalItem
     let width: TerminalWidth
@@ -233,7 +233,6 @@ private struct TerminalRow: View {
     let glide: Namespace.ID
     @Environment(TerminalsModel.self) private var model
     @State private var hover = false
-    @TerminalStyleSetting private var style
 
     var body: some View {
         let look = model.look(item)
@@ -242,9 +241,9 @@ private struct TerminalRow: View {
         } label: {
             Group {
                 switch width {
-                case .wide: wide(look, style)
-                case .medium: medium(look, style)
-                case .narrow: narrow(look, style)
+                case .wide: wide(look)
+                case .medium: medium(look)
+                case .narrow: narrow(look)
                 }
             }
             .padding(.horizontal, Space.s3)
@@ -262,25 +261,27 @@ private struct TerminalRow: View {
         .coreFlash(model.flashes[item.id])
         .coreContextMenu { TerminalMenus.row(item, model: model) }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.title), \(item.folder.label), \(look.word)")
+        .accessibilityLabel(
+            "\(item.title), \(item.folder.label), \(look.word)\(shown ? ", \(TerminalUsageWords.of(model.usage(item.id), now: .now))" : "")"
+        )
         .accessibilityHint("Opens the terminal")
     }
 
-    private func wide(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
+    private func wide(_ look: TerminalLook) -> some View {
         HStack(spacing: Space.s3) {
             StatusDot(color: look.color).opacity(fade)
             name.frame(minWidth: TerminalMetrics.nameMin, maxWidth: TerminalMetrics.name, alignment: .leading)
             CoreChip(item.folder.label, symbol: item.folder.symbol, compact: true)
                 .frame(minWidth: TerminalMetrics.folderMin, maxWidth: TerminalMetrics.folder, alignment: .leading)
                 .help(item.folder.label).opacity(fade)
-            strip(look, style)
+            usage
             stateWords(look).frame(width: TerminalMetrics.state, alignment: .leading)
             age.frame(width: TerminalMetrics.age, alignment: .trailing)
         }
         .frame(height: TerminalMetrics.row)
     }
 
-    private func medium(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
+    private func medium(_ look: TerminalLook) -> some View {
         HStack(spacing: Space.s3) {
             StatusDot(color: look.color).opacity(fade)
             VStack(alignment: .leading, spacing: Space.half) {
@@ -289,14 +290,14 @@ private struct TerminalRow: View {
                     .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
             }
             .frame(width: TerminalMetrics.name, alignment: .leading)
-            strip(look, style)
+            usage
             stateWords(look).frame(width: TerminalMetrics.stateMedium, alignment: .leading)
             age.frame(width: TerminalMetrics.ageMedium, alignment: .trailing)
         }
         .frame(height: TerminalMetrics.rowMedium)
     }
 
-    private func narrow(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
+    private func narrow(_ look: TerminalLook) -> some View {
         VStack(alignment: .leading, spacing: Space.s1h) {
             HStack(spacing: Space.s3) {
                 StatusDot(color: look.color).opacity(fade)
@@ -306,17 +307,22 @@ private struct TerminalRow: View {
                 age
             }
             // Under the name: past the square and its gap.
-            strip(look, style).padding(.leading, Space.s2 + Space.s3)
+            if shown { usage.padding(.leading, Space.s2 + Space.s3) }
         }
         .padding(.vertical, Space.s2h)
     }
 
-    /// An offline machine's row: its words fade; its last line keeps its colours, a little dimmed, so it still reads
-    /// in Day as in Night.
+    /// An offline machine's row: its words fade.
     private var fade: Double { offline ? Fade.faded : 1 }
 
-    private func strip(_ look: TerminalLook, _ style: TerminalStyle) -> some View {
-        LastLineStrip(text: item.lastLine, look: look, style: style).opacity(offline ? Fade.muted : 1)
+    /// What it uses shows only while it runs on a machine that's online: otherwise the numbers are old.
+    private var shown: Bool { item.state.isRunning && !offline }
+
+    /// "Active now · CPU 12% · 340 MB": plain words that change only when the numbers do (never its live output, which
+    /// redrew every row twice a second).
+    private var usage: some View {
+        TerminalUsageText(usage: shown ? model.usage(item.id) : nil)
+            .frame(maxWidth: .infinity, minHeight: MacSize.controlMd, alignment: .leading)
     }
 
     private var name: some View {

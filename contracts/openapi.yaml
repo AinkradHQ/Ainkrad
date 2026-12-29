@@ -1467,8 +1467,8 @@ paths:
       operationId: streamTerminalLines
       tags: [Terminals]
       summary: |
-        Live rows as Server-Sent Events: `event: terminal.line`, `data: TerminalLine` (the last line and, for
-        an unrenamed terminal, its shell's title). It starts with every row Core holds, then each change (at
+        Live rows as Server-Sent Events: `event: terminal.line`, `data: TerminalLine` (the last line, for an
+        unrenamed terminal its shell's title, and what its processes use). It starts with every row Core holds, then each change (at
         most two a second per terminal). Never stored: no ids, no resume.
       responses:
         "200":
@@ -2963,6 +2963,9 @@ components:
         text: { type: string, description: "Its last non-empty printed line, escapes stripped; absent until it printed one" }
         shell_title: { type: string, description: "The title its shell set (OSC 0/2), only for a terminal no one renamed: show it over Terminal.title (the same value as Terminal.shell_title). Absent when none" }
         paused: { type: boolean, default: false, description: "A job of its shell is stopped (⌃Z) and the shell has the terminal back: show Paused and offer Resume (type `fg`). Sent whenever it changes; never stored" }
+        cpu: { type: integer, minimum: 0, description: "The CPU its processes (all of its shell's session) use, in percent of one core (above 100 on several cores), as its machine last said every few seconds; absent until it says (older machines never do). Never stored" }
+        memory_mb: { type: integer, minimum: 0, description: "Their memory in use (resident), in MB, as its machine last said; absent until it says. Never stored" }
+        output_at: { type: string, format: date-time, description: "When it last printed, since Core started relaying it: \"Active now\" or \"Quiet for 12 min\". Absent until it prints. Never stored" }
     NewHost:
       type: object
       required: [hostname]

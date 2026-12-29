@@ -51,6 +51,8 @@ pub fn run(state: &State) -> Result<()> {
         let outbox = sessions.outbox();
         let terminals = Terminals::new(state.dir(), Terminals::login_shell(), to_core.clone());
         let running = terminals.clone();
+        let usage = terminals.clone();
+        tokio::spawn(async move { usage.report_usage().await });
         let local = crate::terminal::local::serve(
             terminals.clone(),
             state.clone(),

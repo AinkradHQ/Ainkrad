@@ -136,12 +136,12 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     /// A terminal you aren't looking at rang its bell: "harbor-web rang · ✓ 54 tests passed" (Ahmed, 2026-12-15).
     /// Clicking it opens that terminal. Permission is asked when the Notify switch turns on, or at a bell while Ainkrad is
     /// in front: never from the background.
-    func terminalBell(_ item: TerminalItem) {
+    func terminalBell(_ bell: TerminalBell) {
         let content = UNMutableNotificationContent()
-        content.title = item.bellWords
-        content.userInfo = ["terminal": item.id]
+        content.title = bell.words
+        content.userInfo = ["terminal": bell.id]
         deliver(
-            UNNotificationRequest(identifier: "terminal-\(item.id)", content: content, trigger: nil),
+            UNNotificationRequest(identifier: "terminal-\(bell.id)", content: content, trigger: nil),
             asking: NSApp.isActive)
     }
 

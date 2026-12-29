@@ -12,15 +12,17 @@ import Testing
 struct TerminalListTests: TerminalFixtures {
     @Test func terminalsGroupUnderTheirMachinesOldestFirstAndFindMatchesEveryWord() {
         let all = [
-            item("a", "m2", "htop", line: "Load average 2.14", age: 10),
-            item("b", "m1", "dev server", line: "[vite] hmr update", age: 30),
+            item("a", "m2", "htop", age: 10),
+            item("b", "m1", "dev server", age: 30),
             item("c", "m1", "harbor-web", age: 60, folder: .project(id: "p", name: "Harbor app", repo: "harbor-web")),
         ]
         let groups = TerminalList.groups(all, machines: listMachines)
         #expect(groups.map(\.machine.name) == ["studio-mac", "lab-box"])
         #expect(groups[0].terminals.map(\.id) == ["c", "b"])
         #expect(TerminalList.order(groups).map(\.id) == ["c", "b", "a"])
-        #expect(TerminalList.groups(all, machines: listMachines, query: "VITE").flatMap(\.terminals).map(\.id) == ["b"])
+        let lines = ["a": "Load average 2.14", "b": "[vite] hmr update"]
+        let byLine = TerminalList.groups(all, machines: listMachines, query: "VITE") { lines[$0] ?? "" }
+        #expect(byLine.flatMap(\.terminals).map(\.id) == ["b"])
         #expect(
             TerminalList.groups(all, machines: listMachines, query: "lab-box").flatMap(\.terminals).map(\.id) == ["a"])
         #expect(
@@ -28,6 +30,17 @@ struct TerminalListTests: TerminalFixtures {
                 "c"
             ])
         #expect(TerminalList.groups(all, machines: listMachines, query: "nothing").isEmpty)
+    }
+
+    /// A running row says what it uses instead of its live output; nothing before its machine says.
+    @Test func aRowSaysActivityCpuAndMemory() {
+        #expect(TerminalUsageWords.of(nil, now: now) == "")
+        let busy = TerminalUsage(cpu: 187, memoryMB: 1460, activeAt: now.addingTimeInterval(-20))
+        #expect(TerminalUsageWords.of(busy, now: now) == "Active now · CPU 187% · 1.4 GB")
+        let quiet = TerminalUsage(cpu: 0, memoryMB: 0, activeAt: now.addingTimeInterval(-720))
+        #expect(TerminalUsageWords.of(quiet, now: now) == "Quiet for 12 min · CPU 0% · <1 MB")
+        #expect(TerminalUsageWords.activity(now.addingTimeInterval(-7200), now: now) == "Quiet for 2 h")
+        #expect(TerminalUsageWords.of(TerminalUsage(memoryMB: 38), now: now) == "38 MB")
     }
 
     @Test func theHeaderCountsTerminalsRunningAndMachinesOnline() {

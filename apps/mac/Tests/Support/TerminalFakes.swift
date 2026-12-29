@@ -142,12 +142,12 @@ extension TerminalFixtures {
 
     /// A terminal as the list shows it.
     func item(
-        _ id: String, _ machine: String, _ title: String, state: TerminalState = .running, line: String = "",
+        _ id: String, _ machine: String, _ title: String, state: TerminalState = .running,
         age: TimeInterval = 0, folder: TerminalFolder = .home
     ) -> TerminalItem {
         TerminalItem(
-            id: id, machineID: machine, title: title, folder: folder, branch: nil, state: state, lastLine: line,
-            error: nil, startedAt: now.addingTimeInterval(-age))
+            id: id, machineID: machine, title: title, folder: folder, branch: nil, state: state, error: nil,
+            startedAt: now.addingTimeInterval(-age))
     }
 
     /// A model on the list's three machines: a and b on studio-mac, c on lab-box (the rail's order).

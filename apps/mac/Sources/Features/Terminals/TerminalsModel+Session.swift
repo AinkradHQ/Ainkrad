@@ -87,6 +87,13 @@ extension TerminalsModel {
                 "t6", "m3", "bench", .init(kind: .home), .machineOffline,
                 line: "bench 3 of 8: checkout p95 182ms", age: 3000),
         ])
+        // What each running one uses: a test run, a quiet dev server, a build, htop.
+        for (id, cpu, memory, quiet) in [
+            ("t1", 0, 38, 2400.0), ("t2", 1, 212, 540.0), ("t3", 187, 1460, 5.0), ("t4", 4, 9, 5.0),
+        ] {
+            stores.terminalLines.apply(
+                .init(id: id, cpu: cpu, memoryMb: memory, outputAt: now.addingTimeInterval(-quiet)))
+        }
     }
 }
 #endif

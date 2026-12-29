@@ -96,11 +96,18 @@ private struct RailRow: View {
                             .foregroundStyle(GlassInk.tertiary)
                     }
                 }
-                // A bell says so here, as in the list ("Bell rang · 2 min ago"); otherwise the last line.
-                CoreSwapText(bell ? look.word : item.lastLine.isEmpty ? " " : item.lastLine)
-                    .font(.system(size: MacTextSize.meta, weight: bell ? .semibold : .regular, design: .monospaced))
-                    .foregroundStyle(bell ? look.ink : look.tone == .amber ? GlassInk.amberInk : GlassInk.tertiary)
-                    .padding(.leading, Space.s6)
+                // A bell or a state other than running says so here, as in the list ("Bell rang · 2 min ago",
+                // "Paused"); a running terminal says what it uses.
+                Group {
+                    if look.tone == .live, !offline {
+                        TerminalUsageText(usage: model.usage(item.id))
+                    } else {
+                        Text(look.word).coreFont(size: MacTextSize.meta, weight: bell ? .semibold : .regular)
+                            .foregroundStyle(look.ink).lineLimit(1)
+                    }
+                }
+                .frame(minHeight: MacTextSize.meta + Space.s1, alignment: .leading)
+                .padding(.leading, Space.s6)
             }
             .padding(.horizontal, Space.s3)
             .padding(.vertical, Space.s2)

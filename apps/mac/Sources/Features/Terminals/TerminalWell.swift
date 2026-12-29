@@ -112,7 +112,8 @@ struct TerminalWell: View {
             let look = TerminalLook.ended(how)
             let shown = (link?.fed ?? 0) > 0
             let line = Self.endedLine(how, machine: machine?.name, error: how.error ?? item.error, outputShown: shown)
-            let last = shown || item.lastLine.isEmpty ? "" : "\nLast line: \(item.lastLine)"
+            let lastLine = model.lastLine(item.id)
+            let last = shown || lastLine.isEmpty ? "" : "\nLast line: \(lastLine)"
             CoreNotice(
                 symbol: look.tone == .amber ? "exclamationmark.triangle" : Route.terminals.symbol, title: look.word,
                 text: line + last, tone: look.tone == .amber ? .caution : .neutral, floating: true

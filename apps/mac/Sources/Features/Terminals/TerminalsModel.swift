@@ -56,7 +56,7 @@ final class TerminalsModel {
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Posts a bell notification (Settings decide whether); set by the app.
-    @ObservationIgnored var notifyBell: (TerminalItem) -> Void = { _ in }
+    @ObservationIgnored var notifyBell: (TerminalBell) -> Void = { _ in }
     /// Whether the Terminals app is in front and Ainkrad is active; set by the app.
     @ObservationIgnored var inFront: () -> Bool = { false }
     /// Opens a machine in Machines; set by the app.
@@ -132,7 +132,9 @@ final class TerminalsModel {
     var listed: [TerminalItem] { items.filter { !$0.state.isEnded || $0.id == openID || $0.id == splitID } }
 
     /// The list's groups, found by `query`.
-    var groups: [TerminalList.Group] { TerminalList.groups(listed, machines: machines, query: query) }
+    var groups: [TerminalList.Group] {
+        TerminalList.groups(listed, machines: machines, query: query, lastLine: lastLine)
+    }
 
     /// Every terminal in list order, unfiltered: the rail, ⌘1…⌘9 and ⌃Tab.
     var order: [TerminalItem] { TerminalList.order(TerminalList.groups(listed, machines: machines)) }
@@ -151,6 +153,12 @@ final class TerminalsModel {
     /// A job of its shell is stopped (⌃Z, from the menu or typed) and the shell has the terminal back: the machine
     /// reads it from job control. Only then does the menu offer Resume, which types `fg`.
     func isPaused(_ id: String) -> Bool { stores.terminalLines.isPaused(id) && item(id)?.state.isRunning == true }
+
+    /// The last line it printed, without colours: for its bell, and once it ended.
+    func lastLine(_ id: String) -> String { stores.terminalLines[id] ?? stores.terminals[id]?.lastLine ?? "" }
+
+    /// What a running terminal's processes use and when it last printed, as its rows say it.
+    func usage(_ id: String) -> TerminalUsage? { stores.terminalLines.usage(id) }
 
     /// The menu bar can split now: a running terminal in front, and room for two.
     var canSplit: Bool { !narrow && current?.state.isRunning == true }
@@ -178,7 +186,7 @@ final class TerminalsModel {
         // The title its shell set (live, for a terminal no one renamed) shows over the stored label.
         return TerminalItem(
             id: t.id, machineID: t.runnerId, title: stores.terminalLines.title(t.id) ?? t.title, folder: folder,
-            branch: branch, state: state, lastLine: stores.terminalLines[t.id] ?? t.lastLine ?? "", error: t.error,
+            branch: branch, state: state, error: t.error,
             closesAt: t.closesAt, path: t.path, startedAt: t.createdAt)
     }
 

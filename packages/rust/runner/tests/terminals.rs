@@ -179,6 +179,25 @@ async fn a_folder_that_isnt_there_fails_to_open_and_the_cap_holds() {
     }
 }
 
+/// A terminal's row shows what its processes use: memory from the first look, CPU from the second.
+#[tokio::test]
+async fn a_busy_terminal_says_its_cpu_and_memory() {
+    let mut machine = Machine::new();
+    let usage = machine.terminals.clone();
+    tokio::spawn(async move { usage.report_usage().await });
+    let term = machine.open(Folder::Home);
+    machine.until_output(&term, "$ ").await;
+    machine.type_line(&term, "spin");
+    let busy = |m: &Machine| {
+        m.usage
+            .get(&term)
+            .is_some_and(|u| u.0 >= Some(50) && u.1.is_some())
+    };
+    while !busy(&machine) {
+        machine.next().await;
+    }
+}
+
 #[tokio::test]
 async fn the_title_and_the_last_line_reach_core_before_the_exit() {
     let mut machine = Machine::new();
