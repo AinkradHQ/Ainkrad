@@ -151,7 +151,14 @@ fn an_empty_repo_says_to_push_a_first_commit() {
     let bare = root.path().join("empty.git");
     git(
         root.path(),
-        &["init", "--quiet", "--bare", "-b", "main", bare.to_str().unwrap()],
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "-b",
+            "main",
+            bare.to_str().unwrap(),
+        ],
     );
     let url = bare.to_str().unwrap();
     let workspace = Workspace::at(root.path().join("machine"));
