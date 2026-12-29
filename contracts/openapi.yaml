@@ -1261,20 +1261,20 @@ paths:
                 attachments:
                   type: array
                   maxItems: 4
-                  description: Images sent with it, up to 5 MB each
+                  description: "Images and files sent with it, up to 5 MB each. An image has an image/* type; a file is text (plain, Markdown, CSV, JSON) or a PDF"
                   items:
                     type: object
                     required: [type, mime_type, data]
                     properties:
-                      type: { type: string, enum: [image] }
-                      mime_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp] }
+                      type: { type: string, enum: [image, file] }
+                      mime_type: { type: string, enum: [image/png, image/jpeg, image/gif, image/webp, text/plain, text/markdown, text/csv, application/json, application/pdf] }
                       data: { type: string, description: Base64 }
                       name: { type: string }
       responses:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
-        "413": { description: "The body is larger than every image at its largest plus the text" }
+        "413": { description: "The body is larger than every attachment at its largest plus the text" }
         "422": { $ref: "#/components/responses/Invalid" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
 

@@ -34,34 +34,44 @@ pub async fn prompt(
     send_moved(session, Input::Machine(&SessionState::Working, None), frame).await
 }
 
-/// The most images one prompt carries.
+/// The most attachments (images or files) one prompt carries.
 pub const MAX_IMAGES: usize = 4;
-/// The most base64 text one image may be: base64 grows by a third, so 5 MB of image is about
+/// The most base64 text one attachment may be: base64 grows by a third, so 5 MB is about
 /// 6.7 MB of text.
 pub const MAX_IMAGE_BYTES: usize = 7_000_000;
 /// The largest prompt body: every image at its largest, plus room for the text and the JSON.
 pub const MAX_PROMPT_BODY: usize = MAX_IMAGES * MAX_IMAGE_BYTES + 2_000_000;
 
-/// Images in a prompt: at most [`MAX_IMAGES`] PNG, JPEG, GIF or WebP files of up to 5 MB each.
+/// Images and files in a prompt: at most [`MAX_IMAGES`] of them, each up to 5 MB. An image is PNG,
+/// JPEG, GIF or WebP; a file is plain text, Markdown, CSV, JSON or a PDF.
 fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
-    const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    const IMAGES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    const FILES: [&str; 5] = [
+        "text/plain",
+        "text/markdown",
+        "text/csv",
+        "application/json",
+        "application/pdf",
+    ];
     if attachments.len() > MAX_IMAGES {
-        return Err(problem(422, "Send at most four images at a time."));
+        return Err(problem(422, "Send at most four attachments at a time."));
     }
-    for image in attachments {
-        let typed = image["type"] == "image"
-            && image["mime_type"]
-                .as_str()
-                .is_some_and(|mime| TYPES.contains(&mime));
-        let data = image["data"].as_str().unwrap_or_default();
+    for item in attachments {
+        let mime = item["mime_type"].as_str().unwrap_or_default();
+        let typed = match item["type"].as_str() {
+            Some("image") => IMAGES.contains(&mime),
+            Some("file") => FILES.contains(&mime),
+            _ => false,
+        };
+        let data = item["data"].as_str().unwrap_or_default();
         if !typed || data.is_empty() {
             return Err(problem(
                 422,
-                "Only PNG, JPEG, GIF and WebP images can be sent.",
+                "Only PNG, JPEG, GIF and WebP images, and text, Markdown, CSV, JSON and PDF files can be sent.",
             ));
         }
         if data.len() > MAX_IMAGE_BYTES {
-            return Err(problem(422, "Each image can be at most 5 MB."));
+            return Err(problem(422, "Each attachment can be at most 5 MB."));
         }
     }
     Ok(())
