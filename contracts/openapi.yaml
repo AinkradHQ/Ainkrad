@@ -2421,9 +2421,11 @@ paths:
       summary: What Core chose by itself, newest first
       description: |
         Every choice Core makes by itself is recorded with each option it considered: rejected with a reason, or
-        scored. The facts a decision was given stay in Core.
+        scored. The facts a decision was given stay in Core. A decision put to the person is `open` until they
+        answer it.
       parameters:
         - { name: kind, in: query, schema: { type: string }, description: "Only this kind, like session.machine" }
+        - { name: open, in: query, schema: { type: boolean }, description: "true: only those that wait for an answer. false: only those that don't" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
       responses:
         "200":
@@ -2436,9 +2438,11 @@ paths:
                   at: "2026-12-29T10:00:00Z"
                   kind: session.machine
                   subject: "ses_01JF8Z…"
-                  mode: shadow
+                  level: watch
                   decider: rules
                   chosen: "dev_01JF8Z…"
+                  pick: "dev_01JF8Z…"
+                  open: false
                   candidates:
                     - { id: "dev_01JF8Z…", label: build-box, scores: [{ name: free_slots, value: 2 }, { name: ran_project, value: 1 }] }
                     - { id: "dev_01JF90…", label: lab-pi, rejected: "It is offline" }
@@ -2450,20 +2454,28 @@ paths:
     get:
       operationId: listDecisionKinds
       tags: [Decisions]
-      summary: The kinds of decision Core makes, and how each runs
+      summary: The kinds of decision Core makes, and how far each is trusted
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/DecisionKind" } }
-              example: [{ id: session.machine, title: "Which machine an AI Session runs on", mode: shadow }]
+              example:
+                - id: session.machine
+                  title: "Which machine an AI Session runs on"
+                  level: suggest
+                  evidence: { checked: 61, right: 61, at_least: 95, watched: 48, blind: 13, spot: 0, needed: 59, target: 95, ready: true }
+                  spot_in: 10
 
   /decision-kinds/{id}:
     patch:
       operationId: updateDecisionKind
       tags: [Decisions]
-      summary: Make a kind of decision run in shadow or live
+      summary: Set how much a kind of decision may do without the person
+      description: |
+        `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
+        itself when its rules change or a check leaves its evidence short, and says why in `back`.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, example: session.machine }
       requestBody:
@@ -2472,9 +2484,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [mode]
+              required: [level]
               properties:
-                mode: { $ref: "#/components/schemas/DecisionMode" }
+                level: { $ref: "#/components/schemas/DecisionLevel" }
       responses:
         "200":
           description: Changed
@@ -2482,6 +2494,67 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DecisionKind" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /decisions/{id}/answer:
+    post:
+      operationId: answerDecision
+      tags: [Decisions]
+      summary: Answer an open decision
+      description: |
+        The person's choice among the options that can be used. For a suggestion (`asked` suggest or blind) it is
+        what happens: the AI Session it was made for gets it and starts once none of its decisions is open. For a
+        spot check, what happened stays. An answer given without seeing the pick, or one that changes a pick that
+        was shown, checks the decision (`right`).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chosen]
+              properties:
+                chosen: { type: string, description: "The id of the candidate the person chose" }
+      responses:
+        "200":
+          description: Answered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decision" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /autonomy:
+    get:
+      operationId: getAutonomy
+      tags: [Decisions]
+      summary: Whether Core may act by itself at all
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Autonomy" }
+              example: { paused: false }
+    patch:
+      operationId: updateAutonomy
+      tags: [Decisions]
+      summary: Pause acting everywhere, or resume it
+      description: While paused, every kind set to `act` asks instead. The levels are kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Autonomy" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Autonomy" }
         "422": { $ref: "#/components/responses/Invalid" }
 
   /events:
@@ -2984,7 +3057,7 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            decision.made (data: Decision), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
@@ -3287,17 +3360,49 @@ components:
           required: [body]
           properties:
             body: { type: string }
-    DecisionMode:
+    DecisionLevel:
       type: string
-      enum: [shadow, live]
-      description: "shadow: the code from before still chooses, and the decision is recorded beside it with whether the two agree. live: the decision is what happens"
+      enum: [watch, suggest, act]
+      description: "watch: the code from before still chooses, and the decision is recorded beside it. suggest: the person is asked when there is more than one option. act: the decision is what happens, and some still go to the person afterwards as a spot check"
+    DecisionAsk:
+      type: string
+      enum: [suggest, blind, spot]
+      description: "suggest: with the pick shown. blind: without it, so the answer is the person's own. Both hold what the decision is for until the answer. spot: after it was acted on, without the pick; nothing waits"
+    DecisionEvidence:
+      type: object
+      required: [checked, right, at_least, watched, blind, spot, needed, target, ready]
+      description: "What the checked decisions of a kind say, under its rules as they are now. Checked: the person chose without seeing the pick, or changed a pick they were shown"
+      properties:
+        checked: { type: integer }
+        right: { type: integer, description: "Checked decisions where the person chose the same" }
+        at_least: { type: integer, description: "The percent right the kind can be counted on for: the 95% lower confidence bound, rounded down" }
+        watched: { type: integer, description: "Checked because the person asked for an option themselves" }
+        blind: { type: integer, description: "Checked as blind suggestions" }
+        spot: { type: integer, description: "Checked as spot checks after acting" }
+        needed: { type: integer, description: "The checked decisions a kind needs before it may act" }
+        target: { type: integer, description: "The percent at_least must reach before it may act" }
+        ready: { type: boolean, description: "Whether the kind may be set to act" }
     DecisionKind:
       type: object
-      required: [id, title, mode]
+      required: [id, title, level, evidence, spot_in]
       properties:
         id: { type: string, example: session.machine }
         title: { type: string, description: "What it decides, for people" }
-        mode: { $ref: "#/components/schemas/DecisionMode" }
+        level: { $ref: "#/components/schemas/DecisionLevel" }
+        evidence: { $ref: "#/components/schemas/DecisionEvidence" }
+        spot_in: { type: integer, description: "While it acts, one decision in this many goes to the person as a spot check" }
+        back:
+          type: object
+          required: [at, why]
+          description: "Set after Core took the kind back from acting, until the person sets a level again"
+          properties:
+            at: { type: string, format: date-time }
+            why: { type: string }
+    Autonomy:
+      type: object
+      required: [paused]
+      properties:
+        paused: { type: boolean, description: "Paused: every kind set to act asks instead. The levels are kept" }
     DecisionCandidate:
       type: object
       required: [id, label]
@@ -3317,13 +3422,13 @@ components:
               value: { type: integer, format: int64 }
     Decision:
       type: object
-      required: [id, at, kind, mode, decider, candidates]
+      required: [id, at, kind, level, decider, candidates]
       properties:
         id: { type: string }
         at: { type: string, format: date-time }
         kind: { type: string, example: session.machine }
         subject: { type: string, description: "What it was made for, like the AI Session's id" }
-        mode: { $ref: "#/components/schemas/DecisionMode" }
+        level: { $ref: "#/components/schemas/DecisionLevel" }
         decider: { type: string, description: "rules (Core's rules and scores) or human (the person asked for the option)" }
         chosen: { type: string, description: "The chosen candidate's id. Absent: every option was ruled out" }
         blocked: { type: string, description: "Why nothing could be chosen" }
@@ -3331,8 +3436,13 @@ components:
           type: array
           description: "Every option in the order it was considered"
           items: { $ref: "#/components/schemas/DecisionCandidate" }
-        agrees: { type: boolean, description: "In shadow: whether the code from before chose the same" }
-        expected: { type: string, description: "In shadow: what the code from before chose" }
+        agrees: { type: boolean, description: "At watch: whether the code from before chose the same" }
+        expected: { type: string, description: "At watch: what the code from before chose" }
+        pick: { type: string, description: "What Core's own rules picked. Differs from chosen when the person chose another" }
+        asked: { $ref: "#/components/schemas/DecisionAsk" }
+        open: { type: boolean, description: "It waits for the person's answer" }
+        answer: { type: string, description: "What the person answered" }
+        right: { type: boolean, description: "Checked: whether the person chose the same as pick. Absent: not checked" }
     LoreSettings:
       type: object
       required: [ai_access]
