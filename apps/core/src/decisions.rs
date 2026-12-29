@@ -11,6 +11,7 @@ use ainkrad_protocol::api;
 use ainkrad_protocol::ids::DecisionId;
 use laravel::db::{self, Json};
 use laravel::model::create;
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::http::errors::problem;
@@ -82,11 +83,11 @@ pub struct Before {
 }
 
 impl Before {
-    /// From the old code's answer, an id or its error.
-    pub fn of(result: Result<&str, &laravel::Error>) -> Self {
+    /// From the old code's answer: the id it chose (or none), or its error.
+    pub fn of(result: Result<Option<&str>, &laravel::Error>) -> Self {
         match result {
             Ok(id) => Self {
-                chosen: Some(id.to_owned()),
+                chosen: id.map(str::to_owned),
                 blocked: None,
             },
             Err(error) => Self {
@@ -102,7 +103,7 @@ impl Before {
 }
 
 /// A decision as it was just made.
-pub struct Made<'a> {
+pub struct Made<'a, F> {
     pub kind: &'a Kind,
     /// What it was made for, like the session's id.
     pub subject: Option<&'a str>,
@@ -110,14 +111,14 @@ pub struct Made<'a> {
     /// `rules`, or `human` when the person asked for the option.
     pub decider: &'a str,
     /// What the kind's rules were given, enough to decide again.
-    pub facts: Value,
+    pub facts: &'a F,
     pub ranking: &'a Ranking,
     /// In shadow: what the code from before chose.
     pub before: Option<Before>,
 }
 
 /// Writes a decision to the record and tells the apps.
-pub async fn record(made: Made<'_>) {
+pub async fn record<F: Serialize>(made: Made<'_, F>) {
     let agrees = made
         .before
         .as_ref()
@@ -137,7 +138,7 @@ pub async fn record(made: Made<'_>) {
             mode: made.mode,
             decider: made.decider,
             rules: made.kind.rules,
-            facts: made.facts.clone(),
+            facts: serde_json::to_value(made.facts)?,
             candidates: Json(made.ranking.candidates.clone()),
             chosen: made.ranking.chosen.clone(),
             blocked: made.ranking.blocked.clone(),

@@ -184,13 +184,17 @@ pub async fn first_usable(
     if agent == GITHUB {
         return Ok(None);
     }
+    let mode = decisions::mode(&account::KIND).await;
+    // Nothing to record and the code from before still chooses: only it runs.
+    if mode == Mode::Shadow && session.is_none() {
+        return first_usable_before(agent, except).await;
+    }
     let (facts, accounts) = account::facts(agent, except).await?;
     // No account at all is nothing to decide: the agent runs on the machine's own login.
     if facts.accounts.is_empty() {
         return Ok(None);
     }
     let ranking = account::decide(&facts);
-    let mode = decisions::mode(&account::KIND).await;
     let before = match mode {
         Mode::Shadow => Some(first_usable_before(agent, except).await?),
         Mode::Live => None,
@@ -201,12 +205,10 @@ pub async fn first_usable(
             subject: Some(session),
             mode,
             decider: "rules",
-            facts: serde_json::to_value(&facts)?,
+            facts: &facts,
             ranking: &ranking,
-            before: (before.as_ref()).map(|account| Before {
-                chosen: account.as_ref().map(|account| account.id.clone()),
-                blocked: None,
-            }),
+            before: (before.as_ref())
+                .map(|account| Before::of(Ok(account.as_ref().map(|account| account.id.as_str())))),
         })
         .await;
     }

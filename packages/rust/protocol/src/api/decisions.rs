@@ -1,6 +1,6 @@
 //! Decisions (contracts §Decisions): what Core chose by itself, among which options, and why.
 
-pub use ainkrad_decide::{Candidate, Score};
+pub use ainkrad_decide::{Candidate as DecisionCandidate, Score as DecisionScore};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +51,7 @@ pub struct Decision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
     /// Every option in the order it was considered, with why it lost or how it scored.
-    pub candidates: Vec<Candidate>,
+    pub candidates: Vec<DecisionCandidate>,
     /// In shadow: whether the code from before chose the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agrees: Option<bool>,

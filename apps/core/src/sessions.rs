@@ -343,10 +343,10 @@ async fn pick_runner(
         subject: Some(session),
         mode,
         decider,
-        facts: serde_json::to_value(&facts)?,
+        facts: &facts,
         ranking: &ranking,
         before: (before.as_ref())
-            .map(|picked| Before::of(picked.as_ref().map(|runner| runner.id.as_str()))),
+            .map(|picked| Before::of(picked.as_ref().map(|runner| Some(runner.id.as_str())))),
     })
     .await;
     match before {
