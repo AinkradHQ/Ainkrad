@@ -153,22 +153,17 @@ fn an_empty_repo_says_to_push_a_first_commit() {
         root.path(),
         &["init", "--quiet", "--bare", "-b", "main", bare.to_str().unwrap()],
     );
+    let url = bare.to_str().unwrap();
     let workspace = Workspace::at(root.path().join("machine"));
     let stall = Duration::from_secs(30);
-    for base in ["HEAD", "main"] {
+    for (base, said) in [
+        ("HEAD", "push a first commit"),
+        ("main", "no branch `main`"),
+    ] {
         let error = workspace
-            .prepare_project(
-                "terminals/prj_1/empty",
-                bare.to_str().unwrap(),
-                base,
-                "trm_1",
-                stall,
-            )
+            .prepare_project("terminals/prj_1/empty", url, base, "trm_1", stall)
             .unwrap_err()
             .to_string();
-        assert!(
-            error.contains("push a first commit") || error.contains("has no branch `main`"),
-            "{base}: {error}"
-        );
+        assert!(error.contains(said), "{base}: {error}");
     }
 }

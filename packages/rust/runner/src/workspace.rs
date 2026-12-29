@@ -181,25 +181,7 @@ impl Workspace {
             &online,
         )?;
         let start = format!("origin/{base}");
-        let found = run(
-            &repo,
-            [
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{start}^{{commit}}"),
-            ],
-            &[0, 1],
-            &BTreeMap::new(),
-        )?;
-        if !found.status.success() {
-            let said = if base == "HEAD" {
-                "The repo has no default branch yet: push a first commit to it.".to_owned()
-            } else {
-                format!("The repo has no branch `{base}`: check the project's default branch.")
-            };
-            return Err(Error::Git(said));
-        }
+        require_base(&repo, base)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
         }
@@ -357,6 +339,34 @@ fn check_branch(name: &str) -> Result<()> {
     } else {
         Err(Error::BadBranchName(name.to_owned()))
     }
+}
+
+/// Fails, in words, unless `origin/<base>` is a commit: the repo is empty, or lacks the branch.
+fn require_base(repo: &Path, base: &str) -> Result<()> {
+    let found = run(
+        repo,
+        [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("origin/{base}^{{commit}}"),
+        ],
+        &[0, 1],
+        &BTreeMap::new(),
+    )?;
+    if found.status.success() {
+        return Ok(());
+    }
+    Err(no_base(base))
+}
+
+/// The error for a `base` the repo can't start from (`HEAD`: it has no default branch yet).
+fn no_base(base: &str) -> Error {
+    Error::Git(if base == "HEAD" {
+        "The repo has no default branch yet: push a first commit to it.".to_owned()
+    } else {
+        format!("The repo has no branch `{base}`: check the project's default branch.")
+    })
 }
 
 fn git<const N: usize>(dir: &Path, args: [&str; N]) -> Result<Output> {

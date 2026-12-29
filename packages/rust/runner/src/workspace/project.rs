@@ -7,8 +7,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, path_arg, run};
-use crate::{Error, Result};
+use super::{
+    REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, no_base, path_arg, require_base, run,
+};
+use crate::Result;
 
 impl Workspace {
     /// The checkout at `work/<key>` of `url`, on `base` (`HEAD`: the repo's default branch),
@@ -58,9 +60,7 @@ impl Workspace {
                 &BTreeMap::new(),
             )?;
             if !head.status.success() {
-                return Err(Error::Git(
-                    "The repo has no default branch yet: push a first commit to it.".to_owned(),
-                ));
+                return Err(no_base(base));
             }
             let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
             head.strip_prefix("origin/").unwrap_or(&head).to_owned()
@@ -68,17 +68,7 @@ impl Workspace {
             base.to_owned()
         };
         let upstream = format!("origin/{branch}");
-        let found = run(
-            &repo,
-            ["rev-parse", "--verify", "--quiet", &format!("{upstream}^{{commit}}")],
-            &[0, 1],
-            &BTreeMap::new(),
-        )?;
-        if !found.status.success() {
-            return Err(Error::Git(format!(
-                "The repo has no branch `{branch}`: check the project's default branch."
-            )));
-        }
+        require_base(&repo, &branch)?;
         if work.exists() {
             // Clean and behind: catch up. Anything else (local commits, edits) stays.
             let clean = git(&work, ["status", "--porcelain"]).is_ok_and(|o| o.stdout.is_empty());
