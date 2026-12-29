@@ -311,6 +311,27 @@ mod tests {
         assert_eq!(listed[0].id, "acceptEdits");
         assert_eq!(first(offers.modes.clone(), Some("none"))[0].id, "default");
     }
+
+    #[test]
+    fn a_first_check_that_ran_out_of_time_stays_checking() {
+        let info = |error: Option<String>| AgentInfo {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            ready: error.is_none(),
+            error,
+            installable: false,
+            installing: false,
+            needs_login: false,
+            modes: Vec::new(),
+            models: Vec::new(),
+        };
+        let checking = info(Some(ainkrad_protocol::api::AGENT_CHECKING.into()));
+        let list = AgentList::new(vec![checking.clone()]);
+        list.found(info(Some(format!("{TIMED_OUT} 180 s."))));
+        assert_eq!(list.list(), [checking]);
+        list.found(info(None));
+        assert!(list.list()[0].ready);
+    }
 }
 
 /// The agents a machine's hello lists, kept current by the periodic check and by installs.
@@ -383,8 +404,18 @@ impl AgentList {
         *list = found;
     }
 
-    /// One agent's first check: it replaces its "Checking…".
+    /// One agent's first check: it replaces its "Checking…". One that only ran out of time stays
+    /// "Checking…", so Core keeps what it knew: the machine is linked now, and a session starting the
+    /// same agent on a 1 GB server can slow the check past its limit (2026-12-25 walk). The next
+    /// check settles it.
     pub(crate) fn found(&self, found: AgentInfo) {
+        if found
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(TIMED_OUT))
+        {
+            return;
+        }
         if let Some(known) = self.lock().iter_mut().find(|known| known.id == found.id) {
             *known = found;
         }

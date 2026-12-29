@@ -80,7 +80,7 @@ awk '/^\[agents\.claude\]$/ { c = 1 } c && /^command = / { print "command = [\"/
 AINKRAD_MACHINE_DIR="$T/machine2" "$A" machine run >> "$T/machine2.log" 2>&1 & second_pid=$!
 # Online, and its Claude checked (a machine links before its checks): only then does "not ready" mean missing.
 second_checked() {
-  [ "$("$A" machines --json | py "any(m['name'] == 'e2e-second' and m['online'] and any(a['id'] == 'claude' and a.get('error') not in (None, 'Checking…') for a in m.get('agents') or []) for m in d)")" = True ]
+  [ "$("$A" machines --json | py "any(m['name'] == 'e2e-second' and m['online'] and any(a['id'] == 'claude' and (a.get('ready') or a.get('error') not in (None, 'Checking…')) for a in m.get('agents') or []) for m in d)")" = True ]
 }
 until_ 60 second_checked || fail "the second machine didn't come online with its Claude checked"
 second_has="$("$A" machines --json | py "any(a['id'] == 'claude' and a.get('ready') for m in d if m['name'] == 'e2e-second' for a in m.get('agents') or [])")"

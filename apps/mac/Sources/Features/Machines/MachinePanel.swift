@@ -186,7 +186,7 @@ struct AgentRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(agent.name).coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
                 Text(line).coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(settled || agent.missing ? GlassInk.tertiary : GlassInk.amberInk)
+                    .foregroundStyle(settled || agent.missing || agent.checking ? GlassInk.tertiary : GlassInk.amberInk)
                     .lineLimit(1)
             }
             Spacer(minLength: Space.s2)
