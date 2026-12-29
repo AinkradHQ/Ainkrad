@@ -422,3 +422,66 @@ async fn saves_at_once_each_land_whole() {
         "{back:?}"
     );
 }
+
+/// An ack while the session saves a new state must not undo it: the ack re-saved a copy of the state
+/// it read before writing the rows, so an `asking` saved meanwhile went back to `working`, the next
+/// hello told Core `working`, and Core dropped the open question (e2e, 2026-12-28).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ack_never_undoes_a_state_saved_meanwhile() {
+    use ainkrad_runner::outbox::{Meta, Outbox};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let (up, _from_machine) = mpsc::channel(16);
+    let (outbox, _) = Outbox::open(dir.path(), up);
+    let id = SessionId::generate();
+    let meta = |i: usize| Meta {
+        agent: "claude".into(),
+        repo_url: None,
+        repos: Vec::new(),
+        focus: None,
+        branch: Some("ainkrad/test".into()),
+        base: "HEAD".into(),
+        mode: Some(i.to_string()),
+        acp_id: "acp".into(),
+        state: if i.is_multiple_of(2) {
+            SessionState::Working
+        } else {
+            SessionState::Asking
+        },
+        notes: false,
+    };
+    // Rows the acks rewrite: the longer that write, the wider the window an old copy could slip through.
+    let long = "x".repeat(4096);
+    for _ in 0..16 {
+        outbox.push(&id, Update::Note { text: long.clone() });
+    }
+    outbox.save(&id, &meta(0));
+    let (done, mut undone) = (AtomicBool::new(false), 0);
+    std::thread::scope(|scope| {
+        let (outbox, id, done, long) = (&outbox, &id, &done, &long);
+        scope.spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                // Each ack drops the oldest row; the session keeps adding one, so every ack rewrites.
+                let seq = outbox.next_seq(id).saturating_sub(16);
+                outbox.ack(&Ack {
+                    session_id: id.clone(),
+                    seq,
+                });
+            }
+        });
+        for i in 1..=1000 {
+            outbox.push(id, Update::Note { text: long.clone() });
+            outbox.save(id, &meta(i));
+            std::thread::sleep(Duration::from_micros(200));
+            let now = outbox.marks().into_iter().find(|m| m.id == *id).unwrap();
+            if now.state != meta(i).state {
+                undone += 1;
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(
+        undone, 0,
+        "an ack put back a state saved before the last one"
+    );
+}

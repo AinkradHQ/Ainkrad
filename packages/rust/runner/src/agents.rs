@@ -321,6 +321,28 @@ pub(crate) struct AgentList {
     installs: AtomicU64,
 }
 
+/// What an agent shows until its first check ends.
+pub(crate) const CHECKING: &str = "Checking…";
+
+/// Each configured agent as the first hello says it, before any check: not ready, "Checking…".
+pub(crate) fn checking(config: &Config) -> Vec<AgentInfo> {
+    config
+        .agents
+        .iter()
+        .map(|(id, agent)| AgentInfo {
+            id: id.clone(),
+            name: agent.name.clone(),
+            ready: false,
+            error: Some(CHECKING.to_owned()),
+            installable: false,
+            installing: false,
+            needs_login: agent.needs_login(),
+            modes: Vec::new(),
+            models: Vec::new(),
+        })
+        .collect()
+}
+
 impl AgentList {
     /// The list from the first check.
     pub(crate) fn new(list: Vec<AgentInfo>) -> Self {
@@ -362,6 +384,13 @@ impl AgentList {
             }
         }
         *list = found;
+    }
+
+    /// One agent's first check: it replaces its "Checking…".
+    pub(crate) fn found(&self, found: AgentInfo) {
+        if let Some(known) = self.lock().iter_mut().find(|known| known.id == found.id) {
+            *known = found;
+        }
     }
 
     /// Marks a missing agent `installing`; false when it isn't missing or is installing already.
