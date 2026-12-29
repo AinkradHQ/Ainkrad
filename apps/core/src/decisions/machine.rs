@@ -54,6 +54,11 @@ impl Choice for Machine {
     }
 }
 
+/// What the rules pick, whatever the person asked for.
+pub fn pick(facts: &Facts) -> Option<String> {
+    rules(&facts.agent).rank(&facts.machines).chosen
+}
+
 /// Decides, and says who did: `human` when the person asked for a machine, else `rules`.
 pub fn decide(facts: &Facts) -> (&'static str, Ranking) {
     let Some(asked) = &facts.asked else {

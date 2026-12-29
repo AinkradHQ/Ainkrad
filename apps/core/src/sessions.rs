@@ -8,11 +8,13 @@ use ainkrad_protocol::link::{Down, SessionStart, StartRepo};
 use laravel::db::{self, Json};
 use laravel::model::{create, update};
 
-use crate::decisions::{self, Before, Made, machine};
+use crate::decisions::{self, Before, Made, machine, trust};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
-use crate::models::{Device, Kind, Mode, Project, ProjectRepo, Session, SessionRepo, State};
+use crate::models::{
+    Ask, Decision, Device, Kind, Level, Project, ProjectRepo, Session, SessionRepo, State,
+};
 use crate::{logins, project_repos};
 
 /// A session to create, already validated.
@@ -42,13 +44,17 @@ pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
     // Made first: the decisions about the session are recorded under it, also when it is then
     // refused and never exists.
     let id = String::from(SessionId::generate());
-    let login_id = match new.login.take() {
-        Some(pinned) => Some(pinned.id),
-        None => logins::first_usable(&new.agent, None, Some(&id))
-            .await?
-            .map(|account| account.id),
+    let (login_id, account_waits) = match new.login.take() {
+        Some(pinned) => {
+            logins::asked_for(&new.agent, &pinned.id, &id).await;
+            (Some(pinned.id), false)
+        }
+        None => {
+            let (account, waits) = logins::first_usable(&new.agent, None, Some(&id)).await?;
+            (account.map(|account| account.id), waits)
+        }
     };
-    let runner = pick_runner(
+    let (runner, machine_waits) = pick_runner(
         &hub,
         new.runner_id.clone(),
         &new.agent,
@@ -112,10 +118,50 @@ pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
         Ok(session)
     })
     .await?;
-    // Offline: it stays `starting` and goes out on the machine's next hello.
-    hub.send(&session.runner_id, start_frame(&session).await?)
-        .await;
+    // Put to the person: it stays `starting` until they answer ([`decided`]).
+    if !(account_waits || machine_waits) {
+        // Offline: it stays `starting` and goes out on the machine's next hello.
+        hub.send(&session.runner_id, start_frame(&session).await?)
+            .await;
+    }
     Ok(session)
+}
+
+/// The person answered `decision`: its session gets the machine or account they chose, and
+/// starts once nothing about it is left to answer.
+pub async fn decided(decision: &Decision) -> laravel::Result<()> {
+    let (Some(subject), Some(chosen)) = (&decision.subject, decision.chosen.clone()) else {
+        return Ok(());
+    };
+    if !decision.asked.is_some_and(Ask::holds) {
+        return Ok(());
+    }
+    // Deleted meanwhile: its open decisions were closed, so this is one answered just before.
+    let Some(mut session) = (Session::query().filter(Session::id.eq(subject)).first()).await?
+    else {
+        return Ok(());
+    };
+    if session.state != State::Starting {
+        return Ok(());
+    }
+    db::transaction(async |_| {
+        if decision.kind == machine::KIND.id {
+            update!(session { runner_id: chosen }).await?;
+        } else {
+            update!(session {
+                login_id: Some(chosen)
+            })
+            .await?;
+        }
+        event_log::append("session.updated", &session.id, session.to_api()).await
+    })
+    .await?;
+    if !decisions::waiting().await?.contains(&session.id) {
+        let hub = laravel::resolve::<Hub>().await?;
+        hub.send(&session.runner_id, start_frame(&session).await?)
+            .await;
+    }
+    Ok(())
 }
 
 /// The project's repos as a session starts on them.
@@ -154,9 +200,11 @@ async fn check_branch(project_id: &str, repos: &[SessionRepo], name: &str) -> la
     Ok(())
 }
 
-/// The starts a machine still owes: its `starting` sessions, oldest first. A start can reach a
-/// machine twice (sent at create while it was relinking); the machine ignores a session it has.
+/// The starts a machine still owes: its `starting` sessions, oldest first, less those that wait
+/// for the person's answer. A start can reach a machine twice (sent at create while it was
+/// relinking); the machine ignores a session it has.
 pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
+    let waiting = decisions::waiting().await?;
     let sessions = Session::query()
         .filter(Session::runner_id.eq(runner_id) & Session::state.eq(State::Starting))
         .oldest(Session::created_at)
@@ -164,7 +212,9 @@ pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
         .await?;
     let mut frames = Vec::with_capacity(sessions.len());
     for session in sessions {
-        frames.push(start_frame(&session).await?);
+        if !waiting.contains(&session.id) {
+            frames.push(start_frame(&session).await?);
+        }
     }
     Ok(frames)
 }
@@ -216,7 +266,7 @@ async fn start_login(session: &Session) -> laravel::Result<Option<ainkrad_protoc
     };
     let account = match own {
         Some(account) => Some(account),
-        None => logins::first_usable(&session.agent, None, None).await?,
+        None => logins::first_usable(&session.agent, None, None).await?.0,
     };
     Ok(account.as_ref().map(logins::for_start))
 }
@@ -270,6 +320,7 @@ pub async fn delete(session: &mut Session, gone: bool) -> laravel::Result<()> {
     db::transaction(async |_| {
         update!(session { deleted_at }).await?;
         if gone {
+            decisions::close(&session.id).await?;
             let id = serde_json::json!({ "id": session.id });
             event_log::append("session.deleted", &session.id, id).await?;
         } else {
@@ -322,40 +373,43 @@ async fn branches_on_repo(
     Ok(names)
 }
 
-/// The machine `session` runs on, decided by [`machine`] and recorded. Core's own server is a
-/// machine like any other.
+/// The machine `session` runs on, decided by [`machine`] and recorded, and whether the choice
+/// waits for the person's answer. Core's own server is a machine like any other.
 async fn pick_runner(
     hub: &Hub,
     asked: Option<String>,
     agent: &str,
     project: &str,
     session: &str,
-) -> laravel::Result<Device> {
+) -> laravel::Result<(Device, bool)> {
     let (facts, runners) = machine::facts(hub, asked.clone(), agent, project).await?;
     let (decider, ranking) = machine::decide(&facts);
-    let mode = decisions::mode(&machine::KIND).await;
-    let before = match mode {
-        Mode::Shadow => Some(pick_runner_before(hub, asked, agent, project).await),
-        Mode::Live => None,
+    let level = trust::level(&machine::KIND).await;
+    let before = match level {
+        Level::Watch => Some(pick_runner_before(hub, asked, agent, project).await),
+        Level::Suggest | Level::Act => None,
     };
-    decisions::record(Made {
+    let waits = decisions::record(Made {
         kind: &machine::KIND,
         subject: Some(session),
-        mode,
+        level,
         decider,
+        pick: machine::pick(&facts),
+        can_wait: true,
         facts: &facts,
         ranking: &ranking,
         before: (before.as_ref())
             .map(|picked| Before::of(picked.as_ref().map(|runner| Some(runner.id.as_str())))),
     })
     .await;
-    match before {
+    let runner = match before {
         Some(picked) => picked,
         None => (runners
             .into_iter()
             .find(|runner| Some(&runner.id) == ranking.chosen.as_ref()))
         .ok_or_else(|| problem(422, ranking.blocked.unwrap_or_default())),
-    }
+    }?;
+    Ok((runner, waits))
 }
 
 /// The pick as it was before decisions: what the kind is compared with while it is in shadow.

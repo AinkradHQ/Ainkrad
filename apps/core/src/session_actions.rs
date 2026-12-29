@@ -207,6 +207,8 @@ pub async fn end(session: Session) -> laravel::Result<()> {
     check(&session, Action::End, "This session already ended.")?;
     let (runner, id) = (session.runner_id.clone(), session.id.clone());
     moved(session, Input::Machine(&SessionState::Ended, None)).await?;
+    // Ended before the person answered about it: nobody is asked any more.
+    crate::decisions::close(&id).await?;
     let hub = laravel::resolve::<Hub>().await?;
     hub.send(
         &runner,
