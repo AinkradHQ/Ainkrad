@@ -8,10 +8,11 @@ use ainkrad_protocol::link::{Down, SessionStart, StartRepo};
 use laravel::db::{self, Json};
 use laravel::model::{create, update};
 
+use crate::decisions::{self, Before, Made, machine};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
-use crate::models::{Device, Kind, Project, ProjectRepo, Session, SessionRepo, State};
+use crate::models::{Device, Kind, Mode, Project, ProjectRepo, Session, SessionRepo, State};
 use crate::{logins, project_repos};
 
 /// A session to create, already validated.
@@ -38,13 +39,23 @@ pub struct NewSession {
 pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
     let hub = laravel::resolve::<Hub>().await?;
     let login_pinned = new.login.is_some();
+    // Made first: the decisions about the session are recorded under it, also when it is then
+    // refused and never exists.
+    let id = String::from(SessionId::generate());
     let login_id = match new.login.take() {
         Some(pinned) => Some(pinned.id),
-        None => logins::first_usable(&new.agent, None)
+        None => logins::first_usable(&new.agent, None, Some(&id))
             .await?
             .map(|account| account.id),
     };
-    let runner = pick_runner(&hub, new.runner_id.clone(), &new.agent, &new.project.id).await?;
+    let runner = pick_runner(
+        &hub,
+        new.runner_id.clone(),
+        &new.agent,
+        &new.project.id,
+        &id,
+    )
+    .await?;
     // Logins are Core's: an agent that needs one doesn't start on a machine's own.
     if login_id.is_none()
         && let Some(agent) =
@@ -66,7 +77,7 @@ pub async fn create(mut new: NewSession) -> laravel::Result<Session> {
         }
         let only = repos.first().filter(|_| repos.len() == 1);
         let session = create!(Session {
-            id: String::from(SessionId::generate()),
+            id: id.clone(),
             project_id: new.project.id.clone(),
             runner_id: runner_id.clone(),
             agent: new.agent.clone(),
@@ -196,7 +207,8 @@ async fn start_frame(session: &Session) -> laravel::Result<Down> {
 }
 
 /// The account a start carries: the session's own, else (one from before accounts, or one whose
-/// account was deleted) the agent's first usable one.
+/// account was deleted) the agent's first usable one. A start can go out many times, so this
+/// choice isn't recorded again.
 async fn start_login(session: &Session) -> laravel::Result<Option<ainkrad_protocol::link::Login>> {
     let own = match &session.login_id {
         Some(id) => logins::readable(id).await,
@@ -204,7 +216,7 @@ async fn start_login(session: &Session) -> laravel::Result<Option<ainkrad_protoc
     };
     let account = match own {
         Some(account) => Some(account),
-        None => logins::first_usable(&session.agent, None).await?,
+        None => logins::first_usable(&session.agent, None, None).await?,
     };
     Ok(account.as_ref().map(logins::for_start))
 }
@@ -310,10 +322,44 @@ async fn branches_on_repo(
     Ok(names)
 }
 
-/// The machine a session runs on: the asked-for (pinned) one, else Core's pick among the online
-/// machines with the agent ready: the most free slots first, then one that ran the project before
-/// (its repos are there already). Core's own server is a machine like any other.
+/// The machine `session` runs on, decided by [`machine`] and recorded. Core's own server is a
+/// machine like any other.
 async fn pick_runner(
+    hub: &Hub,
+    asked: Option<String>,
+    agent: &str,
+    project: &str,
+    session: &str,
+) -> laravel::Result<Device> {
+    let (facts, runners) = machine::facts(hub, asked.clone(), agent, project).await?;
+    let (decider, ranking) = machine::decide(&facts);
+    let mode = decisions::mode(&machine::KIND).await;
+    let before = match mode {
+        Mode::Shadow => Some(pick_runner_before(hub, asked, agent, project).await),
+        Mode::Live => None,
+    };
+    decisions::record(Made {
+        kind: &machine::KIND,
+        subject: Some(session),
+        mode,
+        decider,
+        facts: serde_json::to_value(&facts)?,
+        ranking: &ranking,
+        before: (before.as_ref())
+            .map(|picked| Before::of(picked.as_ref().map(|runner| runner.id.as_str()))),
+    })
+    .await;
+    match before {
+        Some(picked) => picked,
+        None => (runners
+            .into_iter()
+            .find(|runner| Some(&runner.id) == ranking.chosen.as_ref()))
+        .ok_or_else(|| problem(422, ranking.blocked.unwrap_or_default())),
+    }
+}
+
+/// The pick as it was before decisions: what the kind is compared with while it is in shadow.
+async fn pick_runner_before(
     hub: &Hub,
     asked: Option<String>,
     agent: &str,

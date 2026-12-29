@@ -6,6 +6,7 @@ pub mod background;
 pub mod backups;
 pub mod config;
 mod console;
+pub mod decisions;
 pub mod discovery;
 pub mod event_log;
 pub mod events;

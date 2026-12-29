@@ -1,4 +1,5 @@
 //! Database models.
+mod decision;
 mod device;
 mod event;
 mod host;
@@ -13,6 +14,7 @@ mod session;
 mod ssh_key;
 mod terminal;
 
+pub use decision::{Decision, Mode};
 pub use device::{Device, Kind};
 pub use event::Event;
 pub use host::{AuthKind, Host};

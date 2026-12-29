@@ -55,12 +55,18 @@ pub struct Login {
 impl Login {
     /// Usable now: ready, or limited until a time that has passed.
     pub fn usable(&self) -> bool {
+        self.unusable().is_none()
+    }
+
+    /// Why it can't be used now; `None` when it can.
+    pub fn unusable(&self) -> Option<&'static str> {
         match self.state {
-            AccountState::Ready => true,
+            AccountState::Ready => None,
             AccountState::Limited => self
                 .limited_until
-                .is_none_or(|until| until <= laravel::now().timestamp()),
-            AccountState::Expired => false,
+                .is_some_and(|until| until > laravel::now().timestamp())
+                .then_some("It is at its usage limit"),
+            AccountState::Expired => Some("It was refused: log in again"),
         }
     }
 

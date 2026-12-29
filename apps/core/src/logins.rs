@@ -14,9 +14,10 @@ use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use serde_json::json;
 
+use crate::decisions::{self, Before, Made, account};
 use crate::event_log;
 use crate::http::errors::problem;
-use crate::models::{AccountState, Device, Login, Secret};
+use crate::models::{AccountState, Device, Login, Mode, Secret};
 
 /// Everything a login may hold, files included: an `auth.json` is a few KB.
 const MAX_BYTES: usize = 1 << 20;
@@ -173,12 +174,52 @@ pub async fn delete(id: &str) -> laravel::Result<()> {
     .await
 }
 
-/// The agent's first usable account, other than `except`. One that no longer decrypts is
-/// skipped.
-pub async fn first_usable(agent: &str, except: Option<&str>) -> laravel::Result<Option<Login>> {
+/// The account a session of `agent` uses, other than `except`: decided by [`account`] and
+/// recorded under `session` when one is given. One that no longer decrypts is skipped.
+pub async fn first_usable(
+    agent: &str,
+    except: Option<&str>,
+    session: Option<&str>,
+) -> laravel::Result<Option<Login>> {
     if agent == GITHUB {
         return Ok(None);
     }
+    let (facts, accounts) = account::facts(agent, except).await?;
+    // No account at all is nothing to decide: the agent runs on the machine's own login.
+    if facts.accounts.is_empty() {
+        return Ok(None);
+    }
+    let ranking = account::decide(&facts);
+    let mode = decisions::mode(&account::KIND).await;
+    let before = match mode {
+        Mode::Shadow => Some(first_usable_before(agent, except).await?),
+        Mode::Live => None,
+    };
+    if let Some(session) = session {
+        decisions::record(Made {
+            kind: &account::KIND,
+            subject: Some(session),
+            mode,
+            decider: "rules",
+            facts: serde_json::to_value(&facts)?,
+            ranking: &ranking,
+            before: (before.as_ref()).map(|account| Before {
+                chosen: account.as_ref().map(|account| account.id.clone()),
+                blocked: None,
+            }),
+        })
+        .await;
+    }
+    Ok(match before {
+        Some(account) => account,
+        None => accounts
+            .into_iter()
+            .find(|account| Some(&account.id) == ranking.chosen.as_ref()),
+    })
+}
+
+/// The choice as it was before decisions: what the kind is compared with while it is in shadow.
+async fn first_usable_before(agent: &str, except: Option<&str>) -> laravel::Result<Option<Login>> {
     for id in db::table("logins")
         .filter(db::col("agent").eq(agent))
         .order_by(db::col("priority").asc())

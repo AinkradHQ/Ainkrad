@@ -1,0 +1,113 @@
+//! Shared by the tests that start AI Sessions: a paired app and machine, the machine's link, a
+//! project, agent accounts and a started session.
+#![allow(clippy::unwrap_used, dead_code)]
+
+use std::time::Duration;
+
+use ainkrad_protocol::link::{Down, Up};
+use futures_util::{SinkExt, StreamExt};
+use laravel::testing::prelude::*;
+use serde_json::Value;
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+pub type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+pub async fn paired(app: &Application, kind: app::models::Kind) -> (String, String) {
+    let name = if kind == app::models::Kind::App {
+        "app"
+    } else {
+        "runner"
+    };
+    let code = app::pairing::issue_code(kind, None).await.unwrap().0;
+    let json = app
+        .post("/api/pair/claim")
+        .json(json!({ "code": code, "name": "Box", "kind": name, "platform": "linux-x64" }))
+        .await
+        .json();
+    (
+        json["token"].as_str().unwrap().to_owned(),
+        json["device"]["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// A machine's link that has said hello and read its welcome.
+pub async fn linked(app: &Application, token: &str) -> Socket {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}/api/runner/link", listener.local_addr().unwrap());
+    let router = app.clone().into_router();
+    laravel::task::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut request = address.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let mut socket = tokio_tungstenite::connect_async(request).await.unwrap().0;
+    let hello = Up::Hello {
+        version: "1".into(),
+        platform: "linux-x64".into(),
+        // Ready to run what the tests start: Core picks only a machine with the agent ready.
+        agents: serde_json::from_value(serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }])).unwrap(),
+        sessions: vec![],
+        slots: None,
+        memory_mb: None,
+        terminals: vec![],
+        api: None,
+        update: None,
+    };
+    up(&mut socket, serde_json::to_value(hello).unwrap()).await;
+    assert!(matches!(next(&mut socket).await, Down::Welcome { .. }));
+    socket
+}
+
+/// The next frame that isn't a ping.
+pub async fn next(socket: &mut Socket) -> Down {
+    loop {
+        let frame = timeout(Duration::from_secs(5), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let Message::Text(text) = frame {
+            let down: Down = serde_json::from_str(&text).unwrap();
+            if down != Down::Ping {
+                return down;
+            }
+        }
+    }
+}
+
+pub async fn up(socket: &mut Socket, frame: Value) {
+    socket.send(Message::text(frame.to_string())).await.unwrap();
+}
+
+/// A project on one repo.
+pub async fn project(app: &Application, token: &str) -> String {
+    let repos = json!([{ "url": "https://github.com/example/demo.git", "name": "demo", "default_branch": "main" }]);
+    let project = app
+        .post("/api/projects")
+        .token(token)
+        .json(json!({ "name": "demo", "repos": repos }))
+        .await;
+    project.json()["id"].as_str().unwrap().to_owned()
+}
+
+/// Adds a claude account labelled `label`; returns its id.
+pub async fn account(app: &Application, token: &str, label: &str) -> String {
+    let body = json!({ "agent": "claude", "label": label, "kind": "subscription", "env": { "CLAUDE_CODE_OAUTH_TOKEN": format!("token-{label}") } });
+    let added = app.post("/api/logins").token(token).json(body).await;
+    added.json()["id"].as_str().unwrap().to_owned()
+}
+
+/// Starts a claude session (with `extra` in its body) and reads its start; returns its id.
+pub async fn start(app: &Application, machine: &mut Socket, token: &str, extra: Value) -> String {
+    let mut body = json!({ "project_id": project(app, token).await, "agent": "claude", "prompt": "Fix login" });
+    body.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let created = app.post("/api/sessions").token(token).json(body).await;
+    created.assert_created();
+    assert!(matches!(next(machine).await, Down::SessionStart(_)));
+    created.json()["id"].as_str().unwrap().to_owned()
+}
