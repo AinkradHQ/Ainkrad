@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{MemoryId, ProjectId, SessionId};
+use crate::ids::{MemoryId, ProjectId, SessionId, SuggestionId};
 
 /// Where a piece of the record came from. Only what the person typed can become a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,11 +141,13 @@ pub enum MemoryVia {
     Cli,
     /// The person typed "remember: …" in an AI Session.
     Session,
+    /// The Brain proposed it from what the person typed, and they kept it.
+    Suggested,
 }
 
 impl MemoryVia {
     /// Every way a memory is saved.
-    pub const ALL: [Self; 3] = [Self::App, Self::Cli, Self::Session];
+    pub const ALL: [Self; 4] = [Self::App, Self::Cli, Self::Session, Self::Suggested];
 
     /// Its name in the API and the database.
     pub fn as_str(self) -> &'static str {
@@ -153,6 +155,7 @@ impl MemoryVia {
             Self::App => "app",
             Self::Cli => "cli",
             Self::Session => "session",
+            Self::Suggested => "suggested",
         }
     }
 
@@ -242,4 +245,116 @@ pub struct Brief {
     pub words: u64,
     /// The most words of memories a page holds.
     pub page: u64,
+}
+
+/// Why the Brain thinks something the person typed lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionSignal {
+    /// They said the same in an earlier session.
+    Repeat,
+    /// They asked for it to be remembered, in words looser than "remember: …".
+    Remember,
+    /// They corrected the agent.
+    Correction,
+}
+
+impl SuggestionSignal {
+    /// Every signal.
+    pub const ALL: [Self; 3] = [Self::Repeat, Self::Remember, Self::Correction];
+
+    /// Its name in the API and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Repeat => "repeat",
+            Self::Remember => "remember",
+            Self::Correction => "correction",
+        }
+    }
+
+    /// The signal of that name.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|signal| signal.as_str() == name)
+    }
+}
+
+/// Where a suggestion is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionState {
+    /// The person hasn't answered its decision yet.
+    Waiting,
+    /// It became a memory.
+    Kept,
+    /// The person said no: the same lesson isn't proposed again.
+    Skipped,
+    /// Nobody answered in time, or nobody was asked.
+    Expired,
+}
+
+impl SuggestionState {
+    /// Every state.
+    pub const ALL: [Self; 4] = [Self::Waiting, Self::Kept, Self::Skipped, Self::Expired];
+
+    /// Its name in the API and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Kept => "kept",
+            Self::Skipped => "skipped",
+            Self::Expired => "expired",
+        }
+    }
+
+    /// The state of that name.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.as_str() == name)
+    }
+}
+
+/// A lesson the Brain proposed to keep (`GET /api/brain/suggestions`). Its id is the `subject`
+/// of its `brain.keep` decision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// Its id.
+    pub id: SuggestionId,
+    /// When it was written.
+    pub at: Timestamp,
+    /// What the memory would be.
+    pub kind: MemoryKind,
+    /// The sentence, written by the writer model from what the person typed.
+    pub body: String,
+    /// The person's own reason, when they gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The project whose sessions would be told it: the one it was said in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+    /// Why it is proposed.
+    pub signal: SuggestionSignal,
+    /// Whether it still waits for an answer, and what came of it.
+    pub state: SuggestionState,
+    /// The prompt it was written from, while that session exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<MemorySource>,
+    /// The memory it would replace, as that one says now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+}
+
+/// The model that writes the Brain's suggestions (`GET /api/brain/writer`): any server that
+/// speaks the OpenAI chat API. Never its key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrainWriter {
+    /// Where it is, like `https://openrouter.ai/api/v1`. Empty: no writer, nothing is proposed.
+    pub address: String,
+    /// The model's name there.
+    pub model: String,
+    /// A key is saved for it.
+    pub key_set: bool,
+    /// The most turns a day it is given.
+    pub daily: u32,
+    /// Why its last call failed, until one works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }

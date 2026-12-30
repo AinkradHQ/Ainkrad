@@ -8,13 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use super::Kind;
 use crate::hub::Hub;
-use crate::models::{Device, Kind as DeviceKind, Session, State};
+use crate::models::{Device, Kind as DeviceKind, Level, Session, State};
 
 /// The kind.
 pub const KIND: Kind = Kind {
     id: "session.machine",
     title: "Which machine an AI Session runs on",
     rules: 1,
+    first: Level::Watch,
+    shown: false,
     again: |facts| Some(decide(&serde_json::from_value(facts.clone()).ok()?).1),
 };
 

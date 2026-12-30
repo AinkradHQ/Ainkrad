@@ -78,6 +78,10 @@ id!(
     MemoryId, "mem"
 );
 id!(
+    /// A lesson the Brain proposes to keep: `sug_…`.
+    SuggestionId, "sug"
+);
+id!(
     /// A repo of a project: `rep_…`.
     ProjectRepoId, "rep"
 );

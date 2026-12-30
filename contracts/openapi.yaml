@@ -2478,8 +2478,9 @@ paths:
       tags: [Brain]
       summary: What the Brain knows, in the order a session is told it
       description: |
-        A memory is one sentence the person saved: in an app, with `ainkrad brain remember`, or by typing
-        "remember: …" in an AI Session (then `source` names that prompt, while its session exists). The list has
+        A memory is one sentence the person saved: in an app, with `ainkrad brain remember`, by typing
+        "remember: …" in an AI Session, or by keeping a suggestion (`GET /brain/suggestions`); for the last two
+        `source` names the prompt, while its session exists. The list has
         those for every project first, then each project's, and within each rules, preferences, procedures,
         decisions, facts, the newest first. Deleted memories, and those of a deleted project, are left out.
         `history` is what a memory said before each change of its words, newest first.
@@ -2606,6 +2607,77 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /brain/suggestions:
+    get:
+      operationId: listSuggestions
+      tags: [Brain]
+      summary: The lessons the Brain proposes to keep
+      description: |
+        Core looks at what the person typed in a turn (never at pasted text or the agent's words) when something
+        says it may last: they said the same in an earlier session (`repeat`), asked for it to be remembered in
+        looser words than "remember: …" (`remember`), or corrected the agent (`correction`). If the local model
+        reads it as lasting, the writer model (`GET /brain/writer`) words it as one sentence, code checks the
+        sentence, and a `brain.keep` decision puts it to the person: its `subject` is the suggestion's id, its
+        options are `keep` and `skip` (`POST /decisions/{id}/answer`). Kept, it becomes a memory of its project
+        (`via` suggested), or the new words of the memory it `replaces`. Skipped, the same lesson is not proposed
+        again; neither is one that is a memory already or was deleted. Nothing is saved before the answer. A
+        suggestion nobody answers in 14 days is taken back. Listed are those that wait, then those that ended in
+        the last 30 days (`state`), each newest first, 200 at most: a decision names its suggestion for as long
+        as it is shown. The `suggestion.changed` event says the list changed. Without a writer nothing is
+        proposed.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Suggestion" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /brain/writer:
+    get:
+      operationId: getBrainWriter
+      tags: [Brain]
+      summary: The model that words the Brain's suggestions
+      description: |
+        Any server that speaks the OpenAI chat API (`POST {address}/chat/completions`): a provider, or a model on
+        the person's own machine. For a turn the local model let through it is sent that turn's typed words, the
+        agent's message before it and the memories of the turn's project, with secrets masked. The key is kept
+        encrypted and never returned.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrainWriter" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    put:
+      operationId: setBrainWriter
+      tags: [Brain]
+      summary: Set the writer, or switch it off
+      description: |
+        Turns that waited for a writer (up to 7 days) are looked at right away. Without `address` the writer is
+        off and its key is forgotten.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                address: { type: string, maxLength: 300, description: "The API's base, like https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1" }
+                model: { type: string, maxLength: 200, description: "Required with an address" }
+                key: { type: string, maxLength: 500, description: "Left out: the saved key stays" }
+                daily: { type: integer, minimum: 1, maximum: 500, description: "The most turns a day it is given; 40 until set" }
+            example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key: "sk-or-…" }
+      responses:
+        "200":
+          description: The writer as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrainWriter" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
   /brain/brief:
     get:
       operationId: getBrief
@@ -2652,7 +2724,8 @@ paths:
       description: |
         Every choice Core makes by itself is recorded with each option it considered: rejected with a reason, or
         scored. The facts a decision was given stay in Core. A decision put to the person is `open` until they
-        answer it.
+        answer it. The kinds: `session.machine`, `session.account` (their `subject` is the AI Session) and
+        `brain.keep` (its `subject` is the suggestion, when a sentence came of the turn).
       parameters:
         - { name: kind, in: query, schema: { type: string }, description: "Only this kind, like session.machine" }
         - { name: open, in: query, schema: { type: boolean }, description: "true: only those that wait for an answer. false: only those that don't" }
@@ -2735,7 +2808,9 @@ paths:
         The person's choice among the options that can be used. For a suggestion (`asked` suggest or blind) it is
         what happens: the AI Session it was made for gets it and starts once none of its decisions is open. For a
         spot check, what happened stays. An answer given without seeing the pick, or one that changes a pick that
-        was shown, checks the decision (`right`).
+        was shown, checks the decision (`right`). A `brain.keep` decision is about a suggestion
+        (`GET /brain/suggestions`): `keep` saves it as a memory, `skip` drops it for good, and every answer checks
+        it, because the sentence the person judges is the pick.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -3287,7 +3362,7 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            memory.changed (data: MemoryChanged), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            memory.changed (data: MemoryChanged), suggestion.changed (data: {id}; load GET /brain/suggestions again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
@@ -3713,15 +3788,8 @@ components:
         body: { type: string }
         why: { type: string, description: "The reason for it" }
         project_id: { type: string, description: "The project whose sessions are told it; left out when every session is" }
-        via: { type: string, enum: [app, cli, session], description: "How it was saved; session when typed as \"remember: …\"" }
-        source:
-          type: object
-          required: [session_id, session_title, seq]
-          description: "The prompt it was saved from, while that session exists"
-          properties:
-            session_id: { type: string }
-            session_title: { type: string }
-            seq: { type: integer, format: int64, description: "The prompt's place in the session's history (GET /sessions/{id}/updates)" }
+        via: { type: string, enum: [app, cli, session, suggested], description: "How it was saved; session when typed as \"remember: …\", suggested when the Brain proposed it and the person kept it" }
+        source: { $ref: "#/components/schemas/MemorySource" }
         given: { type: integer, format: int64, description: "How many sessions were told it" }
         last_given_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
@@ -3747,6 +3815,48 @@ components:
         last_given_at: "2026-12-30T09:00:00Z"
         created_at: "2026-12-21T10:00:00Z"
         updated_at: "2026-12-21T10:00:00Z"
+    MemorySource:
+      type: object
+      required: [session_id, session_title, seq]
+      description: "The prompt a memory was saved from, or a suggestion written from, while that session exists"
+      properties:
+        session_id: { type: string }
+        session_title: { type: string }
+        seq: { type: integer, format: int64, description: "The prompt's place in the session's history (GET /sessions/{id}/updates)" }
+    Suggestion:
+      type: object
+      required: [id, at, kind, body, signal, state]
+      description: "A lesson the Brain proposed to keep: the subject of its brain.keep decision."
+      properties:
+        id: { type: string, description: "sug_…; the subject of its decision" }
+        at: { type: string, format: date-time }
+        kind: { $ref: "#/components/schemas/MemoryKind" }
+        body: { type: string, description: "The sentence the memory would be, worded by the writer from what the person typed" }
+        why: { type: string, description: "The person's own reason, when they gave one" }
+        project_id: { type: string, description: "The project whose sessions would be told it: the one it was said in" }
+        signal: { type: string, enum: [repeat, remember, correction], description: "Why it is proposed: said in an earlier session too, asked to be remembered, or said to correct the agent" }
+        state: { type: string, enum: [waiting, kept, skipped, expired], description: "waiting: its decision is open. kept: it is a memory. skipped: the person said no. expired: nobody answered in time, or nobody was asked (the kind only watches)" }
+        source: { $ref: "#/components/schemas/MemorySource" }
+        replaces: { type: string, description: "What the memory it would replace says now" }
+      example:
+        id: "sug_01JG5B…"
+        at: "2026-12-30T12:00:00Z"
+        kind: rule
+        body: "Run the linter before every commit."
+        project_id: "prj_01JF8Z…"
+        signal: repeat
+        state: waiting
+        source: { session_id: "ses_01JFC2…", session_title: "Fix the install", seq: 9 }
+    BrainWriter:
+      type: object
+      required: [address, model, key_set, daily]
+      properties:
+        address: { type: string, description: "Empty: no writer, nothing is proposed" }
+        model: { type: string }
+        key_set: { type: boolean, description: "A key is saved for it" }
+        daily: { type: integer, description: "The most turns a day it is given" }
+        failed: { type: string, description: "Why its last call failed, until one works" }
+      example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key_set: true, daily: 40 }
     MemoryChanged:
       type: object
       required: [change]

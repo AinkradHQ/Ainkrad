@@ -36,14 +36,18 @@ fn key(kind: &Kind) -> String {
     format!("decisions.{}.trust", kind.id)
 }
 
-/// A setting that can't be read is the default: a kind then only watches.
+/// A setting that was never made, or can't be read, is the kind's first level.
 async fn stored(kind: &Kind) -> Trust {
+    let first = || Trust {
+        level: kind.first,
+        ..Trust::default()
+    };
     match settings::get(&key(kind)).await {
-        Ok(Some(value)) => serde_json::from_value(value).unwrap_or_default(),
-        Ok(None) => Trust::default(),
+        Ok(Some(value)) => serde_json::from_value(value).unwrap_or_else(|_| first()),
+        Ok(None) => first(),
         Err(error) => {
             tracing::warn!(kind = kind.id, %error, "couldn't read a decision kind's trust");
-            Trust::default()
+            first()
         }
     }
 }
@@ -120,7 +124,7 @@ pub async fn evidence(kind: &Kind) -> laravel::Result<api::DecisionEvidence> {
         match asked.as_deref() {
             Some("blind") => blind += 1,
             Some("spot") => spot += 1,
-            // A suggestion the person changed.
+            // A suggestion the person changed, or one whose pick they judged.
             _ => {}
         }
     }
