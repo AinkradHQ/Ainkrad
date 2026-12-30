@@ -78,7 +78,9 @@ struct Turn {
     repeats: bool,
     /// How much nearer it is to lasting instructions than to ordinary requests.
     lasting: f64,
-    /// A turn that says the same, in the same project, was proposed or saved before.
+    /// A turn that says the same, in the same project, waits as a suggestion, or the person
+    /// said no to it: skipped it, or deleted its memory. One that is a memory now is not known
+    /// here: the writer sees that memory and says whether this says the same or changes it.
     known: bool,
 }
 
@@ -140,9 +142,9 @@ pub async fn pass() -> laravel::Result<()> {
                       WHERE k.origin = 'typed' AND k.model = {name} AND ks.project_id = s.project_id
                         AND k.embedding <=> m.embedding <= {SAME}
                         AND ((k.session_id, k.seq) IN (SELECT source_session_id, source_seq FROM memories
-                                                       WHERE source_session_id IS NOT NULL)
+                                                       WHERE source_session_id IS NOT NULL AND deleted_at IS NOT NULL)
                           OR (k.session_id, k.seq) IN (SELECT session_id, seq FROM brain_suggestions
-                                                       WHERE session_id IS NOT NULL AND state <> 'expired'))
+                                                       WHERE session_id IS NOT NULL AND state IN ('waiting', 'skipped')))
                     ) AS known
              FROM brain_record r JOIN brain_meaning m USING (session_id, seq, origin)
                   JOIN sessions s ON s.id = r.session_id
@@ -176,7 +178,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
         lasting: (turn.lasting * 1000.0).round() as i64,
         refused: turn
             .known
-            .then(|| "It was proposed or saved before".to_owned()),
+            .then(|| "It waits for your answer, or you said no to it before".to_owned()),
     };
     let mut lesson = None;
     let notes = memories::kept(&turn.project_id, NOTES).await?;

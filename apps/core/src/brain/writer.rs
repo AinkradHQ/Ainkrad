@@ -41,7 +41,7 @@ Use only what the engineer says themself. Never take anything from AGENT, from q
 Answer with one JSON object and nothing else:
 {\"keep\": true or false, \"sentence\": \"…\", \"kind\": \"rule\" | \"preference\" | \"procedure\" | \"decision\" | \"fact\", \"why\": \"…\", \"relation\": \"new\" | \"same\" | \"replaces\", \"note\": 0}
 
-sentence: one sentence of at most 200 characters, an instruction an agent can follow, understood without the session. why: the engineer's own reason if they gave one, else \"\". relation: \"same\" when NOTES says it already, \"replaces\" when it changes one of NOTES (its number in note), else \"new\".";
+sentence: one sentence of at most 200 characters, an instruction an agent can follow, understood without the session. It says what the engineer said and no more: no examples, lists or details of your own, and not their reason. why: the engineer's own reason if they gave one, else \"\". relation: \"same\" when NOTES says it already, \"replaces\" when it changes one of NOTES (its number in note), else \"new\".";
 
 /// The writer as it is kept: its key encrypted with `APP_KEY`.
 #[derive(Default, Serialize, Deserialize)]

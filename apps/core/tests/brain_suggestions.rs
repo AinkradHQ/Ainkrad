@@ -102,7 +102,13 @@ async fn answer(app: &Application, token: &str, decision: &Value, chosen: &str) 
 #[laravel::test]
 async fn what_was_said_in_two_sessions_is_proposed_and_kept_as_a_memory(app: Application) {
     let (token, mut machine, project) = ready(&app).await;
-    let http = client::fake().with(WRITER, writes(lesson("Run the linter before every commit")));
+    let mut same = lesson("Run the linter before every commit");
+    same["relation"] = json!("same");
+    same["note"] = json!(1);
+    let answers = client::sequence()
+        .push(writes(lesson("Run the linter before every commit")))
+        .push(writes(same));
+    let http = client::fake().with(WRITER, answers);
 
     // Said once: nothing says it lasts, and the writer isn't asked.
     session(&app, &mut machine, &token, &project, RULE).await;
@@ -154,16 +160,31 @@ async fn what_was_said_in_two_sessions_is_proposed_and_kept_as_a_memory(app: App
     assert_eq!(memories[0]["source"]["session_id"], second.as_str());
     assert!(suggestions(&app, &token, "waiting").await.is_empty());
 
-    // Said a third time: it is known, and the writer isn't asked again.
+    // Said a third time: the writer is given the memory, sees it says the same, and nothing
+    // is proposed. (Had the words changed the rule, it would propose to replace the memory.)
     session(&app, &mut machine, &token, &project, RULE).await;
-    http.assert_sent_count(1);
+    let sent = http.sent();
+    assert_eq!(sent.len(), 2);
+    let given = sent[1].data()["messages"][1]["content"].to_string();
+    assert!(given.contains("Run the linter before every commit."));
     assert!(suggestions(&app, &token, "waiting").await.is_empty());
     let newest = &list(&app, &token, "/api/decisions?kind=brain.keep").await[0];
     assert_eq!(newest["chosen"], "skip");
     assert_eq!(
         newest["candidates"][0]["rejected"],
-        "It was proposed or saved before"
+        "A memory says it already"
     );
+
+    // The person deletes the memory: said again, it is not proposed, and costs no call.
+    let id = memories[0]["id"].as_str().unwrap();
+    let deleted = app
+        .delete(format!("/api/brain/memories/{id}"))
+        .token(&token)
+        .await;
+    deleted.assert_ok();
+    session(&app, &mut machine, &token, &project, RULE).await;
+    http.assert_sent_count(2);
+    assert!(suggestions(&app, &token, "waiting").await.is_empty());
 }
 
 #[laravel::test]
@@ -182,6 +203,11 @@ async fn a_skipped_lesson_is_not_proposed_again(app: Application) {
     session(&app, &mut machine, &token, &project, RULE).await;
     http.assert_sent_count(1);
     assert!(suggestions(&app, &token, "waiting").await.is_empty());
+    let newest = &list(&app, &token, "/api/decisions?kind=brain.keep").await[0];
+    assert_eq!(
+        newest["candidates"][0]["rejected"],
+        "It waits for your answer, or you said no to it before"
+    );
 }
 
 #[laravel::test]

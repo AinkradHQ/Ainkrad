@@ -2620,11 +2620,12 @@ paths:
         sentence, and a `brain.keep` decision puts it to the person: its `subject` is the suggestion's id, its
         options are `keep` and `skip` (`POST /decisions/{id}/answer`). Kept, it becomes a memory of its project
         (`via` suggested), or the new words of the memory it `replaces`. Skipped, the same lesson is not proposed
-        again; neither is one that is a memory already or was deleted. Nothing is saved before the answer. A
-        suggestion nobody answers in 14 days is taken back. Listed are those that wait, then those that ended in
-        the last 30 days (`state`), each newest first, 200 at most: a decision names its suggestion for as long
-        as it is shown. The `suggestion.changed` event says the list changed. Without a writer nothing is
-        proposed.
+        again; neither is one whose memory the person deleted. Said again while it is a memory, the writer is
+        given that memory: nothing is proposed when it says the same, a replacement when the words change it.
+        Nothing is saved before the answer. A suggestion nobody answers in 14 days is taken back. Listed are
+        those that wait, then those that ended in the last 30 days (`state`), each newest first, 200 at most: a
+        decision names its suggestion for as long as it is shown. The `suggestion.changed` event says the list
+        changed. Without a writer nothing is proposed.
       responses:
         "200":
           description: OK
