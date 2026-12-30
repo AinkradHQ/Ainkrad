@@ -2648,8 +2648,8 @@ paths:
         agent's message before it and the memories that apply to the turn's project (its own and those for every
         project), with secrets masked. The key is kept encrypted and never returned. `failed` is why its last call
         gave nothing. A failure of the writer itself (the key, the address, its limit) makes turns wait; a turn it
-        refuses, or answers unreadably, is passed over once the writer has worked as it is set, and waits until
-        then.
+        refuses, or answers unreadably, is passed over once the writer has worked with that address and model,
+        and waits until then.
       responses:
         "200":
           description: OK
@@ -3844,7 +3844,7 @@ components:
         why: { type: string, description: "The person's own reason, when they gave one" }
         project_id: { type: string, description: "The project whose sessions would be told it: the one it was said in" }
         signal: { type: string, enum: [repeat, remember, correction], description: "Why it is proposed: said in an earlier session too, asked to be remembered, or said to correct the agent" }
-        state: { type: string, enum: [waiting, kept, skipped, expired], description: "waiting: its decision is open. kept: it is a memory. skipped: the person said no. expired: nobody answered in 14 days, or its project was deleted" }
+        state: { type: string, enum: [waiting, kept, skipped, expired], description: "waiting: its decision is open. kept: it is a memory. skipped: the person said no. expired: nobody answered in 14 days, its project was deleted, or it couldn't be saved" }
         source: { $ref: "#/components/schemas/MemorySource" }
         replaces: { type: string, description: "What the memory it would replace says now" }
       example:

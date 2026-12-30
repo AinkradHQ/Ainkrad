@@ -114,6 +114,39 @@ async fn turns_that_waited_are_proposed_once_and_a_turn_saved_by_hand_not_at_all
 }
 
 #[laravel::test]
+async fn a_turn_a_new_writer_refuses_does_not_hold_the_turns_behind_it(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    set_writer(&app, &token, json!({})).await;
+    let first = "from now on tag every release in git, always";
+    says(&app, &mut machine, &token, &project, first).await;
+    let second = "keep in mind that comments here explain why and never what";
+    says(&app, &mut machine, &token, &project, second).await;
+    rows(2, false).await;
+
+    // The writer refuses the first turn before it ever worked: that turn waits, the next one
+    // is tried, and it works.
+    let answers = client::sequence()
+        .push(client::response().status(400))
+        .push(writes(lesson("Explain why in comments, not what")))
+        .push(client::response().status(400));
+    let http = client::fake().with(WRITER, answers);
+    let on = json!({ "address": "https://writer.test/v1", "model": "small-one" });
+    set_writer(&app, &token, on).await;
+    rows(1, true).await;
+    http.assert_sent_count(2);
+    assert_eq!(suggestions(&app, &token, "waiting").await.len(), 1);
+
+    // The writer works, so the next time the refusal is about that turn: it is passed over.
+    app::brain::suggest::pass().await.unwrap();
+    rows(2, true).await;
+    http.assert_sent_count(3);
+    let made = list(&app, &token, "/api/decisions?kind=brain.keep").await;
+    let passed = (made.iter())
+        .any(|decision| decision["candidates"][0]["rejected"] == "The writer refused the turn");
+    assert!(passed);
+}
+
+#[laravel::test]
 async fn a_writer_that_never_worked_keeps_every_turn(app: Application) {
     let (token, mut machine, project) = ready(&app).await;
     // An answer no code can read, from a writer that has not worked yet: it is set up wrong,

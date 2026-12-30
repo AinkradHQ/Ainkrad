@@ -136,7 +136,10 @@ pub async fn pass() -> laravel::Result<()> {
     let name = model.name;
     let directions = lasting::directions(model).await?;
     let (near, far) = (&directions.lasting, &directions.ordinary);
-    // One turn at a time: what the turn before it led to is known to the next.
+    // One turn at a time: what the turn before it led to is known to the next. A turn the writer
+    // couldn't take before it ever worked is stepped over once: if the one after it works, the
+    // writer is fine and that turn is passed over the next time; if not, the pass stops.
+    let mut stepped: i64 = 0;
     while writer::ready().await? {
         let turn = db::query!(
             "SELECT r.session_id, r.seq, r.body, s.project_id, r.repeats_session_id IS NOT NULL AS repeats,
@@ -159,26 +162,38 @@ pub async fn pass() -> laravel::Result<()> {
              WHERE r.origin = 'typed' AND r.weighed_at IS NULL AND m.model = {name}
                AND s.deleted_at IS NULL AND p.deleted_at IS NULL
                AND r.at > now() - make_interval(days => {DAYS}::int)
-             ORDER BY r.at, r.session_id, r.seq LIMIT 1"
+             ORDER BY r.at, r.session_id, r.seq LIMIT 1 OFFSET {stepped}"
         )
         .select_as::<Turn>()
         .await?;
         let Some(turn) = turn.first() else {
             break;
         };
-        if !weigh(turn).await? {
-            break;
+        match weigh(turn).await? {
+            Looked::Done => {}
+            Looked::Unsure if stepped == 0 => stepped = 1,
+            Looked::Unsure | Looked::Failed => break,
         }
     }
     Ok(())
 }
 
-/// Looks at one turn. False: the writer failed, so the turn waits and the pass stops.
-async fn weigh(turn: &Turn) -> laravel::Result<bool> {
+/// How looking at one turn went.
+enum Looked {
+    /// It is done with: proposed, known, or nothing in it.
+    Done,
+    /// The writer failed: the turn waits.
+    Failed,
+    /// The writer couldn't take it and has not worked yet ([`Written::Unsure`]): the turn waits.
+    Unsure,
+}
+
+/// Looks at one turn.
+async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
     let (session, seq) = (&turn.session_id, turn.seq);
     let Some(signal) = signal(turn).filter(|_| !turn.saved) else {
         weighed(session, seq).await?;
-        return Ok(true);
+        return Ok(Looked::Done);
     };
     let mut facts = Facts {
         signal: signal.as_str().to_owned(),
@@ -206,9 +221,10 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
             }
             Ok(Written::Known) => facts.refused = Some("A memory says it already".to_owned()),
             Ok(Written::Nothing(why)) => facts.refused = Some(why),
+            Ok(Written::Unsure) => return Ok(Looked::Unsure),
             Err(error) => {
                 tracing::warn!(session = %session, %error, "the Brain's writer failed");
-                return Ok(false);
+                return Ok(Looked::Failed);
             }
         }
     }
@@ -232,7 +248,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
         Some(id) => close(&id, "expired").await,
         None => Ok(()),
     }?;
-    Ok(true)
+    Ok(Looked::Done)
 }
 
 /// Keeps what the writer made of `turn` as a waiting suggestion; its id. It replaces a memory of
@@ -277,11 +293,14 @@ async fn changed(id: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Ends the suggestion `id` as `state`: kept, skipped or expired.
+/// Ends the waiting suggestion `id` as `state`: kept, skipped or expired. One that ended
+/// already keeps how it ended.
 async fn close(id: &str, state: &str) -> laravel::Result<()> {
-    db::query!("UPDATE brain_suggestions SET state = {state}, updated_at = now() WHERE id = {id}")
-        .update()
-        .await?;
+    db::query!(
+        "UPDATE brain_suggestions SET state = {state}, updated_at = now() WHERE id = {id} AND state = 'waiting'"
+    )
+    .update()
+    .await?;
     changed(id).await
 }
 

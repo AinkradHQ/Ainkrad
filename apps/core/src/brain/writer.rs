@@ -79,6 +79,9 @@ pub enum Written {
     Known,
     /// Nothing to keep, and why.
     Nothing(String),
+    /// It couldn't take the turn, and has not worked yet as it is set: the turn or the setup
+    /// may be at fault. The turn waits, and the next one tells which.
+    Unsure,
 }
 
 /// A memory to propose.
@@ -94,23 +97,23 @@ pub struct Lesson {
 /// Why a call gave no answer.
 struct Failure {
     why: String,
-    /// It refused the text, or answered what code can't read. From a writer that has worked
-    /// that is about this turn: it is passed over, and the turns after it still get their call.
-    passed_over: bool,
+    /// It refused the text, or answered what code can't read: that can be about this one turn.
+    /// From a writer that has worked it is, and the turn is passed over.
+    about_turn: bool,
 }
 
 impl Failure {
-    fn writer(why: impl Into<String>) -> Self {
+    fn of_writer(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
-            passed_over: false,
+            about_turn: false,
         }
     }
 
-    fn turn(why: impl Into<String>) -> Self {
+    fn of_turn(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
-            passed_over: true,
+            about_turn: true,
         }
     }
 }
@@ -165,6 +168,8 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
         }
     }
     let before = stored().await?;
+    // Another address or model has to show that it works; a new key or number doesn't.
+    let another = address != before.address || model != before.model;
     let typed = edit.key.as_deref().map(str::trim);
     let key = match typed.filter(|key| !key.is_empty()) {
         _ if address.is_empty() => String::new(),
@@ -184,7 +189,9 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
     };
     settings::set(KEY, serde_json::to_value(&stored)?).await?;
     settings::set(FAILED, Value::Null).await?;
-    settings::set(WORKED, false.into()).await?;
+    if another {
+        settings::set(WORKED, false.into()).await?;
+    }
     get().await
 }
 
@@ -212,7 +219,8 @@ async fn calls() -> laravel::Result<Calls> {
 /// Gives the writer one turn: what the person `typed`, what the agent said `before` it, and the
 /// sentences of the `notes` kept for that place. An error is the writer's failure: the turn
 /// waits. What it wrote and code refused is [`Written::Nothing`], and so is a turn it couldn't
-/// take. Either failure is kept for Settings, and cleared by the next call that works.
+/// take once it has worked ([`Written::Unsure`] until then). Either failure is kept for
+/// Settings, and cleared by the next call that works.
 // ponytail: a writer that worked once and then answers every turn unreadably passes over each
 // turn it is given, with the reason in Settings. Count failed tries in a row if lessons are
 // lost that way.
@@ -240,12 +248,13 @@ pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Resu
             }
             Ok(checked(answer, &typed, &before, notes))
         }
-        // Until the writer has worked, the same answer means it is set up wrong (a model that
-        // refuses the request's options, an address that serves a page): every turn would get
-        // it, so the turn waits.
-        Err(failure) if failure.passed_over && worked => Ok(Written::Nothing(
+        Err(failure) if failure.about_turn && worked => Ok(Written::Nothing(
             failure.why.trim_end_matches('.').to_owned(),
         )),
+        // Until the writer has worked, the same answer can mean it is set up wrong (a model
+        // that refuses the request's options, an address that serves a page), and then every
+        // turn would get it.
+        Err(failure) if failure.about_turn => Ok(Written::Unsure),
         Err(failure) => Err(laravel::Error::msg(failure.why)),
     }
 }
@@ -275,25 +284,25 @@ async fn ask(
         }));
     if !stored.key.is_empty() {
         let key = crypt::decrypt_string(&stored.key)
-            .map_err(|_| Failure::writer("The writer's key can't be read. Save it again."))?;
+            .map_err(|_| Failure::of_writer("The writer's key can't be read. Save it again."))?;
         request = request.token(key);
     }
     let response = request.await.map_err(|error| {
-        Failure::writer(match error.is_timeout() {
+        Failure::of_writer(match error.is_timeout() {
             true => "The writer didn't answer in a minute.",
             false => "The writer can't be reached at that address.",
         })
     })?;
     if !response.successful() {
         return Err(match response.status().as_u16() {
-            401 | 403 => Failure::writer("The writer refused the key."),
-            404 => Failure::writer("The writer doesn't know that address or model."),
-            429 => Failure::writer("The writer is at its limit, or the key has no credit."),
-            400 | 413 | 422 => Failure::turn("The writer refused the turn."),
-            status => Failure::writer(format!("The writer answered {status}.")),
+            401 | 403 => Failure::of_writer("The writer refused the key."),
+            404 => Failure::of_writer("The writer doesn't know that address or model."),
+            429 => Failure::of_writer("The writer is at its limit, or the key has no credit."),
+            400 | 413 | 422 => Failure::of_turn("The writer refused the turn."),
+            status => Failure::of_writer(format!("The writer answered {status}.")),
         });
     }
-    let unreadable = || Failure::turn("The writer's answer couldn't be read.");
+    let unreadable = || Failure::of_turn("The writer's answer couldn't be read.");
     let body: Value = response.json().map_err(|_| unreadable())?;
     let text = body["choices"][0]["message"]["content"]
         .as_str()
