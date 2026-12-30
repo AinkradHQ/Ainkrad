@@ -107,6 +107,7 @@ enum DecisionWords {
 
     /// What stands between a kind and acting.
     static func notReady(_ kind: DecisionKind) -> String {
+        if kind.id == keep { return "It asks you about every lesson for now." }
         let evidence = kind.evidence
         let missing = evidence.needed - evidence.checked
         if missing > 0 {

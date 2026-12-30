@@ -43,9 +43,12 @@ final class DecisionsModel {
 
     var kinds: [DecisionKind] { stores.decisionKinds.records }
 
-    /// What waits for an answer, the oldest first, after the blind answer still in view.
+    /// What waits for an answer, the oldest first, after the blind answer still in view. A lesson waits
+    /// once its sentence is loaded: it is never answered unseen.
     var waiting: [CoreDecision] {
-        let open = stores.decisions.records.filter(\.open).sorted { $0.at < $1.at }
+        let open = stores.decisions.records
+            .filter { $0.open && ($0.kind != DecisionWords.keep || suggestion(of: $0) != nil) }
+            .sorted { $0.at < $1.at }
         return (revealed.map { [$0] } ?? []) + open
     }
 
