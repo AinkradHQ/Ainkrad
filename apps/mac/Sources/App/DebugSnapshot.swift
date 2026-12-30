@@ -36,13 +36,15 @@ import SwiftUI
 ///   `brainkind:<rule|preference|procedure|decision|fact|>`, `brainadd:<sentence>`, `brainrow:<n>` (opens the n-th
 ///   row), `brainedit:<n>=<sentence>`, `braindelete:<n>`, `brainundo:`, `brainsearch:<words>`, `brainpick:<n>` (Save
 ///   as Memory… on the n-th past-session line), `brainconfirm:` (its Save), `braintold:`.
+/// - Setup: `pair:<ainkrad://pair link>` connects with that link, as a pasted one does.
 /// - Any screen: `theme:<night|day|system>`; `hide:` and `unhide:` (a background copy's loops run as if hidden, or as
 ///   if seen); `quit:` quits as ⌘Q does (through `applicationShouldTerminate`); `locked:<true|false>` locks the shell;
 ///   `menus:<path>` writes the menu bar (titles, enabled) as JSON.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, windows: AppWindows, machines: MachinesModel,
-        hosts: HostsModel, lore: LoreModel, settings: SettingsModel, updates: UpdatesModel, brain: BrainModel
+        hosts: HostsModel, lore: LoreModel, settings: SettingsModel, updates: UpdatesModel, brain: BrainModel,
+        setup: SetupModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -190,6 +192,8 @@ enum DebugSnapshot {
                     case "brain", "brainkind", "brainadd", "brainrow", "brainedit", "braindelete", "brainundo",
                         "brainsearch", "brainpick", "brainconfirm", "braintold":
                         walk(brain, key: key, value: value, shell: shell)
+                    case "pair":
+                        if let link = try? PairingLink(value) { Task { await setup.connect(link) } }
                     case "theme":
                         if let theme = AppTheme(rawValue: value) {
                             UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
