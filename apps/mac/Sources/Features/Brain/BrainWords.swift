@@ -43,6 +43,7 @@ enum BrainWords {
         let session = memory.source.map { "“\($0.sessionTitle)”" }
         return switch memory.via {
         case .session: "You said it in \(session ?? "an AI Session")"
+        case .suggested: "Ainkrad proposed it from \(session ?? "an AI Session")"
         case .cli: "Added with ainkrad brain remember"
         case .app: session.map { "You picked it from \($0)" } ?? "You added it here"
         }

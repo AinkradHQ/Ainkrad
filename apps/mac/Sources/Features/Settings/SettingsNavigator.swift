@@ -24,12 +24,13 @@ enum SettingsTab: String, Sendable {
 
 /// One Settings page: where it is listed, what it is called, and its tabs (none for most).
 enum SettingsPage: String, CaseIterable, Sendable {
-    case general, appearance, keyboard, lock, sessions, projects, machines, terminals, hosts, lore, logins, advanced
+    case general, appearance, keyboard, lock, sessions, projects, machines, terminals, hosts, lore, brain, logins
+    case advanced
 
     var group: SettingsGroup {
         switch self {
         case .general, .appearance, .keyboard, .lock: .general
-        case .sessions, .projects, .machines, .terminals, .hosts, .lore: .apps
+        case .sessions, .projects, .machines, .terminals, .hosts, .lore, .brain: .apps
         case .logins: .accounts
         case .advanced: .advanced
         }
@@ -50,6 +51,7 @@ enum SettingsPage: String, CaseIterable, Sendable {
         case .terminals: "Theme, text, cursor, opening and ending"
         case .hosts: "Where ssh runs, and checking hosts"
         case .lore: "Notes, the Today note and the editor"
+        case .brain: "The model that words what Ainkrad proposes to remember"
         case .logins: "One login for every machine"
         case .advanced: "The command line, logs and resets"
         }
@@ -67,6 +69,7 @@ enum SettingsPage: String, CaseIterable, Sendable {
         case .terminals: Route.terminals.symbol
         case .hosts: Route.hosts.symbol
         case .lore: Route.lore.symbol
+        case .brain: Route.brain.symbol
         case .logins: "key"
         case .advanced: "slider.horizontal.3"
         }

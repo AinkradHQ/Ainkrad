@@ -73,14 +73,24 @@ final class DecisionsModel {
         return words.contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
-    /// What a decision is about, as the person named it: the AI Session's title.
+    /// The lesson a `brain.keep` decision is about, while Core lists it.
+    func suggestion(of decision: CoreDecision) -> BrainSuggestion? {
+        decision.kind == DecisionWords.keep ? decision.subject.flatMap { stores.suggestions[$0] } : nil
+    }
+
+    /// What a decision is about, as the person named it: the AI Session's title, or the lesson's sentence.
     func subject(of decision: CoreDecision) -> String {
-        decision.subject.flatMap { stores.sessions[$0]?.title } ?? "an AI Session"
+        if decision.kind == DecisionWords.keep { return suggestion(of: decision)?.body ?? "a lesson" }
+        return decision.subject.flatMap { stores.sessions[$0]?.title } ?? "an AI Session"
     }
 
     /// "Northwind Atlas · claude · on build-box": where the decision's AI Session is. A held session's machine is
     /// left out: until its questions are answered it is only Ainkrad's pick, which a blind check hides.
     func context(of decision: CoreDecision) -> String {
+        if let suggestion = suggestion(of: decision) {
+            return [suggestion.projectId.flatMap { stores.projects[$0]?.name }, DecisionWords.signal(of: suggestion)]
+                .compactMap(\.self).joined(separator: " · ")
+        }
         guard let session = decision.subject.flatMap({ stores.sessions[$0] }) else { return "" }
         let machine = stores.held(session.id) ? nil : stores.runners[session.runnerId]?.name
         return [stores.projects[session.projectId]?.name, session.agent, machine.map { "on \($0)" }]

@@ -59,6 +59,8 @@ final class BrainModel {
 
     /// The record's size, the model and the weekly measure, as `load()` read them. Nil until Core said.
     var status: Components.Schemas.BrainStatus?
+    /// The model that words the Brain's suggestions, as Core holds it. Nil until Core said.
+    private(set) var writer: Components.Schemas.BrainWriter?
     /// Lines of past sessions the search found, and whether it is still asking.
     var hits: [RecordHit] = []
     private(set) var searching = false
@@ -161,6 +163,23 @@ final class BrainModel {
         guard let connection = connection() else { return }
         status =
             (try? await connection.call { try await $0.getBrain(query: .init(weeks: 6)).ok.body.json }) ?? status
+    }
+
+    /// Reads the writer of the Brain's suggestions.
+    func loadWriter() async {
+        guard let connection = connection() else { return }
+        writer = (try? await connection.call { try await $0.getBrainWriter().ok.body.json }) ?? writer
+    }
+
+    /// Saves the writer. Without an address it is off and Core forgets its key; without `key` the saved one stays.
+    func setWriter(address: String, model: String, key: String?, daily: Int?) {
+        send("Couldn't save the writer") { core in
+            let body = Operations.SetBrainWriter.Input.Body.JsonPayload(
+                address: address, model: model, key: key, daily: daily)
+            self.writer = try await core.call { try await $0.setBrainWriter(body: .json(body)).ok.body.json }
+            let off = self.writer?.address.isEmpty == true
+            self.showToast(ToastItem(off ? "Writer off: nothing is proposed" : "Writer saved", kind: .info))
+        }
     }
 
     /// Saves the quick-add field as the tab's kind (a rule on All), for the place in view.

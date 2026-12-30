@@ -127,6 +127,10 @@ private struct WaitingCard: View {
         Text(DecisionWords.question(decision, subject: model.subject(of: decision)))
             .coreFont(size: MacTextSize.title, weight: .semibold).foregroundStyle(GlassInk.primary)
             .fixedSize(horizontal: false, vertical: true)
+        if let detail = model.suggestion(of: decision).flatMap(DecisionWords.detail) {
+            Text(detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         let options = DecisionWords.options(of: decision)
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.s2) { buttons(options, shown: shown) }
