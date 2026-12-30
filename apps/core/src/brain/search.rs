@@ -10,7 +10,8 @@ use crate::lore::search::{START, STOP, marked};
 
 /// The best matches kept from each side, by words and by meaning, before the two are mixed.
 const POOL: i64 = 50;
-/// How far (cosine distance) a row may be from a search and still match by meaning. e5's scores
+/// How far (cosine distance) a row may be from a search and still match by meaning. A search is
+/// farther from a message than two messages are from each other (`record::SAME`). e5's scores
 /// are crowded, so this alone can't tell a match from a near miss. Measured on the owner's own
 /// turns (2026-12-29): a real rewording is 0.10 to 0.16 from its row, unrelated rows of the same
 /// work are around 0.19, and a search the record has nothing on is beyond 0.21 from everything.

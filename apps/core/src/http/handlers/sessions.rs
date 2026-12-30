@@ -197,7 +197,7 @@ pub async fn store(
     })
     .await?;
     let pasted = input.pasted.unwrap_or_default();
-    crate::brain::pasted::keep(&session.id, &session.prompt, &pasted).await?;
+    crate::brain::pasted::keep(&session.id, &session.prompt, &pasted).await;
     Ok((StatusCode::CREATED, Json(session.to_api())))
 }
 

@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use ainkrad_protocol::api::{self, RecordOrigin, SessionState, SessionUpdateRow, Update};
-use laravel::db::{self, col};
+use laravel::db;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde_json::Value;
@@ -30,7 +30,8 @@ const ANSWER: usize = 400;
 const READ: usize = 1000;
 /// Rows given their vector at a time.
 const BATCH: i64 = 16;
-/// How close a typed row must be to an earlier session's to say the same again. Same measure:
+/// How close (cosine distance) a typed row must be to an earlier session's to say the same again.
+/// Two messages are nearer than a search and a message (`search::FAR`): on the same turns,
 /// rewordings of one instruction were within this, different instructions beyond.
 const SAME: f64 = 0.07;
 /// The fewest words of a typed row that can repeat another: "yes" and "go ahead" repeat nothing.
@@ -42,7 +43,6 @@ static READING: Mutex<()> = Mutex::const_new(());
 #[derive(Debug, PartialEq)]
 struct Piece {
     seq: u64,
-    through: u64,
     at: Timestamp,
     origin: RecordOrigin,
     body: String,
@@ -62,18 +62,18 @@ pub fn ends_turn(update: &Update) -> bool {
 /// Indexes the session's turns that finished since the last time. Safe to call twice at once.
 pub async fn index(session_id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
-        db::query!("SELECT pg_advisory_xact_lock(hashtext({session_id}))")
+        db::query!("SELECT pg_advisory_xact_lock(hashtext('brain:' || {session_id}))")
             .statement()
             .await?;
-        let done: Option<i64> = db::table("brain_record")
-            .filter(col("session_id").eq(session_id))
-            .max("through")
-            .await?;
+        let done = db::query!("SELECT recorded_through FROM sessions WHERE id = {session_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
         let mut rows = Vec::new();
         loop {
             let after = rows
                 .last()
-                .map_or(done.unwrap_or(0), |r: &SessionUpdateRow| r.seq as i64);
+                .map_or(done, |r: &SessionUpdateRow| r.seq as i64);
             let page = session_updates::page(session_id, after, PAGE).await?;
             let full = page.len() as u32 == PAGE;
             rows.extend(page);
@@ -81,18 +81,26 @@ pub async fn index(session_id: &str) -> laravel::Result<()> {
                 break;
             }
         }
-        for piece in pieces(&rows, &pasted::marks(session_id).await?) {
+        let Some(end) = finished(&rows) else {
+            return Ok(());
+        };
+        for piece in pieces(&rows[..end], &pasted::marks(session_id).await?) {
             db::table("brain_record")
                 .insert(db::values! {
                     session_id: session_id,
                     seq: piece.seq as i64,
-                    through: piece.through as i64,
                     at: piece.at,
                     origin: piece.origin.as_str(),
                     body: piece.body,
                 })
                 .await?;
         }
+        // Also when the turn left no rows (a session that ended, or failed before it said
+        // anything), so it isn't read again.
+        let through = rows[end].seq as i64;
+        db::query!("UPDATE sessions SET recorded_through = {through} WHERE id = {session_id}")
+            .update()
+            .await?;
         Ok(())
     })
     .await
@@ -106,39 +114,43 @@ struct Behind {
 /// Indexes every session with a finished turn the record doesn't hold yet (the ones from before
 /// the record existed, and any whose indexing failed), then starts the model if it isn't ready
 /// and gives the rows that wait for it their vectors.
-// ponytail: reads every turn end in `session_updates` each time. Keep a cursor on `sessions` if
-// this ever shows up in a profile.
+// ponytail: finds the sessions behind by reading every turn end in `session_updates`. Keep each
+// session's last turn end on its row too if this ever shows up in a profile.
 pub async fn catch_up() -> laravel::Result<()> {
     let behind = db::query!(
         "SELECT u.session_id FROM session_updates u
+         JOIN sessions s ON s.id = u.session_id
          WHERE u.kind = 'turn_end' OR (u.kind = 'state' AND u.data->>'state' IN ('ended', 'failed'))
-         GROUP BY u.session_id
-         HAVING max(u.seq) > COALESCE((SELECT max(r.through) FROM brain_record r WHERE r.session_id = u.session_id), 0)"
+         GROUP BY u.session_id, s.recorded_through
+         HAVING max(u.seq) > s.recorded_through"
     )
     .select_as::<Behind>()
     .await?;
     for session in behind {
-        index(&session.session_id).await?;
+        // One session that can't be read doesn't keep the others, or the model, waiting.
+        if let Err(error) = index(&session.session_id).await {
+            tracing::warn!(session = %session.session_id, %error, "a session's turns couldn't be added to the Brain's record");
+        }
     }
     meaning::start().await?;
     read().await
 }
 
-/// The rows of `rows` up to the last turn that finished, as pieces. The last piece reaches to
-/// that turn's end, so the next indexing starts after it. A prompt with `marks` is two pieces:
-/// what was typed, then what was pasted.
+/// Where in `rows` the last turn that finished ends: what is before it is ready to index.
+fn finished(rows: &[SessionUpdateRow]) -> Option<usize> {
+    rows.iter().rposition(|row| ends_turn(&row.update))
+}
+
+/// The rows of finished turns as pieces. A prompt with `marks` is two pieces: what was typed,
+/// then what was pasted.
 fn pieces(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
-    let Some(end) = rows.iter().rposition(|row| ends_turn(&row.update)) else {
-        return Vec::new();
-    };
     let mut pieces: Vec<Piece> = Vec::new();
     // The agent message being streamed, and each tool call by its id: where they are in `pieces`.
     let mut message = None;
     let mut calls: HashMap<&str, usize> = HashMap::new();
-    for row in &rows[..end] {
+    for row in rows {
         let piece = |origin, body: &str| Piece {
             seq: row.seq,
-            through: row.seq,
             at: row.at,
             origin,
             body: body.to_owned(),
@@ -159,7 +171,6 @@ fn pieces(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
                         Some(at) => {
                             let said: &mut Piece = &mut pieces[at];
                             said.body.push_str(text);
-                            said.through = row.seq;
                         }
                         None => {
                             message = Some(pieces.len());
@@ -203,16 +214,18 @@ fn pieces(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
         piece.body = piece.body.trim().chars().take(BODY).collect();
         !piece.body.is_empty()
     });
-    if let Some(last) = pieces.last_mut() {
-        last.through = rows[end].seq;
-    }
     pieces
 }
+
+/// The record's own search tool (the runner's `record_search`), as agents name it in a call's
+/// title. What it answers are rows of the record already: kept, every search would find the
+/// results of the searches before it.
+const OWN_SEARCH: &str = "record_search";
 
 /// Adds the start of what the tool answered (the text of a `tool_call` or its update) to `call`,
 /// once.
 fn answered(call: &mut Piece, acp: &Value) {
-    if call.body.contains('\n') {
+    if call.body.contains('\n') || call.body.contains(OWN_SEARCH) {
         return;
     }
     let text: String = (acp["content"].as_array().into_iter().flatten())
@@ -245,6 +258,8 @@ pub async fn read() -> laravel::Result<()> {
     };
     let _one = READING.lock().await;
     let name = model.name;
+    // ponytail: a row the model can't read would stop the ones after it (none seen: any text
+    // gets a vector). Skip and mark such a row if one ever shows up.
     loop {
         let rows = db::query!(
             "SELECT r.session_id, r.seq, r.at, r.origin, r.body
@@ -367,6 +382,11 @@ mod tests {
         json!({ "kind": "acp", "data": data })
     }
 
+    /// The pieces of the turns of `rows` that finished.
+    fn indexed(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
+        finished(rows).map_or_else(Vec::new, |end| pieces(&rows[..end], marks))
+    }
+
     #[test]
     fn a_finished_turn_becomes_a_row_per_message() {
         let chunk = |text: &str| {
@@ -386,18 +406,18 @@ mod tests {
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
             { "kind": "user", "data": { "text": "A turn that hasn't finished" } },
         ]));
-        let pieces = pieces(&rows, &pasted::Marks::new());
-        let said: Vec<(u64, u64, RecordOrigin, &str)> = (pieces.iter())
-            .map(|p| (p.seq, p.through, p.origin, p.body.as_str()))
+        let pieces = indexed(&rows, &pasted::Marks::new());
+        let said: Vec<(u64, RecordOrigin, &str)> = (pieces.iter())
+            .map(|p| (p.seq, p.origin, p.body.as_str()))
             .collect();
         assert_eq!(
             said,
             [
-                (1, 1, RecordOrigin::Typed, "Use pnpm here, never npm"),
-                (2, 3, RecordOrigin::Agent, "Switching to pnpm now."),
-                (4, 4, RecordOrigin::Tool, "pnpm install\nDone in 4.1s"),
-                (6, 6, RecordOrigin::File, "Read package.json"),
-                (8, 9, RecordOrigin::Agent, "Installed."),
+                (1, RecordOrigin::Typed, "Use pnpm here, never npm"),
+                (2, RecordOrigin::Agent, "Switching to pnpm now."),
+                (4, RecordOrigin::Tool, "pnpm install\nDone in 4.1s"),
+                (6, RecordOrigin::File, "Read package.json"),
+                (8, RecordOrigin::Agent, "Installed."),
             ]
         );
     }
@@ -415,28 +435,36 @@ mod tests {
             (pasted::hash(text), vec![[10, 29], [500, 900], [4, 2]]),
             (pasted::hash("Only pasted"), vec![[0, 11]]),
         ]);
-        let pieces = pieces(&rows, &marks);
-        let said: Vec<(u64, u64, RecordOrigin, &str)> = (pieces.iter())
-            .map(|p| (p.seq, p.through, p.origin, p.body.as_str()))
+        let pieces = indexed(&rows, &marks);
+        let said: Vec<(u64, RecordOrigin, &str)> = (pieces.iter())
+            .map(|p| (p.seq, p.origin, p.body.as_str()))
             .collect();
         assert_eq!(
             said,
             [
-                (
-                    1,
-                    1,
-                    RecordOrigin::Typed,
-                    "Fix this:\n\n\nand rerun the tests"
-                ),
-                (1, 1, RecordOrigin::Pasted, "error: no such file"),
-                (2, 3, RecordOrigin::Pasted, "Only pasted"),
+                (1, RecordOrigin::Typed, "Fix this:\n\n\nand rerun the tests"),
+                (1, RecordOrigin::Pasted, "error: no such file"),
+                (2, RecordOrigin::Pasted, "Only pasted"),
             ]
         );
     }
 
     #[test]
+    fn what_the_record_s_own_search_answered_is_not_kept() {
+        let found = json!([{ "type": "content", "content": { "type": "text", "text": "Use pnpm here, never npm" } }]);
+        let rows = rows(json!([
+            acp(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "mcp__ainkrad__record_search", "content": found })),
+            acp(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": found })),
+            { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
+        ]));
+        let pieces = indexed(&rows, &pasted::Marks::new());
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].body, "mcp__ainkrad__record_search");
+    }
+
+    #[test]
     fn nothing_is_indexed_before_a_turn_ends() {
         let rows = rows(json!([{ "kind": "user", "data": { "text": "Fix the login" } }]));
-        assert_eq!(pieces(&rows, &pasted::Marks::new()), []);
+        assert_eq!(finished(&rows), None);
     }
 }

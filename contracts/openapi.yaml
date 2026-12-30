@@ -2446,9 +2446,10 @@ paths:
       tags: [Brain]
       summary: Full-text search over what was said in AI Sessions, best first
       description: |
-        The record holds every finished turn of every AI Session as rows: a prompt the person typed, a message of
-        the agent (its streamed chunks joined) and each tool call (its title and the first 400 characters of what
-        it answered). A turn is indexed just after it ends, so a running turn isn't found yet. `q` is read as a web
+        The record holds every finished turn of every AI Session as rows: a prompt the person typed, what they
+        pasted into it (`pasted` on a prompt) as a row of its own, a message of the agent (its streamed chunks
+        joined) and each tool call (its title and the first 400 characters of what it answered; nothing of what
+        the record's own search tool answered). A turn is indexed just after it ends, so a running turn isn't found yet. `q` is read as a web
         search (`websearch_to_tsquery`, English stemming: words, "quoted phrases", `-word`, `or`). The person's own
         words rank over the agent's, the agent's over tool calls, then the newest first. Once the local model is
         ready (`GET /brain`), the prompts and agent messages nearest to what `q` means match too, even with none of
@@ -3501,8 +3502,8 @@ components:
         The parts of the prompt that were pasted and not typed, as `[start, end)` pairs of character positions
         (Unicode scalar values, from 0) in the prompt as sent. Core keeps them so the Brain's record holds what was
         pasted (someone else's words, a log, code) apart from what the person wrote: only typed text can become a
-        rule. Left out, the whole prompt counts as typed. A pair that isn't two numbers, or reaches past the text,
-        marks nothing.
+        rule. Left out, the whole prompt counts as typed. A pair that isn't two numbers, or ends before it starts,
+        marks nothing; one that reaches past the text marks up to its end.
       items:
         type: array
         minItems: 2

@@ -5,7 +5,8 @@
 step "13b. brain: the first session's prompt is found, by the CLI and by a session's own tool; the model has read the record"
 # said <query> <expression>: the expression over the hits of a search.
 said() { "$A" brain search "$1" --json | py "$2"; }
-until_ 30 bash -c "[ \"\$('$A' brain search 'make a change' --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')\" != 0 ]" \
+found() { [ "$(said 'make a change' 'len(d)')" != 0 ]; }
+until_ 30 found \
   || fail "the record doesn't hold the first prompt: $("$A" brain search 'make a change')"
 [ "$(said 'make a change' '[h["origin"] for h in d if h["session_id"] == "'"$id"'"][0]')" = typed ] \
   || fail "the first session's prompt isn't a typed row: $("$A" brain search 'make a change' --json)"

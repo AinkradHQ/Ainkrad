@@ -158,6 +158,10 @@ async fn a_deleted_session_leaves_the_record_and_catch_up_fills_it_again(app: Ap
         .delete()
         .await
         .unwrap();
+    db::query!("UPDATE sessions SET recorded_through = 0")
+        .update()
+        .await
+        .unwrap();
     assert_eq!(search(&app, &token, "q=signing").await, Vec::<Value>::new());
     app::brain::record::catch_up().await.unwrap();
     assert_eq!(search(&app, &token, "q=signing").await.len(), 1);
@@ -211,17 +215,16 @@ async fn with_the_model_a_search_finds_what_was_meant(app: Application) {
     // Something else entirely is still nothing.
     let other = search(&app, &token, "q=deploy%20through%20the%20staging%20box").await;
     assert_eq!(other, Vec::<Value>::new());
-    // Found by both, the prompt comes before a row only the words find.
-    said(
-        &mut machine,
-        &id,
-        4,
-        &[typed("which key signs it?"), turn_end()],
-    )
-    .await;
+    // A later prompt holds every word of the rule among many others: the words find it, and as
+    // the newer of the two they would put it first; its meaning is far off. Found by both, the
+    // rule itself comes first.
+    let noise: Vec<String> = (0..60).map(|n| format!("unrelated{n}")).collect();
+    let buried = format!("{rule} {}", noise.join(" "));
+    said(&mut machine, &id, 4, &[typed(&buried), turn_end()]).await;
     status(&app, &token, |status| status["embedded"] == 2).await;
     let hits = search(&app, &token, &format!("q={rule}").replace(' ', "%20")).await;
-    assert_eq!(hits[0]["seq"], 1);
+    let found: Vec<u64> = hits.iter().filter_map(|hit| hit["seq"].as_u64()).collect();
+    assert_eq!(found, [1, 4]);
 }
 
 #[laravel::test]

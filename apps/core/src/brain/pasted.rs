@@ -15,24 +15,28 @@ pub(super) fn hash(text: &str) -> String {
 }
 
 /// Remembers which parts of a prompt on its way to `session_id` were pasted, as the app marked
-/// them, until its turn is indexed. A machine sends the prompt back word for word, so Core keeps
-/// the marks itself, by the prompt's hash, and a machine needs to know nothing of them.
-pub async fn keep(session_id: &str, text: &str, ranges: &[Vec<u64>]) -> laravel::Result<()> {
+/// them. A machine sends the prompt back word for word, so Core keeps the marks itself, by the
+/// prompt's hash, and a machine needs to know nothing of them. They stay with the session: the
+/// same prompt sent again (a message tried again) is split the same way. Failing to keep them
+/// is logged and never fails the prompt: it then counts as typed.
+pub async fn keep(session_id: &str, text: &str, ranges: &[Vec<u64>]) {
     // Anything that isn't a `[start, end)` pair marks nothing.
     let ranges: Vec<[u64; 2]> = (ranges.iter())
         .filter_map(|range| range.as_slice().try_into().ok())
         .collect();
     if ranges.is_empty() {
-        return Ok(());
+        return;
     }
     let (hash, ranges) = (hash(text), serde_json::json!(ranges).to_string());
-    db::query!(
+    let kept = db::query!(
         "INSERT INTO brain_pasted (session_id, hash, ranges) VALUES ({session_id}, {hash}, {ranges}::jsonb)
          ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges"
     )
     .statement()
-    .await?;
-    Ok(())
+    .await;
+    if let Err(error) = kept {
+        tracing::warn!(session = session_id, %error, "a prompt's pasted parts couldn't be kept");
+    }
 }
 
 #[derive(db::FromRow)]

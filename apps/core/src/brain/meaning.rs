@@ -13,8 +13,7 @@
 //! role can't put the extension back. The vectors are made again from the record after a restore.
 
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use candle_core::{DType, Device, Tensor};
@@ -25,6 +24,7 @@ use laravel::http::client;
 use laravel::stream::TryStreamExt;
 use sha2::{Digest, Sha256};
 use tokenizers::{Tokenizer, TruncationParams};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 use crate::config::core::Core;
@@ -34,8 +34,11 @@ use crate::config::core::Core;
 const TOKENS: usize = 256;
 /// The threads the model works on, whatever the server has: indexing must never crowd Core out.
 const THREADS: usize = 2;
-/// Where the model's files are, at the revision the hashes below are of.
-const SOURCE: &str = "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3";
+/// Where the model's files are.
+const SOURCE: &str = "https://huggingface.co/intfloat/multilingual-e5-small/resolve";
+/// The revision the hashes below are of. The files are kept in a folder of this name, so a newer
+/// revision never loads an older one's files.
+const REVISION: &str = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
 /// The model's files and their SHA-256.
 const FILES: [(&str, &str); 3] = [
     (
@@ -126,7 +129,7 @@ pub async fn start() -> laravel::Result<()> {
             "e5-small" => {
                 let dir = laravel::config()
                     .app
-                    .storage_path("models/multilingual-e5-small");
+                    .storage_path(format!("models/multilingual-e5-small/{REVISION}"));
                 download(&dir).await?;
                 let e5 = laravel::task::spawn_blocking(move || E5::load(&dir)).await??;
                 Meaning {
@@ -253,7 +256,7 @@ pub fn literal(vector: &[f32]) -> String {
     format!("[{}]", numbers.join(","))
 }
 
-/// This database's record has the vector column.
+/// This database has the vectors' table.
 async fn table() -> laravel::Result<bool> {
     let found = db::query!("SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'brain_meaning'")
         .scalar::<i64>()
@@ -271,21 +274,13 @@ async fn download(dir: &Path) -> laravel::Result<()> {
             continue;
         }
         tracing::info!(file = name, "downloading the Brain's model");
-        let part: PathBuf = dir.join(format!("{name}.part"));
-        let mut file = fs::File::create(&part)?;
-        let mut hash = Sha256::new();
-        let mut chunks = client::get(format!("{SOURCE}/{name}"))
-            .ensure_successful()
-            .stream()
-            .await?
-            .chunks();
-        while let Some(chunk) = chunks.try_next().await? {
-            hash.update(&chunk);
-            file.write_all(&chunk)?;
-        }
-        file.sync_all()?;
-        if hex::encode(hash.finalize()) != sha256 {
-            fs::remove_file(&part)?;
+        let part = dir.join(format!("{name}.part"));
+        let fetched = fetch(name, &part).await;
+        if fetched.as_deref().ok() != Some(sha256) {
+            // Never left behind, whatever went wrong: a partial file of this size can fill the
+            // disk the database and its backups are on.
+            let _ = fs::remove_file(&part);
+            fetched?;
             return Err(laravel::Error::msg(format!(
                 "The model's {name} isn't the file Core expects (its hash differs), so it wasn't kept."
             )));
@@ -295,7 +290,24 @@ async fn download(dir: &Path) -> laravel::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+/// Downloads the model's file `name` into `part`, and returns its SHA-256.
+async fn fetch(name: &str, part: &Path) -> laravel::Result<String> {
+    let mut file = tokio::fs::File::create(part).await?;
+    let mut hash = Sha256::new();
+    let mut chunks = client::get(format!("{SOURCE}/{REVISION}/{name}"))
+        .ensure_successful()
+        .stream()
+        .await?
+        .chunks();
+    while let Some(chunk) = chunks.try_next().await? {
+        hash.update(&chunk);
+        file.write_all(&chunk).await?;
+    }
+    file.sync_all().await?;
+    Ok(hex::encode(hash.finalize()))
+}
+
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
 

@@ -11,7 +11,6 @@ pub struct Search {
     #[validate(required.message("Type something to search for."), max_length(200))]
     q: String,
     /// Only this project's sessions.
-    #[validate(max_length(64))]
     project: Option<String>,
     #[default = 20]
     #[validate(min_value(1), max_value(50))]
@@ -56,10 +55,11 @@ pub async fn search_for_session(
 ) -> laravel::Result<Json<Vec<api::RecordHit>>> {
     // The middleware (`ai_session`) let this session in.
     let id = request.header("x-ainkrad-session").unwrap_or_default();
-    let project = match Session::find(id).await? {
-        Some(session) if !input.everywhere => Some(session.project_id),
-        _ => None,
+    let Some(session) = Session::find(id).await? else {
+        // Deleted since the middleware looked: nothing is its to search.
+        return Ok(Json(Vec::new()));
     };
+    let project = (!input.everywhere).then_some(session.project_id);
     let hits = search::hits(&input.q, project.as_deref(), input.limit).await?;
     Ok(Json(hits))
 }

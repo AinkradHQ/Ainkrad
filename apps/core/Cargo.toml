@@ -48,7 +48,7 @@ sha2 = "0.11"
 ssh-key = { version = "0.6.7", default-features = false, features = ["std", "ecdsa", "ed25519", "getrandom"] }
 # The model's tokenizer, with the pure-Rust regex engine (no C library to build).
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
-tokio = { version = "1", features = ["io-util", "macros", "process", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]
