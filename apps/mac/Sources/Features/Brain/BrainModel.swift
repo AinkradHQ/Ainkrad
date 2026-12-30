@@ -110,7 +110,7 @@ final class BrainModel {
 
     /// The past-session line a memory was saved from is already a memory.
     func saved(_ hit: RecordHit) -> Bool {
-        memories.contains { $0.source?.sessionId == hit.sessionId && $0.source?.seq == hit.seq }
+        stores.memory(savedFrom: hit.seq, in: hit.sessionId) != nil
     }
 
     /// The last six weeks Core counted, oldest first, and this week's count (0 when it has no prompt yet).

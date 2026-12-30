@@ -227,6 +227,11 @@ public final class CoreStores {
 
     public init() {}
 
+    /// The memory saved from the prompt at `seq` of a session ("remember: …", or a line picked from a search).
+    public func memory(savedFrom seq: Int64, in session: String) -> BrainMemory? {
+        memories.records.first { $0.source?.sessionId == session && $0.source?.seq == seq }
+    }
+
     /// The stores, one per kind of record, for loading each on its own.
     enum Part: CaseIterable, Sendable {
         case sessions, projects, runners, logins, github, terminals, hosts, sshKeys, notes, trashedNotes, noteFolders
