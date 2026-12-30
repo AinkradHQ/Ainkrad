@@ -40,7 +40,7 @@ enum DecisionWords {
         switch kind {
         case machine: "Machine for a session"
         case account: "Account for a session"
-        case keep: "Lessons the Brain keeps"
+        case keep: "Lesson to remember"
         default: kinds.first { $0.id == kind }?.title ?? kind
         }
     }
@@ -133,7 +133,9 @@ enum DecisionWords {
         let spot = decision.asked == .spot
         switch decision.kind {
         case keep:
-            return spot ? "Would you have kept “\(subject)”?" : "Keep “\(subject)”?"
+            // The sentence ends in a stop of its own.
+            let sentence = subject.hasSuffix(".") ? String(subject.dropLast()) : subject
+            return spot ? "Would you have kept “\(sentence)”?" : "Keep “\(sentence)”?"
         case machine:
             return spot
                 ? "Which machine would you have picked for “\(subject)”?" : "Which machine should “\(subject)” run on?"
