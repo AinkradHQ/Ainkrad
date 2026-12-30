@@ -233,7 +233,7 @@ async fn the_record_decides_the_same_again(app: Application) {
 }
 
 #[laravel::test]
-async fn kinds_start_at_watch_and_act_only_on_evidence(app: Application) {
+async fn kinds_start_low_and_act_only_on_evidence(app: Application) {
     let (token, _) = paired(&app, Kind::App).await;
     let kinds = app.get("/api/decision-kinds").token(&token).await.json();
     let nothing = json!({ "checked": 0, "right": 0, "at_least": 0, "blind": 0, "spot": 0, "needed": 59, "target": 95, "ready": false });
@@ -242,6 +242,8 @@ async fn kinds_start_at_watch_and_act_only_on_evidence(app: Application) {
         json!([
             { "id": "session.machine", "title": "Which machine an AI Session runs on", "level": "watch", "evidence": nothing, "spot_in": 10 },
             { "id": "session.account", "title": "Which account an AI Session uses", "level": "watch", "evidence": nothing, "spot_in": 10 },
+            // Its pick is a sentence only the person can judge: it starts by asking.
+            { "id": "brain.keep", "title": "Which lessons the Brain keeps", "level": "suggest", "evidence": nothing, "spot_in": 10 },
         ])
     );
     let act = || {

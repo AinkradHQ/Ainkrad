@@ -15,7 +15,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.text("why").nullable();
             table.string("project_id").nullable().index();
             table.foreign(["project_id"]).references("projects", ["id"]).cascade_on_delete();
-            // app, cli or session.
+            // app, cli, session or suggested.
             table.string("via");
             // The prompt it was saved from: a `user` row of `session_updates`.
             table.string("source_session_id").nullable();

@@ -1,6 +1,7 @@
 //! The Brain's memories: the sentences a session is told before its first prompt. Only the
-//! person saves one (in an app, with the CLI, or by typing "remember: …" in a session, see
-//! [`super::remember`]), and a change keeps what was there before, so every one can be undone.
+//! person saves one (in an app, with the CLI, by typing "remember: …" in a session, see
+//! [`super::remember`], or by keeping one the Brain proposed, see [`super::suggest`]), and a
+//! change keeps what was there before, so every one can be undone.
 
 use std::collections::HashMap;
 
@@ -85,6 +86,17 @@ async fn active() -> laravel::Result<Vec<Row>> {
     .await
 }
 
+/// The first `most` memories a session in `project` is told, in that order: each one's id and
+/// sentence.
+pub(super) async fn kept(project: &str, most: usize) -> laravel::Result<Vec<(String, String)>> {
+    let rows = active().await?;
+    Ok((rows.into_iter())
+        .filter(|row| row.project_id.as_deref().is_none_or(|id| id == project))
+        .take(most)
+        .map(|row| (row.id, row.body))
+        .collect())
+}
+
 /// Every memory, with what each said before.
 pub async fn list() -> laravel::Result<Vec<api::Memory>> {
     #[derive(db::FromRow)]
@@ -160,7 +172,7 @@ async fn find(id: &str) -> laravel::Result<Option<api::Memory>> {
 }
 
 /// `text` as one line with its secrets masked. 422 when nothing is left or it is too long.
-fn line(text: &str, what: &str) -> laravel::Result<String> {
+pub(super) fn line(text: &str, what: &str) -> laravel::Result<String> {
     let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let one = Redactor::new().text(&one).into_owned();
     if one.is_empty() {

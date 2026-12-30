@@ -36,14 +36,18 @@ fn key(kind: &Kind) -> String {
     format!("decisions.{}.trust", kind.id)
 }
 
-/// A setting that can't be read is the default: a kind then only watches.
+/// A setting that was never made, or can't be read, is the kind's first level.
 async fn stored(kind: &Kind) -> Trust {
+    let first = || Trust {
+        level: kind.first,
+        ..Trust::default()
+    };
     match settings::get(&key(kind)).await {
-        Ok(Some(value)) => serde_json::from_value(value).unwrap_or_default(),
-        Ok(None) => Trust::default(),
+        Ok(Some(value)) => serde_json::from_value(value).unwrap_or_else(|_| first()),
+        Ok(None) => first(),
         Err(error) => {
             tracing::warn!(kind = kind.id, %error, "couldn't read a decision kind's trust");
-            Trust::default()
+            first()
         }
     }
 }
@@ -120,7 +124,7 @@ pub async fn evidence(kind: &Kind) -> laravel::Result<api::DecisionEvidence> {
         match asked.as_deref() {
             Some("blind") => blind += 1,
             Some("spot") => spot += 1,
-            // A suggestion the person changed.
+            // A suggestion the person changed, or one whose pick they judged.
             _ => {}
         }
     }
@@ -135,7 +139,7 @@ pub async fn evidence(kind: &Kind) -> laravel::Result<api::DecisionEvidence> {
         spot,
         needed: NEEDED,
         target: TARGET,
-        ready: checked >= NEEDED && bound >= TARGET,
+        ready: kind.alone && checked >= NEEDED && bound >= TARGET,
     })
 }
 
@@ -161,8 +165,10 @@ pub async fn kinds() -> laravel::Result<Vec<api::DecisionKind>> {
 
 /// Sets the level of the kind `id`. Acting needs the evidence for it.
 pub async fn set_level(id: &str, level: Level) -> laravel::Result<api::DecisionKind> {
-    let kind = (KINDS.into_iter().find(|kind| kind.id == id))
-        .ok_or_else(|| problem(404, "There is no such kind of decision."))?;
+    let kind = super::kind(id).ok_or_else(|| problem(404, "There is no such kind of decision."))?;
+    if level == Level::Act && !kind.alone {
+        return Err(problem(422, "It always asks you for now."));
+    }
     if level == Level::Act && !evidence(kind).await?.ready {
         return Err(problem(
             422,

@@ -12,7 +12,7 @@ use serde_json::Value;
 
 #[path = "support/sessions.rs"]
 mod sessions;
-use sessions::{Socket, linked, next, paired, project, start, up};
+use sessions::{Socket, linked, next, paired, project, said, start, turn_end, typed};
 
 async fn memories(app: &Application, token: &str) -> Vec<Value> {
     let listed = app.get("/api/brain/memories").token(token).await;
@@ -25,27 +25,6 @@ async fn remember(app: &Application, token: &str, body: Value) -> Value {
     let saved = (app.post("/api/brain/memories").token(token).json(body)).await;
     saved.assert_created();
     saved.json()
-}
-
-/// Streams `rows` as the session's next rows, from `first`, and reads Core's ack.
-async fn said(machine: &mut Socket, session: &str, first: u64, rows: &[Value]) {
-    let events: Vec<Value> = (rows.iter().zip(first..))
-        .map(|(row, seq)| json!({ "seq": seq, "at": laravel::now().timestamp(), "kind": row["kind"], "data": row["data"] }))
-        .collect();
-    up(
-        machine,
-        json!({ "t": "session.events", "session_id": session, "events": events }),
-    )
-    .await;
-    assert!(matches!(next(machine).await, Down::Ack(_)));
-}
-
-fn typed(text: &str) -> Value {
-    json!({ "kind": "user", "data": { "text": text } })
-}
-
-fn turn_end() -> Value {
-    json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn" } })
 }
 
 /// Sends `text` as the session's next prompt, as an app does; the machine reports it back at

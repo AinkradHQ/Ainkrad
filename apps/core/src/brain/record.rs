@@ -33,9 +33,9 @@ const BATCH: i64 = 16;
 /// How close (cosine distance) a typed row must be to an earlier session's to say the same again.
 /// Two messages are nearer than a search and a message (`search::FAR`): on the same turns,
 /// rewordings of one instruction were within this, different instructions beyond.
-const SAME: f64 = 0.07;
+pub(super) const SAME: f64 = 0.07;
 /// The fewest words of a typed row that can repeat another: "yes" and "go ahead" repeat nothing.
-const WORDS: usize = 5;
+pub(super) const WORDS: usize = 5;
 /// One pass at a time gives rows their vectors, so two never do the same rows.
 static READING: Mutex<()> = Mutex::const_new(());
 
@@ -111,7 +111,8 @@ struct Behind {
 
 /// Indexes every session with a finished turn the record doesn't hold yet (the ones from before
 /// the record existed, and any whose indexing failed), then starts the model if it isn't ready
-/// and gives the rows that wait for it their vectors.
+/// and gives the rows that wait for it their vectors. Last, the typed ones among them are looked
+/// at for lessons to propose ([`super::suggest`]).
 // ponytail: finds the sessions behind by reading every turn end in `session_updates`. Keep each
 // session's last turn end on its row too if this ever shows up in a profile.
 pub async fn catch_up() -> laravel::Result<()> {
@@ -131,7 +132,8 @@ pub async fn catch_up() -> laravel::Result<()> {
         }
     }
     meaning::start().await?;
-    read().await
+    read().await?;
+    super::suggest::pass().await
 }
 
 /// Where in `rows` the last turn that finished ends: what is before it is ready to index.
@@ -277,13 +279,6 @@ pub async fn read() -> laravel::Result<()> {
         for (row, vector) in rows.iter().zip(model.passages(texts).await?) {
             let (session_id, seq, origin, at) = (&row.session_id, row.seq, &row.origin, row.at);
             let vector = literal(&vector);
-            db::query!(
-                "INSERT INTO brain_meaning (session_id, seq, origin, model, embedding)
-                 VALUES ({session_id}, {seq}, {origin}, {name}, {vector}::halfvec)
-                 ON CONFLICT (session_id, seq, origin) DO UPDATE SET model = EXCLUDED.model, embedding = EXCLUDED.embedding"
-            )
-            .statement()
-            .await?;
             // ponytail: an exact scan of every typed row for each new one, like the search. Give
             // `brain_meaning.embedding` an HNSW index once the record is large enough for this to show.
             if row.origin == "typed" && row.body.split_whitespace().count() >= WORDS {
@@ -301,6 +296,15 @@ pub async fn read() -> laravel::Result<()> {
                 .update()
                 .await?;
             }
+            // The vector last: a row that has one is looked at for a suggestion at once
+            // (`suggest::pass`), and by then whether it repeats must be known.
+            db::query!(
+                "INSERT INTO brain_meaning (session_id, seq, origin, model, embedding)
+                 VALUES ({session_id}, {seq}, {origin}, {name}, {vector}::halfvec)
+                 ON CONFLICT (session_id, seq, origin) DO UPDATE SET model = EXCLUDED.model, embedding = EXCLUDED.embedding"
+            )
+            .statement()
+            .await?;
         }
     }
 }

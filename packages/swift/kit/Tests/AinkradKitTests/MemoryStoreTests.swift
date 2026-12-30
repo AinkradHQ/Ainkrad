@@ -39,7 +39,8 @@ struct MemoryStoreTests {
         #expect(stores.memory(savedFrom: 7, in: "ses_1") == nil)
     }
 
-    @Test func aChangedMemoryLoadsTheListAgain() {
+    @Test func aChangedMemoryOrSuggestionLoadsItsListAgain() {
         #expect(CoreStores.Part.reloaded(by: "memory.changed") == [.memories])
+        #expect(CoreStores.Part.reloaded(by: "suggestion.changed") == [.suggestions])
     }
 }

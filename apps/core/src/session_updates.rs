@@ -131,7 +131,8 @@ pub async fn ingest(
         if said {
             let recorded = async {
                 crate::brain::record::index(&id).await?;
-                crate::brain::record::read().await
+                crate::brain::record::read().await?;
+                crate::brain::suggest::pass().await
             };
             if let Err(error) = recorded.await {
                 tracing::warn!(session = %id, %error, "couldn't index a turn for the record");
