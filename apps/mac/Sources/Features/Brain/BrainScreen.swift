@@ -57,8 +57,12 @@ struct BrainScreen: View {
             press.modifiers.held.isEmpty ? key { selected.map(model.delete) } : .ignored
         }
         .onKeyPress(characters: .letters, phases: .down) { press in
-            guard press.modifiers.held.isEmpty, press.characters.lowercased() == BrainKey.edit else { return .ignored }
-            return key { selected.map(model.edit) }
+            guard press.modifiers.held.isEmpty else { return .ignored }
+            switch press.characters.lowercased() {
+            case BrainKey.edit: return key { selected.map(model.edit) }
+            case BrainKey.confirm: return key { selected.map(model.stillHolds) }
+            default: return .ignored
+            }
         }
         .coreEscape(active: focused) {
             if model.editing != nil {
@@ -133,6 +137,8 @@ enum BrainKey {
     /// Plain keys on the selected memory.
     static let edit = "e"
     static let editKeys = "E"
+    static let confirm = "c"
+    static let confirmKeys = "C"
     static let deleteKeys = "⌫"
 }
 

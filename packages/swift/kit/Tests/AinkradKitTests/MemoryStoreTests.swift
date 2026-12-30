@@ -11,7 +11,8 @@ struct MemoryStoreTests {
     ) -> BrainMemory {
         let at = Date(timeIntervalSince1970: 1_800_000_000 + minute * 60)
         return BrainMemory(
-            id: id, kind: kind, body: id, projectId: project, via: .app, given: 0, createdAt: at, updatedAt: at)
+            id: id, kind: kind, body: id, projectId: project, via: .app, given: 0, confirmed: 0, createdAt: at,
+            updatedAt: at)
     }
 
     @Test func memoriesAreListedAsASessionIsToldThem() {

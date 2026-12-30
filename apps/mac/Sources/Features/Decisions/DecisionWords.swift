@@ -83,9 +83,13 @@ enum DecisionWords {
         return suggestion.source.map { "\(what) in “\($0.sessionTitle)”" } ?? what
     }
 
-    /// The person's own reason and the memory it would replace, when there is either.
+    /// The person's own reason and the memory it would replace, or be told in place of in its project, when there
+    /// is any.
     static func detail(of suggestion: BrainSuggestion) -> String? {
-        let lines = [suggestion.why.map { "Why: \($0)" }, suggestion.replaces.map { "Replaces “\($0)”" }]
+        let lines = [
+            suggestion.why.map { "Why: \($0)" }, suggestion.replaces.map { "Replaces “\($0)”" },
+            suggestion.insteadOf.map { "Here, in place of “\($0)”, which every other project is still told" },
+        ]
         return lines.allSatisfy { $0 == nil } ? nil : lines.compactMap(\.self).joined(separator: "\n")
     }
 

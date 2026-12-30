@@ -39,13 +39,18 @@ struct MemoriesIsland: View {
         }
     }
 
-    /// Who is told these, and in what order.
+    /// How many an agent's change put in doubt, first so a narrow window still shows it; then who is told these, and
+    /// in what order.
     private var line: String {
-        guard model.place != nil else { return "Told to every AI Session first." }
         let everywhere = model.memories(in: nil).count
-        return everywhere == 0
-            ? "Told to AI Sessions here, in this order."
-            : "Told after the \(everywhere) from Everywhere, in this order."
+        let told =
+            model.place == nil
+            ? "Told to every AI Session first."
+            : everywhere == 0
+                ? "Told to AI Sessions here, in this order."
+                : "Told after the \(everywhere) from Everywhere, in this order."
+        let doubted = model.memories(in: model.place).count { $0.recheck != nil }
+        return doubted == 0 ? told : "\(doubted) \(doubted == 1 ? "needs" : "need") a recheck. \(told)"
     }
 
     private func empty(all: [BrainMemory]) -> some View {
@@ -162,6 +167,8 @@ struct MemoryRow: View {
                     .accessibilityHint(open ? "Hides its details" : "Shows its reason, source and history")
                     if hovering || selected {
                         actions
+                    } else if memory.recheck != nil {
+                        StateBadge(BrainWords.recheck, tone: .caution)
                     } else {
                         Text(BrainWords.use(of: memory)).coreFont(size: MacTextSize.detail)
                             .foregroundStyle(GlassInk.tertiary).monospacedDigit().lineLimit(1)
@@ -174,7 +181,8 @@ struct MemoryRow: View {
         .background(open ? GlassInk.well : selected || hovering ? GlassInk.dim : .clear, in: coreShape(Radius.row))
         .onHover { hovering = $0 }
         .coreContextMenu {
-            [
+            let confirm = CoreDropdownItem("Confirm", symbol: "checkmark") { model.stillHolds(memory) }
+            return (memory.recheck == nil ? [] : [confirm]) + [
                 CoreDropdownItem("Edit", symbol: "pencil") { model.edit(memory) },
                 CoreDropdownItem("Delete", symbol: "trash", destructive: true) { model.delete(memory) },
             ]
@@ -183,6 +191,12 @@ struct MemoryRow: View {
 
     private var actions: some View {
         HStack(spacing: Space.s1) {
+            if memory.recheck != nil {
+                Button("Confirm") { model.stillHolds(memory) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .environment(\.coreKeycap, BrainKey.confirmKeys)
+                    .help("Say it still holds. AI Sessions are told it as a fact again.")
+            }
             Button("Edit") { model.edit(memory) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                 .environment(\.coreKeycap, BrainKey.editKeys)
@@ -228,7 +242,14 @@ private struct MemoryDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
+            if let recheck = memory.recheck {
+                fact(BrainWords.recheck, BrainWords.doubt(recheck))
+            }
             if let why = memory.why { fact("Why", why) }
+            if let other = memory.insteadOf {
+                fact(
+                    "In place of", "“\(other)” from \(BrainWords.everywhere), which every other project is still told.")
+            }
             HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
                 fact("Source", "\(BrainWords.source(of: memory)), \(BrainWords.day(memory.createdAt))")
                 if let source = memory.source {
@@ -274,8 +295,9 @@ private struct MemoryDetail: View {
     }
 
     private var use: String {
-        guard let last = memory.lastGivenAt else { return "No AI Session was told it yet." }
-        return "\(BrainWords.use(of: memory)), last on \(BrainWords.day(last))."
+        let given = memory.lastGivenAt.map { "\(BrainWords.use(of: memory)), last on \(BrainWords.day($0))." }
+        return [given ?? "No AI Session was told it yet.", BrainWords.confirmed(memory)].compactMap(\.self)
+            .joined(separator: " ")
     }
 
     private func fact(_ label: String, _ text: String) -> some View {
