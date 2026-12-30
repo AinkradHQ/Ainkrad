@@ -1,5 +1,6 @@
 pub mod autonomy;
 pub mod backups;
+pub mod brain_record;
 pub mod decision_answers;
 pub mod decision_kinds;
 pub mod decisions;

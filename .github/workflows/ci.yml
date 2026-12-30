@@ -173,7 +173,7 @@ jobs:
             config/rust
 
       # Core's backups run pg_dump, pg_restore and psql: the same major version as the Postgres
-      # `scripts/run.sh db` starts (postgres:17), from the PostgreSQL apt repository.
+      # `scripts/run.sh db` starts (pgvector/pgvector:pg17), from the PostgreSQL apt repository.
       - name: Install the PostgreSQL 17 client tools
         run: |
           sudo apt-get update

@@ -21,6 +21,11 @@ ainkrad-protocol = { path = "../../packages/rust/protocol" }
 ainkrad-update = { path = "../../packages/rust/update" }
 # The machine link is a raw WebSocket (spike M0-5); the framework serves axum handlers.
 axum = { version = "0.8", features = ["ws"] }
+# The Brain's local model (brain/meaning.rs): multilingual-e5-small, run in pure Rust so Core links
+# on any Linux the release builds for (ONNX Runtime's prebuilt library needs glibc 2.38).
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+candle-transformers = "0.11.1"
 futures-util = "0.3"
 hex = "0.4"
 # Upgrade on purpose, one version at a time, reading the bundled UPGRADE.md.
@@ -30,6 +35,8 @@ mdns-sd = "0.13"
 mimalloc = "0.1"
 # backups: the database password goes to pg_dump and psql through PGPASSWORD, decoded.
 percent-encoding = "2"
+# The model's own two threads.
+rayon = "1"
 # Reading an agent's refusal for a usage limit (login_switch.rs).
 regex = "1"
 # Lore: snippets are cut on grapheme boundaries.
@@ -39,7 +46,9 @@ serde_json = "1"
 sha2 = "0.11"
 # Hosts: ed25519 keys made here, and OpenSSH private keys read for their public half.
 ssh-key = { version = "0.6.7", default-features = false, features = ["std", "ecdsa", "ed25519", "getrandom"] }
-tokio = { version = "1", features = ["io-util", "macros", "process", "sync", "time"] }
+# The model's tokenizer, with the pure-Rust regex engine (no C library to build).
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]
@@ -62,3 +71,23 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The Brain's model does its arithmetic in these. Optimized in debug builds too: without it,
+# reading one message takes seconds and `ak dev` crawls through a backlog.
+[profile.dev.package.candle-core]
+opt-level = 3
+
+[profile.dev.package.candle-nn]
+opt-level = 3
+
+[profile.dev.package.candle-transformers]
+opt-level = 3
+
+[profile.dev.package.gemm-common]
+opt-level = 3
+
+[profile.dev.package.gemm-f32]
+opt-level = 3
+
+[profile.dev.package.pulp]
+opt-level = 3

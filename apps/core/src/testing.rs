@@ -17,6 +17,8 @@ pub fn configure() -> ApplicationBuilder {
             ("BACKUP_HOUR", "99"),
             // No daily look for a release either; tests that look name their own address.
             ("UPDATES_URL", ""),
+            // No model download: the stand-in that needs none (`brain::meaning`).
+            ("BRAIN_MODEL", "words"),
             (
                 "PG_RESTORE",
                 concat!(

@@ -382,6 +382,8 @@ pass "a new host key is asked in the terminal; the stored password logs in after
 
 # shellcheck source=e2e/lore.sh
 . "$(dirname "${BASH_SOURCE[0]}")/e2e/lore.sh"
+# shellcheck source=e2e/brain.sh
+. "$(dirname "${BASH_SOURCE[0]}")/e2e/brain.sh"
 # shellcheck source=e2e/backups.sh
 . "$(dirname "${BASH_SOURCE[0]}")/e2e/backups.sh"
 

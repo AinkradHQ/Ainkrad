@@ -4,7 +4,9 @@ use std::sync::LazyLock;
 
 use clap::{Parser, Subcommand};
 
+mod brain;
 mod server;
+pub use brain::BrainCommand;
 pub use server::CoreCommand;
 
 /// This `ainkrad`'s build, like `0.1.0 (9a14039f2c1b)`: `ak` sets the commit for every build.
@@ -203,6 +205,9 @@ pub enum Command {
     /// Show, add or open today's Lore note.
     #[command(subcommand, display_order = 33)]
     Note(NoteCommand),
+    /// Search what was said in AI Sessions, and see how much Core keeps of them.
+    #[command(subcommand, display_order = 34)]
+    Brain(BrainCommand),
     /// List machines, online or not, with the agents ready on each.
     #[command(display_order = 31)]
     Machines,

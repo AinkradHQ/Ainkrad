@@ -1,0 +1,10 @@
+//! The Brain: what Core keeps of AI Sessions to learn from. For now the record, the search over
+//! everything said in them, by its words and (with the local model, `meaning`) by what was meant.
+//!
+//! Privacy rule: the record is the owner's own words and their agents' answers. Never log a row's
+//! body or a search query; log session ids only.
+
+pub mod meaning;
+pub mod pasted;
+pub mod record;
+pub mod search;

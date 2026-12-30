@@ -5,7 +5,12 @@ import Foundation
 /// back to a sensible one, so a person can just type and press Return.
 @MainActor
 struct SessionDraft {
-    var text = ""
+    /// The words, and what was pasted into them.
+    var prompt = PromptDraft()
+    var text: String {
+        get { prompt.text }
+        set { prompt.text = newValue }
+    }
     var project: String?
     /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?

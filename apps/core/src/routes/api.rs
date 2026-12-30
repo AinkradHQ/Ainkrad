@@ -4,8 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    autonomy, backups, decision_answers, decision_kinds, decisions, devices, events, github,
-    health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
+    autonomy, backups, brain_record, decision_answers, decision_kinds, decisions, devices, events,
+    github, health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
     lore_settings, me, pair, project_page, project_repos, projects, runners, session_actions,
     session_history, sessions, ssh_keys, terminals, updates,
 };
@@ -41,6 +41,8 @@ pub fn routes(route: &mut Router) {
             route.get("/devices", devices::index);
             route.patch("/devices/{device}", devices::update);
             route.delete("/devices/{device}", devices::destroy);
+            route.get("/brain", brain_record::show);
+            route.get("/brain/record", brain_record::search);
             route.get("/decisions", decisions::index);
             route.post("/decisions/{id}/answer", decision_answers::store);
             route.get("/autonomy", autonomy::show);
@@ -182,8 +184,10 @@ pub fn routes(route: &mut Router) {
                 .middleware(Timeout::none());
             route.post("/runner/logins", logins::store);
             route.put("/runner/logins/{id}", logins::runner_update);
-            // AI access: only what an AI Session's notes tools need, the same handlers as the app's.
+            // AI access: only what an AI Session's tools need, the notes ones through the same
+            // handlers as the app's.
             route.middleware(ai_session).group(|route| {
+                route.get("/runner/brain/record", brain_record::search_for_session);
                 route.get("/runner/lore/folders", lore_folders::index);
                 route.get("/runner/lore/search", lore_pages::search);
                 route

@@ -40,6 +40,9 @@ key="$(key_now)"
 [ -z "$(sh_ 'ls -d /home/admin/.ainkrad-deploy.* 2>/dev/null || true')" ] || fail "deploy left its folder"
 sh_ 'ps -o user= -C ainkrad-core' | grep -qx ainkrad || fail "Core doesn't run as its user"
 sh_ 'ss -ltnH "sport = :7420"' | grep -q '127.0.0.1:7420' || fail "Core listens beyond this server"
+# pgvector: the install adds the extension as Postgres's superuser, then Core's own role makes its table.
+vectors() { [ "$(on runuser -u postgres -- psql -tAc "select count(*) from pg_extension e, pg_tables t where e.extname = 'vector' and t.tablename = 'brain_meaning'" ainkrad)" = 1 ]; }
+until_ 30 vectors || fail "no pgvector table for the Brain: $(on journalctl -u ainkrad-core --no-pager -n 20)"
 pass "$(tail -n +1 "$T/install.out" | grep 'is up at')"
 
 step "3. pair, store a password, and use the live connections through Caddy"
@@ -113,6 +116,8 @@ health >/dev/null || fail "the old Core isn't back"
 saved="$(grep -oE 'core restore /[^ ]+\.dump' "$T/migrated.out" | cut -d' ' -f3)"
 on ainkrad core restore "$saved" --yes > "$T/restore.out" 2>&1 || fail "the restore failed: $(cat "$T/restore.out")"
 [ "$(migrations)" = "$had" ] && [ "$(hosts)" = 2 ] || fail "the database isn't as it was"
+# Dropping the database's schema dropped pgvector with it; the restore put it back, and Core its table.
+until_ 30 vectors || fail "pgvector didn't come back after the restore"
 pass "restored from $saved"
 
 step "10. uninstall keeps the data; a new install finds it"
