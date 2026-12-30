@@ -136,7 +136,7 @@ enum DecisionWords {
         case keep:
             // The sentence ends in a stop of its own.
             let sentence = subject.hasSuffix(".") ? String(subject.dropLast()) : subject
-            return spot ? "Would you have kept “\(sentence)”?" : "Keep “\(sentence)”?"
+            return "Keep “\(sentence)”?"
         case machine:
             return spot
                 ? "Which machine would you have picked for “\(subject)”?" : "Which machine should “\(subject)” run on?"
@@ -193,10 +193,6 @@ enum DecisionWords {
     private static func whyKept(_ decision: CoreDecision) -> String {
         if let refused = decision.candidates.first(where: { $0.id == keepOption })?.rejected { return "\(refused)." }
         guard let answer = decision.answer else { return "It reads as an instruction that lasts." }
-        if decision.asked == .spot {
-            return answer == decision.pick
-                ? "You would have kept it too." : "Ainkrad kept it; you would have skipped it."
-        }
         return answer == keepOption ? "You kept it." : "You skipped it. It isn’t proposed again."
     }
 

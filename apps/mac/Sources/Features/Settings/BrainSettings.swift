@@ -13,7 +13,6 @@ struct BrainSettings: View {
 
     /// The turns a day on offer; one Core holds that isn't among them is offered too.
     private static let turns = [10, 20, 40, 80, 160, 320]
-    private static let field = Space.s8 * 9
 
     var body: some View {
         let writer = brain.writer
@@ -27,17 +26,17 @@ struct BrainSettings: View {
                     + "Without one, nothing is proposed."
             ) {
                 CoreTextField("", placeholder: "https://openrouter.ai/api/v1", text: $address)
-                    .frame(width: Self.field).accessibilityLabel("Address")
+                    .frame(width: SettingsControl.field).accessibilityLabel("Address")
             }
             CoreSettingLine("Model", sub: "Its name, as that server calls it.") {
                 CoreTextField("", placeholder: "anthropic/claude-haiku-5.5", text: $model)
-                    .frame(width: Self.field).accessibilityLabel("Model")
+                    .frame(width: SettingsControl.field).accessibilityLabel("Model")
             }
             CoreSettingLine("Key", sub: "Kept encrypted in your Core and never shown again.") {
                 CoreSecureField(
                     "", placeholder: writer?.keySet == true ? "Saved — type to change" : "None", text: $key
                 )
-                .frame(width: Self.field).accessibilityLabel("Key")
+                .frame(width: SettingsControl.field).accessibilityLabel("Key")
             }
             CoreSettingLine("Turns a day", sub: "The most turns it is given in one day.") {
                 CoreSelect(

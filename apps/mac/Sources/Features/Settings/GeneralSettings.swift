@@ -116,7 +116,7 @@ private struct ThisCoreSection: View {
                 )
                 .focused(by: $nameFocused)
                 .onSubmit(save)
-                .frame(maxWidth: Space.s8 * 9)
+                .frame(maxWidth: SettingsControl.field)
                 .accessibilityLabel("This Mac's name")
                 Spacer(minLength: Space.s2)
                 Button("Cancel") { renaming = nil }.buttonStyle(CoreButtonStyle(.plain))
