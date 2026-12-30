@@ -394,6 +394,7 @@ async fn saves_at_once_each_land_whole() {
         state: SessionState::Waiting,
         notes: false,
         brief: None,
+        told: false,
     };
     let logs = Logs::default();
     std::thread::scope(|scope| {
@@ -452,6 +453,7 @@ async fn an_ack_never_undoes_a_state_saved_meanwhile() {
         },
         notes: false,
         brief: None,
+        told: false,
     };
     // Rows the acks rewrite: the longer that write, the wider the window an old copy could slip through.
     let long = "x".repeat(4096);
@@ -513,6 +515,7 @@ async fn a_failed_session_stays_failed_after_a_restart() {
                 state: SessionState::Asking,
                 notes: false,
                 brief: None,
+                told: false,
             },
         );
         outbox.push(

@@ -400,6 +400,7 @@ impl Session {
                 }
                 Err(stop) => return Err(stop),
             };
+            self.meta.told |= brief.is_some();
             let stop_reason = result["stopReason"]
                 .as_str()
                 .unwrap_or("end_turn")
@@ -448,60 +449,6 @@ impl Session {
                 Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
                 Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
             }
-        }
-    }
-
-    /// Sends a request and waits for its answer, taking everything else on the way.
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value, Stop> {
-        let id = self
-            .agent
-            .request(method, params)
-            .await
-            .map_err(|e| Stop::Failed(format!("The agent stopped: {e}")))?;
-        loop {
-            match self.hear().await {
-                Heard::Core(None) => return Err(Stop::Ended),
-                Heard::Core(Some(Command::Prompt(turn))) => self.queued.push_back(turn),
-                Heard::Core(Some(command)) => self.command(command).await,
-                Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
-                Heard::Agent(Some(msg)) if msg.get("method").is_none() && msg["id"] == id => {
-                    let Some(error) = msg.get("error") else {
-                        return Ok(msg["result"].clone());
-                    };
-                    let said = error["message"].as_str().unwrap_or("no reason given");
-                    // What it says about a limit is often only in the data.
-                    let said = match error.get("data") {
-                        Some(data) if !data.is_null() => format!("{said} {data}"),
-                        _ => said.to_owned(),
-                    };
-                    let login = (self.written.as_ref())
-                        .and_then(crate::logins::Written::id)
-                        .map(|id| LoginId::from(id.to_owned()));
-                    return Err(match method {
-                        "session/prompt" => Stop::Refused { error: said, login },
-                        "session/new" | "session/load" => Stop::Refused {
-                            error: format!("The agent refused {method}: {said}"),
-                            login,
-                        },
-                        _ => Stop::Failed(format!("The agent refused {method}: {said}")),
-                    });
-                }
-                Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
-            }
-        }
-    }
-
-    async fn reply(&mut self, id: Value, result: Value) {
-        let _ = self
-            .agent
-            .write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
-            .await;
-    }
-
-    async fn hear(&mut self) -> Heard {
-        tokio::select! {
-            msg = self.agent.from.recv() => Heard::Agent(msg),
-            command = self.commands.recv() => Heard::Core(command),
         }
     }
 

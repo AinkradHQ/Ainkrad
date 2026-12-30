@@ -220,7 +220,8 @@ pub(super) async fn resume(
             brief: meta.brief.clone(),
         };
         let queued = std::mem::take(&mut pending);
-        match serve(Arc::clone(&shared), start, commands, prompt.images, queued).await {
+        let turns = (prompt.images, queued);
+        match serve(Arc::clone(&shared), start, commands, turns, meta.told).await {
             Some(((parked, still), switch, left)) => {
                 (meta, commands, login, pending) = (parked, still, switch, left);
             }
@@ -236,14 +237,9 @@ pub(super) async fn run(
     images: Vec<Value>,
 ) {
     let id = start.session_id.clone();
-    if let Some(((meta, commands), login, pending)) = serve(
-        Arc::clone(&shared),
-        start,
-        commands,
-        images,
-        VecDeque::new(),
-    )
-    .await
+    let turns = (images, VecDeque::new());
+    if let Some(((meta, commands), login, pending)) =
+        serve(Arc::clone(&shared), start, commands, turns, false).await
     {
         resume(shared, id, meta, commands, login, pending).await;
     }
@@ -251,17 +247,18 @@ pub(super) async fn run(
 
 /// Runs the agent while the session holds a slot. Returns what resuming needs when it gave the
 /// slot up while idle, or stopped its agent to switch accounts (with that account); nothing once
-/// it ended or failed.
+/// it ended or failed. `turns`: the first prompt's images, and the prompts queued behind it.
+/// `told`: its agent was told the Brain's page already (`Meta::told`).
 async fn serve(
     shared: Arc<Shared>,
     start: SessionStart,
     commands: mpsc::UnboundedReceiver<Command>,
-    images: Vec<Value>,
-    queued: VecDeque<Turn>,
+    (images, queued): (Vec<Value>, VecDeque<Turn>),
+    told: bool,
 ) -> Option<(Parked, Option<Login>, VecDeque<Turn>)> {
     let id = start.session_id.clone();
     let _slot = shared.slot().await;
-    let mut session = match Session::open(Arc::clone(&shared), &start, commands).await {
+    let mut session = match Session::open(Arc::clone(&shared), &start, commands, told).await {
         Ok(session) => session,
         // It couldn't start because the machine is stopping: it resumes at the next start.
         Err(_) if crate::session::stopping() => return None,

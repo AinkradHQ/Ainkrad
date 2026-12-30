@@ -21,6 +21,7 @@ impl Session {
         shared: Arc<Shared>,
         start: &SessionStart,
         commands: mpsc::UnboundedReceiver<Command>,
+        told: bool,
     ) -> Result<Self, Stop> {
         let Some(config) = shared.config.agents.get(&start.agent).cloned() else {
             return Err(Stop::Failed(format!(
@@ -97,6 +98,7 @@ impl Session {
             state: SessionState::Working,
             notes: start.notes,
             brief: start.brief.clone(),
+            told,
         };
         let mut session = Self {
             id: start.session_id.clone(),
@@ -168,9 +170,11 @@ impl Session {
             Some(Resume { acp_session_id }) if resumable => {
                 let mut params = cwd;
                 params["sessionId"] = json!(acp_session_id);
-                // ponytail: a reloaded session counts as told. One whose first prompt was refused and
-                // that then moved to another account isn't; keep "told" with the session's state if
-                // that is ever seen.
+                // Reloaded before the agent took its first prompt (refused, then moved to another
+                // account): it still has to be told.
+                if !told {
+                    session.brief.clone_from(&start.brief);
+                }
                 session.loading = true;
                 let loaded = session.call("session/load", params).await?;
                 session.loading = false;
@@ -180,7 +184,8 @@ impl Session {
             }
             resume => {
                 let new = session.call("session/new", cwd).await?;
-                // A new agent session knows nothing yet; a reloaded one was told in its first prompt.
+                // A new agent session knows nothing yet, whatever the one before it was told.
+                session.meta.told = false;
                 session.brief.clone_from(&start.brief);
                 offered = mode_ids(&new);
                 session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
