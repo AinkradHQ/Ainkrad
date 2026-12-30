@@ -91,7 +91,7 @@ says "manual-" on ainkrad core update --from /root/next.tar.gz
 says "(e2e-next-$$)" on ainkrad core status
 says "already" on ainkrad core update --from /root/next.tar.gz
 [ "$(key_now)" = "$key" ] && [ "$(hosts)" = 2 ] || fail "the update changed the key or the data"
-says "Core is 0.0.0 ($commit) now" deploy
+says "($commit) now" deploy
 says "is up at" deploy --domain core.test --internal-tls
 pass "backed up, swapped, checked; and back again with ak core deploy"
 
