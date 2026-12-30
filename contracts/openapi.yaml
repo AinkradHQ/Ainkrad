@@ -2301,8 +2301,8 @@ paths:
       tags: [Lore]
       summary: Change Lore's settings; only the fields sent change
       description: |
-        `ai_access` off: sessions started from now on get no notes tools, and every `/runner/lore/*` call is refused
-        with 403 at once, sessions already running included.
+        `ai_access` off: sessions started from now on get no notes tools, and every `/runner/lore/*` and
+        `/runner/brain/*` call is refused with 403 at once, sessions already running included.
       requestBody:
         required: true
         content:
@@ -3572,7 +3572,7 @@ components:
       type: object
       required: [ai_access]
       properties:
-        ai_access: { type: boolean, description: "AI Sessions can search, read and write notes (the notes tools of `ainkrad mcp`). On by default" }
+        ai_access: { type: boolean, description: "AI Sessions can search, read and write notes and search what was said in past AI Sessions (the tools of `ainkrad mcp`). On by default" }
     NoteHit:
       type: object
       required: [note, snippet, ranges]
@@ -3641,7 +3641,7 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { error: { code: forbidden, message: "The owner turned off notes for AI Sessions." } }
+          example: { error: { code: forbidden, message: "The owner turned off notes and past sessions for AI Sessions." } }
     NotFound:
       description: Not found
       content:

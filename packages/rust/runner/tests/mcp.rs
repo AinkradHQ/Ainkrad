@@ -389,11 +389,14 @@ fn write_checks_its_input_and_core_refusals_are_tool_errors() {
     let (text, failed, _) = use_tool("notes_write", json!({ "body": "x" }), |_, _, _| {
         (
             403,
-            json!({ "error": { "code": "forbidden", "message": "The owner turned off notes for AI Sessions." } }),
+            json!({ "error": { "code": "forbidden", "message": "The owner turned off notes and past sessions for AI Sessions." } }),
         )
     });
     assert!(failed);
-    assert_eq!(text, "The owner turned off notes for AI Sessions.");
+    assert_eq!(
+        text,
+        "The owner turned off notes and past sessions for AI Sessions."
+    );
     let (text, _, _) = use_tool("notes_write", json!({ "body": "x" }), |_, _, _| {
         (
             422,

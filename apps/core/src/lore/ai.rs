@@ -23,7 +23,10 @@ const NAME: usize = 120;
 /// request's saves are named "AI Session · <project>" from here on. 403 otherwise.
 pub async fn admit(machine: &Device, id: &str) -> laravel::Result<()> {
     if !settings::get().await?.ai_access {
-        return Err(problem(403, "The owner turned off notes for AI Sessions."));
+        return Err(problem(
+            403,
+            "The owner turned off notes and past sessions for AI Sessions.",
+        ));
     }
     let session = Session::query()
         .filter(
