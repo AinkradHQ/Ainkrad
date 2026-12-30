@@ -321,7 +321,7 @@ final class ShellModel {
         case .moveToPreviousScreen: moveToScreen(-1)
         case .moveToNewScreen: moveToNewScreen()
         case .settings, .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore,
-            .goDecisions:
+            .goDecisions, .goBrain:
             break
         }
     }
