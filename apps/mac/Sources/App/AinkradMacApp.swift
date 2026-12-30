@@ -13,6 +13,7 @@ struct AinkradMacApp: App {
     @State private var projects: ProjectsModel
     @State private var machines: MachinesModel
     @State private var decisions: DecisionsModel
+    @State private var brain: BrainModel
     @State private var terminals: TerminalsModel
     @State private var hosts: HostsModel
     @State private var lore: LoreModel
@@ -189,6 +190,9 @@ struct AinkradMacApp: App {
         #endif
         let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
         decisions.showToast = { [shell] toast in shell.toast = toast }
+        let brain = BrainModel(stores: account.stores) { [account] in account.connection }
+        brain.showToast = { [shell] toast in shell.toast = toast }
+        brain.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
         account.stores.onEvent = { [weak account, projects, machines, windows, hosts, settingsModel, decisions] event in
             account?.heard(event)
             projects.heard(event)
@@ -231,12 +235,13 @@ struct AinkradMacApp: App {
         #if DEBUG
         DebugSnapshot.listen(
             shell, projects: projects, windows: windows, machines: machines, hosts: hosts,
-            lore: lore, settings: settingsModel, updates: updates)
+            lore: lore, settings: settingsModel, updates: updates, brain: brain)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
         _decisions = State(initialValue: decisions)
+        _brain = State(initialValue: brain)
         _terminals = State(initialValue: terminals)
         _hosts = State(initialValue: hosts)
         _lore = State(initialValue: lore)
@@ -270,6 +275,7 @@ struct AinkradMacApp: App {
                     .environment(projects)
                     .environment(machines)
                     .environment(decisions)
+                    .environment(brain)
                     .environment(terminals)
                     .environment(hosts)
                     .environment(lore)
