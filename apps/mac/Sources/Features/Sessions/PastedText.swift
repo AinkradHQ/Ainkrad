@@ -1,9 +1,30 @@
 import Foundation
 
+/// A prompt while it is written, with what was pasted into it.
+struct PromptDraft: Equatable {
+    /// The words. What the app writes itself (a completed file name, a message tried again) is set here.
+    var text = ""
+    private(set) var pasted = PastedText()
+
+    init(text: String = "", pasted: PastedText = PastedText()) {
+        self.text = text
+        self.pasted = pasted
+    }
+
+    /// `text` as the prompt box edits it: only there can text have been pasted.
+    var edited: String {
+        get { text }
+        set {
+            pasted.note(from: text, to: newValue)
+            text = newValue
+        }
+    }
+}
+
 /// What was pasted into a prompt while it was written. Sent with the prompt, so Core's Brain keeps pasted text (a log,
 /// code, someone else's words) apart from what the person wrote: it only learns rules from typed words.
 struct PastedText: Equatable {
-    /// The fewest characters arriving at one go that count as pasted: typing, completions and dictation add fewer.
+    /// The fewest characters arriving in the prompt box at one go that count as pasted: typing and dictation add fewer.
     // ponytail: judged by size, not read from the clipboard (reading it on every change shows macOS's paste alert).
     // A shorter paste counts as typed, and so does a pasted piece the person edits afterwards.
     static let least = 32

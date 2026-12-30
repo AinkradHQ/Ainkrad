@@ -19,7 +19,7 @@ final class SessionsModel {
             listOver = false
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
-                if let oldValue { clearReply(oldValue) } else { draft.text = "" }
+                if let oldValue { replies[oldValue] = nil } else { draft.prompt = PromptDraft() }
             }
         }
     }
@@ -41,28 +41,21 @@ final class SessionsModel {
     /// The next AI Session, while it is being written on the start screen.
     var draft = SessionDraft()
     /// What is being written to each session, so switching away keeps it.
-    private var replies: [String: String] = [:]
+    private var replies: [String: PromptDraft] = [:]
     /// What is being written to the open session.
     var reply: String {
-        get { selection.flatMap { replies[$0] } ?? "" }
-        set {
-            guard let selection else { return }
-            pastes[selection, default: PastedText()].note(from: replies[selection] ?? "", to: newValue)
-            replies[selection] = newValue
-        }
+        get { selection.flatMap { replies[$0]?.text } ?? "" }
+        set { if let selection { replies[selection, default: PromptDraft()].text = newValue } }
     }
-    /// What was pasted into each session's reply.
-    private var pastes: [String: PastedText] = [:]
-
-    private func clearReply(_ id: String) {
-        replies[id] = nil
-        pastes[id] = nil
+    /// `reply` as the prompt box edits it.
+    var editedReply: String {
+        get { reply }
+        set { if let selection { replies[selection, default: PromptDraft()].edited = newValue } }
     }
 
     /// Puts a message that didn't go out back in its session's box, as it was written.
     private func restore(_ message: PendingMessage, to id: String) {
-        replies[id] = message.text
-        pastes[id] = message.pasted
+        replies[id] = PromptDraft(text: message.text, pasted: message.pasted)
     }
     /// Messages Core accepted that the agent hasn't picked up yet: shown at once, until its own copy arrives.
     private(set) var pending: [String: [PendingMessage]] = [:]
@@ -143,7 +136,7 @@ final class SessionsModel {
         let model = draft.startModel(in: stores)
         let login = draft.loginID(in: stores)
         let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pasted = draft.pasted.ranges(in: prompt)
+        let pasted = draft.prompt.pasted.ranges(in: prompt)
         let body = Operations.CreateSession.Input.Body.JsonPayload(
             projectId: project.id, agent: agent, prompt: prompt, pasted: pasted.isEmpty ? nil : pasted,
             runnerId: runner, branch: nil, mode: mode, model: model
@@ -153,7 +146,7 @@ final class SessionsModel {
             self.stores.sessions.upsert(session)
             self.noteSent(prompt, to: session.id)
             self.selection = session.id
-            self.draft.text = ""
+            self.draft.prompt = PromptDraft()
             SessionAlerts.askOnce()
         }
     }
@@ -163,7 +156,7 @@ final class SessionsModel {
     func sendReply() async {
         guard let id = selection else { return }
         await sendReply(
-            reply, images: attachments[id] ?? [], pasted: pastes[id] ?? PastedText(), to: id, fromDraft: true)
+            reply, images: attachments[id] ?? [], pasted: replies[id]?.pasted ?? PastedText(), to: id, fromDraft: true)
     }
 
     /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its images in the box.
@@ -180,7 +173,7 @@ final class SessionsModel {
         var message = PendingMessage(text: text, images: images, pasted: pasted)
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
             if fromDraft {
-                clearReply(id)
+                replies[id] = nil
                 attachments[id] = nil
             }
             message.queued = true
@@ -219,7 +212,7 @@ final class SessionsModel {
         await send(queued: queued) { core throws(CoreError) in
             _ = try await core.call { try await $0.promptSession(path: .init(id: id), body: .json(body)).accepted }
             if clearsDraft {
-                self.clearReply(id)
+                self.replies[id] = nil
                 if self.attachments[id] == message.images { self.attachments[id] = nil }
             }
             self.noteSent(message.text, to: id)

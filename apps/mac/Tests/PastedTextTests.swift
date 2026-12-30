@@ -44,4 +44,13 @@ struct PastedTextTests {
         pasted.note(from: log + " " + log, to: "")
         #expect(pasted.pieces.isEmpty)
     }
+
+    @Test func onlyWhatThePromptBoxEditsCanBePasted() {
+        var draft = PromptDraft()
+        // A file name the app completed, or a message tried again: long, at one go, and not pasted.
+        draft.text = "@Sources/Features/Sessions/SessionComposer.swift "
+        #expect(draft.pasted.pieces.isEmpty)
+        draft.edited = draft.text + log
+        #expect(draft.pasted.pieces == [log])
+    }
 }
