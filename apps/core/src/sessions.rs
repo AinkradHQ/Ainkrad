@@ -21,6 +21,8 @@ pub struct NewSession {
     pub project: Project,
     pub agent: String,
     pub prompt: String,
+    /// The pasted parts of `prompt`, as the app marked them (`brain::prompts::keep`).
+    pub pasted: Vec<Vec<u64>>,
     pub runner_id: Option<String>,
     pub branch: Option<String>,
     pub mode: Option<String>,
@@ -127,6 +129,8 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
         Ok(session)
     })
     .await?;
+    // Before its start goes out: the machine reports the prompt back, and Core must know it then.
+    crate::brain::prompts::keep(&session.id, &session.prompt, &new.pasted).await;
     // Put to the person: it stays `starting` until they answer ([`decided`]).
     if !(account_waits || machine_waits) {
         start(&hub, &session).await?;

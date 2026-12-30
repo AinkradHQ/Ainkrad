@@ -45,7 +45,7 @@ pub struct Mode {
 
 pub async fn prompt(session: Session, Valid(input): Valid<Prompt>) -> laravel::Result<StatusCode> {
     let pasted = input.pasted.unwrap_or_default();
-    crate::brain::pasted::keep(&session.id, &input.text, &pasted).await;
+    crate::brain::prompts::keep(&session.id, &input.text, &pasted).await;
     session_actions::prompt(session, input.text, input.attachments.unwrap_or_default()).await?;
     Ok(StatusCode::ACCEPTED)
 }

@@ -184,6 +184,7 @@ pub async fn store(
         project,
         agent: input.agent,
         prompt: input.prompt,
+        pasted: input.pasted.unwrap_or_default(),
         runner_id: input.runner_id,
         branch: input.branch,
         mode: input.mode,
@@ -196,8 +197,6 @@ pub async fn store(
             .collect(),
     })
     .await?;
-    let pasted = input.pasted.unwrap_or_default();
-    crate::brain::pasted::keep(&session.id, &session.prompt, &pasted).await;
     Ok((StatusCode::CREATED, Json(session.to_api())))
 }
 

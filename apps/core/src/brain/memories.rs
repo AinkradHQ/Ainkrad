@@ -223,19 +223,17 @@ async fn set_deleted(id: &str, deleted: bool) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Whether a memory that says `body` is kept for that place already (`project` empty for every
-/// project). It spares the person a second copy when they save; it is no rule of the table.
-async fn kept(body: &str, project: &str) -> laravel::Result<bool> {
-    let kept = db::query!(
-        "SELECT count(*) FROM memories
-         WHERE deleted_at IS NULL AND lower(body) = lower({body}) AND COALESCE(project_id, '') = {project}"
-    )
-    .scalar::<i64>()
-    .await?;
-    Ok(kept.unwrap_or_default() > 0)
+/// A change the table refused because the sentence is kept for that place already (the
+/// `memories_said_once` index), said as that: 409.
+fn twice(error: laravel::Error) -> laravel::Error {
+    match db::is_unique_violation(&error) {
+        true => problem(409, "That memory is saved already."),
+        false => error,
+    }
 }
 
 /// Saves a memory. The next session that starts is told it. 409 for one that is kept already.
+/// So are [`replace`] and [`undo`], when they would make a second copy.
 pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
     let body = line(&draft.body, "the memory")?;
     let why = reason(draft.why)?.unwrap_or_default();
@@ -245,9 +243,6 @@ pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
     let (session, seq) = draft.source.unwrap_or_default();
     let seq = seq as i64;
     db::transaction(async |_| {
-        if kept(&body, &project).await? {
-            return Err(problem(409, "That memory is saved already."));
-        }
         db::query!(
             "INSERT INTO memories (id, kind, body, why, project_id, via, source_session_id, source_seq, created_at, updated_at)
              VALUES ({id}, {kind}, {body}, NULLIF({why}, ''), NULLIF({project}, ''), {via}, NULLIF({session}, ''),
@@ -258,6 +253,7 @@ pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
         logged(&id, "add", None).await
     })
     .await
+    .map_err(twice)
 }
 
 /// Locks the memory `id` and returns what it says now. 404 for one that is gone.
@@ -307,6 +303,7 @@ pub async fn replace(id: &str, edit: Edit) -> laravel::Result<api::MemoryChanged
         logged(id, "replace", Some(&before)).await
     })
     .await
+    .map_err(twice)
 }
 
 /// Deletes the memory `id`: no session is told it again. It can still be undone.
@@ -363,6 +360,7 @@ pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
         told_apps(id, change).await
     })
     .await
+    .map_err(twice)
 }
 
 /// What a session in `project` (or in none) is told before its first prompt, and the memories

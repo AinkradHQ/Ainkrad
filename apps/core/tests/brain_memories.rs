@@ -214,6 +214,36 @@ async fn what_can_t_be_a_memory_is_refused_and_a_secret_is_masked(app: Applicati
         .assert_status(422);
     (app.get("/api/brain/memories").await).assert_status(401);
 
+    // The same sentence for the same place is kept once, however it is reached: with another
+    // case or without its full stop, by a change, or for every project as well as for one.
+    let first = remember(&app, &token, json!({ "body": "Use pnpm." })).await;
+    refused(json!({ "body": "use PNPM" }))
+        .await
+        .assert_status(409);
+    let other = remember(&app, &token, json!({ "body": "Use npm." })).await;
+    let other = format!(
+        "/api/brain/memories/{}",
+        other["memory"]["id"].as_str().unwrap()
+    );
+    let same = app
+        .patch(&other)
+        .token(&token)
+        .json(json!({ "body": "use pnpm!" }));
+    same.await.assert_status(409);
+    let mut said: Vec<Value> = (memories(&app, &token).await.iter())
+        .map(|memory| memory["body"].clone())
+        .collect();
+    said.sort_by_key(Value::to_string);
+    assert_eq!(said, ["Use npm.", "Use pnpm."]);
+    let id = project(&app, &token).await;
+    remember(
+        &app,
+        &token,
+        json!({ "body": "Use pnpm.", "project_id": id }),
+    )
+    .await;
+    assert_eq!(first["memory"]["body"], "Use pnpm.");
+
     let key = format!("ghp_{}", "a1B2c3D4e5".repeat(4).get(..36).unwrap());
     let body = json!({ "body": format!("Deploy with the token {key}") });
     let kept = remember(&app, &token, body).await;
@@ -340,6 +370,38 @@ async fn remember_typed_in_a_session_is_saved_with_its_source(app: Application) 
     let again = app.post("/api/brain/memories").token(&token).json(again);
     again.await.assert_status(409);
 
+    // A machine that reports a prompt's row again can't bring back what was deleted since: a
+    // sent prompt saves once. Sent again by the person, it saves again.
+    let pnpm = format!("/api/brain/memories/{}", list[1]["id"].as_str().unwrap());
+    let deleted = app.delete(&pnpm).token(&token).await;
+    deleted.assert_ok();
+    let again = [typed("remember: use pnpm here, never npm"), turn_end()];
+    said(&mut machine, &id, 13, &again).await;
+    prompted(
+        &app,
+        &mut machine,
+        &token,
+        &id,
+        15,
+        "remember: tabs, not spaces",
+    )
+    .await;
+    let list = saved(&app, &token, 2).await;
+    assert_eq!(list[1]["body"], "tabs, not spaces.");
+    (app.delete(format!(
+        "/api/brain/memories/{}",
+        list[1]["id"].as_str().unwrap()
+    ))
+    .token(&token)
+    .await)
+        .assert_ok();
+    // What was deleted can't come back beside the same sentence saved since: one or the other.
+    prompted(&app, &mut machine, &token, &id, 17, prompts[0]).await;
+    let list = saved(&app, &token, 2).await;
+    assert_eq!(list[1]["source"]["seq"], 17);
+    let undo = format!("/api/brain/changes/{}/undo", deleted.json()["change"]);
+    (app.post(undo).token(&token).await).assert_status(409);
+
     // A project's memory can be made everyone's.
     let moved = app.patch(format!(
         "/api/brain/memories/{}",
@@ -385,7 +447,7 @@ async fn remember_typed_in_a_session_is_saved_with_its_source(app: Application) 
 
     // The memory outlives its session; it only loses its source.
     let ended = json!({ "kind": "state", "data": { "state": "ended" } });
-    said(&mut machine, &id, 13, &[ended]).await;
+    said(&mut machine, &id, 19, &[ended]).await;
     (app.delete(format!("/api/sessions/{id}"))
         .token(&token)
         .await)
