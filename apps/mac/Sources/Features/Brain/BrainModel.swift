@@ -325,7 +325,7 @@ final class BrainModel {
                 try await call(core)
             } catch {
                 keep()
-                showToast(ToastItem("\(failure): \(error.localizedDescription)", kind: .error))
+                showToast(ToastItem("\(failure). \(error.plain)", kind: .error))
             }
         }
     }

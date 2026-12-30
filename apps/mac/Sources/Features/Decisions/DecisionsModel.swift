@@ -208,7 +208,7 @@ final class DecisionsModel {
                 guard let core = connection() else { throw CoreError.unreachable }
                 try await call(core)
             } catch {
-                showToast(ToastItem("\(failure): \(error.localizedDescription)", kind: .error))
+                showToast(ToastItem("\(failure). \(error.plain)", kind: .error))
             }
         }
     }
