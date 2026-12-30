@@ -1,6 +1,6 @@
-//! What was pasted into a prompt, kept apart from what the person typed: only their own words
-//! can become a rule. The app marks the pasted parts of a prompt it sends ([`keep`]); the record
-//! then stores them as a row of their own ([`split`]).
+//! The prompts Core sent to a session, and what was pasted into each, kept apart from what the
+//! person typed: only their own words can become a rule. The app marks the pasted parts of a
+//! prompt it sends ([`keep`]); the record then stores them as a row of their own ([`split`]).
 
 use std::collections::HashMap;
 
@@ -14,19 +14,18 @@ pub(super) fn hash(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// Remembers which parts of a prompt on its way to `session_id` were pasted, as the app marked
-/// them. A machine sends the prompt back word for word, so Core keeps the marks itself, by the
-/// prompt's hash, and a machine needs to know nothing of them. They stay with the session: the
-/// same prompt sent again (a message tried again) is split the same way. Failing to keep them
-/// is logged and never fails the prompt: it then counts as typed.
+/// Remembers a prompt on its way to `session_id`, and which parts of it were pasted, as the app
+/// marked them. A machine sends the prompt back word for word, so Core keeps the marks itself,
+/// by the prompt's hash, and a machine needs to know nothing of them. A prompt with nothing
+/// pasted is kept too: its hash is how Core knows a `user` row a machine reports as one it sent
+/// itself (see `remember::said`). They stay with the session: the same prompt sent again (a
+/// message tried again) is split the same way. Failing to keep them is logged and never fails
+/// the prompt: it then counts as typed, and saves no memory.
 pub async fn keep(session_id: &str, text: &str, ranges: &[Vec<u64>]) {
     // Anything that isn't a `[start, end)` pair marks nothing.
     let ranges: Vec<[u64; 2]> = (ranges.iter())
         .filter_map(|range| range.as_slice().try_into().ok())
         .collect();
-    if ranges.is_empty() {
-        return;
-    }
     let (hash, ranges) = (hash(text), serde_json::json!(ranges).to_string());
     let kept = db::query!(
         "INSERT INTO brain_pasted (session_id, hash, ranges) VALUES ({session_id}, {hash}, {ranges}::jsonb)

@@ -61,6 +61,7 @@ fn start(id: &str, repos: Vec<StartRepo>) -> SessionStart {
         resume: None,
         branch_prefix: None,
         notes: false,
+        brief: None,
     }
 }
 

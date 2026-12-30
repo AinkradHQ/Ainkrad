@@ -18,3 +18,32 @@ status="$(curl -s -o "$T/record.json" -w '%{http_code}' -H "authorization: Beare
 read_all() { [ "$("$A" brain status --json | py 'd.get("model") == "words" and d["embedded"] > 0')" = True ]; }
 until_ 30 read_all || fail "the model didn't read the record: $("$A" brain status)"
 pass "found by its words, from the CLI and from a session; $("$A" brain status --json | py 'd["embedded"]') of $("$A" brain status --json | py 'd["messages"]') messages read by the model"
+
+step "13c. brain: a sentence saved with the CLI and one typed in a session are told to the next session, before its first prompt"
+"$A" brain remember "Use pnpm in demo, never npm" -p demo --why "The lockfile is pnpm's" >/dev/null \
+  || fail "couldn't save a memory"
+# told <prompt> <out file>: starts a session on demo with that prompt; sets told_id.
+told() {
+  "$A" run -p demo "$1" < /dev/null > "$2" 2>&1 & run_pid=$!
+  until_ 60 grep -qE 'ses_[0-9A-Z]+' "$2" || fail "no session: $(cat "$2")"
+  told_id="$(grep -oE 'ses_[0-9A-Z]+' "$2" | head -1)"
+}
+# stop: ends the session `told` started.
+stop() { "$A" end "$told_id" >/dev/null || fail "couldn't end $told_id"; done_with "$run_pid"; run_pid=""; }
+memories() { "$A" brain memories --json | py "$1"; }
+told "remember everywhere: keep answers short and plain" "$T/remember.out"
+both() { [ "$(memories 'len(d)')" = 2 ]; }
+until_ 30 both || fail "what the prompt asked to remember wasn't saved: $("$A" brain memories)"
+[ "$(memories '(d[0]["via"], d[0].get("project_id"), d[0]["source"]["session_id"])')" = "('session', None, '$told_id')" ] \
+  || fail "the typed memory isn't everywhere, from its session: $("$A" brain memories --json)"
+stop
+told "say hello" "$T/told.out"
+log="$AINKRAD_MACHINE_DIR/logs/$told_id.log"
+until_ 30 grep -q '^prompt: ' "$log" || fail "the agent got nothing before its prompt: $(cat "$log")"
+grep '^prompt: ' "$log" | grep -F "keep answers short and plain." | grep -F "Use pnpm in demo, never npm Why: The lockfile is pnpm's" \
+  | grep -qF '"say hello"]' || fail "the agent wasn't told both memories before the prompt: $(grep '^prompt: ' "$log")"
+"$A" api GET "/sessions/$told_id/updates?limit=500" | grep -q "Notes from Ainkrad" \
+  && fail "the brief is in the session's history"
+[ "$(memories 'all(m["given"] >= 1 for m in d)')" = True ] || fail "the memories don't count the session: $("$A" brain memories)"
+stop
+pass "2 memories (CLI, typed in a session) in front of the next session's first prompt, and not in its history"

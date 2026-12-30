@@ -329,6 +329,8 @@ struct Session {
     switch: Option<Login>,
     /// The notes tools' token file, removed when the agent goes.
     notes: Option<crate::mcp::TokenFile>,
+    /// What the Brain tells the agent, until its next prompt carries it: once per agent session.
+    brief: Option<String>,
 }
 
 /// What a session waits on.
@@ -370,12 +372,21 @@ impl Session {
                 let text = format!("(From Ainkrad, not the person: {})", told.join(" "));
                 blocks.insert(0, json!({ "type": "text", "text": text }));
             }
+            // Before everything else, and after the `user` row went out: the person never said it.
+            // ponytail: told once, in the first prompt. An agent that compacts a long session may
+            // lose it; tell it again per prompt (B5) if rules get forgotten late in a session.
+            let brief = self.brief.take();
+            if let Some(brief) = &brief {
+                blocks.insert(0, json!({ "type": "text", "text": brief }));
+            }
             let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
             let result = match self.call("session/prompt", prompt).await {
                 Ok(result) => result,
                 // A usage limit or a rejected login: Core may move the session to another account.
                 Err(Stop::Refused { error, login }) => {
                     self.asks.clear();
+                    // The agent refused the prompt that carried it: the next one tells it again.
+                    self.brief = brief;
                     let error = Some(self.redactor.text(&error).into_owned());
                     let stop_reason = "error".to_owned();
                     self.emit(Update::TurnEnd {

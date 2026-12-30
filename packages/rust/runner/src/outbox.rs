@@ -77,6 +77,10 @@ pub struct Meta {
     /// The agent gets the notes tools (`SessionStart::notes`).
     #[serde(default)]
     pub notes: bool,
+    /// What the Brain tells the agent (`SessionStart::brief`): kept for an agent that can't
+    /// reload a session, which starts a new one and is told again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
 }
 
 /// The sessions' rows on their way to Core.

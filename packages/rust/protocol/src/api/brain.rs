@@ -1,10 +1,11 @@
-//! The Brain (contracts §Brain): the record of what was said in AI Sessions.
+//! The Brain (contracts §Brain): the record of what was said in AI Sessions, and the memories a
+//! session is told before its first prompt.
 
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ProjectId, SessionId};
+use crate::ids::{MemoryId, ProjectId, SessionId};
 
 /// Where a piece of the record came from. Only what the person typed can become a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,4 +86,160 @@ pub struct RecordWeek {
     pub typed: u64,
     /// Those of five words or more that say the same as a prompt of an earlier session.
     pub repeated: u64,
+}
+
+/// What a memory is. A session is told them in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    /// Something to always or never do.
+    Rule,
+    /// How the person likes things done.
+    Preference,
+    /// The steps to do something here.
+    Procedure,
+    /// Something decided, with its reason.
+    Decision,
+    /// Something true that the repo doesn't say.
+    Fact,
+}
+
+impl MemoryKind {
+    /// Every kind, in the order a session is told them.
+    pub const ALL: [Self; 5] = [
+        Self::Rule,
+        Self::Preference,
+        Self::Procedure,
+        Self::Decision,
+        Self::Fact,
+    ];
+
+    /// Its name in the API and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rule => "rule",
+            Self::Preference => "preference",
+            Self::Procedure => "procedure",
+            Self::Decision => "decision",
+            Self::Fact => "fact",
+        }
+    }
+
+    /// The kind of that name.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+}
+
+/// How a memory was saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryVia {
+    /// Added in an app.
+    App,
+    /// Added with `ainkrad brain remember`.
+    Cli,
+    /// The person typed "remember: …" in an AI Session.
+    Session,
+}
+
+impl MemoryVia {
+    /// Every way a memory is saved.
+    pub const ALL: [Self; 3] = [Self::App, Self::Cli, Self::Session];
+
+    /// Its name in the API and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Cli => "cli",
+            Self::Session => "session",
+        }
+    }
+
+    /// The way of that name.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|via| via.as_str() == name)
+    }
+}
+
+/// The prompt a memory was saved from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemorySource {
+    /// The session it was typed in.
+    pub session_id: SessionId,
+    /// That session's title.
+    pub session_title: String,
+    /// Where the prompt is in the session's history.
+    pub seq: u64,
+}
+
+/// What a memory said before it was changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryVersion {
+    /// The sentence it was.
+    pub body: String,
+    /// Its reason then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// When it was replaced.
+    pub until: Timestamp,
+}
+
+/// One thing the Brain knows: a sentence a session is told before its first prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    /// Stays the same when the memory is changed.
+    pub id: MemoryId,
+    /// What it is.
+    pub kind: MemoryKind,
+    /// The sentence.
+    pub body: String,
+    /// The reason for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The project whose sessions are told it; `None` for every session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+    /// How it was saved.
+    pub via: MemoryVia,
+    /// The prompt it was saved from, while that session exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<MemorySource>,
+    /// How many sessions were told it.
+    pub given: u64,
+    /// When a session was last told it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_given_at: Option<Timestamp>,
+    /// When it was first saved.
+    pub created_at: Timestamp,
+    /// When it last changed.
+    pub updated_at: Timestamp,
+    /// What it said before, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<MemoryVersion>,
+}
+
+/// What saving, changing or deleting a memory answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryChanged {
+    /// The memory as it is now; `None` once deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<Memory>,
+    /// The change, for `POST /api/brain/changes/{change}/undo`.
+    pub change: u64,
+}
+
+/// `GET /api/brain/brief`: what a new session is told before its first prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Brief {
+    /// The notes, as the agent reads them.
+    pub text: String,
+    /// The memories in it.
+    pub memories: u64,
+    /// Those that didn't fit on the page.
+    pub left_out: u64,
+    /// The words of its memories.
+    pub words: u64,
+    /// The most words of memories a page holds.
+    pub page: u64,
 }

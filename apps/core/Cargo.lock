@@ -82,6 +82,7 @@ dependencies = [
  "ainkrad-decide",
  "ainkrad-lore",
  "ainkrad-protocol",
+ "ainkrad-redact",
  "ainkrad-runner",
  "ainkrad-update",
  "axum",

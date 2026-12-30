@@ -41,12 +41,15 @@ async fn turn(from: &mut mpsc::Receiver<Up>) -> Vec<SessionUpdateRow> {
     }
 }
 
-#[tokio::test]
-async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
-    let dir = tempfile::tempdir().unwrap();
-    let tokens = dir.path().join("tokens.txt");
+/// A session on the agent of `limited.jsonl`, which refuses its first prompt with a usage limit
+/// and takes the next: the sessions, their rows, the session and the file each start of the agent
+/// writes its token to.
+fn limited(
+    dir: &std::path::Path,
+    brief: Option<&str>,
+) -> (Sessions, mpsc::Receiver<Up>, SessionId, std::path::PathBuf) {
+    let tokens = dir.join("tokens.txt");
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/limited.jsonl");
-    // Each start of the agent writes down the token it got.
     let command = format!(
         "echo \"$FAKE_TOKEN\" >> '{}'; exec '{}' '{script}'",
         tokens.display(),
@@ -64,8 +67,8 @@ async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
         max_sessions: 2,
         agents: BTreeMap::from([("codex".into(), agent)]),
     };
-    let (up, mut from) = mpsc::channel(1024);
-    let mut sessions = Sessions::new(dir.path(), config, "ak_run_secret", up);
+    let (up, from) = mpsc::channel(1024);
+    let mut sessions = Sessions::new(dir, config, "ak_run_secret", up);
     let id = SessionId::generate();
     sessions.handle(Down::SessionStart(Box::new(SessionStart {
         session_id: id.clone(),
@@ -84,7 +87,15 @@ async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
         resume: None,
         branch_prefix: None,
         notes: false,
+        brief: brief.map(Into::into),
     })));
+    (sessions, from, id, tokens)
+}
+
+#[tokio::test]
+async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut sessions, mut from, id, tokens) = limited(dir.path(), None);
 
     let first = turn(&mut from).await;
     let Update::TurnEnd {
@@ -132,6 +143,37 @@ async fn a_limit_ends_the_turn_and_the_next_turn_runs_on_the_new_account() {
     assert_eq!(
         std::fs::read_to_string(&tokens).unwrap(),
         "token-a-0123456789\ntoken-b-0123456789\n"
+    );
+    sessions.handle(Down::SessionEnd { session_id: id });
+}
+
+#[tokio::test]
+async fn a_refused_first_prompt_leaves_the_brief_for_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let brief = "Notes from Ainkrad: use pnpm here.";
+    let (mut sessions, mut from, id, _) = limited(dir.path(), Some(brief));
+    let refused = turn(&mut from).await;
+    assert!(matches!(
+        &refused.last().unwrap().update,
+        Update::TurnEnd { stop_reason, .. } if stop_reason == "error"
+    ));
+    // The same account, later: the agent never took the prompt that carried the brief.
+    sessions.handle(Down::SessionPrompt {
+        session_id: id.clone(),
+        text: "Go on".into(),
+        attachments: None,
+    });
+    turn(&mut from).await;
+    let log = std::fs::read_to_string(dir.path().join(format!("logs/{id}.log"))).unwrap();
+    let prompts: Vec<&str> = (log.lines())
+        .filter_map(|line| line.strip_prefix("prompt: "))
+        .collect();
+    assert_eq!(
+        prompts,
+        [
+            format!(r#"["{brief}","Go"]"#),
+            format!(r#"["{brief}","Go on"]"#)
+        ]
     );
     sessions.handle(Down::SessionEnd { session_id: id });
 }

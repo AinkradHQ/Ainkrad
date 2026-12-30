@@ -174,6 +174,13 @@ fn run(cli: Cli) -> ainkrad_runner::Result<()> {
             project,
             limit,
         }) => brain::search(&query, project.as_deref(), limit, json),
+        Command::Brain(BrainCommand::Remember {
+            sentence,
+            project,
+            kind,
+            why,
+        }) => brain::remember(&sentence, project.as_deref(), &kind, why.as_deref(), json),
+        Command::Brain(BrainCommand::Memories) => brain::memories(json),
         Command::Brain(BrainCommand::Status) => brain::status(json),
         Command::Machines => machine::list(json),
         Command::Machine(command) => match command {

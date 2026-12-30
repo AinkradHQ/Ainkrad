@@ -4,10 +4,10 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    autonomy, backups, brain_record, decision_answers, decision_kinds, decisions, devices, events,
-    github, health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
-    lore_settings, me, pair, project_page, project_repos, projects, runners, session_actions,
-    session_history, sessions, ssh_keys, terminals, updates,
+    autonomy, backups, brain_memories, brain_record, decision_answers, decision_kinds, decisions,
+    devices, events, github, health, host_connections, hosts, link, logins, lore_folders,
+    lore_notes, lore_pages, lore_settings, me, pair, project_page, project_repos, projects,
+    runners, session_actions, session_history, sessions, ssh_keys, terminals, updates,
 };
 use crate::http::middleware::ai_session;
 
@@ -43,6 +43,12 @@ pub fn routes(route: &mut Router) {
             route.delete("/devices/{device}", devices::destroy);
             route.get("/brain", brain_record::show);
             route.get("/brain/record", brain_record::search);
+            route.get("/brain/memories", brain_memories::index);
+            route.post("/brain/memories", brain_memories::store);
+            route.patch("/brain/memories/{id}", brain_memories::update);
+            route.delete("/brain/memories/{id}", brain_memories::destroy);
+            route.post("/brain/changes/{id}/undo", brain_memories::undo);
+            route.get("/brain/brief", brain_memories::brief);
             route.get("/decisions", decisions::index);
             route.post("/decisions/{id}/answer", decision_answers::store);
             route.get("/autonomy", autonomy::show);
