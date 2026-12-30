@@ -7,7 +7,7 @@
 
 pub mod meaning;
 pub mod memories;
-pub mod pasted;
+pub mod prompts;
 pub mod record;
 pub mod remember;
 pub mod search;

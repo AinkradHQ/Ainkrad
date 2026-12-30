@@ -64,6 +64,9 @@ final class BrainModel {
     private(set) var searching = false
     @ObservationIgnored private var lookup: Task<Void, Never>?
 
+    /// Changes whenever the connection does: the screen reads from Core again.
+    var connectionID: ObjectIdentifier? { connection().map(ObjectIdentifier.init) }
+
     init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
         self.stores = stores
         self.connection = connection
@@ -110,7 +113,7 @@ final class BrainModel {
 
     /// The past-session line a memory was saved from is already a memory.
     func saved(_ hit: RecordHit) -> Bool {
-        memories.contains { $0.source?.sessionId == hit.sessionId && $0.source?.seq == hit.seq }
+        stores.memory(savedFrom: hit.seq, in: hit.sessionId) != nil
     }
 
     /// The last six weeks Core counted, oldest first, and this week's count (0 when it has no prompt yet).
@@ -325,7 +328,7 @@ final class BrainModel {
                 try await call(core)
             } catch {
                 keep()
-                showToast(ToastItem("\(failure): \(error.localizedDescription)", kind: .error))
+                showToast(ToastItem("\(failure). \(error.plain)", kind: .error))
             }
         }
     }

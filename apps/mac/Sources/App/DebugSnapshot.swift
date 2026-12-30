@@ -35,7 +35,8 @@ import SwiftUI
 /// - Brain (`DebugSnapshot+Brain.swift`): `brain:<project name|>` (the place; empty for Everywhere),
 ///   `brainkind:<rule|preference|procedure|decision|fact|>`, `brainadd:<sentence>`, `brainrow:<n>` (opens the n-th
 ///   row), `brainedit:<n>=<sentence>`, `braindelete:<n>`, `brainundo:`, `brainsearch:<words>`, `brainpick:<n>` (Save
-///   as Memory… on the n-th past-session line), `brainconfirm:` (its Save), `braintold:`.
+///   as Memory… on the n-th past-session line), `brainconfirm:` (its Save), `brainopen:<n>` (Open Session on it),
+///   `braintold:`.
 /// - Setup: `pair:<ainkrad://pair link>` connects with that link, as a pasted one does.
 /// - Any screen: `theme:<night|day|system>`; `hide:` and `unhide:` (a background copy's loops run as if hidden, or as
 ///   if seen); `quit:` quits as ⌘Q does (through `applicationShouldTerminate`); `locked:<true|false>` locks the shell;
@@ -190,7 +191,7 @@ enum DebugSnapshot {
                     case "lore", "note", "lorepanel", "loreversion", "loresearch", "lorefilter":
                         walk(lore, key: key, value: value, shell: shell)
                     case "brain", "brainkind", "brainadd", "brainrow", "brainedit", "braindelete", "brainundo",
-                        "brainsearch", "brainpick", "brainconfirm", "braintold":
+                        "brainsearch", "brainpick", "brainconfirm", "brainopen", "braintold":
                         walk(brain, key: key, value: value, shell: shell)
                     case "pair":
                         if let link = try? PairingLink(value) { Task { await setup.connect(link) } }

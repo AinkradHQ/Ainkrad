@@ -2509,8 +2509,9 @@ paths:
         `body` becomes one line and its secrets are masked before it is stored. With no `project_id` it is for
         every project. A prompt that is nothing but one line, "remember: …" (also "remember this: …";
         "remember everywhere: …" for every project), saves a rule the same way: only a prompt sent through Core,
-        from the words the person typed, never from what they pasted. A memory that says the same for the same
-        place is not saved twice.
+        from the words the person typed, never from what they pasted, and once for each time it was sent. A
+        memory that says the same for the same place (whatever its case or last full stop) is not kept twice:
+        adding it, changing another into it or undoing its deletion beside it is a 409.
       requestBody:
         required: true
         content:
@@ -2546,7 +2547,8 @@ paths:
       summary: Change a memory; only the fields sent change
       description: |
         The memory keeps its id; what it said before is kept in its `history`. `project_id` "" (or null) makes
-        it for every project; `why` "" (or null) takes the reason away. A change that changes nothing is a 422.
+        it for every project; `why` "" (or null) takes the reason away. A change that changes nothing is a 422; one
+        that would say what another memory for the same place says is a 409.
       requestBody:
         required: true
         content:
@@ -2567,6 +2569,7 @@ paths:
               schema: { $ref: "#/components/schemas/MemoryChanged" }
               example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash or rebase.", why: "Squashing lost history.", via: app, given: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 12 }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
     delete:
       operationId: deleteMemory
@@ -2591,7 +2594,8 @@ paths:
       summary: Take back a change to a memory
       description: |
         An added memory is deleted, a changed one says what it did before, a deleted one is back. Only the last
-        change of a memory can be undone, once.
+        change of a memory can be undone, once. 409 too when it would bring back what another memory for the
+        same place says by now.
       responses:
         "200":
           description: The memory as it is now (none when the undone change added it)

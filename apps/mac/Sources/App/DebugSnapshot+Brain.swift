@@ -3,7 +3,8 @@ import AinkradKit
 import AinkradUI
 
 extension DebugSnapshot {
-    /// The Brain walk: a place, a kind, add, open, edit, delete, undo, search, save a past-session line, the told page.
+    /// The Brain walk: a place, a kind, add, open, edit, delete, undo, search, save or open a past-session line, the told
+    /// page.
     /// Rows are counted from 1, as they show.
     @MainActor static func walk(_ brain: BrainModel, key: String, value: String, shell: ShellModel) {
         shell.go(.brain)
@@ -29,6 +30,10 @@ extension DebugSnapshot {
         case "brainpick":
             if let index = Int(value), brain.hits.indices.contains(index - 1) { brain.pick(brain.hits[index - 1]) }
         case "brainconfirm": if let draft = brain.adding { brain.confirm(draft) }
+        case "brainopen":
+            if let index = Int(value), brain.hits.indices.contains(index - 1) {
+                brain.openSession(brain.hits[index - 1].sessionId)
+            }
         case "braintold": brain.showTold()
         default: break
         }

@@ -19,7 +19,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::meaning::{self, literal};
-use super::pasted;
+use super::prompts;
 use crate::session_updates::{self, PAGE};
 
 /// The most characters of a row that are kept (its migration: a tsvector holds 1 MB).
@@ -82,7 +82,7 @@ pub async fn index(session_id: &str) -> laravel::Result<()> {
         let Some(end) = finished(&rows) else {
             return Ok(());
         };
-        for piece in pieces(&rows[..end], &pasted::marks(session_id).await?) {
+        for piece in pieces(&rows[..end], &prompts::marks(session_id).await?) {
             db::table("brain_record")
                 .insert(db::values! {
                     session_id: session_id,
@@ -141,7 +141,7 @@ fn finished(rows: &[SessionUpdateRow]) -> Option<usize> {
 
 /// The rows of finished turns as pieces. A prompt with `marks` is two pieces: what was typed,
 /// then what was pasted.
-fn pieces(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
+fn pieces(rows: &[SessionUpdateRow], marks: &prompts::Marks) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     // The agent message being streamed, and each tool call by its id: where they are in `pieces`.
     let mut message = None;
@@ -156,7 +156,7 @@ fn pieces(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
         match &row.update {
             Update::User { text, .. } => {
                 message = None;
-                let (typed, pasted) = pasted::split(text, marks);
+                let (typed, pasted) = prompts::split(text, marks);
                 pieces.push(piece(RecordOrigin::Typed, &typed));
                 pieces.push(piece(RecordOrigin::Pasted, &pasted));
             }
@@ -382,7 +382,7 @@ mod tests {
     }
 
     /// The pieces of the turns of `rows` that finished.
-    fn indexed(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
+    fn indexed(rows: &[SessionUpdateRow], marks: &prompts::Marks) -> Vec<Piece> {
         finished(rows).map_or_else(Vec::new, |end| pieces(&rows[..end], marks))
     }
 
@@ -405,7 +405,7 @@ mod tests {
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
             { "kind": "user", "data": { "text": "A turn that hasn't finished" } },
         ]));
-        let pieces = indexed(&rows, &pasted::Marks::new());
+        let pieces = indexed(&rows, &prompts::Marks::new());
         let said: Vec<(u64, RecordOrigin, &str)> = (pieces.iter())
             .map(|p| (p.seq, p.origin, p.body.as_str()))
             .collect();
@@ -430,9 +430,9 @@ mod tests {
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
         ]));
         // Out of range and backwards ranges mark nothing.
-        let marks = pasted::Marks::from([
-            (pasted::hash(text), vec![[10, 29], [500, 900], [4, 2]]),
-            (pasted::hash("Only pasted"), vec![[0, 11]]),
+        let marks = prompts::Marks::from([
+            (prompts::hash(text), vec![[10, 29], [500, 900], [4, 2]]),
+            (prompts::hash("Only pasted"), vec![[0, 11]]),
         ]);
         let pieces = indexed(&rows, &marks);
         let said: Vec<(u64, RecordOrigin, &str)> = (pieces.iter())
@@ -456,7 +456,7 @@ mod tests {
             acp(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": found })),
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
         ]));
-        let pieces = indexed(&searched, &pasted::Marks::new());
+        let pieces = indexed(&searched, &prompts::Marks::new());
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].body, "mcp__ainkrad__record_search");
 
@@ -465,7 +465,7 @@ mod tests {
             acp(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "grep -rn record_search apps", "content": found })),
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
         ]));
-        let pieces = indexed(&named, &pasted::Marks::new());
+        let pieces = indexed(&named, &prompts::Marks::new());
         assert!(pieces[0].body.ends_with("Use pnpm here, never npm"));
     }
 

@@ -31,6 +31,9 @@ final class DecisionsModel {
     /// The decisions whose answer is on its way to Core.
     @ObservationIgnored private var answering: Set<String> = []
 
+    /// Changes whenever the connection does: the screen reads from Core again.
+    var connectionID: ObjectIdentifier? { connection().map(ObjectIdentifier.init) }
+
     init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
         self.stores = stores
         self.connection = connection
@@ -208,7 +211,7 @@ final class DecisionsModel {
                 guard let core = connection() else { throw CoreError.unreachable }
                 try await call(core)
             } catch {
-                showToast(ToastItem("\(failure): \(error.localizedDescription)", kind: .error))
+                showToast(ToastItem("\(failure). \(error.plain)", kind: .error))
             }
         }
     }

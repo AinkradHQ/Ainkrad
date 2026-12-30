@@ -18,9 +18,9 @@ pub(super) fn hash(text: &str) -> String {
 /// marked them. A machine sends the prompt back word for word, so Core keeps the marks itself,
 /// by the prompt's hash, and a machine needs to know nothing of them. A prompt with nothing
 /// pasted is kept too: its hash is how Core knows a `user` row a machine reports as one it sent
-/// itself (see `remember::said`). They stay with the session: the same prompt sent again (a
-/// message tried again) is split the same way. Failing to keep them is logged and never fails
-/// the prompt: it then counts as typed, and saves no memory.
+/// itself (see [`claim`]). They stay with the session: the same prompt sent again (a message
+/// tried again) is split the same way, and may save its "remember: …" again. Failing to keep
+/// them is logged and never fails the prompt: it then counts as typed, and saves no memory.
 pub async fn keep(session_id: &str, text: &str, ranges: &[Vec<u64>]) {
     // Anything that isn't a `[start, end)` pair marks nothing.
     let ranges: Vec<[u64; 2]> = (ranges.iter())
@@ -28,8 +28,8 @@ pub async fn keep(session_id: &str, text: &str, ranges: &[Vec<u64>]) {
         .collect();
     let (hash, ranges) = (hash(text), serde_json::json!(ranges).to_string());
     let kept = db::query!(
-        "INSERT INTO brain_pasted (session_id, hash, ranges) VALUES ({session_id}, {hash}, {ranges}::jsonb)
-         ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges"
+        "INSERT INTO brain_prompts (session_id, hash, ranges) VALUES ({session_id}, {hash}, {ranges}::jsonb)
+         ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges, remembered_at = NULL"
     )
     .statement()
     .await;
@@ -47,7 +47,7 @@ struct Mark {
 /// The marks kept for the prompts of `session_id`.
 pub(super) async fn marks(session_id: &str) -> laravel::Result<Marks> {
     let marks = db::query!(
-        "SELECT hash, ranges::text AS ranges FROM brain_pasted WHERE session_id = {session_id}"
+        "SELECT hash, ranges::text AS ranges FROM brain_prompts WHERE session_id = {session_id}"
     )
     .select_as::<Mark>()
     .await?;
@@ -55,6 +55,20 @@ pub(super) async fn marks(session_id: &str) -> laravel::Result<Marks> {
         .into_iter()
         .filter_map(|mark| Some((mark.hash, serde_json::from_str(&mark.ranges).ok()?)))
         .collect())
+}
+
+/// Whether `text` is a prompt Core sent to `session_id` that hasn't saved a memory yet, and
+/// marks it as having saved one: a machine can report a prompt's row again (after a dropped
+/// link, or on purpose), and that must not bring back what the person deleted since.
+pub(super) async fn claim(session_id: &str, text: &str) -> laravel::Result<bool> {
+    let hash = hash(text);
+    let claimed = db::query!(
+        "UPDATE brain_prompts SET remembered_at = now()
+         WHERE session_id = {session_id} AND hash = {hash} AND remembered_at IS NULL"
+    )
+    .update()
+    .await?;
+    Ok(claimed > 0)
 }
 
 /// `text` as what was typed and what `marks` say was pasted, each part's pieces joined by a

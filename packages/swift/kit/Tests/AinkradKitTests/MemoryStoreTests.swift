@@ -29,6 +29,16 @@ struct MemoryStoreTests {
             ])
     }
 
+    @Test func aPromptFindsTheMemorySavedFromIt() {
+        let stores = CoreStores()
+        var said = memory("said", .rule)
+        said.source = .init(sessionId: "ses_1", sessionTitle: "Importer", seq: 5)
+        stores.memories.load([said, memory("typed in the app", .rule)])
+        #expect(stores.memory(savedFrom: 5, in: "ses_1")?.id == "said")
+        #expect(stores.memory(savedFrom: 5, in: "ses_2") == nil)
+        #expect(stores.memory(savedFrom: 7, in: "ses_1") == nil)
+    }
+
     @Test func aChangedMemoryLoadsTheListAgain() {
         #expect(CoreStores.Part.reloaded(by: "memory.changed") == [.memories])
     }

@@ -3,7 +3,7 @@
 use ainkrad_protocol::api::{MemoryKind, MemoryVia};
 
 use super::memories::{self, Draft, LONGEST};
-use super::pasted;
+use super::prompts;
 
 /// What the person asked to be remembered, when a prompt is nothing but that: "remember: …" or
 /// "remember this: …", with "everywhere" after "remember" for every project. A longer prompt,
@@ -37,22 +37,20 @@ fn sentence(said: &str) -> String {
 }
 
 /// Saves what the prompt at `seq` of the session asked to be remembered, if it asked. Only a
-/// prompt Core itself sent to the session counts (a machine reports the rows, and what runs on
-/// it must not be able to write the person's memories), and of it only the words the person
-/// typed, never what they pasted. A failure is logged: the prompt has reached the agent either way.
+/// prompt Core itself sent to the session counts, and once for each time it was sent (a machine
+/// reports the rows, and what runs on it must not be able to write the person's memories), and
+/// of it only the words the person typed, never what they pasted. A failure is logged: the
+/// prompt has reached the agent either way.
 pub async fn said(session_id: &str, project_id: &str, seq: u64, text: &str) {
     let saved = async {
-        // ponytail: a sent prompt counts every time a machine reports it, so one can bring back a
-        // rule the person deleted or reworded since, in their own old words. Use each sent prompt
-        // once (a mark on its `brain_pasted` row) if that is ever seen.
-        let marks = pasted::marks(session_id).await?;
-        if !marks.contains_key(&pasted::hash(text)) {
-            return Ok(());
-        }
-        let (typed, _) = pasted::split(text, &marks);
+        let marks = prompts::marks(session_id).await?;
+        let (typed, _) = prompts::split(text, &marks);
         let Some((everywhere, said)) = asked(&typed) else {
             return Ok(());
         };
+        if !prompts::claim(session_id, text).await? {
+            return Ok(());
+        }
         let saved = memories::add(Draft {
             body: sentence(said),
             kind: MemoryKind::Rule,

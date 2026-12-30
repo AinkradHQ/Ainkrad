@@ -177,3 +177,41 @@ async fn a_refused_first_prompt_leaves_the_brief_for_the_next() {
     );
     sessions.handle(Down::SessionEnd { session_id: id });
 }
+
+#[tokio::test]
+async fn a_session_moved_to_another_account_before_it_was_told_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let brief = "Notes from Ainkrad: use pnpm here.";
+    let (mut sessions, mut from, id, _) = limited(dir.path(), Some(brief));
+    turn(&mut from).await;
+    // What the agent's log says it was told in front of a prompt; each start of the agent
+    // begins the log again.
+    let log = dir.path().join(format!("logs/{id}.log"));
+    let told = || {
+        let log = std::fs::read_to_string(&log).unwrap();
+        let prompts = log.lines().filter_map(|line| line.strip_prefix("prompt: "));
+        prompts.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(told(), [format!(r#"["{brief}","Go"]"#)]);
+    // The first prompt was refused, so the agent starts again on another account and reloads
+    // its session: it hasn't been told yet. Moved once more, it has.
+    let moved = [
+        ("lgn_b", "Go on", vec![format!(r#"["{brief}","Go on"]"#)]),
+        ("lgn_c", "More", Vec::new()),
+    ];
+    for (account, text, hears) in moved {
+        sessions.handle(Down::SessionLogin {
+            session_id: id.clone(),
+            login: Some(login(account, "token-0123456789")),
+            note: "Switched.".into(),
+        });
+        sessions.handle(Down::SessionPrompt {
+            session_id: id.clone(),
+            text: text.into(),
+            attachments: None,
+        });
+        turn(&mut from).await;
+        assert_eq!(told(), hears, "{account}");
+    }
+    sessions.handle(Down::SessionEnd { session_id: id });
+}

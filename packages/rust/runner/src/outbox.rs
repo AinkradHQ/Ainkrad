@@ -81,6 +81,9 @@ pub struct Meta {
     /// reload a session, which starts a new one and is told again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<String>,
+    /// The agent took a prompt that carried `brief`: a reloaded session isn't told again.
+    #[serde(default)]
+    pub told: bool,
 }
 
 /// The sessions' rows on their way to Core.
