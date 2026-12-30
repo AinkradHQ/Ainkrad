@@ -365,7 +365,7 @@ private struct SavedCaption: View {
     let memory: BrainMemory
 
     var body: some View {
-        Label("Saved as a memory", systemImage: "brain")
+        Label("Saved as a memory", systemImage: Route.brain.symbol)
             .coreFont(size: MacTextSize.meta)
             .foregroundStyle(GlassInk.tertiary)
             .help("New sessions are told: \(memory.body)")
