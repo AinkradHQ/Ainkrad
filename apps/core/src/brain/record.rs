@@ -279,13 +279,6 @@ pub async fn read() -> laravel::Result<()> {
         for (row, vector) in rows.iter().zip(model.passages(texts).await?) {
             let (session_id, seq, origin, at) = (&row.session_id, row.seq, &row.origin, row.at);
             let vector = literal(&vector);
-            db::query!(
-                "INSERT INTO brain_meaning (session_id, seq, origin, model, embedding)
-                 VALUES ({session_id}, {seq}, {origin}, {name}, {vector}::halfvec)
-                 ON CONFLICT (session_id, seq, origin) DO UPDATE SET model = EXCLUDED.model, embedding = EXCLUDED.embedding"
-            )
-            .statement()
-            .await?;
             // ponytail: an exact scan of every typed row for each new one, like the search. Give
             // `brain_meaning.embedding` an HNSW index once the record is large enough for this to show.
             if row.origin == "typed" && row.body.split_whitespace().count() >= WORDS {
@@ -303,6 +296,15 @@ pub async fn read() -> laravel::Result<()> {
                 .update()
                 .await?;
             }
+            // The vector last: a row that has one is looked at for a suggestion at once
+            // (`suggest::pass`), and by then whether it repeats must be known.
+            db::query!(
+                "INSERT INTO brain_meaning (session_id, seq, origin, model, embedding)
+                 VALUES ({session_id}, {seq}, {origin}, {name}, {vector}::halfvec)
+                 ON CONFLICT (session_id, seq, origin) DO UPDATE SET model = EXCLUDED.model, embedding = EXCLUDED.embedding"
+            )
+            .statement()
+            .await?;
         }
     }
 }
