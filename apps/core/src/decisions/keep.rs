@@ -15,6 +15,9 @@ pub const KIND: Kind = Kind {
     rules: 1,
     first: Level::Suggest,
     shown: true,
+    // Not yet: an acted save has to be undone by a spot check that says no, and what a planted
+    // instruction can get saved has to be tested first.
+    alone: false,
     again: |facts| Some(decide(&serde_json::from_value(facts.clone()).ok()?)),
 };
 

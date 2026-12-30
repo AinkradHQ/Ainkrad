@@ -14,7 +14,7 @@ pub struct EditWriter {
     address: Option<String>,
     #[validate(max_length(200))]
     model: Option<String>,
-    /// Left out: the saved key stays.
+    /// Left out: the saved key stays, while the address does.
     #[validate(max_length(500))]
     key: Option<String>,
     #[validate(min_value(1), max_value(500))]

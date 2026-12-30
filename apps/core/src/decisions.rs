@@ -35,6 +35,8 @@ pub struct Kind {
     /// Asking is showing its pick, like a sentence to keep: the pick is never hidden, and every
     /// answer checks it, because the person judges the pick itself.
     pub shown: bool,
+    /// It may be set to act without the person, once its evidence allows.
+    pub alone: bool,
     /// Decides again from recorded facts; `None` when they no longer read.
     again: fn(&Value) -> Option<Ranking>,
 }

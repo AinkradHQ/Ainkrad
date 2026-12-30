@@ -20,8 +20,6 @@ use crate::decisions::{self, Made, trust};
 use crate::event_log;
 use crate::models::{Ask, Decision, Level};
 
-/// Typed rows looked at in one read.
-const BATCH: i64 = 20;
 /// A row older than this many days is left alone: without a writer set, rows wait, but not forever.
 const DAYS: i64 = 7;
 /// A suggestion nobody answered in this many days is taken back. The lesson may be proposed
@@ -82,6 +80,8 @@ struct Turn {
     /// said no to it: skipped it, or deleted its memory. One that is a memory now is not known
     /// here: the writer sees that memory and says whether this says the same or changes it.
     known: bool,
+    /// The turn itself was saved as a memory ("remember: …", or picked from a search).
+    saved: bool,
 }
 
 #[derive(db::FromRow)]
@@ -122,19 +122,23 @@ fn signal(turn: &Turn) -> Option<SuggestionSignal> {
 }
 
 /// Looks at the typed rows that got their vector since the last time, and takes back what
-/// waited too long. Does nothing without the model or a writer. Safe to call after every turn:
-/// a second call waits for the first.
+/// waited too long. Does nothing without the model or a writer, or while the kind only watches:
+/// the rows wait. Safe to call after every turn: a second call waits for the first.
 pub async fn pass() -> laravel::Result<()> {
     let _one = WEIGHING.lock().await;
     sweep().await?;
+    if trust::level(&keep::KIND).await == Level::Watch {
+        return Ok(());
+    }
     let Some(model) = meaning::ready().await? else {
         return Ok(());
     };
     let name = model.name;
     let directions = lasting::directions(model).await?;
     let (near, far) = (&directions.lasting, &directions.ordinary);
+    // One turn at a time: what the turn before it led to is known to the next.
     while writer::ready().await? {
-        let turns = db::query!(
+        let turn = db::query!(
             "SELECT r.session_id, r.seq, r.body, s.project_id, r.repeats_session_id IS NOT NULL AS repeats,
                     ((m.embedding <=> {far}::halfvec) - (m.embedding <=> {near}::halfvec))::float8 AS lasting,
                     EXISTS (
@@ -145,31 +149,31 @@ pub async fn pass() -> laravel::Result<()> {
                                                        WHERE source_session_id IS NOT NULL AND deleted_at IS NOT NULL)
                           OR (k.session_id, k.seq) IN (SELECT session_id, seq FROM brain_suggestions
                                                        WHERE session_id IS NOT NULL AND state IN ('waiting', 'skipped')))
-                    ) AS known
+                    ) AS known,
+                    EXISTS (SELECT 1 FROM memories x
+                            WHERE x.source_session_id = r.session_id AND x.source_seq = r.seq) AS saved
              FROM brain_record r JOIN brain_meaning m USING (session_id, seq, origin)
                   JOIN sessions s ON s.id = r.session_id
              WHERE r.origin = 'typed' AND r.weighed_at IS NULL AND m.model = {name} AND s.deleted_at IS NULL
                AND r.at > now() - make_interval(days => {DAYS}::int)
-             ORDER BY r.at, r.session_id, r.seq LIMIT {BATCH}"
+             ORDER BY r.at, r.session_id, r.seq LIMIT 1"
         )
         .select_as::<Turn>()
         .await?;
-        if turns.is_empty() {
+        let Some(turn) = turn.first() else {
             break;
-        }
-        for turn in turns {
-            if !weigh(&turn).await? {
-                return Ok(());
-            }
+        };
+        if !weigh(turn).await? {
+            break;
         }
     }
     Ok(())
 }
 
-/// Looks at one turn. False: the writer can't take it now, so it waits and the pass stops.
+/// Looks at one turn. False: the writer failed, so the turn waits and the pass stops.
 async fn weigh(turn: &Turn) -> laravel::Result<bool> {
     let (session, seq) = (&turn.session_id, turn.seq);
-    let Some(signal) = signal(turn) else {
+    let Some(signal) = signal(turn).filter(|_| !turn.saved) else {
         weighed(session, seq).await?;
         return Ok(true);
     };
@@ -180,12 +184,9 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
             .known
             .then(|| "It waits for your answer, or you said no to it before".to_owned()),
     };
-    let mut lesson = None;
-    let notes = memories::kept(&turn.project_id, NOTES).await?;
+    let mut suggestion = None;
     if !turn.known && keep::lasting(&facts.signal, facts.lasting) {
-        if !writer::ready().await? {
-            return Ok(false);
-        }
+        let notes = memories::kept(&turn.project_id, NOTES).await?;
         let before = db::query!(
             "SELECT body FROM brain_record WHERE session_id = {session} AND origin = 'agent' AND seq < {seq}
              ORDER BY seq DESC LIMIT 1"
@@ -195,7 +196,11 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
         .unwrap_or_default();
         let bodies: Vec<String> = notes.iter().map(|(_, body)| body.clone()).collect();
         match writer::write(&turn.body, &before, &bodies).await {
-            Ok(Written::Lesson(written)) => lesson = Some(written),
+            Ok(Written::Lesson(lesson)) => {
+                let replaces =
+                    (lesson.replaces.and_then(|at| notes.get(at))).map(|(id, _)| id.as_str());
+                suggestion = Some(propose(turn, signal, &lesson, replaces).await?);
+            }
             Ok(Written::Known) => facts.refused = Some("A memory says it already".to_owned()),
             Ok(Written::Nothing(why)) => facts.refused = Some(why),
             Err(error) => {
@@ -204,32 +209,11 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
             }
         }
     }
-    let id = match &lesson {
-        Some(lesson) => {
-            let id = String::from(SuggestionId::generate());
-            let (kind, body, project) = (lesson.kind.as_str(), &lesson.body, &turn.project_id);
-            let why = lesson.why.clone().unwrap_or_default();
-            let replaces = (lesson.replaces.and_then(|at| notes.get(at)))
-                .map(|(id, _)| id.clone())
-                .unwrap_or_default();
-            let signal = signal.as_str();
-            db::query!(
-                "INSERT INTO brain_suggestions (id, session_id, seq, project_id, signal, kind, body, why, replaces, state, created_at, updated_at)
-                 VALUES ({id}, {session}, {seq}, {project}, {signal}, {kind}, {body}, NULLIF({why}, ''),
-                         NULLIF({replaces}, ''), 'waiting', now(), now())"
-            )
-            .statement()
-            .await?;
-            Some(id)
-        }
-        None => None,
-    };
-    let level = trust::level(&keep::KIND).await;
     let ranking = keep::decide(&facts);
-    let waits = decisions::record(Made {
+    let asked = decisions::record(Made {
         kind: &keep::KIND,
-        subject: id.as_deref(),
-        level,
+        subject: suggestion.as_deref(),
+        level: trust::level(&keep::KIND).await,
         decider: "rules",
         pick: ranking.chosen.clone(),
         can_wait: true,
@@ -239,14 +223,35 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
     })
     .await;
     weighed(session, seq).await?;
-    match id {
-        Some(id) if waits => changed(&id).await,
-        Some(id) if level == Level::Act => kept(&id).await,
-        // Watching: nobody is asked, and nothing is saved.
+    match suggestion {
+        Some(id) if asked => changed(&id).await,
+        // Nobody is asked, so nothing is saved.
         Some(id) => close(&id, "expired").await,
         None => Ok(()),
     }?;
     Ok(true)
+}
+
+/// Keeps what the writer made of `turn` as a waiting suggestion; its id.
+async fn propose(
+    turn: &Turn,
+    signal: SuggestionSignal,
+    lesson: &writer::Lesson,
+    replaces: Option<&str>,
+) -> laravel::Result<String> {
+    let id = String::from(SuggestionId::generate());
+    let (session, seq, project) = (&turn.session_id, turn.seq, &turn.project_id);
+    let (signal, kind, body) = (signal.as_str(), lesson.kind.as_str(), &lesson.body);
+    let why = lesson.why.clone().unwrap_or_default();
+    let replaces = replaces.unwrap_or_default();
+    db::query!(
+        "INSERT INTO brain_suggestions (id, session_id, seq, project_id, signal, kind, body, why, replaces, state, created_at, updated_at)
+         VALUES ({id}, {session}, {seq}, {project}, {signal}, {kind}, {body}, NULLIF({why}, ''),
+                 NULLIF({replaces}, ''), 'waiting', now(), now())"
+    )
+    .statement()
+    .await?;
+    Ok(id)
 }
 
 /// Marks a typed row as looked at.
@@ -274,12 +279,14 @@ async fn close(id: &str, state: &str) -> laravel::Result<()> {
     changed(id).await
 }
 
-/// Takes back the suggestions that waited too long, and closes the decisions about one that no
-/// longer waits (expired here, or gone with its project).
+/// Takes back the suggestions that waited too long or whose project was deleted, and closes the
+/// decisions about one that no longer waits.
 async fn sweep() -> laravel::Result<()> {
     let old = db::query!(
         "UPDATE brain_suggestions SET state = 'expired', updated_at = now()
-         WHERE state = 'waiting' AND created_at < now() - make_interval(days => {WAITS}::int) RETURNING id"
+         WHERE state = 'waiting' AND (created_at < now() - make_interval(days => {WAITS}::int)
+               OR project_id IN (SELECT id FROM projects WHERE deleted_at IS NOT NULL))
+         RETURNING id"
     )
     .update_returning_all_as::<Id>()
     .await?;
@@ -356,7 +363,7 @@ pub async fn answered(decision: &Decision) {
 }
 
 /// Saves the waiting suggestion `id` as a memory: in place of the one it replaces, while that
-/// one is still kept, else as a new one. One that is kept already is fine.
+/// one is still kept, else as a new one. A memory that says it already is as good as saved.
 async fn kept(id: &str) -> laravel::Result<()> {
     let waiting = db::query!(
         "SELECT g.id, g.created_at, g.kind, g.body, g.why, g.project_id, g.signal, g.state, s.id AS session_id,
@@ -394,7 +401,7 @@ async fn kept(id: &str) -> laravel::Result<()> {
         }
     };
     match saved {
-        Err(error) if error.status() != 409 => Err(error),
+        Err(error) if !matches!(error.status().as_u16(), 409 | 422) => Err(error),
         _ => close(id, "kept").await,
     }
 }

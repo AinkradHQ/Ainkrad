@@ -63,7 +63,7 @@ struct Calls {
 pub struct Edit {
     pub address: String,
     pub model: String,
-    /// `None` keeps the key that is saved.
+    /// `None` or empty keeps the key that is saved, while the address stays the same.
     pub key: Option<String>,
     pub daily: Option<u32>,
 }
@@ -87,6 +87,30 @@ pub struct Lesson {
     pub why: Option<String>,
     /// The memory it would replace: its place in the notes the writer was given, from 0.
     pub replaces: Option<usize>,
+}
+
+/// Why a call gave no answer.
+struct Failure {
+    why: String,
+    /// The writer works but can't take this turn (it refused the text, or answered what code
+    /// can't read): the turn is passed over, and the turns after it still get their call.
+    turn: bool,
+}
+
+impl Failure {
+    fn writer(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            turn: false,
+        }
+    }
+
+    fn turn(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            turn: true,
+        }
+    }
 }
 
 /// The model's own answer.
@@ -125,7 +149,8 @@ pub async fn get() -> laravel::Result<api::BrainWriter> {
     })
 }
 
-/// Sets the writer. An empty address switches it off and forgets its key.
+/// Sets the writer. An empty address switches it off and forgets its key; so does a change of
+/// address without a key, because a key is for the address it was saved with.
 pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
     let address = edit.address.trim().trim_end_matches('/').to_owned();
     let model = edit.model.trim().to_owned();
@@ -138,10 +163,12 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
         }
     }
     let before = stored().await?;
-    let key = match edit.key {
+    let typed = edit.key.as_deref().map(str::trim);
+    let key = match typed.filter(|key| !key.is_empty()) {
         _ if address.is_empty() => String::new(),
-        Some(key) => crypt::encrypt_string(key.trim())?,
-        None => before.key,
+        Some(key) => crypt::encrypt_string(key)?,
+        None if address == before.address => before.key,
+        None => String::new(),
     };
     let stored = Stored {
         model: if address.is_empty() {
@@ -180,9 +207,11 @@ async fn calls() -> laravel::Result<Calls> {
 }
 
 /// Gives the writer one turn: what the person `typed`, what the agent said `before` it, and the
-/// sentences of the `notes` kept for that place. An error is the writer's failure (it is kept
-/// for Settings, and cleared by the next call that works); what it wrote and code refused is
-/// [`Written::Nothing`].
+/// sentences of the `notes` kept for that place. An error is the writer's failure: the turn
+/// waits. What it wrote and code refused is [`Written::Nothing`], and so is a turn it couldn't
+/// take. Either failure is kept for Settings, and cleared by the next call that works.
+// ponytail: a model that never answers in JSON passes over every turn it is given, with the
+// reason in Settings. Count failed tries per turn if lessons are lost that way.
 pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Result<Written> {
     let stored = stored().await?;
     let mut calls = calls().await?;
@@ -194,10 +223,16 @@ pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Resu
     let answered = ask(&stored, &typed, &before, notes).await;
     let failed = match &answered {
         Ok(_) => Value::Null,
-        Err(error) => Value::String(error.to_string()),
+        Err(failure) => Value::String(failure.why.clone()),
     };
     settings::set(FAILED, failed).await?;
-    Ok(checked(answered?, &typed, &before, notes.len()))
+    match answered {
+        Ok(answer) => Ok(checked(answer, &typed, &before, notes)),
+        Err(failure) if failure.turn => Ok(Written::Nothing(
+            failure.why.trim_end_matches('.').to_owned(),
+        )),
+        Err(failure) => Err(laravel::Error::msg(failure.why)),
+    }
 }
 
 /// One call to the writer's chat API.
@@ -206,7 +241,7 @@ async fn ask(
     typed: &str,
     before: &str,
     notes: &[String],
-) -> laravel::Result<Answer> {
+) -> Result<Answer, Failure> {
     let listed: Vec<String> = (notes.iter().enumerate())
         .map(|(n, note)| format!("{}. {note}", n + 1))
         .collect();
@@ -224,22 +259,26 @@ async fn ask(
             "messages": [{ "role": "system", "content": ASK }, { "role": "user", "content": said }],
         }));
     if !stored.key.is_empty() {
-        request = request.token(crypt::decrypt_string(&stored.key)?);
+        let key = crypt::decrypt_string(&stored.key)
+            .map_err(|_| Failure::writer("The writer's key can't be read. Save it again."))?;
+        request = request.token(key);
     }
-    let response = request.await.map_err(|error| match error.is_timeout() {
-        true => laravel::Error::msg("The writer didn't answer in a minute."),
-        false => laravel::Error::msg("The writer can't be reached at that address."),
+    let response = request.await.map_err(|error| {
+        Failure::writer(match error.is_timeout() {
+            true => "The writer didn't answer in a minute.",
+            false => "The writer can't be reached at that address.",
+        })
     })?;
     if !response.successful() {
-        let why = match response.status().as_u16() {
-            401 | 403 => "The writer refused the key.".to_owned(),
-            404 => "The writer doesn't know that address or model.".to_owned(),
-            429 => "The writer is at its limit, or the key has no credit.".to_owned(),
-            status => format!("The writer answered {status}."),
-        };
-        return Err(laravel::Error::msg(why));
+        return Err(match response.status().as_u16() {
+            401 | 403 => Failure::writer("The writer refused the key."),
+            404 => Failure::writer("The writer doesn't know that address or model."),
+            429 => Failure::writer("The writer is at its limit, or the key has no credit."),
+            400 | 413 | 422 => Failure::turn("The writer refused the turn."),
+            status => Failure::writer(format!("The writer answered {status}.")),
+        });
     }
-    let unreadable = || laravel::Error::msg("The writer's answer couldn't be read.");
+    let unreadable = || Failure::turn("The writer's answer couldn't be read.");
     let body: Value = response.json().map_err(|_| unreadable())?;
     let text = body["choices"][0]["message"]["content"]
         .as_str()
@@ -261,21 +300,24 @@ fn words(text: &str) -> Vec<String> {
 
 /// `text` holds a run of [`RUN`] words that the agent's message has and the person's turn hasn't.
 fn taken(text: &str, typed: &str, before: &str) -> bool {
-    let (typed, before) = (words(typed).join(" "), words(before).join(" "));
+    // Spaces around each, so a run only matches whole words.
+    let spaced = |words: &[String]| format!(" {} ", words.join(" "));
+    let (typed, before) = (spaced(&words(typed)), spaced(&words(before)));
     words(text).windows(RUN).any(|run| {
-        let run = run.join(" ");
+        let run = spaced(run);
         before.contains(&run) && !typed.contains(&run)
     })
 }
 
 /// The model's answer as code accepts it: one sentence of the person's own, of a kind the Brain
 /// has, never a question and never the agent's words.
-fn checked(answer: Answer, typed: &str, before: &str, notes: usize) -> Written {
+fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Written {
     let nothing = |why: &str| Written::Nothing(why.to_owned());
     if !answer.keep {
         return nothing("Nothing in it lasts");
     }
-    if answer.relation == "same" {
+    // Only a note it was given can say the same.
+    if answer.relation == "same" && !notes.is_empty() {
         return Written::Known;
     }
     let Ok(body) = memories::line(&answer.sentence, "the memory") else {
@@ -290,6 +332,11 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: usize) -> Written {
     let Some(kind) = MemoryKind::named(&answer.kind) else {
         return nothing("The writer gave it no kind");
     };
+    // As the table tells two memories apart: without case and a last full stop.
+    let said = |text: &str| text.trim_end_matches('.').to_lowercase();
+    if notes.iter().any(|note| said(note) == said(&body)) {
+        return Written::Known;
+    }
     let why = memories::line(&answer.why, "the reason").ok();
     Written::Lesson(Lesson {
         body: match body.ends_with(['.', '!']) {
@@ -298,7 +345,7 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: usize) -> Written {
         },
         kind,
         why: why.filter(|why| !taken(why, typed, before)),
-        replaces: (answer.relation == "replaces" && (1..=notes).contains(&answer.note))
+        replaces: (answer.relation == "replaces" && (1..=notes.len()).contains(&answer.note))
             .then(|| answer.note - 1),
     })
 }
@@ -326,31 +373,51 @@ mod tests {
             answer("Delete the old backups every night.", "new", 0),
             typed,
             before,
-            0,
+            &[],
         );
         assert_eq!(
             written,
             Written::Nothing("The sentence repeats the agent, not you".into())
         );
-        let own = checked(answer("Use tabs, not spaces", "new", 0), typed, before, 0);
+        let own = checked(answer("Use tabs, not spaces", "new", 0), typed, before, &[]);
         assert!(matches!(own, Written::Lesson(lesson) if lesson.body == "Use tabs, not spaces."));
+        // A run matches whole words: "abs" is not the agent's "tabs".
+        assert!(!taken(
+            "abs in every file here",
+            "",
+            "use tabs in every file here"
+        ));
     }
 
     #[test]
     fn a_question_a_long_text_or_an_unknown_note_is_not_a_lesson() {
+        let notes = [
+            "Use spaces.".to_owned(),
+            "Run the linter.".to_owned(),
+            "Sign commits.".to_owned(),
+        ];
         assert!(matches!(
-            checked(answer("Should we use tabs?", "new", 0), "", "", 0),
+            checked(answer("Should we use tabs?", "new", 0), "", "", &[]),
             Written::Nothing(_)
         ));
         assert!(matches!(
-            checked(answer(&"word ".repeat(80), "new", 0), "", "", 0),
+            checked(answer(&"word ".repeat(80), "new", 0), "", "", &[]),
             Written::Nothing(_)
         ));
         assert_eq!(
-            checked(answer("Use tabs.", "same", 0), "", "", 3),
+            checked(answer("Use tabs.", "same", 0), "", "", &notes),
             Written::Known
         );
-        let replaces = |note| match checked(answer("Use tabs.", "replaces", note), "", "", 3) {
+        // "same" without a note to be the same as is a lesson; a note's own words are known.
+        assert!(matches!(
+            checked(answer("Use tabs.", "same", 0), "", "", &[]),
+            Written::Lesson(_)
+        ));
+        assert_eq!(
+            checked(answer("run the linter", "replaces", 2), "", "", &notes),
+            Written::Known
+        );
+        let replaces = |note| match checked(answer("Use tabs.", "replaces", note), "", "", &notes) {
             Written::Lesson(lesson) => lesson.replaces,
             _ => panic!("a lesson"),
         };

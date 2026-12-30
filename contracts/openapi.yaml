@@ -2613,7 +2613,8 @@ paths:
       tags: [Brain]
       summary: The lessons the Brain proposes to keep
       description: |
-        Core looks at what the person typed in a turn (never at pasted text or the agent's words) when something
+        Core looks at what the person typed in a turn (never at the agent's words, or at text marked as pasted)
+        when something
         says it may last: they said the same in an earlier session (`repeat`), asked for it to be remembered in
         looser words than "remember: …" (`remember`), or corrected the agent (`correction`). If the local model
         reads it as lasting, the writer model (`GET /brain/writer`) words it as one sentence, code checks the
@@ -2622,7 +2623,9 @@ paths:
         (`via` suggested), or the new words of the memory it `replaces`. Skipped, the same lesson is not proposed
         again; neither is one whose memory the person deleted. Said again while it is a memory, the writer is
         given that memory: nothing is proposed when it says the same, a replacement when the words change it.
-        Nothing is saved before the answer. A suggestion nobody answers in 14 days is taken back. Listed are
+        Nothing is saved before the answer: `brain.keep` can't be set to `act`, and while it is set to `watch`
+        the turns wait. A turn that was itself saved as a memory is not looked at. A suggestion nobody answers in
+        14 days is taken back, and so is one whose project is deleted. Listed are
         those that wait, then those that ended in the last 30 days (`state`), each newest first, 200 at most: a
         decision names its suggestion for as long as it is shown. The `suggestion.changed` event says the list
         changed. Without a writer nothing is proposed.
@@ -2642,8 +2645,10 @@ paths:
       description: |
         Any server that speaks the OpenAI chat API (`POST {address}/chat/completions`): a provider, or a model on
         the person's own machine. For a turn the local model let through it is sent that turn's typed words, the
-        agent's message before it and the memories of the turn's project, with secrets masked. The key is kept
-        encrypted and never returned.
+        agent's message before it and the memories that apply to the turn's project (its own and those for every
+        project), with secrets masked. The key is kept encrypted and never returned. `failed` is why its last call
+        gave nothing. A failure of the writer itself (the key, the address, its limit) makes turns wait; a turn it
+        refuses, or answers unreadably, is passed over.
       responses:
         "200":
           description: OK
@@ -2657,7 +2662,8 @@ paths:
       summary: Set the writer, or switch it off
       description: |
         Turns that waited for a writer (up to 7 days) are looked at right away. Without `address` the writer is
-        off and its key is forgotten.
+        off and its key is forgotten. A key is for the address it was saved with: a changed address without a
+        `key` forgets it.
       requestBody:
         required: true
         content:
@@ -2667,7 +2673,7 @@ paths:
               properties:
                 address: { type: string, maxLength: 300, description: "The API's base, like https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1" }
                 model: { type: string, maxLength: 200, description: "Required with an address" }
-                key: { type: string, maxLength: 500, description: "Left out: the saved key stays" }
+                key: { type: string, maxLength: 500, description: "Left out or empty: the saved key stays while the address does" }
                 daily: { type: integer, minimum: 1, maximum: 500, description: "The most turns a day it is given; 40 until set" }
             example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key: "sk-or-…" }
       responses:
@@ -2778,7 +2784,8 @@ paths:
       tags: [Decisions]
       summary: Set how much a kind of decision may do without the person
       description: |
-        `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
+        `act` is refused (422) until the kind's evidence is `ready`, and always for a kind that only asks
+        (`brain.keep`). Core takes an acting kind back to `suggest` by
         itself when its rules change or a check leaves its evidence short, and says why in `back`.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, example: session.machine }
@@ -3686,7 +3693,7 @@ components:
         spot: { type: integer, description: "Checked as spot checks after acting" }
         needed: { type: integer, description: "The checked decisions a kind needs before it may act" }
         target: { type: integer, description: "The percent at_least must reach before it may act" }
-        ready: { type: boolean, description: "Whether the kind may be set to act" }
+        ready: { type: boolean, description: "Whether the kind may be set to act. Never for a kind that only asks" }
     DecisionKind:
       type: object
       required: [id, title, level, evidence, spot_in]
