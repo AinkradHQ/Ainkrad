@@ -137,8 +137,9 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
 /// Sends `session`'s start to its machine. Offline: it stays `starting` and goes out on the
 /// machine's next hello.
 pub(crate) async fn start(hub: &Hub, session: &Session) -> laravel::Result<()> {
-    hub.send(&session.runner_id, start_frame(session).await?)
-        .await;
+    let (frame, told) = start_frame(session).await?;
+    hub.send(&session.runner_id, frame).await;
+    crate::brain::memories::given(&told).await;
     Ok(())
 }
 
@@ -191,22 +192,24 @@ pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
     let mut frames = Vec::with_capacity(sessions.len());
     for session in sessions {
         if !waiting.contains(&session.id) {
-            frames.push(start_frame(&session).await?);
+            frames.push(start_frame(&session).await?.0);
         }
     }
     Ok(frames)
 }
 
-/// Read fresh at every send, so a resend carries the newest login.
-async fn start_frame(session: &Session) -> laravel::Result<Down> {
+/// Read fresh at every send, so a resend carries the newest login. With the memories the start
+/// tells the agent, for `memories::given`.
+async fn start_frame(session: &Session) -> laravel::Result<(Down, Vec<String>)> {
     let login = start_login(session).await?;
+    let (brief, told) = crate::brain::memories::told(&session.project_id).await;
     // Each repo's owner, the first repo's first: repos of different owners each get a token.
     let owners: Vec<String> = (session.repos.0.iter())
         .filter_map(|repo| crate::github::github_repo(&repo.url))
         .map(|(owner, _)| owner)
         .collect();
     let repos = &session.repos.0;
-    Ok(Down::SessionStart(Box::new(SessionStart {
+    let start = Down::SessionStart(Box::new(SessionStart {
         session_id: session.id.clone().into(),
         agent: session.agent.clone(),
         // For a machine from before repos, which reads only this.
@@ -231,7 +234,9 @@ async fn start_frame(session: &Session) -> laravel::Result<Down> {
         resume: None,
         branch_prefix: session.branch_prefix.clone(),
         notes: crate::lore::settings::get().await?.ai_access,
-    })))
+        brief,
+    }));
+    Ok((start, told))
 }
 
 /// The account a start carries: the session's own, else (one from before accounts, or one whose

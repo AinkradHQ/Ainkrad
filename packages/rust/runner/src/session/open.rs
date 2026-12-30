@@ -64,8 +64,14 @@ impl Session {
         // Claude's todo tool is off over the SDK until asked for, so it couldn't share a plan and
         // wrote one as text (2026-12-26 live pass); with these it loads TodoWrite and the app shows
         // the plan card. A machine's config.toml can still set them otherwise.
+        // Its own memory is off: the Brain does the remembering, and two memories would disagree.
+        // (Codex's is off unless its own config turns it on; the others have none.)
         if start.agent == "claude" {
-            for key in ["CLAUDE_CODE_ENABLE_TODO_TOOLS", "CLAUDE_CODE_ENABLE_TASKS"] {
+            for key in [
+                "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+                "CLAUDE_CODE_ENABLE_TASKS",
+                "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+            ] {
                 env.entry(key.to_owned()).or_insert_with(|| "1".to_owned());
             }
         }
@@ -90,6 +96,7 @@ impl Session {
             acp_id: String::new(),
             state: SessionState::Working,
             notes: start.notes,
+            brief: start.brief.clone(),
         };
         let mut session = Self {
             id: start.session_id.clone(),
@@ -109,6 +116,7 @@ impl Session {
             written: applied.written,
             switch: None,
             notes: None,
+            brief: None,
         };
         let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         let init = session.call("initialize", init).await?;
@@ -160,6 +168,9 @@ impl Session {
             Some(Resume { acp_session_id }) if resumable => {
                 let mut params = cwd;
                 params["sessionId"] = json!(acp_session_id);
+                // ponytail: a reloaded session counts as told. One whose first prompt was refused and
+                // that then moved to another account isn't; keep "told" with the session's state if
+                // that is ever seen.
                 session.loading = true;
                 let loaded = session.call("session/load", params).await?;
                 session.loading = false;
@@ -169,6 +180,8 @@ impl Session {
             }
             resume => {
                 let new = session.call("session/new", cwd).await?;
+                // A new agent session knows nothing yet; a reloaded one was told in its first prompt.
+                session.brief.clone_from(&start.brief);
                 offered = mode_ids(&new);
                 session.meta.acp_id = new["sessionId"].as_str().unwrap_or_default().to_owned();
                 answer = new;

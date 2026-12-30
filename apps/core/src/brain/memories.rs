@@ -1,0 +1,439 @@
+//! The Brain's memories: the sentences a session is told before its first prompt. Only the
+//! person saves one (in an app, with the CLI, or by typing "remember: …" in a session, see
+//! [`super::remember`]), and a change keeps what was there before, so every one can be undone.
+
+use std::collections::HashMap;
+
+use ainkrad_protocol::api::{self, MemoryKind, MemoryVia};
+use ainkrad_redact::Redactor;
+use laravel::db;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::event_log;
+use crate::http::errors::problem;
+
+/// The most characters a memory's sentence or its reason holds.
+pub(super) const LONGEST: usize = 500;
+/// About one page: the most words of memories a session is told.
+const PAGE: u64 = 600;
+/// What every brief starts with: whose notes these are, and that Ainkrad does the remembering.
+const INTRO: &str = "Notes from Ainkrad, kept for the person you are working for. Follow them unless they tell you otherwise in this session. Ainkrad keeps what they ask to be remembered: a prompt that is only one line, \"remember: …\", is saved for them, so don't write it to a file or to a memory of your own.";
+
+#[derive(db::FromRow)]
+struct Row {
+    id: String,
+    kind: String,
+    body: String,
+    why: Option<String>,
+    project_id: Option<String>,
+    via: String,
+    source_session_id: Option<String>,
+    source_title: Option<String>,
+    source_seq: Option<i64>,
+    given: i64,
+    last_given_at: Option<Timestamp>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+/// What a memory says. A change keeps what it said before, as `memory_changes.before`.
+#[derive(Serialize, Deserialize, PartialEq, db::FromRow)]
+struct Says {
+    kind: String,
+    body: String,
+    why: Option<String>,
+    project_id: Option<String>,
+}
+
+/// A memory to save.
+pub struct Draft {
+    pub body: String,
+    pub kind: MemoryKind,
+    pub why: Option<String>,
+    /// `None` for every project.
+    pub project_id: Option<String>,
+    pub via: MemoryVia,
+    /// The prompt it was typed in: a session and the prompt's place in its history.
+    pub source: Option<(String, u64)>,
+}
+
+/// What to change of a memory; `None` leaves a part as it is.
+pub struct Edit {
+    pub body: Option<String>,
+    pub kind: Option<MemoryKind>,
+    pub why: Option<Option<String>>,
+    pub project_id: Option<Option<String>>,
+}
+
+/// The memories that aren't deleted, in the order a session is told them: those for every
+/// project first, then by kind, the newest first.
+// ponytail: one read of the whole table, also to find a single memory. A person keeps tens of
+// these; page and filter in SQL if it ever holds thousands.
+async fn active() -> laravel::Result<Vec<Row>> {
+    let kinds = MemoryKind::ALL.map(MemoryKind::as_str).join(",");
+    db::query!(
+        "SELECT m.id, m.kind, m.body, m.why, m.project_id, m.via, s.id AS source_session_id, s.title AS source_title,
+                m.source_seq, m.given, m.last_given_at, m.created_at, m.updated_at
+         FROM memories m LEFT JOIN sessions s ON s.id = m.source_session_id AND s.deleted_at IS NULL
+              LEFT JOIN projects p ON p.id = m.project_id
+         WHERE m.deleted_at IS NULL AND (m.project_id IS NULL OR p.deleted_at IS NULL)
+         ORDER BY m.project_id IS NOT NULL, m.project_id,
+                  array_position(string_to_array({kinds}, ','), m.kind), m.created_at DESC, m.id"
+    )
+    .select_as::<Row>()
+    .await
+}
+
+/// Every memory, with what each said before.
+pub async fn list() -> laravel::Result<Vec<api::Memory>> {
+    #[derive(db::FromRow)]
+    struct Past {
+        memory_id: String,
+        before: String,
+        at: Timestamp,
+    }
+    let past = db::query!(
+        "SELECT memory_id, before::text AS before, at FROM memory_changes
+         WHERE change = 'replace' AND undone_at IS NULL ORDER BY id DESC"
+    )
+    .select_as::<Past>()
+    .await?;
+    let mut history: HashMap<String, Vec<api::MemoryVersion>> = HashMap::new();
+    for change in past {
+        let Ok(before) = serde_json::from_str::<Says>(&change.before) else {
+            continue;
+        };
+        (history.entry(change.memory_id).or_default()).push(api::MemoryVersion {
+            body: before.body,
+            why: before.why,
+            until: change.at,
+        });
+    }
+    let rows = active().await?;
+    Ok((rows.into_iter())
+        .filter_map(|row| {
+            // Newest first. A change of kind or place said nothing else, and what the memory
+            // says again now is nothing to go back to: neither is a version.
+            let now = (row.body.clone(), row.why.clone());
+            let mut later = now.clone();
+            let mut history = history.remove(&row.id).unwrap_or_default();
+            history.retain(|version| {
+                let said = (version.body.clone(), version.why.clone());
+                let differs = said != later && said != now;
+                later = said;
+                differs
+            });
+            shown(row, history)
+        })
+        .collect())
+}
+
+fn shown(row: Row, history: Vec<api::MemoryVersion>) -> Option<api::Memory> {
+    let source = match (row.source_session_id, row.source_seq) {
+        (Some(session), Some(seq)) => Some(api::MemorySource {
+            session_id: session.into(),
+            session_title: row.source_title.unwrap_or_default(),
+            seq: seq as u64,
+        }),
+        _ => None,
+    };
+    Some(api::Memory {
+        id: row.id.into(),
+        kind: MemoryKind::named(&row.kind)?,
+        body: row.body,
+        why: row.why,
+        project_id: row.project_id.map(Into::into),
+        via: MemoryVia::named(&row.via)?,
+        source,
+        given: row.given as u64,
+        last_given_at: row.last_given_at,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        history,
+    })
+}
+
+/// The memory `id` as it is now.
+async fn find(id: &str) -> laravel::Result<Option<api::Memory>> {
+    Ok(list().await?.into_iter().find(|m| m.id.as_str() == id))
+}
+
+/// `text` as one line with its secrets masked. 422 when nothing is left or it is too long.
+fn line(text: &str, what: &str) -> laravel::Result<String> {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one = Redactor::new().text(&one).into_owned();
+    if one.is_empty() {
+        return Err(problem(422, format!("Write {what} first.")));
+    }
+    if one.chars().count() > LONGEST {
+        return Err(problem(
+            422,
+            format!("Keep {what} under {LONGEST} characters: one sentence works best."),
+        ));
+    }
+    Ok(one)
+}
+
+/// The reason, or `None` for an empty one.
+fn reason(why: Option<String>) -> laravel::Result<Option<String>> {
+    match why.filter(|why| !why.trim().is_empty()) {
+        Some(why) => line(&why, "the reason").map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Writes the change to the log and tells the apps. Inside the change's transaction.
+async fn logged(
+    id: &str,
+    change: &str,
+    before: Option<&Says>,
+) -> laravel::Result<api::MemoryChanged> {
+    let before = before
+        .map(serde_json::to_string)
+        .transpose()?
+        .unwrap_or_default();
+    let change = db::query!(
+        "INSERT INTO memory_changes (memory_id, change, before, at)
+         VALUES ({id}, {change}, NULLIF({before}, '')::jsonb, now()) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or_default();
+    told_apps(id, change).await
+}
+
+/// The memory `id` as `change` left it, told to the apps. Inside the change's transaction.
+async fn told_apps(id: &str, change: i64) -> laravel::Result<api::MemoryChanged> {
+    let changed = api::MemoryChanged {
+        memory: find(id).await?,
+        change: change as u64,
+    };
+    event_log::append("memory.changed", id, &changed).await?;
+    Ok(changed)
+}
+
+/// Deletes the memory `id`, or brings it back.
+async fn set_deleted(id: &str, deleted: bool) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE memories SET deleted_at = CASE WHEN {deleted} THEN now() END WHERE id = {id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// Whether a memory that says `body` is kept for that place already (`project` empty for every
+/// project). It spares the person a second copy when they save; it is no rule of the table.
+async fn kept(body: &str, project: &str) -> laravel::Result<bool> {
+    let kept = db::query!(
+        "SELECT count(*) FROM memories
+         WHERE deleted_at IS NULL AND lower(body) = lower({body}) AND COALESCE(project_id, '') = {project}"
+    )
+    .scalar::<i64>()
+    .await?;
+    Ok(kept.unwrap_or_default() > 0)
+}
+
+/// Saves a memory. The next session that starts is told it. 409 for one that is kept already.
+pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
+    let body = line(&draft.body, "the memory")?;
+    let why = reason(draft.why)?.unwrap_or_default();
+    let id = String::from(ainkrad_protocol::ids::MemoryId::generate());
+    let (kind, via) = (draft.kind.as_str(), draft.via.as_str());
+    let project = draft.project_id.unwrap_or_default();
+    let (session, seq) = draft.source.unwrap_or_default();
+    let seq = seq as i64;
+    db::transaction(async |_| {
+        if kept(&body, &project).await? {
+            return Err(problem(409, "That memory is saved already."));
+        }
+        db::query!(
+            "INSERT INTO memories (id, kind, body, why, project_id, via, source_session_id, source_seq, created_at, updated_at)
+             VALUES ({id}, {kind}, {body}, NULLIF({why}, ''), NULLIF({project}, ''), {via}, NULLIF({session}, ''),
+                     CASE WHEN {session} = '' THEN NULL ELSE {seq} END, now(), now())"
+        )
+        .statement()
+        .await?;
+        logged(&id, "add", None).await
+    })
+    .await
+}
+
+/// Locks the memory `id` and returns what it says now. 404 for one that is gone.
+async fn locked(id: &str) -> laravel::Result<Says> {
+    db::query!(
+        "SELECT kind, body, why, project_id FROM memories WHERE id = {id} AND deleted_at IS NULL FOR UPDATE"
+    )
+    .select_one_as::<Says>()
+    .await?
+    .ok_or_else(|| problem(404, "That memory isn't there any more."))
+}
+
+async fn write(id: &str, to: &Says) -> laravel::Result<()> {
+    let (kind, body) = (to.kind.as_str(), to.body.as_str());
+    let why = to.why.as_deref().unwrap_or_default();
+    let project = to.project_id.as_deref().unwrap_or_default();
+    db::query!(
+        "UPDATE memories SET kind = {kind}, body = {body}, why = NULLIF({why}, ''), project_id = NULLIF({project}, ''),
+                updated_at = now() WHERE id = {id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// Replaces what the memory `id` says. What it said before is kept, dated.
+pub async fn replace(id: &str, edit: Edit) -> laravel::Result<api::MemoryChanged> {
+    let body = edit
+        .body
+        .map(|body| line(&body, "the memory"))
+        .transpose()?;
+    let why = edit.why.map(reason).transpose()?;
+    db::transaction(async |_| {
+        let before = locked(id).await?;
+        let after = Says {
+            kind: edit
+                .kind
+                .map_or_else(|| before.kind.clone(), |kind| kind.as_str().to_owned()),
+            body: body.unwrap_or_else(|| before.body.clone()),
+            why: why.unwrap_or_else(|| before.why.clone()),
+            project_id: edit.project_id.unwrap_or_else(|| before.project_id.clone()),
+        };
+        if after == before {
+            return Err(problem(422, "The memory says that already."));
+        }
+        write(id, &after).await?;
+        logged(id, "replace", Some(&before)).await
+    })
+    .await
+}
+
+/// Deletes the memory `id`: no session is told it again. It can still be undone.
+pub async fn delete(id: &str) -> laravel::Result<api::MemoryChanged> {
+    db::transaction(async |_| {
+        locked(id).await?;
+        set_deleted(id, true).await?;
+        logged(id, "delete", None).await
+    })
+    .await
+}
+
+/// Takes back the change `change`, when it is the last one made to its memory.
+pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
+    #[derive(db::FromRow)]
+    struct Change {
+        memory_id: String,
+        change: String,
+        before: String,
+    }
+    let change = change as i64;
+    db::transaction(async |_| {
+        let gone = || problem(404, "That change can't be undone any more.");
+        let made = db::query!(
+            "SELECT memory_id, change, COALESCE(before::text, '') AS before FROM memory_changes
+             WHERE id = {change} AND undone_at IS NULL"
+        )
+        .select_one_as::<Change>()
+        .await?
+        .ok_or_else(gone)?;
+        let id = made.memory_id.as_str();
+        db::query!("SELECT id FROM memories WHERE id = {id} FOR UPDATE")
+            .scalar::<String>()
+            .await?;
+        let last = db::query!(
+            "SELECT max(id) FROM memory_changes WHERE memory_id = {id} AND undone_at IS NULL"
+        )
+        .scalar::<i64>()
+        .await?;
+        if last != Some(change) {
+            return Err(problem(
+                409,
+                "This memory was changed again since. Undo the newer change first.",
+            ));
+        }
+        match made.change.as_str() {
+            "add" => set_deleted(id, true).await?,
+            "delete" => set_deleted(id, false).await?,
+            _ => write(id, &serde_json::from_str(&made.before)?).await?,
+        }
+        db::query!("UPDATE memory_changes SET undone_at = now() WHERE id = {change}")
+            .update()
+            .await?;
+        told_apps(id, change).await
+    })
+    .await
+}
+
+/// What a session in `project` (or in none) is told before its first prompt, and the memories
+/// in it. The person's rules for every project come first, then the project's own, until the
+/// page is full.
+async fn page(project: Option<&str>) -> laravel::Result<(api::Brief, Vec<String>)> {
+    let rows = active().await?;
+    let told = (rows.iter())
+        .filter(|row| row.project_id.is_none() || row.project_id.as_deref() == project);
+    let (mut text, mut words, mut left_out) = (INTRO.to_owned(), 0, 0);
+    let mut ids = Vec::new();
+    let mut heading = None;
+    for row in told {
+        let line = match &row.why {
+            Some(why) => format!("- {} Why: {why}", row.body),
+            None => format!("- {}", row.body),
+        };
+        let more = line.split_whitespace().count() as u64 - 1;
+        if words + more > PAGE {
+            left_out += 1;
+            continue;
+        }
+        let under = match row.project_id {
+            None => "How they want things done, in every project:",
+            Some(_) => "About this project:",
+        };
+        if heading != Some(under) {
+            text.push_str(&format!("\n\n{under}"));
+            heading = Some(under);
+        }
+        text.push_str(&format!("\n{line}"));
+        words += more;
+        ids.push(row.id.clone());
+    }
+    let brief = api::Brief {
+        text,
+        memories: ids.len() as u64,
+        left_out,
+        words,
+        page: PAGE,
+    };
+    Ok((brief, ids))
+}
+
+/// What a session in `project` is told before its first prompt.
+pub async fn brief(project: Option<&str>) -> laravel::Result<api::Brief> {
+    Ok(page(project).await?.0)
+}
+
+/// What a session that starts in `project` is told, and the memories in it for [`given`]. A
+/// failure is logged and the session starts without: its start never waits on the Brain.
+pub async fn told(project: &str) -> (Option<String>, Vec<String>) {
+    match page(Some(project)).await {
+        Ok((brief, ids)) => (Some(brief.text), ids),
+        Err(error) => {
+            tracing::warn!(%error, "couldn't read what a session is told");
+            (None, Vec::new())
+        }
+    }
+}
+
+/// Counts the memories `ids` as told to one more session. A failure is logged: the session has
+/// started either way.
+pub async fn given(ids: &[String]) {
+    let ids = ids.join(",");
+    let counted = db::query!(
+        "UPDATE memories SET given = given + 1, last_given_at = now() WHERE id = ANY(string_to_array({ids}, ','))"
+    )
+    .update()
+    .await;
+    if let Err(error) = counted {
+        tracing::warn!(%error, "couldn't count the memories a session was told");
+    }
+}

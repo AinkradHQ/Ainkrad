@@ -35,7 +35,7 @@ pub async fn ingest(
     if owned(runner, session_id).await?.is_none() {
         return Ok(None);
     }
-    let (last, session, refusal, worked, said) = db::transaction(async |_| {
+    let (last, session, refusal, worked, said, prompts) = db::transaction(async |_| {
         let mut session = locked(session_id).await?;
         let mut last = last_seq(session_id).await?;
         // The agent's own refusal (the machine names the account it ran on): a usage limit or a
@@ -44,6 +44,8 @@ pub async fn ingest(
         let mut worked = false;
         // A turn ended in these rows: what was said in it goes into the Brain's record.
         let mut said = false;
+        // The prompts in these rows: one may ask the Brain to remember something.
+        let mut prompts = Vec::new();
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
         // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
@@ -70,6 +72,9 @@ pub async fn ingest(
                 .await?;
             changed |= session_state::apply(&mut snapshot, Input::Row(&row.update));
             said |= crate::brain::record::ends_turn(&row.update);
+            if let Update::User { text, .. } = &row.update {
+                prompts.push((row.seq, text.clone()));
+            }
             // The batch's last refusal or completed turn decides: a refusal after a good turn
             // marks the account, a good turn after a refusal clears it.
             match &row.update {
@@ -103,7 +108,7 @@ pub async fn ingest(
         if changed {
             save(&mut session, snapshot).await?;
         }
-        Ok((last, session, refusal, worked, said))
+        Ok((last, session, refusal, worked, said, prompts))
     })
     .await?;
     // Apart from the ack, which never waits on it: it reads accounts and tells the machine over
@@ -116,6 +121,9 @@ pub async fn ingest(
             crate::logins::worked(login).await;
         }
         let id = session.id.clone();
+        for (seq, text) in prompts {
+            crate::brain::remember::said(&id, &session.project_id, seq, &text).await;
+        }
         if let Err(error) = crate::session_actions::answer_if_allowed(session).await {
             tracing::warn!(session = %id, %error, "couldn't answer an allowed ask");
         }

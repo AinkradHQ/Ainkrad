@@ -1,8 +1,10 @@
-//! The Brain: `brain search`, over what was said in AI Sessions, and `brain status`.
+//! The Brain: `brain remember` and `brain memories`, what AI Sessions are told; `brain search`,
+//! over what was said in them; and `brain status`.
 
-use ainkrad_protocol::api::{BrainStatus, RecordHit};
+use ainkrad_protocol::api::{BrainStatus, Memory, MemoryChanged, Project, RecordHit};
 use ainkrad_runner::Result;
 use ainkrad_runner::join::encoded;
+use serde_json::json;
 
 use crate::connection::Connection;
 use crate::lookup::project_id;
@@ -34,6 +36,72 @@ pub fn search(query: &str, project: Option<&str>, limit: u8, json: bool) -> Resu
             ]
         });
         table(&["WHEN", "AI SESSION", "FROM", "MATCH"], rows)
+    });
+    Ok(())
+}
+
+/// `ainkrad brain remember <sentence> [-p project] [--kind k] [--why reason]`.
+pub fn remember(
+    sentence: &str,
+    project: Option<&str>,
+    kind: &str,
+    why: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let connection = Connection::load()?;
+    let project_id = match project {
+        Some(wanted) => Some(project_id(&connection, Some(wanted))?),
+        None => None,
+    };
+    let body = json!({ "body": sentence, "kind": kind, "project_id": project_id, "why": why, "via": "cli" });
+    let saved: MemoryChanged = connection.send("POST", "/api/brain/memories", Some(&body))?;
+    show(json, &saved, |saved| {
+        let told = match project {
+            Some(name) => format!("AI Sessions in {name}"),
+            None => "All AI Sessions".to_owned(),
+        };
+        let kept = saved.memory.as_ref().map(|memory| memory.body.as_str());
+        vec![format!(
+            "Saved. {told} started from now on are told: {}",
+            kept.unwrap_or_default()
+        )]
+    });
+    Ok(())
+}
+
+/// `ainkrad brain memories`.
+pub fn memories(json: bool) -> Result<()> {
+    let connection = Connection::load()?;
+    let memories: Vec<Memory> = connection.get("/api/brain/memories")?;
+    // Projects are named for people only: `--json` has their ids.
+    let projects: Vec<Project> = if json || memories.is_empty() {
+        Vec::new()
+    } else {
+        connection.get("/api/projects")?
+    };
+    show(json, &memories, |memories| {
+        if memories.is_empty() {
+            let example = r#"ainkrad brain remember "Use pnpm here, never npm""#;
+            return vec![format!("Nothing saved yet. Save a sentence: {example}")];
+        }
+        let rows = memories.iter().map(|memory| {
+            let place = match &memory.project_id {
+                Some(id) => (projects.iter().find(|p| &p.id == id))
+                    .map_or_else(|| id.to_string(), |p| p.name.clone()),
+                None => "everywhere".to_owned(),
+            };
+            let told = match &memory.why {
+                Some(why) => format!("{} Why: {why}", memory.body),
+                None => memory.body.clone(),
+            };
+            vec![
+                place,
+                memory.kind.as_str().to_owned(),
+                memory.given.to_string(),
+                told,
+            ]
+        });
+        table(&["FOR", "KIND", "GIVEN", "MEMORY"], rows)
     });
     Ok(())
 }

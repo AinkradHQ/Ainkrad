@@ -74,6 +74,10 @@ id!(
     DecisionId, "dec"
 );
 id!(
+    /// A memory of the Brain: `mem_…`.
+    MemoryId, "mem"
+);
+id!(
     /// A repo of a project: `rep_…`.
     ProjectRepoId, "rep"
 );

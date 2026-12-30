@@ -2471,6 +2471,155 @@ paths:
                 - { session_id: "ses_01JFC2…", session_title: "Fix the install", project_id: "prj_01JF8Z…", seq: 14, at: "2026-12-20T09:00:00Z", origin: typed, snippet: "Use pnpm in this repo, never npm", ranges: [[4, 8]] }
         "400": { description: "q is missing or too long (an Error, code bad_request, with fields)" }
 
+  /brain/memories:
+    get:
+      operationId: listMemories
+      tags: [Brain]
+      summary: What the Brain knows, in the order a session is told it
+      description: |
+        A memory is one sentence the person saved: in an app, with `ainkrad brain remember`, or by typing
+        "remember: …" in an AI Session (then `source` names that prompt, while its session exists). The list has
+        those for every project first, then each project's, and within each rules, preferences, procedures,
+        decisions, facts, the newest first. Deleted memories, and those of a deleted project, are left out.
+        `history` is what a memory said before each change of its words, newest first.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Memory" } }
+              example:
+                - id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW"
+                  kind: rule
+                  body: "Use pnpm here, never npm."
+                  project_id: "prj_01JF8Z4M2C6X0B9T5W3N7K1QHD"
+                  via: session
+                  source: { session_id: "ses_01JFC2A7P9E4R6Y8U0I2O5L3MB", session_title: "Fix the install", seq: 14 }
+                  given: 6
+                  last_given_at: "2026-12-30T09:00:00Z"
+                  created_at: "2026-12-21T10:00:00Z"
+                  updated_at: "2026-12-22T08:30:00Z"
+                  history: [{ body: "Use pnpm here.", until: "2026-12-22T08:30:00Z" }]
+    post:
+      operationId: addMemory
+      tags: [Brain]
+      summary: Save a memory; sessions started from now on are told it
+      description: |
+        `body` becomes one line and its secrets are masked before it is stored. With no `project_id` it is for
+        every project. A prompt that is nothing but one line, "remember: …" (also "remember this: …";
+        "remember everywhere: …" for every project), saves a rule the same way: only a prompt sent through Core,
+        from the words the person typed, never from what they pasted. A memory that says the same for the same
+        place is not saved twice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 500 }
+                kind: { $ref: "#/components/schemas/MemoryKind" }
+                project_id: { type: string }
+                why: { type: string, maxLength: 500 }
+                via: { type: string, enum: [app, cli], default: app }
+                session_id: { type: string, description: "The AI Session of the prompt it is saved from (a line of `GET /brain/record`), with `seq`: the memory's `source`" }
+                seq: { type: integer, format: int64, minimum: 1, description: "With `session_id`: both or neither" }
+            example: { body: "Use merge commits; never squash.", why: "Squashing lost history." }
+      responses:
+        "201":
+          description: The memory and the change that made it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemoryChanged" }
+              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash.", why: "Squashing lost history.", via: app, given: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 11 }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /brain/memories/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: changeMemory
+      tags: [Brain]
+      summary: Change a memory; only the fields sent change
+      description: |
+        The memory keeps its id; what it said before is kept in its `history`. `project_id` "" (or null) makes
+        it for every project; `why` "" (or null) takes the reason away. A change that changes nothing is a 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body: { type: string, minLength: 1, maxLength: 500 }
+                kind: { $ref: "#/components/schemas/MemoryKind" }
+                project_id: { type: [string, "null"], description: "A live project; \"\" (or null) for every project. Clients whose generated code drops a null send \"\"" }
+                why: { type: [string, "null"], maxLength: 500 }
+            example: { body: "Use merge commits; never squash or rebase." }
+      responses:
+        "200":
+          description: The memory as it is now and the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemoryChanged" }
+              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash or rebase.", why: "Squashing lost history.", via: app, given: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 12 }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteMemory
+      tags: [Brain]
+      summary: Delete a memory; no session is told it again
+      description: "The answer has no `memory`; undoing its `change` brings the memory back."
+      responses:
+        "200":
+          description: The change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemoryChanged" }
+              example: { change: 13 }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /brain/changes/{id}/undo:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: undoMemoryChange
+      tags: [Brain]
+      summary: Take back a change to a memory
+      description: |
+        An added memory is deleted, a changed one says what it did before, a deleted one is back. Only the last
+        change of a memory can be undone, once.
+      responses:
+        "200":
+          description: The memory as it is now (none when the undone change added it)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemoryChanged" }
+              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash.", why: "Squashing lost history.", via: app, given: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 12 }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /brain/brief:
+    get:
+      operationId: getBrief
+      tags: [Brain]
+      summary: What a new AI Session is told before its first prompt
+      description: |
+        The memories for every project, then those of `project`, as the lines the agent reads, under a short
+        introduction. The machine puts it in front of the first prompt of a new session; it is never part of the
+        session's history. A page holds about `page` words: memories past it are `left_out`, a project's own last.
+      parameters:
+        - { name: project, in: query, description: "The project the session would start in. Without it, or with one Core doesn't know, the page holds the memories for every project only", schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Brief" }
+              example: { text: "Notes from Ainkrad, kept for the person you are working for. …\n\nAbout this project:\n- Use pnpm here, never npm.", memories: 1, left_out: 0, words: 5, page: 600 }
+
   /runner/brain/record:
     parameters: [{ $ref: "#/components/parameters/AiSession" }]
     get:
@@ -3133,7 +3282,7 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            memory.changed (data: MemoryChanged), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
@@ -3545,6 +3694,72 @@ components:
           type: array
           description: "What matched, as [start, end) offsets into snippet in UTF-16 code units (NSRange, JavaScript)"
           items: { type: array, items: { type: integer }, minItems: 2, maxItems: 2 }
+    MemoryKind:
+      type: string
+      enum: [rule, preference, procedure, decision, fact]
+      description: "What a memory is; a rule when left out. A session is told them in this order"
+    Memory:
+      type: object
+      required: [id, kind, body, via, given, created_at, updated_at]
+      description: "One sentence the Brain tells AI Sessions before their first prompt."
+      properties:
+        id: { type: string, description: "mem_…; stays the same when the memory changes" }
+        kind: { $ref: "#/components/schemas/MemoryKind" }
+        body: { type: string }
+        why: { type: string, description: "The reason for it" }
+        project_id: { type: string, description: "The project whose sessions are told it; left out when every session is" }
+        via: { type: string, enum: [app, cli, session], description: "How it was saved; session when typed as \"remember: …\"" }
+        source:
+          type: object
+          required: [session_id, session_title, seq]
+          description: "The prompt it was saved from, while that session exists"
+          properties:
+            session_id: { type: string }
+            session_title: { type: string }
+            seq: { type: integer, format: int64, description: "The prompt's place in the session's history (GET /sessions/{id}/updates)" }
+        given: { type: integer, format: int64, description: "How many sessions were told it" }
+        last_given_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        history:
+          type: array
+          description: "What it said before each change of its words, newest first; left out when they never changed"
+          items:
+            type: object
+            required: [body, until]
+            properties:
+              body: { type: string }
+              why: { type: string }
+              until: { type: string, format: date-time, description: "When it was replaced" }
+      example:
+        id: "mem_01JG4Q…"
+        kind: rule
+        body: "Use pnpm here, never npm."
+        project_id: "prj_01JF8Z…"
+        via: session
+        source: { session_id: "ses_01JFC2…", session_title: "Fix the install", seq: 14 }
+        given: 6
+        last_given_at: "2026-12-30T09:00:00Z"
+        created_at: "2026-12-21T10:00:00Z"
+        updated_at: "2026-12-21T10:00:00Z"
+    MemoryChanged:
+      type: object
+      required: [change]
+      description: "What saving, changing, deleting or undoing answers, and the data of the memory.changed event."
+      properties:
+        memory: { $ref: "#/components/schemas/Memory" }
+        change: { type: integer, format: int64, description: "For POST /brain/changes/{id}/undo" }
+      example: { change: 12 }
+    Brief:
+      type: object
+      required: [text, memories, left_out, words, page]
+      properties:
+        text: { type: string, description: "The notes as the agent reads them" }
+        memories: { type: integer, format: int64, description: "The memories in it" }
+        left_out: { type: integer, format: int64, description: "Those that didn't fit on the page" }
+        words: { type: integer, format: int64, description: "The words of its memories" }
+        page: { type: integer, format: int64, description: "The most words of memories a page holds" }
+      example: { text: "Notes from Ainkrad, kept for the person you are working for. …\n\nAbout this project:\n- Use pnpm here, never npm.", memories: 1, left_out: 0, words: 5, page: 600 }
     Decision:
       type: object
       required: [id, at, kind, level, decider, candidates, open]
