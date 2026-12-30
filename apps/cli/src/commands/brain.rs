@@ -94,6 +94,10 @@ pub fn memories(json: bool) -> Result<()> {
                 Some(why) => format!("{} Why: {why}", memory.body),
                 None => memory.body.clone(),
             };
+            let told = match &memory.recheck {
+                Some(recheck) => format!("{told} (needs a recheck: {} changed)", recheck.file),
+                None => told,
+            };
             vec![
                 place,
                 memory.kind.as_str().to_owned(),

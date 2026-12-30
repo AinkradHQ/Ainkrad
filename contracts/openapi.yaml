@@ -2483,7 +2483,9 @@ paths:
         `source` names the prompt, while its session exists. The list has
         those for every project first, then each project's, and within each rules, preferences, procedures,
         decisions, facts, the newest first. Deleted memories, and those of a deleted project, are left out.
-        `history` is what a memory said before each change of its words, newest first.
+        `history` is what a memory said before each change of its words, newest first. `recheck` is set
+        while a fact or a decision needs one: an agent changed a file it names (as far as Core sees: the
+        files agents change with their edit tools in AI Sessions).
       responses:
         "200":
           description: OK
@@ -2498,6 +2500,7 @@ paths:
                   via: session
                   source: { session_id: "ses_01JFC2A7P9E4R6Y8U0I2O5L3MB", session_title: "Fix the install", seq: 14 }
                   given: 6
+                  confirmed: 0
                   last_given_at: "2026-12-30T09:00:00Z"
                   created_at: "2026-12-21T10:00:00Z"
                   updated_at: "2026-12-22T08:30:00Z"
@@ -2535,7 +2538,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MemoryChanged" }
-              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash.", why: "Squashing lost history.", via: app, given: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 11 }
+              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash.", why: "Squashing lost history.", via: app, given: 0, confirmed: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 11 }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
@@ -2568,7 +2571,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MemoryChanged" }
-              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash or rebase.", why: "Squashing lost history.", via: app, given: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 12 }
+              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash or rebase.", why: "Squashing lost history.", via: app, given: 0, confirmed: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 12 }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
@@ -2584,6 +2587,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/MemoryChanged" }
               example: { change: 13 }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /brain/memories/{id}/confirm:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: confirmMemory
+      tags: [Brain]
+      summary: Say a memory still holds
+      description: "Counts in its `confirmed` and ends its `recheck`. Nothing to undo."
+      responses:
+        "200":
+          description: The memory as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Memory" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /brain/changes/{id}/undo:
@@ -2603,7 +2622,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MemoryChanged" }
-              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash.", why: "Squashing lost history.", via: app, given: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 12 }
+              example: { memory: { id: "mem_01JG4Q0V6T8Y2N5K3H7R9C1DXW", kind: rule, body: "Use merge commits; never squash.", why: "Squashing lost history.", via: app, given: 0, confirmed: 0, created_at: "2026-12-30T09:00:00Z", updated_at: "2026-12-30T09:00:00Z" }, change: 12 }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
@@ -2695,6 +2714,8 @@ paths:
         The memories for every project, then those of `project`, as the lines the agent reads, under a short
         introduction. The machine puts it in front of the first prompt of a new session; it is never part of the
         session's history. A page holds about `page` words: memories past it are `left_out`, a project's own last.
+        A memory that needs a recheck is told with the date of its words and the file that changed. A memory for
+        every project is left out for the project that has one told in its place (`instead_of`).
       parameters:
         - { name: project, in: query, description: "The project the session would start in. Without it, or with one Core doesn't know, the page holds the memories for every project only", schema: { type: string } }
       responses:
@@ -3789,7 +3810,7 @@ components:
       description: "What a memory is; a rule when left out. A session is told them in this order"
     Memory:
       type: object
-      required: [id, kind, body, via, given, created_at, updated_at]
+      required: [id, kind, body, via, given, confirmed, created_at, updated_at]
       description: "One sentence the Brain tells AI Sessions before their first prompt."
       properties:
         id: { type: string, description: "mem_…; stays the same when the memory changes" }
@@ -3801,6 +3822,15 @@ components:
         source: { $ref: "#/components/schemas/MemorySource" }
         given: { type: integer, format: int64, description: "How many sessions were told it" }
         last_given_at: { type: string, format: date-time }
+        confirmed: { type: integer, format: int64, description: "How often the person stood by it: said it again in a session, or confirmed it (POST /brain/memories/{id}/confirm)" }
+        recheck:
+          type: object
+          required: [file, at]
+          description: "Set while it needs a recheck: an AI Session changed a file its words name. Only a fact or a decision of a project gets one. Sessions are told it with its date until the person confirms it or changes its words"
+          properties:
+            file: { type: string, description: "The file, as the memory names it" }
+            at: { type: string, format: date-time, description: "When it changed" }
+        instead_of: { type: string, description: "What the memory for every project says that its project's sessions are told this one in place of; that one stays for every other project" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         history:
@@ -3821,6 +3851,7 @@ components:
         via: session
         source: { session_id: "ses_01JFC2…", session_title: "Fix the install", seq: 14 }
         given: 6
+        confirmed: 1
         last_given_at: "2026-12-30T09:00:00Z"
         created_at: "2026-12-21T10:00:00Z"
         updated_at: "2026-12-21T10:00:00Z"
@@ -3847,6 +3878,7 @@ components:
         state: { type: string, enum: [waiting, kept, skipped, expired], description: "waiting: its decision is open. kept: it is a memory. skipped: the person said no. expired: nobody answered in 14 days, its project was deleted, or it couldn't be saved" }
         source: { $ref: "#/components/schemas/MemorySource" }
         replaces: { type: string, description: "What the memory it would replace says now" }
+        instead_of: { type: string, description: "What the memory for every project it changes says now. That one is not replaced: kept, the lesson is its project's own and told there in its place" }
       example:
         id: "sug_01JG5B…"
         at: "2026-12-30T12:00:00Z"
@@ -3872,7 +3904,7 @@ components:
       description: "What saving, changing, deleting or undoing answers, and the data of the memory.changed event."
       properties:
         memory: { $ref: "#/components/schemas/Memory" }
-        change: { type: integer, format: int64, description: "For POST /brain/changes/{id}/undo" }
+        change: { type: integer, format: int64, description: "For POST /brain/changes/{id}/undo. 0 in the event of a memory that now needs a recheck or was confirmed: nothing to undo" }
       example: { change: 12 }
     Brief:
       type: object

@@ -19,7 +19,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::meaning::{self, literal};
-use super::prompts;
+use super::{prompts, recheck};
 use crate::session_updates::{self, PAGE};
 
 /// The most characters of a row that are kept (its migration: a tsvector holds 1 MB).
@@ -93,6 +93,7 @@ pub async fn index(session_id: &str) -> laravel::Result<()> {
                 })
                 .await?;
         }
+        recheck::stale(session_id, &rows[..end]).await?;
         // Also when the turn left no rows (a session that ended, or failed before it said
         // anything), so it isn't read again.
         let through = rows[end].seq as i64;

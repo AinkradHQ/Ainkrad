@@ -47,3 +47,26 @@ grep '^prompt: ' "$log" | grep -F "keep answers short and plain." | grep -F "Use
 [ "$(memories 'all(m["given"] >= 1 for m in d)')" = True ] || fail "the memories don't count the session: $("$A" brain memories)"
 stop
 pass "2 memories (CLI, typed in a session) in front of the next session's first prompt, and not in its history"
+
+step "13d. brain: a fact about a file the agent changes needs a recheck, is told with its date, and is confirmed"
+"$A" brain remember "The demo keeps its notes in notes.txt" -p demo --kind fact >/dev/null || fail "couldn't save a fact"
+fact() { memories '[m for m in d if m["kind"] == "fact"][0]'"$1"; }
+told "make a change" "$T/recheck.out"
+until_ 60 asking "$told_id" "Write notes.txt" || fail "no ask to write notes.txt: $(session "$told_id")"
+"$A" answer "$told_id" allow >/dev/null || fail "answer failed"
+until_ 60 asking "$told_id" "Edit README.md" || fail "no second ask: $(session "$told_id")"
+"$A" answer "$told_id" allow >/dev/null || fail "the second answer failed"
+doubted() { [ "$(fact '.get("recheck", {}).get("file")')" = notes.txt ]; }
+until_ 60 doubted || fail "the fact about notes.txt needs no recheck: $("$A" brain memories --json)"
+"$A" brain memories | grep -qF "(needs a recheck: notes.txt changed)" || fail "the list doesn't say so: $("$A" brain memories)"
+stop
+told "say hello" "$T/dated.out"
+log="$AINKRAD_MACHINE_DIR/logs/$told_id.log"
+until_ 30 grep -q '^prompt: ' "$log" || fail "the agent got nothing before its prompt: $(cat "$log")"
+grep '^prompt: ' "$log" | grep -qF "notes.txt has changed since. Check this still holds before you rely on it.) The demo keeps its notes in notes.txt" \
+  || fail "the agent was told the fact as a fact: $(grep '^prompt: ' "$log")"
+stop
+"$A" api POST "/brain/memories/$(fact '["id"]')/confirm" >/dev/null || fail "couldn't confirm the fact"
+[ "$(memories '[(m.get("recheck"), m["confirmed"]) for m in d if m["kind"] == "fact"][0]')" = "(None, 1)" ] \
+  || fail "the confirmed fact still needs a recheck: $("$A" brain memories --json)"
+pass "notes.txt changed in a session: the fact needed a recheck, the next session was told it with its date, confirmed once"

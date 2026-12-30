@@ -188,6 +188,15 @@ pub struct MemoryVersion {
     pub until: Timestamp,
 }
 
+/// Why a memory needs a recheck: a file its words name was changed in an AI Session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryRecheck {
+    /// The file, as the memory names it.
+    pub file: String,
+    /// When it changed.
+    pub at: Timestamp,
+}
+
 /// One thing the Brain knows: a sentence a session is told before its first prompt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
@@ -213,6 +222,15 @@ pub struct Memory {
     /// When a session was last told it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_given_at: Option<Timestamp>,
+    /// How often the person said it again, or said it still holds.
+    pub confirmed: u64,
+    /// Set while it waits for the person to look at it again; sessions are told it with its date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recheck: Option<MemoryRecheck>,
+    /// The memory for every project that its own project's sessions are told this in place of,
+    /// as that one says now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<String>,
     /// When it was first saved.
     pub created_at: Timestamp,
     /// When it last changed.
@@ -340,6 +358,10 @@ pub struct Suggestion {
     /// The memory it would replace, as that one says now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// The memory for every project it would be told in place of in its project, as that one
+    /// says now: that one stays for the other projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<String>,
 }
 
 /// The model that writes the Brain's suggestions (`GET /api/brain/writer`): any server that

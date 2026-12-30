@@ -75,8 +75,9 @@ pub struct Edit {
 pub enum Written {
     /// A sentence to propose.
     Lesson(Lesson),
-    /// A memory of the place says it already.
-    Known,
+    /// A memory of the place says it already: its place in the notes the writer was given,
+    /// from 0, when it named one of them.
+    Known(Option<usize>),
     /// Nothing to keep, and why.
     Nothing(String),
     /// It couldn't take the turn, and has not worked yet as it is set: the turn or the setup
@@ -340,9 +341,12 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Writt
     if !answer.keep {
         return nothing("Nothing in it lasts");
     }
+    let note = (1..=notes.len())
+        .contains(&answer.note)
+        .then(|| answer.note - 1);
     // Only a note it was given can say the same.
     if answer.relation == "same" && !notes.is_empty() {
-        return Written::Known;
+        return Written::Known(note);
     }
     let Ok(body) = memories::line(&answer.sentence, "the memory") else {
         return nothing("The writer wrote no sentence");
@@ -358,8 +362,8 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Writt
     };
     // As the table tells two memories apart (`memories_said_once`): without case and its end.
     let said = |text: &str| text.trim_end_matches(['.', '!', ' ']).to_lowercase();
-    if notes.iter().any(|note| said(note) == said(&body)) {
-        return Written::Known;
+    if let Some(same) = notes.iter().position(|note| said(note) == said(&body)) {
+        return Written::Known(Some(same));
     }
     let why = memories::line(&answer.why, "the reason").ok();
     Written::Lesson(Lesson {
@@ -369,8 +373,7 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Writt
         },
         kind,
         why: why.filter(|why| !taken(why, typed, before)),
-        replaces: (answer.relation == "replaces" && (1..=notes.len()).contains(&answer.note))
-            .then(|| answer.note - 1),
+        replaces: note.filter(|_| answer.relation == "replaces"),
     })
 }
 
@@ -428,9 +431,14 @@ mod tests {
             checked(answer(&"word ".repeat(80), "new", 0), "", "", &[]),
             Written::Nothing(_)
         ));
+        // The note it names is the one said again; without one, it is still known.
         assert_eq!(
             checked(answer("Use tabs.", "same", 0), "", "", &notes),
-            Written::Known
+            Written::Known(None)
+        );
+        assert_eq!(
+            checked(answer("Use tabs.", "same", 1), "", "", &notes),
+            Written::Known(Some(0))
         );
         // "same" without a note to be the same as is a lesson; a note's own words are known.
         assert!(matches!(
@@ -438,8 +446,8 @@ mod tests {
             Written::Lesson(_)
         ));
         assert_eq!(
-            checked(answer("run the linter", "replaces", 2), "", "", &notes),
-            Written::Known
+            checked(answer("run the linter", "replaces", 1), "", "", &notes),
+            Written::Known(Some(1))
         );
         let replaces = |note| match checked(answer("Use tabs.", "replaces", note), "", "", &notes) {
             Written::Lesson(lesson) => lesson.replaces,
