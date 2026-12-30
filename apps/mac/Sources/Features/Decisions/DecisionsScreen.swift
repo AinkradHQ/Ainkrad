@@ -45,7 +45,7 @@ struct DecisionsScreen: View {
         .focusEffectDisabled()
         .focused($focusedHere)
         .onAppear { focusedHere = true }
-        .task { await model.load() }
+        .task(id: model.connectionID) { await model.load() }
         .onKeyPress(.upArrow, phases: .down) { press in press.modifiers.held.isEmpty ? key { model.move(-1) } : .ignored
         }
         .onKeyPress(.downArrow, phases: .down) { press in

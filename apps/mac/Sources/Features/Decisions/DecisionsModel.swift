@@ -31,6 +31,9 @@ final class DecisionsModel {
     /// The decisions whose answer is on its way to Core.
     @ObservationIgnored private var answering: Set<String> = []
 
+    /// Changes whenever the connection does: the screen reads from Core again.
+    var connectionID: ObjectIdentifier? { connection().map(ObjectIdentifier.init) }
+
     init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
         self.stores = stores
         self.connection = connection

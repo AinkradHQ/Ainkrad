@@ -64,6 +64,9 @@ final class BrainModel {
     private(set) var searching = false
     @ObservationIgnored private var lookup: Task<Void, Never>?
 
+    /// Changes whenever the connection does: the screen reads from Core again.
+    var connectionID: ObjectIdentifier? { connection().map(ObjectIdentifier.init) }
+
     init(stores: CoreStores, connection: @escaping @MainActor () -> CoreConnection?) {
         self.stores = stores
         self.connection = connection
