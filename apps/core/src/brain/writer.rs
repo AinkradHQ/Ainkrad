@@ -20,6 +20,8 @@ use crate::settings;
 const KEY: &str = "brain.writer";
 /// Why the last call failed.
 const FAILED: &str = "brain.writer.failed";
+/// Whether the writer, as it is set, has answered a turn in a way code could read.
+const WORKED: &str = "brain.writer.worked";
 /// The turns it was given today.
 const CALLS: &str = "brain.writer.calls";
 /// The most turns a day, until the person sets another number.
@@ -92,23 +94,23 @@ pub struct Lesson {
 /// Why a call gave no answer.
 struct Failure {
     why: String,
-    /// The writer works but can't take this turn (it refused the text, or answered what code
-    /// can't read): the turn is passed over, and the turns after it still get their call.
-    turn: bool,
+    /// It refused the text, or answered what code can't read. From a writer that has worked
+    /// that is about this turn: it is passed over, and the turns after it still get their call.
+    passed_over: bool,
 }
 
 impl Failure {
     fn writer(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
-            turn: false,
+            passed_over: false,
         }
     }
 
     fn turn(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
-            turn: true,
+            passed_over: true,
         }
     }
 }
@@ -182,6 +184,7 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
     };
     settings::set(KEY, serde_json::to_value(&stored)?).await?;
     settings::set(FAILED, Value::Null).await?;
+    settings::set(WORKED, false.into()).await?;
     get().await
 }
 
@@ -210,8 +213,9 @@ async fn calls() -> laravel::Result<Calls> {
 /// sentences of the `notes` kept for that place. An error is the writer's failure: the turn
 /// waits. What it wrote and code refused is [`Written::Nothing`], and so is a turn it couldn't
 /// take. Either failure is kept for Settings, and cleared by the next call that works.
-// ponytail: a model that never answers in JSON passes over every turn it is given, with the
-// reason in Settings. Count failed tries per turn if lessons are lost that way.
+// ponytail: a writer that worked once and then answers every turn unreadably passes over each
+// turn it is given, with the reason in Settings. Count failed tries in a row if lessons are
+// lost that way.
 pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Result<Written> {
     let stored = stored().await?;
     let mut calls = calls().await?;
@@ -226,9 +230,20 @@ pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Resu
         Err(failure) => Value::String(failure.why.clone()),
     };
     settings::set(FAILED, failed).await?;
+    let worked = (settings::get(WORKED).await?)
+        .and_then(|worked| worked.as_bool())
+        .unwrap_or(false);
     match answered {
-        Ok(answer) => Ok(checked(answer, &typed, &before, notes)),
-        Err(failure) if failure.turn => Ok(Written::Nothing(
+        Ok(answer) => {
+            if !worked {
+                settings::set(WORKED, true.into()).await?;
+            }
+            Ok(checked(answer, &typed, &before, notes))
+        }
+        // Until the writer has worked, the same answer means it is set up wrong (a model that
+        // refuses the request's options, an address that serves a page): every turn would get
+        // it, so the turn waits.
+        Err(failure) if failure.passed_over && worked => Ok(Written::Nothing(
             failure.why.trim_end_matches('.').to_owned(),
         )),
         Err(failure) => Err(laravel::Error::msg(failure.why)),
@@ -332,8 +347,8 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Writt
     let Some(kind) = MemoryKind::named(&answer.kind) else {
         return nothing("The writer gave it no kind");
     };
-    // As the table tells two memories apart: without case and a last full stop.
-    let said = |text: &str| text.trim_end_matches('.').to_lowercase();
+    // As the table tells two memories apart (`memories_said_once`): without case and its end.
+    let said = |text: &str| text.trim_end_matches(['.', '!', ' ']).to_lowercase();
     if notes.iter().any(|note| said(note) == said(&body)) {
         return Written::Known;
     }

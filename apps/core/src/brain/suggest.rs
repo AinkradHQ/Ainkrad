@@ -77,7 +77,7 @@ struct Turn {
     /// How much nearer it is to lasting instructions than to ordinary requests.
     lasting: f64,
     /// A turn that says the same, in the same project, waits as a suggestion, or the person
-    /// said no to it: skipped it, or deleted its memory. One that is a memory now is not known
+    /// said no to it: skipped it, or deleted the memory it became. One that is a memory now is not known
     /// here: the writer sees that memory and says whether this says the same or changes it.
     known: bool,
     /// The turn itself was saved as a memory ("remember: …", or picked from a search).
@@ -147,14 +147,17 @@ pub async fn pass() -> laravel::Result<()> {
                         AND k.embedding <=> m.embedding <= {SAME}
                         AND ((k.session_id, k.seq) IN (SELECT source_session_id, source_seq FROM memories
                                                        WHERE source_session_id IS NOT NULL AND deleted_at IS NOT NULL)
-                          OR (k.session_id, k.seq) IN (SELECT session_id, seq FROM brain_suggestions
-                                                       WHERE session_id IS NOT NULL AND state IN ('waiting', 'skipped')))
+                          OR (k.session_id, k.seq) IN (
+                            SELECT g.session_id, g.seq FROM brain_suggestions g LEFT JOIN memories x ON x.id = g.replaces
+                            WHERE g.session_id IS NOT NULL
+                              AND (g.state IN ('waiting', 'skipped') OR (g.state = 'kept' AND x.deleted_at IS NOT NULL))))
                     ) AS known,
                     EXISTS (SELECT 1 FROM memories x
                             WHERE x.source_session_id = r.session_id AND x.source_seq = r.seq) AS saved
              FROM brain_record r JOIN brain_meaning m USING (session_id, seq, origin)
-                  JOIN sessions s ON s.id = r.session_id
-             WHERE r.origin = 'typed' AND r.weighed_at IS NULL AND m.model = {name} AND s.deleted_at IS NULL
+                  JOIN sessions s ON s.id = r.session_id JOIN projects p ON p.id = s.project_id
+             WHERE r.origin = 'typed' AND r.weighed_at IS NULL AND m.model = {name}
+               AND s.deleted_at IS NULL AND p.deleted_at IS NULL
                AND r.at > now() - make_interval(days => {DAYS}::int)
              ORDER BY r.at, r.session_id, r.seq LIMIT 1"
         )
@@ -232,7 +235,9 @@ async fn weigh(turn: &Turn) -> laravel::Result<bool> {
     Ok(true)
 }
 
-/// Keeps what the writer made of `turn` as a waiting suggestion; its id.
+/// Keeps what the writer made of `turn` as a waiting suggestion; its id. It replaces a memory of
+/// its own project only: one that holds for every project isn't rewritten from one of them, so
+/// there the lesson is proposed as the project's own.
 async fn propose(
     turn: &Turn,
     signal: SuggestionSignal,
@@ -247,7 +252,8 @@ async fn propose(
     db::query!(
         "INSERT INTO brain_suggestions (id, session_id, seq, project_id, signal, kind, body, why, replaces, state, created_at, updated_at)
          VALUES ({id}, {session}, {seq}, {project}, {signal}, {kind}, {body}, NULLIF({why}, ''),
-                 NULLIF({replaces}, ''), 'waiting', now(), now())"
+                 (SELECT id FROM memories WHERE id = {replaces} AND project_id = {project}),
+                 'waiting', now(), now())"
     )
     .statement()
     .await?;
@@ -347,7 +353,8 @@ fn shown(row: Row) -> Option<api::Suggestion> {
 }
 
 /// After the person answered `decision`: a suggestion they kept becomes a memory, one they
-/// skipped stays skipped. A failure is logged: the answer stands either way.
+/// skipped stays skipped. A failure is logged, because the answer stands either way, and the
+/// suggestion is taken back so the lesson can be proposed when it is said again.
 pub async fn answered(decision: &Decision) {
     let asked = decision.kind == keep::KIND.id && decision.asked.is_some_and(Ask::holds);
     let Some(id) = decision.subject.as_deref().filter(|_| asked) else {
@@ -359,6 +366,9 @@ pub async fn answered(decision: &Decision) {
     };
     if let Err(error) = done {
         tracing::error!(suggestion = id, %error, "couldn't act on the answer to a suggestion");
+        if let Err(error) = close(id, "expired").await {
+            tracing::error!(suggestion = id, %error, "couldn't take back a suggestion");
+        }
     }
 }
 

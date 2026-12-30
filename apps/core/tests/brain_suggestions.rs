@@ -4,9 +4,6 @@
 //! proposed again. The model is the tests' stand-in (`BRAIN_MODEL=words`), the writer a fake.
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
-
-use app::models::Kind;
 use laravel::db;
 use laravel::http::client;
 use laravel::testing::prelude::*;
@@ -14,121 +11,12 @@ use serde_json::Value;
 
 #[path = "support/sessions.rs"]
 mod sessions;
-use sessions::{Socket, chunk, linked, paired, project, said, start, turn_end, typed};
-
-const WRITER: &str = "writer.test/v1/chat/completions";
-/// A turn that reads as lasting to the stand-in model.
-const RULE: &str = "always run the linter before every commit and never skip it";
-
-/// The writer's answer to one turn.
-fn writes(answer: Value) -> client::FakeResponse {
-    client::response()
-        .json(json!({ "choices": [{ "message": { "content": answer.to_string() } }] }))
-}
-
-/// A sentence to keep, as the writer answers it.
-fn lesson(sentence: &str) -> Value {
-    json!({ "keep": true, "sentence": sentence, "kind": "rule", "why": "", "relation": "new", "note": 0 })
-}
-
-async fn set_writer(app: &Application, token: &str, body: Value) -> Value {
-    let set = app.put("/api/brain/writer").token(token).json(body).await;
-    set.assert_ok();
-    set.json()
-}
-
-/// An app, a machine and a project, with the model loaded and a writer set.
-async fn ready(app: &Application) -> (String, Socket, String) {
-    app::brain::meaning::start().await.unwrap();
-    let (token, _) = paired(app, Kind::App).await;
-    let (runner_token, _) = paired(app, Kind::Runner).await;
-    let machine = linked(app, &runner_token).await;
-    let writer = json!({ "address": "https://writer.test/v1/", "model": "small-one", "key": "sk-test-0123456789" });
-    set_writer(app, &token, writer).await;
-    let project = project(app, &token).await;
-    (token, machine, project)
-}
-
-/// A session of `project` in which the person typed `text`, once Core has looked at the turn.
-async fn session(
-    app: &Application,
-    machine: &mut Socket,
-    token: &str,
-    project: &str,
-    text: &str,
-) -> String {
-    let id = start(app, machine, token, json!({ "project_id": project })).await;
-    let rows = [typed(text), chunk("Done, as you asked."), turn_end()];
-    said(machine, &id, 1, &rows).await;
-    for _ in 0..100 {
-        let weighed = db::query!(
-            "SELECT count(*) FROM brain_record WHERE session_id = {id} AND origin = 'typed' AND weighed_at IS NOT NULL"
-        )
-        .scalar::<i64>()
-        .await
-        .unwrap();
-        if weighed == Some(1) {
-            return id;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("the turn was never looked at");
-}
-
-/// A session of `project` in which the person typed `text`; Core has not looked at it yet.
-async fn says(
-    app: &Application,
-    machine: &mut Socket,
-    token: &str,
-    project: &str,
-    text: &str,
-) -> String {
-    let id = start(app, machine, token, json!({ "project_id": project })).await;
-    said(machine, &id, 1, &[typed(text), turn_end()]).await;
-    id
-}
-
-/// Waits until `count` typed rows have their vector (`looked` false) or were looked at.
-async fn rows(count: i64, looked: bool) {
-    for _ in 0..100 {
-        let done = db::query!(
-            "SELECT count(*) FROM brain_record r JOIN brain_meaning m USING (session_id, seq, origin)
-             WHERE r.origin = 'typed' AND (r.weighed_at IS NOT NULL OR NOT {looked})"
-        )
-        .scalar::<i64>()
-        .await
-        .unwrap();
-        if done == Some(count) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("{count} typed rows never got that far");
-}
-
-async fn list(app: &Application, token: &str, path: &str) -> Vec<Value> {
-    let listed = app.get(path).token(token).await;
-    listed.assert_ok();
-    listed.json().as_array().unwrap().clone()
-}
-
-/// The suggestions in `state`.
-async fn suggestions(app: &Application, token: &str, state: &str) -> Vec<Value> {
-    let mut all = list(app, token, "/api/brain/suggestions").await;
-    all.retain(|suggestion| suggestion["state"] == state);
-    all
-}
-
-async fn answer(app: &Application, token: &str, decision: &Value, chosen: &str) -> Value {
-    let id = decision["id"].as_str().unwrap();
-    let answered = app
-        .post(format!("/api/decisions/{id}/answer"))
-        .token(token)
-        .json(json!({ "chosen": chosen }))
-        .await;
-    answered.assert_ok();
-    answered.json()
-}
+#[path = "support/suggestions.rs"]
+mod suggestions;
+use sessions::{said, turn_end, typed};
+use suggestions::{
+    RULE, WRITER, answer, lesson, list, ready, rows, says, session, suggestions, writes,
+};
 
 #[laravel::test]
 async fn what_was_said_in_two_sessions_is_proposed_and_kept_as_a_memory(app: Application) {
@@ -281,79 +169,6 @@ async fn asking_to_remember_in_looser_words_is_proposed_the_first_time(app: Appl
 }
 
 #[laravel::test]
-async fn what_the_writer_refuses_is_recorded_and_a_failing_writer_keeps_the_turn(app: Application) {
-    let (token, mut machine, project) = ready(&app).await;
-    let correction = "no, we never deploy on a friday, i told you that already";
-
-    // The writer finds nothing lasting: no suggestion, and the record says why.
-    {
-        let _http = client::fake().with(WRITER, writes(json!({ "keep": false })));
-        session(&app, &mut machine, &token, &project, correction).await;
-        assert!(suggestions(&app, &token, "waiting").await.is_empty());
-        let made = list(&app, &token, "/api/decisions?kind=brain.keep").await;
-        assert_eq!(made.len(), 1);
-        assert_eq!(made[0]["chosen"], "skip");
-        assert_eq!(made[0]["open"], false);
-        assert_eq!(made[0]["candidates"][0]["rejected"], "Nothing in it lasts");
-    }
-
-    // An answer code can't read, then a turn the writer itself refuses: each is passed over with
-    // the reason, and the turn after it still gets its call.
-    {
-        let prose = json!({ "choices": [{ "message": { "content": "I can't help with that." } }] });
-        let answers = client::sequence()
-            .push(client::response().json(prose))
-            .push(client::response().status(400));
-        let http = client::fake().with(WRITER, answers);
-        let first = "from now on tag every release in git, always";
-        session(&app, &mut machine, &token, &project, first).await;
-        let second = "keep in mind that the staging box is rebuilt every night";
-        session(&app, &mut machine, &token, &project, second).await;
-        http.assert_sent_count(2);
-        let made = list(&app, &token, "/api/decisions?kind=brain.keep").await;
-        let why: Vec<&str> = (made.iter())
-            .filter_map(|decision| decision["candidates"][0]["rejected"].as_str())
-            .collect();
-        assert!(why.contains(&"The writer's answer couldn't be read"));
-        assert!(why.contains(&"The writer refused the turn"));
-        let writer = app.get("/api/brain/writer").token(&token).await.json();
-        assert_eq!(writer["failed"], "The writer refused the turn.");
-    }
-
-    // The writer refuses the key: the turn waits, and Settings says why.
-    let other = "keep in mind that comments here explain why and never what";
-    let id = start(&app, &mut machine, &token, json!({ "project_id": project })).await;
-    {
-        let http = client::fake().with(WRITER, client::response().status(401));
-        said(&mut machine, &id, 1, &[typed(other), turn_end()]).await;
-        for _ in 0..100 {
-            if !http.sent().is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let writer = app.get("/api/brain/writer").token(&token).await.json();
-        assert_eq!(writer["failed"], "The writer refused the key.");
-        assert!(suggestions(&app, &token, "waiting").await.is_empty());
-    }
-
-    // A new key: the turn that waited is looked at right away.
-    let _http = client::fake().with(WRITER, writes(lesson("Explain why in comments, not what")));
-    let set = json!({ "address": "https://writer.test/v1", "model": "small-one", "key": "sk-test-9876543210" });
-    assert_eq!(set_writer(&app, &token, set).await["failed"], Value::Null);
-    for _ in 0..100 {
-        if !suggestions(&app, &token, "waiting").await.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let waiting = suggestions(&app, &token, "waiting").await;
-    assert_eq!(waiting[0]["body"], "Explain why in comments, not what.");
-    assert_eq!(waiting[0]["signal"], "remember");
-}
-
-#[laravel::test]
 async fn a_suggestion_nobody_answers_is_taken_back(app: Application) {
     let (token, mut machine, project) = ready(&app).await;
     let _http = client::fake().with(WRITER, writes(lesson("Run the linter before every commit")));
@@ -374,33 +189,6 @@ async fn a_suggestion_nobody_answers_is_taken_back(app: Application) {
 }
 
 #[laravel::test]
-async fn turns_that_waited_are_proposed_once_and_a_turn_saved_by_hand_not_at_all(app: Application) {
-    let (token, mut machine, project) = ready(&app).await;
-    set_writer(&app, &token, json!({})).await;
-    let mind = "keep in mind that comments here explain why and never what";
-    says(&app, &mut machine, &token, &project, mind).await;
-    says(&app, &mut machine, &token, &project, mind).await;
-    let rollback = "from now on every migration gets a rollback, always";
-    let saved = says(&app, &mut machine, &token, &project, rollback).await;
-    rows(3, false).await;
-    let by_hand = json!({ "body": "Every migration gets a rollback", "kind": "rule", "session_id": saved, "seq": 1 });
-    let added = app
-        .post("/api/brain/memories")
-        .token(&token)
-        .json(by_hand)
-        .await;
-    added.assert_created();
-
-    // The writer comes back: the lesson said twice is one call and one suggestion.
-    let http = client::fake().with(WRITER, writes(lesson("Explain why in comments, not what")));
-    let on = json!({ "address": "https://writer.test/v1", "model": "small-one" });
-    set_writer(&app, &token, on).await;
-    rows(3, true).await;
-    http.assert_sent_count(1);
-    assert_eq!(suggestions(&app, &token, "waiting").await.len(), 1);
-}
-
-#[laravel::test]
 async fn a_lesson_is_never_kept_unasked_and_goes_with_its_project(app: Application) {
     let (token, mut machine, project) = ready(&app).await;
     let level = |level: &'static str| {
@@ -414,7 +202,7 @@ async fn a_lesson_is_never_kept_unasked_and_goes_with_its_project(app: Applicati
     level("watch").await.assert_ok();
     let http = client::fake().with(WRITER, writes(lesson("Explain why in comments, not what")));
     let mind = "keep in mind that comments here explain why and never what";
-    says(&app, &mut machine, &token, &project, mind).await;
+    let id = says(&app, &mut machine, &token, &project, mind).await;
     rows(1, false).await;
     app::brain::suggest::pass().await.unwrap();
     http.assert_nothing_sent();
@@ -422,59 +210,79 @@ async fn a_lesson_is_never_kept_unasked_and_goes_with_its_project(app: Applicati
     level("suggest").await.assert_ok();
     app::brain::suggest::pass().await.unwrap();
     assert_eq!(suggestions(&app, &token, "waiting").await.len(), 1);
+    http.assert_sent_count(1);
 
-    // Its project is deleted: the suggestion is taken back, and its question with it.
+    // Its project is deleted: the suggestion is taken back, and its question with it. What is
+    // typed in its session after that is not sent to the writer.
     db::query!("UPDATE projects SET deleted_at = now() WHERE id = {project}")
         .update()
         .await
         .unwrap();
+    let later = "from now on every migration gets a rollback, always";
+    said(&mut machine, &id, 3, &[typed(later), turn_end()]).await;
+    rows(2, false).await;
     app::brain::suggest::pass().await.unwrap();
+    http.assert_sent_count(1);
     assert!(suggestions(&app, &token, "waiting").await.is_empty());
     let open = list(&app, &token, "/api/decisions?kind=brain.keep&open=true").await;
     assert!(open.is_empty());
 }
 
 #[laravel::test]
-async fn the_writer_is_set_by_the_owner_and_its_key_is_never_shown(app: Application) {
-    let (token, _) = paired(&app, Kind::App).await;
-    app.get("/api/brain/writer").await.assert_unauthorized();
-    let none = app.get("/api/brain/writer").token(&token).await.json();
-    assert_eq!(
-        none,
-        json!({ "address": "", "model": "", "key_set": false, "daily": 40 })
-    );
+async fn a_lesson_replaces_a_memory_of_its_project_only_and_a_deleted_one_stays_no(
+    app: Application,
+) {
+    let (token, mut machine, project) = ready(&app).await;
+    let replaces = |sentence: &str| {
+        let mut answer = lesson(sentence);
+        answer["relation"] = json!("replaces");
+        answer["note"] = json!(1);
+        writes(answer)
+    };
+    let answers = client::sequence()
+        .push(replaces("Indent with tabs"))
+        .push(replaces("Never deploy on a Friday"));
+    let http = client::fake().with(WRITER, answers);
+    let add = async |body: Value| {
+        let added = app
+            .post("/api/brain/memories")
+            .token(&token)
+            .json(body)
+            .await;
+        added.assert_created();
+        added.json()["memory"]["id"].as_str().unwrap().to_owned()
+    };
+    let remove = async |id: &str| {
+        let path = format!("/api/brain/memories/{id}");
+        app.delete(path).token(&token).await.assert_ok();
+    };
 
-    for wrong in [
-        json!({ "address": "writer.test/v1", "model": "small-one" }),
-        json!({ "address": "https://writer.test/v1" }),
-        json!({ "address": "https://writer.test/v1", "model": "small-one", "daily": 0 }),
-    ] {
-        let refused = app.put("/api/brain/writer").token(&token).json(wrong).await;
-        refused.assert_unprocessable();
-    }
+    // A memory for every project is not rewritten from one of them: the lesson is the project's.
+    let everywhere = add(json!({ "body": "Indent with spaces", "kind": "rule" })).await;
+    let tabs = "from now on indent with tabs in this repository, never spaces";
+    session(&app, &mut machine, &token, &project, tabs).await;
+    let waiting = suggestions(&app, &token, "waiting").await;
+    assert_eq!(waiting[0]["body"], "Indent with tabs.");
+    assert_eq!(waiting[0]["replaces"], Value::Null);
+    let open = list(&app, &token, "/api/decisions?kind=brain.keep&open=true").await;
+    answer(&app, &token, &open[0], "skip").await;
+    remove(&everywhere).await;
 
-    let set = json!({ "address": "https://writer.test/v1/", "model": " small-one ", "key": "sk-test-0123456789", "daily": 5 });
-    let set = set_writer(&app, &token, set).await;
-    assert_eq!(
-        set,
-        json!({ "address": "https://writer.test/v1", "model": "small-one", "key_set": true, "daily": 5 })
-    );
-    let stored = db::query!("SELECT value::text FROM settings WHERE key = 'brain.writer'")
-        .scalar::<String>()
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!stored.contains("sk-test-0123456789"));
+    // A memory of the project is replaced in place.
+    add(json!({ "body": "Deploy on Fridays", "kind": "rule", "project_id": project })).await;
+    let friday = "keep in mind that we never deploy on a friday, whatever the hurry";
+    session(&app, &mut machine, &token, &project, friday).await;
+    let waiting = suggestions(&app, &token, "waiting").await;
+    assert_eq!(waiting[0]["replaces"], "Deploy on Fridays");
+    let open = list(&app, &token, "/api/decisions?kind=brain.keep&open=true").await;
+    answer(&app, &token, &open[0], "keep").await;
+    let memories = list(&app, &token, "/api/brain/memories").await;
+    assert_eq!(memories.len(), 1);
+    assert_eq!(memories[0]["body"], "Never deploy on a Friday.");
 
-    // Another model, the key left out or empty: it stays. Another address without a key: the
-    // key is not sent there. No address: the writer is off and the key gone.
-    let model = json!({ "address": "https://writer.test/v1", "model": "other-one", "key": " " });
-    assert_eq!(set_writer(&app, &token, model).await["key_set"], true);
-    let other = json!({ "address": "http://127.0.0.1:11434/v1", "model": "local-one" });
-    assert_eq!(set_writer(&app, &token, other).await["key_set"], false);
-    let off = set_writer(&app, &token, json!({})).await;
-    assert_eq!(
-        off,
-        json!({ "address": "", "model": "", "key_set": false, "daily": 5 })
-    );
+    // The person deletes it: said again, the lesson is not proposed, and costs no call.
+    remove(memories[0]["id"].as_str().unwrap()).await;
+    session(&app, &mut machine, &token, &project, friday).await;
+    http.assert_sent_count(2);
+    assert!(suggestions(&app, &token, "waiting").await.is_empty());
 }

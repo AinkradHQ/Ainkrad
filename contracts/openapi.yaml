@@ -5,7 +5,7 @@ info:
   description: |
     The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
     for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
-    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`, `hst_`, `key_`, `hcn_`, `not_`, `nfd_`); events use their integer `seq`. Times are RFC 3339
+    prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`, `hst_`, `key_`, `hcn_`, `not_`, `nfd_`, `mem_`, `sug_`); events use their integer `seq`. Times are RFC 3339
     UTC. An optional query parameter is lenient: a value that is blank, not of its type or outside
     its range is ignored, as if it were left out. A required one answers 400. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
     `packages/rust/protocol/src/link.rs`, not here; the terminal attach socket's frames are described
@@ -2617,10 +2617,10 @@ paths:
         when something
         says it may last: they said the same in an earlier session (`repeat`), asked for it to be remembered in
         looser words than "remember: …" (`remember`), or corrected the agent (`correction`). If the local model
-        reads it as lasting, the writer model (`GET /brain/writer`) words it as one sentence, code checks the
+        reads it as lasting (a `remember` always does), the writer model (`GET /brain/writer`) words it as one sentence, code checks the
         sentence, and a `brain.keep` decision puts it to the person: its `subject` is the suggestion's id, its
         options are `keep` and `skip` (`POST /decisions/{id}/answer`). Kept, it becomes a memory of its project
-        (`via` suggested), or the new words of the memory it `replaces`. Skipped, the same lesson is not proposed
+        (`via` suggested), or the new words of the memory of that project it `replaces`. Skipped, the same lesson is not proposed
         again; neither is one whose memory the person deleted. Said again while it is a memory, the writer is
         given that memory: nothing is proposed when it says the same, a replacement when the words change it.
         Nothing is saved before the answer: `brain.keep` can't be set to `act`, and while it is set to `watch`
@@ -2648,7 +2648,8 @@ paths:
         agent's message before it and the memories that apply to the turn's project (its own and those for every
         project), with secrets masked. The key is kept encrypted and never returned. `failed` is why its last call
         gave nothing. A failure of the writer itself (the key, the address, its limit) makes turns wait; a turn it
-        refuses, or answers unreadably, is passed over.
+        refuses, or answers unreadably, is passed over once the writer has worked as it is set, and waits until
+        then.
       responses:
         "200":
           description: OK
@@ -3843,7 +3844,7 @@ components:
         why: { type: string, description: "The person's own reason, when they gave one" }
         project_id: { type: string, description: "The project whose sessions would be told it: the one it was said in" }
         signal: { type: string, enum: [repeat, remember, correction], description: "Why it is proposed: said in an earlier session too, asked to be remembered, or said to correct the agent" }
-        state: { type: string, enum: [waiting, kept, skipped, expired], description: "waiting: its decision is open. kept: it is a memory. skipped: the person said no. expired: nobody answered in time, or nobody was asked (the kind only watches)" }
+        state: { type: string, enum: [waiting, kept, skipped, expired], description: "waiting: its decision is open. kept: it is a memory. skipped: the person said no. expired: nobody answered in 14 days, or its project was deleted" }
         source: { $ref: "#/components/schemas/MemorySource" }
         replaces: { type: string, description: "What the memory it would replace says now" }
       example:

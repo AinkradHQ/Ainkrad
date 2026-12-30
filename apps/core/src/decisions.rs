@@ -44,6 +44,11 @@ pub struct Kind {
 /// Every kind Core decides.
 pub const KINDS: [&Kind; 3] = [&machine::KIND, &account::KIND, &keep::KIND];
 
+/// The kind named `id`.
+pub fn kind(id: &str) -> Option<&'static Kind> {
+    KINDS.into_iter().find(|kind| kind.id == id)
+}
+
 /// What the code from before chose, at watch.
 pub struct Before {
     /// Its choice; `None` when it refused.
@@ -187,7 +192,7 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             return Err(problem(422, "Pick one of the options that can be used."));
         }
         let same = decision.pick.as_deref() == Some(chosen);
-        let judged = (KINDS.into_iter()).any(|kind| kind.id == decision.kind && kind.shown);
+        let judged = kind(&decision.kind).is_some_and(|kind| kind.shown);
         let correct = (judged || asked != Ask::Suggest || !same).then_some(same);
         // A spot check is asked after the fact: what was chosen then stays.
         let happened = match asked.holds() {
@@ -211,7 +216,7 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
 /// After an answer to `decision` is saved for good: its kind's evidence changed. A failure
 /// here is logged, because the answer stands either way.
 pub async fn checked(decision: &Decision) {
-    let Some(kind) = KINDS.into_iter().find(|kind| kind.id == decision.kind) else {
+    let Some(kind) = kind(&decision.kind) else {
         return;
     };
     if let Err(error) = trust::review(kind).await {

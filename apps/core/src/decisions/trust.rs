@@ -165,8 +165,7 @@ pub async fn kinds() -> laravel::Result<Vec<api::DecisionKind>> {
 
 /// Sets the level of the kind `id`. Acting needs the evidence for it.
 pub async fn set_level(id: &str, level: Level) -> laravel::Result<api::DecisionKind> {
-    let kind = (KINDS.into_iter().find(|kind| kind.id == id))
-        .ok_or_else(|| problem(404, "There is no such kind of decision."))?;
+    let kind = super::kind(id).ok_or_else(|| problem(404, "There is no such kind of decision."))?;
     if level == Level::Act && !kind.alone {
         return Err(problem(422, "It always asks you for now."));
     }
