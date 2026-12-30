@@ -97,6 +97,18 @@ async fn a_finished_turn_is_found_by_what_was_said(app: Application) {
     let elsewhere = search(&app, &token, "q=pnpm&project=prj_other").await;
     assert_eq!(elsewhere, Vec::<Value>::new());
 
+    assert_eq!(search(&app, &token, "q=pnpm&limit=1").await.len(), 1);
+    // A limit outside 1 to 50 is dropped and the default of 20 applies: the query string is
+    // lenient about anything that has a default, and strict about `q`.
+    for outside in ["0", "51", "many"] {
+        let hits = search(&app, &token, &format!("q=pnpm&limit={outside}")).await;
+        assert_eq!(hits.len(), 2, "limit={outside}");
+    }
+    app.get(format!("/api/brain/record?q={}", "p".repeat(201)))
+        .token(&token)
+        .await
+        .assert_status(400);
+
     app.get("/api/brain/record")
         .token(&token)
         .await

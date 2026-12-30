@@ -6,7 +6,8 @@ info:
     The REST and SSE API every Ainkrad client uses. `api` (from `GET /health`) is bumped only
     for a breaking change. Readers ignore unknown fields; new fields are optional. Ids are
     prefixed ULIDs (`prj_`, `rep_`, `ses_`, `dev_`, `trm_`, `hst_`, `key_`, `hcn_`, `not_`, `nfd_`); events use their integer `seq`. Times are RFC 3339
-    UTC. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
+    UTC. An optional query parameter is lenient: a value that is blank, not of its type or outside
+    its range is ignored, as if it were left out. A required one answers 400. The machine link (`GET /runner/link`, WebSocket) is defined by the Rust types in
     `packages/rust/protocol/src/link.rs`, not here; the terminal attach socket's frames are described
     on `/terminals/{id}/attach`.
 servers:
