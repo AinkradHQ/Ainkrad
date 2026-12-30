@@ -69,17 +69,15 @@ pub async fn index(session_id: &str) -> laravel::Result<()> {
             .scalar::<i64>()
             .await?
             .unwrap_or(0);
-        let mut rows = Vec::new();
+        // Until a page is empty: `page` leaves out rows it can't read, so a short page isn't the end.
+        let mut rows: Vec<SessionUpdateRow> = Vec::new();
         loop {
-            let after = rows
-                .last()
-                .map_or(done, |r: &SessionUpdateRow| r.seq as i64);
+            let after = rows.last().map_or(done, |row| row.seq as i64);
             let page = session_updates::page(session_id, after, PAGE).await?;
-            let full = page.len() as u32 == PAGE;
-            rows.extend(page);
-            if !full {
+            if page.is_empty() {
                 break;
             }
+            rows.extend(page);
         }
         let Some(end) = finished(&rows) else {
             return Ok(());
@@ -217,15 +215,16 @@ fn pieces(rows: &[SessionUpdateRow], marks: &pasted::Marks) -> Vec<Piece> {
     pieces
 }
 
-/// The record's own search tool (the runner's `record_search`), as agents name it in a call's
-/// title. What it answers are rows of the record already: kept, every search would find the
-/// results of the searches before it.
+/// The record's own search tool (the runner's `record_search`), as the name a call's title starts
+/// with ends (`mcp__ainkrad__record_search`). What it answers are rows of the record already:
+/// kept, every search would find the results of the searches before it.
 const OWN_SEARCH: &str = "record_search";
 
 /// Adds the start of what the tool answered (the text of a `tool_call` or its update) to `call`,
 /// once.
 fn answered(call: &mut Piece, acp: &Value) {
-    if call.body.contains('\n') || call.body.contains(OWN_SEARCH) {
+    let own = (call.body.split_whitespace().next()).is_some_and(|name| name.ends_with(OWN_SEARCH));
+    if call.body.contains('\n') || own {
         return;
     }
     let text: String = (acp["content"].as_array().into_iter().flatten())
@@ -452,14 +451,22 @@ mod tests {
     #[test]
     fn what_the_record_s_own_search_answered_is_not_kept() {
         let found = json!([{ "type": "content", "content": { "type": "text", "text": "Use pnpm here, never npm" } }]);
-        let rows = rows(json!([
+        let searched = rows(json!([
             acp(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "mcp__ainkrad__record_search", "content": found })),
             acp(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": found })),
             { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
         ]));
-        let pieces = indexed(&rows, &pasted::Marks::new());
+        let pieces = indexed(&searched, &pasted::Marks::new());
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].body, "mcp__ainkrad__record_search");
+
+        // A command that only names it is a call like any other.
+        let named = rows(json!([
+            acp(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "grep -rn record_search apps", "content": found })),
+            { "kind": "turn_end", "data": { "stop_reason": "end_turn" } },
+        ]));
+        let pieces = indexed(&named, &pasted::Marks::new());
+        assert!(pieces[0].body.ends_with("Use pnpm here, never npm"));
     }
 
     #[test]
