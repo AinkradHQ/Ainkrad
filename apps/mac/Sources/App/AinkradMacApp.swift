@@ -235,7 +235,7 @@ struct AinkradMacApp: App {
         #if DEBUG
         DebugSnapshot.listen(
             shell, projects: projects, windows: windows, machines: machines, hosts: hosts,
-            lore: lore, settings: settingsModel, updates: updates, brain: brain)
+            lore: lore, settings: settingsModel, updates: updates, brain: brain, setup: setup)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
