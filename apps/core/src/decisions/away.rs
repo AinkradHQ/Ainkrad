@@ -5,6 +5,8 @@ use ainkrad_protocol::Timestamp;
 use ainkrad_protocol::api::AwayBy;
 use serde::{Deserialize, Serialize};
 
+use laravel::db;
+
 use crate::settings;
 
 const KEY: &str = "decisions.away";
@@ -49,20 +51,34 @@ pub struct Edit {
 
 /// Away as it is now. Unreadable: the person is there, so everything waits for them.
 pub async fn read() -> Away {
-    match settings::get(KEY).await {
-        Ok(stored) => stored
-            .and_then(|stored| serde_json::from_value(stored).ok())
-            .unwrap_or_default(),
-        Err(error) => {
-            tracing::warn!(%error, "couldn't read whether the person is away");
-            Away::default()
-        }
-    }
+    stored().await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "couldn't read whether the person is away");
+        Away::default()
+    })
 }
 
-/// Changes Away. Turning it on keeps since when; turning it off forgets who did.
+async fn stored() -> laravel::Result<Away> {
+    Ok((settings::get(KEY).await?)
+        .and_then(|stored| serde_json::from_value(stored).ok())
+        .unwrap_or_default())
+}
+
+/// Changes Away. Turning it on keeps since when; turning it off forgets who did. One change at
+/// a time, on what is stored: an app that saw no key for a while and the person turning it off
+/// don't undo each other's other choices, and a value that can't be read isn't written over.
 pub async fn change(edit: Edit) -> laravel::Result<()> {
-    let mut away = read().await;
+    db::transaction(async |_| {
+        db::query!("SELECT pg_advisory_xact_lock(hashtext({KEY}))")
+            .statement()
+            .await?;
+        changed(edit).await
+    })
+    .await
+}
+
+async fn changed(edit: Edit) -> laravel::Result<()> {
+    let before = stored().await?;
+    let mut away = before;
     match edit.on {
         Some(true) if !away.on => {
             away.on = true;
@@ -75,5 +91,8 @@ pub async fn change(edit: Edit) -> laravel::Result<()> {
     away.after = edit.after.unwrap_or(away.after);
     away.edits = edit.edits.unwrap_or(away.edits);
     away.stop = edit.stop.unwrap_or(away.stop);
+    if away == before {
+        return Ok(());
+    }
     settings::set(KEY, serde_json::to_value(away)?).await
 }

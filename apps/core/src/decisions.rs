@@ -131,8 +131,18 @@ impl<F> Made<'_, F> {
 }
 
 /// Writes a decision to the record and tells the apps. True: it was put to the person, and
-/// what it is for waits for their answer ([`answer`]).
+/// what it is for waits for their answer ([`answer`]). One that can't be written is logged and
+/// doesn't wait: what it is for goes on as the pick says.
 pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
+    let kind = made.kind.id;
+    try_record(made).await.unwrap_or_else(|error| {
+        tracing::error!(kind, %error, "couldn't record a decision");
+        false
+    })
+}
+
+/// [`record`], for a pick that must not be acted on unless it is on the record.
+pub async fn try_record<F: Serialize>(made: Made<'_, F>) -> laravel::Result<bool> {
     let agrees = made
         .before
         .as_ref()
@@ -145,7 +155,7 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
         );
     }
     let asked = made.ask();
-    let saved = db::transaction(async |_| {
+    db::transaction(async |_| {
         let decision = create!(Decision {
             id: String::from(DecisionId::generate()),
             kind: made.kind.id,
@@ -169,14 +179,8 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
         .await?;
         event_log::append("decision.made", &decision.id, decision.to_api()).await
     })
-    .await;
-    match saved {
-        Ok(_) => asked.is_some_and(Ask::holds),
-        Err(error) => {
-            tracing::error!(kind = made.kind.id, %error, "couldn't record a decision");
-            false
-        }
-    }
+    .await?;
+    Ok(asked.is_some_and(Ask::holds))
 }
 
 /// Records the person's answer to an open decision. One they were shown the pick for is

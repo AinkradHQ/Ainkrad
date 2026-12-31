@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Kind, Made, away, trust};
 use crate::event_log;
+use crate::http::errors::problem;
+use crate::hub::Hub;
 use crate::models::{Ask, Decision, Level, Session};
 use crate::session_state;
 use crate::session_updates;
@@ -186,43 +188,67 @@ pub async fn pick(session: &Session, ask: &api::Ask) -> Option<String> {
 }
 
 async fn decided(session: &Session, ask: &api::Ask) -> laravel::Result<Option<String>> {
-    let facts = facts(session, ask).await?;
-    let ranking = decide(&facts);
-    let away = away::read().await;
-    // Only an edit is ever answered, and only for a person who is away. A command is at most
-    // shown with the pick: once it ran, nothing takes it back.
-    let level = match trust::level(&KIND).await {
-        Level::Act if !(away.on && away.edits && facts.tool == Tool::Edit) => Level::Suggest,
-        level => level,
-    };
-    let allows = ranking.chosen.as_deref() == Some(ALLOW);
-    let waits = super::record(Made {
-        kind: &KIND,
-        subject: Some(&session.id),
-        level,
-        decider: "rules",
-        pick: ranking.chosen.clone(),
-        can_wait: true,
-        facts: &facts,
-        ranking: &ranking,
-        before: None,
+    let hub = laravel::resolve::<Hub>().await?;
+    db::transaction(async |_| {
+        // Under the session's lock, and only while the request is still the open one: since it
+        // came in the person may have answered it, its turn may have ended, or the session may
+        // have taken something in.
+        let session = session_updates::locked(&session.id).await?;
+        let open = session_state::pending_ask_id(&session.pending_ask);
+        if open.as_deref() != Some(ask.ask_id.as_str()) {
+            return Ok(None);
+        }
+        let facts = facts(&session, ask).await?;
+        let ranking = decide(&facts);
+        let away = away::read().await;
+        // Only an edit is ever answered, only for a person who is away, and only when the
+        // answer can reach its machine. A command is at most shown with the pick: once it ran,
+        // nothing takes it back.
+        let edit = facts.tool == Tool::Edit;
+        let answers = edit && away.on && away.edits && hub.online(&session.runner_id);
+        let level = match trust::level(&KIND).await {
+            Level::Act if !answers => Level::Suggest,
+            level => level,
+        };
+        let allows = ranking.chosen.as_deref() == Some(ALLOW);
+        // Not acted on unless it is on the record. And only an edit is put to the person as a
+        // decision: their answers to those are what lets the kind act, and the kind only ever
+        // acts on edits. A command's pick is shown with its request and proves nothing.
+        let waits = super::try_record(Made {
+            kind: &KIND,
+            subject: Some(&session.id),
+            level,
+            decider: "rules",
+            pick: ranking.chosen.clone(),
+            can_wait: edit,
+            facts: &facts,
+            ranking: &ranking,
+            before: None,
+        })
+        .await?;
+        Ok(once(ask)
+            .filter(|_| level == Level::Act && allows && !waits)
+            .map(|option| option.option_id.clone()))
     })
-    .await;
-    Ok(once(ask)
-        .filter(|_| level == Level::Act && allows && !waits)
-        .map(|option| option.option_id.clone()))
+    .await
+}
+
+/// Whether answering `ask` with `option_id` lets the session take in something from outside
+/// its folder.
+pub fn lets_in(ask: &api::Ask, option_id: &str) -> bool {
+    takes_in(ask) && allows(ask, option_id)
+}
+
+fn allows(ask: &api::Ask, option_id: &str) -> bool {
+    (ask.options.iter())
+        .any(|option| option.option_id == option_id && option.kind.starts_with("allow"))
 }
 
 /// The person answered `ask` of `session` themselves, with `option_id`: the decision about it
 /// has its answer, and a session they keep refusing is theirs alone.
 pub async fn answered(session: &str, ask: &api::Ask, option_id: &str) {
-    let allowed = (ask.options.iter())
-        .any(|option| option.option_id == option_id && option.kind.starts_with("allow"));
     let noted = async {
-        if allowed && takes_in(ask) {
-            stop(session, OUTSIDE).await?;
-        }
-        let chosen = if allowed { ALLOW } else { WAIT };
+        let chosen = if allows(ask, option_id) { ALLOW } else { WAIT };
         let kind = KIND.id;
         let id = db::query!(
             "SELECT id FROM decisions
@@ -239,7 +265,7 @@ pub async fn answered(session: &str, ask: &api::Ask, option_id: &str) {
         else {
             return Ok(());
         };
-        if decision.open && decision.asked.is_some_and(Ask::holds) {
+        if decision.open {
             let decision = super::answer(&decision.id, chosen).await?;
             super::checked(&decision).await;
         } else {
@@ -258,27 +284,51 @@ pub async fn answered(session: &str, ask: &api::Ask, option_id: &str) {
     }
 }
 
-/// The person answered the decision about a request in Decisions: the request gets that answer.
+/// The request the open `decision` is about, and its option for the answer `chosen`, when the
+/// person's answer can go out now: the request is still the open one, the agent offers that
+/// answer, and its machine is connected. Checked before the answer is recorded, so the record
+/// never says what the session wasn't told.
+pub async fn sendable(decision: &Decision, chosen: &str) -> laravel::Result<()> {
+    if !(decision.open && decision.asked.is_some_and(Ask::holds)) {
+        return Ok(());
+    }
+    let gone = || problem(409, "That request isn't open any more.");
+    let subject = decision.subject.as_deref().ok_or_else(gone)?;
+    let session = Session::find(subject).await?.ok_or_else(gone)?;
+    option_for(&session, decision, chosen).ok_or_else(gone)?;
+    match laravel::resolve::<Hub>().await?.online(&session.runner_id) {
+        true => Ok(()),
+        false => Err(problem(503, "That machine isn't connected.")),
+    }
+}
+
+/// The session's open request and its option that says `chosen`, when `decision` is about it.
+fn option_for(session: &Session, decision: &Decision, chosen: &str) -> Option<(String, String)> {
+    let kind = if chosen == ALLOW {
+        "allow_once"
+    } else {
+        "reject_once"
+    };
+    let ask = session_state::pending(&session.pending_ask)
+        .filter(|ask| decision.facts["ask"] == ask.ask_id.as_str())?;
+    let option = ask.options.iter().find(|option| option.kind == kind)?;
+    Some((ask.ask_id.clone(), option.option_id.clone()))
+}
+
+/// The person answered the decision about a request in Decisions: a request that waited for
+/// that answer gets it. One Core had answered already is only checked: what happened stays.
 pub async fn confirmed(decision: &Decision) {
     let sent = async {
         let (Some(subject), Some(chosen)) = (&decision.subject, &decision.answer) else {
             return Ok(());
         };
+        if !decision.asked.is_some_and(Ask::holds) {
+            return Ok(());
+        }
         let Some(session) = Session::find(subject).await? else {
             return Ok(());
         };
-        let kind = if chosen == ALLOW {
-            "allow_once"
-        } else {
-            "reject_once"
-        };
-        let ask = session_state::pending(&session.pending_ask)
-            .filter(|ask| decision.facts["ask"] == ask.ask_id.as_str());
-        let option = ask.as_ref().and_then(|ask| {
-            let option = ask.options.iter().find(|option| option.kind == kind)?;
-            Some((ask.ask_id.clone(), option.option_id.clone()))
-        });
-        if let Some((ask_id, option_id)) = option {
+        if let Some((ask_id, option_id)) = option_for(&session, decision, chosen) {
             crate::session_actions::reply(session, ask_id, option_id).await?;
         }
         refused_too_often(subject).await
@@ -325,26 +375,41 @@ pub fn takes_in(ask: &api::Ask) -> bool {
 /// `session` took something in from outside its folder: what it does next may be that text's
 /// idea, not the person's, so none of its requests is answered for them any more.
 pub async fn took_in(session: &str) {
-    if let Err(error) = stop(session, OUTSIDE).await {
+    let stopped = db::transaction(async |_| {
+        let mut session = session_updates::locked(session).await?;
+        stop_here(&mut session, OUTSIDE).await
+    });
+    if let Err(error) = stopped.await {
         tracing::warn!(session, %error, "couldn't stop answering a session");
     }
+}
+
+/// [`took_in`], for a caller that holds the session's lock: the rows that brought it in and the
+/// stop are one write, so a request in the same rows already waits.
+pub async fn took_in_here(session: &mut Session) -> laravel::Result<()> {
+    stop_here(session, OUTSIDE).await
 }
 
 /// From now on every request of `session` waits for the person. The first reason stays.
 async fn stop(session: &str, why: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
         let mut session = session_updates::locked(session).await?;
-        if session.answers_stopped.is_some() {
-            return Ok(());
-        }
-        update!(session {
-            answers_stopped: Some(why.to_owned())
-        })
-        .await?;
-        event_log::append("session.updated", &session.id, session.to_api()).await?;
-        Ok(())
+        stop_here(&mut session, why).await
     })
     .await
+}
+
+/// [`stop`], with the session's row locked.
+async fn stop_here(session: &mut Session, why: &str) -> laravel::Result<()> {
+    if session.answers_stopped.is_some() {
+        return Ok(());
+    }
+    update!(session {
+        answers_stopped: Some(why.to_owned())
+    })
+    .await?;
+    event_log::append("session.updated", &session.id, session.to_api()).await?;
+    Ok(())
 }
 
 #[cfg(test)]

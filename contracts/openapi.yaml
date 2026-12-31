@@ -1027,7 +1027,7 @@ paths:
                 runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
-                model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one. A session on Auto whose steps fail three times in a row is moved to a stronger model once that kind acts" }
+                model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one (five such sessions in a row that finished a turn on a faster model, since the last one that got stuck). A session on Auto whose last three steps failed is moved to a stronger model once that kind acts. A model the person chose (here, by answering the decision, or later with `/sessions/{id}/config`) is never moved: that it got stuck is only recorded" }
                 login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
                 branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
                 allow:
@@ -1353,6 +1353,7 @@ paths:
       operationId: setSessionConfig
       tags: [Sessions]
       summary: Change one of the agent's settings, like its model or effort (an ACP session config option)
+      description: "A model set here (`id` is `model`) is the person's choice: a later start of the session carries it, and Auto never moves it."
       requestBody:
         required: true
         content:
@@ -2817,8 +2818,10 @@ paths:
         `wait` for them. Only an edit whose files are all inside the session's folder can be allowed, and a
         command only once the person allowed the very same one three times in the project and never refused
         it. A request is answered for them only while they are away (`GET /autonomy`), the kind acts, and it
-        is an edit; a command is at most shown with the pick. A session whose `answers_stopped` is set gets
-        no pick at all.
+        is an edit. Only an edit is put to the person as an open decision, so only their answers about edits
+        are the kind's evidence. A command's decision is never open: it carries the pick to show with the
+        request, the person answers in the session, and that answer is kept without checking anything. A
+        session whose `answers_stopped` is set gets no pick at all.
       parameters:
         - { name: kind, in: query, schema: { type: string }, description: "Only this kind, like session.machine" }
         - { name: open, in: query, schema: { type: boolean }, description: "true: only those that wait for an answer. false: only those that don't" }
@@ -2876,6 +2879,8 @@ paths:
       tags: [Decisions]
       summary: Set how much a kind of decision may do without the person, and its decision model
       description: |
+        Letting a model decide (`live`) tries it on the kind's test cases first: refused (422) once the day's
+        limit for models is reached, and 409 when the model was changed while it was tried.
         `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
         itself when its rules change, its deciding model changes or a check leaves its evidence short, and says why
         in `back`.
@@ -2907,6 +2912,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DecisionKind" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
   /decisions/{id}/answer:
@@ -2922,11 +2928,12 @@ paths:
         (`GET /brain/suggestions`): `keep` saves it as a memory, `skip` drops it for good, and every answer checks
         it, because the sentence the person judges is the pick. An `ask.permission` decision is about a
         session's open permission request: `allow` answers it with its allow-once option, `wait` with its
-        reject-once option, and every answer checks it.
+        reject-once option, and every answer checks it. An answer that can't reach the session isn't
+        recorded: 409 when the request isn't the open one any more, 503 when its machine isn't connected.
 
         A decision that acted without asking (`level` act, no `asked`) can be answered too, once: the person's
-        own spot check. It becomes `asked: spot`, what happened stays, and `right` says whether they chose the
-        same. A `brain.keep` one answered `skip` takes the saved memory back.
+        own spot check, when it had more than one option it could have used. It becomes `asked: spot`, what
+        happened stays, and `right` says whether they chose the same. A `brain.keep` one answered `skip` takes the saved memory back.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -2947,6 +2954,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /autonomy:
     get:
@@ -3069,7 +3077,10 @@ paths:
       operationId: testDecider
       tags: [Decisions]
       summary: Ask a decision model one question with a known answer
-      description: The question is made up and says nothing of the person. It counts in the day's use.
+      description: |
+        The question is made up and says nothing of the person. It counts in the day's use, and is refused
+        (422) once the day's limit is reached. A model is asked at its address only: a redirect is an answer
+        it can't use, so its key goes nowhere else.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -3080,6 +3091,7 @@ paths:
               schema: { $ref: "#/components/schemas/DeciderTest" }
               example: { ok: false, ms: 412, failed: "The model refused the key." }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
 
   /events:
     get:
@@ -3524,9 +3536,10 @@ components:
           type: string
           enum: [refused, outside]
           description: >-
-            Why none of its requests is answered for the person any more, away or not; left out while they can
-            be. refused: they refused its requests several times in a row, or twenty times in all. outside: it
-            took something in from outside its folder (a web page, or a file elsewhere).
+            Why Core answers none of its requests for the person any more, away or not; left out while it
+            can. refused: they refused its requests several times in a row, or twenty times in all. outside: it
+            took something in from outside its folder (a web page, or a file elsewhere). What the person
+            allowed the session themselves (`allow`) is still answered: that is their own setting.
         prompt:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
@@ -3554,8 +3567,9 @@ components:
           type: boolean
           description: >-
             The step only edits files inside the session's own folder, none of them one that runs by itself
-            (git hooks, CI, agent instructions, package scripts) or holds secrets. Said by the machine, which
-            knows where the folder is; left out when it isn't so.
+            (git hooks, CI, agent instructions, package and build scripts) or holds secrets, and none reached
+            through a symlink. Said by the machine, which knows where the folder is; left out when it isn't
+            so, and for a tool whose request doesn't name its file (a patch of several files).
         options:
           type: array
           items:

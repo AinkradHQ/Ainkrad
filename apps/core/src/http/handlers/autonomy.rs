@@ -29,14 +29,15 @@ pub async fn show() -> laravel::Result<Json<api::Autonomy>> {
 
 /// `PATCH /api/autonomy`.
 pub async fn update(Valid(input): Valid<EditAutonomy>) -> laravel::Result<Json<api::Autonomy>> {
-    if let Some(paused) = input.paused {
-        trust::set_paused(paused).await?;
-    }
-    deciders::set_limits(input.daily, input.budget_usd).await?;
+    // Read first: a request that can't be read changes nothing.
     let by = (input.away_by)
         .map(|by| serde_json::from_value(by.into()))
         .transpose()
         .map_err(|_| problem(422, "Away is turned on by `you` or by `idle`."))?;
+    if let Some(paused) = input.paused {
+        trust::set_paused(paused).await?;
+    }
+    deciders::set_limits(input.daily, input.budget_usd).await?;
     away::change(away::Edit {
         on: input.away,
         by,

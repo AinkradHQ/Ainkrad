@@ -93,6 +93,12 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
         session.id.clone(),
         session_state::pending(&session.pending_ask),
     );
+    // Before the agent goes on: what it reads next may ask for an edit at once.
+    if (ask.as_ref())
+        .is_some_and(|ask| ask.ask_id == ask_id && permission::lets_in(ask, &option_id))
+    {
+        permission::took_in(&id).await;
+    }
     reply(session, ask_id, option_id.clone()).await?;
     if let Some(ask) = ask {
         permission::answered(&id, &ask, &option_id).await;
@@ -233,18 +239,27 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
     .await
 }
 
-/// Changes one of the agent's settings, like its model.
-pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
+/// Changes one of the agent's settings, like its model. A model the person sets is theirs: a
+/// later start carries it, and Auto never moves it.
+pub async fn set_config(mut session: Session, id: String, value: String) -> laravel::Result<()> {
     check(&session, Action::Mode, "This session is over.")?;
     send(
         &session,
         Down::SessionConfig {
             session_id: session.id.clone().into(),
-            config_id: id,
-            value,
+            config_id: id.clone(),
+            value: value.clone(),
         },
     )
-    .await
+    .await?;
+    if id == "model" {
+        update!(session {
+            model: Some(value),
+            model_pinned: true,
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// Ends the session at once; the machine hears now, or on its next hello.

@@ -16,11 +16,14 @@ use crate::sessions;
 pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
     // Read before the lock: the session is locked first, then its decision, the order ending a
     // session takes them in.
-    let subject = (Decision::query()
+    let before = Decision::query()
         .filter(Decision::id.eq(id))
         .first()
-        .await?)
-        .and_then(|decision| decision.subject);
+        .await?;
+    if let Some(request) = (before.as_ref()).filter(|before| before.kind == permission::KIND.id) {
+        permission::sendable(request, chosen).await?;
+    }
+    let subject = before.and_then(|decision| decision.subject);
     let (decision, ready) = db::transaction(async |_| {
         let session = match &subject {
             Some(subject) => {
@@ -69,8 +72,10 @@ async fn decided(decision: &Decision, mut session: Session) -> laravel::Result<O
     if decision.kind == machine::KIND.id {
         update!(session { runner_id: chosen }).await?;
     } else if decision.kind == session_model::KIND.id {
+        // Their answer, even one that agrees with the pick: the model is theirs now.
         update!(session {
-            model: Some(chosen)
+            model: Some(chosen),
+            model_pinned: true,
         })
         .await?;
     } else {

@@ -12,7 +12,7 @@ use ainkrad_protocol::link::Down;
 use app::models::Kind;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use sessions::{Socket, acting, linked, next, paired, said, start, turn_end};
+use sessions::{Socket, acting, linked, next, paired, said, start, turn_end, up};
 use suggestions::{list, until};
 
 const KIND: &str = "ask.permission";
@@ -205,14 +205,20 @@ async fn a_command_is_never_answered_and_picked_only_once_the_person_allowed_tha
         assert_eq!(made["candidates"][0]["rejected"], allowed.as_str());
         answers(&app, &token, &mut machine, &session, id, "yes").await;
     }
-    // Known now: shown with the pick, and still theirs to answer, away or not.
+    // Known now: recorded with the pick, to show with the request, and still theirs to answer,
+    // away or not. Their answer proves nothing about edits, the only thing the kind acts on.
     said(&mut machine, &session, 4, &[command("c4", "cargo test")]).await;
     let made = decided(&app, &token, 4).await;
     assert_eq!(
         (&made["level"], &made["pick"], &made["open"]),
-        (&json!("suggest"), &json!("allow"), &json!(true))
+        (&json!("suggest"), &json!("allow"), &json!(false))
     );
     answers(&app, &token, &mut machine, &session, "c4", "yes").await;
+    until("their answer is kept", async || {
+        decisions(&app, &token).await[0]["answer"] == "allow"
+    })
+    .await;
+    assert_eq!(decisions(&app, &token).await[0].get("right"), None);
 
     // The same command with something chained to it, hidden in it or spelled another way is
     // another command: nothing about it is known.
@@ -284,14 +290,11 @@ async fn a_session_that_took_something_in_from_outside_is_theirs_alone(app: Appl
     let (token, mut machine, session) = ready(&app).await;
     acting(&app, &token, KIND).await;
     autonomy(&app, &token, json!({ "away": true })).await;
-    // The agent fetched a page: what it asks for next may be that page's idea.
+    // The agent fetched a page: what it asks for next may be that page's idea. Even a request
+    // that comes with the same rows, as after a reconnect, already waits.
     let fetch = json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call", "toolCallId": "f1", "kind": "fetch", "title": "Fetch a page" } });
-    said(&mut machine, &session, 1, &[fetch]).await;
-    until("the session is theirs alone", async || {
-        stopped(&app, &token, &session).await == "outside"
-    })
-    .await;
-    said(&mut machine, &session, 2, &[edit("a2", true)]).await;
+    said(&mut machine, &session, 1, &[fetch, edit("a2", true)]).await;
+    assert_eq!(stopped(&app, &token, &session).await, "outside");
     let made = decided(&app, &token, 1).await;
     assert_eq!(
         (&made["chosen"], &made["open"]),
@@ -325,6 +328,36 @@ async fn a_request_that_is_dropped_closes_its_decision(app: Application) {
     })
     .await;
     assert_eq!(decisions(&app, &token).await[0].get("answer"), None);
+
+    // And so does one its machine forgot: it restarted, and says the session is working again.
+    said(&mut machine, &session, 3, &[edit("a3", true)]).await;
+    assert_eq!(decided(&app, &token, 2).await["open"], true);
+    let working = json!({ "t": "session.state", "session_id": session, "state": "working" });
+    up(&mut machine, working).await;
+    until("that decision is closed too", async || {
+        decisions(&app, &token).await[0]["open"] == false
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn an_answer_in_decisions_that_cant_reach_the_session_isnt_recorded(app: Application) {
+    let (token, mut machine, session) = ready(&app).await;
+    said(&mut machine, &session, 1, &[edit("a1", true)]).await;
+    let made = decided(&app, &token, 1).await;
+    drop(machine);
+    until("the machine is offline", async || {
+        list(&app, &token, "/api/runners").await[0]["online"] == false
+    })
+    .await;
+    let answered = app.post(format!(
+        "/api/decisions/{}/answer",
+        made["id"].as_str().unwrap()
+    ));
+    let chosen = json!({ "chosen": "allow" });
+    answered.token(&token).json(chosen).await.assert_status(503);
+    let still = &decisions(&app, &token).await[0];
+    assert_eq!((&still["open"], still.get("answer")), (&json!(true), None));
 }
 
 #[laravel::test]
@@ -360,6 +393,15 @@ async fn away_is_turned_on_by_the_person_or_by_an_idle_app(app: Application) {
     );
     let back = autonomy(&app, &token, json!({ "away": false })).await;
     assert_eq!((back.get("away_by"), back.get("away_since")), (None, None));
-    let wrong = json!({ "away": true, "away_by": "nobody" });
+    // A change that can't be read changes nothing, and a machine can't say the person is away.
+    let wrong = json!({ "paused": true, "away": true, "away_by": "nobody" });
     (app.patch("/api/autonomy").token(&token).json(wrong).await).assert_unprocessable();
+    let after = app.get("/api/autonomy").token(&token).await.json();
+    assert_eq!(
+        (&after["paused"], &after["away"]),
+        (&json!(false), &json!(false))
+    );
+    let (machine, _) = paired(&app, Kind::Runner).await;
+    let away = json!({ "away": true });
+    (app.patch("/api/autonomy").token(&machine).json(away).await).assert_status(401);
 }

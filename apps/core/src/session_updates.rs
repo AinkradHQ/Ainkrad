@@ -124,13 +124,17 @@ pub async fn ingest(
             if changed {
                 save(&mut session, snapshot).await?;
             }
+            // With the rows that brought it in: a request among them already waits.
+            if fetched {
+                permission::took_in_here(&mut session).await?;
+            }
             let dropped = was_asking.is_some()
                 && session_state::pending_ask_id(&session.pending_ask) != was_asking;
-            let asks = (asked, dropped, fetched);
+            let asks = (asked, dropped);
             Ok((last, session, refusal, worked, said, prompts, failed, asks))
         })
         .await?;
-    let (asked, dropped, fetched) = asks;
+    let (asked, dropped) = asks;
     // Apart from the ack, which never waits on it: it reads accounts and tells the machine over
     // this same link. The rows are stored either way; an ask that wasn't answered stays open.
     laravel::task::spawn(async move {
@@ -144,11 +148,8 @@ pub async fn ingest(
             crate::decisions::session_model::after_failure(&session).await;
         }
         let id = session.id.clone();
-        if fetched {
-            permission::took_in(&id).await;
-        }
-        if dropped && let Err(error) = decisions::close_held(&permission::KIND, &id).await {
-            tracing::warn!(session = %id, %error, "couldn't close the decision about a dropped ask");
+        if dropped {
+            ask_dropped(&id).await;
         }
         for (seq, text) in prompts {
             crate::brain::remember::said(&id, &session.project_id, seq, &text).await;
@@ -184,15 +185,29 @@ pub async fn machine_state(
     if owned(runner, session_id).await?.is_none() {
         return Ok(());
     }
-    db::transaction(async |_| {
+    let dropped = db::transaction(async |_| {
         let mut session = locked(session_id).await?;
+        let was_asking = session_state::pending_ask_id(&session.pending_ask);
         let mut snapshot = Snapshot::of(&session);
         if session_state::apply(&mut snapshot, Input::Machine(state, error)) {
             save(&mut session, snapshot).await?;
         }
-        Ok(())
+        Ok(was_asking.is_some()
+            && session_state::pending_ask_id(&session.pending_ask) != was_asking)
     })
-    .await
+    .await?;
+    if dropped {
+        ask_dropped(session_id).await;
+    }
+    Ok(())
+}
+
+/// The session's open request went away unanswered (its turn ended, or its machine restarted):
+/// the decision about it waits for nothing any more.
+async fn ask_dropped(session: &str) {
+    if let Err(error) = decisions::close_held(&permission::KIND, session).await {
+        tracing::warn!(session, %error, "couldn't close the decision about a dropped ask");
+    }
 }
 
 /// What `welcome` says and what follows it: the last stored seq of each of the machine's live
