@@ -74,6 +74,10 @@ id!(
     DecisionId, "dec"
 );
 id!(
+    /// A decision model in the catalog: `dcd_…`.
+    DeciderId, "dcd"
+);
+id!(
     /// A memory of the Brain: `mem_…`.
     MemoryId, "mem"
 );

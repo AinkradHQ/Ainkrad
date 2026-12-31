@@ -5,10 +5,10 @@ use laravel::prelude::*;
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
     autonomy, backups, brain_memories, brain_record, brain_suggestions, brain_writer,
-    decision_answers, decision_kinds, decisions, devices, events, github, health, host_connections,
-    hosts, link, logins, lore_folders, lore_notes, lore_pages, lore_settings, me, pair,
-    project_page, project_repos, projects, runners, session_actions, session_history, sessions,
-    ssh_keys, terminals, updates,
+    decider_tests, deciders, decision_answers, decision_kinds, decisions, devices, events, github,
+    health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
+    lore_settings, me, pair, project_page, project_repos, projects, runners, session_actions,
+    session_history, sessions, ssh_keys, terminals, updates,
 };
 use crate::http::middleware::ai_session;
 
@@ -60,6 +60,11 @@ pub fn routes(route: &mut Router) {
             route.patch("/autonomy", autonomy::update);
             route.get("/decision-kinds", decision_kinds::index);
             route.patch("/decision-kinds/{id}", decision_kinds::update);
+            route.get("/deciders", deciders::index);
+            route.post("/deciders", deciders::store);
+            route.put("/deciders/{id}", deciders::update);
+            route.delete("/deciders/{id}", deciders::destroy);
+            route.post("/deciders/{id}/test", decider_tests::store);
             route.get("/events", events::index);
             route.get("/events/stream", events::stream);
             route.get("/runners", runners::index);

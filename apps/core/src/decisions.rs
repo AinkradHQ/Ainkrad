@@ -1,12 +1,15 @@
 //! Decisions: the choices Core makes by itself, each made by its kind's rules and written to the
 //! decision record with every option's fate. A kind starts at watch: the code from before still
 //! chooses, and the record says whether the rules would have chosen the same. At suggest the
-//! person is asked; at act the rules choose ([`trust`] says when a kind may). Recording never
+//! person is asked; at act the rules choose ([`trust`] says when a kind may). A kind may put its
+//! question to a decision model too ([`model`]); the rules still come first. Recording never
 //! stops what it records: a failure is logged and the choice stands.
 
 pub mod account;
+pub mod deciders;
 pub mod keep;
 pub mod machine;
+pub mod model;
 pub mod trust;
 
 use ainkrad_decide::Ranking;
@@ -35,6 +38,8 @@ pub struct Kind {
     /// Asking is showing its pick, like a sentence to keep: the pick is never hidden, and every
     /// answer checks it, because the person judges the pick itself.
     pub shown: bool,
+    /// What a decision model can be asked for it; `None`: its rules always decide alone.
+    pub asks: Option<&'static model::Asks>,
     /// Decides again from recorded facts; `None` when they no longer read.
     again: fn(&Value) -> Option<Ranking>,
 }
@@ -81,7 +86,8 @@ pub struct Made<'a, F> {
     /// What it was made for, like the session's id.
     pub subject: Option<&'a str>,
     pub level: Level,
-    /// `rules`, or `human` when the person asked for the option.
+    /// `rules`, `model` when a decision model's answer was part of it, or `human` when the
+    /// person asked for the option.
     pub decider: &'a str,
     /// What the kind's own rules pick: the ranking's choice, unless the person asked for theirs.
     pub pick: Option<String>,
@@ -100,7 +106,7 @@ impl<F> Made<'_, F> {
         let options = (self.ranking.candidates.iter())
             .filter(|candidate| candidate.rejected.is_none())
             .count();
-        if self.decider != "rules" || options < 2 {
+        if self.decider == "human" || options < 2 {
             return None;
         }
         match self.level {

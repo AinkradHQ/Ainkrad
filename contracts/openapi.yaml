@@ -2850,15 +2850,33 @@ paths:
                   level: suggest
                   evidence: { checked: 61, right: 61, at_least: 95, blind: 61, spot: 0, needed: 59, target: 95, ready: true }
                   spot_in: 10
+                - id: brain.keep
+                  title: "Which lessons the Brain keeps"
+                  level: suggest
+                  evidence: { checked: 12, right: 11, at_least: 66, blind: 0, spot: 0, needed: 59, target: 95, ready: false }
+                  spot_in: 10
+                  model: { decider: dcd_01KD2S2T1D5M6N7P8Q9R0S1T2V, live: false, agreed: { right: 9, of: 12 }, pass: 95 }
 
   /decision-kinds/{id}:
     patch:
       operationId: updateDecisionKind
       tags: [Decisions]
-      summary: Set how much a kind of decision may do without the person
+      summary: Set how much a kind of decision may do without the person, and its decision model
       description: |
+        Letting a model decide (`live`) tries it on the kind's test cases first: refused (422) once the day's
+        limit for models is reached, and 409 when the model was changed while it was tried.
         `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
-        itself when its rules change or a check leaves its evidence short, and says why in `back`.
+        itself when its rules change, its deciding model changes or a check leaves its evidence short, and says why
+        in `back`.
+
+        A kind that shows `model` has a yes-or-no question for a decision model: `decider` gives it one from the
+        catalog (`GET /deciders`), and empty takes it away. The model is first asked beside the rules and its
+        answer only recorded (`Decision.model`). With `live` its answer decides in place of the kind's local
+        score: Core then asks it the kind's made-up test cases, and refuses (422) unless it gets `pass` percent of
+        them right. A model that starts or stops deciding starts the kind's evidence over, because the checks so
+        far were of other answers. The rules always come first, and a model that fails or a day at its limit
+        (`GET /autonomy`) leaves them to decide alone. For `brain.keep` the model is sent the typed words of a
+        turn the Brain looks at, with secrets masked, and nothing else.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, example: session.machine }
       requestBody:
@@ -2867,9 +2885,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [level]
               properties:
                 level: { $ref: "#/components/schemas/DecisionLevel" }
+                decider: { type: string, maxLength: 64, description: "The id of the decider the kind's question is put to; empty takes its model away" }
+                live: { type: boolean, description: "With decider: its answer decides. Left out: it is only recorded" }
       responses:
         "200":
           description: Changed
@@ -2877,6 +2896,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DecisionKind" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
   /decisions/{id}/answer:
@@ -2916,30 +2936,127 @@ paths:
     get:
       operationId: getAutonomy
       tags: [Decisions]
-      summary: Whether Core may act by itself at all
+      summary: Whether Core may act by itself at all, and how much it may ask decision models in a day
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Autonomy" }
-              example: { paused: false }
+              example: { paused: false, daily: 500, budget_usd: 1.0, asked: 37, spent_usd: 0.0004 }
     patch:
       operationId: updateAutonomy
       tags: [Decisions]
-      summary: Pause acting everywhere, or resume it
-      description: While paused, every kind set to `act` asks instead. The levels are kept.
+      summary: Pause acting everywhere or resume it, and set the day's limits for decision models
+      description: |
+        While paused, every kind set to `act` asks instead. The levels are kept. Once a day's questions reach
+        `daily`, or what the models reported as cost reaches `budget_usd`, no model is asked until the next day
+        (Core's clock): the kinds' rules decide alone. What is left out stays.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Autonomy" }
+            schema:
+              type: object
+              properties:
+                paused: { type: boolean }
+                daily: { type: integer, minimum: 0, maximum: 100000, description: "0: no model is asked" }
+                budget_usd: { type: number, minimum: 0, maximum: 1000 }
       responses:
         "200":
           description: Changed
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Autonomy" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /deciders:
+    get:
+      operationId: listDeciders
+      tags: [Decisions]
+      summary: The catalog of decision models
+      description: |
+        A decision model answers a yes-or-no question about a state with how sure it is. The catalog is the
+        person's: any model that speaks one of the `shape`s can be added, and none is built in. A kind is given
+        one with `PATCH /decision-kinds/{id}`. The `deciders.changed` event (data: {id}) says the catalog changed.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Decider" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      operationId: addDecider
+      tags: [Decisions]
+      summary: Add a decision model
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeciderEdit" }
+            example: { name: "Small one", shape: state, address: "https://openrouter.ai/api/v1/decisions", model: "liquid/d1.3", key: "sk-or-…" }
+      responses:
+        "200":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decider" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /deciders/{id}:
+    put:
+      operationId: updateDecider
+      tags: [Decisions]
+      summary: Change a decision model
+      description: |
+        Without `key` the saved key stays, while the address does: a key is for the address it was saved with.
+        Asked another way, somewhere else or as another model, it is another model: a kind it decided for only
+        records its answers again until it is tried on the kind's test cases.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeciderEdit" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decider" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      operationId: deleteDecider
+      tags: [Decisions]
+      summary: Take a decision model out of the catalog, and from every kind that has it
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /deciders/{id}/test:
+    post:
+      operationId: testDecider
+      tags: [Decisions]
+      summary: Ask a decision model one question with a known answer
+      description: |
+        The question is made up and says nothing of the person. It counts in the day's use, and is refused
+        (422) once the day's limit is reached. A model is asked at its address only: a redirect is an answer
+        it can't use, so its key goes nowhere else.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Asked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeciderTest" }
+              example: { ok: false, ms: 412, failed: "The model refused the key." }
+        "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/Invalid" }
 
   /events:
@@ -3442,7 +3559,7 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            memory.changed (data: MemoryChanged), suggestion.changed (data: {id}; load GET /brain/suggestions again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            memory.changed (data: MemoryChanged), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
@@ -3782,11 +3899,63 @@ components:
           properties:
             at: { type: string, format: date-time }
             why: { type: string }
+        model:
+          type: object
+          required: [live, agreed, pass]
+          description: "Only for a kind whose question can be put to a decision model: the model it has, if any"
+          properties:
+            decider: { type: string, description: "The decider it is put to. Absent: none, the kind's rules decide alone" }
+            live: { type: boolean, description: "Its answer decides. False: it is asked beside the rules and only recorded" }
+            tried: { $ref: "#/components/schemas/Tally" }
+            agreed: { $ref: "#/components/schemas/Tally" }
+            pass: { type: integer, description: "The percent of the kind's test cases it must get right before its answer decides" }
+    Tally:
+      type: object
+      required: [right, of]
+      description: "So many right, of so many. Under a kind's model: `tried` is how it did on the kind's test cases when last tried, `agreed` how its recorded answers compare with the person's own"
+      properties:
+        right: { type: integer }
+        of: { type: integer }
     Autonomy:
       type: object
-      required: [paused]
+      required: [paused, daily, budget_usd, asked, spent_usd]
       properties:
         paused: { type: boolean, description: "Paused: every kind set to act asks instead. The levels are kept" }
+        daily: { type: integer, description: "The most questions a day put to decision models; 500 until set" }
+        budget_usd: { type: number, description: "The most US dollars a day spent on them, as far as they report their cost; 1 until set" }
+        asked: { type: integer, description: "How many questions they were asked today" }
+        spent_usd: { type: number, description: "What they reported as cost today" }
+    DeciderShape:
+      type: string
+      enum: [state, input, chat]
+      description: "How a decision model is asked. state: the typed-decision API, POST {model, state, questions} with a bearer key, answers out. input: the same with the state as text under input and the key in x-goog-api-key. chat: an OpenAI chat API (POST to its /chat/completions address), told to answer yes or no"
+    Decider:
+      type: object
+      required: [id, name, shape, address, model, key_set]
+      properties:
+        id: { type: string, description: "dcd_…" }
+        name: { type: string }
+        shape: { $ref: "#/components/schemas/DeciderShape" }
+        address: { type: string, description: "Where a question is posted to" }
+        model: { type: string, description: "The model named in each request" }
+        key_set: { type: boolean, description: "Whether a key is saved for it. The key is kept encrypted and never returned" }
+        failed: { type: string, description: "Why its last call failed, until one works" }
+    DeciderEdit:
+      type: object
+      required: [name, shape, address, model]
+      properties:
+        name: { type: string, maxLength: 80 }
+        shape: { $ref: "#/components/schemas/DeciderShape" }
+        address: { type: string, maxLength: 300, description: "Starts with https:// or http://" }
+        model: { type: string, maxLength: 200, description: "One version of the model: a name that ends in latest is refused" }
+        key: { type: string, maxLength: 500 }
+    DeciderTest:
+      type: object
+      required: [ok, ms]
+      properties:
+        ok: { type: boolean, description: "It answered, and answered right" }
+        ms: { type: integer, format: int64 }
+        failed: { type: string, description: "Why not, when it is not ok" }
     DecisionCandidate:
       type: object
       required: [id, label]
@@ -3988,7 +4157,16 @@ components:
         kind: { type: string, example: session.machine }
         subject: { type: string, description: "What it was made for, like the AI Session's id" }
         level: { $ref: "#/components/schemas/DecisionLevel" }
-        decider: { type: string, description: "rules (Core's rules and scores) or human (the person asked for the option)" }
+        decider: { type: string, description: "rules (Core's rules and scores), model (the rules with a decision model's answer) or human (the person asked for the option)" }
+        model:
+          type: object
+          required: [name, model, yes, live]
+          description: "What the kind's decision model said, when one was asked"
+          properties:
+            name: { type: string, description: "The decider's name when it was asked" }
+            model: { type: string }
+            yes: { type: integer, description: "How sure it was of yes, in percent" }
+            live: { type: boolean, description: "Its answer decided. False: it was only recorded" }
         chosen: { type: string, description: "The chosen candidate's id. Absent: every option was ruled out" }
         blocked: { type: string, description: "Why nothing could be chosen" }
         candidates:
