@@ -1,0 +1,213 @@
+import AinkradKit
+import AinkradUI
+import SwiftUI
+import Testing
+
+@testable import AinkradMac
+
+/// Made-up decision models, limits and requests, as Core sends them.
+@MainActor
+protocol DecisionModelFixtures: DecisionFixtures {}
+
+extension DecisionModelFixtures {
+    func autonomy(
+        asked: Int = 37, away: Bool = false, by: Components.Schemas.AwayBy? = nil, minutesAway: Double = 12,
+        after: Int = 15
+    ) -> Autonomy {
+        Autonomy(
+            paused: false, daily: 500, budgetUsd: 1, asked: asked, spentUsd: 0.0125, away: away, awayBy: by,
+            awaySince: away ? now.addingTimeInterval(-minutesAway * 60) : nil, awayAfter: after, awayEdits: true,
+            awayStop: 3)
+    }
+
+    var catalog: [DecisionModel] {
+        [
+            DecisionModel(
+                id: "d1", name: "Harbor Decision 2", shape: .state, address: "https://api.harbor.example/v1/decisions",
+                model: "harbor/decision-2.1", keySet: true),
+            DecisionModel(
+                id: "d2", name: "Local Lark", shape: .chat, address: "http://localhost:11434/v1/chat/completions",
+                model: "lark-small-3", keySet: false, failed: "It didn’t answer within 5 seconds."),
+        ]
+    }
+
+    /// A session's request: `allowed` is Ainkrad's pick, `against` what spoke against allowing it.
+    func request(
+        _ id: String, session: String = "s1", minutesAgo: Double = 1, against: String? = nil,
+        level: Components.Schemas.DecisionLevel = .suggest, asked: Components.Schemas.DecisionAsk? = nil,
+        open: Bool = false, answer: String? = nil
+    ) -> CoreDecision {
+        CoreDecision(
+            id: id, at: now.addingTimeInterval(-minutesAgo * 60), kind: DecisionWords.permission, subject: session,
+            level: level, decider: "rules", chosen: against == nil ? "allow" : "wait",
+            candidates: [
+                Candidate(id: "allow", label: "Allow once", rejected: against),
+                Candidate(id: "wait", label: "Wait for you"),
+            ], pick: against == nil ? "allow" : "wait", asked: asked, open: open, answer: answer)
+    }
+
+    /// Decisions with two models in the catalog: "keep" has one that decides, "permission" one beside its rules.
+    func modelsModel(_ autonomy: Autonomy? = nil, decisions: [CoreDecision] = []) -> DecisionsModel {
+        let stores = stores(decisions: decisions)
+        stores.decisionModels.load(catalog)
+        var keep = kind(
+            DecisionWords.keep, "Whether something said is worth keeping", level: .suggest, checked: 41, right: 39,
+            atLeast: 85)
+        keep.model = .init(
+            decider: "d1", live: true, tried: .init(right: 20, of: 20), agreed: .init(right: 31, of: 33), pass: 95)
+        var permission = kind(
+            DecisionWords.permission, "Whether a session’s request is allowed for you", level: .act, checked: 72,
+            right: 72, atLeast: 96)
+        permission.model = .init(decider: "d2", live: false, agreed: .init(right: 0, of: 0), pass: 95)
+        stores.decisionKinds.load(stores.decisionKinds.records + [keep, permission])
+        let model = DecisionsModel(stores: stores) { nil }
+        model.took(autonomy ?? self.autonomy())
+        return model
+    }
+}
+
+@MainActor
+struct DecisionModelsTests: DecisionModelFixtures {
+    @Test func idleTurnsAwayOnAndOnlyItsOwnAwayOff() {
+        #expect(IdleRule.change(autonomy(), idle: 14 * 60) == nil)
+        #expect(IdleRule.change(autonomy(), idle: 15 * 60) == true)
+        #expect(IdleRule.change(autonomy(after: 0), idle: 86_400) == nil, "Never")
+        #expect(IdleRule.change(autonomy(away: true, by: .idle), idle: 2) == false, "the first input ends it")
+        #expect(IdleRule.change(autonomy(away: true, by: .idle), idle: 20 * 60) == nil, "still idle")
+        #expect(IdleRule.change(autonomy(away: true, by: .you), idle: 2) == nil, "the person's own Away stays")
+    }
+
+    @Test func comingBackSaysWhatHappenedMeanwhile() throws {
+        let model = modelsModel(
+            autonomy(away: true, by: .you),
+            decisions: [
+                request("a1", minutesAgo: 4, level: .act), request("a2", minutesAgo: 9, level: .act),
+                request("before", minutesAgo: 40, level: .act),
+                request("left", minutesAgo: 3, against: "You refused this command before"),
+                request("w", minutesAgo: 2, asked: .suggest, open: true),
+            ])
+        #expect(model.back == nil)
+        #expect(AwayWords.now(in: model).hasPrefix("Ainkrad allows edits inside a session’s folder for you."))
+        model.took(autonomy(), at: now)
+        let stretch = try #require(model.back)
+        #expect(model.answered(during: stretch) == 2, "only what it allowed while away")
+        // This Mac's clock behind Core's: still a summary, never a range built backwards.
+        let behind = AwayStretch(since: stretch.since, until: stretch.since.addingTimeInterval(-90))
+        #expect(
+            model.answered(during: behind) == 2 && AwayWords.back(behind, in: model).hasPrefix("Away for 1 minute."))
+        #expect(
+            AwayWords.back(stretch, in: model)
+                == "Away for 12 minutes. Ainkrad answered 2 requests for you, and 1 waits. Each answer is in Recent, "
+                + "with its reason.")
+    }
+
+    @Test func aTypesModelSaysWhatItDoesThere() throws {
+        let model = modelsModel()
+        let keep = try #require(model.kinds.first { $0.id == DecisionWords.keep })
+        let permission = try #require(model.kinds.first { $0.id == DecisionWords.permission })
+        #expect(model.model(of: keep)?.name == "Harbor Decision 2")
+        #expect(
+            ModelWords.line(try #require(keep.model), decider: catalog[0], atLimit: false)
+                == "Its yes or no decides in place of Ainkrad’s own score. 20 of 20 test cases right. Agreed with you "
+                + "on 31 of 33.")
+        let beside = try #require(permission.model)
+        #expect(ModelWords.line(beside, decider: catalog[1], atLimit: false).hasPrefix("Its last call failed."))
+        #expect(
+            ModelWords.line(beside, decider: catalog[0], atLimit: true).hasPrefix("Not asked for the rest of today"))
+        #expect(ModelWords.line(beside, decider: nil, atLimit: true) == "No model. Its rules decide alone.")
+        #expect(!model.atLimit && modelsModel(autonomy(asked: 500)).atLimit)
+        #expect(ModelWords.host(catalog[0].address) == "api.harbor.example" && ModelWords.money(0.0004) == "$0.0004")
+    }
+
+    @Test func aRequestShowsAinkradsPickOnlyWhenItsAnswerChecksNothing() {
+        let decisions = [
+            request("old", minutesAgo: 9), request("answered", minutesAgo: 5, answer: "allow"),
+            request("new", minutesAgo: 1, against: "You allowed this command 1 of 3 times"),
+            request("other", session: "s2", minutesAgo: 0.5),
+        ]
+        let pick = DecisionWords.pick(for: "s1", in: decisions)
+        #expect(pick?.id == "new", "the newest one nobody answered")
+        #expect(
+            pick.map(DecisionWords.pickLine)
+                == "Ainkrad leaves this one to you. You allowed this command 1 of 3 times.")
+        #expect(DecisionWords.pickLine(decisions[0]) == "Allow once. Nothing spoke against allowing it once.")
+        // An edit put to the person is a check of the pick: it stays hidden, as in Waiting. One Ainkrad answered
+        // has no request left.
+        #expect(DecisionWords.pick(for: "s1", in: [request("e", asked: .suggest, open: true)]) == nil)
+        #expect(DecisionWords.pick(for: "s1", in: [request("a", level: .act)]) == nil)
+    }
+
+    @Test func onlyADecisionThatActedUnaskedCanBeCheckedAfterwards() {
+        let model = modelsModel()
+        #expect(model.canCheck(decision("r", level: .act)))
+        #expect(!model.canCheck(decision("r", level: .suggest)), "nothing happened without the person")
+        #expect(!model.canCheck(decision("r", level: .act, asked: .spot, answer: "m1")), "checked already")
+        #expect(!model.canCheck(decision("r", level: .act, decider: "human")), "theirs")
+    }
+
+    @Test func autoAtTheStartWinsOverASavedModel() {
+        let stores = CoreStores()
+        stores.runners.load([
+            Runner(
+                id: "on", name: "box", platform: "linux", online: true,
+                agents: [.init(id: "claude", name: "Claude Code", ready: true)], version: nil, lastSeenAt: nil)
+        ])
+        var draft = SessionDraft(runner: "on", agent: "claude")
+        draft.preset.models = ["claude": "opus"]
+        #expect(draft.startModel(in: stores) == "opus")
+        draft.model = ""
+        #expect(draft.startModel(in: stores) == nil, "Core picks")
+    }
+}
+
+/// Pictures of the Models side, a type's model, the sheets, Away and Settings → Decisions, night and day, written to
+/// the `AINKRAD_SHOTS` folder. Without it the test is skipped.
+@MainActor
+struct DecisionModelShotsTests: DecisionModelFixtures {
+    @Test(.enabled(if: shots != nil)) func theModelScreensDraw() async throws {
+        for night in [true, false] {
+            for width: CGFloat in [640, 900, 1400] {
+                let models = modelsModel()
+                models.side = .models
+                models.tab = .trust
+                try await draw(DecisionsScreen(), models, "models", width: width, night: night)
+                let trust = modelsModel()
+                trust.tab = .trust
+                try await draw(DecisionsScreen(), trust, "models-trust", width: width, night: night)
+            }
+            let none = DecisionsModel(stores: stores(decisions: [])) { nil }
+            none.side = .models
+            try await draw(DecisionsScreen(), none, "models-empty", width: 1400, night: night)
+
+            let away = modelsModel(
+                autonomy(away: true, by: .idle),
+                decisions: [request("a1", minutesAgo: 4, level: .act), request("w", asked: .suggest, open: true)])
+            if var stopped = away.stores.sessions["s2"] {
+                stopped.answersStopped = .refused
+                away.stores.sessions.upsert(stopped)
+            }
+            for width: CGFloat in [640, 1400] {
+                try await draw(DecisionsScreen(), away, "away", width: width, night: night)
+            }
+            away.took(autonomy(), at: now)
+            try await draw(DecisionsScreen(), away, "away-back", width: 1400, night: night)
+
+            // The sheets by themselves: shown as modals they would hold the app's one Esc owner, which other tests ask.
+            let sheets = modelsModel()
+            var draft = ModelDraft(catalog[0])
+            draft.test = .init(ok: true, ms: 412)
+            try await draw(ModelSheet(draft: .constant(draft)), sheets, "model-sheet", width: 640, night: night)
+            try await draw(
+                ModelSheet(draft: .constant(ModelDraft())), sheets, "model-sheet-new", width: 640, night: night)
+            if let kind = sheets.kinds.first(where: { $0.id == DecisionWords.permission }) {
+                try await draw(DecideSheet(kind: kind), sheets, "decide-sheet", width: 640, night: night)
+                sheets.decideFailed = "It got 14 of 20 test cases right, and needs 19."
+                try await draw(DecideSheet(kind: kind), sheets, "decide-sheet-failed", width: 640, night: night)
+            }
+            let settings = ScrollView { VStack(spacing: Space.s4) { DecisionsSettings() }.padding(Space.s5) }
+            for width: CGFloat in [640, 900] {
+                try await draw(settings, modelsModel(), "settings-decisions", width: width, night: night)
+            }
+        }
+    }
+}

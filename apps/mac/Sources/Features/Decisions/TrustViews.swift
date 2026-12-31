@@ -2,13 +2,22 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
-/// "Trust": one card per decision type, where the person sets how much it may do without them.
+/// "Trust": one card per decision type, where the person sets how much it may do without them. Its other side is
+/// the catalog of decision models.
 struct TrustIsland: View {
     @Environment(DecisionsModel.self) private var model
 
     var body: some View {
-        CoreIsland("Trust", subtitle: "How much each type may do without you", fill: false) {
-            if model.kinds.isEmpty {
+        let models = model.side == .models
+        // No line under the title: beside the switch it was cut short in the column.
+        CoreIsland(models ? "Models" : "Trust", fill: false) {
+            CoreSegmented(
+                "Trust or models", segments: [CoreSegment(.trust, "Trust"), CoreSegment(.models, "Models")],
+                selection: Bindable(model).side, small: true)
+        } content: {
+            if models {
+                ModelCatalog()
+            } else if model.kinds.isEmpty {
                 CoreIslandNote(model.stores.decisionKinds.loaded ? "No decision types yet." : "Loading…")
             } else {
                 VStack(spacing: Space.s3) { ForEach(model.kinds) { TrustCard(kind: $0) } }
@@ -57,6 +66,7 @@ private struct TrustCard: View {
                     tint: evidence.ready ? GlassInk.green : GlassInk.secondary)
             }
             note
+            if let state = kind.model { KindModelBox(kind: kind, state: state) }
             if open { EvidenceFacts(evidence: evidence) }
             HStack {
                 Button(open ? "Hide Evidence" : "Evidence") { model.evidence = open ? nil : kind.id }
@@ -95,7 +105,7 @@ private struct TrustCard: View {
     }
 }
 
-private struct TrustNote: View {
+struct TrustNote: View {
     let symbol: String
     let text: String
     var caution = false
@@ -139,43 +149,23 @@ struct PromoteSheet: View {
         ) {
             VStack(alignment: .leading, spacing: Space.s3) {
                 HStack(alignment: .top, spacing: Space.s2) {
-                    fact(
-                        "At least \(evidence.atLeast)%",
-                        "right, with 95% confidence. Not a guess from a few lucky answers.")
-                    fact(
-                        "\(evidence.right) of \(evidence.checked)",
-                        DecisionWords.checked(kind))
+                    SheetFact(
+                        figure: "At least \(evidence.atLeast)%",
+                        words: "right, with 95% confidence. Not a guess from a few lucky answers.")
+                    SheetFact(figure: "\(evidence.right) of \(evidence.checked)", words: DecisionWords.checked(kind))
                 }
                 VStack(alignment: .leading, spacing: Space.s1h) {
-                    point("It decides, and tells you in Recent with the reason.")
-                    point("About 1 in \(kind.spotIn) still comes to you as a spot check.")
-                    point("It moves back to Suggest by itself if its rules change or a check shows it wrong too often.")
-                    point("Pause Autonomy stops it at any time.")
+                    SheetPoint("It decides, and tells you in Recent with the reason.")
+                    SheetPoint("About 1 in \(kind.spotIn) still comes to you as a spot check.")
+                    SheetPoint(
+                        "It moves back to Suggest by itself if its rules change or a check shows it wrong too often.")
+                    SheetPoint("Pause Autonomy stops it at any time.")
                 }
             }
         } footer: {
             CoreDialogFooter(
                 cancel: CoreAction("Keep Suggesting", key: .cancel) { model.promoting = nil },
                 primary: CoreAction("Let It Act", key: .primary) { model.promote() })
-        }
-    }
-
-    private func fact(_ figure: String, _ words: String) -> some View {
-        VStack(alignment: .leading, spacing: Space.s1) {
-            Text(figure).coreFont(size: MacTextSize.large, weight: .semibold).foregroundStyle(GlassInk.primary)
-            Text(words).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(Space.s3)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(GlassInk.well, in: coreShape(Radius.cardMac))
-    }
-
-    private func point(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
-            Image(systemName: "checkmark").coreFont(size: MacTextSize.meta, weight: .semibold)
-                .foregroundStyle(GlassInk.tertiary).accessibilityHidden(true)
-            Text(text).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

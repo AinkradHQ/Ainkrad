@@ -190,6 +190,12 @@ struct AinkradMacApp: App {
         #endif
         let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
         decisions.showToast = { [shell] toast in shell.toast = toast }
+        shell.toggleAway = { [decisions] in decisions.toggleAway() }
+        shell.addDecisionModel = { [decisions] in
+            guard decisions.side == .models, decisions.editing == nil else { return false }
+            decisions.editing = ModelDraft()
+            return true
+        }
         let brain = BrainModel(stores: account.stores) { [account] in account.connection }
         brain.showToast = { [shell] toast in shell.toast = toast }
         brain.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
@@ -208,6 +214,10 @@ struct AinkradMacApp: App {
         alerts.isShowing = { [shell, windows] id in
             guard let window = shell.strip.focused, window.app == .sessions else { return false }
             return NSApp.isActive && shell.stripInFront && windows.sessions(window).selection == id
+        }
+        alerts.isShowingDecisions = { [shell] in NSApp.isActive && shell.takesKeys(.decisions) }
+        alerts.question = { [decisions] decision in
+            DecisionWords.question(decision, subject: decisions.subject(of: decision))
         }
         alerts.openTerminal = { [shell, windows] id in
             windows.frontTerminals.open(id)
@@ -248,7 +258,7 @@ struct AinkradMacApp: App {
         _settingsModel = State(initialValue: settingsModel)
         _updates = State(initialValue: updates)
         _windows = State(initialValue: windows)
-        menus = MenuMirror(shell: shell, windows: windows, hosts: hosts, lore: lore)
+        menus = MenuMirror(shell: shell, windows: windows, hosts: hosts, lore: lore, decisions: decisions)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -291,6 +301,9 @@ struct AinkradMacApp: App {
                     .task { await account.restore() }
                     .task(id: account.connectionID) { await account.follow() }
                     .task(id: account.connectionID) { await updates.watchCore() }
+                    // Away and the day's limits show outside Decisions too (a session's request, Settings).
+                    .task(id: account.connectionID) { await decisions.load() }
+                    .task { await decisions.watchIdle() }
                     .task { await lock.watchTheMac() }
                     // `ainkrad://pair?core=…&code=…`, clicked where the Core printed it.
                     .onOpenURL { setup.open($0) }
@@ -330,11 +343,16 @@ struct ShellCommands: Commands {
     private var terminals: TerminalsModel { windows.frontTerminals }
 
     var body: some Commands {
-        CommandGroup(replacing: .appSettings) { item(.settings) }
+        CommandGroup(replacing: .appSettings) {
+            item(.settings)
+            item(.away, title: menus.away ? "I’m Back" : nil)
+        }
         CommandGroup(replacing: .newItem) {
             item(
                 .newSession,
-                title: hostMenu.inFront ? ShellShortcut.addHost.title : loreMenu.inFront ? "New Note" : nil)
+                title: hostMenu.inFront
+                    ? ShellShortcut.addHost.title
+                    : loreMenu.inFront ? "New Note" : menus.addsModel ? "Add Model…" : nil)
             item(.newSessionAdvanced)
             Divider()
             item(.newProject)

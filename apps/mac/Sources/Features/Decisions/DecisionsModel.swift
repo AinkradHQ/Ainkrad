@@ -11,8 +11,19 @@ final class DecisionsModel {
     @ObservationIgnored private let connection: @MainActor () -> CoreConnection?
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
 
-    /// Acting is paused everywhere. Nil until Core said.
-    private(set) var paused: Bool?
+    /// How far Core may go by itself: paused, away, the day's limits for models. Nil until Core said.
+    private(set) var autonomy: Autonomy?
+    /// The person came back from Away just now: what happened meanwhile, until they close it.
+    var back: AwayStretch?
+    /// The Trust column shows the types, or the catalog of models.
+    var side = DecisionsSide.trust
+    /// The model being added or changed.
+    var editing: ModelDraft?
+    /// The kind whose model is about to decide, and why it can't after its try failed.
+    var deciding: DecisionKind?
+    var decideFailed: String?
+    /// A model is being tried or tested: one call to it at a time.
+    var asking = false
     var query = ""
     /// The waiting decision shown in full; the first one when it is nil or gone.
     var selection: String?
@@ -30,6 +41,9 @@ final class DecisionsModel {
     @ObservationIgnored var searching = false
     /// The decisions whose answer is on its way to Core.
     @ObservationIgnored private var answering: Set<String> = []
+
+    /// Acting is paused everywhere. Nil until Core said.
+    var paused: Bool? { autonomy?.paused }
 
     /// Changes whenever the connection does: the screen reads from Core again.
     var connectionID: ObjectIdentifier? { connection().map(ObjectIdentifier.init) }
@@ -102,17 +116,23 @@ final class DecisionsModel {
 
     // MARK: Core
 
-    /// Reads whether acting is paused.
+    /// Reads how far Core may go by itself.
     func load() async {
         guard let connection = connection() else { return }
-        paused = (try? await connection.call { try await $0.getAutonomy().ok.body.json })?.paused ?? paused
+        if let autonomy = try? await connection.call({ try await $0.getAutonomy().ok.body.json }) { took(autonomy) }
     }
 
     /// Core's events the stores don't keep.
     func heard(_ event: Event) {
-        if event.kind == "autonomy.changed", let autonomy = try? event.data(as: Components.Schemas.Autonomy.self) {
-            paused = autonomy.paused
+        if event.kind == "autonomy.changed", let autonomy = try? event.data(as: Autonomy.self) { took(autonomy) }
+    }
+
+    /// Core's word on autonomy. Coming back from Away opens the summary of what happened meanwhile.
+    func took(_ next: Autonomy, at now: Date = .now) {
+        if let since = autonomy?.awaySince, autonomy?.away == true, !next.away {
+            back = AwayStretch(since: since, until: now)
         }
+        autonomy = next
     }
 
     /// Sends the person's choice. A blind answer stays in view until [`dismiss`].
@@ -204,19 +224,18 @@ final class DecisionsModel {
     func togglePause() {
         let next = !(paused ?? false)
         send(next ? "Couldn't pause autonomy" : "Couldn't resume autonomy") { core in
-            let autonomy = try await core.call {
-                try await $0.updateAutonomy(body: .json(.init(paused: next))).ok.body.json
-            }
-            self.paused = autonomy.paused
+            self.took(
+                try await core.call { try await $0.updateAutonomy(body: .json(.init(paused: next))).ok.body.json })
             self.showToast(
                 ToastItem(next ? "Autonomy paused: everything asks you first" : "Autonomy resumed", kind: .info))
         }
     }
 
-    /// Runs one call to Core; a failure is a toast that starts with `failure`.
-    private func send(
+    /// Runs one call to Core; a failure is a toast that starts with `failure`, or goes to `failed` (a sheet that
+    /// stays open says it in place).
+    func send(
         _ failure: String, _ call: @escaping @MainActor (CoreConnection) async throws -> Void,
-        finally done: @escaping @MainActor () -> Void = {}
+        failed: (@MainActor (String) -> Void)? = nil, finally done: @escaping @MainActor () -> Void = {}
     ) {
         Task {
             defer { done() }
@@ -224,7 +243,11 @@ final class DecisionsModel {
                 guard let core = connection() else { throw CoreError.unreachable }
                 try await call(core)
             } catch {
-                showToast(ToastItem("\(failure). \(error.plain)", kind: .error))
+                if let failed {
+                    failed(error.plain)
+                } else {
+                    showToast(ToastItem("\(failure). \(error.plain)", kind: .error))
+                }
             }
         }
     }
@@ -241,4 +264,16 @@ extension CoreStores {
 /// The narrow layout's two tabs.
 enum DecisionsTab: Hashable, Sendable {
     case forYou, trust
+}
+
+/// The two sides of the Trust column.
+enum DecisionsSide: Hashable, Sendable {
+    case trust, models
+}
+
+/// A time the person was away, for the summary shown when they come back: `since` by Core's clock, `until` by this
+/// Mac's. They can disagree, so the two are never a range.
+struct AwayStretch: Equatable {
+    let since: Date
+    let until: Date
 }

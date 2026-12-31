@@ -13,6 +13,10 @@ final class MenuMirror: ObservableObject {
         var terminal: TerminalMenuState
         var host: HostMenuState
         var lore: LoreMenuState
+        /// Decisions is in front on its Models side: ⌘N adds a model there.
+        var addsModel: Bool
+        /// The person is away: the item that says so offers the way back.
+        var away: Bool
     }
 
     @Published private(set) var state: State
@@ -38,14 +42,18 @@ final class MenuMirror: ObservableObject {
 
 extension MenuMirror {
     /// The menu bar's state from the shell and the apps that add menus.
-    convenience init(shell: ShellModel, windows: AppWindows, hosts: HostsModel, lore: LoreModel) {
+    convenience init(
+        shell: ShellModel, windows: AppWindows, hosts: HostsModel, lore: LoreModel, decisions: DecisionsModel
+    ) {
         self.init {
             let terminals = windows.frontTerminals
             return State(
                 locked: shell.locked,
                 terminal: TerminalMenuState(terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
                 host: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)),
-                lore: LoreMenuState(lore, inFront: shell.takesKeys(.lore)))
+                lore: LoreMenuState(lore, inFront: shell.takesKeys(.lore)),
+                addsModel: shell.takesKeys(.decisions) && decisions.side == .models,
+                away: decisions.autonomy?.away == true)
         }
     }
 }

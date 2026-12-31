@@ -220,20 +220,28 @@ private struct ModePicker: View {
     }
 }
 
-/// The model it starts on, from the ones the agent offers; hidden until its machine reports them.
+/// The model it starts on: Auto, or one of those the agent offers; hidden until its machine reports them.
 private struct ModelPicker: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
         let models = model.draft.models(in: model.stores)
-        if let first = models.first, models.count > 1 {
-            let current = models.first { $0.id == model.draft.startModel(in: model.stores) } ?? first
-            CoreQuietPicker(symbol: "cpu", title: current.name, help: "Pick the model it answers with") {
-                models.map { choice in
-                    CoreDropdownItem(choice.name, id: choice.id, checked: choice.id == current.id) {
-                        model.draft.model = choice.id
+        if models.count > 1 {
+            let current = models.first { $0.id == model.draft.startModel(in: model.stores) }
+            CoreQuietPicker(
+                symbol: "cpu", title: current?.name ?? ModelChoice.standard.title,
+                help: "Pick the model it answers with"
+            ) {
+                [
+                    CoreDropdownItem(
+                        ModelChoice.standard.title, id: "auto", checked: current == nil, note: ModelChoice.autoNote
+                    ) { model.draft.model = "" }
+                ]
+                    + models.map { choice in
+                        CoreDropdownItem(choice.name, id: choice.id, checked: choice.id == current?.id) {
+                            model.draft.model = choice.id
+                        }
                     }
-                }
             }
         }
     }

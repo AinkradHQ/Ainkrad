@@ -4,7 +4,7 @@ import Foundation
 import UserNotifications
 
 /// macOS notifications, in the background and in front (as banners): an AI Session starts asking, finishes a turn or stops; a
-/// machine goes offline, or an agent on it stops working. Each kind can be turned off in Settings (General → Notifications,
+/// machine goes offline, or an agent on it stops working; a decision starts waiting for an answer. Each kind can be turned off in Settings (General → Notifications,
 /// Machines → Alerts). Clicking a session's opens that session. Permission is asked once, in front, right after you start your
 /// first AI Session: the moment it's clear why Ainkrad would want to tell you something.
 @MainActor
@@ -15,11 +15,16 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     private var seen: [String: Components.Schemas.SessionState]?
     /// Each machine as last seen: online, and its agents that were ready; nil until the first load.
     private var seenRunners: [String: RunnerLook]?
+    /// The decisions that waited when last seen; nil until the first load.
+    private var seenWaiting: Set<String>?
     private let defaults: UserDefaults
 
     /// Whether a session is on screen now: Ainkrad in front, AI Sessions in front, that session open. Its banner would
     /// only repeat what the person sees.
     var isShowing: @MainActor (String) -> Bool = { _ in false }
+    /// Whether Decisions is on screen now, and what a waiting decision asks; set by the app.
+    var isShowingDecisions: @MainActor () -> Bool = { false }
+    var question: @MainActor (CoreDecision) -> String = { _ in "" }
 
     init(shell: ShellModel, stores: CoreStores, defaults: UserDefaults = .standard) {
         self.shell = shell
@@ -34,6 +39,7 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         withObservationTracking {
             check()
             checkRunners()
+            checkDecisions()
         } onChange: { [weak self] in
             Task { @MainActor in self?.start() }
         }
@@ -54,6 +60,22 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
                 post(session, title: "\(session.title) stopped", body: PlainError.sentence(session.error))
             default: continue
             }
+        }
+    }
+
+    /// A decision that starts waiting rings once. A session's permission request rings as that session needing
+    /// the person, so it is left out here.
+    private func checkDecisions() {
+        guard stores.decisions.loaded else { return }
+        let waiting = stores.decisions.records.filter { $0.open && $0.kind != DecisionWords.permission }
+        defer { seenWaiting = Set(waiting.map(\.id)) }
+        guard let seenWaiting, Prefs.Alert.decisionWaits.isOn(defaults), !isShowingDecisions() else { return }
+        for decision in waiting where !seenWaiting.contains(decision.id) {
+            let content = UNMutableNotificationContent()
+            content.title = "A decision waits for you"
+            content.body = question(decision)
+            content.userInfo = ["decision": decision.id]
+            deliver(UNNotificationRequest(identifier: "decision-\(decision.id)", content: content, trigger: nil))
         }
     }
 
@@ -172,6 +194,13 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
             await MainActor.run {
                 NSApp.activate(ignoringOtherApps: true)
                 openTerminal(terminal)
+            }
+            return
+        }
+        if info["decision"] is String {
+            await MainActor.run {
+                NSApp.activate(ignoringOtherApps: true)
+                shell.go(.decisions)
             }
             return
         }

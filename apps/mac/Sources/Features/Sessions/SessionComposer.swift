@@ -39,7 +39,9 @@ struct SessionComposer: View {
                 PlanStrip(plan: plan)
             }
             if let ask = openAsk(timeline) {
-                AskDock(ask: ask, project: model.stores.projects[session.projectId]?.name)
+                AskDock(
+                    ask: ask, project: model.stores.projects[session.projectId]?.name,
+                    pick: DecisionWords.pick(for: session.id, in: model.stores.decisions.records))
             }
             if let images = model.attachments[session.id], !images.isEmpty {
                 AttachmentStrip(images: images) { model.detach($0) }
@@ -112,8 +114,11 @@ struct SessionComposer: View {
         SessionModeMenu(session: session, option: timeline?.setting("mode"), compact: compact)
         if let option = timeline?.setting("model") {
             SettingMenu(
-                session: session, option: option, symbol: "cpu", help: "Pick the model it answers with",
-                compact: compact)
+                session: session, option: option, symbol: "cpu",
+                help: session.modelAuto == true
+                    ? "On Auto: \(ModelChoice.autoNote). Picking one keeps it there."
+                    : "Pick the model it answers with",
+                prefix: session.modelAuto == true ? ModelChoice.standard.title : nil, compact: compact)
         }
         if let option = timeline?.setting("thought_level") {
             SettingMenu(
@@ -164,11 +169,14 @@ private struct SettingMenu: View {
     let option: SessionTimeline.ConfigOption
     let symbol: String
     let help: String
+    /// Said before the value: "Auto · Opus" while Core picks the model.
+    var prefix: String?
     var compact = false
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let name = option.current?.name ?? option.name
+        let value = option.current?.name ?? option.name
+        let name = prefix.map { "\($0) · \(value)" } ?? value
         CoreQuietPicker(symbol: symbol, title: compact ? "" : name, help: compact ? "\(name). \(help)" : help) {
             option.options.map { choice in
                 CoreDropdownItem(

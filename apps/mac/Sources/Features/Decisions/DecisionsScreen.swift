@@ -20,20 +20,25 @@ struct DecisionsScreen: View {
             let wide = proxy.size.width >= DecisionsLayout.twoColumns
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s5) {
-                    header
+                    header(wide: wide)
                     if model.paused == true { pausedNotice }
+                    AwayNotices()
                     if wide {
                         HStack(alignment: .top, spacing: Space.s4) {
                             forYou
                             TrustIsland().frame(width: DecisionsLayout.trustWidth)
                         }
                     } else {
-                        CoreTabs(
-                            "Decisions",
-                            tabs: [
-                                CoreTab(.forYou, "Waiting and Recent", count: waitingCount, attention: true),
-                                CoreTab(.trust, "Trust"),
-                            ], selection: $model.tab)
+                        HStack(spacing: Space.s2) {
+                            CoreTabs(
+                                "Decisions",
+                                tabs: [
+                                    CoreTab(.forYou, "Waiting and Recent", count: waitingCount, attention: true),
+                                    CoreTab(.trust, "Trust"),
+                                ], selection: $model.tab)
+                            Spacer(minLength: Space.s2)
+                            AwayButton()
+                        }
                         if model.tab == .forYou { forYou } else { TrustIsland() }
                     }
                 }
@@ -72,25 +77,35 @@ struct DecisionsScreen: View {
         .background { keys }
         .onChange(of: findFocused) { model.searching = findFocused }
         .coreModal(item: $model.promoting) { kind in PromoteSheet(kind: kind) }
+        .coreModal(item: $model.deciding) { kind in DecideSheet(kind: kind) }
+        .coreModal(item: $model.editing) { draft in
+            // The sheet edits the model's own draft: Test fills its result in while it stays open.
+            ModelSheet(draft: Binding(get: { model.editing ?? draft }, set: { model.editing = $0 }))
+        }
     }
 
     private var focused: Bool { shell.takesKeys(.decisions) }
 
     private var waitingCount: String? { model.waiting.isEmpty ? nil : "\(model.waiting.count)" }
 
-    private var header: some View {
+    /// Narrow, the header has room for one button beside the search: Away moves to the tabs' row.
+    private func header(wide: Bool) -> some View {
         CoreGalleryHeader("Decisions", subtitle: summary) {
             CoreSearchField(
                 "Find a decision", text: Bindable(model).query, keys: DecisionKey.find.keys, focus: $findFocused,
                 height: MacSize.controlLg)
         } action: {
-            PauseButton()
+            HStack(spacing: Space.s2) {
+                if wide { AwayButton() }
+                PauseButton()
+            }
         }
     }
 
     /// "3 waiting for you · 1 of 2 types act by themselves".
     private var summary: String {
         if model.paused == true { return "Autonomy is paused: everything asks you first" }
+        if model.autonomy?.away == true { return "You’re away: Ainkrad answers what your rules allow" }
         let waiting = model.waiting.count { $0.open }
         let acting = model.kinds.count { $0.level == .act }
         return [
@@ -170,6 +185,8 @@ enum DecisionsLayout {
     /// From this width the trust column sits beside the decisions; under it, the two are tabs.
     static let twoColumns: CGFloat = 860
     static let trustWidth: CGFloat = 392
+    /// The model picker on a type's card.
+    static let modelSelect: CGFloat = 176
     /// A route stage's dot in a row.
     static let dot = CGSize(width: 14, height: 4)
 }
