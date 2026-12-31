@@ -135,6 +135,7 @@ impl Session {
             branches: self.branches.0.clone(),
             mode: self.mode.clone(),
             login_id: self.login_id.clone().map(Into::into),
+            model_auto: !self.model_pinned,
             pending_ask: self
                 .pending_ask
                 .clone()
