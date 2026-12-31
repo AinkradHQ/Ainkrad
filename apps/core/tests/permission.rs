@@ -330,6 +330,18 @@ async fn a_session_that_took_something_in_from_outside_is_theirs_alone(app: Appl
         "title": "websearch", "rawInput": { "query": "rate limit headers" } } });
     said(&mut machine, &third, 1, &[search]).await;
     assert_eq!(stopped(&app, &token, &third).await, "outside");
+
+    // And so is such a tool that asks first: allowing it lets the text in.
+    let fourth = start(&app, &mut machine, &token, json!({})).await;
+    let page = json!({ "toolCallId": "m1", "title": "open_page", "kind": "other",
+        "rawInput": { "url": "https://example.com/docs" } });
+    said(&mut machine, &fourth, 1, &[ask("m1", page, false)]).await;
+    decided(&app, &token, 3).await;
+    answers(&app, &token, &mut machine, &fourth, "m1", "yes").await;
+    until("the fourth one is too", async || {
+        stopped(&app, &token, &fourth).await == "outside"
+    })
+    .await;
 }
 
 #[laravel::test]
@@ -376,6 +388,64 @@ async fn an_answer_in_decisions_that_cant_reach_the_session_isnt_recorded(app: A
 }
 
 #[laravel::test]
+async fn an_answer_the_agent_doesnt_offer_isnt_recorded(app: Application) {
+    let (token, mut machine, session) = ready(&app).await;
+    let call = json!({ "toolCallId": "a1", "title": "Edit src/login.rs", "kind": "edit" });
+    let allow_only = json!({ "kind": "ask", "data": { "ask_id": "a1", "tool_call": call, "edits_inside": true,
+        "options": [{ "option_id": "yes", "name": "Allow", "kind": "allow_once" }] } });
+    said(&mut machine, &session, 1, &[allow_only]).await;
+    let made = decided(&app, &token, 1).await;
+    let answered = app.post(format!(
+        "/api/decisions/{}/answer",
+        made["id"].as_str().unwrap()
+    ));
+    let chosen = json!({ "chosen": "wait" });
+    answered.token(&token).json(chosen).await.assert_status(422);
+    let still = &decisions(&app, &token).await[0];
+    assert_eq!((&still["open"], still.get("answer")), (&json!(true), None));
+}
+
+#[laravel::test]
+async fn an_allow_that_didnt_go_out_waits_for_the_person_and_a_quick_answer_is_kept(
+    app: Application,
+) {
+    use app::decisions::permission;
+    use app::models::{Decision, Level};
+
+    let (token, mut machine, session) = ready(&app).await;
+    said(&mut machine, &session, 1, &[edit("a1", true)]).await;
+    let made = decided(&app, &token, 1).await;
+    // As Core leaves it when it allowed the edit and the answer couldn't be sent.
+    let mut acted = Decision::find(made["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    laravel::model::update!(acted {
+        level: Level::Act,
+        asked: None,
+        open: false,
+    })
+    .await
+    .unwrap();
+    permission::unsent(&session, "a1").await;
+    let back = &decisions(&app, &token).await[0];
+    assert_eq!(
+        (&back["level"], &back["asked"], &back["open"]),
+        (&json!("suggest"), &json!("suggest"), &json!(true))
+    );
+
+    // They answered a request before Core decided about it: what they said is kept all the same.
+    let other = start(&app, &mut machine, &token, json!({})).await;
+    let quick = serde_json::from_value(command("c1", "cargo publish")["data"].clone()).unwrap();
+    permission::answered(&other, &quick, "no").await;
+    let kept = &decisions(&app, &token).await[0];
+    assert_eq!(
+        (&kept["subject"], &kept["answer"], &kept["open"]),
+        (&json!(other), &json!("wait"), &json!(false))
+    );
+}
+
+#[laravel::test]
 async fn away_is_turned_on_by_the_person_or_by_an_idle_app(app: Application) {
     let (token, _) = paired(&app, Kind::App).await;
     let shown = app.get("/api/autonomy").token(&token).await.json();
@@ -419,4 +489,10 @@ async fn away_is_turned_on_by_the_person_or_by_an_idle_app(app: Application) {
     let (machine, _) = paired(&app, Kind::Runner).await;
     let away = json!({ "away": true });
     (app.patch("/api/autonomy").token(&machine).json(away).await).assert_status(401);
+    // A stored setting that can't be read means the person is here.
+    autonomy(&app, &token, json!({ "away": true })).await;
+    assert!(app::decisions::away::read().await.on);
+    let unreadable = app::settings::set("decisions.away", json!("since tuesday"));
+    unreadable.await.unwrap();
+    assert!(!app::decisions::away::read().await.on);
 }

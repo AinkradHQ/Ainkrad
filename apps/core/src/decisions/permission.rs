@@ -281,9 +281,13 @@ pub async fn answered(session: &str, ask: &api::Ask, option_id: &str) {
             }
             // It wasn't put to them: what they did is kept, and proves nothing about the pick.
             Some(mut decision) if decision.answer.is_none() => {
-                update!(decision {
-                    answer: Some(chosen.to_owned()),
-                    answered_at: Some(laravel::now().timestamp()),
+                db::transaction(async |_| {
+                    update!(decision {
+                        answer: Some(chosen.to_owned()),
+                        answered_at: Some(laravel::now().timestamp()),
+                    })
+                    .await?;
+                    event_log::append("decision.answered", &decision.id, decision.to_api()).await
                 })
                 .await?;
             }
@@ -426,19 +430,19 @@ async fn refused_too_often(session: &str) -> laravel::Result<()> {
 }
 
 /// The request is for something outside the session's folder: its machine answers a look inside
-/// by itself, so a read or a search that asks is one elsewhere, and a fetch is the network.
+/// by itself, so a read or a search that asks is one elsewhere, and a fetch is the network. So is
+/// a tool this code doesn't know that is given an address or something to search for.
 pub fn takes_in(ask: &api::Ask) -> bool {
-    matches!(
-        ask.tool_call["kind"].as_str(),
-        Some("read" | "search" | "fetch")
-    )
+    matches!(ask.tool_call["kind"].as_str(), Some("read" | "search")) || brings_in(&ask.tool_call)
 }
 
 /// Whether a step the agent reports brings in text from outside the session's folder: its own
 /// fetch, or a tool this code doesn't know that is given an address or something to search for
 /// (a web search some agents report as `other`, an MCP tool).
 // ponytail: read from the step's kind and input. A command can bring text in too; it is never
-// answered for the person, but an edit after it may be.
+// answered for the person, but an edit after it may be. A step that names no kind counts as
+// unknown, so an update that only repeats a local search's `query` stops the answers too; look
+// its first row up if that turns out to cost sessions.
 pub fn brings_in(step: &serde_json::Value) -> bool {
     match step["kind"].as_str() {
         Some("fetch") => true,
