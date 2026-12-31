@@ -220,12 +220,14 @@ pub async fn describe(kind: &Kind) -> laravel::Result<Option<api::KindModel>> {
     };
     let (id, decider, yes) = (kind.id, &given.decider, asks.yes);
     let since = given.since.unwrap_or(Timestamp::UNIX_EPOCH);
+    // By its model's name too: an answer that was on its way when the model changed is the old one's.
     let agreed = db::query!(
         "SELECT count(*) AS of,
                 count(*) FILTER (WHERE ((facts->'model'->>'yes')::int >= 500) = (answer = {yes})) AS right
          FROM decisions
          WHERE kind = {id} AND facts->'model'->>'id' = {decider} AND answer IS NOT NULL
-           AND created_at >= {since}"
+           AND created_at >= {since}
+           AND facts->'model'->>'model' = (SELECT model FROM deciders WHERE id = {decider})"
     )
     .select_one_as::<Agreed>()
     .await?;

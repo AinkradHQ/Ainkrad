@@ -10,6 +10,7 @@ use laravel::model::update;
 use serde::{Deserialize, Serialize};
 
 use super::{Before, Kind, Made, trust};
+use crate::http::errors::problem;
 use crate::hub::Hub;
 use crate::models::{Device, Level, Session, State};
 use crate::session_updates;
@@ -413,8 +414,10 @@ async fn set(hub: &Hub, mut session: Session, to: String, note: String) -> larav
         value: to.clone(),
         note: Some(note),
     };
-    if !hub.send(&session.runner_id, frame).await {
-        return Ok(());
+    // The caller holds the session, and its machine's link may be waiting for it: only if the queue
+    // has room. Else the error undoes the decision recorded, and the next failed step tries again.
+    if !hub.try_send(&session.runner_id, frame) {
+        return Err(problem(503, "That machine isn't connected."));
     }
     // Kept: the session is on the stronger model now.
     update!(session { model: Some(to) }).await?;
