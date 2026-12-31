@@ -95,16 +95,24 @@ async fn acting(app: &Application, token: &str) {
     Lottery::always_lose();
 }
 
+/// The step `call` of a session failing, as a session row.
+fn failed(call: u64) -> Value {
+    json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call_update", "toolCallId": format!("t{call}"), "status": "failed" } })
+}
+
 /// Three steps of `session` that failed, as its next rows from `first`.
 async fn fails_three_times(machine: &mut Socket, session: &str, first: u64) {
-    let failed = json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed" } });
-    said(
-        machine,
-        session,
-        first,
-        &[failed.clone(), failed.clone(), failed],
-    )
-    .await;
+    let steps = [failed(first), failed(first + 1), failed(first + 2)];
+    said(machine, session, first, &steps).await;
+}
+
+/// Five renames the person ran on a faster model: each finished its turn, none got stuck.
+async fn renames_went_well(app: &Application, token: &str, machine: &mut Socket) {
+    for _ in 0..5 {
+        let id = post(app, token, json!({ "prompt": RENAME, "model": SONNET })).await;
+        started_on(machine).await;
+        said(machine, &id, 1, &[turn_end()]).await;
+    }
 }
 
 #[laravel::test]
@@ -185,11 +193,15 @@ async fn a_small_task_gets_a_faster_model_once_its_kind_went_well_on_one(app: Ap
     // A rename is a small task, but nothing says yet that a faster model does them well.
     post(&app, &token, json!({ "prompt": RENAME })).await;
     assert_eq!(started_on(&mut machine).await.as_deref(), Some(OPUS));
-    // The person runs five on a faster one, and none gets stuck.
+    // One the person started on a faster one and that never finished a turn proves nothing.
     for _ in 0..5 {
         post(&app, &token, json!({ "prompt": RENAME, "model": SONNET })).await;
         started_on(&mut machine).await;
     }
+    post(&app, &token, json!({ "prompt": RENAME })).await;
+    assert_eq!(started_on(&mut machine).await.as_deref(), Some(OPUS));
+    // The person runs five on a faster one, and none gets stuck.
+    renames_went_well(&app, &token, &mut machine).await;
     post(
         &app,
         &token,
@@ -206,14 +218,13 @@ async fn a_small_task_gets_a_faster_model_once_its_kind_went_well_on_one(app: Ap
 async fn a_stuck_session_on_auto_moves_to_a_stronger_model_once(app: Application) {
     let (token, mut machine) = ready(&app).await;
     acting(&app, &token).await;
-    for _ in 0..5 {
-        post(&app, &token, json!({ "prompt": RENAME, "model": SONNET })).await;
-        started_on(&mut machine).await;
-    }
+    renames_went_well(&app, &token, &mut machine).await;
     let id = post(&app, &token, json!({ "prompt": RENAME })).await;
     assert_eq!(started_on(&mut machine).await.as_deref(), Some(SONNET));
 
-    fails_three_times(&mut machine, &id, 1).await;
+    // One step that reports its failure three times is one failed step.
+    said(&mut machine, &id, 1, &[failed(1), failed(1), failed(1)]).await;
+    said(&mut machine, &id, 4, &[failed(2), failed(3)]).await;
     let moved = next(&mut machine).await;
     let Down::SessionConfig {
         config_id, value, ..
@@ -238,21 +249,37 @@ async fn a_stuck_session_on_auto_moves_to_a_stronger_model_once(app: Application
     let so_far = decisions(&app, &token).await.len();
 
     // Still failing on the strongest: there is nowhere to move, and nothing more is recorded.
-    fails_three_times(&mut machine, &id, 4).await;
-    // A session whose model the person chose stays on it.
+    fails_three_times(&mut machine, &id, 6).await;
+    // A session whose model the person chose stays on it: at its start, or while it runs.
     let own = post(&app, &token, json!({ "prompt": RENAME, "model": HAIKU })).await;
     started_on(&mut machine).await;
     fails_three_times(&mut machine, &own, 1).await;
+    let set = post(&app, &token, json!({ "prompt": RENAME })).await;
+    started_on(&mut machine).await;
+    let config = json!({ "id": "model", "value": HAIKU });
+    let changed = app
+        .post(format!("/api/sessions/{set}/config"))
+        .token(&token);
+    changed.json(config).await.assert_status(202);
+    assert!(matches!(
+        next(&mut machine).await,
+        Down::SessionConfig { .. }
+    ));
+    fails_three_times(&mut machine, &set, 1).await;
     // A later row of each session is acked after the earlier ones were looked at.
-    said(&mut machine, &id, 7, &[turn_end()]).await;
+    said(&mut machine, &id, 9, &[turn_end()]).await;
     said(&mut machine, &own, 4, &[turn_end()]).await;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert_eq!(
-        decisions(&app, &token).await.len(),
-        so_far + 1,
-        "only the person's own choice was added"
-    );
+    said(&mut machine, &set, 4, &[turn_end()]).await;
+    until("what each was stuck on is recorded", async || {
+        decisions(&app, &token).await.len() == so_far + 4
+    })
+    .await;
+    // Their choice, the decision for the other, and that both got stuck: recorded, never moved.
+    let made = decisions(&app, &token).await;
+    let watched = made.iter().filter(|made| made["level"] == "watch");
+    assert_eq!(watched.count(), 2);
     assert_eq!(model_of(&own).await.as_deref(), Some(HAIKU));
+    assert_eq!(model_of(&set).await.as_deref(), Some(HAIKU));
 
     // One stuck rename, and renames have to prove themselves on the faster model again.
     post(&app, &token, json!({ "prompt": RENAME })).await;

@@ -83,6 +83,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
         return Err(logins::none_usable(&agent.id, &agent.name).await?);
     }
     let offered = agent.map(|agent| agent.models).unwrap_or_default();
+    let model_pinned = new.model.is_some();
     let (model, model_waits) = match new.model.take() {
         Some(asked) => {
             session_model::asked_for(&new.agent, &offered, &new.prompt, &asked, id).await;
@@ -131,6 +132,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
             branch_prefix: new.branch_prefix.clone(),
             login_id: login_id.clone(),
             login_pinned,
+            model_pinned,
             prompt: new.prompt.clone(),
         })
         .await?;

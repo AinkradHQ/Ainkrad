@@ -81,6 +81,8 @@ pub struct Session {
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub model: Option<String>,
+    /// The person chose the model: Auto never moves it.
+    pub model_pinned: bool,
     /// Tool kinds Core allows without asking (`read`, `edit`, `execute`).
     pub allow: Json<Vec<String>>,
     /// Put before every branch name its agent makes, like `ahmed/`.

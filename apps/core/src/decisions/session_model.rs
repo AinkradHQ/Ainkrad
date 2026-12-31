@@ -112,9 +112,12 @@ fn shape(prompt: &str) -> Option<&'static str> {
     if prompt.chars().count() > SHORT {
         return None;
     }
+    // Whole words that start with a cue: "formatting" is one, "information" isn't.
     let text = prompt.to_lowercase();
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
+    let said = |cue: &&str| words.iter().any(|word| word.starts_with(cue));
     (SHAPES.iter())
-        .find(|(_, cues)| cues.iter().any(|cue| text.contains(cue)))
+        .find(|(_, cues)| cues.iter().any(said))
         .map(|(shape, _)| *shape)
 }
 
@@ -169,9 +172,9 @@ async fn facts(
     })
 }
 
-/// Sessions of this kind of task that started below the agent's strongest tier and stayed
-/// there, since the last one of the kind that got stuck: a pick the person changed doesn't
-/// count, and one stuck session means the kind has to prove itself again.
+/// Sessions of this kind of task that started below the agent's strongest tier, stayed there
+/// and finished a turn, since the last one of the kind that got stuck: a pick the person
+/// changed doesn't count, and one stuck session means the kind has to prove itself again.
 async fn proven(agent: &str, shape: &str) -> laravel::Result<u32> {
     #[derive(db::FromRow)]
     struct Row {
@@ -183,6 +186,7 @@ async fn proven(agent: &str, shape: &str) -> laravel::Result<u32> {
         "SELECT chosen, facts FROM decisions
          WHERE kind = {kind} AND NOT open AND chosen IS NOT NULL AND correct IS DISTINCT FROM false
            AND facts->>'agent' = {agent} AND facts->>'shape' = {shape} AND facts->>'stuck_on' IS NULL
+           AND subject IN (SELECT id FROM sessions WHERE state IN ('waiting', 'ended'))
            AND created_at > coalesce((SELECT max(created_at) FROM decisions
                                       WHERE kind = {kind} AND facts->>'agent' = {agent}
                                         AND facts->>'shape' = {shape}
@@ -269,8 +273,8 @@ pub async fn asked_for(
     .await;
 }
 
-/// After a step of `session` failed: one whose model Auto chose, and whose last steps all
-/// failed, moves to a stronger model when the kind acts, and is only recorded otherwise.
+/// After a step of `session` failed: one whose last steps all failed is recorded as stuck on
+/// its model, and moves to a stronger one when Auto chose its model and the kind acts.
 /// Errors are logged: the session goes on as it is.
 pub async fn after_failure(session: &Session) {
     if let Err(error) = unstick(session).await {
@@ -280,17 +284,6 @@ pub async fn after_failure(session: &Session) {
 
 async fn unstick(session: &Session) -> laravel::Result<()> {
     if !matches!(session.state, State::Working | State::Asking) || !stuck(&session.id).await? {
-        return Ok(());
-    }
-    let (kind, id) = (KIND.id, &session.id);
-    // Its model is Auto's while no decision about it is the person's own.
-    let own = db::query!(
-        "SELECT count(*) FILTER (WHERE decider = 'human') = 0 AND count(*) > 0
-         FROM decisions WHERE kind = {kind} AND subject = {id}"
-    )
-    .scalar::<bool>()
-    .await?;
-    if own != Some(true) {
         return Ok(());
     }
     let Some(machine) = Device::find(&session.runner_id).await? else {
@@ -311,10 +304,20 @@ async fn unstick(session: &Session) -> laravel::Result<()> {
     let Some(to) = ranking.chosen.clone() else {
         return Ok(());
     };
-    let level = trust::level(&KIND).await;
+    // A model the person chose stays, whatever the kind may do. It is recorded all the same:
+    // its kind of task didn't go well on that model.
+    let level = match trust::level(&KIND).await {
+        _ if session.model_pinned => Level::Watch,
+        level => level,
+    };
+    let hub = laravel::resolve::<Hub>().await?;
+    // Nothing is recorded for a move that can't be sent: the next failed step tries again.
+    if level == Level::Act && !hub.online(&session.runner_id) {
+        return Ok(());
+    }
     super::record(Made {
         kind: &KIND,
-        subject: Some(id),
+        subject: Some(&session.id),
         level,
         decider: "rules",
         pick: Some(to.clone()),
@@ -325,7 +328,7 @@ async fn unstick(session: &Session) -> laravel::Result<()> {
     })
     .await;
     if level == Level::Act {
-        set(session.clone(), to).await?;
+        set(&hub, session.clone(), to).await?;
     }
     Ok(())
 }
@@ -335,27 +338,41 @@ async fn unstick(session: &Session) -> laravel::Result<()> {
 async fn stuck(session: &str) -> laravel::Result<bool> {
     #[derive(db::FromRow)]
     struct Step {
+        call: Option<String>,
         failed: bool,
     }
     let kind = KIND.id;
     // Steps since the last time it was found stuck: one run of failures moves it once.
     let steps = db::query!(
-        "SELECT data->>'status' = 'failed' AS failed FROM session_updates
+        "SELECT data->>'toolCallId' AS call, data->>'status' = 'failed' AS failed FROM session_updates
          WHERE session_id = {session} AND kind = 'acp'
            AND data->>'sessionUpdate' = 'tool_call_update' AND data->>'status' IN ('completed', 'failed')
            AND received_at > coalesce((SELECT max(created_at) FROM decisions
                                        WHERE kind = {kind} AND subject = {session}
                                          AND facts->>'stuck_on' IS NOT NULL), '-infinity')
-         ORDER BY seq DESC LIMIT 3"
+         ORDER BY seq DESC LIMIT 12"
     )
     .select_as::<Step>()
     .await?;
-    Ok(steps.len() == STUCK && steps.iter().all(|step| step.failed))
+    // A step counts once, by how it ended last: one that reports its failure again isn't three.
+    let mut seen = Vec::new();
+    let last: Vec<bool> = (steps.into_iter())
+        .filter(|step| match &step.call {
+            Some(call) if seen.contains(call) => false,
+            Some(call) => {
+                seen.push(call.clone());
+                true
+            }
+            None => true,
+        })
+        .map(|step| step.failed)
+        .take(STUCK)
+        .collect();
+    Ok(last.len() == STUCK && last.iter().all(|failed| *failed))
 }
 
 /// Gives a running session the model `to`: its agent switches from its next step.
-async fn set(mut session: Session, to: String) -> laravel::Result<()> {
-    let hub = laravel::resolve::<Hub>().await?;
+async fn set(hub: &Hub, mut session: Session, to: String) -> laravel::Result<()> {
     // ponytail: agents that take their model as the `model` setting; one that only takes ACP
     // `session/set_model` ignores this and stays where it is.
     let frame = Down::SessionConfig {
