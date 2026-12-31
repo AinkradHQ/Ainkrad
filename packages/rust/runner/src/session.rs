@@ -67,6 +67,8 @@ enum Command {
     Config {
         id: String,
         value: String,
+        /// Said in the thread once the agent took it.
+        note: Option<String>,
     },
     /// Run on another account from the next turn (`None`: only say `note`).
     Login {
@@ -177,11 +179,13 @@ impl Sessions {
                 session_id,
                 config_id,
                 value,
+                note,
             } => self.send(
                 &session_id,
                 Command::Config {
                     id: config_id,
                     value,
+                    note,
                 },
             ),
             // Dropping its sender ends the session.
@@ -313,8 +317,9 @@ struct Session {
     images: bool,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
-    /// `session/set_config_option` requests whose answer (the new settings) becomes a config update.
-    config_requests: HashSet<u64>,
+    /// `session/set_config_option` requests whose answer (the new settings) becomes a config update,
+    /// each with the line to say once the agent took it.
+    config_requests: HashMap<u64, Option<String>>,
     /// The machine's redactor plus this session's login values.
     redactor: Redactor,
     /// Steps on the agent's own files (its home in the session's login folder), never shown.

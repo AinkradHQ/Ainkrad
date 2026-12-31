@@ -207,17 +207,39 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
     .await
 }
 
-/// Changes one of the agent's settings, like its model.
+/// Changes one of the agent's settings, like its model. A model the person sets is theirs:
+/// Core keeps it for the session, and Auto never moves it.
 pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
     check(&session, Action::Mode, "This session is over.")?;
-    send(
-        &session,
-        Down::SessionConfig {
-            session_id: session.id.clone().into(),
-            config_id: id,
-            value,
-        },
-    )
+    let theirs = (id == "model").then(|| value.clone());
+    let frame = Down::SessionConfig {
+        session_id: session.id.clone().into(),
+        config_id: id,
+        value,
+        note: None,
+    };
+    let Some(model) = theirs else {
+        return send(&session, frame).await;
+    };
+    // Kept and sent with the session held, as Auto moves a stuck one: whichever comes second
+    // sees the other, so Auto never sends its model after theirs.
+    db::transaction(async |_| {
+        let mut held = session_updates::locked(&session.id).await?;
+        check(&held, Action::Mode, "This session is over.")?;
+        update!(held {
+            model: Some(model),
+            model_pinned: true,
+        })
+        .await?;
+        // The apps hear that it left Auto.
+        event_log::append("session.updated", &held.id, held.to_api()).await?;
+        // Without waiting for room in the machine's queue: its link may be waiting for this session.
+        let hub = laravel::resolve::<Hub>().await?;
+        match hub.try_send(&held.runner_id, frame) {
+            true => Ok(()),
+            false => Err(problem(503, "That machine isn't connected.")),
+        }
+    })
     .await
 }
 

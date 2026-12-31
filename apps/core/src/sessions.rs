@@ -8,7 +8,7 @@ use ainkrad_protocol::link::{Down, SessionStart, StartRepo};
 use laravel::db::{self, Json};
 use laravel::model::{create, update};
 
-use crate::decisions;
+use crate::decisions::{self, session_model};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -75,14 +75,22 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
         id,
     )
     .await?;
+    let agent = (runner.to_runner(true).agents.into_iter()).find(|agent| agent.id == new.agent);
     // Logins are Core's: an agent that needs one doesn't start on a machine's own.
     if login_id.is_none()
-        && let Some(agent) =
-            (runner.to_runner(true).agents.into_iter()).find(|agent| agent.id == new.agent)
-        && agent.needs_login
+        && let Some(agent) = agent.as_ref().filter(|agent| agent.needs_login)
     {
         return Err(logins::none_usable(&agent.id, &agent.name).await?);
     }
+    let offered = agent.map(|agent| agent.models).unwrap_or_default();
+    let model_pinned = new.model.is_some();
+    let (model, model_waits) = match new.model.take() {
+        Some(asked) => {
+            session_model::asked_for(&new.agent, &offered, &new.prompt, &asked, id).await;
+            (Some(asked), false)
+        }
+        None => session_model::pick(&new.agent, &offered, &new.prompt, id).await?,
+    };
     let runner_id = runner.id;
     let session = db::transaction(async |_| {
         // Read under the project's lock, so a repo can't be removed while a session starts on it.
@@ -103,7 +111,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
             title: title_for(&new.prompt),
             state: State::Starting,
             mode: new.mode.clone(),
-            model: new.model.clone(),
+            model: model.clone(),
             branches: Json(
                 branch
                     .iter()
@@ -124,6 +132,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
             branch_prefix: new.branch_prefix.clone(),
             login_id: login_id.clone(),
             login_pinned,
+            model_pinned,
             prompt: new.prompt.clone(),
         })
         .await?;
@@ -140,7 +149,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
     )
     .await;
     // Put to the person: it stays `starting` until they answer ([`decided`]).
-    if !(account_waits || machine_waits) {
+    if !(account_waits || machine_waits || model_waits) {
         start(&hub, &session).await?;
     }
     Ok(session)

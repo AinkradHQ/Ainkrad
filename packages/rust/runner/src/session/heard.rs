@@ -99,7 +99,7 @@ impl Session {
                 }
             }
             // The agent answers with every setting; `take_from_agent` turns that into a config update.
-            Command::Config { id, value } => {
+            Command::Config { id, value, note } => {
                 let params =
                     json!({ "sessionId": self.meta.acp_id, "configId": id, "value": value });
                 if let Ok(request) = self
@@ -107,7 +107,7 @@ impl Session {
                     .request("session/set_config_option", params)
                     .await
                 {
-                    self.config_requests.insert(request);
+                    self.config_requests.insert(request, note);
                 }
             }
         }
@@ -171,18 +171,23 @@ impl Session {
                     .write(&json!({ "jsonrpc": "2.0", "id": id, "error": error }))
                     .await;
             }
-            (None, Some(id))
-                if id
-                    .as_u64()
-                    .is_some_and(|id| self.config_requests.remove(&id)) =>
-            {
+            // Other answers nobody waits for (like a late set_mode) are skipped.
+            (None, Some(id)) => {
+                let Some(note) = (id.as_u64()).and_then(|id| self.config_requests.remove(&id))
+                else {
+                    return;
+                };
                 let options = &msg["result"]["configOptions"];
                 if options.is_array() {
                     let update = json!({ "sessionUpdate": "config_option_update", "configOptions": options });
                     self.emit(Update::Acp(update));
+                    // Only an agent that took the setting is said to be on it.
+                    if let Some(text) = note {
+                        self.emit(Update::Note { text });
+                    }
                 }
             }
-            // Other notifications, and answers nobody waits for (like a late set_mode).
+            // Other notifications.
             _ => {}
         }
     }

@@ -242,6 +242,7 @@ async fn kinds_start_low_and_act_only_on_evidence(app: Application) {
         json!([
             { "id": "session.machine", "title": "Which machine an AI Session runs on", "level": "watch", "evidence": nothing, "spot_in": 10 },
             { "id": "session.account", "title": "Which account an AI Session uses", "level": "watch", "evidence": nothing, "spot_in": 10 },
+            { "id": "session.model", "title": "Which model an AI Session gets on Auto", "level": "watch", "evidence": nothing, "spot_in": 10 },
             // Its pick is a sentence only the person can judge: it starts by asking.
             { "id": "brain.keep", "title": "Which lessons the Brain keeps", "level": "suggest", "evidence": nothing, "spot_in": 10,
               "model": { "live": false, "agreed": { "right": 0, "of": 0 }, "pass": 95 } },

@@ -35,7 +35,7 @@ pub async fn ingest(
     if owned(runner, session_id).await?.is_none() {
         return Ok(None);
     }
-    let (last, session, refusal, worked, said, prompts) = db::transaction(async |_| {
+    let (last, session, refusal, worked, said, prompts, failed) = db::transaction(async |_| {
         let mut session = locked(session_id).await?;
         let mut last = last_seq(session_id).await?;
         // The agent's own refusal (the machine names the account it ran on): a usage limit or a
@@ -46,6 +46,8 @@ pub async fn ingest(
         let mut said = false;
         // The prompts in these rows: one may ask the Brain to remember something.
         let mut prompts = Vec::new();
+        // A step failed in these rows: a run of them may mean the session is stuck on its model.
+        let mut failed = false;
         let mut snapshot = Snapshot::of(&session);
         let mut changed = false;
         // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
@@ -75,6 +77,7 @@ pub async fn ingest(
             if let Update::User { text, .. } = &row.update {
                 prompts.push((row.seq, text.clone()));
             }
+            failed |= matches!(&row.update, Update::Acp(acp) if acp["status"] == "failed");
             // The batch's last refusal or completed turn decides: a refusal after a good turn
             // marks the account, a good turn after a refusal clears it.
             match &row.update {
@@ -108,7 +111,7 @@ pub async fn ingest(
         if changed {
             save(&mut session, snapshot).await?;
         }
-        Ok((last, session, refusal, worked, said, prompts))
+        Ok((last, session, refusal, worked, said, prompts, failed))
     })
     .await?;
     // Apart from the ack, which never waits on it: it reads accounts and tells the machine over
@@ -119,6 +122,9 @@ pub async fn ingest(
         }
         if let Some(login) = session.login_id.as_deref().filter(|_| worked) {
             crate::logins::worked(login).await;
+        }
+        if failed {
+            crate::decisions::session_model::after_failure(&session).await;
         }
         let id = session.id.clone();
         for (seq, text) in prompts {
