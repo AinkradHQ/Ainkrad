@@ -1027,7 +1027,7 @@ paths:
                 runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
-                model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one. A session on Auto whose steps fail three times in a row is moved to a stronger model once that kind acts" }
+                model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one (five such sessions in a row that finished a turn on a faster model, since the last one that got stuck). A session on Auto whose last three steps failed is moved to a stronger model once that kind acts. A model the person chose (here, by answering the decision, or later with `/sessions/{id}/config`) is never moved: that it got stuck is only recorded" }
                 login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
                 branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
                 allow:
@@ -1353,6 +1353,7 @@ paths:
       operationId: setSessionConfig
       tags: [Sessions]
       summary: Change one of the agent's settings, like its model or effort (an ACP session config option)
+      description: "A model set here (`id` is `model`) is the person's choice: a later start of the session carries it, and Auto never moves it."
       requestBody:
         required: true
         content:
@@ -2875,6 +2876,8 @@ paths:
       tags: [Decisions]
       summary: Set how much a kind of decision may do without the person, and its decision model
       description: |
+        Letting a model decide (`live`) tries it on the kind's test cases first: refused (422) once the day's
+        limit for models is reached, and 409 when the model was changed while it was tried.
         `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
         itself when its rules change, its deciding model changes or a check leaves its evidence short, and says why
         in `back`.
@@ -2906,6 +2909,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DecisionKind" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
   /decisions/{id}/answer:
@@ -3064,7 +3068,10 @@ paths:
       operationId: testDecider
       tags: [Decisions]
       summary: Ask a decision model one question with a known answer
-      description: The question is made up and says nothing of the person. It counts in the day's use.
+      description: |
+        The question is made up and says nothing of the person. It counts in the day's use, and is refused
+        (422) once the day's limit is reached. A model is asked at its address only: a redirect is an answer
+        it can't use, so its key goes nowhere else.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -3075,6 +3082,7 @@ paths:
               schema: { $ref: "#/components/schemas/DeciderTest" }
               example: { ok: false, ms: 412, failed: "The model refused the key." }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
 
   /events:
     get:

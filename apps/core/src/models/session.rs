@@ -81,6 +81,8 @@ pub struct Session {
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub model: Option<String>,
+    /// The person chose the model: Auto never moves it.
+    pub model_pinned: bool,
     /// Why none of its requests is answered for the person any more: `refused` or `outside`.
     pub answers_stopped: Option<String>,
     /// Tool kinds Core allows without asking (`read`, `edit`, `execute`).

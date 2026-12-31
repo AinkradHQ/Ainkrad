@@ -233,18 +233,27 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
     .await
 }
 
-/// Changes one of the agent's settings, like its model.
-pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
+/// Changes one of the agent's settings, like its model. A model the person sets is theirs: a
+/// later start carries it, and Auto never moves it.
+pub async fn set_config(mut session: Session, id: String, value: String) -> laravel::Result<()> {
     check(&session, Action::Mode, "This session is over.")?;
     send(
         &session,
         Down::SessionConfig {
             session_id: session.id.clone().into(),
-            config_id: id,
-            value,
+            config_id: id.clone(),
+            value: value.clone(),
         },
     )
-    .await
+    .await?;
+    if id == "model" {
+        update!(session {
+            model: Some(value),
+            model_pinned: true,
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// Ends the session at once; the machine hears now, or on its next hello.
