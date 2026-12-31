@@ -121,20 +121,24 @@ pub async fn change(id: &str, edit: Edit) -> laravel::Result<Decider> {
         None if moved => None,
         None => decider.key.as_deref().cloned(),
     };
-    update!(decider {
-        name: edit.name,
-        shape: edit.shape,
-        address: edit.address,
-        model: edit.model,
-        key,
-        failed: None::<String>,
+    // Together: a model that was never tried mustn't be left deciding.
+    laravel::db::transaction(async |_| {
+        update!(decider {
+            name: edit.name,
+            shape: edit.shape,
+            address: edit.address,
+            model: edit.model,
+            key,
+            failed: None::<String>,
+        })
+        .await?;
+        if another {
+            model::replaced(id).await?;
+        }
+        changed(id).await?;
+        Ok(decider)
     })
-    .await?;
-    if another {
-        model::replaced(id).await?;
-    }
-    changed(id).await?;
-    Ok(decider)
+    .await
 }
 
 /// Takes the decider `id` out of the catalog, and from every kind that has it.
@@ -153,6 +157,7 @@ async fn changed(id: &str) -> laravel::Result<()> {
 /// Asks the decider `id` one question with a known answer.
 pub async fn test(id: &str) -> laravel::Result<api::DeciderTest> {
     let decider = find(id).await?;
+    allowed_today().await?;
     let started = Instant::now();
     let state = json!({ "said": "Two plus two is four." });
     let answered = ask(&decider, "Is the statement true?", &state, TEST).await;
@@ -177,13 +182,12 @@ pub async fn ask(
     state: &Value,
     wait: Duration,
 ) -> Result<Said, String> {
-    let answered = call(decider, instructions, state, wait).await;
+    let (answered, cost) = call(decider, instructions, state, wait).await;
     let failed = answered.as_ref().err().cloned();
-    let cost = answered.as_ref().map_or(0.0, |said| said.cost);
     if let Err(error) = noted(decider, failed, cost).await {
         tracing::warn!(decider = %decider.id, %error, "couldn't note what a decision model's call gave");
     }
-    answered
+    answered.map(|yes| Said { yes, cost })
 }
 
 async fn noted(decider: &Decider, failed: Option<String>, cost: f64) -> laravel::Result<()> {
@@ -201,12 +205,51 @@ async fn noted(decider: &Decider, failed: Option<String>, cost: f64) -> laravel:
     settings::set(USED, serde_json::to_value(&used)?).await
 }
 
+/// The model's yes, between 0 and 1, or why it gave none; and what the call cost, which an
+/// answer that can't be read costs too.
 async fn call(
     decider: &Decider,
     instructions: &str,
     state: &Value,
     wait: Duration,
-) -> Result<Said, String> {
+) -> (Result<f64, String>, f64) {
+    let response = match send(decider, instructions, state, wait).await {
+        Ok(response) => response,
+        Err(why) => return (Err(why), 0.0),
+    };
+    let unreadable = || "The model's answer couldn't be read.".to_owned();
+    let Ok(body) = response.json::<Value>() else {
+        return (Err(unreadable()), 0.0);
+    };
+    let yes = match decider.shape {
+        Shape::State | Shape::Input => body["answers"]["q"]["noul"].as_f64(),
+        Shape::Chat => {
+            // The first word, whole: "Not sure" and "Note that" are no answer.
+            let said = (body["choices"][0]["message"]["content"].as_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            match said
+                .split(|c: char| !c.is_alphabetic())
+                .find(|word| !word.is_empty())
+            {
+                Some("yes") => Some(1.0),
+                Some("no") => Some(0.0),
+                _ => None,
+            }
+        }
+    };
+    let yes = yes
+        .filter(|yes| (0.0..=1.0).contains(yes))
+        .ok_or_else(unreadable);
+    (yes, body["usage"]["cost"].as_f64().unwrap_or(0.0).max(0.0))
+}
+
+async fn send(
+    decider: &Decider,
+    instructions: &str,
+    state: &Value,
+    wait: Duration,
+) -> Result<client::Response, String> {
     let question = json!({ "q": { "type": "noul", "instructions": instructions } });
     let body = match decider.shape {
         Shape::State => json!({ "model": decider.model, "state": state, "questions": question }),
@@ -223,8 +266,12 @@ async fn call(
             ],
         }),
     };
+    // No redirects: the key and the words go to the address the person gave, nowhere else.
     let mut request = (client::post(&decider.address).accept_json())
         .timeout(wait)
+        .configure_transport(|transport| {
+            transport.redirect(client::reqwest::redirect::Policy::none())
+        })
         .json(body);
     if let Some(key) = decider.key.as_deref() {
         request = match decider.shape {
@@ -244,29 +291,7 @@ async fn call(
             status => format!("The model answered {status}."),
         });
     }
-    let unreadable = || "The model's answer couldn't be read.".to_owned();
-    let body: Value = response.json().map_err(|_| unreadable())?;
-    let yes = match decider.shape {
-        Shape::State | Shape::Input => body["answers"]["q"]["noul"].as_f64(),
-        Shape::Chat => {
-            let word = (body["choices"][0]["message"]["content"].as_str())
-                .unwrap_or_default()
-                .trim()
-                .to_lowercase();
-            match () {
-                () if word.starts_with("yes") => Some(1.0),
-                () if word.starts_with("no") => Some(0.0),
-                () => None,
-            }
-        }
-    };
-    let yes = yes
-        .filter(|yes| (0.0..=1.0).contains(yes))
-        .ok_or_else(unreadable)?;
-    Ok(Said {
-        yes,
-        cost: body["usage"]["cost"].as_f64().unwrap_or(0.0).max(0.0),
-    })
+    Ok(response)
 }
 
 /// Today's use; a count of another day is over.
@@ -300,6 +325,17 @@ async fn budget() -> laravel::Result<f64> {
 pub async fn within_limits() -> laravel::Result<bool> {
     let used = used().await?;
     Ok(used.asked < daily().await? && used.usd < budget().await?)
+}
+
+/// Refuses when the day's limit is reached: a try the person starts counts like any question.
+pub async fn allowed_today() -> laravel::Result<()> {
+    match within_limits().await? {
+        true => Ok(()),
+        false => Err(problem(
+            422,
+            "Decision models reached today's limit. Raise it in Settings, or try tomorrow.",
+        )),
+    }
 }
 
 /// Autonomy as the apps see it: the pause, the day's limits and what was used of them.
