@@ -1298,6 +1298,10 @@ paths:
       operationId: answerSession
       tags: [Sessions]
       summary: Answer the open permission request
+      description: |
+        The decision about the request (`ask.permission`) gets the answer too: allowed or refused. A session
+        the person refuses several times in a row (`away_stop` of `GET /autonomy`), or twenty times in all,
+        and one they allow a read outside its folder or a fetch, has `answers_stopped` set from then on.
       requestBody:
         required: true
         content:
@@ -2804,9 +2808,20 @@ paths:
       summary: What Core chose by itself, newest first
       description: |
         Every choice Core makes by itself is recorded with each option it considered: rejected with a reason, or
-        scored. The facts a decision was given stay in Core. A decision put to the person is `open` until they
-        answer it. The kinds: `session.machine`, `session.account`, `session.model` (their `subject` is the AI Session) and
-        `brain.keep` (its `subject` is the suggestion, when a sentence came of the turn).
+        scored. The facts a decision was given stay in Core. A decision nobody checked (no `right`) is deleted
+        90 days after it was made; a checked one is its kind's evidence and stays. A decision put to the person is `open` until they
+        answer it. The kinds: `session.machine`, `session.account`, `session.model`, `ask.permission` (their
+        `subject` is the AI Session) and `brain.keep` (its `subject` is the suggestion, when a sentence came of
+        the turn).
+
+        `ask.permission` is about a session's permission request that reached the person: `allow` (once) or
+        `wait` for them. Only an edit whose files are all inside the session's folder can be allowed, and a
+        command only once the person allowed the very same one three times in the project and never refused
+        it. A request is answered for them only while they are away (`GET /autonomy`), the kind acts, and it
+        is an edit. Only an edit is put to the person as an open decision, so only their answers about edits
+        are the kind's evidence. A command's decision is never open: it carries the pick to show with the
+        request, the person answers in the session, and that answer is kept without checking anything. A
+        session whose `answers_stopped` is set gets no pick at all.
       parameters:
         - { name: kind, in: query, schema: { type: string }, description: "Only this kind, like session.machine" }
         - { name: open, in: query, schema: { type: boolean }, description: "true: only those that wait for an answer. false: only those that don't" }
@@ -2911,7 +2926,16 @@ paths:
         spot check, what happened stays. An answer given without seeing the pick, or one that changes a pick that
         was shown, checks the decision (`right`). A `brain.keep` decision is about a suggestion
         (`GET /brain/suggestions`): `keep` saves it as a memory, `skip` drops it for good, and every answer checks
-        it, because the sentence the person judges is the pick.
+        it, because the sentence the person judges is the pick. An `ask.permission` decision is about a
+        session's open permission request: `allow` answers it with its allow-once option, `wait` with its
+        reject-once option, and every answer checks it. An answer that can't reach the session isn't
+        recorded: 409 when the request isn't the open one any more, 422 when the agent doesn't offer that
+        answer, 503 when its machine isn't connected.
+
+        A decision that acted without asking (`level` act, no `asked`) can be answered too, once: the person's
+        own spot check, when it had more than one option it could have used. It becomes `asked: spot`, what
+        happened stays, and `right` says whether they chose the same. A `brain.keep` one answered `skip` takes
+        the saved memory back.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -2932,27 +2956,33 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /autonomy:
     get:
       operationId: getAutonomy
       tags: [Decisions]
-      summary: Whether Core may act by itself at all, and how much it may ask decision models in a day
+      summary: Whether Core may act by itself at all, whether the person is away, and how much it may ask decision models in a day
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Autonomy" }
-              example: { paused: false, daily: 500, budget_usd: 1.0, asked: 37, spent_usd: 0.0004 }
+              example: { paused: false, daily: 500, budget_usd: 1.0, asked: 37, spent_usd: 0.0004, away: true, away_by: idle, away_since: "2026-12-31T14:05:00Z", away_after: 15, away_edits: true, away_stop: 3 }
     patch:
       operationId: updateAutonomy
       tags: [Decisions]
-      summary: Pause acting everywhere or resume it, and set the day's limits for decision models
+      summary: Pause acting everywhere or resume it, say the person is away or back, and set the day's limits for decision models
       description: |
         While paused, every kind set to `act` asks instead. The levels are kept. Once a day's questions reach
         `daily`, or what the models reported as cost reaches `budget_usd`, no model is asked until the next day
         (Core's clock): the kinds' rules decide alone. What is left out stays.
+
+        `away` says the person isn't there to answer: only then is a session's permission request answered
+        for them (`ask.permission`). An app sets it with `away_by: idle` after `away_after` minutes without a
+        key or pointer, and sets it back at the first one; a person's own switch is `you`. Turning it on
+        again keeps `away_since`.
       requestBody:
         required: true
         content:
@@ -2963,6 +2993,11 @@ paths:
                 paused: { type: boolean }
                 daily: { type: integer, minimum: 0, maximum: 100000, description: "0: no model is asked" }
                 budget_usd: { type: number, minimum: 0, maximum: 1000 }
+                away: { type: boolean }
+                away_by: { $ref: "#/components/schemas/AwayBy" }
+                away_after: { type: integer, minimum: 0, maximum: 1440, description: "Minutes; 0: an app never turns Away on" }
+                away_edits: { type: boolean }
+                away_stop: { type: integer, minimum: 1, maximum: 20 }
       responses:
         "200":
           description: Changed
@@ -3500,6 +3535,15 @@ components:
             cached: { type: integer, description: "Input tokens read from or written to the prompt cache, apart from input." }
             cost_usd: { type: [number, "null"] }
         error: { type: string }
+        answers_stopped:
+          type: string
+          enum: [refused, outside]
+          description: >-
+            Why Core answers none of its requests for the person any more, away or not; left out while it
+            can. refused: they refused its requests several times in a row, or twenty times in all. outside: it
+            took something in from outside its folder (a web page, a web search or another tool given an
+            address or a search, or a file elsewhere). What the person
+            allowed the session themselves (`allow`) is still answered: that is their own setting.
         prompt:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
@@ -3523,6 +3567,13 @@ components:
       properties:
         ask_id: { type: string }
         tool_call: { type: object, description: "The ACP tool call that needs permission, unchanged" }
+        edits_inside:
+          type: boolean
+          description: >-
+            The step only edits files inside the session's own folder, none of them one that runs by itself
+            (git hooks, CI, agent instructions, package and build scripts) or holds secrets, and none reached
+            through a symlink. Said by the machine, which knows where the folder is; left out when it isn't
+            so, and for a tool whose request doesn't name its file (a patch of several files).
         options:
           type: array
           items:
@@ -3920,13 +3971,23 @@ components:
         of: { type: integer }
     Autonomy:
       type: object
-      required: [paused, daily, budget_usd, asked, spent_usd]
+      required: [paused, daily, budget_usd, asked, spent_usd, away, away_after, away_edits, away_stop]
       properties:
         paused: { type: boolean, description: "Paused: every kind set to act asks instead. The levels are kept" }
         daily: { type: integer, description: "The most questions a day put to decision models; 500 until set" }
         budget_usd: { type: number, description: "The most US dollars a day spent on them, as far as they report their cost; 1 until set" }
         asked: { type: integer, description: "How many questions they were asked today" }
         spent_usd: { type: number, description: "What they reported as cost today" }
+        away: { type: boolean, description: "The person isn't there to answer. Only then is a session's request answered for them, and only by a kind that acts" }
+        away_by: { $ref: "#/components/schemas/AwayBy" }
+        away_since: { type: string, format: date-time, description: "Since when they are away; left out when they are there" }
+        away_after: { type: integer, description: "Minutes without a key or pointer before an app turns Away on; 0: never. 15 until set" }
+        away_edits: { type: boolean, description: "Edits inside a session's folder are answered while away; true until set" }
+        away_stop: { type: integer, description: "Refusals in a row after which a session's requests all wait for the person; 3 until set" }
+    AwayBy:
+      type: string
+      enum: [you, idle]
+      description: "Who turned Away on. you: the person, by hand. idle: an app, after no key or pointer for a while"
     DeciderShape:
       type: string
       enum: [state, input, chat]

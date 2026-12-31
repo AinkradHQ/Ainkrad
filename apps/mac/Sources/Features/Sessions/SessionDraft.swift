@@ -17,7 +17,7 @@ struct SessionDraft {
     var agent: String?
     /// The mode picked, by the agent's own id; nil starts it in the agent's own first mode.
     var mode: String?
-    /// The model picked, by the agent's own id; nil starts it on the agent's default.
+    /// The model picked, by the agent's own id; "" is Auto (Core picks); nil follows Settings.
     var model: String?
     /// The account picked in the composer: "" is Auto, a login id pins it; nil follows Settings.
     var account: String?
@@ -73,8 +73,9 @@ struct SessionDraft {
     }
 
     /// The model it starts on: the one picked if the agent offers it, else Settings' default as the agent names it, else
-    /// nil (the agent's default).
+    /// nil (Auto: Core picks it, and may move the session to a stronger one).
     func startModel(in stores: CoreStores) -> String? {
+        if model == "" { return nil }
         let offered = models(in: stores)
         // As with the mode: the machine checks it against what the agent offers.
         let ok = { (id: String) in offered.isEmpty || offered.contains { $0.id == id } }

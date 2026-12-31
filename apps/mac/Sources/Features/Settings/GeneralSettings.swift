@@ -244,10 +244,17 @@ extension Prefs.Alert {
         case .failed: "An AI Session failed or stopped"
         case .machineOffline: "A machine goes offline"
         case .agentLoggedOut: "An agent stops working on a machine"
+        case .decisionWaits: "A decision waits for you"
         }
     }
 
-    var line: String? { self == .needsYou ? "A question, a plan to approve or a permission" : nil }
+    var line: String? {
+        switch self {
+        case .needsYou: "A question, a plan to approve or a permission"
+        case .decisionWaits: "Once per decision: a machine, an account, a model or a lesson to keep"
+        default: nil
+        }
+    }
 
     /// The made-up notification each switch's picture shows.
     var sample: BannerPreview.Sample {
@@ -258,6 +265,10 @@ extension Prefs.Alert {
         case .machineOffline: .init(title: "lab-box went offline", line: "2 AI Sessions paused", tone: .critical)
         case .agentLoggedOut:
             .init(title: "Codex stopped working", line: "on lab-box · see why in Machines", tone: .caution)
+        case .decisionWaits:
+            .init(
+                title: "A decision waits for you", line: "Which machine should “Fix the login redirect” run on?",
+                tone: .caution)
         }
     }
 }

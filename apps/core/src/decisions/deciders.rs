@@ -12,7 +12,7 @@ use laravel::model::{create, update};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{model, trust};
+use super::{away, model, trust};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::models::{Decider, Shape};
@@ -338,10 +338,18 @@ pub async fn allowed_today() -> laravel::Result<()> {
     }
 }
 
-/// Autonomy as the apps see it: the pause, the day's limits and what was used of them.
+/// Autonomy as the apps see it: the pause, the day's limits and what was used of them, and
+/// whether the person is away.
 pub async fn autonomy() -> laravel::Result<api::Autonomy> {
     let used = used().await?;
+    let away = away::read().await;
     Ok(api::Autonomy {
+        away: away.on,
+        away_by: away.by,
+        away_since: away.since,
+        away_after: away.after,
+        away_edits: away.edits,
+        away_stop: away.stop,
         paused: trust::paused().await,
         daily: daily().await?,
         budget_usd: budget().await?,

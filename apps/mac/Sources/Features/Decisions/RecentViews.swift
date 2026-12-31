@@ -79,12 +79,29 @@ private struct DecisionRow: View {
                 VStack(spacing: Space.s2) {
                     RouteStages(decision: decision)
                     OptionList(decision: decision)
+                    if model.canCheck(decision) { ownCheck }
                 }
                 .padding([.horizontal, .bottom], Space.s2)
                 .transition(.opacity)
             }
         }
         .background(open ? GlassInk.well : .clear, in: coreShape(Radius.row))
+    }
+
+    /// The person's own check of a decision that acted without asking: what they would have picked. What happened
+    /// stays; the answer counts for or against its type.
+    private var ownCheck: some View {
+        HStack(spacing: Space.s2) {
+            Text("What would you have picked?").coreFont(size: MacTextSize.detail)
+                .foregroundStyle(GlassInk.secondary)
+            Spacer(minLength: Space.s2)
+            ForEach(DecisionWords.options(of: decision), id: \.id) { option in
+                Button(option.label) { model.check(decision, with: option.id) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .help("Counts as a check of \(DecisionWords.name(of: decision.kind, in: model.kinds))")
+            }
+        }
+        .padding(.horizontal, Space.s2)
     }
 
     /// How the person checked it, when they did.

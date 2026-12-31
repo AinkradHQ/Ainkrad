@@ -243,6 +243,7 @@ async fn kinds_start_low_and_act_only_on_evidence(app: Application) {
             { "id": "session.machine", "title": "Which machine an AI Session runs on", "level": "watch", "evidence": nothing, "spot_in": 10 },
             { "id": "session.account", "title": "Which account an AI Session uses", "level": "watch", "evidence": nothing, "spot_in": 10 },
             { "id": "session.model", "title": "Which model an AI Session gets on Auto", "level": "watch", "evidence": nothing, "spot_in": 10 },
+            { "id": "ask.permission", "title": "Whether a session's request is allowed for you", "level": "suggest", "evidence": nothing, "spot_in": 10 },
             // Its pick is a sentence only the person can judge: it starts by asking.
             { "id": "brain.keep", "title": "Which lessons the Brain keeps", "level": "suggest", "evidence": nothing, "spot_in": 10,
               "model": { "live": false, "agreed": { "right": 0, "of": 0 }, "pass": 95 } },
@@ -453,7 +454,8 @@ async fn pausing_autonomy_makes_an_acting_kind_ask_and_keeps_its_level(app: Appl
     let _machine = linked(&app, &runner_token).await;
     assert_eq!(
         app.get("/api/autonomy").token(&token).await.json(),
-        json!({ "paused": false, "daily": 500, "budget_usd": 1.0, "asked": 0, "spent_usd": 0.0 })
+        json!({ "paused": false, "daily": 500, "budget_usd": 1.0, "asked": 0, "spent_usd": 0.0,
+            "away": false, "away_after": 15, "away_edits": true, "away_stop": 3 })
     );
     let paused = app
         .patch("/api/autonomy")

@@ -124,6 +124,31 @@ pub struct Autonomy {
     pub asked: u32,
     /// What they reported as cost today, in US dollars.
     pub spent_usd: f64,
+    /// Away: the person isn't there to answer. Only then is a session's request answered for
+    /// them, and only by a kind that acts.
+    pub away: bool,
+    /// Who turned Away on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_by: Option<AwayBy>,
+    /// Since when they are away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_since: Option<Timestamp>,
+    /// Minutes without a key or pointer before an app turns Away on; 0: never.
+    pub away_after: u32,
+    /// Edits inside a session's folder are answered while away.
+    pub away_edits: bool,
+    /// Refusals in a row after which a session's requests all wait for the person.
+    pub away_stop: u32,
+}
+
+/// Who turned Away on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AwayBy {
+    /// The person, by hand.
+    You,
+    /// An app, after no key or pointer for a while: the first one turns it off again.
+    Idle,
 }
 
 /// How a decision model is asked.

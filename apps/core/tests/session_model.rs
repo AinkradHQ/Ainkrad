@@ -9,13 +9,12 @@ mod sessions;
 mod suggestions;
 
 use ainkrad_protocol::link::Down;
-use app::models::{Ask, Decision, Kind, Level};
-use laravel::db::{self, Json};
+use app::models::Kind;
+use laravel::db;
 use laravel::lottery::Lottery;
-use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use sessions::{Socket, account, linked_with, next, paired, project, said, turn_end};
+use sessions::{Socket, account, acting, linked_with, next, paired, project, said, turn_end};
 use suggestions::{list, until};
 
 const OPUS: &str = "claude-opus-5";
@@ -62,37 +61,6 @@ async fn model_of(session: &str) -> Option<String> {
     let kept =
         db::query!("SELECT model FROM sessions WHERE id = {session}").scalar::<Option<String>>();
     kept.await.unwrap().flatten()
-}
-
-/// Lets the kind act: 59 checked decisions the person agreed with, then the level.
-async fn acting(app: &Application, token: &str) {
-    for count in 0..59 {
-        create!(Decision {
-            id: format!("dec_00_model_{count}"),
-            kind: "session.model",
-            subject: None::<String>,
-            level: Level::Suggest,
-            decider: "rules",
-            rules: 1,
-            facts: json!({}),
-            candidates: Json(vec![]),
-            chosen: Some("a".to_owned()),
-            pick: Some("a".to_owned()),
-            blocked: None::<String>,
-            expected: None::<String>,
-            agrees: None::<bool>,
-            asked: Some(Ask::Blind),
-            open: false,
-            correct: Some(true),
-        })
-        .await
-        .unwrap();
-    }
-    let act = json!({ "level": "act" });
-    let set = (app.patch("/api/decision-kinds/session.model").token(token)).json(act);
-    set.await.assert_ok();
-    // No spot checks: a session on Auto starts at once.
-    Lottery::always_lose();
 }
 
 /// The step `call` of a session failing, as a session row.
@@ -197,7 +165,7 @@ async fn at_suggest_the_person_is_asked_and_the_session_starts_on_their_answer(a
 #[laravel::test]
 async fn a_small_task_gets_a_faster_model_once_its_kind_went_well_on_one(app: Application) {
     let (token, mut machine) = ready(&app).await;
-    acting(&app, &token).await;
+    acting(&app, &token, "session.model").await;
     post(&app, &token, json!({})).await;
     assert_eq!(started_on(&mut machine).await.as_deref(), Some(OPUS));
 
@@ -248,7 +216,7 @@ async fn a_small_task_gets_a_faster_model_once_its_kind_went_well_on_one(app: Ap
 #[laravel::test]
 async fn a_stuck_session_on_auto_moves_to_a_stronger_model_once(app: Application) {
     let (token, mut machine) = ready(&app).await;
-    acting(&app, &token).await;
+    acting(&app, &token, "session.model").await;
     renames_went_well(&app, &token, &mut machine).await;
     let id = post(&app, &token, json!({ "prompt": RENAME })).await;
     assert_eq!(started_on(&mut machine).await.as_deref(), Some(SONNET));

@@ -11,6 +11,10 @@ public typealias SshKey = Components.Schemas.SshKey
 /// A choice Core made by itself (`Decision` alone reads as any decision).
 public typealias CoreDecision = Components.Schemas.Decision
 public typealias DecisionKind = Components.Schemas.DecisionKind
+/// How far Core may go by itself: paused, away, and the day's limits for decision models.
+public typealias Autonomy = Components.Schemas.Autonomy
+/// A decision model in the person's catalog (`Decider` alone reads as whoever decided).
+public typealias DecisionModel = Components.Schemas.Decider
 /// One sentence the Brain tells AI Sessions before their first prompt.
 public typealias BrainMemory = Components.Schemas.Memory
 /// A lesson the Brain proposed to keep: what its `brain.keep` decision is about.
@@ -25,6 +29,7 @@ extension CoreHost: Identifiable {}
 extension SshKey: Identifiable {}
 extension CoreDecision: Identifiable {}
 extension DecisionKind: Identifiable {}
+extension DecisionModel: Identifiable {}
 extension BrainMemory: Identifiable {}
 extension BrainSuggestion: Identifiable {}
 
@@ -157,6 +162,21 @@ extension LiveStore.Rules where Record == DecisionKind {
     }
 }
 
+extension LiveStore.Rules where Record == DecisionModel {
+    /// The catalog of decision models, by name. `deciders.changed` carries no record (a deleted one has none), so
+    /// it loads the list again (`Part.reloaded`).
+    public static var decisionModels: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listDeciders().ok.body.json }
+            },
+            upserts: [],
+            version: { _ in .distantPast },
+            order: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        )
+    }
+}
+
 extension LiveStore.Rules where Record == SshKey {
     /// The keys Core keeps, by name. A key never changes once made (who uses it comes from the hosts).
     public static var sshKeys: Self {
@@ -224,6 +244,7 @@ public final class CoreStores {
     public let sshKeys = LiveStore(.sshKeys)
     public let decisions = LiveStore(.decisions)
     public let decisionKinds = LiveStore(.decisionKinds)
+    public let decisionModels = LiveStore(.decisionModels)
     public let memories = LiveStore(.memories)
     public let suggestions = LiveStore(.suggestions)
     /// Lore: live notes (summaries), Trash and folders. Their events carry no records, so a `note.*` or
@@ -254,7 +275,7 @@ public final class CoreStores {
     /// The stores, one per kind of record, for loading each on its own.
     enum Part: CaseIterable, Sendable {
         case sessions, projects, runners, logins, github, terminals, hosts, sshKeys, notes, trashedNotes, noteFolders
-        case decisions, decisionKinds, memories, suggestions
+        case decisions, decisionKinds, decisionModels, memories, suggestions
 
         /// The lists an event changes without carrying the record: only those are loaded again.
         static func reloaded(by kind: String) -> [Part] {
@@ -265,6 +286,7 @@ public final class CoreStores {
             case _ where kind.hasPrefix("note_folder."): [.noteFolders]
             case "memory.changed": [.memories]
             case "suggestion.changed": [.suggestions]
+            case "deciders.changed": [.decisionModels]
             default: []
             }
         }
@@ -297,6 +319,7 @@ public final class CoreStores {
                     case .noteFolders: try await noteFolders.reload(using: connection)
                     case .decisions: try await decisions.reload(using: connection)
                     case .decisionKinds: try await decisionKinds.reload(using: connection)
+                    case .decisionModels: try await decisionModels.reload(using: connection)
                     case .memories: try await memories.reload(using: connection)
                     case .suggestions: try await suggestions.reload(using: connection)
                     }

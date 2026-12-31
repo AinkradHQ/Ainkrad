@@ -88,6 +88,39 @@ extension DecisionFixtures {
         ])
         return stores
     }
+
+    /// The folder pictures are written to, when asked for.
+    nonisolated static var shots: String? { ProcessInfo.processInfo.environment["AINKRAD_SHOTS"] }
+
+    /// Draws `view` over `model` in a window off the screen, and writes the picture when `AINKRAD_SHOTS` is set.
+    func draw(
+        _ view: some View, _ model: DecisionsModel, _ name: String, width: CGFloat, night: Bool
+    ) async throws {
+        // Over the wallpaper, as in the app: glass over nothing draws as a blank slab.
+        let root = ZStack {
+            WallpaperView(nil, theme: night ? .night : .day)
+            view
+        }
+        .environment(model)
+        .environment(ShellModel(defaults: Scratch().defaults))
+        .coreTheme()
+        .frame(width: width, height: 900)
+        let window = NSWindow(
+            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 900), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        // Closed by the test, released by Swift: AppKit must not release it too.
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: night ? .darkAqua : .aqua)
+        window.backgroundColor = night ? .black : .lightGray
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(800))
+        guard let folder = Self.shots, let png = try await WindowShot.png(host) else { return }
+        try png.write(
+            to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(Int(width))-\(night ? "night" : "day").png"))
+    }
 }
 
 @MainActor
@@ -224,8 +257,6 @@ struct DecisionsModelTests: DecisionFixtures {
 /// screen, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is skipped.
 @MainActor
 struct DecisionScreenShotsTests: DecisionFixtures {
-    nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
-
     private func model() -> DecisionsModel {
         let moved = DecisionKind.BackPayload(at: now.addingTimeInterval(-8 * 86_400), why: "Its rules changed.")
         let stores = stores(decisions: [
@@ -251,33 +282,7 @@ struct DecisionScreenShotsTests: DecisionFixtures {
         try await draw(DecisionsScreen(), model, name, width: width, night: night)
     }
 
-    private func draw(
-        _ view: some View, _ model: DecisionsModel, _ name: String, width: CGFloat, night: Bool
-    ) async throws {
-        let root =
-            view
-            .environment(model)
-            .environment(ShellModel(defaults: Scratch().defaults))
-            .coreTheme()
-            .frame(width: width, height: 900)
-        let window = NSWindow(
-            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 900), styleMask: [.borderless],
-            backing: .buffered, defer: false)
-        // Closed by the test, released by Swift: AppKit must not release it too.
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: night ? .darkAqua : .aqua)
-        window.backgroundColor = night ? .black : .lightGray
-        let host = NSHostingView(rootView: root)
-        window.contentView = host
-        window.orderFrontRegardless()
-        defer { window.close() }
-        try await Task.sleep(for: .milliseconds(800))
-        guard let folder = Self.folder, let png = try await WindowShot.png(host) else { return }
-        try png.write(
-            to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(Int(width))-\(night ? "night" : "day").png"))
-    }
-
-    @Test(.enabled(if: folder != nil)) func theScreenDrawsAtEachWidth() async throws {
+    @Test(.enabled(if: shots != nil)) func theScreenDrawsAtEachWidth() async throws {
         for night in [true, false] {
             for width: CGFloat in [640, 900, 1400] {
                 try await draw(model(), "decisions", width: width, night: night)
