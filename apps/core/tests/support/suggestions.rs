@@ -18,6 +18,20 @@ pub const WRITER: &str = "writer.test/v1/chat/completions";
 /// A turn that reads as lasting to the stand-in model.
 pub const RULE: &str = "always run the linter before every commit and never skip it";
 
+/// Waits for a lesson to be put to the person as a suggestion: nothing was saved for them.
+pub async fn put_to_the_person(app: &Application, token: &str) {
+    let open = async || list(app, token, "/api/decisions?kind=brain.keep&open=true").await;
+    until("the lesson is put to the person", async || {
+        !open().await.is_empty()
+    })
+    .await;
+    let open = open().await;
+    assert_eq!(
+        (&open[0]["level"], &open[0]["asked"]),
+        (&json!("suggest"), &json!("suggest"))
+    );
+}
+
 /// The writer's answer to one turn.
 pub fn writes(answer: Value) -> client::FakeResponse {
     client::response()

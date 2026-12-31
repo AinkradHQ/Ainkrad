@@ -187,6 +187,7 @@ async fn the_writer_is_set_by_the_owner_and_its_key_is_never_shown(app: Applicat
         json!({ "address": "writer.test/v1", "model": "small-one" }),
         json!({ "address": "https://writer.test/v1" }),
         json!({ "address": "https://writer.test/v1", "model": "small-one", "daily": 0 }),
+        json!({ "address": "https://writer.test/v1", "model": "small-one", "picks": 5001 }),
     ] {
         let refused = app.put("/api/brain/writer").token(&token).json(wrong).await;
         refused.assert_unprocessable();

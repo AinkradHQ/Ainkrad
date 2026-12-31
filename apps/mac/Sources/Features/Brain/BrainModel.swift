@@ -178,7 +178,7 @@ final class BrainModel {
                 address: address, model: model, key: key, daily: daily, picks: picks)
             self.writer = try await core.call { try await $0.setBrainWriter(body: .json(body)).ok.body.json }
             let off = self.writer?.address.isEmpty == true
-            self.showToast(ToastItem(off ? "Writer off: nothing is proposed" : "Writer saved", kind: .info))
+            self.showToast(ToastItem(off ? "Writer off: nothing is proposed or picked" : "Writer saved", kind: .info))
         }
     }
 

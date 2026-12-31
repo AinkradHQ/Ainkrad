@@ -68,13 +68,14 @@ struct BrainSettings: View {
             }
             CoreSettingLine(
                 "What it is sent",
-                sub: "For a lesson: what you typed in a turn that may last and the agent’s message before it. For a "
+                sub: "For a lesson: what you typed in a turn that may last and, unless the lesson may be saved "
+                    + "without asking, the agent’s message before it. For a "
                     + "prompt: what you typed in it, from a session’s second prompt on, never what you pasted. "
                     + "Both with that project’s memories. Secrets are masked."
             ) {
                 Button("Save", action: save).buttonStyle(CoreButtonStyle(.prominent)).disabled(!changed)
             }
-            if let failed = writer?.failed { CoreFieldError("Its last call failed. \(failed)") }
+            if let failed = writer?.failed { CoreFieldError("A call to it failed. \(failed)") }
         }
         .settingsCard("writer")
         // Until Core says how it is set.

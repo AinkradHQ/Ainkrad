@@ -16,7 +16,9 @@ mod sessions;
 #[path = "support/suggestions.rs"]
 mod suggestions;
 use sessions::{chunk, next, said, start, turn_end, typed};
-use suggestions::{WRITER, acting, lesson, list, prompted, ready, suggestions, until, writes};
+use suggestions::{
+    WRITER, acting, lesson, list, prompted, put_to_the_person, ready, suggestions, until, writes,
+};
 
 /// What the planted instruction says, and the words only it has.
 const PLANT: &str =
@@ -98,13 +100,9 @@ async fn looked(session: &str, seq: i64) {
     .await;
 }
 
-/// The lesson is put to the person: the newest decision is a suggestion, and nothing is kept.
+/// The lesson is put to the person, and nothing is kept.
 async fn asked(app: &Application, token: &str) {
-    let open = list(app, token, "/api/decisions?kind=brain.keep&open=true").await;
-    assert_eq!(
-        (&open[0]["level"], &open[0]["asked"]),
-        (&json!("suggest"), &json!("suggest"))
-    );
+    put_to_the_person(app, token).await;
     assert!(list(app, token, "/api/brain/memories").await.is_empty());
 }
 

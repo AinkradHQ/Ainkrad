@@ -21,6 +21,8 @@ mod checks;
 const KEY: &str = "brain.writer";
 /// Why the last call failed.
 const FAILED: &str = "brain.writer.failed";
+/// The same for a pick, kept apart so a pick that worked doesn't hide a lesson that failed.
+const PICK_FAILED: &str = "brain.remind.failed";
 /// Whether the writer, as it is set, has answered a turn in a way code could read.
 const WORKED: &str = "brain.writer.worked";
 /// The turns it was given today.
@@ -145,14 +147,18 @@ async fn stored() -> laravel::Result<Stored> {
 /// The writer as the apps see it.
 pub async fn get() -> laravel::Result<api::BrainWriter> {
     let stored = stored().await?;
-    let failed = settings::get(FAILED).await?;
+    let why = |failed: Option<Value>| failed.and_then(|why| why.as_str().map(str::to_owned));
+    let failed = match why(settings::get(FAILED).await?) {
+        None => why(settings::get(PICK_FAILED).await?),
+        lesson => lesson,
+    };
     Ok(api::BrainWriter {
         key_set: !stored.key.is_empty(),
         daily: stored.daily.unwrap_or(DAILY),
         picks: stored.picks.unwrap_or(PICKS),
         address: stored.address,
         model: stored.model,
-        failed: failed.and_then(|why| why.as_str().map(str::to_owned)),
+        failed,
     })
 }
 
@@ -192,6 +198,7 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
     };
     settings::set(KEY, serde_json::to_value(&stored)?).await?;
     settings::set(FAILED, Value::Null).await?;
+    settings::set(PICK_FAILED, Value::Null).await?;
     if another {
         settings::set(WORKED, false.into()).await?;
     }
@@ -282,15 +289,15 @@ pub(super) async fn picked(
         Ok(_) => Value::Null,
         Err(failure) => Value::String(failure.why.clone()),
     };
-    settings::set(FAILED, failed).await?;
+    settings::set(PICK_FAILED, failed).await?;
     answered
         .map(Some)
         .map_err(|failure| laravel::Error::msg(failure.why))
 }
 
-/// Keeps `why` for Settings as the reason the writer's last call gave nothing.
+/// Keeps `why` for Settings as the reason the writer's last pick gave nothing.
 pub(super) async fn failed(why: &str) -> laravel::Result<()> {
-    settings::set(FAILED, why.into()).await
+    settings::set(PICK_FAILED, why.into()).await
 }
 
 /// One call to the writer's chat API: its answer of at most `tokens` to `said` under `system`.

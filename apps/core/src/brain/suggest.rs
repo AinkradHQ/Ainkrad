@@ -159,7 +159,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
     // Saved without the person is only what is theirs alone ([`Facts::own`]), and the writer
     // isn't given the agent's message then, so nothing of the agent's can be in the sentence.
     let own = turn.typed && !signals::answers(&turn.body);
-    let level = match trust::level(&keep::KIND).await {
+    let mut level = match trust::level(&keep::KIND).await {
         Level::Act if !own => Level::Suggest,
         level => level,
     };
@@ -188,12 +188,18 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
             Ok(Written::Lesson(lesson)) => {
                 let replaces =
                     (lesson.replaces.and_then(|at| notes.get(at))).map(|(id, _)| id.as_str());
+                // Only a new memory is saved alone: what changes one the person has is put to
+                // them. So is a lesson worded while they took the kind back from acting.
+                if alone && (replaces.is_some() || trust::level(&keep::KIND).await != Level::Act) {
+                    level = Level::Suggest;
+                }
                 suggestion = Some(propose(turn, signal, &lesson, replaces).await?);
             }
             Ok(Written::Known(said_again)) => {
                 // Saying a memory again is standing by it; one deleted just now has no count.
+                // Words nobody vouches were typed don't bring an archived one back.
                 if let Some((id, _)) = said_again.and_then(|at| notes.get(at))
-                    && let Err(error) = recheck::confirm(id, false).await
+                    && let Err(error) = recheck::confirm(id, false, turn.typed).await
                 {
                     tracing::warn!(memory = %id, %error, "couldn't count a memory said again");
                 }
@@ -224,7 +230,9 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
     match suggestion {
         Some(id) if asked => changed(&id).await,
         // Saved without the person. One in a few is still put to them, after the fact.
-        Some(id) if alone && ranking.chosen.as_deref() == Some(keep::KEEP) => kept(&id).await,
+        Some(id) if level == Level::Act && ranking.chosen.as_deref() == Some(keep::KEEP) => {
+            kept(&id).await
+        }
         Some(id) => close(&id, "expired").await,
         None => Ok(()),
     }?;

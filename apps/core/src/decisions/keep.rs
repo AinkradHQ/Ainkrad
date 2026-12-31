@@ -17,7 +17,6 @@ pub const KIND: Kind = Kind {
     rules: 1,
     first: Level::Suggest,
     shown: true,
-    alone: true,
     again: |facts| Some(decide(&serde_json::from_value(facts.clone()).ok()?)),
 };
 

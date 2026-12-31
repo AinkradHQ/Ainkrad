@@ -161,7 +161,7 @@ enum DecisionWords {
     /// Under a question whose pick isn't marked: what Ainkrad did already, or that it has a pick.
     static func unshown(_ decision: CoreDecision) -> String {
         switch (decision.asked, decision.kind) {
-        case (.spot, keep): "It is saved already. Skip takes it back."
+        case (.spot, keep): "It is saved already. Skip takes it back, unless you changed it since."
         case (.spot, _): "Ainkrad already acted. Its pick shows after you answer."
         default: "Ainkrad has a pick. It shows after you answer."
         }
@@ -175,9 +175,9 @@ enum DecisionWords {
         if decision.kind == keep {
             // Without a subject no sentence came of the turn.
             guard decision.subject != nil else { return AttributedString("Passed on something you typed") }
-            // A spot check that said no took the save back.
-            let back = decision.asked == .spot && decision.answer != nil && decision.answer != keepOption
-            return AttributedString(back ? "Took back " : decision.chosen == keepOption ? "Kept " : "Skipped ")
+            // A spot check that said no: the save is taken back, unless the person changed it since.
+            let no = decision.asked == .spot && decision.answer != nil && decision.answer != keepOption
+            return AttributedString(no ? "You said no to " : decision.chosen == keepOption ? "Kept " : "Skipped ")
                 + name
         }
         guard let chosen = label(decision.chosen, in: decision) else {
@@ -220,7 +220,7 @@ enum DecisionWords {
                 : "It reads as an instruction that lasts."
         }
         if decision.asked == .spot {
-            return answer == keepOption ? "You kept it." : "You said no, so it was taken back. It isn’t proposed again."
+            return answer == keepOption ? "You kept it." : "You said no. It isn’t proposed again."
         }
         return answer == keepOption ? "You kept it." : "You skipped it. It isn’t proposed again."
     }

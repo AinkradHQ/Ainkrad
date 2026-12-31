@@ -73,7 +73,12 @@ pub async fn told(session_id: &str, picked: &Picked) {
 
 async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>> {
     let session_id = session.id.as_str();
-    let (typed, _) = prompts::split(text, &prompts::marks(session_id).await?);
+    let marks = prompts::marks(session_id).await?;
+    // Without its marks nothing says which part was pasted, and none of it is sent.
+    if !marks.contains_key(&prompts::hash(text)) {
+        return Ok(None);
+    }
+    let (typed, _) = prompts::split(text, &marks);
     // "yes" and "go ahead" ask for nothing a memory could bear on.
     if typed.split_whitespace().count() < WORDS {
         return Ok(None);

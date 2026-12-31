@@ -156,10 +156,10 @@ struct DecisionWordsTests: DecisionFixtures {
         #expect(
             DecisionWords.question(spot, subject: "Indent with tabs.")
                 == "Ainkrad kept “Indent with tabs” by itself. Keep it?")
-        #expect(DecisionWords.unshown(spot) == "It is saved already. Skip takes it back.")
+        #expect(DecisionWords.unshown(spot) == "It is saved already. Skip takes it back, unless you changed it since.")
         let back = lesson(asked: .spot, answer: "skip")
-        #expect(String(DecisionWords.line(back, subject: "X").characters) == "Took back X")
-        #expect(DecisionWords.why(back) == "You said no, so it was taken back. It isn’t proposed again.")
+        #expect(String(DecisionWords.line(back, subject: "X").characters) == "You said no to X")
+        #expect(DecisionWords.why(back) == "You said no. It isn’t proposed again.")
         #expect(String(DecisionWords.line(lesson(asked: .spot, answer: "keep"), subject: "X").characters) == "Kept X")
         #expect(DecisionWords.why(lesson()) == "It reads as an instruction that lasts, in your words alone.")
     }

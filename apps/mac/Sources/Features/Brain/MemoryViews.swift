@@ -42,7 +42,7 @@ struct MemoriesIsland: View {
     /// How many an agent's change put in doubt, first so a narrow window still shows it; then who is told these, and
     /// in what order.
     private var line: String {
-        let everywhere = model.memories(in: nil).count
+        let everywhere = model.memories(in: nil).count { $0.archivedAt == nil }
         let told =
             model.place == nil
             ? "Told to every AI Session first."
@@ -50,7 +50,7 @@ struct MemoriesIsland: View {
                 ? "Told to AI Sessions here, in this order."
                 : "Told after the \(everywhere) from Everywhere, in this order."
         let here = model.memories(in: model.place)
-        let doubted = here.count { $0.recheck != nil }
+        let doubted = here.count { $0.recheck != nil && $0.archivedAt == nil }
         let archived = here.count { $0.archivedAt != nil }
         let parts: [String?] = [
             doubted == 0 ? nil : "\(doubted) \(doubted == 1 ? "needs" : "need") a recheck.",
@@ -258,9 +258,8 @@ private struct MemoryDetail: View {
             if let day = memory.archivedAt {
                 fact(BrainWords.archived, BrainWords.faded(day))
             }
-            // An archived one is told to nobody, so its recheck waits until it is back.
-            if let recheck = memory.recheck, memory.archivedAt == nil {
-                fact(BrainWords.recheck, BrainWords.doubt(recheck))
+            if let recheck = memory.recheck {
+                fact(BrainWords.recheck, BrainWords.doubt(recheck, archived: memory.archivedAt != nil))
             }
             if let why = memory.why { fact("Why", why) }
             if let other = memory.insteadOf {

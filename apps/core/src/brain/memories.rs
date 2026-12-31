@@ -113,7 +113,7 @@ pub(super) async fn live() -> laravel::Result<Vec<Row>> {
 }
 
 /// The first `most` memories kept for a session in `project`, in the order it is told them:
-/// each one's id and sentence. With the archived ones: said again, one comes back.
+/// each one's id and sentence. With the archived ones: said again in typed words, one comes back.
 pub(super) async fn kept(project: &str, most: usize) -> laravel::Result<Vec<(String, String)>> {
     let rows = active().await?;
     Ok(applying(&rows, Some(project))
@@ -283,12 +283,14 @@ async fn set_deleted(id: &str, deleted: bool) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Archives the memory `id`: no session is told it until the person stands by it again
-/// ([`super::recheck::confirm`]) or takes the change back. Nothing for one archived or gone.
+/// Archives the memory `id`, one the Brain proposed that the person never stood by: no session
+/// is told it until they do ([`super::recheck::confirm`]) or take the change back. Nothing for
+/// one archived or gone, or stood by meanwhile.
 pub(super) async fn archive(id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
         let archived = db::query!(
-            "UPDATE memories SET archived_at = now() WHERE id = {id} AND archived_at IS NULL AND deleted_at IS NULL"
+            "UPDATE memories SET archived_at = now()
+             WHERE id = {id} AND archived_at IS NULL AND deleted_at IS NULL AND via = 'suggested' AND confirmed = 0"
         )
         .update()
         .await?;

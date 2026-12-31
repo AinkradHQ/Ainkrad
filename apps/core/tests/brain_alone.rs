@@ -16,7 +16,8 @@ mod sessions;
 mod suggestions;
 use sessions::{chunk, said, start, turn_end, typed};
 use suggestions::{
-    WRITER, acting, answer, lesson, list, prompted, ready, suggestions, until, writes,
+    WRITER, acting, answer, lesson, list, prompted, put_to_the_person, ready, suggestions, until,
+    writes,
 };
 
 const LINT: &str = "Run the linter before every commit.";
@@ -264,6 +265,96 @@ async fn an_acting_kind_saves_only_what_is_the_persons_words_alone(app: Applicat
 }
 
 #[laravel::test]
+async fn a_sessions_first_prompt_is_the_persons_own_only_when_its_sender_says_so(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    acting(&app, &token).await;
+    Lottery::always_lose();
+    let wording = client::sequence()
+        .push(writes(lesson("Run the linter before every commit")))
+        .push(writes(lesson(
+            "Target the development branch with every pull request",
+        )));
+    let _http = client::fake().with(WRITER, wording);
+    let own = "from now on always run the linter before every commit";
+    let first = json!({ "project_id": project, "prompt": own, "typed": true });
+    let id = start(&app, &mut machine, &token, first).await;
+    said(&mut machine, &id, 1, &[typed(own), turn_end()]).await;
+    assert_eq!(memories(&app, &token, 1).await[0]["body"], LINT);
+
+    // The same kind of prompt from a sender that doesn't say so is put to the person.
+    let unsaid = "from now on always target the development branch with every pull request";
+    let first = json!({ "project_id": project, "prompt": unsaid });
+    let id = start(&app, &mut machine, &token, first).await;
+    said(&mut machine, &id, 1, &[typed(unsaid), turn_end()]).await;
+    put_to_the_person(&app, &token).await;
+    assert_eq!(memories(&app, &token, 1).await[0]["body"], LINT);
+}
+
+#[laravel::test]
+async fn a_lesson_that_would_change_a_memory_is_put_to_the_person_though_the_kind_acts(
+    app: Application,
+) {
+    let (token, mut machine, project) = ready(&app).await;
+    acting(&app, &token).await;
+    Lottery::always_lose();
+    let spaces = json!({ "body": "Indent with spaces.", "project_id": project });
+    remember(&app, &token, spaces).await;
+    let mut tabs = lesson("Indent with tabs");
+    tabs["relation"] = json!("replaces");
+    tabs["note"] = json!(1);
+    let _http = client::fake().with(WRITER, writes(tabs));
+    let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
+
+    let own = json!({ "text": "from now on always indent with tabs in this repo", "typed": true });
+    prompted(&app, &mut machine, &token, &id, 4, own).await;
+    put_to_the_person(&app, &token).await;
+    assert_eq!(
+        memories(&app, &token, 1).await[0]["body"],
+        "Indent with spaces."
+    );
+}
+
+#[laravel::test]
+async fn words_nobody_vouches_for_dont_bring_an_archived_memory_back(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    let faded = remember(&app, &token, json!({ "body": LINT, "project_id": project })).await;
+    db::query!("UPDATE memories SET via = 'suggested', archived_at = now() WHERE id = {faded}")
+        .update()
+        .await
+        .unwrap();
+    let mut same = lesson("Run the linter before each commit");
+    same["relation"] = json!("same");
+    same["note"] = json!(1);
+    let _http = client::fake().with(WRITER, writes(same));
+    let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
+    let said_again = async |count: u64| {
+        until("the memory said again is counted", async || {
+            memories(&app, &token, 1).await[0]["confirmed"] == count
+        })
+        .await;
+        memories(&app, &token, 1).await[0].clone()
+    };
+
+    // From a sender that doesn't say who typed it: counted, and it stays archived.
+    let unsaid = json!({ "text": "from now on always run the linter before every commit" });
+    prompted(&app, &mut machine, &token, &id, 4, unsaid).await;
+    assert!(said_again(1).await.get("archived_at").is_some());
+
+    // Typed by the person, it is back.
+    let own = "keep in mind that we run the linter before every commit here";
+    prompted(
+        &app,
+        &mut machine,
+        &token,
+        &id,
+        6,
+        json!({ "text": own, "typed": true }),
+    )
+    .await;
+    assert!(said_again(2).await.get("archived_at").is_none());
+}
+
+#[laravel::test]
 async fn a_reply_to_the_agent_that_asks_to_be_kept_is_still_put_to_the_person(app: Application) {
     let (token, mut machine, project) = ready(&app).await;
     acting(&app, &token).await;
@@ -310,7 +401,9 @@ async fn a_session_that_ended_while_the_writer_picked_refuses_the_prompt(app: Ap
     remember(&app, &token, json!({ "body": LINT, "project_id": project })).await;
     let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
     let session = id.clone();
-    // The person ends the session while the writer is asked, and the writer picks nothing.
+    // The person ends the session while the writer is asked, and the writer picks nothing. The
+    // test's one database connection takes queries in the order they are sent, and this one is
+    // sent at Core's first wait after the answer, before it reads the session again.
     let _http = client::fake().with(WRITER, move |_: &client::Request| {
         let session = session.clone();
         laravel::task::spawn(async move {
@@ -365,8 +458,8 @@ async fn a_pick_that_fails_or_cant_be_read_tells_nothing_and_counts_nothing(app:
     assert!(given(&http, 2).contains(ask) && !given(&http, 2).contains("E0599"));
     assert_eq!(offered().await, Some(1));
 
-    // Switched off, nothing is picked.
-    let off = json!({ "address": "https://writer.test/v1/", "model": "small-one", "picks": 0 });
+    // At the day's most (three calls so far), nothing more is picked; 0 switches it off the same way.
+    let off = json!({ "address": "https://writer.test/v1/", "model": "small-one", "picks": 3 });
     (app.put("/api/brain/writer").token(&token).json(off).await).assert_ok();
     remember(&app, &token, json!({ "body": PRS, "project_id": project })).await;
     let told = prompted(&app, &mut machine, &token, &id, 10, json!({ "text": ask })).await;

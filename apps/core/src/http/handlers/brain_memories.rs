@@ -120,7 +120,7 @@ pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Json<api::Me
 
 /// `POST /api/brain/memories/{id}/confirm`.
 pub async fn confirm(Params(id): Params<String>) -> laravel::Result<Json<api::Memory>> {
-    Ok(Json(recheck::confirm(&id, true).await?))
+    Ok(Json(recheck::confirm(&id, true, true).await?))
 }
 
 /// `POST /api/brain/changes/{id}/undo`.

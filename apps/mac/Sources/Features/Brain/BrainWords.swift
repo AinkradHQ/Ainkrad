@@ -61,10 +61,12 @@ enum BrainWords {
     /// The state of a memory an agent's change put in doubt.
     static let recheck = "Needs recheck"
 
-    /// What put it in doubt, and what that means until the person looks.
-    static func doubt(_ recheck: BrainMemory.RecheckPayload) -> String {
-        "An AI Session changed \(recheck.file) on \(day(recheck.at)). "
-            + "Until you confirm or edit this, AI Sessions are told it with its date, not as a fact."
+    /// What put it in doubt, and what that means until the person looks. An `archived` one is told to nobody.
+    static func doubt(_ recheck: BrainMemory.RecheckPayload, archived: Bool) -> String {
+        let changed = "An AI Session changed \(recheck.file) on \(day(recheck.at))."
+        return archived
+            ? changed
+            : changed + " Until you confirm or edit this, AI Sessions are told it with its date, not as a fact."
     }
 
     /// The state of a memory Ainkrad proposed that no prompt needed.

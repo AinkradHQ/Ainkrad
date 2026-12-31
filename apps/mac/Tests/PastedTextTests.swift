@@ -66,12 +66,35 @@ struct PastedTextTests {
         #expect(pasted.pieces.isEmpty)
     }
 
-    @MainActor @Test func aFailedSessionsMessageTriedAgainIsSentAsNotTyped() throws {
+    private func session(_ state: Components.Schemas.SessionState) -> Session {
         let at = Date(timeIntervalSince1970: 1_797_087_600)
-        let failed = Session(
-            id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: .failed, branch: "b",
+        return Session(
+            id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: state, branch: "b",
             branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil), error: nil,
             archived: false, createdAt: at, updatedAt: at)
+    }
+
+    @MainActor @Test func aReplyTypedKeyByKeyIsSentAsTyped() async throws {
+        let core = GatedCore()
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let stores = CoreStores()
+        stores.sessions.load([session(.waiting)])
+        let model = SessionsModel(stores: stores) { connection }
+        model.selection = "a"
+        for character in "Use tabs here" { model.editedReply.append(character) }
+        let sent = Task { await model.sendReply() }
+        for _ in 0..<300 where !(await core.holds("/prompt")) { try await Task.sleep(for: .milliseconds(10)) }
+        await core.release("/prompt")
+        await sent.value
+        let data = try #require(await core.sent("/prompt"))
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(body?["typed"] as? Bool == true)
+        #expect(body?["pasted"] == nil)
+    }
+
+    @MainActor @Test func aFailedSessionsMessageTriedAgainIsSentAsNotTyped() throws {
+        let failed = session(.failed)
         let text = "remember: " + log
         let defaults = try #require(UserDefaults(suiteName: "pasted-text-tests"))
         defer { defaults.removePersistentDomain(forName: "pasted-text-tests") }

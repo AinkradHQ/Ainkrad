@@ -385,8 +385,11 @@ impl Session {
                 // A usage limit or a rejected login: Core may move the session to another account.
                 Err(Stop::Refused { error, login }) => {
                     self.asks.clear();
-                    // The agent refused the prompt that carried it: the next one tells it again.
+                    // The agent refused the prompt that carried them: the next one tells them again.
                     self.brief = brief;
+                    for line in told {
+                        self.shared.tell(self.id.as_str(), line);
+                    }
                     let error = Some(self.redactor.text(&error).into_owned());
                     let stop_reason = "error".to_owned();
                     self.emit(Update::TurnEnd {

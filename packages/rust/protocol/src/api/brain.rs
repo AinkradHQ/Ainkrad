@@ -141,7 +141,7 @@ pub enum MemoryVia {
     Cli,
     /// The person typed "remember: …" in an AI Session.
     Session,
-    /// The Brain proposed it from what the person typed, and they kept it.
+    /// The Brain proposed it from what the person typed; they kept it, or it was saved for them.
     Suggested,
 }
 
@@ -228,7 +228,7 @@ pub struct Memory {
     #[serde(default)]
     pub matched: u64,
     /// Set once it is archived: no session is told it. One the Brain proposed is archived when it
-    /// bore on no prompt of many sessions; standing by it brings it back.
+    /// bore on no prompt of many sessions; standing by it, in words sent as typed, brings it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<Timestamp>,
     /// Set while it waits for the person to look at it again; sessions are told it with its date.
@@ -383,12 +383,12 @@ pub struct BrainWriter {
     pub model: String,
     /// A key is saved for it.
     pub key_set: bool,
-    /// The most turns a day it is given.
+    /// The most turns a day it is given to word a lesson.
     pub daily: u32,
     /// The most prompts a day it picks memories for; 0: none.
     #[serde(default)]
     pub picks: u32,
-    /// Why its last call failed, until one works.
+    /// Why its last call for a lesson failed, else its last pick, each until one of its kind works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
 }
