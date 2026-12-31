@@ -1,5 +1,6 @@
 //! Which permission asks are only looking: those are allowed without asking the person, even in
 //! Manual mode. Anything unclear still asks, and so does a look outside the session's worktree.
+//! And which only edit files inside it: Core may answer those for a person who is away.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -35,6 +36,71 @@ pub(super) fn only_reads(tool_call: &Value, root: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Folders and files that run by themselves or tell an agent what to do: git's own folder and
+/// hooks, CI, editor and agent settings, agent instructions, package scripts, secrets. An edit
+/// to one is never the plain edit it looks like.
+const RUNS_BY_ITSELF: [&str; 28] = [
+    ".git",
+    ".github",
+    ".gitlab-ci.yml",
+    ".circleci",
+    ".husky",
+    ".pre-commit-config.yaml",
+    "lefthook.yml",
+    ".claude",
+    ".codex",
+    ".gemini",
+    ".cursor",
+    ".cursorrules",
+    ".opencode",
+    ".agents",
+    ".vscode",
+    ".mcp.json",
+    "agents.md",
+    "claude.md",
+    "gemini.md",
+    "package.json",
+    ".npmrc",
+    ".cargo",
+    "makefile",
+    "justfile",
+    "build.rs",
+    "dockerfile",
+    ".gitmodules",
+    ".gitattributes",
+];
+
+/// Whether the step in a `session/request_permission` is an edit of files that are all inside
+/// `root` (the session's worktree) and none of them one that runs by itself or holds secrets.
+/// Deleting and moving ask: only an edit names every file it touches.
+// ponytail: the files are the ones the tool call names (its input's path and its locations). An
+// agent whose edit touches a file it doesn't name isn't caught here; the worktree's checkpoint
+// still takes it back.
+pub(super) fn edits_inside(tool_call: &Value, root: &str) -> bool {
+    if tool_call["kind"] != "edit" {
+        return false;
+    }
+    let root = Path::new(root);
+    let input = &tool_call["rawInput"];
+    let locations = tool_call["locations"].as_array().into_iter().flatten();
+    let paths: Vec<&str> = [&input["path"], &input["file_path"], &input["notebook_path"]]
+        .into_iter()
+        .chain(locations.map(|location| &location["path"]))
+        .filter_map(Value::as_str)
+        .collect();
+    !paths.is_empty()
+        && paths
+            .iter()
+            .all(|path| inside(path, root, root) && !runs_by_itself(path))
+}
+
+fn runs_by_itself(path: &str) -> bool {
+    Path::new(path).components().any(|part| {
+        let name = part.as_os_str().to_string_lossy().to_lowercase();
+        RUNS_BY_ITSELF.contains(&name.as_str()) || name.starts_with(".env")
+    })
 }
 
 /// `git status && ls -la | grep x`: every part a read-only program, every path in `root`.
@@ -144,7 +210,7 @@ fn part_only_reads(program: &str, args: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::only_reads;
+    use super::{edits_inside, only_reads};
     use serde_json::json;
 
     const ROOT: &str = "/s/work/ses_1/";
@@ -238,5 +304,45 @@ mod tests {
         assert!(only_reads(&shell("cat mine"), &root));
         assert!(!only_reads(&shell("cat out/secret"), &root));
         assert!(!only_reads(&shell("cd out && ls"), &root));
+    }
+
+    #[test]
+    fn only_a_plain_edit_inside_the_worktree_is_one_core_may_answer() {
+        let edit = |path: &str| json!({ "kind": "edit", "rawInput": { "file_path": path }, "locations": [{ "path": path }] });
+        for plain in [
+            "/s/work/ses_1/src/greet.py",
+            "src/greet.py",
+            "docs/../src/a.rs",
+        ] {
+            assert!(edits_inside(&edit(plain), ROOT), "{plain} is a plain edit");
+        }
+        for asks in [
+            "/etc/hosts",
+            "../ses_2/src/a.rs",
+            "~/.zshrc",
+            "/s/work/ses_1/.git/hooks/pre-commit",
+            ".github/workflows/ci.yml",
+            "AGENTS.md",
+            "web/package.json",
+            ".claude/settings.json",
+            ".env.local",
+            ".cargo/config.toml",
+            "Makefile",
+            ".mcp.json",
+        ] {
+            assert!(!edits_inside(&edit(asks), ROOT), "{asks} asks");
+        }
+        // One path outside is enough, and so is no path at all.
+        let two = json!({ "kind": "edit", "rawInput": { "file_path": "src/a.rs" }, "locations": [{ "path": "/etc/hosts" }] });
+        assert!(!edits_inside(&two, ROOT));
+        assert!(!edits_inside(
+            &json!({ "kind": "edit", "rawInput": {} }),
+            ROOT
+        ));
+        // Deleting, moving and running are never plain edits.
+        for kind in ["delete", "move", "execute", "other"] {
+            let step = json!({ "kind": kind, "rawInput": { "file_path": "src/a.rs" } });
+            assert!(!edits_inside(&step, ROOT), "{kind} asks");
+        }
     }
 }

@@ -71,10 +71,23 @@ pub struct Session {
     /// Put away: lists leave it out, search still finds it.
     #[serde(default)]
     pub archived: bool,
+    /// Why none of its requests is answered for the person any more, away or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers_stopped: Option<AnswersStopped>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+}
+
+/// Why a session's requests all wait for the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswersStopped {
+    /// The person refused its requests several times in a row, or twenty times in all.
+    Refused,
+    /// It took something in from outside its folder: a web page, or a file elsewhere.
+    Outside,
 }
 
 /// Tokens and cost of a session.
@@ -100,6 +113,11 @@ pub struct Ask {
     pub tool_call: Value,
     /// The choices, in the agent's order.
     pub options: Vec<AskOption>,
+    /// The step only edits files inside the session's own folder, none of them one that runs
+    /// by itself (git hooks, CI, agent instructions, package scripts) or holds secrets. Only
+    /// the machine can tell: it knows where the folder is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edits_inside: bool,
 }
 
 /// One choice of an [`Ask`].

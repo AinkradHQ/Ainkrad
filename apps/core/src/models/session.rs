@@ -81,6 +81,8 @@ pub struct Session {
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub model: Option<String>,
+    /// Why none of its requests is answered for the person any more: `refused` or `outside`.
+    pub answers_stopped: Option<String>,
     /// Tool kinds Core allows without asking (`read`, `edit`, `execute`).
     pub allow: Json<Vec<String>>,
     /// Put before every branch name its agent makes, like `ahmed/`.
@@ -144,6 +146,8 @@ impl Session {
             step: self.step.clone(),
             prompt: Some(self.prompt.clone()),
             archived: self.archived_at.is_some(),
+            answers_stopped: (self.answers_stopped.clone())
+                .and_then(|why| serde_json::from_value(why.into()).ok()),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

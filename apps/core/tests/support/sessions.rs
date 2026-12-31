@@ -145,3 +145,36 @@ pub async fn said(machine: &mut Socket, session: &str, first: u64, rows: &[Value
     .await;
     assert!(matches!(next(machine).await, Down::Ack(_)));
 }
+
+/// Lets `kind` act: 59 checked decisions the person agreed with, then the level. No spot checks
+/// after it, so what the kind decides happens at once.
+pub async fn acting(app: &Application, token: &str, kind: &str) {
+    use app::models::{Ask, Decision, Level};
+    for count in 0..59 {
+        laravel::model::create!(Decision {
+            // Sorts before real ids, so the newest decision is still a real one.
+            id: format!("dec_00_{kind}_{count}"),
+            kind,
+            subject: None::<String>,
+            level: Level::Suggest,
+            decider: "rules",
+            rules: 1,
+            facts: json!({}),
+            candidates: laravel::db::Json(vec![]),
+            chosen: Some("a".to_owned()),
+            pick: Some("a".to_owned()),
+            blocked: None::<String>,
+            expected: None::<String>,
+            agrees: None::<bool>,
+            asked: Some(Ask::Blind),
+            open: false,
+            correct: Some(true),
+        })
+        .await
+        .unwrap();
+    }
+    let act = json!({ "level": "act" });
+    let set = app.patch(format!("/api/decision-kinds/{kind}"));
+    set.token(token).json(act).await.assert_ok();
+    laravel::lottery::Lottery::always_lose();
+}

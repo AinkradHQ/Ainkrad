@@ -4,7 +4,7 @@
 use laravel::db;
 use laravel::model::update;
 
-use crate::decisions::{self, Before, Made, machine, session_model, trust};
+use crate::decisions::{self, Before, Made, machine, permission, session_model, trust};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -48,6 +48,9 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
         if let Err(error) = sent {
             tracing::error!(session = session.id, %error, "couldn't start a session after its answer");
         }
+    }
+    if decision.kind == permission::KIND.id {
+        permission::confirmed(&decision).await;
     }
     decisions::checked(&decision).await;
     Ok(decision)

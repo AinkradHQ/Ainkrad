@@ -7,6 +7,7 @@ use laravel::db;
 use laravel::model::update;
 
 use crate::brain::remind;
+use crate::decisions::permission;
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -86,8 +87,21 @@ fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Answers the open permission request.
+/// The person answers the open permission request.
 pub async fn answer(session: Session, ask_id: String, option_id: String) -> laravel::Result<()> {
+    let (id, ask) = (
+        session.id.clone(),
+        session_state::pending(&session.pending_ask),
+    );
+    reply(session, ask_id, option_id.clone()).await?;
+    if let Some(ask) = ask {
+        permission::answered(&id, &ask, &option_id).await;
+    }
+    Ok(())
+}
+
+/// Sends the answer to the open permission request.
+pub async fn reply(session: Session, ask_id: String, option_id: String) -> laravel::Result<()> {
     check(
         &session,
         Action::Answer,
@@ -142,16 +156,28 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
 }
 
 /// Answers the open ask at once with its `allow_once` option, as a person would, when the
-/// session allows its tool's kind. Other asks stay open.
-pub async fn answer_if_allowed(session: Session) -> laravel::Result<()> {
+/// session allows its tool's kind. An ask that just came in (`new`) and isn't allowed that way
+/// is decided about ([`permission`]): for a person who is away it may be answered too. Other
+/// asks stay open.
+pub async fn answer_if_allowed(session: Session, new: bool) -> laravel::Result<()> {
     if session.state != State::Asking {
         return Ok(());
     }
     let Some(ask) = session_state::pending(&session.pending_ask) else {
         return Ok(());
     };
-    match allowed_option(&session.allow.0, &ask) {
-        Some(option_id) => answer(session, ask.ask_id, option_id).await,
+    let option = match allowed_option(&session.allow.0, &ask) {
+        Some(option) => {
+            if permission::takes_in(&ask) {
+                permission::took_in(&session.id).await;
+            }
+            Some(option)
+        }
+        None if new => permission::pick(&session, &ask).await,
+        None => None,
+    };
+    match option {
+        Some(option_id) => reply(session, ask.ask_id, option_id).await,
         None => Ok(()),
     }
 }

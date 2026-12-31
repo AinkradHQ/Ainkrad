@@ -6,10 +6,12 @@
 //! stops what it records: a failure is logged and the choice stands.
 
 pub mod account;
+pub mod away;
 pub mod deciders;
 pub mod keep;
 pub mod machine;
 pub mod model;
+pub mod permission;
 pub mod session_model;
 pub mod trust;
 
@@ -46,10 +48,11 @@ pub struct Kind {
 }
 
 /// Every kind Core decides.
-pub const KINDS: [&Kind; 4] = [
+pub const KINDS: [&Kind; 5] = [
     &machine::KIND,
     &account::KIND,
     &session_model::KIND,
+    &permission::KIND,
     &keep::KIND,
 ];
 
@@ -251,6 +254,24 @@ pub async fn close(subject: &str) -> laravel::Result<()> {
         .filter(Decision::subject.eq(subject) & Decision::open.eq(true))
         .get()
         .await?;
+    shut(open).await
+}
+
+/// Closes the open decisions of `kind` that hold something of `subject`: it stopped waiting.
+pub async fn close_held(kind: &Kind, subject: &str) -> laravel::Result<()> {
+    let open = Decision::query()
+        .filter(
+            Decision::kind.eq(kind.id)
+                & Decision::subject.eq(subject)
+                & Decision::open.eq(true)
+                & Decision::asked.ne(Ask::Spot),
+        )
+        .get()
+        .await?;
+    shut(open).await
+}
+
+async fn shut(open: Vec<Decision>) -> laravel::Result<()> {
     for mut decision in open {
         update!(decision { open: false }).await?;
         event_log::append("decision.answered", &decision.id, decision.to_api()).await?;

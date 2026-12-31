@@ -1,8 +1,9 @@
 use ainkrad_protocol::api;
 use laravel::prelude::*;
 
-use crate::decisions::{deciders, trust};
+use crate::decisions::{away, deciders, trust};
 use crate::event_log;
+use crate::http::errors::problem;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -12,6 +13,13 @@ pub struct EditAutonomy {
     daily: Option<u32>,
     #[validate(min_value(0.0), max_value(1000.0))]
     budget_usd: Option<f64>,
+    away: Option<bool>,
+    away_by: Option<String>,
+    #[validate(max_value(1440))]
+    away_after: Option<u32>,
+    away_edits: Option<bool>,
+    #[validate(min_value(1), max_value(20))]
+    away_stop: Option<u32>,
 }
 
 /// `GET /api/autonomy`.
@@ -25,6 +33,18 @@ pub async fn update(Valid(input): Valid<EditAutonomy>) -> laravel::Result<Json<a
         trust::set_paused(paused).await?;
     }
     deciders::set_limits(input.daily, input.budget_usd).await?;
+    let by = (input.away_by)
+        .map(|by| serde_json::from_value(by.into()))
+        .transpose()
+        .map_err(|_| problem(422, "Away is turned on by `you` or by `idle`."))?;
+    away::change(away::Edit {
+        on: input.away,
+        by,
+        after: input.away_after,
+        edits: input.away_edits,
+        stop: input.away_stop,
+    })
+    .await?;
     let autonomy = deciders::autonomy().await?;
     event_log::append("autonomy.changed", "autonomy", autonomy).await?;
     Ok(Json(autonomy))

@@ -1,0 +1,79 @@
+//! Away: the person isn't there to answer. They say so by hand, or an app does after no key or
+//! pointer for a while. Only then does a kind that acts answer a session's request for them.
+
+use ainkrad_protocol::Timestamp;
+use ainkrad_protocol::api::AwayBy;
+use serde::{Deserialize, Serialize};
+
+use crate::settings;
+
+const KEY: &str = "decisions.away";
+
+/// Whether the person is away, and what they chose about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Away {
+    pub on: bool,
+    pub by: Option<AwayBy>,
+    pub since: Option<Timestamp>,
+    /// Minutes without a key or pointer before an app turns it on; 0: never.
+    pub after: u32,
+    /// Edits inside a session's folder are answered while away.
+    pub edits: bool,
+    /// Refusals in a row after which a session's requests all wait.
+    pub stop: u32,
+}
+
+impl Default for Away {
+    fn default() -> Self {
+        Self {
+            on: false,
+            by: None,
+            since: None,
+            after: 15,
+            edits: true,
+            stop: 3,
+        }
+    }
+}
+
+/// What a person changes about Away; what is `None` stays.
+#[derive(Default)]
+pub struct Edit {
+    pub on: Option<bool>,
+    pub by: Option<AwayBy>,
+    pub after: Option<u32>,
+    pub edits: Option<bool>,
+    pub stop: Option<u32>,
+}
+
+/// Away as it is now. Unreadable: the person is there, so everything waits for them.
+pub async fn read() -> Away {
+    match settings::get(KEY).await {
+        Ok(stored) => stored
+            .and_then(|stored| serde_json::from_value(stored).ok())
+            .unwrap_or_default(),
+        Err(error) => {
+            tracing::warn!(%error, "couldn't read whether the person is away");
+            Away::default()
+        }
+    }
+}
+
+/// Changes Away. Turning it on keeps since when; turning it off forgets who did.
+pub async fn change(edit: Edit) -> laravel::Result<()> {
+    let mut away = read().await;
+    match edit.on {
+        Some(true) if !away.on => {
+            away.on = true;
+            away.by = Some(edit.by.unwrap_or(AwayBy::You));
+            away.since = Some(laravel::now().timestamp());
+        }
+        Some(false) => (away.on, away.by, away.since) = (false, None, None),
+        _ => {}
+    }
+    away.after = edit.after.unwrap_or(away.after);
+    away.edits = edit.edits.unwrap_or(away.edits);
+    away.stop = edit.stop.unwrap_or(away.stop);
+    settings::set(KEY, serde_json::to_value(away)?).await
+}
