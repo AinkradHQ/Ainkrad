@@ -249,38 +249,95 @@ fn allows(ask: &api::Ask, option_id: &str) -> bool {
 pub async fn answered(session: &str, ask: &api::Ask, option_id: &str) {
     let noted = async {
         let chosen = if allows(ask, option_id) { ALLOW } else { WAIT };
-        let kind = KIND.id;
-        let id = db::query!(
-            "SELECT id FROM decisions
-             WHERE kind = {kind} AND subject = {session} AND facts->>'ask' = {ask.ask_id}
-               AND answer IS NULL
-             ORDER BY id DESC LIMIT 1"
-        )
-        .scalar::<String>()
-        .await?;
-        let Some(mut decision) = Decision::query()
-            .filter(Decision::id.eq(id.unwrap_or_default()))
-            .first()
-            .await?
-        else {
-            return Ok(());
+        let decision = match about(session, &ask.ask_id).await? {
+            Some(decision) => Some(decision),
+            // They were quicker than Core: recorded now, so that what they said about it (a
+            // command they refused) is known the next time.
+            None => {
+                let Some(of) = Session::find(session).await? else {
+                    return Ok(());
+                };
+                let facts = facts(&of, ask).await?;
+                let ranking = decide(&facts);
+                super::try_record(Made {
+                    kind: &KIND,
+                    subject: Some(session),
+                    level: Level::Suggest,
+                    decider: "rules",
+                    pick: ranking.chosen.clone(),
+                    can_wait: false,
+                    facts: &facts,
+                    ranking: &ranking,
+                    before: None,
+                })
+                .await?;
+                about(session, &ask.ask_id).await?
+            }
         };
-        if decision.open {
-            let decision = super::answer(&decision.id, chosen).await?;
-            super::checked(&decision).await;
-        } else {
+        match decision {
+            Some(decision) if decision.open => {
+                let decision = super::answer(&decision.id, chosen).await?;
+                super::checked(&decision).await;
+            }
             // It wasn't put to them: what they did is kept, and proves nothing about the pick.
-            update!(decision {
-                answer: Some(chosen.to_owned()),
-                answered_at: Some(laravel::now().timestamp()),
-            })
-            .await?;
+            Some(mut decision) if decision.answer.is_none() => {
+                update!(decision {
+                    answer: Some(chosen.to_owned()),
+                    answered_at: Some(laravel::now().timestamp()),
+                })
+                .await?;
+            }
+            _ => {}
         }
         refused_too_often(session).await
     };
     let noted: laravel::Result<()> = noted.await;
     if let Err(error) = noted {
         tracing::warn!(session, %error, "couldn't note the answer to a request");
+    }
+}
+
+/// The decision about the request `ask` of `session`.
+async fn about(session: &str, ask: &str) -> laravel::Result<Option<Decision>> {
+    let kind = KIND.id;
+    let id = db::query!(
+        "SELECT id FROM decisions
+         WHERE kind = {kind} AND subject = {session} AND facts->>'ask' = {ask}
+         ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<String>()
+    .await?;
+    match id {
+        Some(id) => Decision::query().filter(Decision::id.eq(id)).first().await,
+        None => Ok(None),
+    }
+}
+
+/// Core allowed the request `ask` of `session`, and the answer didn't reach its machine: while
+/// the request is still open, its decision becomes a suggestion that waits for the person.
+pub async fn unsent(session: &str, ask: &str) {
+    let reopened = db::transaction(async |_| {
+        let held = session_updates::locked(session).await?;
+        if session_state::pending_ask_id(&held.pending_ask).as_deref() != Some(ask) {
+            return Ok(());
+        }
+        let acted = (about(session, ask).await?)
+            .filter(|decision| decision.level == Level::Act && decision.answer.is_none());
+        let Some(mut decision) = acted else {
+            return Ok(());
+        };
+        update!(decision {
+            level: Level::Suggest,
+            asked: Some(Ask::Suggest),
+            open: true,
+        })
+        .await?;
+        event_log::append("decision.made", &decision.id, decision.to_api()).await?;
+        Ok(())
+    });
+    let reopened: laravel::Result<()> = reopened.await;
+    if let Err(error) = reopened {
+        tracing::warn!(session, %error, "couldn't put an unsent answer back to the person");
     }
 }
 
@@ -295,7 +352,12 @@ pub async fn sendable(decision: &Decision, chosen: &str) -> laravel::Result<()> 
     let gone = || problem(409, "That request isn't open any more.");
     let subject = decision.subject.as_deref().ok_or_else(gone)?;
     let session = Session::find(subject).await?.ok_or_else(gone)?;
-    option_for(&session, decision, chosen).ok_or_else(gone)?;
+    let open = session_state::pending_ask_id(&session.pending_ask);
+    if open.is_none_or(|open| decision.facts["ask"] != open.as_str()) {
+        return Err(gone());
+    }
+    option_for(&session, decision, chosen)
+        .ok_or_else(|| problem(422, "The agent doesn't offer that answer to this request."))?;
     match laravel::resolve::<Hub>().await?.online(&session.runner_id) {
         true => Ok(()),
         false => Err(problem(503, "That machine isn't connected.")),
@@ -372,16 +434,28 @@ pub fn takes_in(ask: &api::Ask) -> bool {
     )
 }
 
-/// `session` took something in from outside its folder: what it does next may be that text's
-/// idea, not the person's, so none of its requests is answered for them any more.
-pub async fn took_in(session: &str) {
-    let stopped = db::transaction(async |_| {
-        let mut session = session_updates::locked(session).await?;
-        stop_here(&mut session, OUTSIDE).await
-    });
-    if let Err(error) = stopped.await {
-        tracing::warn!(session, %error, "couldn't stop answering a session");
+/// Whether a step the agent reports brings in text from outside the session's folder: its own
+/// fetch, or a tool this code doesn't know that is given an address or something to search for
+/// (a web search some agents report as `other`, an MCP tool).
+// ponytail: read from the step's kind and input. A command can bring text in too; it is never
+// answered for the person, but an edit after it may be.
+pub fn brings_in(step: &serde_json::Value) -> bool {
+    match step["kind"].as_str() {
+        Some("fetch") => true,
+        Some("read" | "edit" | "delete" | "move" | "search" | "execute" | "think") => false,
+        _ => {
+            let input = &step["rawInput"];
+            step["toolCallId"].is_string()
+                && (input["url"].is_string() || input["query"].is_string())
+        }
     }
+}
+
+/// `session` took something in from outside its folder: what it does next may be that text's
+/// idea, not the person's, so none of its requests is answered for them any more. An error
+/// is the caller's to stop on: what lets the text in must not go on without the stop.
+pub async fn took_in(session: &str) -> laravel::Result<()> {
+    stop(session, OUTSIDE).await
 }
 
 /// [`took_in`], for a caller that holds the session's lock: the rows that brought it in and the
@@ -461,6 +535,29 @@ mod tests {
         assert_eq!(outside.chosen.as_deref(), Some(WAIT));
         let why = outside.candidates[0].rejected.as_deref();
         assert!(why.is_some_and(|why| why.contains("outside")));
+    }
+
+    #[test]
+    fn a_fetch_or_an_unknown_tool_given_an_address_or_a_search_brings_text_in() {
+        let step = |kind: &str, input: serde_json::Value| serde_json::json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "kind": kind, "rawInput": input });
+        let none = serde_json::json!({});
+        assert!(brings_in(&step("fetch", none.clone())));
+        assert!(brings_in(&step(
+            "other",
+            serde_json::json!({ "query": "rate limits" })
+        )));
+        assert!(brings_in(&step(
+            "other",
+            serde_json::json!({ "url": "https://example.test" })
+        )));
+        assert!(!brings_in(&step("other", none.clone())));
+        assert!(!brings_in(&step(
+            "search",
+            serde_json::json!({ "query": "fn main" })
+        )));
+        assert!(!brings_in(&step("edit", none)));
+        let talk = serde_json::json!({ "sessionUpdate": "agent_message_chunk", "content": { "query": "x" } });
+        assert!(!brings_in(&talk));
     }
 
     #[test]

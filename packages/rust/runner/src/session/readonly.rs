@@ -99,6 +99,11 @@ const RUNS_BY_ITSELF: &[&str] = &[
     "setup.py",
     "setup.cfg",
     "conftest.py",
+    "noxfile.py",
+    "tox.ini",
+    "package.swift",
+    "mise.toml",
+    ".mise.toml",
     "build.gradle",
     "build.gradle.kts",
     "settings.gradle",
@@ -120,7 +125,8 @@ const RUNS_BY_ITSELF: &[&str] = &[
     "id_ecdsa",
     "id_ed25519",
 ];
-/// How the names with variants start (`.env.local`, `Dockerfile.dev`), and how keys end.
+/// How the names with variants start (`.env.local`, `Dockerfile.dev`), and how keys, included
+/// makefiles and the settings a build tool runs (`vite.config.js`) end.
 const STARTS: &[&str] = &[
     ".env",
     "dockerfile",
@@ -129,7 +135,17 @@ const STARTS: &[&str] = &[
     "credentials",
     "secrets",
 ];
-const ENDS: &[&str] = &[".pem", ".key", ".p12", ".pfx"];
+const ENDS: &[&str] = &[
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".mk",
+    ".config.js",
+    ".config.cjs",
+    ".config.mjs",
+    ".config.ts",
+];
 
 /// Whether the step in a `session/request_permission` is an edit of files that are all inside
 /// `root` (the session's worktree) and none of them one that runs by itself or holds secrets.
@@ -465,6 +481,8 @@ mod tests {
             "composer.json",
             ".mcp.json",
             "deploy/server.pem",
+            "web/vite.config.ts",
+            "Package.swift",
             "id_ed25519",
         ] {
             assert!(!edits_inside(&edit(asks), &root), "{asks} asks");

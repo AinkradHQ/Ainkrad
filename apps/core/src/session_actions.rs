@@ -97,7 +97,7 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
     if (ask.as_ref())
         .is_some_and(|ask| ask.ask_id == ask_id && permission::lets_in(ask, &option_id))
     {
-        permission::took_in(&id).await;
+        permission::took_in(&id).await?;
     }
     reply(session, ask_id, option_id.clone()).await?;
     if let Some(ask) = ask {
@@ -172,20 +172,25 @@ pub async fn answer_if_allowed(session: Session, new: bool) -> laravel::Result<(
     let Some(ask) = session_state::pending(&session.pending_ask) else {
         return Ok(());
     };
-    let option = match allowed_option(&session.allow.0, &ask) {
-        Some(option) => {
-            if permission::takes_in(&ask) {
-                permission::took_in(&session.id).await;
-            }
-            Some(option)
+    let id = session.id.clone();
+    if let Some(option) = allowed_option(&session.allow.0, &ask) {
+        if permission::takes_in(&ask) {
+            permission::took_in(&id).await?;
         }
-        None if new => permission::pick(&session, &ask).await,
-        None => None,
-    };
-    match option {
-        Some(option_id) => reply(session, ask.ask_id, option_id).await,
-        None => Ok(()),
+        return reply(session, ask.ask_id, option).await;
     }
+    let picked = match new {
+        true => permission::pick(&session, &ask).await,
+        false => None,
+    };
+    let Some(option) = picked else {
+        return Ok(());
+    };
+    let sent = reply(session, ask.ask_id.clone(), option).await;
+    if sent.is_err() {
+        permission::unsent(&id, &ask.ask_id).await;
+    }
+    sent
 }
 
 /// The ask's `allow_once` option, if its tool call's kind is in one of the lanes in `allow`.

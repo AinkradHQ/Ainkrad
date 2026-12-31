@@ -51,10 +51,7 @@ pub async fn ingest(
             // A step failed in these rows: a run of them may mean the session is stuck on its model.
             let mut failed = false;
             // A request came in with these rows, or the open one went unanswered; and the agent
-            // fetched something from the network.
-            // ponytail: only the agent's own fetch tool is seen. A command or an MCP tool can
-            // bring outside text in too; neither is ever answered for the person, but an edit
-            // after it may be.
+            // took something in from outside the session's folder ([`permission::brings_in`]).
             let mut asked = false;
             let was_asking = session_state::pending_ask_id(&session.pending_ask);
             let mut fetched = false;
@@ -90,7 +87,7 @@ pub async fn ingest(
                 }
                 failed |= matches!(&row.update, Update::Acp(acp) if acp["status"] == "failed");
                 asked |= matches!(&row.update, Update::Ask(_));
-                fetched |= matches!(&row.update, Update::Acp(acp) if acp["kind"] == "fetch");
+                fetched |= matches!(&row.update, Update::Acp(acp) if permission::brings_in(acp));
                 // The batch's last refusal or completed turn decides: a refusal after a good turn
                 // marks the account, a good turn after a refusal clears it.
                 match &row.update {

@@ -2928,7 +2928,8 @@ paths:
         it, because the sentence the person judges is the pick. An `ask.permission` decision is about a
         session's open permission request: `allow` answers it with its allow-once option, `wait` with its
         reject-once option, and every answer checks it. An answer that can't reach the session isn't
-        recorded: 409 when the request isn't the open one any more, 503 when its machine isn't connected.
+        recorded: 409 when the request isn't the open one any more, 422 when the agent doesn't offer that
+        answer, 503 when its machine isn't connected.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -3533,7 +3534,8 @@ components:
           description: >-
             Why Core answers none of its requests for the person any more, away or not; left out while it
             can. refused: they refused its requests several times in a row, or twenty times in all. outside: it
-            took something in from outside its folder (a web page, or a file elsewhere). What the person
+            took something in from outside its folder (a web page, a web search or another tool given an
+            address or a search, or a file elsewhere). What the person
             allowed the session themselves (`allow`) is still answered: that is their own setting.
         prompt:
           type: string
