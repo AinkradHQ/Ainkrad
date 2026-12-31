@@ -1027,7 +1027,7 @@ paths:
                 runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
-                model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one (five such sessions in a row that finished a turn on a faster model, since the last one that got stuck). A session on Auto whose last three steps failed is moved to a stronger model once that kind acts. A model the person chose (here, by answering the decision, or later with `/sessions/{id}/config`) is never moved: that it got stuck is only recorded" }
+                model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one (five such sessions in a row that are on a faster model and finished a turn by themselves, since the last one that got stuck). A session on Auto whose last three steps failed is moved to a stronger model once that kind acts. A model the person chose (here, by answering the decision, or later with `/sessions/{id}/config`) is never moved: that it got stuck is only recorded" }
                 login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
                 branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
                 allow:
@@ -1349,7 +1349,7 @@ paths:
       operationId: setSessionConfig
       tags: [Sessions]
       summary: Change one of the agent's settings, like its model or effort (an ACP session config option)
-      description: "A model set here (`id` is `model`) is the person's choice: a later start of the session carries it, and Auto never moves it."
+      description: "A model set here (`id` is `model`) is the person's choice: Core keeps it for the session, and Auto never moves it."
       requestBody:
         required: true
         content:

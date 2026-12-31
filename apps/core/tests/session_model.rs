@@ -200,6 +200,26 @@ async fn a_small_task_gets_a_faster_model_once_its_kind_went_well_on_one(app: Ap
     }
     post(&app, &token, json!({ "prompt": RENAME })).await;
     assert_eq!(started_on(&mut machine).await.as_deref(), Some(OPUS));
+    // Nor does one that was stopped, or one the person moved to another model.
+    for at in 0..5 {
+        let id = post(&app, &token, json!({ "prompt": RENAME, "model": SONNET })).await;
+        started_on(&mut machine).await;
+        if at == 0 {
+            let config = json!({ "id": "model", "value": OPUS });
+            let changed = app.post(format!("/api/sessions/{id}/config")).token(&token);
+            changed.json(config).await.assert_status(202);
+            assert!(matches!(
+                next(&mut machine).await,
+                Down::SessionConfig { .. }
+            ));
+            said(&mut machine, &id, 1, &[turn_end()]).await;
+        } else {
+            let stopped = json!({ "kind": "turn_end", "data": { "stop_reason": "cancelled" } });
+            said(&mut machine, &id, 1, &[stopped]).await;
+        }
+    }
+    post(&app, &token, json!({ "prompt": RENAME })).await;
+    assert_eq!(started_on(&mut machine).await.as_deref(), Some(OPUS));
     // The person runs five on a faster one, and none gets stuck.
     renames_went_well(&app, &token, &mut machine).await;
     post(
@@ -276,8 +296,14 @@ async fn a_stuck_session_on_auto_moves_to_a_stronger_model_once(app: Application
     .await;
     // Their choice, the decision for the other, and that both got stuck: recorded, never moved.
     let made = decisions(&app, &token).await;
-    let watched = made.iter().filter(|made| made["level"] == "watch");
-    assert_eq!(watched.count(), 2);
+    let theirs = |made: &&Value| made["decider"] == "human" && made["chosen"] == HAIKU;
+    assert_eq!(
+        made.iter().filter(theirs).count(),
+        3,
+        "one start, two stuck"
+    );
+    let of_a_session = made.iter().filter(|made| !made["subject"].is_null());
+    assert!(of_a_session.into_iter().all(|made| made["level"] == "act"));
     assert_eq!(model_of(&own).await.as_deref(), Some(HAIKU));
     assert_eq!(model_of(&set).await.as_deref(), Some(HAIKU));
 
