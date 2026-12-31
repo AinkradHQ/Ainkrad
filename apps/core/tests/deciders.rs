@@ -349,6 +349,17 @@ async fn a_kinds_model_is_only_recorded_until_it_gets_the_kinds_cases_right(app:
         "It doesn't read as something that lasts"
     );
     assert!(suggestions(&app, &token, "waiting").await.is_empty());
+
+    // Asked somewhere else it is another model: what it agreed on before isn't its record.
+    assert_eq!(keep_kind(&app, &token).await["model"]["agreed"]["of"], 1);
+    let mut moved = decider("Small one");
+    moved["address"] = json!("https://models.test/v2/decisions");
+    let changed = app.put(format!("/api/deciders/{id}")).token(&token);
+    changed.json(moved).await.assert_ok();
+    assert_eq!(
+        keep_kind(&app, &token).await["model"]["agreed"],
+        json!({ "right": 0, "of": 0 })
+    );
 }
 
 #[laravel::test]
