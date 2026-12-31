@@ -195,10 +195,16 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             .first()
             .await?
             .ok_or_else(|| problem(404, "There is no such decision."))?;
+        // Their own check of one that acted without asking. Like any check, only of a decision
+        // that had a choice: one with a single usable option proves nothing about its kind.
+        let usable = (decision.candidates.0.iter())
+            .filter(|candidate| candidate.rejected.is_none())
+            .count();
         let own_check = decision.asked.is_none()
             && decision.level == Level::Act
             && decision.decider != "human"
-            && decision.answer.is_none();
+            && decision.answer.is_none()
+            && usable > 1;
         let asked = match decision.asked {
             Some(asked) => asked,
             None if own_check => Ask::Spot,
@@ -295,12 +301,16 @@ async fn shut(open: Vec<Decision>) -> laravel::Result<()> {
 /// How long a decision nobody checked is kept.
 const KEEP_DAYS: i64 = 90;
 
-/// Deletes the decisions the record no longer needs: closed ones nobody checked, past
-/// [`KEEP_DAYS`]. A checked one is its kind's evidence and stays. Runs hourly.
+/// Deletes the decisions the record no longer needs: closed ones nobody checked or answered,
+/// past [`KEEP_DAYS`]. A checked one is its kind's evidence and stays. So does what a kind's
+/// rules read later: the person's answer to a request (a command refused once is never picked
+/// again) and a session that got stuck on a model (its kind of task proves itself again).
 pub async fn prune() -> laravel::Result<()> {
     let cutoff = laravel::now().timestamp() - (KEEP_DAYS * 24).hours();
     let deleted = db::query!(
-        "DELETE FROM decisions WHERE correct IS NULL AND NOT open AND created_at < {cutoff}"
+        "DELETE FROM decisions
+         WHERE correct IS NULL AND answer IS NULL AND NOT open AND created_at < {cutoff}
+           AND facts->>'stuck_on' IS NULL"
     )
     .delete()
     .await?;

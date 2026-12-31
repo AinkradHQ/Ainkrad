@@ -117,12 +117,35 @@ async fn old_decisions_nobody_checked_go_away(app: Application) {
     app::decisions::prune().await.unwrap();
     assert_eq!(all().await.len(), before, "nothing is old yet");
 
+    // What the rules read later stays too: an answer the person gave that checked nothing (a
+    // command they refused), and a session that got stuck on its model.
+    let answered = db::query!(
+        "UPDATE decisions SET answer = chosen WHERE kind = 'session.machine' AND subject IS NOT NULL"
+    );
+    let answered = answered.update().await.unwrap();
+    let stuck = db::query!(
+        "UPDATE decisions SET facts = facts || jsonb_build_object('stuck_on', 'claude-sonnet-5')
+         WHERE kind = 'session.account' AND subject IS NOT NULL"
+    );
+    let stuck = stuck.update().await.unwrap();
+    assert!(answered > 0 && stuck > 0);
+
     db::query!("UPDATE decisions SET created_at = created_at - interval '91 days'")
         .update()
         .await
         .unwrap();
     app::decisions::prune().await.unwrap();
     let left = all().await;
-    assert_eq!(left.len(), 59, "the checked ones are their kind's evidence");
-    assert!(left.iter().all(|decision| decision["right"] == true));
+    let kept = usize::try_from(answered + stuck).unwrap();
+    assert_eq!(
+        left.len(),
+        59 + kept,
+        "the checked ones are their kind's evidence"
+    );
+    let checked = left.iter().filter(|decision| decision["right"] == true);
+    assert_eq!(checked.count(), 59);
+    assert!(
+        left.iter()
+            .all(|decision| decision["kind"] != KIND || decision["right"] == true)
+    );
 }
