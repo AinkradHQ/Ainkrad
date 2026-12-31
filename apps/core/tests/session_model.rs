@@ -157,6 +157,17 @@ async fn at_watch_auto_keeps_the_agents_default_and_records_the_rules_pick(app: 
         (&made["chosen"], &made["pick"]),
         (&json!(HAIKU), &json!(OPUS))
     );
+    // The session says whose choice its model is: only this last one is the person's.
+    let sessions = list(&app, &token, "/api/sessions").await;
+    let auto: Vec<bool> = (sessions.iter())
+        .map(|session| session["model_auto"] == json!(true))
+        .collect();
+    assert_eq!(
+        (auto.iter().filter(|auto| **auto).count(), auto.len() - 1),
+        (auto.len() - 1, auto.len() - 1)
+    );
+    let theirs = sessions.iter().find(|session| session["id"] == json!(id));
+    assert_eq!(theirs.unwrap()["model_auto"], json!(false));
 }
 
 #[laravel::test]
@@ -247,12 +258,19 @@ async fn a_stuck_session_on_auto_moves_to_a_stronger_model_once(app: Application
     said(&mut machine, &id, 4, &[failed(2), failed(3)]).await;
     let moved = next(&mut machine).await;
     let Down::SessionConfig {
-        config_id, value, ..
+        config_id,
+        value,
+        note,
+        ..
     } = moved
     else {
         panic!("expected its model to change, got {moved:?}");
     };
     assert_eq!((config_id.as_str(), value.as_str()), ("model", OPUS));
+    assert_eq!(
+        note.as_deref(),
+        Some("Moved to Opus: its last 3 steps failed on Sonnet.")
+    );
     until("the session shows its new model", async || {
         model_of(&id).await.as_deref() == Some(OPUS)
     })

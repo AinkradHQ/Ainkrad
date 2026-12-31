@@ -3481,6 +3481,7 @@ components:
           items: { $ref: "#/components/schemas/SessionBranch" }
         mode: { type: [string, "null"] }
         login_id: { type: [string, "null"], description: "The agent account it runs on; null when Core holds none for the agent" }
+        model_auto: { type: boolean, description: "Core chose its model (Auto) and may move it to a stronger one when it gets stuck. False once the person chose one. Events stored before it existed leave it out" }
         step:
           type: string
           maxLength: 61

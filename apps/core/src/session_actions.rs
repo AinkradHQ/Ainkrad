@@ -216,6 +216,7 @@ pub async fn set_config(session: Session, id: String, value: String) -> laravel:
         session_id: session.id.clone().into(),
         config_id: id,
         value,
+        note: None,
     };
     let Some(model) = theirs else {
         return send(&session, frame).await;

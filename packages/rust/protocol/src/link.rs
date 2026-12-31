@@ -307,6 +307,10 @@ pub enum Down {
         config_id: String,
         /// One of its values.
         value: String,
+        /// What the person reads once the agent took it, when Core changed it for them, like
+        /// "Moved to Opus". Recorded as a [`crate::api::Update::Note`] row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Compute the session's diff. Answered by [`Up::Reply`] with `{files: [...]}`.
     #[serde(rename = "session.diff")]

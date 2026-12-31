@@ -55,6 +55,9 @@ pub struct Session {
     /// The agent account it runs on; `None` when Core holds none for its agent.
     #[serde(default)]
     pub login_id: Option<LoginId>,
+    /// Core chose its model and may move it to a stronger one; false once the person chose one.
+    #[serde(default)]
+    pub model_auto: bool,
     /// The open permission request, while [`SessionState::Asking`].
     pub pending_ask: Option<Ask>,
     /// Tokens and cost so far.
