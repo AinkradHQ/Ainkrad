@@ -6,6 +6,7 @@ use ainkrad_protocol::link::Down;
 use laravel::db;
 use laravel::model::update;
 
+use crate::brain::remind;
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -16,16 +17,34 @@ use crate::session_updates;
 /// Sends the user's next turn. The session counts as working at once, so a second prompt
 /// can't slip in before the machine reports back.
 pub async fn prompt(
-    session: Session,
+    mut session: Session,
     text: String,
     attachments: Vec<serde_json::Value>,
 ) -> laravel::Result<()> {
-    check(
-        &session,
-        Action::Prompt,
-        "This session isn't waiting for a prompt.",
-    )?;
+    const WAITING: &str = "This session isn't waiting for a prompt.";
+    check(&session, Action::Prompt, WAITING)?;
     check_images(&attachments)?;
+    // The memories that bear on it, for the agent to hear at the start of the turn. Not for a
+    // machine that is away: the prompt is refused below, and should be at once.
+    let hub = laravel::resolve::<Hub>().await?;
+    if hub.online(&session.runner_id) {
+        let picked = remind::pick(&session, &text).await;
+        // The pick may have taken seconds, whatever came of it: a session that ended or took
+        // another prompt meanwhile refuses this one, as it would have at first.
+        session = Session::find(&session.id)
+            .await?
+            .ok_or_else(|| problem(404, "Session not found."))?;
+        check(&session, Action::Prompt, WAITING)?;
+        if let Some(picked) = picked {
+            let tell = Down::SessionTell {
+                session_id: session.id.clone().into(),
+                text: picked.text.clone(),
+            };
+            if hub.send(&session.runner_id, tell).await {
+                remind::told(&session.id, &picked).await;
+            }
+        }
+    }
     let frame = Down::SessionPrompt {
         session_id: session.id.clone().into(),
         text,
@@ -188,17 +207,39 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
     .await
 }
 
-/// Changes one of the agent's settings, like its model.
+/// Changes one of the agent's settings, like its model. A model the person sets is theirs:
+/// Core keeps it for the session, and Auto never moves it.
 pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
     check(&session, Action::Mode, "This session is over.")?;
-    send(
-        &session,
-        Down::SessionConfig {
-            session_id: session.id.clone().into(),
-            config_id: id,
-            value,
-        },
-    )
+    let theirs = (id == "model").then(|| value.clone());
+    let frame = Down::SessionConfig {
+        session_id: session.id.clone().into(),
+        config_id: id,
+        value,
+        note: None,
+    };
+    let Some(model) = theirs else {
+        return send(&session, frame).await;
+    };
+    // Kept and sent with the session held, as Auto moves a stuck one: whichever comes second
+    // sees the other, so Auto never sends its model after theirs.
+    db::transaction(async |_| {
+        let mut held = session_updates::locked(&session.id).await?;
+        check(&held, Action::Mode, "This session is over.")?;
+        update!(held {
+            model: Some(model),
+            model_pinned: true,
+        })
+        .await?;
+        // The apps hear that it left Auto.
+        event_log::append("session.updated", &held.id, held.to_api()).await?;
+        // Without waiting for room in the machine's queue: its link may be waiting for this session.
+        let hub = laravel::resolve::<Hub>().await?;
+        match hub.try_send(&held.runner_id, frame) {
+            true => Ok(()),
+            false => Err(problem(503, "That machine isn't connected.")),
+        }
+    })
     .await
 }
 

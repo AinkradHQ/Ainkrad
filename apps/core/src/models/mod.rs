@@ -1,4 +1,5 @@
 //! Database models.
+mod decider;
 mod decision;
 mod device;
 mod event;
@@ -14,6 +15,7 @@ mod session;
 mod ssh_key;
 mod terminal;
 
+pub use decider::{Decider, Shape};
 pub use decision::{Ask, Decision, Level};
 pub use device::{Device, Kind};
 pub use event::Event;

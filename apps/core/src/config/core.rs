@@ -45,6 +45,11 @@ pub struct Core {
     /// A release build always uses the key built in, as its server's root update and machines do.
     #[env("UPDATE_KEY", default = "")]
     pub update_key: String,
+    /// The local model the Brain searches by meaning with: `e5-small`, or empty for search by
+    /// words only. `words` is a stand-in for tests (a debug build only): no download, texts that
+    /// share words are close.
+    #[env("BRAIN_MODEL", default = "e5-small")]
+    pub brain_model: String,
     /// The UTC hour (0-23) of the daily backup; 24 or more turns it off.
     #[env("BACKUP_HOUR", default = 3)]
     pub backup_hour: u32,

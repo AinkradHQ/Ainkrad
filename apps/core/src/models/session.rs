@@ -81,6 +81,8 @@ pub struct Session {
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub model: Option<String>,
+    /// The person chose the model: Auto never moves it.
+    pub model_pinned: bool,
     /// Tool kinds Core allows without asking (`read`, `edit`, `execute`).
     pub allow: Json<Vec<String>>,
     /// Put before every branch name its agent makes, like `ahmed/`.
@@ -131,6 +133,7 @@ impl Session {
             branches: self.branches.0.clone(),
             mode: self.mode.clone(),
             login_id: self.login_id.clone().map(Into::into),
+            model_auto: !self.model_pinned,
             pending_ask: self
                 .pending_ask
                 .clone()

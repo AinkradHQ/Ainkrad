@@ -122,6 +122,7 @@ private struct SettingsContent: View {
             case .terminals: AppSettingsPage(app: .terminals) { TerminalsSettings() }
             case .hosts: AppSettingsPage(app: .hosts) { HostsSettings() }
             case .lore: AppSettingsPage(app: .lore) { LoreSettings() }
+            case .brain: AppSettingsPage(app: .brain) { BrainSettings() }
             case .logins: LoginsSettings()
             case .advanced: AdvancedSettings()
             }

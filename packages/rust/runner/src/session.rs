@@ -67,6 +67,8 @@ enum Command {
     Config {
         id: String,
         value: String,
+        /// Said in the thread once the agent took it.
+        note: Option<String>,
     },
     /// Run on another account from the next turn (`None`: only say `note`).
     Login {
@@ -177,11 +179,13 @@ impl Sessions {
                 session_id,
                 config_id,
                 value,
+                note,
             } => self.send(
                 &session_id,
                 Command::Config {
                     id: config_id,
                     value,
+                    note,
                 },
             ),
             // Dropping its sender ends the session.
@@ -313,8 +317,9 @@ struct Session {
     images: bool,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
-    /// `session/set_config_option` requests whose answer (the new settings) becomes a config update.
-    config_requests: HashSet<u64>,
+    /// `session/set_config_option` requests whose answer (the new settings) becomes a config update,
+    /// each with the line to say once the agent took it.
+    config_requests: HashMap<u64, Option<String>>,
     /// The machine's redactor plus this session's login values.
     redactor: Redactor,
     /// Steps on the agent's own files (its home in the session's login folder), never shown.
@@ -329,6 +334,8 @@ struct Session {
     switch: Option<Login>,
     /// The notes tools' token file, removed when the agent goes.
     notes: Option<crate::mcp::TokenFile>,
+    /// What the Brain tells the agent, until its next prompt carries it: once per agent session.
+    brief: Option<String>,
 }
 
 /// What a session waits on.
@@ -370,12 +377,24 @@ impl Session {
                 let text = format!("(From Ainkrad, not the person: {})", told.join(" "));
                 blocks.insert(0, json!({ "type": "text", "text": text }));
             }
+            // Before everything else, and after the `user` row went out: the person never said it.
+            // ponytail: told once, in the first prompt. An agent that compacts a long session may
+            // lose it; Core tells the memories a later prompt needs with that prompt (`take_told`).
+            let brief = self.brief.take();
+            if let Some(brief) = &brief {
+                blocks.insert(0, json!({ "type": "text", "text": brief }));
+            }
             let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
             let result = match self.call("session/prompt", prompt).await {
                 Ok(result) => result,
                 // A usage limit or a rejected login: Core may move the session to another account.
                 Err(Stop::Refused { error, login }) => {
                     self.asks.clear();
+                    // The agent refused the prompt that carried them: the next one tells them again.
+                    self.brief = brief;
+                    for line in told {
+                        self.shared.tell(self.id.as_str(), line);
+                    }
                     let error = Some(self.redactor.text(&error).into_owned());
                     let stop_reason = "error".to_owned();
                     self.emit(Update::TurnEnd {
@@ -389,6 +408,7 @@ impl Session {
                 }
                 Err(stop) => return Err(stop),
             };
+            self.meta.told |= brief.is_some();
             let stop_reason = result["stopReason"]
                 .as_str()
                 .unwrap_or("end_turn")
@@ -437,60 +457,6 @@ impl Session {
                 Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
                 Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
             }
-        }
-    }
-
-    /// Sends a request and waits for its answer, taking everything else on the way.
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value, Stop> {
-        let id = self
-            .agent
-            .request(method, params)
-            .await
-            .map_err(|e| Stop::Failed(format!("The agent stopped: {e}")))?;
-        loop {
-            match self.hear().await {
-                Heard::Core(None) => return Err(Stop::Ended),
-                Heard::Core(Some(Command::Prompt(turn))) => self.queued.push_back(turn),
-                Heard::Core(Some(command)) => self.command(command).await,
-                Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
-                Heard::Agent(Some(msg)) if msg.get("method").is_none() && msg["id"] == id => {
-                    let Some(error) = msg.get("error") else {
-                        return Ok(msg["result"].clone());
-                    };
-                    let said = error["message"].as_str().unwrap_or("no reason given");
-                    // What it says about a limit is often only in the data.
-                    let said = match error.get("data") {
-                        Some(data) if !data.is_null() => format!("{said} {data}"),
-                        _ => said.to_owned(),
-                    };
-                    let login = (self.written.as_ref())
-                        .and_then(crate::logins::Written::id)
-                        .map(|id| LoginId::from(id.to_owned()));
-                    return Err(match method {
-                        "session/prompt" => Stop::Refused { error: said, login },
-                        "session/new" | "session/load" => Stop::Refused {
-                            error: format!("The agent refused {method}: {said}"),
-                            login,
-                        },
-                        _ => Stop::Failed(format!("The agent refused {method}: {said}")),
-                    });
-                }
-                Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
-            }
-        }
-    }
-
-    async fn reply(&mut self, id: Value, result: Value) {
-        let _ = self
-            .agent
-            .write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
-            .await;
-    }
-
-    async fn hear(&mut self) -> Heard {
-        tokio::select! {
-            msg = self.agent.from.recv() => Heard::Agent(msg),
-            command = self.commands.recv() => Heard::Core(command),
         }
     }
 

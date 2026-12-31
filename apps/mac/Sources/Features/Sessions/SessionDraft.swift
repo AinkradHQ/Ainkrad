@@ -5,7 +5,12 @@ import Foundation
 /// back to a sensible one, so a person can just type and press Return.
 @MainActor
 struct SessionDraft {
-    var text = ""
+    /// The words, and what was pasted into them.
+    var prompt = PromptDraft()
+    var text: String {
+        get { prompt.text }
+        set { prompt.text = newValue }
+    }
     var project: String?
     /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?
@@ -138,5 +143,22 @@ extension Operations.CreateSession.Input.Body.JsonPayload {
         body.model = body.model ?? draft.startModel(in: stores)
         body.loginId = body.loginId ?? draft.loginID(in: stores)
         return body
+    }
+
+    /// A failed session's last message, for a new one with its project, agent and machine, started as Settings
+    /// say. Nobody typed it here, and what was pasted into it is marked only in the failed session: all of it is
+    /// sent as marked.
+    @MainActor static func again(_ session: Session, _ text: String, defaults: UserDefaults, in stores: CoreStores)
+        -> Self
+    {
+        Self(
+            projectId: session.projectId, agent: session.agent, prompt: text,
+            pasted: PastedText.foreign(text).ranges(in: text), typed: false, runnerId: session.runnerId
+        )
+        .withSettings(defaults)
+        .withDefaults(
+            of: SessionDraft(
+                project: session.projectId, runner: session.runnerId, agent: session.agent, preset: .stored(defaults)),
+            in: stores)
     }
 }

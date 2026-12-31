@@ -174,6 +174,7 @@ struct WindowSurface: View {
         case .hosts: HostsScreen()
         case .lore: LoreScreen()
         case .decisions: DecisionsScreen()
+        case .brain: BrainScreen()
         case .settings: SettingsView()
         }
     }

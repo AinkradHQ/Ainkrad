@@ -1,11 +1,16 @@
 //! Decisions: the choices Core makes by itself, each made by its kind's rules and written to the
 //! decision record with every option's fate. A kind starts at watch: the code from before still
 //! chooses, and the record says whether the rules would have chosen the same. At suggest the
-//! person is asked; at act the rules choose ([`trust`] says when a kind may). Recording never
+//! person is asked; at act the rules choose ([`trust`] says when a kind may). A kind may put its
+//! question to a decision model too ([`model`]); the rules still come first. Recording never
 //! stops what it records: a failure is logged and the choice stands.
 
 pub mod account;
+pub mod deciders;
+pub mod keep;
 pub mod machine;
+pub mod model;
+pub mod session_model;
 pub mod trust;
 
 use ainkrad_decide::Ranking;
@@ -28,12 +33,30 @@ pub struct Kind {
     pub title: &'static str,
     /// The version of its rules. Raise it when they change, so the record says which decided.
     pub rules: i32,
+    /// The level it has until the person sets one. A kind that replaces older code starts at
+    /// watch; one with nothing before it has nothing to watch.
+    pub first: Level,
+    /// Asking is showing its pick, like a sentence to keep: the pick is never hidden, and every
+    /// answer checks it, because the person judges the pick itself.
+    pub shown: bool,
+    /// What a decision model can be asked for it; `None`: its rules always decide alone.
+    pub asks: Option<&'static model::Asks>,
     /// Decides again from recorded facts; `None` when they no longer read.
     again: fn(&Value) -> Option<Ranking>,
 }
 
 /// Every kind Core decides.
-pub const KINDS: [&Kind; 2] = [&machine::KIND, &account::KIND];
+pub const KINDS: [&Kind; 4] = [
+    &machine::KIND,
+    &account::KIND,
+    &session_model::KIND,
+    &keep::KIND,
+];
+
+/// The kind named `id`.
+pub fn kind(id: &str) -> Option<&'static Kind> {
+    KINDS.into_iter().find(|kind| kind.id == id)
+}
 
 /// What the code from before chose, at watch.
 pub struct Before {
@@ -69,7 +92,8 @@ pub struct Made<'a, F> {
     /// What it was made for, like the session's id.
     pub subject: Option<&'a str>,
     pub level: Level,
-    /// `rules`, or `human` when the person asked for the option.
+    /// `rules`, `model` when a decision model's answer was part of it, or `human` when the
+    /// person asked for the option.
     pub decider: &'a str,
     /// What the kind's own rules pick: the ranking's choice, unless the person asked for theirs.
     pub pick: Option<String>,
@@ -88,12 +112,13 @@ impl<F> Made<'_, F> {
         let options = (self.ranking.candidates.iter())
             .filter(|candidate| candidate.rejected.is_none())
             .count();
-        if self.decider != "rules" || options < 2 {
+        if self.decider == "human" || options < 2 {
             return None;
         }
         match self.level {
             Level::Watch => None,
             Level::Suggest if !self.can_wait => None,
+            Level::Suggest if self.kind.shown => Some(Ask::Suggest),
             Level::Suggest if Lottery::odds(1, trust::BLIND_IN).draw() => Some(Ask::Blind),
             Level::Suggest => Some(Ask::Suggest),
             Level::Act => Lottery::odds(1, trust::SPOT_IN).draw().then_some(Ask::Spot),
@@ -151,7 +176,8 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
 }
 
 /// Records the person's answer to an open decision. One they were shown the pick for is
-/// checked only when they changed it: agreeing with a pick you can see proves little.
+/// checked only when they changed it: agreeing with a pick you can see proves little. Unless
+/// the pick is what they judge ([`Kind::shown`]): then every answer checks it.
 pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
     db::transaction(async |_| {
         let mut decision = Decision::query()
@@ -176,7 +202,8 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             return Err(problem(422, "Pick one of the options that can be used."));
         }
         let same = decision.pick.as_deref() == Some(chosen);
-        let correct = (asked != Ask::Suggest || !same).then_some(same);
+        let judged = kind(&decision.kind).is_some_and(|kind| kind.shown);
+        let correct = (judged || asked != Ask::Suggest || !same).then_some(same);
         // A spot check is asked after the fact: what was chosen then stays.
         let happened = match asked.holds() {
             true => Some(chosen.to_owned()),
@@ -199,7 +226,7 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
 /// After an answer to `decision` is saved for good: its kind's evidence changed. A failure
 /// here is logged, because the answer stands either way.
 pub async fn checked(decision: &Decision) {
-    let Some(kind) = KINDS.into_iter().find(|kind| kind.id == decision.kind) else {
+    let Some(kind) = kind(&decision.kind) else {
         return;
     };
     if let Err(error) = trust::review(kind).await {

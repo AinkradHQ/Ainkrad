@@ -11,6 +11,10 @@ public typealias SshKey = Components.Schemas.SshKey
 /// A choice Core made by itself (`Decision` alone reads as any decision).
 public typealias CoreDecision = Components.Schemas.Decision
 public typealias DecisionKind = Components.Schemas.DecisionKind
+/// One sentence the Brain tells AI Sessions before their first prompt.
+public typealias BrainMemory = Components.Schemas.Memory
+/// A lesson the Brain proposed to keep: what its `brain.keep` decision is about.
+public typealias BrainSuggestion = Components.Schemas.Suggestion
 
 extension Session: Identifiable {}
 extension Project: Identifiable {}
@@ -21,6 +25,8 @@ extension CoreHost: Identifiable {}
 extension SshKey: Identifiable {}
 extension CoreDecision: Identifiable {}
 extension DecisionKind: Identifiable {}
+extension BrainMemory: Identifiable {}
+extension BrainSuggestion: Identifiable {}
 
 extension LiveStore.Rules where Record == Session {
     /// AI sessions, the most recently changed first.
@@ -166,6 +172,44 @@ extension LiveStore.Rules where Record == SshKey {
     }
 }
 
+extension LiveStore.Rules where Record == BrainMemory {
+    /// What the Brain knows, in the order an AI Session is told it: the memories for every project, then each
+    /// project's, rules before the rest, the newest first. A change's event carries no record (a deleted memory has
+    /// none), so `memory.changed` loads the list again (`Part.reloaded`).
+    public static var memories: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listMemories().ok.body.json }
+            },
+            upserts: [],
+            version: \.updatedAt,
+            order: { one, other in
+                let places = (one.projectId ?? "", other.projectId ?? "")
+                if places.0 != places.1 { return places.0 < places.1 }
+                let kinds = Components.Schemas.MemoryKind.allCases
+                let ranks = (kinds.firstIndex(of: one.kind) ?? 0, kinds.firstIndex(of: other.kind) ?? 0)
+                if ranks.0 != ranks.1 { return ranks.0 < ranks.1 }
+                return one.createdAt != other.createdAt ? one.createdAt > other.createdAt : one.id < other.id
+            }
+        )
+    }
+}
+
+extension LiveStore.Rules where Record == BrainSuggestion {
+    /// The lessons that wait for an answer and those that ended lately, newest first. `suggestion.changed` carries
+    /// no record, so it loads the list again (`Part.reloaded`).
+    public static var suggestions: Self {
+        .init(
+            load: { connection throws(CoreError) in
+                try await connection.call { try await $0.listSuggestions().ok.body.json }
+            },
+            upserts: [],
+            version: \.at,
+            order: { $0.at != $1.at ? $0.at > $1.at : $0.id < $1.id }
+        )
+    }
+}
+
 /// Core's live records for one connection: what every screen lists. Load once, then feed it the event stream; a
 /// `.resync` reloads everything.
 @MainActor @Observable
@@ -180,6 +224,8 @@ public final class CoreStores {
     public let sshKeys = LiveStore(.sshKeys)
     public let decisions = LiveStore(.decisions)
     public let decisionKinds = LiveStore(.decisionKinds)
+    public let memories = LiveStore(.memories)
+    public let suggestions = LiveStore(.suggestions)
     /// Lore: live notes (summaries), Trash and folders. Their events carry no records, so a `note.*` or
     /// `note_folder.*` reloads all three (`follow`).
     public let notes = LiveStore(.notes)
@@ -200,10 +246,15 @@ public final class CoreStores {
 
     public init() {}
 
+    /// The memory saved from the prompt at `seq` of a session ("remember: …", or a line picked from a search).
+    public func memory(savedFrom seq: Int64, in session: String) -> BrainMemory? {
+        memories.records.first { $0.source?.sessionId == session && $0.source?.seq == seq }
+    }
+
     /// The stores, one per kind of record, for loading each on its own.
     enum Part: CaseIterable, Sendable {
         case sessions, projects, runners, logins, github, terminals, hosts, sshKeys, notes, trashedNotes, noteFolders
-        case decisions, decisionKinds
+        case decisions, decisionKinds, memories, suggestions
 
         /// The lists an event changes without carrying the record: only those are loaded again.
         static func reloaded(by kind: String) -> [Part] {
@@ -212,6 +263,8 @@ public final class CoreStores {
             case "note.trashed", "note.restored": [.notes, .trashedNotes]
             case "note.deleted": [.trashedNotes]
             case _ where kind.hasPrefix("note_folder."): [.noteFolders]
+            case "memory.changed": [.memories]
+            case "suggestion.changed": [.suggestions]
             default: []
             }
         }
@@ -244,6 +297,8 @@ public final class CoreStores {
                     case .noteFolders: try await noteFolders.reload(using: connection)
                     case .decisions: try await decisions.reload(using: connection)
                     case .decisionKinds: try await decisionKinds.reload(using: connection)
+                    case .memories: try await memories.reload(using: connection)
+                    case .suggestions: try await suggestions.reload(using: connection)
                     }
                     return (part, nil)
                 } catch {

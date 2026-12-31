@@ -71,6 +71,11 @@ extension CoreError {
     }
 }
 
+extension Error {
+    /// What went wrong, for a toast: Core's own sentence when the failure is Core's.
+    var plain: String { (self as? CoreError)?.line ?? localizedDescription }
+}
+
 /// A machine's error, said as one sentence a person can act on. The raw text stays available as the detail.
 enum PlainError {
     static func sentence(_ raw: String?) -> String {

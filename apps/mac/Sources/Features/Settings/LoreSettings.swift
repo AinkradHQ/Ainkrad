@@ -58,13 +58,14 @@ struct LoreSettings: View {
                 SwitchLine(title: "Check spelling while typing", isOn: $spellCheck)
             }
             GlassSection(
-                "AI Sessions", sub: "What agents may do with your notes", symbol: "sparkles", hue: .accent, index: 3
+                "AI Sessions", sub: "What agents may do with your notes and past sessions", symbol: "sparkles",
+                hue: .accent, index: 3
             ) {
                 SwitchLine(
-                    title: "AI Sessions can read and write notes",
+                    title: "AI Sessions can use notes and past sessions",
                     sub: lore.aiAccessFailed
                         ? "Unable to load it from Core. It loads again when this page opens."
-                        : "For AI Sessions started from now on; off also stops the ones running. History names each session.",
+                        : "Read and write notes, and search what was said before. Off also stops the sessions running now.",
                     isOn: Binding(get: { lore.aiAccess ?? true }, set: { lore.setAIAccess($0) })
                 )
                 // Until Core says how it is set.

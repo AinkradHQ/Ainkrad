@@ -61,7 +61,7 @@ struct SessionStart: View {
                             CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
                         }
                         CorePromptBox(
-                            "Describe the task…", text: $model.draft.text, minHeight: Self.boxHeight,
+                            "Describe the task…", text: $model.draft.prompt.edited, minHeight: Self.boxHeight,
                             busy: model.sending, sendKey: sendKey, focus: $typing,
                             send: { Task { await model.start() } }
                         ) {

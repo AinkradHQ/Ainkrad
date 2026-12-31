@@ -13,7 +13,8 @@ pub fn configure() -> ApplicationBuilder {
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         // App-wide: a top-level `body` field (a Lore note's) is kept exactly as sent, never
-        // trimmed, and "" stays "". No other Core input has a top-level `body`.
+        // trimmed, and "" stays "". A memory's `body` is the only other one: `memories::add` makes
+        // it one line itself.
         .with_middleware(|middleware, _| {
             middleware.replace(TrimStrings::except(["body"]));
             middleware.replace(ConvertEmptyStringsToNull::except(["body"]));

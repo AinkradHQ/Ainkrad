@@ -29,6 +29,7 @@ Commands:
   machines     List machines, online or not, with the agents ready on each
   notes        List Lore notes, newest change first, or search them
   note         Show, add or open today's Lore note
+  brain        Search what was said in AI Sessions, and see how much Core keeps of them
   devices      List the apps and computers connected to Core
   device       Connect or remove an app or computer
   core         Core on its server: install, update, pair, back up, restore, …
@@ -106,6 +107,22 @@ Commands:
   new    Add a note; its text comes from stdin when piped
   today  Print today's note, made from the Daily template the first time
   help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print JSON instead of text (lists and show commands)
+  -h, --help  Print help
+
+== brain
+Search what was said in AI Sessions, and see how much Core keeps of them
+
+Usage: ainkrad brain [OPTIONS] <COMMAND>
+
+Commands:
+  search    Find prompts, agent messages and tool calls of past AI Sessions, best first: by their words, and by what they mean once Core's local model is ready
+  remember  Save one sentence for your AI Sessions: every session started from now on is told it before its first prompt. In a session, typing "remember: …" does the same
+  memories  What your AI Sessions are told: the memories for every project, then each project's
+  status    How many messages the record holds, whether search goes by meaning, and how often a prompt said again what an earlier session's did, week by week
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
       --json  Print JSON instead of text (lists and show commands)

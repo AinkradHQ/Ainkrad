@@ -127,6 +127,10 @@ private struct WaitingCard: View {
         Text(DecisionWords.question(decision, subject: model.subject(of: decision)))
             .coreFont(size: MacTextSize.title, weight: .semibold).foregroundStyle(GlassInk.primary)
             .fixedSize(horizontal: false, vertical: true)
+        if let detail = model.suggestion(of: decision).flatMap(DecisionWords.detail) {
+            Text(detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         let options = DecisionWords.options(of: decision)
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.s2) { buttons(options, shown: shown) }
@@ -141,12 +145,8 @@ private struct WaitingCard: View {
         if shown {
             WhyLine(decision: decision)
         } else {
-            Text(
-                decision.asked == .spot
-                    ? "Ainkrad already acted. Its pick shows after you answer."
-                    : "Ainkrad has a pick. It shows after you answer."
-            )
-            .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            Text(DecisionWords.unshown(decision))
+                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
         }
     }
 

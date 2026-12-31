@@ -47,7 +47,7 @@ struct SessionComposer: View {
             CommandSuggestions(
                 text: $model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
             CorePromptBox(
-                running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.reply,
+                running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.editedReply,
                 busy: model.sending, sendKey: sendKey, focus: $focused, send: { Task { await model.sendReply() } }
             ) {
                 // A narrow pane cut every name to "Clau…": then the tools show only their symbols (hover names them).

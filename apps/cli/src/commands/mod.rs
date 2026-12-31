@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod backups;
+pub mod brain;
 pub mod debug;
 pub mod devices;
 pub mod follow;

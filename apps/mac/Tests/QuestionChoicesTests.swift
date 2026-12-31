@@ -42,6 +42,11 @@ struct QuestionChoicesTests {
         await core.release("/prompt")
         await sent.value
         #expect(model.waiting("a").map(\.text) == ["2. Keep both"])
+        // The agent's words: all marked as not typed, and never sent as typed by the person.
+        let data = try #require(await core.sent("/prompt"))
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(body?["pasted"] as? [[Int]] == [[0, 12]])
+        #expect(body?["typed"] as? Bool == false)
         #expect(model.reply == "half a thought")
         #expect(model.attachments["a"]?.map(\.name) == ["shot.png"])
     }

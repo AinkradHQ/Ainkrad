@@ -16,6 +16,11 @@ pub struct NewSession {
     agent: String,
     #[validate(required, max_length(100000))]
     prompt: String,
+    /// The parts of `prompt` that were pasted, not typed: a list of `[start, end)` in characters.
+    #[validate(max_items(100))]
+    pasted: Option<Vec<Vec<u64>>>,
+    /// The sender saw everything outside `pasted` typed by the person.
+    typed: Option<bool>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     runner_id: Option<String>,
     #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
@@ -181,6 +186,8 @@ pub async fn store(
         project,
         agent: input.agent,
         prompt: input.prompt,
+        pasted: input.pasted,
+        typed: input.typed.unwrap_or(false),
         runner_id: input.runner_id,
         branch: input.branch,
         mode: input.mode,

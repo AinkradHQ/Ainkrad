@@ -1,8 +1,9 @@
-//! The notes tools: their schemas, and what each asks Core and tells the agent.
+//! The notes tools and the search of past sessions: their schemas, and what each asks Core and
+//! tells the agent.
 
 use ainkrad_protocol::api::{
     MAX_FOLDER_NAME, MAX_ID, MAX_NOTE_BODY, MAX_NOTE_TITLE, MAX_QUERY, Note, NoteConflict,
-    NoteFolder, NoteHit,
+    NoteFolder, NoteHit, RecordHit,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 use super::Caller;
 use crate::join::encoded;
 
-/// The most hits `notes_search` returns, and the most a title lookup reads.
+/// The most hits a search returns, and the most a title lookup reads.
 const MAX_HITS: u64 = 50;
 
 /// The tools and their input schemas.
@@ -63,6 +64,22 @@ pub fn tools() -> Value {
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false },
         },
+        {
+            "name": "record_search",
+            "title": "Search past sessions",
+            "description": "Search over what was said in the owner's past AI Sessions, best first, by its words and by what it means: what the owner typed, what agents answered and the tools they ran. Use it to find how something was done or decided before. Returns each match with its date, its session and who said it (typed is the owner's own words, pasted is text the owner pasted in).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "minLength": 1, "maxLength": MAX_QUERY, "description": "Words to find; \"quoted phrases\", -word and or work." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": MAX_HITS, "default": 10, "description": "The most matches to return." },
+                    "everywhere": { "type": "boolean", "default": false, "description": "Search every project's sessions, not only this project's." },
+                },
+                "required": ["query"],
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true },
+        },
     ])
 }
 
@@ -72,6 +89,7 @@ pub(crate) fn step(name: &str) -> Option<(&'static str, &'static str)> {
         "notes_search" => Some(("Searched your notes", "search")),
         "notes_read" => Some(("Read a note", "read")),
         "notes_write" => Some(("Wrote a note", "edit")),
+        "record_search" => Some(("Searched past sessions", "search")),
         _ => None,
     }
 }
@@ -87,6 +105,7 @@ pub(super) fn call(
         "notes_search" => search(args, core),
         "notes_read" => read(args, core),
         "notes_write" => write(args, core),
+        "record_search" => record(args, core),
         other => return Err((-32602, format!("There is no tool `{other}`."))),
     };
     let (text, failed) = match outcome {
@@ -178,8 +197,8 @@ fn folder_name(folders: &[NoteFolder], id: Option<&str>) -> String {
         .map_or_else(|| "top level".to_owned(), |f| f.name.clone())
 }
 
-/// `notes_search`.
-fn search(args: &Value, core: &mut impl Caller) -> Told {
+/// A search's `query`, trimmed, and its `limit`.
+fn asked(args: &Value) -> std::result::Result<(String, u64), String> {
     let query = text(args, "query")?.unwrap_or_default();
     let query = query.trim();
     if query.is_empty() || query.chars().count() > MAX_QUERY {
@@ -189,6 +208,46 @@ fn search(args: &Value, core: &mut impl Caller) -> Told {
     if !(1..=MAX_HITS).contains(&limit) {
         return Err(format!("`limit` is 1 to {MAX_HITS}."));
     }
+    Ok((query.to_owned(), limit))
+}
+
+/// `record_search`.
+fn record(args: &Value, core: &mut impl Caller) -> Told {
+    let (query, limit) = asked(args)?;
+    let everywhere = match args.get("everywhere") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(everywhere)) => *everywhere,
+        Some(_) => return Err("`everywhere` must be true or false.".into()),
+    };
+    let hits: Vec<RecordHit> = get(
+        core,
+        &format!(
+            "/api/runner/brain/record?q={}&limit={limit}&everywhere={everywhere}",
+            encoded(&query)
+        ),
+    )?;
+    if hits.is_empty() {
+        return Ok(format!("Nothing said in a past session matches “{query}”."));
+    }
+    let lines: Vec<String> = hits
+        .iter()
+        .map(|hit| {
+            format!(
+                "- {} · {} · {}\n  {}",
+                hit.at.strftime("%Y-%m-%d"),
+                hit.session_title,
+                hit.origin.as_str(),
+                hit.snippet,
+            )
+        })
+        .collect();
+    Ok(lines.join("\n"))
+}
+
+/// `notes_search`.
+fn search(args: &Value, core: &mut impl Caller) -> Told {
+    let (query, limit) = asked(args)?;
+    let query = query.as_str();
     let hits: Vec<NoteHit> = get(
         core,
         &format!("/api/runner/lore/search?q={}&limit={limit}", encoded(query)),

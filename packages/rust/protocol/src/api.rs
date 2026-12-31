@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
 
 mod backups;
+mod brain;
 mod decisions;
 mod hosts;
 mod logins;
@@ -22,6 +23,7 @@ mod session;
 mod terminal;
 mod updates;
 pub use backups::*;
+pub use brain::*;
 pub use decisions::*;
 pub use hosts::*;
 pub use logins::*;

@@ -3,7 +3,7 @@ import SwiftUI
 /// Every screen the shell can show. Features link to each other only through this enum: a feature folder never
 /// imports another feature's types.
 enum Route: String, CaseIterable, Hashable, Sendable {
-    case home, sessions, projects, machines, terminals, hosts, lore, decisions, settings
+    case home, sessions, projects, machines, terminals, hosts, lore, decisions, brain, settings
 
     var title: String {
         switch self {
@@ -15,6 +15,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .hosts: "Hosts"
         case .lore: "Lore"
         case .decisions: "Decisions"
+        case .brain: "Brain"
         case .settings: "Settings"
         }
     }
@@ -29,6 +30,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .hosts: "point.3.connected.trianglepath.dotted"
         case .lore: "book.closed"
         case .decisions: "signpost.right.and.left"
+        case .brain: "brain"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -44,6 +46,7 @@ enum Route: String, CaseIterable, Hashable, Sendable {
         case .hosts: .goHosts
         case .lore: .goLore
         case .decisions: .goDecisions
+        case .brain: .goBrain
         case .settings: .settings
         }
     }
