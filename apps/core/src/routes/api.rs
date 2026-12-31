@@ -116,7 +116,10 @@ pub fn routes(route: &mut Router) {
                 )
                 .scope_bindings();
             route.get("/sessions", sessions::index);
-            route.post("/sessions", sessions::store);
+            // Images and files ride base64 in the JSON: the limit follows theirs.
+            route
+                .post("/sessions", sessions::store)
+                .middleware(LimitBody::bytes(crate::session_attachments::MAX_BODY));
             route.get("/sessions/{session}", sessions::show);
             route.patch("/sessions/{session}", sessions::update);
             route.delete("/sessions/{session}", sessions::destroy);
@@ -128,10 +131,9 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
             route.get("/sessions/{session}/files", session_history::files);
-            // Images ride base64 in the JSON: the limit follows the image limits.
             route
                 .post("/sessions/{session}/prompt", session_actions::prompt)
-                .middleware(LimitBody::bytes(crate::session_actions::MAX_PROMPT_BODY));
+                .middleware(LimitBody::bytes(crate::session_attachments::MAX_BODY));
             route.post("/sessions/{session}/answer", session_actions::answer);
             route.post("/sessions/{session}/cancel", session_actions::cancel);
             route.post("/sessions/{session}/mode", session_actions::mode);

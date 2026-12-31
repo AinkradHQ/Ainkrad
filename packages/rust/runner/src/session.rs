@@ -41,7 +41,7 @@ mod turn;
 pub(crate) use slots::Shared;
 use slots::Shrink;
 use slots::{resume, run};
-use turn::{Turn, relative};
+use turn::{Takes, Turn, relative};
 
 /// The machine's live sessions.
 pub struct Sessions {
@@ -157,7 +157,7 @@ impl Sessions {
                 &session_id,
                 Command::Prompt(Turn {
                     text,
-                    images: attachments.unwrap_or_default(),
+                    attachments: attachments.unwrap_or_default(),
                 }),
             ),
             Down::SessionAnswer {
@@ -279,7 +279,7 @@ impl Sessions {
         // No limit here: an open session costs nothing until its agent runs, and that waits for a slot.
         let (commands, receiver) = mpsc::unbounded_channel();
         self.live.insert(id, commands);
-        tokio::spawn(run(Arc::clone(&self.shared), start, receiver, Vec::new()));
+        tokio::spawn(run(Arc::clone(&self.shared), start, receiver));
     }
 }
 
@@ -313,8 +313,8 @@ struct Session {
     /// While `session/load` replays the history Core already has: its updates aren't rows.
     loading: bool,
     queued: VecDeque<Turn>,
-    /// Whether the agent takes images in a prompt (`promptCapabilities.image`).
-    images: bool,
+    /// What the agent takes in a prompt besides text.
+    takes: Takes,
     /// Open permission requests: ask id → the agent's JSON-RPC id.
     asks: HashMap<String, Value>,
     /// `session/set_config_option` requests whose answer (the new settings) becomes a config update,
@@ -360,15 +360,14 @@ impl Session {
                 return Err(Stop::Switch(login, pending));
             }
             self.set_state(SessionState::Working);
-            let (blocks, attachments) = turn.blocks(self.images);
+            let (blocks, attachments, left_out) = turn.blocks(self.takes);
             let checkpoint = self.checkpoint().await;
             self.emit(Update::User {
                 text: turn.text.clone(),
                 attachments,
                 checkpoint,
             });
-            if !turn.images.is_empty() && !self.images {
-                let note = "This agent can't see images, so it gets the text only.";
+            if let Some(note) = left_out {
                 self.emit(Update::Acp(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": note } })));
             }
             let mut blocks = blocks;

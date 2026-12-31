@@ -13,7 +13,7 @@ use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
 use crate::models::{Project, ProjectRepo, Session, SessionRepo, State};
-use crate::{logins, project_repos, session_decisions};
+use crate::{logins, project_repos, session_attachments, session_decisions};
 
 /// A session to create, already validated.
 pub struct NewSession {
@@ -21,6 +21,8 @@ pub struct NewSession {
     pub project: Project,
     pub agent: String,
     pub prompt: String,
+    /// The images and files sent with it, already checked (`session_attachments::check`).
+    pub attachments: Vec<serde_json::Value>,
     /// The pasted parts of `prompt`, as the app marked them, and whether it saw the rest typed
     /// (`brain::prompts::keep`).
     pub pasted: Option<Vec<Vec<u64>>>,
@@ -136,6 +138,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
             prompt: new.prompt.clone(),
         })
         .await?;
+        session_attachments::keep(&session.id, &new.attachments).await?;
         event_log::append("session.created", &session.id, session.to_api()).await?;
         Ok(session)
     })
@@ -247,6 +250,7 @@ async fn start_frame(session: &Session) -> laravel::Result<(Down, Vec<String>)> 
         branch: session.branch.clone(),
         base: session.base.clone(),
         prompt: session.prompt.clone(),
+        attachments: session_attachments::kept(&session.id).await?,
         mode: session.mode.clone(),
         model: session.model.clone(),
         env: Default::default(),

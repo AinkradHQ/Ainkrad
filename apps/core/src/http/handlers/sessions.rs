@@ -16,6 +16,8 @@ pub struct NewSession {
     agent: String,
     #[validate(required, max_length(100000))]
     prompt: String,
+    /// Images and files sent with it, checked in `store` (`session_attachments::check`).
+    attachments: Option<Vec<serde_json::Value>>,
     /// The parts of `prompt` that were pasted, not typed: a list of `[start, end)` in characters.
     #[validate(max_items(100))]
     pasted: Option<Vec<Vec<u64>>>,
@@ -182,10 +184,13 @@ pub async fn store(
         },
         None => None,
     };
+    let attachments = input.attachments.unwrap_or_default();
+    crate::session_attachments::check(&attachments)?;
     let session = sessions::create(sessions::NewSession {
         project,
         agent: input.agent,
         prompt: input.prompt,
+        attachments,
         pasted: input.pasted,
         typed: input.typed.unwrap_or(false),
         runner_id: input.runner_id,

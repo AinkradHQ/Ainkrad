@@ -79,6 +79,7 @@ fn limited(
         branch: None,
         base: "HEAD".into(),
         prompt: "Go".into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),

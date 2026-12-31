@@ -9,7 +9,7 @@ use ainkrad_protocol::link::{Resume, SessionStart};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::turn::{instructions, mode_ids};
+use super::turn::{Takes, instructions, mode_ids};
 use super::{Command, Session, Shared, Stop};
 use crate::acp::Agent;
 use crate::outbox::Meta;
@@ -108,7 +108,7 @@ impl Session {
             meta,
             loading: false,
             queued: VecDeque::new(),
-            images: false,
+            takes: Takes::default(),
             asks: HashMap::new(),
             config_requests: HashMap::new(),
             redactor,
@@ -128,7 +128,11 @@ impl Session {
                 .call("authenticate", json!({ "methodId": method }))
                 .await?;
         }
-        session.images = init["agentCapabilities"]["promptCapabilities"]["image"] == true;
+        let takes = &init["agentCapabilities"]["promptCapabilities"];
+        session.takes = Takes {
+            images: takes["image"] == true,
+            files: takes["embeddedContext"] == true,
+        };
         // Claude Code signs every commit "Co-Authored-By: Claude" and every PR "Generated with
         // Claude Code": the work is the person's, so both go (Claude's adapter passes these SDK
         // settings through; other agents ignore `_meta.claudeCode`).
