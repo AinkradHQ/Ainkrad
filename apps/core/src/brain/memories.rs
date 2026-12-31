@@ -2,7 +2,8 @@
 //! person saves one (in an app, with the CLI, by typing "remember: …" in a session, see
 //! [`super::remember`], or by keeping one the Brain proposed, see [`super::suggest`]), and a
 //! change keeps what was there before, so every one can be undone.
-//! [`super::recheck`] keeps them correct after that.
+//! [`super::recheck`] keeps them correct after that, [`super::brief`] and [`super::remind`]
+//! tell them to sessions.
 
 use std::collections::HashMap;
 
@@ -17,18 +18,14 @@ use crate::http::errors::problem;
 
 /// The most characters a memory's sentence or its reason holds.
 pub(super) const LONGEST: usize = 500;
-/// About one page: the most words of memories a session is told.
-const PAGE: u64 = 600;
-/// What every brief starts with: whose notes these are, and that Ainkrad does the remembering.
-const INTRO: &str = "Notes from Ainkrad, kept for the person you are working for. Follow them unless they tell you otherwise in this session. Ainkrad keeps what they ask to be remembered: a prompt that is only one line, \"remember: …\", is saved for them, so don't write it to a file or to a memory of your own.";
-
+/// A memory that isn't deleted.
 #[derive(db::FromRow)]
-struct Row {
-    id: String,
+pub(super) struct Row {
+    pub id: String,
     kind: String,
-    body: String,
-    why: Option<String>,
-    project_id: Option<String>,
+    pub body: String,
+    pub why: Option<String>,
+    pub project_id: Option<String>,
     via: String,
     source_session_id: Option<String>,
     source_title: Option<String>,
@@ -36,8 +33,11 @@ struct Row {
     given: i64,
     last_given_at: Option<Timestamp>,
     confirmed: i64,
-    recheck_file: Option<String>,
-    recheck_at: Option<Timestamp>,
+    /// The sessions with a prompt it was told with ([`super::remind`]).
+    matched: i64,
+    pub recheck_file: Option<String>,
+    pub recheck_at: Option<Timestamp>,
+    archived_at: Option<Timestamp>,
     /// The memory for every project it is told in place of, while that one is kept.
     instead_of: Option<String>,
     instead_of_body: Option<String>,
@@ -89,7 +89,8 @@ async fn active() -> laravel::Result<Vec<Row>> {
     let kinds = MemoryKind::ALL.map(MemoryKind::as_str).join(",");
     db::query!(
         "SELECT m.id, m.kind, m.body, m.why, m.project_id, m.via, s.id AS source_session_id, s.title AS source_title,
-                m.source_seq, m.given, m.last_given_at, m.confirmed, m.recheck_file, m.recheck_at,
+                m.source_seq, m.given, m.last_given_at, m.confirmed, m.recheck_file, m.recheck_at, m.archived_at,
+                (SELECT count(*) FROM brain_matches b WHERE b.memory_id = m.id AND b.matched_at IS NOT NULL) AS matched,
                 o.id AS instead_of, o.body AS instead_of_body, m.created_at, m.updated_at
          FROM memories m LEFT JOIN sessions s ON s.id = m.source_session_id AND s.deleted_at IS NULL
               LEFT JOIN projects p ON p.id = m.project_id
@@ -103,8 +104,15 @@ async fn active() -> laravel::Result<Vec<Row>> {
     .await
 }
 
-/// The first `most` memories a session in `project` is told, in that order: each one's id and
-/// sentence.
+/// The memories sessions are told, in that order: [`active`] without the archived ones.
+pub(super) async fn live() -> laravel::Result<Vec<Row>> {
+    let mut rows = active().await?;
+    rows.retain(|row| row.archived_at.is_none());
+    Ok(rows)
+}
+
+/// The first `most` memories kept for a session in `project`, in the order it is told them:
+/// each one's id and sentence. With the archived ones: said again, one comes back.
 pub(super) async fn kept(project: &str, most: usize) -> laravel::Result<Vec<(String, String)>> {
     let rows = active().await?;
     Ok(applying(&rows, Some(project))
@@ -116,7 +124,10 @@ pub(super) async fn kept(project: &str, most: usize) -> laravel::Result<Vec<(Str
 /// The memories of `rows` that apply to a session in `project` (or in none), in their order:
 /// those for every project first, without the ones a memory of the project is told in place
 /// of, then the project's own.
-fn applying<'a>(rows: &'a [Row], project: Option<&'a str>) -> impl Iterator<Item = &'a Row> {
+pub(super) fn applying<'a>(
+    rows: &'a [Row],
+    project: Option<&'a str>,
+) -> impl Iterator<Item = &'a Row> {
     let own = move |row: &&Row| project.is_some() && row.project_id.as_deref() == project;
     let replaced: Vec<&str> = (rows.iter().filter(own))
         .filter_map(|row| row.instead_of.as_deref())
@@ -191,6 +202,8 @@ fn shown(row: Row, history: Vec<api::MemoryVersion>) -> Option<api::Memory> {
         given: row.given as u64,
         last_given_at: row.last_given_at,
         confirmed: row.confirmed as u64,
+        matched: row.matched as u64,
+        archived_at: row.archived_at,
         recheck: (row.recheck_file.zip(row.recheck_at))
             .map(|(file, at)| api::MemoryRecheck { file, at }),
         instead_of: row.instead_of_body,
@@ -266,6 +279,35 @@ async fn set_deleted(id: &str, deleted: bool) -> laravel::Result<()> {
     )
     .update()
     .await?;
+    Ok(())
+}
+
+/// Archives the memory `id`: no session is told it until the person stands by it again
+/// ([`super::recheck::confirm`]) or takes the change back. Nothing for one archived or gone.
+pub(super) async fn archive(id: &str) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        let archived = db::query!(
+            "UPDATE memories SET archived_at = now() WHERE id = {id} AND archived_at IS NULL AND deleted_at IS NULL"
+        )
+        .update()
+        .await?;
+        if archived > 0 {
+            logged(id, "archive", None).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Brings the memory `id` back from the archive, with the sessions it must go unmatched in
+/// counted from none again.
+async fn restore(id: &str) -> laravel::Result<()> {
+    db::query!("UPDATE memories SET archived_at = NULL WHERE id = {id}")
+        .update()
+        .await?;
+    db::query!("DELETE FROM brain_matches WHERE memory_id = {id} AND matched_at IS NULL")
+        .update()
+        .await?;
     Ok(())
 }
 
@@ -408,6 +450,7 @@ pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
         match made.change.as_str() {
             "add" => set_deleted(id, true).await?,
             "delete" => set_deleted(id, false).await?,
+            "archive" => restore(id).await?,
             _ => write(id, &serde_json::from_str(&made.before)?, true).await?,
         }
         db::query!("UPDATE memory_changes SET undone_at = now() WHERE id = {change}")
@@ -417,83 +460,4 @@ pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
     })
     .await
     .map_err(twice)
-}
-
-/// What a session in `project` (or in none) is told before its first prompt, and the memories
-/// in it. The person's rules for every project come first, then the project's own, until the
-/// page is full.
-async fn page(project: Option<&str>) -> laravel::Result<(api::Brief, Vec<String>)> {
-    let rows = active().await?;
-    let (mut text, mut words, mut left_out) = (INTRO.to_owned(), 0, 0);
-    let mut ids = Vec::new();
-    let mut heading = None;
-    for row in applying(&rows, project) {
-        // One that needs a recheck is told with what changed and when, not as a fact.
-        let dated = (row.recheck_file.as_ref().zip(row.recheck_at)).map(|(file, at)| {
-            let day = at.strftime("%Y-%m-%d");
-            format!("({file} was changed on {day}, after this was noted. Check this still holds before you rely on it.) ")
-        });
-        let why = (row.why.as_ref()).map(|why| format!(" Why: {why}"));
-        let line = format!(
-            "- {}{}{}",
-            dated.unwrap_or_default(),
-            row.body,
-            why.unwrap_or_default()
-        );
-        let more = line.split_whitespace().count() as u64 - 1;
-        if words + more > PAGE {
-            left_out += 1;
-            continue;
-        }
-        let under = match row.project_id {
-            None => "How they want things done, in every project:",
-            Some(_) => "About this project:",
-        };
-        if heading != Some(under) {
-            text.push_str(&format!("\n\n{under}"));
-            heading = Some(under);
-        }
-        text.push_str(&format!("\n{line}"));
-        words += more;
-        ids.push(row.id.clone());
-    }
-    let brief = api::Brief {
-        text,
-        memories: ids.len() as u64,
-        left_out,
-        words,
-        page: PAGE,
-    };
-    Ok((brief, ids))
-}
-
-/// What a session in `project` is told before its first prompt.
-pub async fn brief(project: Option<&str>) -> laravel::Result<api::Brief> {
-    Ok(page(project).await?.0)
-}
-
-/// What a session that starts in `project` is told, and the memories in it for [`given`]. A
-/// failure is logged and the session starts without: its start never waits on the Brain.
-pub async fn told(project: &str) -> (Option<String>, Vec<String>) {
-    match page(Some(project)).await {
-        Ok((brief, ids)) => (Some(brief.text), ids),
-        Err(error) => {
-            tracing::warn!(%error, "couldn't read what a session is told");
-            (None, Vec::new())
-        }
-    }
-}
-
-/// Counts the memories `ids` as told to one more session. A failure is logged: the session has
-/// started either way.
-pub async fn given(ids: &[String]) {
-    let ids = ids.join(",");
-    let counted = db::query!(
-        "UPDATE memories SET given = given + 1, last_given_at = now() WHERE id = ANY(string_to_array({ids}, ','))"
-    )
-    .update()
-    .await;
-    if let Err(error) = counted {
-        tracing::warn!(%error, "couldn't count the memories a session was told");
-    }
 }

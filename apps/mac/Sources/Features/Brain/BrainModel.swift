@@ -251,15 +251,20 @@ final class BrainModel {
         change(memory.id, .init(body: version.body, why: version.why ?? ""), says: "Restored")
     }
 
-    /// Says a memory that needs a recheck still holds: AI Sessions are told it as a fact again.
+    /// Says a memory that needs a recheck or was archived still holds: AI Sessions are told it as a fact again.
     func stillHolds(_ memory: BrainMemory) {
-        guard memory.recheck != nil else { return }
+        guard memory.standsToConfirm else { return }
+        let archived = memory.archivedAt != nil
         send("Couldn't confirm the memory") { core in
             let held = try await core.call {
                 try await $0.confirmMemory(path: .init(id: memory.id)).ok.body.json
             }
             self.stores.memories.upsert(held)
-            self.showToast(ToastItem("Confirmed. AI Sessions are told it as a fact again."))
+            self.showToast(
+                ToastItem(
+                    archived
+                        ? "Brought back. AI Sessions are told it again."
+                        : "Confirmed. AI Sessions are told it as a fact again."))
         }
     }
 

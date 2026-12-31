@@ -224,6 +224,13 @@ pub struct Memory {
     pub last_given_at: Option<Timestamp>,
     /// How often the person said it again, or said it still holds.
     pub confirmed: u64,
+    /// How many sessions had a prompt it was told with, because it bore on what was asked.
+    #[serde(default)]
+    pub matched: u64,
+    /// Set once it is archived: no session is told it. One the Brain proposed is archived when it
+    /// bore on no prompt of many sessions; standing by it brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<Timestamp>,
     /// Set while it waits for the person to look at it again; sessions are told it with its date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recheck: Option<MemoryRecheck>,

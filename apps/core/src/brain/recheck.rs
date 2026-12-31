@@ -143,13 +143,14 @@ pub(super) async fn stale(session: &str, rows: &[SessionUpdateRow]) -> laravel::
     Ok(())
 }
 
-/// Counts that the person stands by the memory `id`. `looked`: they said so of this memory
-/// itself, which ends its recheck and dates it now; saying its sentence again in a session
-/// doesn't. 404 for one that is gone.
+/// Counts that the person stands by the memory `id`, which brings an archived one back.
+/// `looked`: they said so of this memory itself, which ends its recheck and dates it now;
+/// saying its sentence again in a session doesn't. 404 for one that is gone.
 pub async fn confirm(id: &str, looked: bool) -> laravel::Result<api::Memory> {
     db::transaction(async |_| {
         db::query!(
             "UPDATE memories SET confirmed = confirmed + 1,
+                    archived_at = NULL,
                     recheck_file = CASE WHEN {looked} THEN NULL ELSE recheck_file END,
                     recheck_at = CASE WHEN {looked} THEN NULL ELSE recheck_at END,
                     updated_at = CASE WHEN {looked} THEN clock_timestamp() ELSE updated_at END

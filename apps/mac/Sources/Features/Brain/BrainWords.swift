@@ -50,9 +50,11 @@ enum BrainWords {
     }
 
     /// "Rule · You said it in “Fix the login redirect” · 12 Dec"; for one that needs a recheck, what put it in
-    /// doubt: "Fact · compose.yaml changed 30 Dec".
+    /// doubt: "Fact · compose.yaml changed 30 Dec"; for an archived one, since when: "Fact · Not told since 30 Dec".
     static func line(of memory: BrainMemory) -> String {
-        let rest = memory.recheck.map { ["\($0.file) changed \(day($0.at))"] }
+        let rest =
+            memory.archivedAt.map { ["Not told since \(day($0))"] }
+            ?? memory.recheck.map { ["\($0.file) changed \(day($0.at))"] }
         return ([name(memory.kind)] + (rest ?? [source(of: memory), day(memory.createdAt)])).joined(separator: " · ")
     }
 
@@ -63,6 +65,24 @@ enum BrainWords {
     static func doubt(_ recheck: BrainMemory.RecheckPayload) -> String {
         "An AI Session changed \(recheck.file) on \(day(recheck.at)). "
             + "Until you confirm or edit this, AI Sessions are told it with its date, not as a fact."
+    }
+
+    /// The state of a memory Ainkrad proposed that no prompt needed.
+    static let archived = "Archived"
+
+    /// Why it was archived, and how it comes back.
+    static func faded(_ day: Date) -> String {
+        "No prompt needed it in 30 AI Sessions, so since \(Self.day(day)) no AI Session is told it. "
+            + "Bring it back to have them told it again."
+    }
+
+    /// "Brought up with a prompt in 3 sessions.", once a prompt needed it.
+    static func matched(_ memory: BrainMemory) -> String? {
+        switch memory.matched ?? 0 {
+        case 0: nil
+        case 1: "Brought up with a prompt in 1 session."
+        default: "Brought up with a prompt in \(memory.matched ?? 0) sessions."
+        }
     }
 
     /// "You said it again or confirmed it 2 times.", once the person stood by it: Core counts both together.
@@ -104,4 +124,9 @@ enum BrainWords {
 
     /// Where a memory applies, as the person reads it.
     static let everywhere = "Everywhere"
+}
+
+extension BrainMemory {
+    /// It waits for the person to stand by it: an agent's change put it in doubt, or it was archived.
+    var standsToConfirm: Bool { recheck != nil || archivedAt != nil }
 }

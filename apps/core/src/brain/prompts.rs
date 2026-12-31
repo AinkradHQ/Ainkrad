@@ -15,21 +15,23 @@ pub(super) fn hash(text: &str) -> String {
 }
 
 /// Remembers a prompt on its way to `session_id`, and which parts of it were pasted, as the app
-/// marked them. A machine sends the prompt back word for word, so Core keeps the marks itself,
+/// marked them; `None` from a sender that marks nothing (the CLI), whose text may hold pasted
+/// words all the same, so nothing of it is saved without the person (`suggest`). A machine sends the prompt back word for word, so Core keeps the marks itself,
 /// by the prompt's hash, and a machine needs to know nothing of them. A prompt with nothing
 /// pasted is kept too: its hash is how Core knows a `user` row a machine reports as one it sent
 /// itself (see [`claim`]). They stay with the session: the same prompt sent again (a message
 /// tried again) is split the same way, and may save its "remember: …" again. Failing to keep
 /// them is logged and never fails the prompt: it then counts as typed, and saves no memory.
-pub async fn keep(session_id: &str, text: &str, ranges: &[Vec<u64>]) {
+pub async fn keep(session_id: &str, text: &str, ranges: Option<&[Vec<u64>]>) {
+    let marked = ranges.is_some();
     // Anything that isn't a `[start, end)` pair marks nothing.
-    let ranges: Vec<[u64; 2]> = (ranges.iter())
+    let ranges: Vec<[u64; 2]> = (ranges.unwrap_or_default().iter())
         .filter_map(|range| range.as_slice().try_into().ok())
         .collect();
     let (hash, ranges) = (hash(text), serde_json::json!(ranges).to_string());
     let kept = db::query!(
-        "INSERT INTO brain_prompts (session_id, hash, ranges) VALUES ({session_id}, {hash}, {ranges}::jsonb)
-         ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges, remembered_at = NULL"
+        "INSERT INTO brain_prompts (session_id, hash, ranges, marked) VALUES ({session_id}, {hash}, {ranges}::jsonb, {marked})
+         ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges, marked = EXCLUDED.marked, remembered_at = NULL"
     )
     .statement()
     .await;

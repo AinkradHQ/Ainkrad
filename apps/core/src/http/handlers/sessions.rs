@@ -184,7 +184,7 @@ pub async fn store(
         project,
         agent: input.agent,
         prompt: input.prompt,
-        pasted: input.pasted.unwrap_or_default(),
+        pasted: input.pasted,
         runner_id: input.runner_id,
         branch: input.branch,
         mode: input.mode,

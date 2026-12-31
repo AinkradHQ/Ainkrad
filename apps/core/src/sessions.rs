@@ -22,7 +22,7 @@ pub struct NewSession {
     pub agent: String,
     pub prompt: String,
     /// The pasted parts of `prompt`, as the app marked them (`brain::prompts::keep`).
-    pub pasted: Vec<Vec<u64>>,
+    pub pasted: Option<Vec<Vec<u64>>>,
     pub runner_id: Option<String>,
     pub branch: Option<String>,
     pub mode: Option<String>,
@@ -130,7 +130,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
     })
     .await?;
     // Before its start goes out: the machine reports the prompt back, and Core must know it then.
-    crate::brain::prompts::keep(&session.id, &session.prompt, &new.pasted).await;
+    crate::brain::prompts::keep(&session.id, &session.prompt, new.pasted.as_deref()).await;
     // Put to the person: it stays `starting` until they answer ([`decided`]).
     if !(account_waits || machine_waits) {
         start(&hub, &session).await?;
@@ -143,7 +143,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
 pub(crate) async fn start(hub: &Hub, session: &Session) -> laravel::Result<()> {
     let (frame, told) = start_frame(session).await?;
     hub.send(&session.runner_id, frame).await;
-    crate::brain::memories::given(&told).await;
+    crate::brain::brief::given(&told).await;
     Ok(())
 }
 
@@ -206,7 +206,7 @@ pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
 /// tells the agent, for `memories::given`.
 async fn start_frame(session: &Session) -> laravel::Result<(Down, Vec<String>)> {
     let login = start_login(session).await?;
-    let (brief, told) = crate::brain::memories::told(&session.project_id).await;
+    let (brief, told) = crate::brain::brief::told(&session.project_id).await;
     // Each repo's owner, the first repo's first: repos of different owners each get a token.
     let owners: Vec<String> = (session.repos.0.iter())
         .filter_map(|repo| crate::github::github_repo(&repo.url))

@@ -8,6 +8,7 @@
 //! Privacy rule: the record is the owner's own words and their agents' answers. Never log a row's
 //! body or a search query; log session ids only.
 
+pub mod brief;
 mod lasting;
 pub mod meaning;
 pub mod memories;
@@ -15,6 +16,7 @@ pub mod prompts;
 pub mod recheck;
 pub mod record;
 pub mod remember;
+pub mod remind;
 pub mod search;
 pub mod suggest;
 pub mod writer;

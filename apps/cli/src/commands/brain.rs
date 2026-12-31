@@ -98,14 +98,19 @@ pub fn memories(json: bool) -> Result<()> {
                 Some(recheck) => format!("{told} (needs a recheck: {} changed)", recheck.file),
                 None => told,
             };
+            let told = match memory.archived_at {
+                Some(_) => format!("{told} (archived: no prompt needed it)"),
+                None => told,
+            };
             vec![
                 place,
                 memory.kind.as_str().to_owned(),
                 memory.given.to_string(),
+                memory.matched.to_string(),
                 told,
             ]
         });
-        table(&["FOR", "KIND", "GIVEN", "MEMORY"], rows)
+        table(&["FOR", "KIND", "GIVEN", "USED", "MEMORY"], rows)
     });
     Ok(())
 }

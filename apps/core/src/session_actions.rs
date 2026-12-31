@@ -26,6 +26,16 @@ pub async fn prompt(
         "This session isn't waiting for a prompt.",
     )?;
     check_images(&attachments)?;
+    // The memories that bear on it, for the agent to hear at the start of the turn. Not for a
+    // machine that is away: the prompt is refused below, and should be at once.
+    let hub = laravel::resolve::<Hub>().await?;
+    if hub.online(&session.runner_id)
+        && let Some(text) = crate::brain::remind::pick(&session, &text).await
+    {
+        let session_id = session.id.clone().into();
+        hub.send(&session.runner_id, Down::SessionTell { session_id, text })
+            .await;
+    }
     let frame = Down::SessionPrompt {
         session_id: session.id.clone().into(),
         text,

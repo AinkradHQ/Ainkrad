@@ -1252,6 +1252,12 @@ paths:
       operationId: promptSession
       tags: [Sessions]
       summary: Send the next user turn
+      description: |
+        With a writer set (`GET /brain/writer`), it picks the memories of the session's project that clearly
+        bear on the prompt, three at most and for most prompts none, and the agent hears them at the start of
+        the turn; each is told once a session. The prompt and those memories are what the writer is given,
+        secrets masked. The pick is given four seconds; the prompt goes without it after that. A prompt of
+        fewer than five words isn't picked for, and neither is the prompt a session starts with.
       requestBody:
         required: true
         content:
@@ -2485,7 +2491,10 @@ paths:
         decisions, facts, the newest first. Deleted memories, and those of a deleted project, are left out.
         `history` is what a memory said before each change of its words, newest first. `recheck` is set
         while a fact or a decision needs one: an agent changed a file it names (as far as Core sees: the
-        files agents change with their edit tools in AI Sessions).
+        files agents change with their edit tools in AI Sessions). `matched` counts the sessions that had a
+        prompt it was told with (`POST /sessions/{id}/prompt`). `archived_at` is set on a memory no session is
+        told any more: one the Brain proposed (`via` suggested) that the person never stood by, once 30
+        sessions were offered it for their prompts and none needed it. Confirming it brings it back.
       responses:
         "200":
           description: OK
@@ -2619,7 +2628,7 @@ paths:
       operationId: confirmMemory
       tags: [Brain]
       summary: Say a memory still holds
-      description: "Counts in its `confirmed`, ends its `recheck` and dates it now (`updated_at`). Nothing to undo."
+      description: "Counts in its `confirmed`, ends its `recheck`, dates it now (`updated_at`) and brings it back from the archive (`archived_at`). Nothing to undo."
       responses:
         "200":
           description: The memory as it is now
@@ -2666,8 +2675,12 @@ paths:
         (`via` suggested), or the new words of the memory of that project it `replaces`. Skipped, the same lesson is not proposed
         again; neither is one whose memory the person deleted. Said again while it is a memory, the writer is
         given that memory: nothing is proposed when it says the same, a replacement when the words change it.
-        Nothing is saved before the answer: `brain.keep` can't be set to `act`, and while it is set to `watch`
-        the turns wait. A turn that was itself saved as a memory is not looked at. A suggestion nobody answers in
+        Nothing is saved before the answer while `brain.keep` is on `suggest`, and while it is on `watch`
+        the turns wait. Once its evidence lets it be set to `act`, a lesson that is the person's words alone
+        is saved at once: typed in a prompt whose sender marks what was pasted (`pasted` sent, even empty) and
+        not a `correction`, which only the agent's message explains; the writer is then not given that
+        message. Every other lesson still waits for the answer. One save in ten is put to the person after
+        the fact (`asked` spot): `skip` takes the memory back and ends the suggestion as `skipped`. A turn that was itself saved as a memory is not looked at. A suggestion nobody answers in
         14 days is taken back, and so is one whose project is deleted. Listed are
         those that wait, then those that ended in the last 30 days (`state`), each newest first, 200 at most: a
         decision names its suggestion for as long as it is shown. The `suggestion.changed` event says the list
@@ -2830,8 +2843,7 @@ paths:
       tags: [Decisions]
       summary: Set how much a kind of decision may do without the person
       description: |
-        `act` is refused (422) until the kind's evidence is `ready`, and always for a kind that only asks
-        (`brain.keep`). Core takes an acting kind back to `suggest` by
+        `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
         itself when its rules change or a check leaves its evidence short, and says why in `back`.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, example: session.machine }
@@ -3785,8 +3797,10 @@ components:
         The parts of the prompt that were pasted and not typed, as `[start, end)` pairs of character positions
         (Unicode scalar values, from 0) in the prompt as sent. Core keeps them so the Brain's record holds what was
         pasted (someone else's words, a log, code) apart from what the person wrote: only typed text can become a
-        rule. Left out, the whole prompt counts as typed. A pair that isn't two numbers, or ends before it starts,
-        marks nothing; one that reaches past the text marks up to its end.
+        rule. Left out, the whole prompt counts as typed, and as sent by a client that marks nothing: no
+        lesson from it is saved without the person (`GET /brain/suggestions`). A client that marks pasted text
+        sends the list with every prompt, empty when nothing was pasted. A pair that isn't two numbers, or ends
+        before it starts, marks nothing; one that reaches past the text marks up to its end.
       items:
         type: array
         minItems: 2
@@ -3847,6 +3861,8 @@ components:
         given: { type: integer, format: int64, description: "How many sessions were told it" }
         last_given_at: { type: string, format: date-time }
         confirmed: { type: integer, format: int64, description: "How often the person stood by it: said it again in a session, or confirmed it (POST /brain/memories/{id}/confirm)" }
+        matched: { type: integer, format: int64, description: "How many sessions had a prompt it was told with, because it bore on what was asked" }
+        archived_at: { type: string, format: date-time, description: "Set once it is archived: no session is told it until the person stands by it again" }
         recheck:
           type: object
           required: [file, at]

@@ -138,7 +138,7 @@ final class SessionsModel {
         let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let pasted = draft.prompt.pasted.ranges(in: prompt)
         let body = Operations.CreateSession.Input.Body.JsonPayload(
-            projectId: project.id, agent: agent, prompt: prompt, pasted: pasted.isEmpty ? nil : pasted,
+            projectId: project.id, agent: agent, prompt: prompt, pasted: pasted,
             runnerId: runner, branch: nil, mode: mode, model: model
         ).withSettings(defaults).pinned(to: login)
         await send { core throws(CoreError) in
@@ -208,7 +208,7 @@ final class SessionsModel {
         let images = message.images.isEmpty ? nil : message.images.map(\.payload)
         let pasted = message.pasted.ranges(in: message.text)
         let body = Operations.PromptSession.Input.Body.JsonPayload(
-            text: message.text, attachments: images, pasted: pasted.isEmpty ? nil : pasted)
+            text: message.text, attachments: images, pasted: pasted)
         await send(queued: queued) { core throws(CoreError) in
             _ = try await core.call { try await $0.promptSession(path: .init(id: id), body: .json(body)).accepted }
             if clearsDraft {

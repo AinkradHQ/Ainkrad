@@ -145,11 +145,7 @@ private struct WaitingCard: View {
         if shown {
             WhyLine(decision: decision)
         } else {
-            Text(
-                decision.asked == .spot
-                    ? "Ainkrad already acted. Its pick shows after you answer."
-                    : "Ainkrad has a pick. It shows after you answer."
-            )
+            Text(DecisionWords.unshown(decision))
             .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
         }
     }
