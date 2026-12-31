@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{Before, Kind, Made, trust};
 use crate::hub::Hub;
 use crate::models::{Device, Level, Session, State};
+use crate::session_updates;
 
 /// The kind.
 pub const KIND: Kind = Kind {
@@ -172,8 +173,9 @@ async fn facts(
     })
 }
 
-/// Sessions of this kind of task that started below the agent's strongest tier, stayed there
-/// and finished a turn, since the last one of the kind that got stuck: a pick the person
+/// Sessions of this kind of task that started below the agent's strongest tier, are still on
+/// that model and finished a turn the agent ended by itself, since the last one of the kind
+/// that got stuck: a pick the person
 /// changed doesn't count, and one stuck session means the kind has to prove itself again.
 async fn proven(agent: &str, shape: &str) -> laravel::Result<u32> {
     #[derive(db::FromRow)]
@@ -186,7 +188,10 @@ async fn proven(agent: &str, shape: &str) -> laravel::Result<u32> {
         "SELECT chosen, facts FROM decisions
          WHERE kind = {kind} AND NOT open AND chosen IS NOT NULL AND correct IS DISTINCT FROM false
            AND facts->>'agent' = {agent} AND facts->>'shape' = {shape} AND facts->>'stuck_on' IS NULL
-           AND subject IN (SELECT id FROM sessions WHERE state IN ('waiting', 'ended'))
+           AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = decisions.subject AND s.model = decisions.chosen)
+           AND EXISTS (SELECT 1 FROM session_updates u
+                       WHERE u.session_id = decisions.subject AND u.kind = 'turn_end'
+                         AND u.data->>'stop_reason' = 'end_turn' AND u.data->>'error' IS NULL)
            AND created_at > coalesce((SELECT max(created_at) FROM decisions
                                       WHERE kind = {kind} AND facts->>'agent' = {agent}
                                         AND facts->>'shape' = {shape}
@@ -283,54 +288,72 @@ pub async fn after_failure(session: &Session) {
 }
 
 async fn unstick(session: &Session) -> laravel::Result<()> {
-    if !matches!(session.state, State::Working | State::Asking) || !stuck(&session.id).await? {
-        return Ok(());
-    }
-    let Some(machine) = Device::find(&session.runner_id).await? else {
-        return Ok(());
-    };
-    let offered = (machine.to_runner(true).agents.into_iter())
-        .find(|agent| agent.id == session.agent)
-        .map(|agent| agent.models)
-        .unwrap_or_default();
-    let Some(on) =
-        (session.model.clone()).or_else(|| offered.first().map(|model| model.id.clone()))
-    else {
-        return Ok(());
-    };
-    let facts = facts(&session.agent, &offered, &session.prompt, Some(&on)).await?;
-    let ranking = decide(&facts);
-    // Already on the strongest, or already moved off this one: nothing new to say.
-    let Some(to) = ranking.chosen.clone() else {
-        return Ok(());
-    };
-    // A model the person chose stays, whatever the kind may do. It is recorded all the same:
-    // its kind of task didn't go well on that model.
-    let level = match trust::level(&KIND).await {
-        _ if session.model_pinned => Level::Watch,
-        level => level,
-    };
     let hub = laravel::resolve::<Hub>().await?;
-    // Nothing is recorded for a move that can't be sent: the next failed step tries again.
-    if level == Level::Act && !hub.online(&session.runner_id) {
-        return Ok(());
-    }
-    super::record(Made {
-        kind: &KIND,
-        subject: Some(&session.id),
-        level,
-        decider: "rules",
-        pick: Some(to.clone()),
-        can_wait: false,
-        facts: &facts,
-        ranking: &ranking,
-        before: (level == Level::Watch).then(|| Before::of(Ok(Some(on.as_str())))),
+    db::transaction(async |_| {
+        // The session as it is now, and held: since these rows came in the person may have set
+        // its model or ended it, and another run of failures may already have moved it.
+        let session = session_updates::locked(&session.id).await?;
+        if !matches!(session.state, State::Working | State::Asking) || !stuck(&session.id).await? {
+            return Ok(());
+        }
+        let Some(machine) = Device::find(&session.runner_id).await? else {
+            return Ok(());
+        };
+        let offered = (machine.to_runner(true).agents.into_iter())
+            .find(|agent| agent.id == session.agent)
+            .map(|agent| agent.models)
+            .unwrap_or_default();
+        let Some(on) =
+            (session.model.clone()).or_else(|| offered.first().map(|model| model.id.clone()))
+        else {
+            return Ok(());
+        };
+        let facts = facts(&session.agent, &offered, &session.prompt, Some(&on)).await?;
+        let ranking = decide(&facts);
+        // Already on the strongest, or already moved off this one: nothing new to say.
+        let Some(to) = ranking.chosen.clone() else {
+            return Ok(());
+        };
+        let level = trust::level(&KIND).await;
+        let made = Made {
+            kind: &KIND,
+            subject: Some(&session.id),
+            level,
+            decider: "rules",
+            pick: Some(to.clone()),
+            can_wait: false,
+            facts: &facts,
+            ranking: &ranking,
+            before: (level == Level::Watch).then(|| Before::of(Ok(Some(on.as_str())))),
+        };
+        // A model the person chose stays, whatever the kind may do. That it got stuck is
+        // recorded as their choice beside the rules' pick: its kind of task didn't go well there.
+        if session.model_pinned {
+            let stays = Ranking {
+                chosen: Some(on.clone()),
+                blocked: None,
+                candidates: ranking.candidates.clone(),
+            };
+            super::record(Made {
+                decider: "human",
+                ranking: &stays,
+                before: None,
+                ..made
+            })
+            .await;
+            return Ok(());
+        }
+        // Nothing is recorded for a move that can't be sent: the next failed step tries again.
+        if level == Level::Act && !hub.online(&session.runner_id) {
+            return Ok(());
+        }
+        super::record(made).await;
+        if level == Level::Act {
+            set(&hub, session, to).await?;
+        }
+        Ok(())
     })
-    .await;
-    if level == Level::Act {
-        set(&hub, session.clone(), to).await?;
-    }
-    Ok(())
+    .await
 }
 
 /// Whether the session's last [`STUCK`] finished steps all failed, and it was not already
@@ -383,7 +406,7 @@ async fn set(hub: &Hub, mut session: Session, to: String) -> laravel::Result<()>
     if !hub.send(&session.runner_id, frame).await {
         return Ok(());
     }
-    // What a later start of it carries: the session stays on the stronger model.
+    // Kept: the session is on the stronger model now.
     update!(session { model: Some(to) }).await?;
     Ok(())
 }

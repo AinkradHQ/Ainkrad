@@ -322,6 +322,14 @@ async fn a_session_that_took_something_in_from_outside_is_theirs_alone(app: Appl
         stopped(&app, &token, &other).await == "outside"
     })
     .await;
+
+    // A web search some agents report as a tool of no known kind: given something to search
+    // for, it brings text in all the same.
+    let third = start(&app, &mut machine, &token, json!({})).await;
+    let search = json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call", "toolCallId": "s1", "kind": "other",
+        "title": "websearch", "rawInput": { "query": "rate limit headers" } } });
+    said(&mut machine, &third, 1, &[search]).await;
+    assert_eq!(stopped(&app, &token, &third).await, "outside");
 }
 
 #[laravel::test]

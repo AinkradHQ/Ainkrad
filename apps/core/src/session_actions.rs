@@ -97,7 +97,7 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
     if (ask.as_ref())
         .is_some_and(|ask| ask.ask_id == ask_id && permission::lets_in(ask, &option_id))
     {
-        permission::took_in(&id).await;
+        permission::took_in(&id).await?;
     }
     reply(session, ask_id, option_id.clone()).await?;
     if let Some(ask) = ask {
@@ -172,20 +172,25 @@ pub async fn answer_if_allowed(session: Session, new: bool) -> laravel::Result<(
     let Some(ask) = session_state::pending(&session.pending_ask) else {
         return Ok(());
     };
-    let option = match allowed_option(&session.allow.0, &ask) {
-        Some(option) => {
-            if permission::takes_in(&ask) {
-                permission::took_in(&session.id).await;
-            }
-            Some(option)
+    let id = session.id.clone();
+    if let Some(option) = allowed_option(&session.allow.0, &ask) {
+        if permission::takes_in(&ask) {
+            permission::took_in(&id).await?;
         }
-        None if new => permission::pick(&session, &ask).await,
-        None => None,
-    };
-    match option {
-        Some(option_id) => reply(session, ask.ask_id, option_id).await,
-        None => Ok(()),
+        return reply(session, ask.ask_id, option).await;
     }
+    let picked = match new {
+        true => permission::pick(&session, &ask).await,
+        false => None,
+    };
+    let Some(option) = picked else {
+        return Ok(());
+    };
+    let sent = reply(session, ask.ask_id.clone(), option).await;
+    if sent.is_err() {
+        permission::unsent(&id, &ask.ask_id).await;
+    }
+    sent
 }
 
 /// The ask's `allow_once` option, if its tool call's kind is in one of the lanes in `allow`.
@@ -239,27 +244,31 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
     .await
 }
 
-/// Changes one of the agent's settings, like its model. A model the person sets is theirs: a
-/// later start carries it, and Auto never moves it.
-pub async fn set_config(mut session: Session, id: String, value: String) -> laravel::Result<()> {
+/// Changes one of the agent's settings, like its model. A model the person sets is theirs:
+/// Core keeps it for the session, and Auto never moves it.
+pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
     check(&session, Action::Mode, "This session is over.")?;
-    send(
-        &session,
-        Down::SessionConfig {
-            session_id: session.id.clone().into(),
-            config_id: id.clone(),
-            value: value.clone(),
-        },
-    )
-    .await?;
-    if id == "model" {
-        update!(session {
-            model: Some(value),
+    let theirs = (id == "model").then(|| value.clone());
+    let frame = Down::SessionConfig {
+        session_id: session.id.clone().into(),
+        config_id: id,
+        value,
+    };
+    let Some(model) = theirs else {
+        return send(&session, frame).await;
+    };
+    // Kept and sent with the session held, as Auto moves a stuck one: whichever comes second
+    // sees the other, so Auto never sends its model after theirs.
+    db::transaction(async |_| {
+        let mut held = session_updates::locked(&session.id).await?;
+        update!(held {
+            model: Some(model),
             model_pinned: true,
         })
         .await?;
-    }
-    Ok(())
+        send(&held, frame).await
+    })
+    .await
 }
 
 /// Ends the session at once; the machine hears now, or on its next hello.

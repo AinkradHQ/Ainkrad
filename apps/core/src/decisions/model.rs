@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use ainkrad_protocol::api;
+use ainkrad_protocol::{Timestamp, api};
 use ainkrad_redact::Redactor;
 use laravel::db;
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,9 @@ struct Given {
     decider: String,
     live: bool,
     tried: Option<api::Tally>,
+    /// Since when the kind has this decider as it is now: what it answered before, as another
+    /// model or at another address, isn't its record.
+    since: Option<Timestamp>,
 }
 
 fn key(kind: &Kind) -> String {
@@ -144,6 +147,8 @@ pub async fn set(kind: &Kind, id: Option<&str>, live: bool) -> laravel::Result<(
         decider: id.to_owned(),
         live: false,
         tried: same.as_ref().and_then(|given| given.tried),
+        since: (same.as_ref().and_then(|given| given.since))
+            .or_else(|| Some(laravel::now().timestamp())),
     };
     if live {
         deciders::allowed_today().await?;
@@ -214,13 +219,13 @@ pub async fn describe(kind: &Kind) -> laravel::Result<Option<api::KindModel>> {
         }));
     };
     let (id, decider, yes) = (kind.id, &given.decider, asks.yes);
-    // Only what it answered as the model it is now: another model's record isn't its own.
+    let since = given.since.unwrap_or(Timestamp::UNIX_EPOCH);
     let agreed = db::query!(
         "SELECT count(*) AS of,
                 count(*) FILTER (WHERE ((facts->'model'->>'yes')::int >= 500) = (answer = {yes})) AS right
          FROM decisions
          WHERE kind = {id} AND facts->'model'->>'id' = {decider} AND answer IS NOT NULL
-           AND facts->'model'->>'model' = (SELECT model FROM deciders WHERE id = {decider})"
+           AND created_at >= {since}"
     )
     .select_one_as::<Agreed>()
     .await?;
@@ -252,6 +257,7 @@ pub async fn replaced(id: &str) -> laravel::Result<()> {
         };
         let was_live = std::mem::take(&mut given.live);
         given.tried = None;
+        given.since = Some(laravel::now().timestamp());
         give(kind, Some(&given)).await?;
         match was_live {
             true => trust::restart(kind, "Its model changed.").await?,

@@ -58,9 +58,10 @@ pub async fn read() -> Away {
 }
 
 async fn stored() -> laravel::Result<Away> {
-    Ok((settings::get(KEY).await?)
-        .and_then(|stored| serde_json::from_value(stored).ok())
-        .unwrap_or_default())
+    Ok(match settings::get(KEY).await? {
+        Some(stored) => serde_json::from_value(stored)?,
+        None => Away::default(),
+    })
 }
 
 /// Changes Away. Turning it on keeps since when; turning it off forgets who did. One change at
