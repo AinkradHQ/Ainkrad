@@ -272,8 +272,14 @@ private struct SessionDefaults: View {
                     .frame(width: SettingsControl.width)
                 } else {
                     CoreSelect(
-                        nil, selection: offered($ownModel, in: reported.models),
-                        options: reported.models.map { CoreSelectOption($0.id, $0.name) }, accessibilityLabel: "Model"
+                        nil,
+                        // "" is Auto: also what a stored model the agent no longer offers falls back to.
+                        selection: Binding(
+                            get: { reported.models.contains { $0.id == ownModel } ? ownModel : "" },
+                            set: { ownModel = $0 }),
+                        options: [CoreSelectOption("", ModelChoice.standard.title, note: ModelChoice.autoNote)]
+                            + reported.models.map { CoreSelectOption($0.id, $0.name) },
+                        accessibilityLabel: "Model"
                     )
                     .frame(width: SettingsControl.width)
                 }

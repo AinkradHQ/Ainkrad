@@ -6,7 +6,7 @@ import SwiftUI
 enum ShellShortcut: String, CaseIterable, Sendable {
     case goTo, newSession, newSessionAdvanced, newProject, addMachine, newTerminal, newTerminalAdvanced, addHost,
         settings
-    case keyboardShortcuts
+    case keyboardShortcuts, away
     case goDesktop, goSessions, goProjects, goMachines, goTerminals, goHosts, goLore, goDecisions, goBrain
     case showMachines, showRunning, showNotifications, showCore
     case newWindow, closeWindow, nextWindow, previousWindow, cycleWidth, fullScreen, overview
@@ -51,7 +51,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
     var group: Group {
         switch self {
         case .goTo, .newSession, .newSessionAdvanced, .newProject, .addMachine, .newTerminal, .newTerminalAdvanced,
-            .addHost, .settings, .keyboardShortcuts:
+            .addHost, .settings, .keyboardShortcuts, .away:
             .anywhere
         case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore, .goDecisions,
             .goBrain:
@@ -77,6 +77,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .addHost: "Add Host…"
         case .settings: "Settings…"
         case .keyboardShortcuts: "Keyboard Shortcuts"
+        case .away: "I’m Away"
         case .goDesktop: Route.home.title
         case .goSessions: Route.sessions.title
         case .goProjects: Route.projects.title
@@ -117,6 +118,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
             "plus"
         case .settings: Route.settings.symbol
         case .keyboardShortcuts: "keyboard"
+        case .away: "figure.walk.departure"
         case .goDesktop: Route.home.symbol
         case .goSessions, .showRunning: Route.sessions.symbol
         case .goProjects: Route.projects.symbol
@@ -189,6 +191,8 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .addHost: KeyCombo("h", [.command, .control])
         case .settings: KeyCombo(",")
         case .keyboardShortcuts: KeyCombo("/")
+        // ⌥⌘ as Decisions' own keys (Find, Pause Autonomy), but anywhere: leaving is said on the way out.
+        case .away: KeyCombo("a", [.command, .option])
         // Each app by its first letter, as Finder's Go menu does (⇧⌘D Desktop, ⇧⌘A Applications).
         case .goDesktop: KeyCombo("d", [.command, .shift])
         case .goSessions: KeyCombo("a", [.command, .shift])
