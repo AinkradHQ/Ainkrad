@@ -7,6 +7,7 @@ use laravel::db;
 use laravel::model::update;
 
 use crate::brain::remind;
+use crate::decisions::permission;
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -86,8 +87,27 @@ fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Answers the open permission request.
+/// The person answers the open permission request.
 pub async fn answer(session: Session, ask_id: String, option_id: String) -> laravel::Result<()> {
+    let (id, ask) = (
+        session.id.clone(),
+        session_state::pending(&session.pending_ask),
+    );
+    // Before the agent goes on: what it reads next may ask for an edit at once.
+    if (ask.as_ref())
+        .is_some_and(|ask| ask.ask_id == ask_id && permission::lets_in(ask, &option_id))
+    {
+        permission::took_in(&id).await?;
+    }
+    reply(session, ask_id, option_id.clone()).await?;
+    if let Some(ask) = ask {
+        permission::answered(&id, &ask, &option_id).await;
+    }
+    Ok(())
+}
+
+/// Sends the answer to the open permission request.
+pub async fn reply(session: Session, ask_id: String, option_id: String) -> laravel::Result<()> {
     check(
         &session,
         Action::Answer,
@@ -142,18 +162,35 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
 }
 
 /// Answers the open ask at once with its `allow_once` option, as a person would, when the
-/// session allows its tool's kind. Other asks stay open.
-pub async fn answer_if_allowed(session: Session) -> laravel::Result<()> {
+/// session allows its tool's kind. An ask that just came in (`new`) and isn't allowed that way
+/// is decided about ([`permission`]): for a person who is away it may be answered too. Other
+/// asks stay open.
+pub async fn answer_if_allowed(session: Session, new: bool) -> laravel::Result<()> {
     if session.state != State::Asking {
         return Ok(());
     }
     let Some(ask) = session_state::pending(&session.pending_ask) else {
         return Ok(());
     };
-    match allowed_option(&session.allow.0, &ask) {
-        Some(option_id) => answer(session, ask.ask_id, option_id).await,
-        None => Ok(()),
+    let id = session.id.clone();
+    if let Some(option) = allowed_option(&session.allow.0, &ask) {
+        if permission::takes_in(&ask) {
+            permission::took_in(&id).await?;
+        }
+        return reply(session, ask.ask_id, option).await;
     }
+    let picked = match new {
+        true => permission::pick(&session, &ask).await,
+        false => None,
+    };
+    let Some(option) = picked else {
+        return Ok(());
+    };
+    let sent = reply(session, ask.ask_id.clone(), option).await;
+    if sent.is_err() {
+        permission::unsent(&id, &ask.ask_id).await;
+    }
+    sent
 }
 
 /// The ask's `allow_once` option, if its tool call's kind is in one of the lanes in `allow`.

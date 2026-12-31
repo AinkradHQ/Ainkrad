@@ -6,10 +6,12 @@
 //! stops what it records: a failure is logged and the choice stands.
 
 pub mod account;
+pub mod away;
 pub mod deciders;
 pub mod keep;
 pub mod machine;
 pub mod model;
+pub mod permission;
 pub mod session_model;
 pub mod trust;
 
@@ -46,10 +48,11 @@ pub struct Kind {
 }
 
 /// Every kind Core decides.
-pub const KINDS: [&Kind; 4] = [
+pub const KINDS: [&Kind; 5] = [
     &machine::KIND,
     &account::KIND,
     &session_model::KIND,
+    &permission::KIND,
     &keep::KIND,
 ];
 
@@ -127,8 +130,18 @@ impl<F> Made<'_, F> {
 }
 
 /// Writes a decision to the record and tells the apps. True: it was put to the person, and
-/// what it is for waits for their answer ([`answer`]).
+/// what it is for waits for their answer ([`answer`]). One that can't be written is logged and
+/// doesn't wait: what it is for goes on as the pick says.
 pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
+    let kind = made.kind.id;
+    try_record(made).await.unwrap_or_else(|error| {
+        tracing::error!(kind, %error, "couldn't record a decision");
+        false
+    })
+}
+
+/// [`record`], for a pick that must not be acted on unless it is on the record.
+pub async fn try_record<F: Serialize>(made: Made<'_, F>) -> laravel::Result<bool> {
     let agrees = made
         .before
         .as_ref()
@@ -141,7 +154,7 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
         );
     }
     let asked = made.ask();
-    let saved = db::transaction(async |_| {
+    db::transaction(async |_| {
         let decision = create!(Decision {
             id: String::from(DecisionId::generate()),
             kind: made.kind.id,
@@ -165,14 +178,8 @@ pub async fn record<F: Serialize>(made: Made<'_, F>) -> bool {
         .await?;
         event_log::append("decision.made", &decision.id, decision.to_api()).await
     })
-    .await;
-    match saved {
-        Ok(_) => asked.is_some_and(Ask::holds),
-        Err(error) => {
-            tracing::error!(kind = made.kind.id, %error, "couldn't record a decision");
-            false
-        }
-    }
+    .await?;
+    Ok(asked.is_some_and(Ask::holds))
 }
 
 /// Records the person's answer to an open decision. One they were shown the pick for is
@@ -251,6 +258,24 @@ pub async fn close(subject: &str) -> laravel::Result<()> {
         .filter(Decision::subject.eq(subject) & Decision::open.eq(true))
         .get()
         .await?;
+    shut(open).await
+}
+
+/// Closes the open decisions of `kind` that hold something of `subject`: it stopped waiting.
+pub async fn close_held(kind: &Kind, subject: &str) -> laravel::Result<()> {
+    let open = Decision::query()
+        .filter(
+            Decision::kind.eq(kind.id)
+                & Decision::subject.eq(subject)
+                & Decision::open.eq(true)
+                & Decision::asked.ne(Ask::Spot),
+        )
+        .get()
+        .await?;
+    shut(open).await
+}
+
+async fn shut(open: Vec<Decision>) -> laravel::Result<()> {
     for mut decision in open {
         update!(decision { open: false }).await?;
         event_log::append("decision.answered", &decision.id, decision.to_api()).await?;

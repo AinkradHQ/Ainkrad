@@ -143,6 +143,8 @@ impl Session {
                 }
                 let ask_id = format!("ask-{}", self.shared.outbox.next_seq(&self.id));
                 let mut tool_call = msg["params"]["toolCall"].clone();
+                // Read from the step as the agent sent it, before its paths are shortened.
+                let edits_inside = readonly::edits_inside(&tool_call, &self.root);
                 self.redactor.json(&mut tool_call);
                 relative(&mut tool_call, &self.root);
                 let options = msg["params"]["options"]
@@ -160,6 +162,7 @@ impl Session {
                     ask_id,
                     tool_call,
                     options,
+                    edits_inside,
                 }));
                 // What hello reports: Core keeps the open question only for `asking`.
                 self.set_state(SessionState::Asking);
