@@ -86,7 +86,8 @@ struct DecisionsSettings: View {
     /// "37 questions today · $0.01", once Core said.
     private static func used(_ autonomy: Autonomy?) -> String {
         guard let autonomy else { return "How much they may be asked in a day" }
-        return "\(autonomy.asked) questions today · \(ModelWords.money(autonomy.spentUsd))"
+        let questions = autonomy.asked == 1 ? "1 question" : "\(autonomy.asked) questions"
+        return "\(questions) today · \(ModelWords.money(autonomy.spentUsd))"
     }
 
     /// One of Core's values as a choice among `values`, saved when picked.

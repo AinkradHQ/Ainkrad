@@ -38,7 +38,7 @@ struct AskDock: View {
                 Spacer(minLength: 0)
             }
             content
-            if let pick { PickLine(pick: pick) }
+            if let pick, picked { PickLine(pick: pick) }
             // Side by side with full titles, then short ones, then one per line: four plan choices were cut to
             // "De…", "Allo…" in a narrow pane (2026-12-26 live pass).
             ViewThatFits(in: .horizontal) {
@@ -54,6 +54,15 @@ struct AskDock: View {
         .transition(.opacity.combined(with: .offset(y: Space.s2)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(question)
+    }
+
+    /// Only an edit or a command has a pick to show: Core's rules speak of nothing else, and a plan or a question
+    /// is the person's own.
+    private var picked: Bool {
+        switch ask.kind {
+        case .execute, .edit, .delete, .move: true
+        default: false
+        }
     }
 
     /// Ainkrad's pick for the request, with its reason. It only says: the person answers.

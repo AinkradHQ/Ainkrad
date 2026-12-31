@@ -58,10 +58,18 @@ enum AwayWords {
         let waits =
             waiting == 0
             ? "Nothing waits for you." : "\(waiting) \(waiting == 1 ? "waits" : "wait") for you, held until you answer."
-        let kind = model.kinds.first { $0.id == DecisionWords.permission }
-        guard kind?.level == .act, model.autonomy?.awayEdits == true, model.paused != true else {
-            return "Nothing is answered for you yet: Permission requests has to act first. \(waits)"
-        }
+        let acts = model.kinds.first { $0.id == DecisionWords.permission }?.level == .act
+        let why: String? =
+            if model.paused == true {
+                "autonomy is paused"
+            } else if !acts {
+                "Permission requests has to act first"
+            } else if model.autonomy?.awayEdits != true {
+                "answering edits is turned off in Settings"
+            } else {
+                nil
+            }
+        if let why { return "Nothing is answered for you: \(why). \(waits)" }
         return "Ainkrad allows edits inside a session’s folder for you. Everything else waits. \(waits)"
     }
 
@@ -110,7 +118,7 @@ extension DecisionsModel {
             try? await Task.sleep(for: .seconds(autonomy?.away == true ? 3 : 20))
             guard let autonomy, let anyInput = CGEventType(rawValue: ~0) else { continue }
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
-            if let away = IdleRule.change(autonomy, idle: idle) { setAway(away, by: .idle) }
+            if let away = IdleRule.change(autonomy, idle: idle) { await idled(away) }
         }
     }
 }

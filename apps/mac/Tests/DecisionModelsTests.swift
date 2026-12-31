@@ -135,6 +135,52 @@ struct DecisionModelsTests: DecisionModelFixtures {
         // has no request left.
         #expect(DecisionWords.pick(for: "s1", in: [request("e", asked: .suggest, open: true)]) == nil)
         #expect(DecisionWords.pick(for: "s1", in: [request("a", level: .act)]) == nil)
+        // The newest decision is the open request's: an older command nobody answered is not this edit's pick.
+        let behind = [request("command", minutesAgo: 6), request("edit", minutesAgo: 1, asked: .suggest, open: true)]
+        #expect(DecisionWords.pick(for: "s1", in: behind) == nil)
+    }
+
+    @Test func whatAinkradAllowedStaysWhatHappenedAfterACheck() {
+        let line = { (decision: CoreDecision) in
+            String(DecisionWords.line(decision, subject: "Refactor the importer").characters)
+        }
+        #expect(line(request("a", level: .act)) == "Allowed an edit by Refactor the importer while you were away")
+        #expect(
+            line(request("a", level: .act, asked: .spot, answer: "wait"))
+                == "Allowed an edit by Refactor the importer while you were away", "a check doesn’t undo it")
+        #expect(line(request("a", answer: "wait")) == "You said no to a request of Refactor the importer")
+        // And a spot check of one still counts as answered while away.
+        let away = modelsModel(decisions: [request("a", level: .act, asked: .spot, answer: "allow")])
+        #expect(away.answered(during: AwayStretch(since: now.addingTimeInterval(-600), until: now)) == 1)
+    }
+
+    @Test func aModelsTestAndKeyGoWithWhatWasTested() {
+        var draft = ModelDraft(catalog[0])
+        #expect(draft.keyKept, "the saved key is this address’s")
+        draft.test = .init(ok: true, ms: 120)
+        draft.name = "Harbor"
+        #expect(draft.test != nil, "a name changes nothing about the model")
+        draft.address = "https://api.harbor.example/v2/decisions"
+        #expect(draft.test == nil && !draft.keyKept, "another address: untested, and Core drops its key")
+        #expect(!ModelDraft().keyKept && !ModelDraft(catalog[1]).keyKept)
+    }
+
+    @Test func awaySaysWhyNothingIsAnsweredYet() {
+        let model = modelsModel(autonomy(away: true, by: .you))
+        var paused = autonomy(away: true, by: .you)
+        paused.paused = true
+        model.took(paused)
+        #expect(AwayWords.now(in: model).hasPrefix("Nothing is answered for you: autonomy is paused."))
+        var noEdits = autonomy(away: true, by: .you)
+        noEdits.awayEdits = false
+        model.took(noEdits)
+        #expect(
+            AwayWords.now(in: model).hasPrefix(
+                "Nothing is answered for you: answering edits is turned off in Settings."))
+        model.tab = .trust
+        model.side = .models
+        model.tab = .forYou
+        #expect(model.side == .trust, "the models left the view with their tab")
     }
 
     @Test func onlyADecisionThatActedUnaskedCanBeCheckedAfterwards() {
@@ -176,6 +222,8 @@ struct DecisionModelShotsTests: DecisionModelFixtures {
                 try await draw(DecisionsScreen(), trust, "models-trust", width: width, night: night)
             }
             let none = DecisionsModel(stores: stores(decisions: [])) { nil }
+            none.stores.decisionModels.load([])
+            none.took(autonomy())
             none.side = .models
             try await draw(DecisionsScreen(), none, "models-empty", width: 1400, night: night)
 

@@ -175,21 +175,26 @@ struct AinkradMacApp: App {
         }
         #endif
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
-        account.onSignedOut = { [settingsModel] in settingsModel.thisMac.left() }
+        let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
+        decisions.showToast = { [shell] toast in shell.toast = toast }
+        account.onSignedOut = { [settingsModel, decisions] in
+            settingsModel.thisMac.left()
+            decisions.left()
+        }
         let updates = UpdatesModel(stores: account.stores) { [account] in account.connection }
         updates.showToast = { [shell] toast in shell.toast = toast }
         // Back after Core restarted (an update it ran on its own, or a rollback): what it says now.
-        account.stores.onLink = { [weak account, updates] up in
+        account.stores.onLink = { [weak account, updates, decisions] up in
             Task {
                 await account?.linked(up)
-                if up { await updates.linkUp() }
+                guard up else { return }
+                await updates.linkUp()
+                await decisions.load()
             }
         }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif
-        let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
-        decisions.showToast = { [shell] toast in shell.toast = toast }
         shell.toggleAway = { [decisions] in decisions.toggleAway() }
         shell.addDecisionModel = { [decisions] in
             guard decisions.side == .models, decisions.editing == nil else { return false }

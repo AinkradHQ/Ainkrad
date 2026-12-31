@@ -15,7 +15,9 @@ struct ModelCatalog: View {
                 symbol: "sparkles", title: "No models yet",
                 line: "Ainkrad’s rules decide alone. A decision model can take the calls that rules are bad at, like "
                     + "what is worth keeping. It is only recorded until you let it decide.",
-                primary: CoreAction("Add Model…") { model.editing = ModelDraft() }, framed: false)
+                primary: CoreAction("Add Model…") { model.editing = ModelDraft() }, framed: false
+            )
+            .environment(\.coreKeycap, ShellShortcut.newSession.keys)
         } else {
             VStack(alignment: .leading, spacing: Space.s3) {
                 VStack(spacing: Space.half) { ForEach(model.models) { ModelRow(decider: $0) } }
@@ -193,9 +195,10 @@ struct ModelSheet: View {
                 field(
                     CoreSecureField(
                         "Key",
-                        placeholder: draft.keySet
+                        placeholder: draft.keyKept
                             ? "Saved. Type a new one to replace it" : "Leave empty if it needs none", text: $draft.key),
-                    hint: "Kept encrypted on your Core and never shown again.")
+                    hint: "Kept encrypted on your Core and never shown again. A key is saved for one address: "
+                        + "change the address and it is asked for again.")
                 if let problem = draft.problem {
                     CoreFieldError(problem)
                 } else if let test = draft.test {
@@ -207,6 +210,8 @@ struct ModelSheet: View {
                         tone: test.ok ? .positive : .caution)
                 }
             }
+            // Not while it is saved or tested: the answer would be about a model the fields no longer show.
+            .disabled(model.asking)
         } footer: {
             if draft.model != nil {
                 // Short: four buttons share the row, and the confirmation names the model.
@@ -276,7 +281,7 @@ struct DecideSheet: View {
         } footer: {
             if failed == nil {
                 CoreDialogFooter(
-                    cancel: CoreAction("Keep Recording", key: .cancel) { model.deciding = nil },
+                    cancel: CoreAction("Keep Recording", key: .cancel, enabled: !model.asking) { model.deciding = nil },
                     primary: CoreAction("Try It and Let It Decide", key: .primary) { model.letDecide() },
                     busy: model.asking)
             } else {

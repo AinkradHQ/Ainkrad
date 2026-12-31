@@ -8,7 +8,7 @@ import Observation
 @MainActor @Observable
 final class DecisionsModel {
     let stores: CoreStores
-    @ObservationIgnored private let connection: @MainActor () -> CoreConnection?
+    @ObservationIgnored let connection: @MainActor () -> CoreConnection?
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
 
     /// How far Core may go by itself: paused, away, the day's limits for models. Nil until Core said.
@@ -36,11 +36,16 @@ final class DecisionsModel {
     /// A blind answer just given: it stays in view to show whether Ainkrad picked the same.
     private(set) var revealed: CoreDecision?
     /// The narrow layout's tab.
-    var tab = DecisionsTab.forYou
+    var tab = DecisionsTab.forYou {
+        // The models are out of view with the Trust tab: ⌘N is a new session again.
+        didSet { if tab != .trust { side = .trust } }
+    }
     /// The search field has the cursor: its own Esc clears it.
     @ObservationIgnored var searching = false
     /// The decisions whose answer is on its way to Core.
     @ObservationIgnored private var answering: Set<String> = []
+    /// How often Core's word on autonomy came in, so a slower read never replaces a newer one.
+    @ObservationIgnored private var takes = 0
 
     /// Acting is paused everywhere. Nil until Core said.
     var paused: Bool? { autonomy?.paused }
@@ -61,7 +66,7 @@ final class DecisionsModel {
     /// once its sentence is loaded: it is never answered unseen.
     var waiting: [CoreDecision] {
         let open = stores.decisions.records
-            .filter { $0.open && ($0.kind != DecisionWords.keep || suggestion(of: $0) != nil) }
+            .filter { $0.open && DecisionWords.shows($0, in: stores) }
             .sorted { $0.at < $1.at }
         return (revealed.map { [$0] } ?? []) + open
     }
@@ -119,12 +124,28 @@ final class DecisionsModel {
     /// Reads how far Core may go by itself.
     func load() async {
         guard let connection = connection() else { return }
-        if let autonomy = try? await connection.call({ try await $0.getAutonomy().ok.body.json }) { took(autonomy) }
+        // Core said something newer while this was on its way: that stays. A read is not news itself, so two
+        // reads at once both count.
+        let before = takes
+        if let autonomy = try? await connection.call({ try await $0.getAutonomy().ok.body.json }), takes == before {
+            took(autonomy)
+            takes = before
+        }
+    }
+
+    /// Signed out: what that Core said about autonomy is no one's any more.
+    func left() {
+        (autonomy, back) = (nil, nil)
+        takes += 1
     }
 
     /// Core's events the stores don't keep.
     func heard(_ event: Event) {
         if event.kind == "autonomy.changed", let autonomy = try? event.data(as: Autonomy.self) { took(autonomy) }
+        // A model was asked: the day's use moved, and Core only says so when a limit is changed.
+        if event.kind == "decision.made", (try? event.data(as: CoreDecision.self))?.model != nil {
+            Task { await load() }
+        }
     }
 
     /// Core's word on autonomy. Coming back from Away opens the summary of what happened meanwhile.
@@ -133,6 +154,7 @@ final class DecisionsModel {
             back = AwayStretch(since: since, until: now)
         }
         autonomy = next
+        takes += 1
     }
 
     /// Sends the person's choice. A blind answer stays in view until [`dismiss`].

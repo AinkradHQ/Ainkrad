@@ -199,13 +199,16 @@ enum DecisionWords {
                 + name
         }
         if decision.kind == permission {
+            // What Ainkrad allowed stays what happened, whatever a check of it said afterwards.
+            let allowed =
+                decision.level == .act && decision.chosen == allow
+                && (decision.answer == nil || decision.asked == .spot)
             let words =
                 switch decision.answer {
+                case _ where allowed: ("Allowed an edit by ", " while you were away")
                 // They answered it themselves, here or in its session.
                 case allow?: ("You allowed a request of ", "")
                 case _?: ("You said no to a request of ", "")
-                case nil where decision.level == .act && decision.chosen == allow:
-                    ("Allowed an edit by ", " while you were away")
                 case nil: ("Left a request of ", " for you")
                 }
             return AttributedString(words.0) + name + AttributedString(words.1)
@@ -285,17 +288,22 @@ enum DecisionWords {
     }
 
     /// Ainkrad's pick for the request `session` waits on, when it may show: the newest decision about one of its
-    /// requests that nobody answered. A request put to the person as a decision stays hidden, as in Waiting: their
-    /// answer is what checks the pick. So this is a command's.
+    /// requests, while nobody answered it. A request put to the person as a decision stays hidden, as in Waiting:
+    /// their answer is what checks the pick. So this is a command's.
     // ponytail: a decision doesn't name its request. Core records one per request under the session's lock, so the
-    // newest unanswered one is the open request's; a request Core couldn't record shows the one before. Core would
-    // have to send the request's id with the decision to close that.
+    // newest one is the open request's; a request Core couldn't record shows the one before while that one is
+    // unanswered. Core would have to send the request's id with the decision to close that.
     static func pick(for session: String, in decisions: [CoreDecision]) -> CoreDecision? {
-        decisions.filter {
-            $0.kind == permission && $0.subject == session && $0.answer == nil && !$0.open && $0.level == .suggest
-                && $0.pick != nil
+        let newest = decisions.filter { $0.kind == permission && $0.subject == session }.max { $0.at < $1.at }
+        guard let newest, newest.answer == nil, !newest.open, newest.level == .suggest, newest.pick != nil else {
+            return nil
         }
-        .max { $0.at < $1.at }
+        return newest
+    }
+
+    /// A lesson shows once its sentence is loaded: it is never asked about unseen.
+    @MainActor static func shows(_ decision: CoreDecision, in stores: CoreStores) -> Bool {
+        decision.kind != keep || decision.subject.flatMap { stores.suggestions[$0] } != nil
     }
 
     /// The pick's reason, beside a session's request.

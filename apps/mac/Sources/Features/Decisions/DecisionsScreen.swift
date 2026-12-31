@@ -45,6 +45,8 @@ struct DecisionsScreen: View {
                 .padding(Space.s6)
                 .frame(width: proxy.size.width, alignment: .topLeading)
             }
+            // Narrowed onto Waiting and Recent: the models left the view, as when their tab is left.
+            .onChange(of: wide, initial: true) { if !wide, model.tab != .trust { model.side = .trust } }
         }
         .focusable()
         .focusEffectDisabled()
@@ -77,7 +79,10 @@ struct DecisionsScreen: View {
         .background { keys }
         .onChange(of: findFocused) { model.searching = findFocused }
         .coreModal(item: $model.promoting) { kind in PromoteSheet(kind: kind) }
-        .coreModal(item: $model.deciding) { kind in DecideSheet(kind: kind) }
+        // The sheet stays while Core tries the model: the try goes on, and it would decide behind a closed sheet.
+        .coreModal(item: Binding(get: { model.deciding }, set: { if !model.asking { model.deciding = $0 } })) { kind in
+            DecideSheet(kind: kind)
+        }
         .coreModal(item: $model.editing) { draft in
             // The sheet edits the model's own draft: Test fills its result in while it stays open.
             ModelSheet(draft: Binding(get: { model.editing ?? draft }, set: { model.editing = $0 }))

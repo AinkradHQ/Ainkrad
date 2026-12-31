@@ -66,8 +66,11 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     /// A decision that starts waiting rings once. A session's permission request rings as that session needing
     /// the person, so it is left out here.
     private func checkDecisions() {
-        guard stores.decisions.loaded else { return }
-        let waiting = stores.decisions.records.filter { $0.open && $0.kind != DecisionWords.permission }
+        // Both, before the first look: a lesson that already waited isn't new once its sentence arrives.
+        guard stores.decisions.loaded, stores.suggestions.loaded else { return }
+        let waiting = stores.decisions.records.filter {
+            $0.open && $0.kind != DecisionWords.permission && DecisionWords.shows($0, in: stores)
+        }
         defer { seenWaiting = Set(waiting.map(\.id)) }
         guard let seenWaiting, Prefs.Alert.decisionWaits.isOn(defaults), !isShowingDecisions() else { return }
         for decision in waiting where !seenWaiting.contains(decision.id) {

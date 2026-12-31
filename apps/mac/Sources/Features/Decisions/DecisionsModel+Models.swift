@@ -7,12 +7,13 @@ struct ModelDraft: Identifiable {
     /// The model it changes; nil adds one.
     var model: String?
     var name = ""
-    var shape = Components.Schemas.DeciderShape.state
-    var address = ""
-    var version = ""
-    var key = ""
-    var keySet = false
-    /// What its last test said.
+    var shape = Components.Schemas.DeciderShape.state { didSet { test = nil } }
+    var address = "" { didSet { test = nil } }
+    var version = "" { didSet { test = nil } }
+    var key = "" { didSet { test = nil } }
+    /// The address Core holds a key for. Core drops the key when the address changes: it was that address's.
+    private var keyAt: String?
+    /// What its last test said, while it is still the model that was tested.
     var test: Components.Schemas.DeciderTest?
     /// Why Core refused to save it.
     var problem: String?
@@ -24,7 +25,17 @@ struct ModelDraft: Identifiable {
 
     init(_ model: DecisionModel) {
         self.model = model.id
-        (name, shape, address, version, keySet) = (model.name, model.shape, model.address, model.model, model.keySet)
+        (name, shape, address, version) = (model.name, model.shape, model.address, model.model)
+        keyAt = model.keySet ? model.address : nil
+    }
+
+    /// The saved key still goes with the address in the field.
+    var keyKept: Bool { keyAt == address }
+
+    /// Core holds the draft as `model` now: its key is saved, so the field is empty again.
+    fileprivate mutating func saved(as model: DecisionModel) {
+        (self.model, key, problem) = (model.id, "", nil)
+        keyAt = model.keySet ? model.address : nil
     }
 
     var complete: Bool { ![name, address, version].contains { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
@@ -53,6 +64,7 @@ extension DecisionsModel {
     /// with the answer. A model can only be tested as Core holds it, so Test saves first.
     func saveModel(test: Bool) {
         guard let draft = editing, draft.complete, !asking else { return }
+        let sheet = draft.id
         asking = true
         send("Couldn't save the model") { core in
             let saved = try await core.call {
@@ -64,23 +76,33 @@ extension DecisionsModel {
             }
             self.stores.decisionModels.upsert(saved)
             guard test else {
-                self.editing = nil
+                self.edit(sheet) { $0 = nil }
                 self.showToast(ToastItem("\(saved.name): saved"))
                 return
             }
-            // The key is saved now: the field is empty again, as for any saved model.
-            self.editing?.model = saved.id
-            self.editing?.key = ""
-            self.editing?.keySet = saved.keySet
-            self.editing?.problem = nil
+            self.edit(sheet) { $0?.saved(as: saved) }
             let result = try await core.call { try await $0.testDecider(path: .init(id: saved.id)).ok.body.json }
-            self.editing?.test = result
+            self.edit(sheet) { $0?.test = result }
             await self.load()
         } failed: { why in
-            self.editing?.problem = why
+            // Its sheet was closed meanwhile: the person still hears what went wrong.
+            if !self.edit(sheet, { $0?.problem = why }) {
+                self.showToast(ToastItem("\(draft.name): \(why)", kind: .error))
+            }
         } finally: {
             self.asking = false
         }
+    }
+
+    /// Changes the sheet `sheet` while it is still the one open: a call that outlives its sheet says nothing to
+    /// the next one. False when it is gone.
+    @discardableResult
+    private func edit(_ sheet: UUID, _ change: (inout ModelDraft?) -> Void) -> Bool {
+        guard editing?.id == sheet else { return false }
+        var draft = editing
+        change(&draft)
+        editing = draft
+        return true
     }
 
     /// Takes the model in the sheet out of the catalog, and from every kind that has it.
@@ -119,7 +141,13 @@ extension DecisionsModel {
             self.showToast(
                 ToastItem(
                     "\(model.name) now decides for \(DecisionWords.name(of: kind.id, in: self.kinds)).\(tried)",
-                    action: .undo { self.onlyRecord(changed) }))
+                    action: .undo {
+                        // Only while it is still that model's: Undo never puts back one replaced since.
+                        guard let now = self.kinds.first(where: { $0.id == changed.id }),
+                            now.model?.decider == model.id
+                        else { return }
+                        self.onlyRecord(now)
+                    }))
             await self.load()
         } failed: { why in
             self.decideFailed = why
@@ -158,21 +186,14 @@ extension DecisionsModel {
 
     // MARK: Autonomy
 
-    /// Says the person is away, or back. `by` is who says so: the person, or this Mac after no key or pointer.
-    func setAway(_ away: Bool, by: Components.Schemas.AwayBy = .you) {
-        guard let autonomy, autonomy.away != away else { return }
+    /// "I'm Away" and "I'm Back", as the person's own switch.
+    func toggleAway() {
+        guard let autonomy else { return }
+        let away = !autonomy.away
         update(
-            .init(away: away, awayBy: away ? by : nil),
+            .init(away: away, awayBy: away ? .you : nil),
             failure: away ? "Couldn't turn Away on" : "Couldn't turn Away off"
         ) { _ in
-            // Idle turns it on without a word: the person is not there to read it. Back, they are told what
-            // happened wherever they are; Decisions keeps it in view.
-            guard by == .you else {
-                if !away, let back = self.back {
-                    self.showToast(ToastItem(AwayWords.back(back, in: self), kind: .info))
-                }
-                return
-            }
             self.showToast(
                 ToastItem(
                     away ? "Away: Ainkrad answers what your rules allow" : "Back: everything asks you again",
@@ -180,8 +201,18 @@ extension DecisionsModel {
         }
     }
 
-    /// "I'm Away" and "I'm Back", as the person's own switch.
-    func toggleAway() { setAway(autonomy?.away != true) }
+    /// This Mac says the person is away, or back, after no key or pointer. It waits for Core's answer, so the
+    /// next look at the idle time sees it, and says nothing when Core can't be reached: the look after tries again.
+    func idled(_ away: Bool) async {
+        guard let core = connection() else { return }
+        let change = Operations.UpdateAutonomy.Input.Body.JsonPayload(away: away, awayBy: away ? .idle : nil)
+        guard let next = try? await core.call({ try await $0.updateAutonomy(body: .json(change)).ok.body.json })
+        else { return }
+        took(next)
+        // Idle turns it on without a word: the person is not there to read it. Back, they are told what happened
+        // wherever they are; Decisions keeps it in view.
+        if !away, let back { showToast(ToastItem(AwayWords.back(back, in: self), kind: .info)) }
+    }
 
     /// Changes the day's limits for models or what Away may do; what is left out stays.
     func update(
@@ -199,8 +230,10 @@ extension DecisionsModel {
     /// the stretch's start is the only bound (both are Core's clock).
     func answered(during stretch: AwayStretch) -> Int {
         stores.decisions.records.count {
-            $0.kind == DecisionWords.permission && $0.level == .act && $0.decider != "human" && $0.asked == nil
-                && $0.chosen == DecisionWords.allow && $0.at >= stretch.since
+            // One in ten comes back to the person as a spot check: it was answered all the same.
+            $0.kind == DecisionWords.permission && $0.level == .act && $0.decider != "human"
+                && ($0.asked == nil || $0.asked == .spot) && $0.chosen == DecisionWords.allow
+                && $0.at >= stretch.since
         }
     }
 
