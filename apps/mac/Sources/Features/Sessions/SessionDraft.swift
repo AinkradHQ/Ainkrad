@@ -5,16 +5,19 @@ import Foundation
 /// back to a sensible one, so a person can just type and press Return.
 @MainActor
 struct SessionDraft {
-    var text = ""
-    /// Images and files that go with the first prompt.
-    var attachments: [Attachment] = []
+    /// The words, and what was pasted into them.
+    var prompt = PromptDraft()
+    var text: String {
+        get { prompt.text }
+        set { prompt.text = newValue }
+    }
     var project: String?
     /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?
     var agent: String?
     /// The mode picked, by the agent's own id; nil starts it in the agent's own first mode.
     var mode: String?
-    /// The model picked, by the agent's own id; nil starts it on the agent's default.
+    /// The model picked, by the agent's own id; "" is Auto (Core picks); nil follows Settings.
     var model: String?
     /// The account picked in the composer: "" is Auto, a login id pins it; nil follows Settings.
     var account: String?
@@ -70,8 +73,9 @@ struct SessionDraft {
     }
 
     /// The model it starts on: the one picked if the agent offers it, else Settings' default as the agent names it, else
-    /// nil (the agent's default).
+    /// nil (Auto: Core picks it, and may move the session to a stronger one).
     func startModel(in stores: CoreStores) -> String? {
+        if model == "" { return nil }
         let offered = models(in: stores)
         // As with the mode: the machine checks it against what the agent offers.
         let ok = { (id: String) in offered.isEmpty || offered.contains { $0.id == id } }
@@ -140,5 +144,22 @@ extension Operations.CreateSession.Input.Body.JsonPayload {
         body.model = body.model ?? draft.startModel(in: stores)
         body.loginId = body.loginId ?? draft.loginID(in: stores)
         return body
+    }
+
+    /// A failed session's last message, for a new one with its project, agent and machine, started as Settings
+    /// say. Nobody typed it here, and what was pasted into it is marked only in the failed session: all of it is
+    /// sent as marked.
+    @MainActor static func again(_ session: Session, _ text: String, defaults: UserDefaults, in stores: CoreStores)
+        -> Self
+    {
+        Self(
+            projectId: session.projectId, agent: session.agent, prompt: text,
+            pasted: PastedText.foreign(text).ranges(in: text), typed: false, runnerId: session.runnerId
+        )
+        .withSettings(defaults)
+        .withDefaults(
+            of: SessionDraft(
+                project: session.projectId, runner: session.runnerId, agent: session.agent, preset: .stored(defaults)),
+            in: stores)
     }
 }

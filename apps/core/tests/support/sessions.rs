@@ -35,6 +35,13 @@ pub async fn paired(app: &Application, kind: app::models::Kind) -> (String, Stri
 
 /// A machine's link that has said hello and read its welcome.
 pub async fn linked(app: &Application, token: &str) -> Socket {
+    // Ready to run what the tests start: Core picks only a machine with the agent ready.
+    let agents = serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }]);
+    linked_with(app, token, agents).await
+}
+
+/// A machine's link that reports `agents`, has said hello and read its welcome.
+pub async fn linked_with(app: &Application, token: &str, agents: Value) -> Socket {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/api/runner/link", listener.local_addr().unwrap());
     let router = app.clone().into_router();
@@ -47,8 +54,7 @@ pub async fn linked(app: &Application, token: &str) -> Socket {
     let hello = Up::Hello {
         version: "1".into(),
         platform: "linux-x64".into(),
-        // Ready to run what the tests start: Core picks only a machine with the agent ready.
-        agents: serde_json::from_value(serde_json::json!([{ "id": "claude", "name": "Claude Code", "ready": true }, { "id": "codex", "name": "Codex", "ready": true }])).unwrap(),
+        agents: serde_json::from_value(agents).unwrap(),
         sessions: vec![],
         slots: None,
         memory_mb: None,
@@ -110,4 +116,65 @@ pub async fn start(app: &Application, machine: &mut Socket, token: &str, extra: 
     created.assert_created();
     assert!(matches!(next(machine).await, Down::SessionStart(_)));
     created.json()["id"].as_str().unwrap().to_owned()
+}
+
+/// A piece of the agent's message, as a session row.
+pub fn chunk(text: &str) -> Value {
+    json!({ "kind": "acp", "data": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } })
+}
+
+/// A prompt, as a session row.
+pub fn typed(text: &str) -> Value {
+    json!({ "kind": "user", "data": { "text": text } })
+}
+
+/// The end of a turn, as a session row.
+pub fn turn_end() -> Value {
+    json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn" } })
+}
+
+/// Streams `rows` as the session's next rows, from `first`, and reads Core's ack.
+pub async fn said(machine: &mut Socket, session: &str, first: u64, rows: &[Value]) {
+    let events: Vec<Value> = (rows.iter().zip(first..))
+        .map(|(row, seq)| json!({ "seq": seq, "at": laravel::now().timestamp(), "kind": row["kind"], "data": row["data"] }))
+        .collect();
+    up(
+        machine,
+        json!({ "t": "session.events", "session_id": session, "events": events }),
+    )
+    .await;
+    assert!(matches!(next(machine).await, Down::Ack(_)));
+}
+
+/// Lets `kind` act: 59 checked decisions the person agreed with, then the level. No spot checks
+/// after it, so what the kind decides happens at once.
+pub async fn acting(app: &Application, token: &str, kind: &str) {
+    use app::models::{Ask, Decision, Level};
+    for count in 0..59 {
+        laravel::model::create!(Decision {
+            // Sorts before real ids, so the newest decision is still a real one.
+            id: format!("dec_00_{kind}_{count}"),
+            kind,
+            subject: None::<String>,
+            level: Level::Suggest,
+            decider: "rules",
+            rules: 1,
+            facts: json!({}),
+            candidates: laravel::db::Json(vec![]),
+            chosen: Some("a".to_owned()),
+            pick: Some("a".to_owned()),
+            blocked: None::<String>,
+            expected: None::<String>,
+            agrees: None::<bool>,
+            asked: Some(Ask::Blind),
+            open: false,
+            correct: Some(true),
+        })
+        .await
+        .unwrap();
+    }
+    let act = json!({ "level": "act" });
+    let set = app.patch(format!("/api/decision-kinds/{kind}"));
+    set.token(token).json(act).await.assert_ok();
+    laravel::lottery::Lottery::always_lose();
 }

@@ -120,4 +120,6 @@ func movePriority<Record: Identifiable & Decodable & Sendable & Equatable>(
 /// The width of a dropdown or a field at a setting row's right (the mockup's 184 pt).
 enum SettingsControl {
     static let width = Space.s8 * 5 + Space.s6
+    /// A text field that holds a name, an address or a key.
+    static let field = Space.s8 * 9
 }

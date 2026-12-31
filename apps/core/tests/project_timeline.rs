@@ -46,6 +46,7 @@ async fn session(project_id: &str, title: &str, minutes: i64) -> String {
         branch_prefix: None,
         login_id: None,
         login_pinned: false,
+        model_pinned: false,
         prompt: title.to_owned(),
     })
     .await

@@ -29,7 +29,7 @@ use self::files::{
     BACKUPS, CLI, ENV, HOME, OPT, PORT, UNIT, UNIT_FILE, USER, setting, with_setting,
 };
 use self::release::{Offer, build, hash, put, take};
-use self::services::{caddy, firewall, migrations, missing_packages, postgres};
+use self::services::{caddy, firewall, migrations, missing_packages, postgres, vectors};
 use self::system::{
     KeyCheck, Steps, active, apt, core, core_says, fail, io, key_check, log_tail, owner, read,
     ready, remove, root, run, works, write,
@@ -59,7 +59,7 @@ pub fn machine_here() -> Result<()> {
 /// `sudo ainkrad core install`.
 pub fn install(asked: &Install) -> Result<()> {
     ready("install")?;
-    let steps = Steps::live(asked.dry_run, 17);
+    let steps = Steps::live(asked.dry_run, 18);
     let env = read(ENV)?;
     let domain = the_domain(asked.domain.as_deref(), env.as_deref())?;
     let offer = offered(asked.from.as_deref(), asked.dry_run)?;
@@ -92,6 +92,7 @@ pub fn install(asked: &Install) -> Result<()> {
         )?;
     }
     postgres(&steps)?;
+    vectors(&steps)?;
     folders(&steps)?;
     let mut changed = false;
     if let Some(offer) = new_core {

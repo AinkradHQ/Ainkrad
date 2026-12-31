@@ -15,20 +15,21 @@ done_with() {
 
 cleanup() {
   # shellcheck disable=SC2086 # unset pids drop out
-  kill $term_pids $run_pid $second_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
+  kill $term_pids $run_pid $second_pid $machine_pid $core_pid $repo_pid $writer_pid 2>/dev/null; wait 2>/dev/null
   [ -n "$sshd" ] && docker rm -f "$sshd" >/dev/null 2>&1
   docker exec ainkrad-pg dropdb --if-exists -U postgres "$db" >/dev/null 2>&1
   rm -rf "$T"
 }
-# Core's settings for this run: its own database, port and backups folder (no daily backup).
+# Core's settings for this run: its own database, port and backups folder (no daily backup), and
+# the Brain's stand-in model, so nothing is downloaded.
 core_env() {
   env DATABASE_URL="postgres://postgres@127.0.0.1/$db" SERVER_PORT="$port" APP_URL="$url" \
-    BACKUP_PATH="$T/backups" BACKUP_HOUR=99 "$@"
+    BACKUP_PATH="$T/backups" BACKUP_HOUR=99 BRAIN_MODEL=words "$@"
 }
 start_core() {
   # One subshell that becomes Core, so $! is Core itself and kill -9 reaches it.
   (cd apps/core && exec env DATABASE_URL="postgres://postgres@127.0.0.1/$db" SERVER_PORT="$port" APP_URL="$url" \
-    BACKUP_PATH="$T/backups" BACKUP_HOUR=99 "$core_bin") \
+    BACKUP_PATH="$T/backups" BACKUP_HOUR=99 BRAIN_MODEL=words "$core_bin") \
     >> "$T/core.log" 2>&1 & core_pid=$!
   until_ 60 curl -sf "$url/api/health" || fail "Core didn't start"
 }

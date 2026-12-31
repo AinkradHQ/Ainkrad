@@ -13,6 +13,10 @@
 //! (PostgreSQL 15 and later give `public` to the database's owner), as `ainkrad core install`
 //! sets it up.
 //!
+//! pgvector is left out of what is loaded ([`without_pgvector`]): Core's role may not create that
+//! extension. `ainkrad core install` adds it as Postgres's superuser, and `ainkrad core restore`
+//! puts it back, since dropping `public` drops it too.
+//!
 //! A backup with large objects is refused: pg_restore writes them in their own transactions, so
 //! the one-transaction promise wouldn't hold. Core stores none.
 
@@ -43,13 +47,19 @@ pub async fn restore(plan: &Restore, file: &Path) -> Result<CoreBackup, String> 
     let url = (plan.backups.url.as_deref()).ok_or(
         "Core's database isn't set by a URL (DATABASE_URL), so it can't be restored here.",
     )?;
-    readable(&plan.backups.pg_restore, file).await?;
+    let listed = readable(&plan.backups.pg_restore, file).await?;
     ensure_stopped(url, plan.core).await?;
     let safety = dump(&plan.backups, BEFORE_RESTORE)
         .await
         .map_err(|error| format!("Nothing was changed: the safety backup failed: {error}"))?;
     let kept = plan.backups.dir.join(&safety.name);
-    load(plan, url, file).await.map_err(|error| {
+    let list = plan.backups.dir.join(".restoring.list");
+    let loaded = match std::fs::write(&list, without_pgvector(&listed)) {
+        Ok(()) => load(plan, url, file, &list).await,
+        Err(error) => Err(format!("couldn't write in the backups folder: {error}.")),
+    };
+    let _ = std::fs::remove_file(&list);
+    loaded.map_err(|error| {
         format!(
             "The restore failed and the database was left as it was: {error} A copy of it from just before is in {}.",
             kept.display()
@@ -93,9 +103,9 @@ async fn ensure_stopped(url: &str, core: Option<SocketAddr>) -> Result<(), Strin
     Ok(())
 }
 
-/// pg_restore can read the file as a backup (`--list` reads its table of contents), and it has
+/// The file's table of contents, once pg_restore can read it as a backup (`--list`) and it has
 /// no large objects, which pg_restore would write outside the one transaction.
-async fn readable(pg_restore: &str, file: &Path) -> Result<(), String> {
+async fn readable(pg_restore: &str, file: &Path) -> Result<String, String> {
     if !file.is_file() {
         return Err(format!("There is no backup at {}.", file.display()));
     }
@@ -115,7 +125,7 @@ async fn readable(pg_restore: &str, file: &Path) -> Result<(), String> {
             file.display()
         ));
     }
-    Ok(())
+    Ok(listed)
 }
 
 fn didnt_run(tool: &str, setting: &str, error: &std::io::Error) -> String {
@@ -128,12 +138,28 @@ fn didnt_run(tool: &str, setting: &str, error: &std::io::Error) -> String {
     }
 }
 
-/// pg_restore's SQL into psql, inside one transaction that commits only if pg_restore succeeded.
-async fn load(plan: &Restore, url: &str, file: &Path) -> Result<(), String> {
+/// A backup's table of contents (`listed`) without pgvector and its comment, for
+/// `pg_restore --use-list`. Nothing in a backup needs the extension: the Brain's vectors aren't
+/// in one (`crate::brain::meaning`).
+fn without_pgvector(listed: &str) -> String {
+    (listed.lines())
+        .filter(|line| {
+            let entry: Vec<&str> = line.split_whitespace().skip(3).collect();
+            !(entry.starts_with(&["EXTENSION", "-", "vector"])
+                || entry.starts_with(&["COMMENT", "-", "EXTENSION", "vector"]))
+        })
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
+/// pg_restore's SQL for the entries in `list` into psql, inside one transaction that commits
+/// only if pg_restore succeeded.
+async fn load(plan: &Restore, url: &str, file: &Path, list: &Path) -> Result<(), String> {
     let (url, password) = split_url(url)?;
     let pg_restore = &plan.backups.pg_restore;
     let mut reader = tokio::process::Command::new(pg_restore)
-        .args(["--no-owner", "--no-acl", "--file=-"])
+        .args(["--no-owner", "--no-acl", "--file=-", "--use-list"])
+        .arg(list)
         .arg(file)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -206,4 +232,24 @@ async fn read_all(mut from: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
     let mut all = Vec::new();
     let _ = from.read_to_end(&mut all).await;
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_pgvector;
+
+    #[test]
+    fn a_restore_loads_everything_but_pgvector() {
+        let listed = "; Archive created at 2026-12-29\n\
+            2; 3079 97216 EXTENSION - vector \n\
+            3668; 0 0 COMMENT - EXTENSION vector \n\
+            3; 3079 16401 EXTENSION - pg_trgm \n\
+            218; 1259 97545 TABLE public vector ainkrad\n";
+        assert_eq!(
+            without_pgvector(listed),
+            "; Archive created at 2026-12-29\n\
+             3; 3079 16401 EXTENSION - pg_trgm \n\
+             218; 1259 97545 TABLE public vector ainkrad\n"
+        );
+    }
 }

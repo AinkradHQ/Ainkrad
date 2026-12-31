@@ -32,9 +32,6 @@ pub struct SessionStart {
     pub base: String,
     /// The first prompt.
     pub prompt: String,
-    /// Images and files sent with it (`{type: "image" | "file", mime_type, data, name}`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<serde_json::Value>,
     /// An ACP mode id; the machine's ask mode when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
@@ -60,6 +57,11 @@ pub struct SessionStart {
     /// (`ainkrad mcp`) in `session/new`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notes: bool,
+    /// What the Brain tells the agent before the first prompt: the person's rules and what was
+    /// saved about the project. The machine puts it in front of the first prompt of a new
+    /// session, never as something the person said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
 }
 
 /// One repo of a session across repos.

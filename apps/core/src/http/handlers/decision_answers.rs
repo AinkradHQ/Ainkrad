@@ -16,5 +16,6 @@ pub async fn store(
     Valid(input): Valid<Answer>,
 ) -> laravel::Result<Json<api::Decision>> {
     let decision = session_decisions::answer(&id, &input.chosen).await?;
+    crate::brain::suggest::answered(&decision).await;
     Ok(Json(decision.to_api()))
 }

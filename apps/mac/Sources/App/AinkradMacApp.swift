@@ -13,6 +13,7 @@ struct AinkradMacApp: App {
     @State private var projects: ProjectsModel
     @State private var machines: MachinesModel
     @State private var decisions: DecisionsModel
+    @State private var brain: BrainModel
     @State private var terminals: TerminalsModel
     @State private var hosts: HostsModel
     @State private var lore: LoreModel
@@ -174,21 +175,35 @@ struct AinkradMacApp: App {
         }
         #endif
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
-        account.onSignedOut = { [settingsModel] in settingsModel.thisMac.left() }
+        let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
+        decisions.showToast = { [shell] toast in shell.toast = toast }
+        account.onSignedOut = { [settingsModel, decisions] in
+            settingsModel.thisMac.left()
+            decisions.left()
+        }
         let updates = UpdatesModel(stores: account.stores) { [account] in account.connection }
         updates.showToast = { [shell] toast in shell.toast = toast }
         // Back after Core restarted (an update it ran on its own, or a rollback): what it says now.
-        account.stores.onLink = { [weak account, updates] up in
+        account.stores.onLink = { [weak account, updates, decisions] up in
             Task {
                 await account?.linked(up)
-                if up { await updates.linkUp() }
+                guard up else { return }
+                await updates.linkUp()
+                await decisions.load()
             }
         }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { updates.preview() }
         #endif
-        let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
-        decisions.showToast = { [shell] toast in shell.toast = toast }
+        shell.toggleAway = { [decisions] in decisions.toggleAway() }
+        shell.addDecisionModel = { [decisions] in
+            guard decisions.side == .models, decisions.editing == nil else { return false }
+            decisions.editing = ModelDraft()
+            return true
+        }
+        let brain = BrainModel(stores: account.stores) { [account] in account.connection }
+        brain.showToast = { [shell] toast in shell.toast = toast }
+        brain.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
         account.stores.onEvent = { [weak account, projects, machines, windows, hosts, settingsModel, decisions] event in
             account?.heard(event)
             projects.heard(event)
@@ -204,6 +219,10 @@ struct AinkradMacApp: App {
         alerts.isShowing = { [shell, windows] id in
             guard let window = shell.strip.focused, window.app == .sessions else { return false }
             return NSApp.isActive && shell.stripInFront && windows.sessions(window).selection == id
+        }
+        alerts.isShowingDecisions = { [shell] in NSApp.isActive && shell.takesKeys(.decisions) }
+        alerts.question = { [decisions] decision in
+            DecisionWords.question(decision, subject: decisions.subject(of: decision))
         }
         alerts.openTerminal = { [shell, windows] id in
             windows.frontTerminals.open(id)
@@ -231,19 +250,20 @@ struct AinkradMacApp: App {
         #if DEBUG
         DebugSnapshot.listen(
             shell, projects: projects, windows: windows, machines: machines, hosts: hosts,
-            lore: lore, settings: settingsModel, updates: updates)
+            lore: lore, settings: settingsModel, updates: updates, brain: brain, decisions: decisions, setup: setup)
         #endif
         _sessions = State(initialValue: sessions)
         _projects = State(initialValue: projects)
         _machines = State(initialValue: machines)
         _decisions = State(initialValue: decisions)
+        _brain = State(initialValue: brain)
         _terminals = State(initialValue: terminals)
         _hosts = State(initialValue: hosts)
         _lore = State(initialValue: lore)
         _settingsModel = State(initialValue: settingsModel)
         _updates = State(initialValue: updates)
         _windows = State(initialValue: windows)
-        menus = MenuMirror(shell: shell, windows: windows, hosts: hosts, lore: lore)
+        menus = MenuMirror(shell: shell, windows: windows, hosts: hosts, lore: lore, decisions: decisions)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -270,6 +290,7 @@ struct AinkradMacApp: App {
                     .environment(projects)
                     .environment(machines)
                     .environment(decisions)
+                    .environment(brain)
                     .environment(terminals)
                     .environment(hosts)
                     .environment(lore)
@@ -285,6 +306,9 @@ struct AinkradMacApp: App {
                     .task { await account.restore() }
                     .task(id: account.connectionID) { await account.follow() }
                     .task(id: account.connectionID) { await updates.watchCore() }
+                    // Away and the day's limits show outside Decisions too (a session's request, Settings).
+                    .task(id: account.connectionID) { await decisions.load() }
+                    .task { await decisions.watchIdle() }
                     .task { await lock.watchTheMac() }
                     // `ainkrad://pair?core=…&code=…`, clicked where the Core printed it.
                     .onOpenURL { setup.open($0) }
@@ -324,11 +348,16 @@ struct ShellCommands: Commands {
     private var terminals: TerminalsModel { windows.frontTerminals }
 
     var body: some Commands {
-        CommandGroup(replacing: .appSettings) { item(.settings) }
+        CommandGroup(replacing: .appSettings) {
+            item(.settings)
+            item(.away, title: menus.away ? "I’m Back" : nil)
+        }
         CommandGroup(replacing: .newItem) {
             item(
                 .newSession,
-                title: hostMenu.inFront ? ShellShortcut.addHost.title : loreMenu.inFront ? "New Note" : nil)
+                title: hostMenu.inFront
+                    ? ShellShortcut.addHost.title
+                    : loreMenu.inFront ? "New Note" : menus.addsModel ? "Add Model…" : nil)
             item(.newSessionAdvanced)
             Divider()
             item(.newProject)

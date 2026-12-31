@@ -4,7 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::{AnyTokens, AppTokens, RunnerTokens};
 use crate::http::handlers::{
-    autonomy, backups, decision_answers, decision_kinds, decisions, devices, events, github,
+    autonomy, backups, brain_memories, brain_record, brain_suggestions, brain_writer,
+    decider_tests, deciders, decision_answers, decision_kinds, decisions, devices, events, github,
     health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
     lore_settings, me, pair, project_page, project_repos, projects, runners, session_actions,
     session_history, sessions, ssh_keys, terminals, updates,
@@ -41,12 +42,29 @@ pub fn routes(route: &mut Router) {
             route.get("/devices", devices::index);
             route.patch("/devices/{device}", devices::update);
             route.delete("/devices/{device}", devices::destroy);
+            route.get("/brain", brain_record::show);
+            route.get("/brain/record", brain_record::search);
+            route.get("/brain/memories", brain_memories::index);
+            route.post("/brain/memories", brain_memories::store);
+            route.patch("/brain/memories/{id}", brain_memories::update);
+            route.delete("/brain/memories/{id}", brain_memories::destroy);
+            route.post("/brain/memories/{id}/confirm", brain_memories::confirm);
+            route.get("/brain/suggestions", brain_suggestions::index);
+            route.get("/brain/writer", brain_writer::show);
+            route.put("/brain/writer", brain_writer::update);
+            route.post("/brain/changes/{id}/undo", brain_memories::undo);
+            route.get("/brain/brief", brain_memories::brief);
             route.get("/decisions", decisions::index);
             route.post("/decisions/{id}/answer", decision_answers::store);
             route.get("/autonomy", autonomy::show);
             route.patch("/autonomy", autonomy::update);
             route.get("/decision-kinds", decision_kinds::index);
             route.patch("/decision-kinds/{id}", decision_kinds::update);
+            route.get("/deciders", deciders::index);
+            route.post("/deciders", deciders::store);
+            route.put("/deciders/{id}", deciders::update);
+            route.delete("/deciders/{id}", deciders::destroy);
+            route.post("/deciders/{id}/test", decider_tests::store);
             route.get("/events", events::index);
             route.get("/events/stream", events::stream);
             route.get("/runners", runners::index);
@@ -98,10 +116,7 @@ pub fn routes(route: &mut Router) {
                 )
                 .scope_bindings();
             route.get("/sessions", sessions::index);
-            // Attachments ride base64 in the JSON: the limit follows theirs.
-            route
-                .post("/sessions", sessions::store)
-                .middleware(LimitBody::bytes(crate::session_actions::MAX_PROMPT_BODY));
+            route.post("/sessions", sessions::store);
             route.get("/sessions/{session}", sessions::show);
             route.patch("/sessions/{session}", sessions::update);
             route.delete("/sessions/{session}", sessions::destroy);
@@ -113,7 +128,7 @@ pub fn routes(route: &mut Router) {
             route.get("/sessions/{session}/updates", session_history::index);
             route.get("/sessions/{session}/diff", session_history::diff);
             route.get("/sessions/{session}/files", session_history::files);
-            // Attachments ride base64 in the JSON: the limit follows theirs.
+            // Images ride base64 in the JSON: the limit follows the image limits.
             route
                 .post("/sessions/{session}/prompt", session_actions::prompt)
                 .middleware(LimitBody::bytes(crate::session_actions::MAX_PROMPT_BODY));
@@ -185,8 +200,10 @@ pub fn routes(route: &mut Router) {
                 .middleware(Timeout::none());
             route.post("/runner/logins", logins::store);
             route.put("/runner/logins/{id}", logins::runner_update);
-            // AI access: only what an AI Session's notes tools need, the same handlers as the app's.
+            // AI access: only what an AI Session's tools need, the notes ones through the same
+            // handlers as the app's.
             route.middleware(ai_session).group(|route| {
+                route.get("/runner/brain/record", brain_record::search_for_session);
                 route.get("/runner/lore/folders", lore_folders::index);
                 route.get("/runner/lore/search", lore_pages::search);
                 route

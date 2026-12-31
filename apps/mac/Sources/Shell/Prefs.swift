@@ -43,7 +43,7 @@ enum Prefs {
 
     /// Notifications and machine alerts: one switch per kind.
     enum Alert: String, CaseIterable, Sendable {
-        case needsYou, finished, failed, machineOffline, agentLoggedOut
+        case needsYou, finished, failed, machineOffline, agentLoggedOut, decisionWaits
 
         /// Every kind starts on, except an agent logging out (the mockup's seed).
         var pref: Pref<Bool> { Pref(key: "mac.alerts.\(rawValue)", initial: self != .agentLoggedOut) }
@@ -240,19 +240,22 @@ struct SessionPreset: Equatable, Sendable {
     }
 }
 
-/// Settings' model choice, read against what an agent offers: its default, a fast one, or its most capable one.
+/// Settings' model choice, read against what an agent offers: Auto (Core picks), a fast one, or its most capable one.
 enum ModelChoice: String, CaseIterable, Sendable {
     case standard, fast, best
 
+    /// What Auto means, under its name in a menu.
+    static let autoNote = "Ainkrad picks, and moves it to a stronger one when it gets stuck"
+
     var title: String {
         switch self {
-        case .standard: "Default"
+        case .standard: "Auto"
         case .fast: "Fast"
         case .best: "Most capable"
         }
     }
 
-    /// The agent's model this choice means, by its id; nil keeps the agent's default.
+    /// The agent's model this choice means, by its id; nil leaves the pick to Core.
     func pick(in models: [Components.Schemas.Choice]) -> String? {
         let words: [String] =
             switch self {

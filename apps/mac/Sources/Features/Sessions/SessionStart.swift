@@ -60,20 +60,11 @@ struct SessionStart: View {
                         if let problem = model.problem {
                             CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
                         }
-                        if !model.draft.attachments.isEmpty {
-                            AttachmentStrip(attachments: model.draft.attachments) { model.detach($0) }
-                        }
                         CorePromptBox(
-                            "Describe the task…", text: $model.draft.text, minHeight: Self.boxHeight,
+                            "Describe the task…", text: $model.draft.prompt.edited, minHeight: Self.boxHeight,
                             busy: model.sending, sendKey: sendKey, focus: $typing,
-                            hasExtras: !model.draft.attachments.isEmpty,
-                            paste: model.paste,
                             send: { Task { await model.start() } }
                         ) {
-                            CoreIconButton(symbol: "paperclip", label: "Attach images or files") {
-                                model.attach(pickAttachments())
-                            }
-                            .help("Attach images or files to send with your first message, or drop or paste them")
                             AgentPicker()
                             AccountPicker()
                             ModePicker()
@@ -86,7 +77,6 @@ struct SessionStart: View {
                 .padding(.horizontal, Space.s6)
                 .padding(.vertical, Space.s8)
                 .frame(maxWidth: .infinity)
-                .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: model.take)
             }
             .scrollIndicators(.never)
             .defaultScrollAnchor(.center)
@@ -230,20 +220,28 @@ private struct ModePicker: View {
     }
 }
 
-/// The model it starts on, from the ones the agent offers; hidden until its machine reports them.
+/// The model it starts on: Auto, or one of those the agent offers; hidden until its machine reports them.
 private struct ModelPicker: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
         let models = model.draft.models(in: model.stores)
-        if let first = models.first, models.count > 1 {
-            let current = models.first { $0.id == model.draft.startModel(in: model.stores) } ?? first
-            CoreQuietPicker(symbol: "cpu", title: current.name, help: "Pick the model it answers with") {
-                models.map { choice in
-                    CoreDropdownItem(choice.name, id: choice.id, checked: choice.id == current.id) {
-                        model.draft.model = choice.id
+        if models.count > 1 {
+            let current = models.first { $0.id == model.draft.startModel(in: model.stores) }
+            CoreQuietPicker(
+                symbol: "cpu", title: current?.name ?? ModelChoice.standard.title,
+                help: "Pick the model it answers with"
+            ) {
+                [
+                    CoreDropdownItem(
+                        ModelChoice.standard.title, id: "auto", checked: current == nil, note: ModelChoice.autoNote
+                    ) { model.draft.model = "" }
+                ]
+                    + models.map { choice in
+                        CoreDropdownItem(choice.name, id: choice.id, checked: choice.id == current?.id) {
+                            model.draft.model = choice.id
+                        }
                     }
-                }
             }
         }
     }

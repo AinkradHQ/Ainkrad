@@ -61,7 +61,7 @@ private struct ThreadScroll: View {
                     }
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
-                            YouBubble(text: message.text, images: message.attachments.map(\.name), session: session)
+                            YouBubble(text: message.text, images: message.images.map(\.name), session: session)
                             PendingCaption(message: message, session: session, agent: model.agentName(session)) {
                                 model.unqueue(message, from: session.id)
                             }
@@ -163,9 +163,14 @@ private struct ThreadBlockView: View {
         switch block {
         case .you(let id, let text):
             let history = model.stores.histories[session.id]
-            YouBubble(
-                text: text, images: history?.images[id] ?? [], checkpoint: history?.checkpoints[id],
-                session: session)
+            VStack(alignment: .trailing, spacing: Space.s1) {
+                YouBubble(
+                    text: text, images: history?.images[id] ?? [], checkpoint: history?.checkpoints[id],
+                    session: session)
+                if let memory = model.stores.memory(savedFrom: Int64(id), in: session.id) {
+                    SavedCaption(memory: memory)
+                }
+            }
         case .answer(_, let text):
             CoreMarkdown(text)
                 .coreFont(size: MacTextSize.body)
@@ -352,6 +357,18 @@ private struct YouBubble: View {
         .padding(.horizontal, Space.s3)
         .padding(.vertical, Space.s2)
         .coreWell(radius: Radius.cardMac)
+    }
+}
+
+/// Under a prompt the Brain keeps as a memory ("remember: …", or a line saved from a search): the sign that it did.
+private struct SavedCaption: View {
+    let memory: BrainMemory
+
+    var body: some View {
+        Label("Saved as a memory", systemImage: Route.brain.symbol)
+            .coreFont(size: MacTextSize.meta)
+            .foregroundStyle(GlassInk.tertiary)
+            .help("New sessions are told: \(memory.body)")
     }
 }
 

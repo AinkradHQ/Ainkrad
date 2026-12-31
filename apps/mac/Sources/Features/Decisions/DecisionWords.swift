@@ -6,6 +6,14 @@ import Foundation
 enum DecisionWords {
     static let machine = "session.machine"
     static let account = "session.account"
+    /// Whether a lesson the Brain wrote is kept as a memory. Its subject is the suggestion, not an AI Session.
+    static let keep = "brain.keep"
+    private static let keepOption = "keep"
+    /// Which model an AI Session on Auto gets, and gets moved to when it is stuck.
+    static let model = "session.model"
+    /// Whether a session's permission request is allowed once for the person, or waits for them.
+    static let permission = "ask.permission"
+    static let allow = "allow"
 
     /// The four stages a decision can pass, in order. A decision is made at the first that settles it.
     enum Stage: Int, CaseIterable {
@@ -37,6 +45,9 @@ enum DecisionWords {
         switch kind {
         case machine: "Machine for a session"
         case account: "Account for a session"
+        case keep: "Lesson to remember"
+        case model: "Model on Auto"
+        case permission: "Permission requests"
         default: kinds.first { $0.id == kind }?.title ?? kind
         }
     }
@@ -45,6 +56,9 @@ enum DecisionWords {
         switch kind {
         case machine: "rectangle.split.1x2"
         case account: "key"
+        case keep: Route.brain.symbol
+        case model: "cpu"
+        case permission: "hand.raised"
         default: "signpost.right.and.left"
         }
     }
@@ -65,6 +79,29 @@ enum DecisionWords {
         }
     }
 
+    // MARK: Lessons
+
+    /// "You said it again in “Fix the install”": why the Brain proposes a lesson.
+    static func signal(of suggestion: BrainSuggestion) -> String {
+        let what =
+            switch suggestion.signal {
+            case ._repeat: "You said it again"
+            case .remember: "You asked to remember it"
+            case .correction: "You corrected the agent"
+            }
+        return suggestion.source.map { "\(what) in “\($0.sessionTitle)”" } ?? what
+    }
+
+    /// The person's own reason and the memory it would replace, or be told in place of in its project, when there
+    /// is any.
+    static func detail(of suggestion: BrainSuggestion) -> String? {
+        let lines = [
+            suggestion.why.map { "Why: \($0)" }, suggestion.replaces.map { "Replaces “\($0)”" },
+            suggestion.insteadOf.map { "Here, in place of “\($0)”, which every other project is still told" },
+        ]
+        return lines.allSatisfy { $0 == nil } ? nil : lines.compactMap(\.self).joined(separator: "\n")
+    }
+
     // MARK: Evidence
 
     /// "At least 95% right", once enough was checked for the bound to mean something.
@@ -79,6 +116,13 @@ enum DecisionWords {
     static func progress(_ evidence: Components.Schemas.DecisionEvidence) -> String {
         evidence.checked >= evidence.needed
             ? "\(evidence.checked) checked" : "\(evidence.checked) of \(evidence.needed) checked"
+    }
+
+    /// What counted as a check of `kind`. A lesson's pick is always shown, so every answer to one counts.
+    static func checked(_ kind: DecisionKind) -> String {
+        kind.id == keep
+            ? "checked decisions were right."
+            : "checked decisions were right. Agreeing with a pick you were shown never counts."
     }
 
     /// What stands between a kind and acting.
@@ -104,18 +148,40 @@ enum DecisionWords {
         decision.candidates.first { $0.id == id }?.label
     }
 
-    /// The question a waiting decision asks, about the AI Session `subject`.
+    /// The question a waiting decision asks, about `subject`: the AI Session, or the lesson's sentence.
     static func question(_ decision: CoreDecision, subject: String) -> String {
         let spot = decision.asked == .spot
         switch decision.kind {
+        case keep:
+            // The sentence ends in a stop of its own.
+            let sentence = subject.hasSuffix(".") ? String(subject.dropLast()) : subject
+            return spot ? "Ainkrad kept “\(sentence)” by itself. Keep it?" : "Keep “\(sentence)”?"
         case machine:
             return spot
                 ? "Which machine would you have picked for “\(subject)”?" : "Which machine should “\(subject)” run on?"
         case account:
             return spot
                 ? "Which account would you have picked for “\(subject)”?" : "Which account should “\(subject)” use?"
+        case model:
+            return spot
+                ? "Which model would you have picked for “\(subject)”?" : "Which model should “\(subject)” start on?"
+        case permission:
+            // Only an edit inside the session's folder is ever put to the person here.
+            return spot
+                ? "Ainkrad let “\(subject)” edit files in its folder. Would you have?"
+                : "Let “\(subject)” edit files in its folder?"
         default:
             return spot ? "What would you have picked for “\(subject)”?" : "What should “\(subject)” get?"
+        }
+    }
+
+    /// Under a question whose pick isn't marked: what Ainkrad did already, or that it has a pick.
+    static func unshown(_ decision: CoreDecision) -> String {
+        switch (decision.asked, decision.kind) {
+        case (.spot, keep): "It is saved already. Skip takes it back, unless you changed it since."
+        case (.spot, permission): "The edit is made already. Rewind in its session takes it back."
+        case (.spot, _): "Ainkrad already acted. Its pick shows after you answer."
+        default: "Ainkrad has a pick. It shows after you answer."
         }
     }
 
@@ -124,11 +190,48 @@ enum DecisionWords {
         var bold = AttributeContainer()
         bold.inlinePresentationIntent = .stronglyEmphasized
         let name = AttributedString(subject, attributes: bold)
+        if decision.kind == keep {
+            // Without a subject no sentence came of the turn.
+            guard decision.subject != nil else { return AttributedString("Passed on something you typed") }
+            // A spot check that said no: the save is taken back, unless the person changed it since.
+            let no = decision.asked == .spot && decision.answer != nil && decision.answer != keepOption
+            return AttributedString(no ? "You said no to " : decision.chosen == keepOption ? "Kept " : "Skipped ")
+                + name
+        }
+        if decision.kind == permission {
+            // What Ainkrad allowed stays what happened, whatever a check of it said afterwards.
+            let allowed =
+                decision.level == .act && decision.chosen == allow
+                && (decision.answer == nil || decision.asked == .spot)
+            let words =
+                switch decision.answer {
+                case _ where allowed: ("Allowed an edit by ", " while you were away")
+                // They answered it themselves, here or in its session.
+                case allow?: ("You allowed a request of ", "")
+                case _?: ("You said no to a request of ", "")
+                case nil: ("Left a request of ", " for you")
+                }
+            return AttributedString(words.0) + name + AttributedString(words.1)
+        }
         guard let chosen = label(decision.chosen, in: decision) else {
             return AttributedString("Couldn’t choose for ") + name
         }
         let option = AttributedString(chosen, attributes: bold)
         switch decision.kind {
+        case model:
+            // A model the person chose stays where it is: only that it got stuck is recorded.
+            if stuck(decision), decision.decider == "human" {
+                return name + AttributedString(" got stuck on ") + option
+            }
+            let did = decision.level == .act || decision.answer != nil || decision.decider == "human"
+            let verb =
+                switch (stuck(decision), did) {
+                case (true, true): "Moved "
+                case (true, false): "Would move "
+                case (false, true): "Started "
+                case (false, false): "Would start "
+                }
+            return AttributedString(verb) + name + AttributedString(stuck(decision) ? " to " : " on ") + option
         case machine: return AttributedString("Ran ") + name + AttributedString(" on ") + option
         case account: return AttributedString("Used ") + option + AttributedString(" for ") + name
         default: return AttributedString("Chose ") + option + AttributedString(" for ") + name
@@ -138,6 +241,13 @@ enum DecisionWords {
     /// Why, in one sentence.
     static func why(_ decision: CoreDecision) -> String {
         if let blocked = decision.blocked { return blocked }
+        if decision.kind == keep { return whyKept(decision) }
+        if decision.kind == permission { return whyAllowed(decision) }
+        if decision.kind == model, stuck(decision) {
+            guard decision.decider == "human" else { return "Its last 3 steps failed on the model it had." }
+            let pick = label(decision.pick, in: decision).map { " Ainkrad would have moved it to \($0)." } ?? ""
+            return "Its last 3 steps failed. You chose its model, so it stays.\(pick)"
+        }
         if decision.decider == "human" {
             guard let pick = label(decision.pick, in: decision), decision.pick != decision.chosen else {
                 return decision.pick == nil
@@ -154,6 +264,58 @@ enum DecisionWords {
         return reason(pick, kind: decision.kind)
     }
 
+    /// Why a lesson was kept, skipped or never written.
+    private static func whyKept(_ decision: CoreDecision) -> String {
+        if let refused = decision.candidates.first(where: { $0.id == keepOption })?.rejected { return "\(refused)." }
+        guard let answer = decision.answer else {
+            return decision.level == .act
+                ? "It reads as an instruction that lasts, in your words alone."
+                : "It reads as an instruction that lasts."
+        }
+        if decision.asked == .spot {
+            return answer == keepOption ? "You kept it." : "You said no. It isn’t proposed again."
+        }
+        return answer == keepOption ? "You kept it." : "You skipped it. It isn’t proposed again."
+    }
+
+    /// Why a request was allowed, or left for the person: what spoke against allowing it, when anything did.
+    private static func whyAllowed(_ decision: CoreDecision) -> String {
+        if let against = decision.candidates.first(where: { $0.id == allow })?.rejected { return "\(against)." }
+        // Put to the person or answered for them: only an edit inside the session's folder ever is.
+        return decision.level == .act || decision.asked != nil
+            ? "It only edits files inside its folder, and none that runs by itself."
+            : "Nothing spoke against allowing it once."
+    }
+
+    /// Ainkrad's pick for the request `session` waits on, when it may show: the newest decision about one of its
+    /// requests, while nobody answered it. A request put to the person as a decision stays hidden, as in Waiting:
+    /// their answer is what checks the pick. So this is a command's.
+    // ponytail: a decision doesn't name its request. Core records one per request under the session's lock, so the
+    // newest one is the open request's; a request Core couldn't record shows the one before while that one is
+    // unanswered. Core would have to send the request's id with the decision to close that.
+    static func pick(for session: String, in decisions: [CoreDecision]) -> CoreDecision? {
+        let newest = decisions.filter { $0.kind == permission && $0.subject == session }.max { $0.at < $1.at }
+        guard let newest, newest.answer == nil, !newest.open, newest.level == .suggest, newest.pick != nil else {
+            return nil
+        }
+        return newest
+    }
+
+    /// A lesson shows once its sentence is loaded: it is never asked about unseen.
+    @MainActor static func shows(_ decision: CoreDecision, in stores: CoreStores) -> Bool {
+        decision.kind != keep || decision.subject.flatMap { stores.suggestions[$0] } != nil
+    }
+
+    /// The pick's reason, beside a session's request.
+    static func pickLine(_ decision: CoreDecision) -> String {
+        "\(decision.pick == allow ? "Allow once." : "Ainkrad leaves this one to you.") \(whyAllowed(decision))"
+    }
+
+    /// A `session.model` decision made because its session got stuck: only then is a model ruled out.
+    static func stuck(_ decision: CoreDecision) -> Bool {
+        decision.kind == model && decision.candidates.contains { $0.rejected != nil }
+    }
+
     /// Why one option won, from its scores.
     private static func reason(_ candidate: Components.Schemas.DecisionCandidate, kind: String) -> String {
         let scores = Dictionary(
@@ -163,6 +325,10 @@ enum DecisionWords {
             return scores["ran_project"] == 1 ? "Most free slots, and it ran this project before." : "Most free slots."
         case account:
             return "First in your order among the accounts that can be used now."
+        case model:
+            return scores["fit"] == 3
+                ? "A small task of a kind that went well on a faster model."
+                : "The strongest model its agent offers."
         default:
             return "It scored highest."
         }
@@ -171,11 +337,16 @@ enum DecisionWords {
     /// An option's own line: why it was ruled out, or how it scored.
     static func note(_ candidate: Components.Schemas.DecisionCandidate, kind: String) -> String {
         if let rejected = candidate.rejected { return rejected }
+        if kind == keep { return candidate.id == keepOption ? "New sessions are told it" : "It isn’t proposed again" }
+        if kind == permission { return candidate.id == allow ? "This one request" : "It stays open in its session" }
         return (candidate.scores ?? []).compactMap { score in
             switch (kind, score.name) {
             case (machine, "free_slots"): score.value == 1 ? "1 free slot" : "\(score.value) free slots"
             case (machine, "ran_project"): score.value == 1 ? "ran this project" : nil
             case (account, "priority"): "Number \(-score.value) in your order"
+            case (model, "fit"):
+                ["Fastest", "Balanced", "Strongest", "Fits a small task"][Int(min(max(score.value, 0), 3))]
+            case (model, _): nil
             default: "\(score.name.replacingOccurrences(of: "_", with: " ")) \(score.value)"
             }
         }
@@ -187,6 +358,7 @@ enum DecisionWords {
         if decision.decider == "human" || decision.answer != nil || decision.open && decision.asked != .spot {
             return .you
         }
+        if decision.model?.live == true { return .model }
         return decision.chosen == nil || options(of: decision).count == 1 ? .rules : .scoring
     }
 
@@ -202,10 +374,24 @@ enum DecisionWords {
             scoring = "Not needed"
         } else {
             scoring =
-                decision.kind == account
-                ? "Highest in your order wins" : "Free slots first, then a machine that knows the project"
+                switch decision.kind {
+                case account: "Highest in your order wins"
+                case keep: "A sentence that lasts is kept"
+                case model: "The strongest, or a faster one for a small task that went well"
+                case permission: "Allowed once when nothing speaks against it"
+                default: "Free slots first, then a machine that knows the project"
+                }
         }
-        return [rules, scoring, "Not needed", you(decision)]
+        return [rules, scoring, model(decision), you(decision)]
+    }
+
+    /// What a model did: a decision model's yes or no when the kind has one, and a lesson is worded by one.
+    private static func model(_ decision: CoreDecision) -> String {
+        if let said = decision.model {
+            return "\(said.name) was \(said.yes)% sure of yes" + (said.live ? ", and decided" : ": only recorded")
+        }
+        return decision.kind == keep && decision.subject != nil
+            ? "The writer worded it from what you typed" : "Not needed"
     }
 
     private static func you(_ decision: CoreDecision) -> String {

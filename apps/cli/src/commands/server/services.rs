@@ -6,7 +6,7 @@ use std::time::Duration;
 use ainkrad_runner::Result;
 
 use super::files::{CADDYFILE, SITE, USER, site, with_import, without_import};
-use super::system::{Steps, active, fail, io, read, remove, run, sql, works, write};
+use super::system::{Steps, active, apt, fail, io, read, remove, run, sql, works, write};
 
 /// The packages Core needs that aren't here.
 pub fn missing_packages() -> Vec<&'static str> {
@@ -73,6 +73,41 @@ pub fn postgres(steps: &Steps) -> Result<()> {
         )
         .map(drop)
     })
+}
+
+/// pgvector in Core's database, which the Brain searches by meaning with; says whether it was
+/// added now. Only Postgres's superuser can add it, so Core can't itself. Core works without it
+/// (the Brain then searches by words only), so failing here never fails the install.
+pub fn vectors(steps: &Steps) -> Result<bool> {
+    let found = |query: &str| sql(USER, query).is_ok_and(|found| found == "1");
+    if found("SELECT 1 FROM pg_extension WHERE extname = 'vector'") {
+        steps.fine("pgvector, for the Brain's search by meaning");
+        return Ok(false);
+    }
+    let mut failed = None;
+    steps.step(
+        "add pgvector to the database, for the Brain's search by meaning",
+        || {
+            let add = || {
+                if !found("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'") {
+                    let version: u32 = sql("postgres", "SHOW server_version_num")?
+                        .parse()
+                        .unwrap_or_default();
+                    let package = format!("postgresql-{}-pgvector", version / 10_000);
+                    apt(&[package.as_str()])?;
+                }
+                sql(USER, "CREATE EXTENSION IF NOT EXISTS vector").map(drop)
+            };
+            failed = add().err();
+            Ok(())
+        },
+    )?;
+    if let Some(error) = &failed {
+        println!(
+            "  •  pgvector couldn't be added: {error}\n     Core works without it: the Brain searches by words only. To try again: sudo ainkrad core install"
+        );
+    }
+    Ok(failed.is_none() && !steps.dry)
 }
 
 pub fn database_exists() -> bool {

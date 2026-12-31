@@ -275,7 +275,7 @@ pub enum Down {
     SessionTell {
         /// The session.
         session_id: SessionId,
-        /// One sentence for the agent.
+        /// What the agent is told: a sentence, or the notes that bear on the next prompt.
         text: String,
     },
     /// Stop the current turn.
@@ -307,6 +307,10 @@ pub enum Down {
         config_id: String,
         /// One of its values.
         value: String,
+        /// What the person reads once the agent took it, when Core changed it for them, like
+        /// "Moved to Opus". Recorded as a [`crate::api::Update::Note`] row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Compute the session's diff. Answered by [`Up::Reply`] with `{files: [...]}`.
     #[serde(rename = "session.diff")]

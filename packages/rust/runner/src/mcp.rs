@@ -1,6 +1,7 @@
-//! `ainkrad mcp`: an AI Session's notes tools. A stdio MCP server (JSON-RPC 2.0, one message a
-//! line) with `notes_search`, `notes_read` and `notes_write`, which call Core's `/runner/lore/*`
-//! routes with the machine's token and the session's id. The machine starts the agent with it in
+//! `ainkrad mcp`: an AI Session's notes tools and its search of past sessions. A stdio MCP server
+//! (JSON-RPC 2.0, one message a line) with `notes_search`, `notes_read`, `notes_write` and
+//! `record_search`, which call Core's `/runner/lore/*` and `/runner/brain/record` routes with
+//! the machine's token and the session's id. The machine starts the agent with it in
 //! `session/new.mcpServers` ([`server`]) when the owner allows AI access; Core checks every call.
 //!
 //! It reads Core's address, its token file and the session from its environment, never from argv.

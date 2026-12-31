@@ -38,8 +38,8 @@ async fn session(project: &str, runner: &str) -> String {
         branch_prefix: None,
         login_id: None,
         login_pinned: false,
+        model_pinned: false,
         prompt: "Tidy".to_owned(),
-        start_attachments: None,
     })
     .await
     .unwrap();

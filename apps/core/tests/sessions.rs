@@ -509,15 +509,7 @@ async fn images_in_a_prompt_are_checked(app: Application) {
         .unwrap();
     let png = json!({ "type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo=", "name": "a.png" });
     let pdf = json!({ "type": "image", "mime_type": "application/pdf", "data": "JVBE" });
-    // A file of a type that isn't offered, and an image typed as a file, are refused too.
-    let exe = json!({ "type": "file", "mime_type": "application/x-msdownload", "data": "TVo=", "name": "a.exe" });
-    let fake = json!({ "type": "file", "mime_type": "image/png", "data": "iVBORw0KGgo=" });
-    for attachments in [
-        json!([pdf]),
-        json!([exe]),
-        json!([fake]),
-        json!([png, png, png, png, png]),
-    ] {
+    for attachments in [json!([pdf]), json!([png, png, png, png, png])] {
         app.post(format!("/api/sessions/{id}/prompt"))
             .token(&token)
             .json(json!({ "text": "Look", "attachments": attachments }))
@@ -530,35 +522,6 @@ async fn images_in_a_prompt_are_checked(app: Application) {
         .json(json!({ "text": "Look", "attachments": [png] }))
         .await
         .assert_status(503);
-    // So does a text file or a PDF.
-    let notes =
-        json!({ "type": "file", "mime_type": "text/plain", "data": "aGk=", "name": "notes.txt" });
-    let paper =
-        json!({ "type": "file", "mime_type": "application/pdf", "data": "JVBE", "name": "a.pdf" });
-    app.post(format!("/api/sessions/{id}/prompt"))
-        .token(&token)
-        .json(json!({ "text": "Read", "attachments": [notes, paper] }))
-        .await
-        .assert_status(503);
-}
-
-#[laravel::test]
-async fn a_new_session_checks_the_attachments_of_its_first_prompt(app: Application) {
-    let (token, _) = paired(&app, "app").await;
-    let (_, runner) = paired(&app, "runner").await;
-    let project = project(&app, &token).await;
-    let exe = json!({ "type": "file", "mime_type": "application/x-msdownload", "data": "TVo=", "name": "a.exe" });
-    app.post("/api/sessions")
-        .token(&token)
-        .json(json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner, "attachments": [exe] }))
-        .await
-        .assert_status(422);
-    let png = json!({ "type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo=", "name": "a.png" });
-    app.post("/api/sessions")
-        .token(&token)
-        .json(json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": runner, "attachments": [png] }))
-        .await
-        .assert_status(201);
 }
 
 #[laravel::test]

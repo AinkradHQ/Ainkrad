@@ -7,13 +7,16 @@ use serde::{Deserialize, Serialize};
 
 use super::{Kind, Made, trust};
 use crate::logins;
-use crate::models::Login;
+use crate::models::{Level, Login};
 
 /// The kind.
 pub const KIND: Kind = Kind {
     id: "session.account",
     title: "Which account an AI Session uses",
     rules: 1,
+    first: Level::Watch,
+    shown: false,
+    asks: None,
     again: |facts| Some(decide(&serde_json::from_value(facts.clone()).ok()?)),
 };
 

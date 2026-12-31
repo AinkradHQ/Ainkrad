@@ -10,6 +10,7 @@ extension AppWindow {
     static let hosts = AppWindow(.hosts)
     static let lore = AppWindow(.lore)
     static let decisions = AppWindow(.decisions)
+    static let brain = AppWindow(.brain)
     static let settings = AppWindow(.settings)
 }
 

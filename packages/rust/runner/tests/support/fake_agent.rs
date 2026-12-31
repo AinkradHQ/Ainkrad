@@ -21,6 +21,9 @@
 //! the notes tools: `notes_search` for the title, `notes_read` of it and a `notes_write` that
 //! adds a line, then ends the turn saying what each did.
 //!
+//! A prompt of more than one text (something was put in front of what the person wrote) is told
+//! on stderr too, as `prompt: [..texts]`.
+//!
 //! `delay-ms` (or `FAKE_AGENT_DELAY_MS`) waits that long before each message, to watch a session
 //! by eye. The machine clears an agent's environment, so under it use the argument.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -130,9 +133,11 @@ impl Agent {
             }
         }
         let asked = msg["params"]["prompt"].as_array().into_iter().flatten();
-        let notes = asked
-            .filter_map(|block| block["text"].as_str())
-            .find_map(|text| text.strip_prefix("notes: "));
+        let texts: Vec<&str> = asked.filter_map(|block| block["text"].as_str()).collect();
+        if method == "session/prompt" && texts.len() > 1 {
+            eprintln!("prompt: {}", json!(texts));
+        }
+        let notes = (texts.iter()).find_map(|text| text.strip_prefix("notes: "));
         if method == "session/prompt"
             && let Some(title) = notes
         {

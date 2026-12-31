@@ -10,6 +10,7 @@ use laravel::model::update;
 use laravel::time::Timestamp;
 use serde_json::Value;
 
+use crate::decisions::{self, permission};
 use crate::event_log;
 use crate::models::{Session, State};
 use crate::session_state::{self, Input, Snapshot};
@@ -35,83 +36,102 @@ pub async fn ingest(
     if owned(runner, session_id).await?.is_none() {
         return Ok(None);
     }
-    let (last, session, refusal, worked) = db::transaction(async |_| {
-        let mut session = locked(session_id).await?;
-        let mut last = last_seq(session_id).await?;
-        // The agent's own refusal (the machine names the account it ran on): a usage limit or a
-        // rejected login may switch the account.
-        let mut refusal = None;
-        let mut worked = false;
-        let mut began = false;
-        let mut snapshot = Snapshot::of(&session);
-        let mut changed = false;
-        // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
-        // row after a missing one isn't stored: the ack says where the machine resends from. A
-        // `gap` stands for the rows the machine dropped, `from` to `to`, and takes the seq `to`:
-        // it fills the hole when it starts at or before the next seq.
-        for row in rows {
-            if row.seq as i64 <= last {
-                continue;
-            }
-            let fills = matches!(row.update, Update::Gap { from, .. } if from as i64 <= last + 1);
-            if row.seq as i64 != last + 1 && !fills {
-                break;
-            }
-            let stored = serde_json::to_value(&row)?;
-            db::table("session_updates")
-                .insert(db::values! {
-                    session_id: session_id,
-                    seq: row.seq as i64,
-                    at: row.at,
-                    kind: stored["kind"].as_str().unwrap_or_default().to_owned(),
-                    data: stored["data"].clone(),
-                })
-                .await?;
-            changed |= session_state::apply(&mut snapshot, Input::Row(&row.update));
-            // The batch's last refusal or completed turn decides: a refusal after a good turn
-            // marks the account, a good turn after a refusal clears it.
-            match &row.update {
-                Update::TurnEnd {
-                    error: Some(error),
-                    login_id: Some(login),
-                    ..
+    let (last, session, refusal, worked, said, prompts, failed, asks) =
+        db::transaction(async |_| {
+            let mut session = locked(session_id).await?;
+            let mut last = last_seq(session_id).await?;
+            // The agent's own refusal (the machine names the account it ran on): a usage limit or a
+            // rejected login may switch the account.
+            let mut refusal = None;
+            let mut worked = false;
+            // A turn ended in these rows: what was said in it goes into the Brain's record.
+            let mut said = false;
+            // The prompts in these rows: one may ask the Brain to remember something.
+            let mut prompts = Vec::new();
+            // A step failed in these rows: a run of them may mean the session is stuck on its model.
+            let mut failed = false;
+            // A request came in with these rows, or the open one went unanswered; and the agent
+            // took something in from outside the session's folder ([`permission::brings_in`]).
+            let mut asked = false;
+            let was_asking = session_state::pending_ask_id(&session.pending_ask);
+            let mut fetched = false;
+            let mut snapshot = Snapshot::of(&session);
+            let mut changed = false;
+            // A resent row (seq at or below what is stored) is skipped, so a retry never doubles. A
+            // row after a missing one isn't stored: the ack says where the machine resends from. A
+            // `gap` stands for the rows the machine dropped, `from` to `to`, and takes the seq `to`:
+            // it fills the hole when it starts at or before the next seq.
+            for row in rows {
+                if row.seq as i64 <= last {
+                    continue;
                 }
-                | Update::State {
-                    error: Some(error),
-                    login_id: Some(login),
-                    ..
-                } => {
-                    refusal = Some((error.clone(), login.to_string()));
-                    worked = false;
+                let fills =
+                    matches!(row.update, Update::Gap { from, .. } if from as i64 <= last + 1);
+                if row.seq as i64 != last + 1 && !fills {
+                    break;
                 }
-                // Only a turn the agent finished proves its account works, not a cancelled one.
-                Update::TurnEnd {
-                    error: None,
-                    stop_reason,
-                    ..
-                } if stop_reason == "end_turn" => {
-                    refusal = None;
-                    worked = true;
+                let stored = serde_json::to_value(&row)?;
+                db::table("session_updates")
+                    .insert(db::values! {
+                        session_id: session_id,
+                        seq: row.seq as i64,
+                        at: row.at,
+                        kind: stored["kind"].as_str().unwrap_or_default().to_owned(),
+                        data: stored["data"].clone(),
+                    })
+                    .await?;
+                changed |= session_state::apply(&mut snapshot, Input::Row(&row.update));
+                said |= crate::brain::record::ends_turn(&row.update);
+                if let Update::User { text, .. } = &row.update {
+                    prompts.push((row.seq, text.clone()));
                 }
-                _ => {}
+                failed |= matches!(&row.update, Update::Acp(acp) if acp["status"] == "failed");
+                asked |= matches!(&row.update, Update::Ask(_));
+                fetched |= matches!(&row.update, Update::Acp(acp) if permission::brings_in(acp));
+                // The batch's last refusal or completed turn decides: a refusal after a good turn
+                // marks the account, a good turn after a refusal clears it.
+                match &row.update {
+                    Update::TurnEnd {
+                        error: Some(error),
+                        login_id: Some(login),
+                        ..
+                    }
+                    | Update::State {
+                        error: Some(error),
+                        login_id: Some(login),
+                        ..
+                    } => {
+                        refusal = Some((error.clone(), login.to_string()));
+                        worked = false;
+                    }
+                    // Only a turn the agent finished proves its account works, not a cancelled one.
+                    Update::TurnEnd {
+                        error: None,
+                        stop_reason,
+                        ..
+                    } if stop_reason == "end_turn" => {
+                        refusal = None;
+                        worked = true;
+                    }
+                    _ => {}
+                }
+                event_log::append("session.update", session_id, &row).await?;
+                last = row.seq as i64;
             }
-            began |= matches!(row.update, Update::User { .. });
-            event_log::append("session.update", session_id, &row).await?;
-            last = row.seq as i64;
-        }
-        // The machine has the first prompt: its images and files needn't be kept for a resend.
-        if began && session.start_attachments.is_some() {
-            db::query!("UPDATE sessions SET start_attachments = NULL WHERE id = {session_id}")
-                .update()
-                .await?;
-            session.start_attachments = None;
-        }
-        if changed {
-            save(&mut session, snapshot).await?;
-        }
-        Ok((last, session, refusal, worked))
-    })
-    .await?;
+            if changed {
+                save(&mut session, snapshot).await?;
+            }
+            // With the rows that brought it in: a request among them already waits.
+            if fetched {
+                permission::took_in_here(&mut session).await?;
+            }
+            let dropped = was_asking.is_some()
+                && session_state::pending_ask_id(&session.pending_ask) != was_asking;
+            let asks = (asked, dropped);
+            Ok((last, session, refusal, worked, said, prompts, failed, asks))
+        })
+        .await?;
+    let (asked, dropped) = asks;
     // Apart from the ack, which never waits on it: it reads accounts and tells the machine over
     // this same link. The rows are stored either way; an ask that wasn't answered stays open.
     laravel::task::spawn(async move {
@@ -121,9 +141,29 @@ pub async fn ingest(
         if let Some(login) = session.login_id.as_deref().filter(|_| worked) {
             crate::logins::worked(login).await;
         }
+        if failed {
+            crate::decisions::session_model::after_failure(&session).await;
+        }
         let id = session.id.clone();
-        if let Err(error) = crate::session_actions::answer_if_allowed(session).await {
+        if dropped {
+            ask_dropped(&id).await;
+        }
+        for (seq, text) in prompts {
+            crate::brain::remember::said(&id, &session.project_id, seq, &text).await;
+        }
+        if let Err(error) = crate::session_actions::answer_if_allowed(session, asked).await {
             tracing::warn!(session = %id, %error, "couldn't answer an allowed ask");
+        }
+        // Last: the model reads the new rows, which can take seconds.
+        if said {
+            let recorded = async {
+                crate::brain::record::index(&id).await?;
+                crate::brain::record::read().await?;
+                crate::brain::suggest::pass().await
+            };
+            if let Err(error) = recorded.await {
+                tracing::warn!(session = %id, %error, "couldn't index a turn for the record");
+            }
         }
     });
     Ok(Some(Ack {
@@ -142,15 +182,29 @@ pub async fn machine_state(
     if owned(runner, session_id).await?.is_none() {
         return Ok(());
     }
-    db::transaction(async |_| {
+    let dropped = db::transaction(async |_| {
         let mut session = locked(session_id).await?;
+        let was_asking = session_state::pending_ask_id(&session.pending_ask);
         let mut snapshot = Snapshot::of(&session);
         if session_state::apply(&mut snapshot, Input::Machine(state, error)) {
             save(&mut session, snapshot).await?;
         }
-        Ok(())
+        Ok(was_asking.is_some()
+            && session_state::pending_ask_id(&session.pending_ask) != was_asking)
     })
-    .await
+    .await?;
+    if dropped {
+        ask_dropped(session_id).await;
+    }
+    Ok(())
+}
+
+/// The session's open request went away unanswered (its turn ended, or its machine restarted):
+/// the decision about it waits for nothing any more.
+async fn ask_dropped(session: &str) {
+    if let Err(error) = decisions::close_held(&permission::KIND, session).await {
+        tracing::warn!(session, %error, "couldn't close the decision about a dropped ask");
+    }
 }
 
 /// What `welcome` says and what follows it: the last stored seq of each of the machine's live
