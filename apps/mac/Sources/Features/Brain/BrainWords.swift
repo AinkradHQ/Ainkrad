@@ -65,12 +65,12 @@ enum BrainWords {
             + "Until you confirm or edit this, AI Sessions are told it with its date, not as a fact."
     }
 
-    /// "You confirmed it 2 times.", once the person stood by it.
+    /// "You said it again or confirmed it 2 times.", once the person stood by it: Core counts both together.
     static func confirmed(_ memory: BrainMemory) -> String? {
         switch memory.confirmed {
         case 0: nil
-        case 1: "You confirmed it once."
-        default: "You confirmed it \(memory.confirmed) times."
+        case 1: "You said it again or confirmed it once."
+        default: "You said it again or confirmed it \(memory.confirmed) times."
         }
     }
 

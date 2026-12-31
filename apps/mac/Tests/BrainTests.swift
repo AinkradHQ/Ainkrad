@@ -99,8 +99,9 @@ struct BrainWordsTests: BrainFixtures {
         #expect(BrainWords.line(of: doubted) == "Fact · compose.yaml changed \(BrainWords.day(doubted.recheck!.at))")
         #expect(BrainWords.line(of: memory("a", .fact, "A.")).hasPrefix("Fact · You added it here · "))
         #expect(BrainWords.confirmed(doubted) == nil)
-        #expect(BrainWords.confirmed(memory("a", .rule, "A.", confirmed: 1)) == "You confirmed it once.")
-        #expect(BrainWords.confirmed(memory("a", .rule, "A.", confirmed: 3)) == "You confirmed it 3 times.")
+        let stoodBy = { BrainWords.confirmed(memory("a", .rule, "A.", confirmed: $0)) }
+        #expect(stoodBy(1) == "You said it again or confirmed it once.")
+        #expect(stoodBy(3) == "You said it again or confirmed it 3 times.")
     }
 
     @Test func kindsHaveThePersonsNames() {
