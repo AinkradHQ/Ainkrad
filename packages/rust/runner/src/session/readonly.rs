@@ -145,6 +145,8 @@ const ENDS: &[&str] = &[
     ".config.cjs",
     ".config.mjs",
     ".config.ts",
+    ".config.cts",
+    ".config.mts",
 ];
 
 /// Whether the step in a `session/request_permission` is an edit of files that are all inside

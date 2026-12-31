@@ -271,6 +271,14 @@ async fn a_stuck_session_on_auto_moves_to_a_stronger_model_once(app: Application
         next(&mut machine).await,
         Down::SessionConfig { .. }
     ));
+    // The apps hear that it left Auto.
+    let events = app.get("/api/events").token(&token).await.json();
+    let left_auto = |event: &Value| {
+        event["kind"] == "session.updated"
+            && event["data"]["id"] == set.as_str()
+            && event["data"]["model_auto"] == false
+    };
+    assert!(events.as_array().unwrap().iter().any(left_auto));
     fails_three_times(&mut machine, &set, 1).await;
     // A later row of each session is acked after the earlier ones were looked at.
     said(&mut machine, &id, 9, &[turn_end()]).await;
