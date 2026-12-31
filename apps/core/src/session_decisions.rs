@@ -21,7 +21,7 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
         .first()
         .await?;
     let subject = (before.as_ref()).and_then(|decision| decision.subject.clone());
-    let request = before.filter(|before| before.kind == permission::KIND.id);
+    let request = before.is_some_and(|before| before.kind == permission::KIND.id);
     let (decision, ready) = db::transaction(async |_| {
         let session = match &subject {
             Some(subject) => {
@@ -32,7 +32,17 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             }
             None => None,
         };
-        // With the session held: its request can't be answered or dropped in between.
+        // With the session held, and read again: its request can't be answered, dropped or put
+        // back to the person in between.
+        let request = match request {
+            true => {
+                Decision::query()
+                    .filter(Decision::id.eq(id))
+                    .first()
+                    .await?
+            }
+            false => None,
+        };
         if let Some(request) = &request {
             permission::sendable(request, chosen).await?;
         }
