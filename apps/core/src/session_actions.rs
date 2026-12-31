@@ -225,12 +225,20 @@ pub async fn set_config(session: Session, id: String, value: String) -> laravel:
     // sees the other, so Auto never sends its model after theirs.
     db::transaction(async |_| {
         let mut held = session_updates::locked(&session.id).await?;
+        check(&held, Action::Mode, "This session is over.")?;
         update!(held {
             model: Some(model),
             model_pinned: true,
         })
         .await?;
-        send(&held, frame).await
+        // The apps hear that it left Auto.
+        event_log::append("session.updated", &held.id, held.to_api()).await?;
+        // Without waiting for room in the machine's queue: its link may be waiting for this session.
+        let hub = laravel::resolve::<Hub>().await?;
+        match hub.try_send(&held.runner_id, frame) {
+            true => Ok(()),
+            false => Err(problem(503, "That machine isn't connected.")),
+        }
     })
     .await
 }
