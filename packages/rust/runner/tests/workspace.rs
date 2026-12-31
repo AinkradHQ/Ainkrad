@@ -488,15 +488,13 @@ fn an_empty_repo_says_to_push_a_first_commit() {
         &["init", "--quiet", "--bare", bare.to_str().unwrap()],
     );
     let workspace = Workspace::at(tmp.path().join("machine"));
-    let error = workspace
-        .prepare(
-            "ses_1",
-            Some(bare.to_str().unwrap()),
-            Some("ainkrad/x"),
-            "HEAD",
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("push a first commit"), "{error}");
+    // Whatever branch the project keeps for it: nobody has pushed one yet.
+    for base in ["HEAD", "main"] {
+        let error = workspace
+            .prepare("ses_1", bare.to_str(), Some("ainkrad/x"), base)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("push a first commit"), "{base}: {error}");
+    }
     assert!(!workspace.worktree("ses_1").exists());
 }

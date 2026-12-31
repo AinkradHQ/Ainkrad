@@ -3,13 +3,10 @@
 //! Clone and fetch give up when the transfer stalls, so a dead server can't hold the git lock
 //! (and with it every AI Session start on this machine) for long.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{
-    REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, no_base, path_arg, require_base, run,
-};
+use super::{REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, path_arg, require_base, run};
 use crate::Result;
 
 impl Workspace {
@@ -43,32 +40,19 @@ impl Workspace {
                 &online,
             )?;
         }
-        self.fetch(&repo, &online)?;
-        // `set-head --auto` asks GitHub too: it needs the token as much as the fetch does.
-        run(
-            &repo,
-            ["remote", "set-head", "origin", "--auto"],
-            // 1: an empty repo has no head to find; the check below says so.
-            &[0, 1],
-            &online,
-        )?;
+        self.refresh(&repo, &online)?;
+        require_base(&repo, base)?;
         let branch = if base == "HEAD" {
-            let head = run(
+            let head = git(
                 &repo,
                 ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                &[0, 128],
-                &BTreeMap::new(),
             )?;
-            if !head.status.success() {
-                return Err(no_base(base));
-            }
             let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
             head.strip_prefix("origin/").unwrap_or(&head).to_owned()
         } else {
             base.to_owned()
         };
         let upstream = format!("origin/{branch}");
-        require_base(&repo, &branch)?;
         if work.exists() {
             // Clean and behind: catch up. Anything else (local commits, edits) stays.
             let clean = git(&work, ["status", "--porcelain"]).is_ok_and(|o| o.stdout.is_empty());

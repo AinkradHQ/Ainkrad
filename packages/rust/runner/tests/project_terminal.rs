@@ -163,14 +163,12 @@ fn an_empty_repo_says_to_push_a_first_commit() {
     let url = bare.to_str().unwrap();
     let workspace = Workspace::at(root.path().join("machine"));
     let stall = Duration::from_secs(30);
-    for (base, said) in [
-        ("HEAD", "push a first commit"),
-        ("main", "no branch `main`"),
-    ] {
+    // Whatever branch the project keeps for it: nobody has pushed one yet.
+    for base in ["HEAD", "main"] {
         let error = workspace
             .prepare_project("terminals/prj_1/empty", url, base, "trm_1", stall)
             .unwrap_err()
             .to_string();
-        assert!(error.contains(said), "{base}: {error}");
+        assert!(error.contains("push a first commit"), "{base}: {error}");
     }
 }
