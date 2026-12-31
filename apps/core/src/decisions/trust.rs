@@ -5,9 +5,10 @@
 use ainkrad_decide::trust::at_least;
 use ainkrad_protocol::api;
 use laravel::db;
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{KINDS, Kind};
+use super::{KINDS, Kind, model};
 use crate::http::errors::problem;
 use crate::models::Level;
 use crate::{event_log, settings};
@@ -30,6 +31,9 @@ struct Trust {
     /// The version of the kind's rules the level was set for.
     rules: i32,
     back: Option<api::DecisionBack>,
+    /// Only the checks from then on count: the kind decides another way since ([`restart`]).
+    #[serde(default)]
+    since: Option<Timestamp>,
 }
 
 fn key(kind: &Kind) -> String {
@@ -97,7 +101,7 @@ async fn take_back(kind: &Kind, trust: &mut Trust, why: &str) {
 /// back to suggesting, and the apps hear the kind's new evidence either way.
 pub async fn review(kind: &Kind) -> laravel::Result<()> {
     let mut trust = current(kind).await;
-    if trust.level == Level::Act && !evidence(kind).await?.ready {
+    if trust.level == Level::Act && !evidence(kind, trust.since).await?.ready {
         take_back(kind, &mut trust, "A check showed it wrong too often.").await;
         return Ok(());
     }
@@ -106,18 +110,42 @@ pub async fn review(kind: &Kind) -> laravel::Result<()> {
     Ok(())
 }
 
-/// What the checked decisions of `kind` say, under its rules as they are now.
-pub async fn evidence(kind: &Kind) -> laravel::Result<api::DecisionEvidence> {
+/// Tells the apps how `kind` stands now.
+pub async fn announce(kind: &Kind) -> laravel::Result<()> {
+    let shown = describe(kind, &current(kind).await).await?;
+    event_log::append("decision_kind.changed", kind.id, shown).await?;
+    Ok(())
+}
+
+/// The kind decides another way from now on (its model changed): its checks start over, and
+/// one that acts goes back to suggesting, with `why`.
+pub async fn restart(kind: &Kind, why: &str) -> laravel::Result<()> {
+    let mut trust = current(kind).await;
+    trust.since = Some(laravel::now().timestamp());
+    if trust.level == Level::Act {
+        take_back(kind, &mut trust, why).await;
+        return Ok(());
+    }
+    store(kind, &trust).await.map(drop)
+}
+
+/// What the checked decisions of `kind` say, under its rules as they are now and, when it
+/// started over, `since` then.
+pub async fn evidence(
+    kind: &Kind,
+    since: Option<Timestamp>,
+) -> laravel::Result<api::DecisionEvidence> {
     // ponytail: reads every checked row of the kind; count in SQL when a kind has thousands.
-    let checks: Vec<(Option<String>, bool)> = db::table("decisions")
-        .filter(
-            db::col("kind").eq(kind.id)
-                & db::col("rules").eq(kind.rules)
-                & db::col("correct").is_not_null(),
-        )
-        .select(["asked", "correct"])
-        .get()
-        .await?;
+    let rows = db::table("decisions").filter(
+        db::col("kind").eq(kind.id)
+            & db::col("rules").eq(kind.rules)
+            & db::col("correct").is_not_null(),
+    );
+    let rows = match since {
+        Some(since) => rows.filter(db::col("created_at").gt(since)),
+        None => rows,
+    };
+    let checks: Vec<(Option<String>, bool)> = rows.select(["asked", "correct"]).get().await?;
     let (mut right, mut blind, mut spot) = (0, 0, 0);
     for (asked, correct) in &checks {
         right += u32::from(*correct);
@@ -148,9 +176,10 @@ async fn describe(kind: &Kind, trust: &Trust) -> laravel::Result<api::DecisionKi
         id: kind.id.into(),
         title: kind.title.into(),
         level: trust.level.into(),
-        evidence: evidence(kind).await?,
+        evidence: evidence(kind, trust.since).await?,
         spot_in: SPOT_IN,
         back: trust.back.clone(),
+        model: model::describe(kind).await?,
     })
 }
 
@@ -163,10 +192,15 @@ pub async fn kinds() -> laravel::Result<Vec<api::DecisionKind>> {
     Ok(kinds)
 }
 
-/// Sets the level of the kind `id`. Acting needs the evidence for it.
-pub async fn set_level(id: &str, level: Level) -> laravel::Result<api::DecisionKind> {
-    let kind = super::kind(id).ok_or_else(|| problem(404, "There is no such kind of decision."))?;
-    if level == Level::Act && !evidence(kind).await?.ready {
+/// One kind with how far it is trusted.
+pub async fn kind(kind: &Kind) -> laravel::Result<api::DecisionKind> {
+    describe(kind, &current(kind).await).await
+}
+
+/// Sets the level of `kind`. Acting needs the evidence for it.
+pub async fn set_level(kind: &Kind, level: Level) -> laravel::Result<api::DecisionKind> {
+    let since = stored(kind).await.since;
+    if level == Level::Act && !evidence(kind, since).await?.ready {
         return Err(problem(
             422,
             format!(
@@ -178,6 +212,7 @@ pub async fn set_level(id: &str, level: Level) -> laravel::Result<api::DecisionK
         level,
         rules: kind.rules,
         back: None,
+        since,
     };
     store(kind, &trust).await
 }
@@ -194,9 +229,6 @@ pub async fn paused() -> bool {
 }
 
 /// Pauses acting everywhere, or resumes it. The levels are kept.
-pub async fn set_paused(paused: bool) -> laravel::Result<api::Autonomy> {
-    settings::set(PAUSED, paused.into()).await?;
-    let autonomy = api::Autonomy { paused };
-    event_log::append("autonomy.changed", "autonomy", autonomy).await?;
-    Ok(autonomy)
+pub async fn set_paused(paused: bool) -> laravel::Result<()> {
+    settings::set(PAUSED, paused.into()).await
 }

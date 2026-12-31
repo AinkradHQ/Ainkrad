@@ -17,7 +17,7 @@ use super::record::SAME;
 use super::writer::{self, Written};
 use super::{lasting, meaning, recheck, signals};
 use crate::decisions::keep::{self, Facts};
-use crate::decisions::{self, Made, trust};
+use crate::decisions::{self, Made, model, trust};
 use crate::event_log;
 use crate::models::{Decision, Level};
 
@@ -171,9 +171,13 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
         refused: turn
             .known
             .then(|| "It waits for your answer, or you said no to it before".to_owned()),
+        model: None,
     };
     let mut suggestion = None;
-    if !turn.known && keep::lasting(&facts.signal, facts.lasting) {
+    if !turn.known {
+        facts.model = model::judge(&keep::KIND, &turn.body).await;
+    }
+    if !turn.known && facts.lasts() {
         let notes = memories::kept(&turn.project_id, NOTES).await?;
         let before = db::query!(
             "SELECT body FROM brain_record
@@ -218,7 +222,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
         kind: &keep::KIND,
         subject: suggestion.as_deref(),
         level,
-        decider: "rules",
+        decider: facts.decider(),
         pick: ranking.chosen.clone(),
         can_wait: true,
         facts: &facts,

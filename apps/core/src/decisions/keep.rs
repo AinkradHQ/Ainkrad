@@ -8,6 +8,7 @@ use ainkrad_decide::{Choice, Ranking, Rules};
 use serde::{Deserialize, Serialize};
 
 use super::Kind;
+use super::model::{Asks, Judged};
 use crate::models::Level;
 
 /// The kind.
@@ -17,6 +18,7 @@ pub const KIND: Kind = Kind {
     rules: 1,
     first: Level::Suggest,
     shown: true,
+    asks: Some(&ASKS),
     again: |facts| Some(decide(&serde_json::from_value(facts.clone()).ok()?)),
 };
 
@@ -29,6 +31,66 @@ pub const SKIP: &str = "skip";
 /// lasting instructions than to made-up ordinary requests (`crate::brain::lasting`). Loose on
 /// purpose: on 182 real typed turns this kept 9 in 10 of the lasting ones and a third of all.
 const LASTING: i64 = -8;
+
+/// What a decision model is asked about a typed turn, in place of the local score. The cases
+/// are made up: a model reads them right before its answer decides.
+const ASKS: Asks = Asks {
+    instructions: "An engineer typed this to their AI coding agent. Does it state something that should also hold in future sessions: a rule, a preference, how something is done, or a decision with its reason? Answer no for a request about the task at hand, a question, or a remark on how it is going.",
+    state: |words| serde_json::json!({ "said": words }),
+    yes: KEEP,
+    cases: &[
+        (
+            "from now on always run the linter before every commit",
+            true,
+        ),
+        ("we never deploy on a friday, keep that in mind", true),
+        ("I prefer small pull requests, one change each", true),
+        (
+            "remember that the staging database is rebuilt every night",
+            true,
+        ),
+        (
+            "use pnpm in this repo, not npm, the lockfile is pnpm's",
+            true,
+        ),
+        (
+            "we decided to keep the old endpoint until march because two clients still call it",
+            true,
+        ),
+        (
+            "tests go in the tests folder next to the crate, never inside src",
+            true,
+        ),
+        (
+            "always target the development branch with pull requests",
+            true,
+        ),
+        (
+            "commit messages here are conventional commits with the part as scope",
+            true,
+        ),
+        (
+            "don't add comments that say what the code does, only why",
+            true,
+        ),
+        ("fix the failing login test", false),
+        (
+            "what does this function return when the list is empty?",
+            false,
+        ),
+        ("ok that works now, thanks", false),
+        (
+            "rename the variable to count and run the tests again",
+            false,
+        ),
+        ("why is the build so slow today?", false),
+        ("add a button that exports the table as csv", false),
+        ("still not working, the page is blank", false),
+        ("can you show me the diff before you commit?", false),
+        ("continue", false),
+        ("open a pull request for this branch", false),
+    ],
+};
 
 /// What the decision is given. Never the words themselves.
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,6 +105,9 @@ pub struct Facts {
     /// the agent. Only that is saved without them.
     #[serde(default)]
     pub own: bool,
+    /// What the kind's decision model said of the turn, when one was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Judged>,
 }
 
 struct Way(&'static str, &'static str);
@@ -56,14 +121,24 @@ impl Choice for Way {
     }
 }
 
-/// Whether a turn with these facts reads as lasting. One the person asked to be remembered does.
-pub fn lasting(signal: &str, score: i64) -> bool {
-    signal == "remember" || score >= LASTING
+impl Facts {
+    /// Whether the turn reads as lasting. One the person asked to be remembered does; else a
+    /// model whose answer decides says, and without one the local score.
+    pub fn lasts(&self) -> bool {
+        let model = self.model.as_ref().and_then(Judged::says);
+        self.signal == "remember" || model.unwrap_or(self.lasting >= LASTING)
+    }
+
+    /// `model` when a decision model's answer was what decided, else `rules`.
+    pub fn decider(&self) -> &'static str {
+        let decided = self.signal != "remember" && self.model.as_ref().is_some_and(|m| m.live);
+        if decided { "model" } else { "rules" }
+    }
 }
 
 /// Decides: keep, unless the turn doesn't read as lasting or no sentence came of it.
 pub fn decide(facts: &Facts) -> Ranking {
-    let reads = lasting(&facts.signal, facts.lasting);
+    let reads = facts.lasts();
     let refused = facts.refused.clone();
     Rules::new()
         .filter("Nothing to choose.", move |way: &Way| match way.0 {
@@ -85,6 +160,7 @@ mod tests {
             lasting,
             refused: refused.map(str::to_owned),
             own: true,
+            model: None,
         }
     }
 
