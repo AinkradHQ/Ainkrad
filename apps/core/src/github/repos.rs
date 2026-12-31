@@ -211,15 +211,23 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
     };
     match (given, response.status().as_u16()) {
         (Some(branch), 200) => Ok(Some(branch.to_owned())),
-        (Some(branch), 404) => match repo_state(&owner, &repo, &token).await {
-            // A repo with no commits has a default branch name but no branch yet: keep the name.
-            RepoState::Empty(default) if default == branch => Ok(Some(branch.to_owned())),
-            RepoState::Unseen => Ok(None),
-            _ => Err(problem(
+        (Some(branch), 404) => {
+            // Not visible to this account, or GitHub didn't answer: the branch stays as it is.
+            let Some(about) = answer(&token, format!("{API}/repos/{owner}/{repo}")).await else {
+                return Ok(None);
+            };
+            // A repo nobody pushed to has its default branch's name and no branch yet: keep the name.
+            let branches = format!("{API}/repos/{owner}/{repo}/branches");
+            if about["default_branch"] == branch
+                && answer(&token, branches).await == Some(json!([]))
+            {
+                return Ok(Some(branch.to_owned()));
+            }
+            Err(problem(
                 422,
                 "The repo has no branch with that name. Leave the branch empty to use its default.",
-            )),
-        },
+            ))
+        }
         (None, 200) => Ok(response.json::<Value>()?["default_branch"]
             .as_str()
             .map(str::to_owned)),
@@ -328,42 +336,8 @@ async fn request_reviews(
     }
 }
 
-/// What a 404 on a branch means depends on the repo: a missing branch only when it is visible
-/// and has branches.
-enum RepoState {
-    /// Not visible to this account, or GitHub didn't answer.
-    Unseen,
-    /// Visible, with no branches yet; holds the default branch name it will get.
-    Empty(String),
-    /// Visible, with branches.
-    Branched,
-}
-
-async fn repo_state(owner: &str, repo: &str, token: &str) -> RepoState {
-    let about = client::get(format!("{API}/repos/{owner}/{repo}"))
-        .token(token)
-        .accept_json()
-        .await;
-    let Some(default) = about
-        .ok()
-        .filter(|response| response.successful())
-        .and_then(|response| response.json::<Value>().ok())
-        .and_then(|about| about["default_branch"].as_str().map(str::to_owned))
-    else {
-        return RepoState::Unseen;
-    };
-    let branches = client::get(format!("{API}/repos/{owner}/{repo}/branches"))
-        .token(token)
-        .accept_json()
-        .await;
-    let none = branches
-        .ok()
-        .filter(|response| response.successful())
-        .and_then(|response| response.json::<Vec<Value>>().ok())
-        .is_some_and(|list| list.is_empty());
-    if none {
-        RepoState::Empty(default)
-    } else {
-        RepoState::Branched
-    }
+/// GitHub's JSON answer to a GET of `url`: `None` when it refused, or didn't answer.
+async fn answer(token: &str, url: String) -> Option<Value> {
+    let response = client::get(url).token(token).accept_json().await.ok()?;
+    response.successful().then(|| response.json().ok())?
 }
