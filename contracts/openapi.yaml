@@ -2808,7 +2808,8 @@ paths:
       summary: What Core chose by itself, newest first
       description: |
         Every choice Core makes by itself is recorded with each option it considered: rejected with a reason, or
-        scored. The facts a decision was given stay in Core. A decision put to the person is `open` until they
+        scored. The facts a decision was given stay in Core. A decision nobody checked (no `right`) is deleted
+        90 days after it was made; a checked one is its kind's evidence and stays. A decision put to the person is `open` until they
         answer it. The kinds: `session.machine`, `session.account`, `session.model`, `ask.permission` (their
         `subject` is the AI Session) and `brain.keep` (its `subject` is the suggestion, when a sentence came of
         the turn).
@@ -2930,6 +2931,11 @@ paths:
         reject-once option, and every answer checks it. An answer that can't reach the session isn't
         recorded: 409 when the request isn't the open one any more, 422 when the agent doesn't offer that
         answer, 503 when its machine isn't connected.
+
+        A decision that acted without asking (`level` act, no `asked`) can be answered too, once: the person's
+        own spot check, when it had more than one option it could have used. It becomes `asked: spot`, what
+        happened stays, and `right` says whether they chose the same. A `brain.keep` one answered `skip` takes
+        the saved memory back.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:

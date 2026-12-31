@@ -171,6 +171,13 @@ async fn an_edit_inside_the_folder_is_answered_only_for_a_person_who_is_away_onc
         made["candidates"][0]["rejected"],
         "It changes a file outside the session's folder, or one that runs by itself"
     );
+    // Nothing to check about it: waiting was its only option, and the request stays theirs.
+    let agree = json!({ "chosen": "wait" });
+    let checked = app.post(format!(
+        "/api/decisions/{}/answer",
+        made["id"].as_str().unwrap()
+    ));
+    checked.token(&token).json(agree).await.assert_status(409);
     answers(&app, &token, &mut machine, &session, "a4", "yes").await;
 
     // And so does every edit once they turn that off, or come back.

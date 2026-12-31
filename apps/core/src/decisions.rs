@@ -20,6 +20,7 @@ use ainkrad_protocol::ids::DecisionId;
 use laravel::db::{self, Json};
 use laravel::lottery::Lottery;
 use laravel::model::{create, update};
+use laravel::prelude::ToSpan;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -184,7 +185,8 @@ pub async fn try_record<F: Serialize>(made: Made<'_, F>) -> laravel::Result<bool
 
 /// Records the person's answer to an open decision. One they were shown the pick for is
 /// checked only when they changed it: agreeing with a pick you can see proves little. Unless
-/// the pick is what they judge ([`Kind::shown`]): then every answer checks it.
+/// the pick is what they judge ([`Kind::shown`]): then every answer checks it. A decision that
+/// acted without asking can be answered too, once: the person's own spot check.
 pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
     db::transaction(async |_| {
         let mut decision = Decision::query()
@@ -193,10 +195,22 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             .first()
             .await?
             .ok_or_else(|| problem(404, "There is no such decision."))?;
-        let Some(asked) = decision.asked else {
-            return Err(problem(409, "This decision isn't waiting for an answer."));
+        // Their own check of one that acted without asking. Like any check, only of a decision
+        // that had a choice: one with a single usable option proves nothing about its kind.
+        let usable = (decision.candidates.0.iter())
+            .filter(|candidate| candidate.rejected.is_none())
+            .count();
+        let own_check = decision.asked.is_none()
+            && decision.level == Level::Act
+            && decision.decider != "human"
+            && decision.answer.is_none()
+            && usable > 1;
+        let asked = match decision.asked {
+            Some(asked) => asked,
+            None if own_check => Ask::Spot,
+            None => return Err(problem(409, "This decision isn't waiting for an answer.")),
         };
-        if !decision.open {
+        if !decision.open && !own_check {
             let why = match decision.answer {
                 Some(_) => "This decision was answered already.",
                 None => "This decision was closed: its AI Session is gone.",
@@ -217,6 +231,7 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             false => decision.chosen.clone(),
         };
         update!(decision {
+            asked: Some(asked),
             open: false,
             answer: Some(chosen.to_owned()),
             answered_at: Some(laravel::now().timestamp()),
@@ -279,6 +294,28 @@ async fn shut(open: Vec<Decision>) -> laravel::Result<()> {
     for mut decision in open {
         update!(decision { open: false }).await?;
         event_log::append("decision.answered", &decision.id, decision.to_api()).await?;
+    }
+    Ok(())
+}
+
+/// How long a decision nobody checked is kept.
+const KEEP_DAYS: i64 = 90;
+
+/// Deletes the decisions the record no longer needs: closed ones nobody checked or answered,
+/// past [`KEEP_DAYS`]. A checked one is its kind's evidence and stays. So does what a kind's
+/// rules read later: the person's answer to a request (a command refused once is never picked
+/// again) and a session that got stuck on a model (its kind of task proves itself again).
+pub async fn prune() -> laravel::Result<()> {
+    let cutoff = laravel::now().timestamp() - (KEEP_DAYS * 24).hours();
+    let deleted = db::query!(
+        "DELETE FROM decisions
+         WHERE correct IS NULL AND answer IS NULL AND NOT open AND created_at < {cutoff}
+           AND facts->>'stuck_on' IS NULL"
+    )
+    .delete()
+    .await?;
+    if deleted > 0 {
+        tracing::info!(deleted, "pruned the decision record");
     }
     Ok(())
 }
