@@ -9,7 +9,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("name");
             // How it is asked: `state`, `input` or `chat`.
             table.string("shape");
-            table.string("address");
+            // As long as a handler lets it be (300).
+            table.text("address");
             table.string("model");
             // Encrypted with APP_KEY; null: it needs none.
             table.text("key").nullable();

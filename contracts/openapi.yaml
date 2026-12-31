@@ -2863,6 +2863,8 @@ paths:
       tags: [Decisions]
       summary: Set how much a kind of decision may do without the person, and its decision model
       description: |
+        Letting a model decide (`live`) tries it on the kind's test cases first: refused (422) once the day's
+        limit for models is reached, and 409 when the model was changed while it was tried.
         `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
         itself when its rules change, its deciding model changes or a check leaves its evidence short, and says why
         in `back`.
@@ -2894,6 +2896,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DecisionKind" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
 
   /decisions/{id}/answer:
@@ -3040,7 +3043,10 @@ paths:
       operationId: testDecider
       tags: [Decisions]
       summary: Ask a decision model one question with a known answer
-      description: The question is made up and says nothing of the person. It counts in the day's use.
+      description: |
+        The question is made up and says nothing of the person. It counts in the day's use, and is refused
+        (422) once the day's limit is reached. A model is asked at its address only: a redirect is an answer
+        it can't use, so its key goes nowhere else.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -3051,6 +3057,7 @@ paths:
               schema: { $ref: "#/components/schemas/DeciderTest" }
               example: { ok: false, ms: 412, failed: "The model refused the key." }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
 
   /events:
     get:

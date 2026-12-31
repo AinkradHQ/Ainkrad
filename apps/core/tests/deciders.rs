@@ -191,7 +191,19 @@ async fn each_shape_is_asked_its_own_way_and_a_failure_is_kept_until_a_call_work
         .push(client::response().status(401))
         .push(client::response().json(json!({ "answers": {} })))
         .push(sure(0.8));
-    let _http = client::fake().with(MODEL, answers);
+    // A chat model's first word has to be yes or no, whole: prose that starts like one is no
+    // answer, and costs what it says it cost all the same.
+    let prose = |said: &str| {
+        let message =
+            json!({ "choices": [{ "message": { "content": said } }], "usage": { "cost": 0.5 } });
+        client::response().json(message)
+    };
+    let prose = client::sequence()
+        .push(prose("Not sure."))
+        .push(prose("Yesterday, maybe"));
+    let _http = client::fake()
+        .with(MODEL, answers)
+        .with("chat.test/*", prose);
     assert_eq!(
         test(&state).await["failed"],
         "It answered a plain question wrong."
@@ -218,6 +230,23 @@ async fn each_shape_is_asked_its_own_way_and_a_failure_is_kept_until_a_call_work
     assert_eq!(
         (&autonomy["daily"], &autonomy["budget_usd"]),
         (&json!(500), &json!(1.0))
+    );
+
+    for _ in 0..2 {
+        assert_eq!(
+            test(&chat).await["failed"],
+            "The model's answer couldn't be read."
+        );
+    }
+    // A dollar a day is spent now (0.008 and twice 0.5): a try is refused, not asked.
+    let refused = app
+        .post(format!("/api/deciders/{chat}/test"))
+        .token(&token)
+        .await;
+    refused.assert_status(422);
+    assert_eq!(
+        refused.json()["error"]["message"],
+        "Decision models reached today's limit. Raise it in Settings, or try tomorrow."
     );
 }
 
@@ -364,6 +393,17 @@ async fn a_model_that_fails_or_a_day_at_its_limit_leaves_the_rules_to_decide(app
             .count()
     };
     assert_eq!(to_model(&http), 1, "of {asked} requests");
+    let made = list(&app, &token, "/api/decisions?kind=brain.keep").await;
+    assert_eq!(made.len(), 2, "the rules decided about it alone");
+    assert_eq!(
+        (&made[0]["decider"], made[0].get("model")),
+        (&json!("rules"), None)
+    );
+    // And it can't be tried either.
+    give(&app, &token, json!({ "decider": id, "live": true }))
+        .await
+        .assert_status(422);
+    assert_eq!(to_model(&http), 1);
 }
 
 #[laravel::test]

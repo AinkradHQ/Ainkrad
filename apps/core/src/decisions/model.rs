@@ -146,7 +146,18 @@ pub async fn set(kind: &Kind, id: Option<&str>, live: bool) -> laravel::Result<(
         tried: same.as_ref().and_then(|given| given.tried),
     };
     if live {
+        deciders::allowed_today().await?;
         let tried = tried(&decider, asks).await?;
+        // The try took a while: it only counts for the model it was made with.
+        let after = deciders::find(id).await?;
+        if (&after.address, &after.model, after.shape)
+            != (&decider.address, &decider.model, decider.shape)
+        {
+            return Err(problem(
+                409,
+                "This model was changed while it was tried. Try it again.",
+            ));
+        }
         now.tried = Some(tried);
         if u64::from(tried.right) * 100 < u64::from(tried.of) * u64::from(PASS) {
             give(kind, Some(&now)).await?;
@@ -203,11 +214,13 @@ pub async fn describe(kind: &Kind) -> laravel::Result<Option<api::KindModel>> {
         }));
     };
     let (id, decider, yes) = (kind.id, &given.decider, asks.yes);
+    // Only what it answered as the model it is now: another model's record isn't its own.
     let agreed = db::query!(
         "SELECT count(*) AS of,
                 count(*) FILTER (WHERE ((facts->'model'->>'yes')::int >= 500) = (answer = {yes})) AS right
          FROM decisions
-         WHERE kind = {id} AND facts->'model'->>'id' = {decider} AND answer IS NOT NULL"
+         WHERE kind = {id} AND facts->'model'->>'id' = {decider} AND answer IS NOT NULL
+           AND facts->'model'->>'model' = (SELECT model FROM deciders WHERE id = {decider})"
     )
     .select_one_as::<Agreed>()
     .await?;
