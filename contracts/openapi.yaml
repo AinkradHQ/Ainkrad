@@ -2817,8 +2817,10 @@ paths:
         `wait` for them. Only an edit whose files are all inside the session's folder can be allowed, and a
         command only once the person allowed the very same one three times in the project and never refused
         it. A request is answered for them only while they are away (`GET /autonomy`), the kind acts, and it
-        is an edit; a command is at most shown with the pick. A session whose `answers_stopped` is set gets
-        no pick at all.
+        is an edit. Only an edit is put to the person as an open decision, so only their answers about edits
+        are the kind's evidence. A command's decision is never open: it carries the pick to show with the
+        request, the person answers in the session, and that answer is kept without checking anything. A
+        session whose `answers_stopped` is set gets no pick at all.
       parameters:
         - { name: kind, in: query, schema: { type: string }, description: "Only this kind, like session.machine" }
         - { name: open, in: query, schema: { type: boolean }, description: "true: only those that wait for an answer. false: only those that don't" }
@@ -2925,7 +2927,8 @@ paths:
         (`GET /brain/suggestions`): `keep` saves it as a memory, `skip` drops it for good, and every answer checks
         it, because the sentence the person judges is the pick. An `ask.permission` decision is about a
         session's open permission request: `allow` answers it with its allow-once option, `wait` with its
-        reject-once option, and every answer checks it.
+        reject-once option, and every answer checks it. An answer that can't reach the session isn't
+        recorded: 409 when the request isn't the open one any more, 503 when its machine isn't connected.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -2946,6 +2949,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
 
   /autonomy:
     get:
@@ -3527,9 +3531,10 @@ components:
           type: string
           enum: [refused, outside]
           description: >-
-            Why none of its requests is answered for the person any more, away or not; left out while they can
-            be. refused: they refused its requests several times in a row, or twenty times in all. outside: it
-            took something in from outside its folder (a web page, or a file elsewhere).
+            Why Core answers none of its requests for the person any more, away or not; left out while it
+            can. refused: they refused its requests several times in a row, or twenty times in all. outside: it
+            took something in from outside its folder (a web page, or a file elsewhere). What the person
+            allowed the session themselves (`allow`) is still answered: that is their own setting.
         prompt:
           type: string
           description: The first prompt, as written. A session that failed before its agent saw it can be started again with it.
@@ -3557,8 +3562,9 @@ components:
           type: boolean
           description: >-
             The step only edits files inside the session's own folder, none of them one that runs by itself
-            (git hooks, CI, agent instructions, package scripts) or holds secrets. Said by the machine, which
-            knows where the folder is; left out when it isn't so.
+            (git hooks, CI, agent instructions, package and build scripts) or holds secrets, and none reached
+            through a symlink. Said by the machine, which knows where the folder is; left out when it isn't
+            so, and for a tool whose request doesn't name its file (a patch of several files).
         options:
           type: array
           items:

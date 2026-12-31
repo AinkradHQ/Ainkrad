@@ -93,6 +93,12 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
         session.id.clone(),
         session_state::pending(&session.pending_ask),
     );
+    // Before the agent goes on: what it reads next may ask for an edit at once.
+    if (ask.as_ref())
+        .is_some_and(|ask| ask.ask_id == ask_id && permission::lets_in(ask, &option_id))
+    {
+        permission::took_in(&id).await;
+    }
     reply(session, ask_id, option_id.clone()).await?;
     if let Some(ask) = ask {
         permission::answered(&id, &ask, &option_id).await;
