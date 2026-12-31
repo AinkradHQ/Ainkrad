@@ -63,7 +63,8 @@ stop
 told "say hello" "$T/dated.out"
 log="$AINKRAD_MACHINE_DIR/logs/$told_id.log"
 until_ 30 grep -q '^prompt: ' "$log" || fail "the agent got nothing before its prompt: $(cat "$log")"
-grep '^prompt: ' "$log" | grep -qF "notes.txt has changed since. Check this still holds before you rely on it.) The demo keeps its notes in notes.txt" \
+grep '^prompt: ' "$log" | grep -F "(notes.txt was changed on " \
+  | grep -qF ", after this was noted. Check this still holds before you rely on it.) The demo keeps its notes in notes.txt" \
   || fail "the agent was told the fact as a fact: $(grep '^prompt: ' "$log")"
 stop
 "$A" api POST "/brain/memories/$(fact '["id"]')/confirm" >/dev/null || fail "couldn't confirm the fact"

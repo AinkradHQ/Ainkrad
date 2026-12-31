@@ -92,7 +92,8 @@ async fn a_fact_about_a_file_an_agent_changed_needs_a_recheck_until_the_person_l
     // A session is told it with its date, not as a fact.
     let told = brief(&app, &token, &project).await;
     assert!(
-        told.contains("; pnpm-lock.yaml has changed since. Check this still holds before you rely on it.) The lockfile is"),
+        told.contains("(pnpm-lock.yaml was changed on ")
+            && told.contains(", after this was noted. Check this still holds before you rely on it.) The lockfile is"),
         "{told}"
     );
 
@@ -105,7 +106,7 @@ async fn a_fact_about_a_file_an_agent_changed_needs_a_recheck_until_the_person_l
     assert!(
         !brief(&app, &token, &project)
             .await
-            .contains("changed since")
+            .contains("was changed on")
     );
 
     // Changed again, it needs one again; changing its words is looking at it too.
@@ -128,6 +129,32 @@ async fn a_fact_about_a_file_an_agent_changed_needs_a_recheck_until_the_person_l
     reworded.assert_ok();
     assert_eq!(reworded.json()["memory"]["recheck"], Value::Null);
     // Taking the new words back brings the old ones back as they were: in doubt.
+    let change = &reworded.json()["change"];
+    let undone = app
+        .post(format!("/api/brain/changes/{change}/undo"))
+        .token(&token)
+        .await;
+    undone.assert_ok();
+    assert_eq!(undone.json()["memory"]["recheck"]["file"], "pnpm-lock.yaml");
+    // New words, then the file changes again: taking the words back leaves that recheck.
+    app.post(&confirm).token(&token).await.assert_ok();
+    let reworded = app
+        .patch(format!("/api/brain/memories/{lockfile}"))
+        .token(&token)
+        .json(json!({ "body": "The lockfile is pnpm-lock.yaml, kept in git." }))
+        .await;
+    reworded.assert_ok();
+    let once_more = [
+        vec![typed("and another")],
+        edit("call_6", "/work/ses_1/demo/pnpm-lock.yaml", "completed").to_vec(),
+        vec![turn_end()],
+    ]
+    .concat();
+    said(&mut machine, &id, 14, &once_more).await;
+    until("the reworded fact needs a recheck", async || {
+        memory(&app, &token, &lockfile).await["recheck"] != Value::Null
+    })
+    .await;
     let change = &reworded.json()["change"];
     let undone = app
         .post(format!("/api/brain/changes/{change}/undo"))

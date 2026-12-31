@@ -314,17 +314,17 @@ async fn locked(id: &str) -> laravel::Result<Says> {
     .ok_or_else(|| problem(404, "That memory isn't there any more."))
 }
 
-/// Makes the memory `id` say `to`, waiting for the recheck `to` waits for. `updated_at` is the
-/// wall clock's, here as wherever the person looks at a memory: [`super::recheck::stale`] holds
-/// it against when Core got a change, and `now()` stands still inside a transaction.
-async fn write(id: &str, to: &Says) -> laravel::Result<()> {
+/// Makes the memory `id` say `to`, with its recheck; with none and `kept` (an undo), the one it
+/// waits for now. `updated_at` is the wall clock's, as [`super::recheck::stale`] reads it.
+async fn write(id: &str, to: &Says, kept: bool) -> laravel::Result<()> {
     let (kind, body) = (to.kind.as_str(), to.body.as_str());
     let why = to.why.as_deref().unwrap_or_default();
     let project = to.project_id.as_deref().unwrap_or_default();
     let (file, at) = (to.recheck_file.as_deref(), to.recheck_at);
     db::query!(
         "UPDATE memories SET kind = {kind}, body = {body}, why = NULLIF({why}, ''), project_id = NULLIF({project}, ''),
-                recheck_file = {file}, recheck_at = {at}, updated_at = clock_timestamp() WHERE id = {id}"
+                recheck_file = COALESCE({file}, CASE WHEN {kept} THEN recheck_file END),
+                recheck_at = COALESCE({at}, CASE WHEN {kept} THEN recheck_at END), updated_at = clock_timestamp() WHERE id = {id}"
     )
     .update()
     .await?;
@@ -355,7 +355,7 @@ pub async fn replace(id: &str, edit: Edit) -> laravel::Result<api::MemoryChanged
         }
         // The person looked at it to change it, which ends its recheck.
         (after.recheck_file, after.recheck_at) = (None, None);
-        write(id, &after).await?;
+        write(id, &after, false).await?;
         logged(id, "replace", Some(&before)).await
     })
     .await
@@ -408,7 +408,7 @@ pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
         match made.change.as_str() {
             "add" => set_deleted(id, true).await?,
             "delete" => set_deleted(id, false).await?,
-            _ => write(id, &serde_json::from_str(&made.before)?).await?,
+            _ => write(id, &serde_json::from_str(&made.before)?, true).await?,
         }
         db::query!("UPDATE memory_changes SET undone_at = now() WHERE id = {change}")
             .update()
@@ -428,10 +428,10 @@ async fn page(project: Option<&str>) -> laravel::Result<(api::Brief, Vec<String>
     let mut ids = Vec::new();
     let mut heading = None;
     for row in applying(&rows, project) {
-        // One that needs a recheck is told with its date, not as a fact.
-        let dated = (row.recheck_file.as_ref()).map(|file| {
-            let day = row.updated_at.strftime("%Y-%m-%d");
-            format!("(Noted {day}; {file} has changed since. Check this still holds before you rely on it.) ")
+        // One that needs a recheck is told with what changed and when, not as a fact.
+        let dated = (row.recheck_file.as_ref().zip(row.recheck_at)).map(|(file, at)| {
+            let day = at.strftime("%Y-%m-%d");
+            format!("({file} was changed on {day}, after this was noted. Check this still holds before you rely on it.) ")
         });
         let why = (row.why.as_ref()).map(|why| format!(" Why: {why}"));
         let line = format!(
