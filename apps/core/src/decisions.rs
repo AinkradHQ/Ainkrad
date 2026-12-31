@@ -10,6 +10,7 @@ pub mod deciders;
 pub mod keep;
 pub mod machine;
 pub mod model;
+pub mod session_model;
 pub mod trust;
 
 use ainkrad_decide::Ranking;
@@ -45,7 +46,12 @@ pub struct Kind {
 }
 
 /// Every kind Core decides.
-pub const KINDS: [&Kind; 3] = [&machine::KIND, &account::KIND, &keep::KIND];
+pub const KINDS: [&Kind; 4] = [
+    &machine::KIND,
+    &account::KIND,
+    &session_model::KIND,
+    &keep::KIND,
+];
 
 /// The kind named `id`.
 pub fn kind(id: &str) -> Option<&'static Kind> {

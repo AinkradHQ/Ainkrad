@@ -1027,7 +1027,7 @@ paths:
                 runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
-                model: { type: string, description: "One of the models the agent offers; its default when left out" }
+                model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one. A session on Auto whose steps fail three times in a row is moved to a stronger model once that kind acts" }
                 login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
                 branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
                 allow:
@@ -2804,7 +2804,7 @@ paths:
       description: |
         Every choice Core makes by itself is recorded with each option it considered: rejected with a reason, or
         scored. The facts a decision was given stay in Core. A decision put to the person is `open` until they
-        answer it. The kinds: `session.machine`, `session.account` (their `subject` is the AI Session) and
+        answer it. The kinds: `session.machine`, `session.account`, `session.model` (their `subject` is the AI Session) and
         `brain.keep` (its `subject` is the suggestion, when a sentence came of the turn).
       parameters:
         - { name: kind, in: query, schema: { type: string }, description: "Only this kind, like session.machine" }

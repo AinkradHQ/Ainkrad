@@ -4,7 +4,7 @@
 use laravel::db;
 use laravel::model::update;
 
-use crate::decisions::{self, Before, Made, machine, trust};
+use crate::decisions::{self, Before, Made, machine, session_model, trust};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -65,6 +65,11 @@ async fn decided(decision: &Decision, mut session: Session) -> laravel::Result<O
     }
     if decision.kind == machine::KIND.id {
         update!(session { runner_id: chosen }).await?;
+    } else if decision.kind == session_model::KIND.id {
+        update!(session {
+            model: Some(chosen)
+        })
+        .await?;
     } else {
         update!(session {
             login_id: Some(chosen)
