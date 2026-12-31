@@ -193,7 +193,7 @@ pub struct MemoryVersion {
 pub struct MemoryRecheck {
     /// The file, as the memory names it.
     pub file: String,
-    /// When it changed.
+    /// When it changed, by its machine's clock.
     pub at: Timestamp,
 }
 
@@ -233,20 +233,22 @@ pub struct Memory {
     pub instead_of: Option<String>,
     /// When it was first saved.
     pub created_at: Timestamp,
-    /// When it last changed.
+    /// When the person last changed or confirmed it.
     pub updated_at: Timestamp,
     /// What it said before, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<MemoryVersion>,
 }
 
-/// What saving, changing or deleting a memory answers.
+/// What saving, changing or deleting a memory answers, and what the `memory.changed` event
+/// carries.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryChanged {
     /// The memory as it is now; `None` once deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Memory>,
-    /// The change, for `POST /api/brain/changes/{change}/undo`.
+    /// The change, for `POST /api/brain/changes/{change}/undo`. 0 in the event of a memory that
+    /// now needs a recheck or was confirmed: nothing to undo.
     pub change: u64,
 }
 

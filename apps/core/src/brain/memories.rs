@@ -45,13 +45,18 @@ struct Row {
     updated_at: Timestamp,
 }
 
-/// What a memory says. A change keeps what it said before, as `memory_changes.before`.
+/// What a memory says, and the recheck it waits for. A change keeps what it said before, as
+/// `memory_changes.before`, so undoing it brings both back.
 #[derive(Serialize, Deserialize, PartialEq, db::FromRow)]
 struct Says {
     kind: String,
     body: String,
     why: Option<String>,
     project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recheck_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recheck_at: Option<Timestamp>,
 }
 
 /// A memory to save.
@@ -288,7 +293,7 @@ pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
         db::query!(
             "INSERT INTO memories (id, kind, body, why, project_id, via, source_session_id, source_seq, instead_of, created_at, updated_at)
              VALUES ({id}, {kind}, {body}, NULLIF({why}, ''), NULLIF({project}, ''), {via}, NULLIF({session}, ''),
-                     CASE WHEN {session} = '' THEN NULL ELSE {seq} END, NULLIF({instead_of}, ''), now(), now())"
+                     CASE WHEN {session} = '' THEN NULL ELSE {seq} END, NULLIF({instead_of}, ''), now(), clock_timestamp())"
         )
         .statement()
         .await?;
@@ -301,21 +306,25 @@ pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
 /// Locks the memory `id` and returns what it says now. 404 for one that is gone.
 async fn locked(id: &str) -> laravel::Result<Says> {
     db::query!(
-        "SELECT kind, body, why, project_id FROM memories WHERE id = {id} AND deleted_at IS NULL FOR UPDATE"
+        "SELECT kind, body, why, project_id, recheck_file, recheck_at FROM memories
+         WHERE id = {id} AND deleted_at IS NULL FOR UPDATE"
     )
     .select_one_as::<Says>()
     .await?
     .ok_or_else(|| problem(404, "That memory isn't there any more."))
 }
 
-/// Makes the memory `id` say `to`. The person looked at it to change it, which ends its recheck.
+/// Makes the memory `id` say `to`, waiting for the recheck `to` waits for. `updated_at` is the
+/// wall clock's, here as wherever the person looks at a memory: [`super::recheck::stale`] holds
+/// it against when Core got a change, and `now()` stands still inside a transaction.
 async fn write(id: &str, to: &Says) -> laravel::Result<()> {
     let (kind, body) = (to.kind.as_str(), to.body.as_str());
     let why = to.why.as_deref().unwrap_or_default();
     let project = to.project_id.as_deref().unwrap_or_default();
+    let (file, at) = (to.recheck_file.as_deref(), to.recheck_at);
     db::query!(
         "UPDATE memories SET kind = {kind}, body = {body}, why = NULLIF({why}, ''), project_id = NULLIF({project}, ''),
-                recheck_file = NULL, recheck_at = NULL, updated_at = now() WHERE id = {id}"
+                recheck_file = {file}, recheck_at = {at}, updated_at = clock_timestamp() WHERE id = {id}"
     )
     .update()
     .await?;
@@ -331,17 +340,21 @@ pub async fn replace(id: &str, edit: Edit) -> laravel::Result<api::MemoryChanged
     let why = edit.why.map(reason).transpose()?;
     db::transaction(async |_| {
         let before = locked(id).await?;
-        let after = Says {
+        let mut after = Says {
             kind: edit
                 .kind
                 .map_or_else(|| before.kind.clone(), |kind| kind.as_str().to_owned()),
             body: body.unwrap_or_else(|| before.body.clone()),
             why: why.unwrap_or_else(|| before.why.clone()),
             project_id: edit.project_id.unwrap_or_else(|| before.project_id.clone()),
+            recheck_file: before.recheck_file.clone(),
+            recheck_at: before.recheck_at,
         };
         if after == before {
             return Err(problem(422, "The memory says that already."));
         }
+        // The person looked at it to change it, which ends its recheck.
+        (after.recheck_file, after.recheck_at) = (None, None);
         write(id, &after).await?;
         logged(id, "replace", Some(&before)).await
     })

@@ -127,25 +127,95 @@ async fn a_fact_about_a_file_an_agent_changed_needs_a_recheck_until_the_person_l
         .await;
     reworded.assert_ok();
     assert_eq!(reworded.json()["memory"]["recheck"], Value::Null);
+    // Taking the new words back brings the old ones back as they were: in doubt.
+    let change = &reworded.json()["change"];
+    let undone = app
+        .post(format!("/api/brain/changes/{change}/undo"))
+        .token(&token)
+        .await;
+    undone.assert_ok();
+    assert_eq!(undone.json()["memory"]["recheck"]["file"], "pnpm-lock.yaml");
 
     let gone = "/api/brain/memories/mem_none/confirm";
     app.post(gone).token(&token).await.assert_not_found();
 }
 
 #[laravel::test]
-async fn a_memory_said_again_counts_as_stood_by(app: Application) {
+async fn a_change_from_before_the_person_last_looked_puts_nothing_in_doubt(app: Application) {
     let (token, mut machine, project) = ready(&app).await;
-    let kept = json!({ "body": "Run the linter before every commit.", "project_id": project });
+    let fact = |body: &str| json!({ "body": body, "kind": "fact", "project_id": project });
+    let before = add(&app, &token, fact("Services start from compose.yaml.")).await;
+    let looked = add(&app, &token, fact("The Makefile wraps compose.yaml.")).await;
+    let id = start(&app, &mut machine, &token, json!({ "project_id": project })).await;
+
+    // The agent changes the file, and while the turn still runs the person writes a fact about
+    // it and says another still holds: both are from after the change.
+    let rows = [
+        vec![typed("move the database up")],
+        edit("call_1", "/work/ses_1/demo/compose.yaml", "completed").to_vec(),
+    ]
+    .concat();
+    said(&mut machine, &id, 1, &rows).await;
+    let after = add(
+        &app,
+        &token,
+        fact("compose.yaml starts the database first."),
+    )
+    .await;
+    let confirm = format!("/api/brain/memories/{looked}/confirm");
+    app.post(&confirm).token(&token).await.assert_ok();
+    said(&mut machine, &id, 4, &[turn_end()]).await;
+
+    until("the older fact needs a recheck", async || {
+        memory(&app, &token, &before).await["recheck"]["file"] == "compose.yaml"
+    })
+    .await;
+    for newer in [&after, &looked] {
+        assert_eq!(memory(&app, &token, newer).await["recheck"], Value::Null);
+    }
+    // A file named without a dot is still a file: the Makefile's change is seen.
+    let again = [
+        vec![typed("add a target")],
+        edit("call_2", "/work/ses_1/demo/Makefile", "completed").to_vec(),
+        vec![turn_end()],
+    ]
+    .concat();
+    said(&mut machine, &id, 5, &again).await;
+    until("the fact about the Makefile needs a recheck", async || {
+        memory(&app, &token, &looked).await["recheck"]["file"] == "Makefile"
+    })
+    .await;
+}
+
+#[laravel::test]
+async fn a_memory_said_again_counts_as_stood_by_and_stays_in_doubt(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    let kept = json!({ "body": "The linter runs before every commit, by the rules in lint.toml.", "kind": "fact", "project_id": project });
     let kept = add(&app, &token, kept).await;
+    let id = start(&app, &mut machine, &token, json!({ "project_id": project })).await;
+    let rows = [
+        vec![typed("sort the linter's rules")],
+        edit("call_1", "/work/ses_1/demo/lint.toml", "completed").to_vec(),
+        vec![turn_end()],
+    ]
+    .concat();
+    said(&mut machine, &id, 1, &rows).await;
+    until("the fact needs a recheck", async || {
+        memory(&app, &token, &kept).await["recheck"] != Value::Null
+    })
+    .await;
+
     let mut same = lesson("Run the linter before each commit");
     same["relation"] = json!("same");
     same["note"] = json!(1);
     let _http = client::fake().with(WRITER, writes(same));
-
     let mind = "keep in mind that we always run the linter before every commit here";
     session(&app, &mut machine, &token, &project, mind).await;
     assert!(suggestions(&app, &token, "waiting").await.is_empty());
-    assert_eq!(memory(&app, &token, &kept).await["confirmed"], 1);
+    // Said again is stood by, but only looking at the memory itself ends its recheck.
+    let kept = memory(&app, &token, &kept).await;
+    assert_eq!(kept["confirmed"], 1);
+    assert_eq!(kept["recheck"]["file"], "lint.toml");
 }
 
 #[laravel::test]

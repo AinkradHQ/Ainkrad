@@ -2505,6 +2505,29 @@ paths:
                   created_at: "2026-12-21T10:00:00Z"
                   updated_at: "2026-12-22T08:30:00Z"
                   history: [{ body: "Use pnpm here.", until: "2026-12-22T08:30:00Z" }]
+                - id: "mem_01JG4Q3B7M1X5C9V2K6T0R8ZNA"
+                  kind: fact
+                  body: "Services start from compose.yaml, the database first."
+                  project_id: "prj_01JF8Z4M2C6X0B9T5W3N7K1QHD"
+                  via: app
+                  given: 14
+                  confirmed: 2
+                  recheck: { file: compose.yaml, at: "2026-12-30T11:20:00Z" }
+                  last_given_at: "2026-12-30T09:00:00Z"
+                  created_at: "2026-12-12T10:00:00Z"
+                  updated_at: "2026-12-20T16:00:00Z"
+                - id: "mem_01JG4Q5H2W8D4F6S0P3L9Y7EJC"
+                  kind: preference
+                  body: "Indent with tabs."
+                  project_id: "prj_01JF8Z4M2C6X0B9T5W3N7K1QHD"
+                  via: suggested
+                  source: { session_id: "ses_01JFC2A7P9E4R6Y8U0I2O5L3MB", session_title: "Fix the install", seq: 31 }
+                  given: 3
+                  confirmed: 0
+                  instead_of: "Indent with spaces."
+                  last_given_at: "2026-12-30T09:00:00Z"
+                  created_at: "2026-12-28T10:00:00Z"
+                  updated_at: "2026-12-28T10:00:00Z"
     post:
       operationId: addMemory
       tags: [Brain]
@@ -2596,13 +2619,14 @@ paths:
       operationId: confirmMemory
       tags: [Brain]
       summary: Say a memory still holds
-      description: "Counts in its `confirmed` and ends its `recheck`. Nothing to undo."
+      description: "Counts in its `confirmed`, ends its `recheck` and dates it now (`updated_at`). Nothing to undo."
       responses:
         "200":
           description: The memory as it is now
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Memory" }
+              example: { id: "mem_01JG4Q3B7M1X5C9V2K6T0R8ZNA", kind: fact, body: "Services start from compose.yaml, the database first.", project_id: "prj_01JF8Z4M2C6X0B9T5W3N7K1QHD", via: app, given: 14, confirmed: 3, last_given_at: "2026-12-30T09:00:00Z", created_at: "2026-12-12T10:00:00Z", updated_at: "2026-12-30T12:00:00Z" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /brain/changes/{id}/undo:
@@ -3826,13 +3850,13 @@ components:
         recheck:
           type: object
           required: [file, at]
-          description: "Set while it needs a recheck: an AI Session changed a file its words name. Only a fact or a decision of a project gets one. Sessions are told it with its date until the person confirms it or changes its words"
+          description: "Set while it needs a recheck: an AI Session changed a file its words name. Only a fact or a decision of a project gets one. Core got that change after the person last changed or confirmed the memory. Sessions are told it with its date until the person confirms it or changes it; undoing that change brings it back"
           properties:
             file: { type: string, description: "The file, as the memory names it" }
-            at: { type: string, format: date-time, description: "When it changed" }
+            at: { type: string, format: date-time, description: "When it changed, by its machine's clock" }
         instead_of: { type: string, description: "What the memory for every project says that its project's sessions are told this one in place of; that one stays for every other project" }
         created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, description: "When the person last changed or confirmed it" }
         history:
           type: array
           description: "What it said before each change of its words, newest first; left out when they never changed"
