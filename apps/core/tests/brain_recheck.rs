@@ -116,7 +116,7 @@ async fn a_fact_about_a_file_an_agent_changed_needs_a_recheck_until_the_person_l
         vec![turn_end()],
     ]
     .concat();
-    said(&mut machine, &id, 10, &again).await;
+    said(&mut machine, &id, 11, &again).await;
     until("the fact needs a recheck again", async || {
         memory(&app, &token, &lockfile).await["recheck"] != Value::Null
     })
@@ -150,7 +150,7 @@ async fn a_fact_about_a_file_an_agent_changed_needs_a_recheck_until_the_person_l
         vec![turn_end()],
     ]
     .concat();
-    said(&mut machine, &id, 14, &once_more).await;
+    said(&mut machine, &id, 15, &once_more).await;
     until("the reworded fact needs a recheck", async || {
         memory(&app, &token, &lockfile).await["recheck"] != Value::Null
     })

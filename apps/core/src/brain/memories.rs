@@ -315,7 +315,7 @@ async fn locked(id: &str) -> laravel::Result<Says> {
 }
 
 /// Makes the memory `id` say `to`, with its recheck; with none and `kept` (an undo), the one it
-/// waits for now. `updated_at` is the wall clock's, as [`super::recheck::stale`] reads it.
+/// waits for now if `to` can need one. `updated_at` is the wall clock's ([`super::recheck::stale`]).
 async fn write(id: &str, to: &Says, kept: bool) -> laravel::Result<()> {
     let (kind, body) = (to.kind.as_str(), to.body.as_str());
     let why = to.why.as_deref().unwrap_or_default();
@@ -323,8 +323,8 @@ async fn write(id: &str, to: &Says, kept: bool) -> laravel::Result<()> {
     let (file, at) = (to.recheck_file.as_deref(), to.recheck_at);
     db::query!(
         "UPDATE memories SET kind = {kind}, body = {body}, why = NULLIF({why}, ''), project_id = NULLIF({project}, ''),
-                recheck_file = COALESCE({file}, CASE WHEN {kept} THEN recheck_file END),
-                recheck_at = COALESCE({at}, CASE WHEN {kept} THEN recheck_at END), updated_at = clock_timestamp() WHERE id = {id}"
+                recheck_file = COALESCE({file}, CASE WHEN {kept} AND {kind} IN ('fact', 'decision') AND {project} <> '' THEN recheck_file END),
+                recheck_at = COALESCE({at}, CASE WHEN {kept} AND {kind} IN ('fact', 'decision') AND {project} <> '' THEN recheck_at END), updated_at = clock_timestamp() WHERE id = {id}"
     )
     .update()
     .await?;
