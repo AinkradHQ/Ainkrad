@@ -141,7 +141,7 @@ pub enum MemoryVia {
     Cli,
     /// The person typed "remember: …" in an AI Session.
     Session,
-    /// The Brain proposed it from what the person typed, and they kept it.
+    /// The Brain proposed it from what the person typed; they kept it, or it was saved for them.
     Suggested,
 }
 
@@ -224,6 +224,13 @@ pub struct Memory {
     pub last_given_at: Option<Timestamp>,
     /// How often the person said it again, or said it still holds.
     pub confirmed: u64,
+    /// How many sessions had a prompt it was told with, because it bore on what was asked.
+    #[serde(default)]
+    pub matched: u64,
+    /// Set once it is archived: no session is told it. One the Brain proposed is archived when it
+    /// bore on no prompt of many sessions; standing by it, in words sent as typed, brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<Timestamp>,
     /// Set while it waits for the person to look at it again; sessions are told it with its date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recheck: Option<MemoryRecheck>,
@@ -366,8 +373,8 @@ pub struct Suggestion {
     pub instead_of: Option<String>,
 }
 
-/// The model that writes the Brain's suggestions (`GET /api/brain/writer`): any server that
-/// speaks the OpenAI chat API. Never its key.
+/// The model that writes the Brain's suggestions and picks the memories for a prompt
+/// (`GET /api/brain/writer`): any server that speaks the OpenAI chat API. Never its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrainWriter {
     /// Where it is, like `https://openrouter.ai/api/v1`. Empty: no writer, nothing is proposed.
@@ -376,9 +383,12 @@ pub struct BrainWriter {
     pub model: String,
     /// A key is saved for it.
     pub key_set: bool,
-    /// The most turns a day it is given.
+    /// The most turns a day it is given to word a lesson.
     pub daily: u32,
-    /// Why its last call failed, until one works.
+    /// The most prompts a day it picks memories for; 0: none.
+    #[serde(default)]
+    pub picks: u32,
+    /// Why its last call for a lesson failed, else its last pick, each until one of its kind works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
 }

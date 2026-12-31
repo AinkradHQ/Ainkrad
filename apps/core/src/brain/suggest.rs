@@ -2,8 +2,9 @@
 //! it has a vector, and only when something says it may last: the person said the same in an
 //! earlier session, asked for it to be remembered, or corrected the agent. If it reads as lasting
 //! ([`lasting`]) the writer ([`writer`]) turns it into a sentence, and the `brain.keep` decision
-//! puts that to the person (`crate::decisions::keep`). Nothing is saved before they keep it.
-//! What they skipped, deleted or already keep is not proposed again.
+//! puts that to the person (`crate::decisions::keep`). Nothing is saved before they keep it,
+//! until that kind acts: then their words alone are saved at once, and a spot check that says
+//! no takes it back. What they skipped, deleted or already keep is not proposed again.
 
 use ainkrad_protocol::api::{self, MemoryKind, MemoryVia, SuggestionSignal, SuggestionState};
 use ainkrad_protocol::ids::SuggestionId;
@@ -12,57 +13,25 @@ use laravel::time::Timestamp;
 use tokio::sync::Mutex;
 
 use super::memories::{self, Draft, Edit};
-use super::record::{SAME, WORDS};
+use super::record::SAME;
 use super::writer::{self, Written};
-use super::{lasting, meaning, recheck};
+use super::{lasting, meaning, recheck, signals};
 use crate::decisions::keep::{self, Facts};
 use crate::decisions::{self, Made, trust};
 use crate::event_log;
-use crate::models::{Ask, Decision, Level};
+use crate::models::{Decision, Level};
 
 /// A row older than this many days is left alone: without a writer set, rows wait, but not forever.
 const DAYS: i64 = 7;
-/// A suggestion nobody answered in this many days is taken back. The lesson may be proposed
-/// again when it is said again.
+/// A suggestion nobody answered in this many days is taken back, until the lesson is said again.
 const WAITS: i64 = 14;
-/// An ended suggestion stays listed for this many days, and at most this many are listed: what
-/// the apps show of the decision record reaches about as far.
+/// An ended suggestion stays listed this many days, at most `MOST` of them, as decisions are.
 const SHOWN: i64 = 30;
 const MOST: i64 = 200;
 /// The most notes of a place the writer is given to compare with.
 // ponytail: memories beyond these are compared only by the turns they were saved from. Give
 // memories their own vectors and send the nearest once a place holds more.
 const NOTES: usize = 80;
-/// Words that ask for something to be kept, anywhere in a turn.
-// ponytail: English cues, like "remember: …" itself. They only choose which turns are looked at;
-// the writer decides, and what it misses comes back as a repeat.
-const REMEMBER: [&str; 7] = [
-    "remember",
-    "from now on",
-    "don't forget",
-    "do not forget",
-    "keep in mind",
-    "in the future",
-    "going forward",
-];
-/// How a turn that corrects the agent starts.
-const CORRECTS: [&str; 14] = [
-    "no,",
-    "no ",
-    "don't ",
-    "do not ",
-    "stop ",
-    "never ",
-    "i said",
-    "i told you",
-    "not what i",
-    "that's not",
-    "that is not",
-    "wrong",
-    "why did you",
-    "you forgot",
-];
-
 /// One pass at a time: a second would give the writer the same turns.
 static WEIGHING: Mutex<()> = Mutex::const_new(());
 
@@ -82,6 +51,8 @@ struct Turn {
     known: bool,
     /// The turn itself was saved as a memory ("remember: …", or picked from a search).
     saved: bool,
+    /// Its prompt came from a sender that saw the person type it (`prompts::keep`).
+    typed: bool,
 }
 
 #[derive(db::FromRow)]
@@ -109,21 +80,6 @@ struct Id {
     id: String,
 }
 
-/// Why `turn` may last, if anything says so.
-fn signal(turn: &Turn) -> Option<SuggestionSignal> {
-    if turn.body.split_whitespace().count() < WORDS {
-        return None;
-    }
-    let said = turn.body.trim().to_lowercase();
-    if REMEMBER.iter().any(|cue| said.contains(cue)) {
-        Some(SuggestionSignal::Remember)
-    } else if turn.repeats {
-        Some(SuggestionSignal::Repeat)
-    } else {
-        (CORRECTS.iter().any(|cue| said.starts_with(cue))).then_some(SuggestionSignal::Correction)
-    }
-}
-
 /// Looks at the typed rows that got their vector since the last time, and takes back what
 /// waited too long. Does nothing without the model or a writer, or while the kind only watches:
 /// the rows wait. Safe to call after every turn: a second call waits for the first.
@@ -139,9 +95,8 @@ pub async fn pass() -> laravel::Result<()> {
     let name = model.name;
     let directions = lasting::directions(model).await?;
     let (near, far) = (&directions.lasting, &directions.ordinary);
-    // One turn at a time: what the turn before it led to is known to the next. A turn the writer
-    // couldn't take before it ever worked is stepped over once: if the one after it works, the
-    // writer is fine and that turn is passed over the next time; if not, the pass stops.
+    // One turn at a time: the next knows what the one before led to. A turn the writer couldn't
+    // take before it ever worked is stepped over once: the pass stops if the next fails too.
     let mut stepped: i64 = 0;
     while writer::ready().await? {
         let turn = db::query!(
@@ -159,7 +114,10 @@ pub async fn pass() -> laravel::Result<()> {
                               AND (g.state IN ('waiting', 'skipped') OR (g.state = 'kept' AND x.deleted_at IS NOT NULL))))
                     ) AS known,
                     EXISTS (SELECT 1 FROM memories x
-                            WHERE x.source_session_id = r.session_id AND x.source_seq = r.seq) AS saved
+                            WHERE x.source_session_id = r.session_id AND x.source_seq = r.seq) AS saved,
+                    EXISTS (SELECT 1 FROM session_updates u JOIN brain_prompts bp ON bp.session_id = u.session_id
+                                   AND bp.hash = encode(sha256(convert_to(u.data->>'text', 'UTF8')), 'hex')
+                            WHERE u.session_id = r.session_id AND u.seq = r.seq AND bp.typed) AS typed
              FROM brain_record r JOIN brain_meaning m USING (session_id, seq, origin)
                   JOIN sessions s ON s.id = r.session_id JOIN projects p ON p.id = s.project_id
              WHERE r.origin = 'typed' AND r.weighed_at IS NULL AND m.model = {name}
@@ -194,11 +152,20 @@ enum Looked {
 /// Looks at one turn.
 async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
     let (session, seq) = (&turn.session_id, turn.seq);
-    let Some(signal) = signal(turn).filter(|_| !turn.saved) else {
+    let Some(signal) = signals::of(&turn.body, turn.repeats).filter(|_| !turn.saved) else {
         weighed(session, seq).await?;
         return Ok(Looked::Done);
     };
+    // Saved without the person is only what is theirs alone ([`Facts::own`]), and the writer
+    // isn't given the agent's message then, so nothing of the agent's can be in the sentence.
+    let own = turn.typed && !signals::answers(&turn.body);
+    let mut level = match trust::level(&keep::KIND).await {
+        Level::Act if !own => Level::Suggest,
+        level => level,
+    };
+    let alone = level == Level::Act;
     let mut facts = Facts {
+        own,
         signal: signal.as_str().to_owned(),
         lasting: (turn.lasting * 1000.0).round() as i64,
         refused: turn
@@ -209,7 +176,8 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
     if !turn.known && keep::lasting(&facts.signal, facts.lasting) {
         let notes = memories::kept(&turn.project_id, NOTES).await?;
         let before = db::query!(
-            "SELECT body FROM brain_record WHERE session_id = {session} AND origin = 'agent' AND seq < {seq}
+            "SELECT body FROM brain_record
+             WHERE session_id = {session} AND origin = 'agent' AND seq < {seq} AND NOT {alone}
              ORDER BY seq DESC LIMIT 1"
         )
         .scalar::<String>()
@@ -220,13 +188,18 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
             Ok(Written::Lesson(lesson)) => {
                 let replaces =
                     (lesson.replaces.and_then(|at| notes.get(at))).map(|(id, _)| id.as_str());
+                // Only a new memory is saved alone: what changes one the person has is put to
+                // them. So is a lesson worded while they took the kind back from acting.
+                if alone && (replaces.is_some() || trust::level(&keep::KIND).await != Level::Act) {
+                    level = Level::Suggest;
+                }
                 suggestion = Some(propose(turn, signal, &lesson, replaces).await?);
             }
             Ok(Written::Known(said_again)) => {
-                // Saying a memory again is standing by it. The count is not worth the turn:
-                // a memory deleted just now has none to add to.
+                // Saying a memory again is standing by it; one deleted just now has no count.
+                // Words nobody vouches were typed don't bring an archived one back.
                 if let Some((id, _)) = said_again.and_then(|at| notes.get(at))
-                    && let Err(error) = recheck::confirm(id, false).await
+                    && let Err(error) = recheck::confirm(id, false, turn.typed).await
                 {
                     tracing::warn!(memory = %id, %error, "couldn't count a memory said again");
                 }
@@ -244,7 +217,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
     let asked = decisions::record(Made {
         kind: &keep::KIND,
         subject: suggestion.as_deref(),
-        level: trust::level(&keep::KIND).await,
+        level,
         decider: "rules",
         pick: ranking.chosen.clone(),
         can_wait: true,
@@ -256,7 +229,10 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
     weighed(session, seq).await?;
     match suggestion {
         Some(id) if asked => changed(&id).await,
-        // Nobody is asked, so nothing is saved.
+        // Saved without the person. One in a few is still put to them, after the fact.
+        Some(id) if level == Level::Act && ranking.chosen.as_deref() == Some(keep::KEEP) => {
+            kept(&id).await
+        }
         Some(id) => close(&id, "expired").await,
         None => Ok(()),
     }?;
@@ -388,16 +364,18 @@ fn shown(row: Row) -> Option<api::Suggestion> {
 }
 
 /// After the person answered `decision`: a suggestion they kept becomes a memory, one they
-/// skipped stays skipped. A failure is logged, because the answer stands either way, and the
-/// suggestion is taken back so the lesson can be proposed when it is said again.
+/// skipped stays skipped, and one saved without them that a spot check says no to is taken
+/// back. A failure is logged (the answer stands) and the suggestion is taken back.
 pub async fn answered(decision: &Decision) {
-    let asked = decision.kind == keep::KIND.id && decision.asked.is_some_and(Ask::holds);
-    let Some(id) = decision.subject.as_deref().filter(|_| asked) else {
+    let about = (decision.subject.as_deref()).filter(|_| decision.kind == keep::KIND.id);
+    let (Some(id), Some(asked)) = (about, decision.asked) else {
         return;
     };
-    let done = match decision.chosen.as_deref() == Some(keep::KEEP) {
-        true => kept(id).await,
-        false => close(id, "skipped").await,
+    let done = match (asked.holds(), decision.answer.as_deref()) {
+        (true, Some(keep::KEEP)) => kept(id).await,
+        (true, _) => close(id, "skipped").await,
+        (false, Some(keep::SKIP)) => unkept(id).await,
+        (false, _) => return,
     };
     if let Err(error) = done {
         tracing::error!(suggestion = id, %error, "couldn't act on the answer to a suggestion");
@@ -448,8 +426,31 @@ async fn kept(id: &str) -> laravel::Result<()> {
             memories::add(draft).await
         }
     };
-    match saved {
-        Err(error) if !matches!(error.status().as_u16(), 409 | 422) => Err(error),
-        _ => close(id, "kept").await,
+    let change = match saved {
+        Ok(saved) => Some(saved.change as i64),
+        Err(error) if !matches!(error.status().as_u16(), 409 | 422) => return Err(error),
+        Err(_) => None,
+    };
+    db::query!("UPDATE brain_suggestions SET change_id = {change} WHERE id = {id}")
+        .update()
+        .await?;
+    close(id, "kept").await
+}
+
+/// Takes back what the suggestion `id` was (or is about to be) saved as: skipped, on the
+/// person's no, and not proposed again. A memory they changed since stays.
+async fn unkept(id: &str) -> laravel::Result<()> {
+    let change = db::query!(
+        "UPDATE brain_suggestions SET state = 'skipped', updated_at = now()
+         WHERE id = {id} AND state IN ('kept', 'waiting') RETURNING change_id"
+    )
+    .scalar::<Option<i64>>()
+    .await?;
+    if let Some(change) = change.flatten()
+        && let Err(error) = memories::undo(change as u64).await
+        && !matches!(error.status().as_u16(), 404 | 409)
+    {
+        return Err(error);
     }
+    changed(id).await
 }

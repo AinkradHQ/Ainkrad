@@ -15,7 +15,7 @@ done_with() {
 
 cleanup() {
   # shellcheck disable=SC2086 # unset pids drop out
-  kill $term_pids $run_pid $second_pid $machine_pid $core_pid $repo_pid 2>/dev/null; wait 2>/dev/null
+  kill $term_pids $run_pid $second_pid $machine_pid $core_pid $repo_pid $writer_pid 2>/dev/null; wait 2>/dev/null
   [ -n "$sshd" ] && docker rm -f "$sshd" >/dev/null 2>&1
   docker exec ainkrad-pg dropdb --if-exists -U postgres "$db" >/dev/null 2>&1
   rm -rf "$T"

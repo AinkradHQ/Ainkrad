@@ -1023,6 +1023,7 @@ paths:
                 agent: { type: string, example: claude }
                 prompt: { type: string }
                 pasted: { $ref: "#/components/schemas/PastedRanges" }
+                typed: { $ref: "#/components/schemas/TypedRest" }
                 runner_id: { type: string, description: "Pins the session to this machine; left out, Core picks an online one with the agent ready, the one with the most free slots first" }
                 branch: { type: string, description: "A branch to start on, for a project with one repo (422 across repos). Left out, the agent makes its own branches as it works, named the way the repo names them" }
                 mode: { type: string }
@@ -1252,6 +1253,14 @@ paths:
       operationId: promptSession
       tags: [Sessions]
       summary: Send the next user turn
+      description: |
+        With a writer set (`GET /brain/writer`), it picks the memories of the session's project that clearly
+        bear on the prompt, three at most and for most prompts none, and the agent hears them at the start of
+        the turn; each is told once a session. What the person typed in the prompt (not what `pasted` marks)
+        and those memories are what the writer is given, secrets masked. The pick is given four seconds; the
+        prompt goes without it after that, and 409 if the session ended or took another prompt meanwhile. A
+        prompt with fewer than five typed words isn't picked for, and neither is the prompt a session starts
+        with, nor any once the day had its `picks` (`PUT /brain/writer`).
       requestBody:
         required: true
         content:
@@ -1274,6 +1283,7 @@ paths:
                       data: { type: string, description: Base64 }
                       name: { type: string }
                 pasted: { $ref: "#/components/schemas/PastedRanges" }
+                typed: { $ref: "#/components/schemas/TypedRest" }
       responses:
         "202": { description: "Sent to the machine; the result arrives as session updates" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2479,13 +2489,17 @@ paths:
       summary: What the Brain knows, in the order a session is told it
       description: |
         A memory is one sentence the person saved: in an app, with `ainkrad brain remember`, by typing
-        "remember: …" in an AI Session, or by keeping a suggestion (`GET /brain/suggestions`); for the last two
+        "remember: …" in an AI Session, or by keeping a suggestion (`GET /brain/suggestions`), which the Brain
+        does for them once `brain.keep` acts; for the last two
         `source` names the prompt, while its session exists. The list has
         those for every project first, then each project's, and within each rules, preferences, procedures,
         decisions, facts, the newest first. Deleted memories, and those of a deleted project, are left out.
         `history` is what a memory said before each change of its words, newest first. `recheck` is set
         while a fact or a decision needs one: an agent changed a file it names (as far as Core sees: the
-        files agents change with their edit tools in AI Sessions).
+        files agents change with their edit tools in AI Sessions). `matched` counts the sessions that had a
+        prompt it was told with (`POST /sessions/{id}/prompt`). `archived_at` is set on a memory no session is
+        told any more: one the Brain proposed (`via` suggested) that the person never stood by, once 30
+        sessions were offered it for their prompts and none needed it. Confirming it brings it back.
       responses:
         "200":
           description: OK
@@ -2538,7 +2552,9 @@ paths:
         "remember everywhere: …" for every project), saves a rule the same way: only a prompt sent through Core,
         from the words the person typed, never from what they pasted, and once for each time it was sent. A
         memory that says the same for the same place (whatever its case or last full stop) is not kept twice:
-        adding it, changing another into it or undoing its deletion beside it is a 409.
+        adding it, changing another into it or undoing its deletion beside it is a 409. One that is archived
+        comes back as it was kept (its kind and reason stay) instead of a 409, and undoing that change archives
+        it again.
       requestBody:
         required: true
         content:
@@ -2619,7 +2635,7 @@ paths:
       operationId: confirmMemory
       tags: [Brain]
       summary: Say a memory still holds
-      description: "Counts in its `confirmed`, ends its `recheck` and dates it now (`updated_at`). Nothing to undo."
+      description: "Counts in its `confirmed`, ends its `recheck`, dates it now (`updated_at`) and brings it back from the archive (`archived_at`). Nothing to undo."
       responses:
         "200":
           description: The memory as it is now
@@ -2637,8 +2653,9 @@ paths:
       tags: [Brain]
       summary: Take back a change to a memory
       description: |
-        An added memory is deleted, a changed one says what it did before, a deleted one is back. Only the last
-        change of a memory can be undone, once. 409 too when it would bring back what another memory for the
+        An added memory is deleted, a changed one says what it did before, a deleted one is back, an archived
+        one is told again, and one brought back by saying it again is archived again. Only the last change of a
+        memory can be undone, once. 409 too when it would bring back what another memory for the
         same place says by now.
       responses:
         "200":
@@ -2666,8 +2683,13 @@ paths:
         (`via` suggested), or the new words of the memory of that project it `replaces`. Skipped, the same lesson is not proposed
         again; neither is one whose memory the person deleted. Said again while it is a memory, the writer is
         given that memory: nothing is proposed when it says the same, a replacement when the words change it.
-        Nothing is saved before the answer: `brain.keep` can't be set to `act`, and while it is set to `watch`
-        the turns wait. A turn that was itself saved as a memory is not looked at. A suggestion nobody answers in
+        Nothing is saved before the answer while `brain.keep` is on `suggest`, and while it is on `watch`
+        the turns wait. Once its evidence lets it be set to `act`, a lesson that is the person's words alone
+        is saved at once: a prompt its sender saw the person type (`typed: true`) that doesn't start as an
+        answer to the agent ("no, …", "yes, …", "don't …"), which only the agent's message explains; the writer
+        is then not given that message. Every other lesson still waits for the answer, and so does one that
+        would change a memory instead of adding one. One save in ten is put to the person after
+        the fact (`asked` spot): `skip` takes the memory back, unless the person changed it since, and ends the suggestion as `skipped`. A turn that was itself saved as a memory is not looked at. A suggestion nobody answers in
         14 days is taken back, and so is one whose project is deleted. Listed are
         those that wait, then those that ended in the last 30 days (`state`), each newest first, 200 at most: a
         decision names its suggestion for as long as it is shown. The `suggestion.changed` event says the list
@@ -2687,10 +2709,14 @@ paths:
       summary: The model that words the Brain's suggestions
       description: |
         Any server that speaks the OpenAI chat API (`POST {address}/chat/completions`): a provider, or a model on
-        the person's own machine. For a turn the local model let through it is sent that turn's typed words, the
-        agent's message before it and the memories that apply to the turn's project (its own and those for every
-        project), with secrets masked. The key is kept encrypted and never returned. `failed` is why its last call
-        gave nothing. A failure of the writer itself (the key, the address, its limit) makes turns wait; a turn it
+        the person's own machine. It is sent two things, with secrets masked. To word a lesson: for a turn the
+        local model let through, that turn's typed words, the agent's message before it (left out for a lesson
+        that may be saved without asking) and the memories that
+        apply to the turn's project (its own and those for every project); at most `daily` turns a day. To pick
+        the memories for a prompt (`POST /sessions/{id}/prompt`): the typed words of every later prompt of five
+        words or more, never what its sender marked as pasted, and that project's memories; at most `picks` prompts a
+        day. The key is kept encrypted and never returned. `failed` is why its last call
+        for a lesson gave nothing, else its last pick, each until one of its kind works. A failure of the writer itself (the key, the address, its limit) makes turns wait; a turn it
         refuses, or answers unreadably, is passed over once the writer has worked with that address and model,
         and waits until then.
       responses:
@@ -2718,7 +2744,8 @@ paths:
                 address: { type: string, maxLength: 300, description: "The API's base, like https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1" }
                 model: { type: string, maxLength: 200, description: "Required with an address" }
                 key: { type: string, maxLength: 500, description: "Left out or empty: the saved key stays while the address does" }
-                daily: { type: integer, minimum: 1, maximum: 500, description: "The most turns a day it is given; 40 until set" }
+                daily: { type: integer, minimum: 1, maximum: 500, description: "The most turns a day it is given to word a lesson; 40 until set" }
+                picks: { type: integer, minimum: 0, maximum: 5000, description: "The most prompts a day it picks memories for; 400 until set, 0 for none" }
             example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key: "sk-or-…" }
       responses:
         "200":
@@ -2830,8 +2857,7 @@ paths:
       tags: [Decisions]
       summary: Set how much a kind of decision may do without the person
       description: |
-        `act` is refused (422) until the kind's evidence is `ready`, and always for a kind that only asks
-        (`brain.keep`). Core takes an acting kind back to `suggest` by
+        `act` is refused (422) until the kind's evidence is `ready`. Core takes an acting kind back to `suggest` by
         itself when its rules change or a check leaves its evidence short, and says why in `back`.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, example: session.machine }
@@ -3739,7 +3765,7 @@ components:
         spot: { type: integer, description: "Checked as spot checks after acting" }
         needed: { type: integer, description: "The checked decisions a kind needs before it may act" }
         target: { type: integer, description: "The percent at_least must reach before it may act" }
-        ready: { type: boolean, description: "Whether the kind may be set to act. Never for a kind that only asks" }
+        ready: { type: boolean, description: "Whether the kind may be set to act" }
     DecisionKind:
       type: object
       required: [id, title, level, evidence, spot_in]
@@ -3786,7 +3812,8 @@ components:
         (Unicode scalar values, from 0) in the prompt as sent. Core keeps them so the Brain's record holds what was
         pasted (someone else's words, a log, code) apart from what the person wrote: only typed text can become a
         rule. Left out, the whole prompt counts as typed. A pair that isn't two numbers, or ends before it starts,
-        marks nothing; one that reaches past the text marks up to its end.
+        marks nothing, and `typed` then counts as false; one that reaches past the text marks up to its end. The
+        same prompt sent again to a session without marks keeps the ones it had.
       items:
         type: array
         minItems: 2
@@ -3842,11 +3869,13 @@ components:
         body: { type: string }
         why: { type: string, description: "The reason for it" }
         project_id: { type: string, description: "The project whose sessions are told it; left out when every session is" }
-        via: { type: string, enum: [app, cli, session, suggested], description: "How it was saved; session when typed as \"remember: …\", suggested when the Brain proposed it and the person kept it" }
+        via: { type: string, enum: [app, cli, session, suggested], description: "How it was saved; session when typed as \"remember: …\", suggested when the Brain proposed it: the person kept it, or it was saved for them (`brain.keep` on `act`)" }
         source: { $ref: "#/components/schemas/MemorySource" }
         given: { type: integer, format: int64, description: "How many sessions were told it" }
         last_given_at: { type: string, format: date-time }
-        confirmed: { type: integer, format: int64, description: "How often the person stood by it: said it again in a session, or confirmed it (POST /brain/memories/{id}/confirm)" }
+        confirmed: { type: integer, format: int64, description: "How often the person stood by it: said it again in a session (words not sent as `typed` are counted, but don't bring an archived one back), or confirmed it (POST /brain/memories/{id}/confirm)" }
+        matched: { type: integer, format: int64, description: "How many sessions had a prompt it was told with, because it bore on what was asked" }
+        archived_at: { type: string, format: date-time, description: "Set once it is archived: no session is told it until the person stands by it again" }
         recheck:
           type: object
           required: [file, at]
@@ -3914,14 +3943,24 @@ components:
         source: { session_id: "ses_01JFC2…", session_title: "Fix the install", seq: 9 }
     BrainWriter:
       type: object
-      required: [address, model, key_set, daily]
+      required: [address, model, key_set, daily, picks]
       properties:
         address: { type: string, description: "Empty: no writer, nothing is proposed" }
         model: { type: string }
         key_set: { type: boolean, description: "A key is saved for it" }
-        daily: { type: integer, description: "The most turns a day it is given" }
-        failed: { type: string, description: "Why its last call failed, until one works" }
-      example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key_set: true, daily: 40 }
+        daily: { type: integer, description: "The most turns a day it is given to word a lesson" }
+        picks: { type: integer, description: "The most prompts a day it picks memories for; 0: none" }
+        failed: { type: string, description: "Why its last call for a lesson failed, else its last pick, each until one of its kind works" }
+      example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key_set: true, daily: 40, picks: 400 }
+    TypedRest:
+      type: boolean
+      description: |
+        True only when the sender saw the person type everything outside `pasted`, key by key: nothing arrived
+        in one go unmarked (a short paste, dictation, a text replacement), nothing pasted was edited since, and
+        the text isn't one the client wrote itself (a picked option, a message tried again). Left out or false,
+        no lesson the Brain proposes from this prompt is saved without asking (`GET /brain/suggestions`); a prompt
+        that is itself "remember: …" is saved either way, from its unmarked words. The same prompt sent again to
+        a session never becomes typed if it wasn't before.
     MemoryChanged:
       type: object
       required: [change]

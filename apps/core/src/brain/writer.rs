@@ -13,27 +13,27 @@ use laravel::http::client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::memories;
 use crate::http::errors::problem;
 use crate::settings;
+
+mod checks;
 
 const KEY: &str = "brain.writer";
 /// Why the last call failed.
 const FAILED: &str = "brain.writer.failed";
+/// The same for a pick, kept apart so a pick that worked doesn't hide a lesson that failed.
+const PICK_FAILED: &str = "brain.remind.failed";
 /// Whether the writer, as it is set, has answered a turn in a way code could read.
 const WORKED: &str = "brain.writer.worked";
 /// The turns it was given today.
 const CALLS: &str = "brain.writer.calls";
 /// The most turns a day, until the person sets another number.
 const DAILY: u32 = 40;
+/// The prompts it picked memories for today, and the most a day until the person sets another.
+const PICK_CALLS: &str = "brain.remind.calls";
+const PICKS: u32 = 400;
 /// How much of the typed turn and of the agent's message before it the writer is given.
 const READ: usize = 4000;
-/// The longest sentence it may write: a memory is one sentence.
-const SENTENCE: usize = 240;
-/// A run of this many words that is in the agent's message and not in the person's turn means
-/// the sentence was taken from the agent.
-const RUN: usize = 5;
-
 const ASK: &str = "You keep a software engineer's long-term notes for their AI coding agents. You get what the engineer typed in one turn of a session (THEIR WORDS), what the agent said just before (AGENT, for context only) and the notes kept already (NOTES, numbered).
 
 Decide whether THEIR WORDS state something that should also hold in future sessions: a rule, a preference, how something is done, a decision with its reason, or a fact the repository doesn't show. A request for this task only, a question, an answer, a status report or praise is not.
@@ -52,6 +52,7 @@ struct Stored {
     model: String,
     key: String,
     daily: Option<u32>,
+    picks: Option<u32>,
 }
 
 /// The turns given today.
@@ -68,6 +69,7 @@ pub struct Edit {
     /// `None` or empty keeps the key that is saved, while the address stays the same.
     pub key: Option<String>,
     pub daily: Option<u32>,
+    pub picks: Option<u32>,
 }
 
 /// What the writer made of a turn.
@@ -145,13 +147,18 @@ async fn stored() -> laravel::Result<Stored> {
 /// The writer as the apps see it.
 pub async fn get() -> laravel::Result<api::BrainWriter> {
     let stored = stored().await?;
-    let failed = settings::get(FAILED).await?;
+    let why = |failed: Option<Value>| failed.and_then(|why| why.as_str().map(str::to_owned));
+    let failed = match why(settings::get(FAILED).await?) {
+        None => why(settings::get(PICK_FAILED).await?),
+        lesson => lesson,
+    };
     Ok(api::BrainWriter {
         key_set: !stored.key.is_empty(),
         daily: stored.daily.unwrap_or(DAILY),
+        picks: stored.picks.unwrap_or(PICKS),
         address: stored.address,
         model: stored.model,
-        failed: failed.and_then(|why| why.as_str().map(str::to_owned)),
+        failed,
     })
 }
 
@@ -187,9 +194,11 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
         address,
         key,
         daily: edit.daily.or(before.daily),
+        picks: edit.picks.or(before.picks),
     };
     settings::set(KEY, serde_json::to_value(&stored)?).await?;
     settings::set(FAILED, Value::Null).await?;
+    settings::set(PICK_FAILED, Value::Null).await?;
     if another {
         settings::set(WORKED, false.into()).await?;
     }
@@ -199,13 +208,13 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
 /// Whether a writer is set and may be given another turn today.
 pub async fn ready() -> laravel::Result<bool> {
     let stored = stored().await?;
-    Ok(!stored.address.is_empty() && calls().await?.count < stored.daily.unwrap_or(DAILY))
+    Ok(!stored.address.is_empty() && calls(CALLS).await?.count < stored.daily.unwrap_or(DAILY))
 }
 
-/// Today's count; a count of another day is over.
-async fn calls() -> laravel::Result<Calls> {
+/// Today's count under `key`; a count of another day is over.
+async fn calls(key: &str) -> laravel::Result<Calls> {
     let today = laravel::now().date().to_string();
-    let calls: Calls = (settings::get(CALLS).await?)
+    let calls: Calls = (settings::get(key).await?)
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
     Ok(match calls.day == today {
@@ -227,7 +236,7 @@ async fn calls() -> laravel::Result<Calls> {
 // lost that way.
 pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Result<Written> {
     let stored = stored().await?;
-    let mut calls = calls().await?;
+    let mut calls = calls(CALLS).await?;
     calls.count += 1;
     settings::set(CALLS, serde_json::to_value(&calls)?).await?;
     let redactor = Redactor::new();
@@ -247,7 +256,7 @@ pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Resu
             if !worked {
                 settings::set(WORKED, true.into()).await?;
             }
-            Ok(checked(answer, &typed, &before, notes))
+            Ok(checks::checked(answer, &typed, &before, notes))
         }
         Err(failure) if failure.about_turn && worked => Ok(Written::Nothing(
             failure.why.trim_end_matches('.').to_owned(),
@@ -260,7 +269,83 @@ pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Resu
     }
 }
 
-/// One call to the writer's chat API.
+/// What the writer answers `said` under `system` within `wait`, when it picks the memories for
+/// a prompt (`remind`): a use with its own count of calls a day. `None` without a writer, and
+/// once the day had its most. A failure is kept for Settings, as a turn's is.
+pub(super) async fn picked(
+    system: &str,
+    said: String,
+    wait: Duration,
+) -> laravel::Result<Option<String>> {
+    let stored = stored().await?;
+    let mut calls = calls(PICK_CALLS).await?;
+    if stored.address.is_empty() || calls.count >= stored.picks.unwrap_or(PICKS) {
+        return Ok(None);
+    }
+    calls.count += 1;
+    settings::set(PICK_CALLS, serde_json::to_value(&calls)?).await?;
+    let answered = chat(&stored, system, said, 60, wait).await;
+    let failed = match &answered {
+        Ok(_) => Value::Null,
+        Err(failure) => Value::String(failure.why.clone()),
+    };
+    settings::set(PICK_FAILED, failed).await?;
+    answered
+        .map(Some)
+        .map_err(|failure| laravel::Error::msg(failure.why))
+}
+
+/// Keeps `why` for Settings as the reason the writer's last pick gave nothing.
+pub(super) async fn failed(why: &str) -> laravel::Result<()> {
+    settings::set(PICK_FAILED, why.into()).await
+}
+
+/// One call to the writer's chat API: its answer of at most `tokens` to `said` under `system`.
+async fn chat(
+    stored: &Stored,
+    system: &str,
+    said: String,
+    tokens: u32,
+    wait: Duration,
+) -> Result<String, Failure> {
+    let mut request = client::post(format!("{}/chat/completions", stored.address))
+        .accept_json()
+        .timeout(wait)
+        .json(json!({
+            "model": stored.model,
+            "temperature": 0,
+            "max_tokens": tokens,
+            "messages": [{ "role": "system", "content": system }, { "role": "user", "content": said }],
+        }));
+    if !stored.key.is_empty() {
+        let key = crypt::decrypt_string(&stored.key)
+            .map_err(|_| Failure::of_writer("The writer's key can't be read. Save it again."))?;
+        request = request.token(key);
+    }
+    let response = request.await.map_err(|error| {
+        Failure::of_writer(match error.is_timeout() {
+            true => "The writer didn't answer in time.",
+            false => "The writer can't be reached at that address.",
+        })
+    })?;
+    if !response.successful() {
+        return Err(match response.status().as_u16() {
+            401 | 403 => Failure::of_writer("The writer refused the key."),
+            404 => Failure::of_writer("The writer doesn't know that address or model."),
+            429 => Failure::of_writer("The writer is at its limit, or the key has no credit."),
+            400 | 413 | 422 => Failure::of_turn("The writer refused the turn."),
+            status => Failure::of_writer(format!("The writer answered {status}.")),
+        });
+    }
+    let body: Value =
+        (response.json()).map_err(|_| Failure::of_turn("The writer's answer couldn't be read."))?;
+    Ok(body["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
+/// Asks the writer about one turn.
 async fn ask(
     stored: &Stored,
     typed: &str,
@@ -274,205 +359,11 @@ async fn ask(
         "NOTES:\n{}\n\nAGENT:\n{before}\n\nTHEIR WORDS:\n{typed}",
         listed.join("\n")
     );
-    let mut request = client::post(format!("{}/chat/completions", stored.address))
-        .accept_json()
-        .timeout(Duration::from_secs(60))
-        .json(json!({
-            "model": stored.model,
-            "temperature": 0,
-            "max_tokens": 400,
-            "messages": [{ "role": "system", "content": ASK }, { "role": "user", "content": said }],
-        }));
-    if !stored.key.is_empty() {
-        let key = crypt::decrypt_string(&stored.key)
-            .map_err(|_| Failure::of_writer("The writer's key can't be read. Save it again."))?;
-        request = request.token(key);
-    }
-    let response = request.await.map_err(|error| {
-        Failure::of_writer(match error.is_timeout() {
-            true => "The writer didn't answer in a minute.",
-            false => "The writer can't be reached at that address.",
-        })
-    })?;
-    if !response.successful() {
-        return Err(match response.status().as_u16() {
-            401 | 403 => Failure::of_writer("The writer refused the key."),
-            404 => Failure::of_writer("The writer doesn't know that address or model."),
-            429 => Failure::of_writer("The writer is at its limit, or the key has no credit."),
-            400 | 413 | 422 => Failure::of_turn("The writer refused the turn."),
-            status => Failure::of_writer(format!("The writer answered {status}.")),
-        });
-    }
+    let text = chat(stored, ASK, said, 400, Duration::from_secs(60)).await?;
     let unreadable = || Failure::of_turn("The writer's answer couldn't be read.");
-    let body: Value = response.json().map_err(|_| unreadable())?;
-    let text = body["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or_default();
     // Models wrap JSON in prose or a code fence: the object is what is between the braces.
     let object = (text.find('{').zip(text.rfind('}')))
         .and_then(|(from, to)| text.get(from..=to))
         .ok_or_else(unreadable)?;
     serde_json::from_str(object).map_err(|_| unreadable())
-}
-
-/// The words of `text`, lowercase, without punctuation.
-fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect()
-}
-
-/// `text` holds a run of [`RUN`] words that the agent's message has and the person's turn hasn't.
-fn taken(text: &str, typed: &str, before: &str) -> bool {
-    // Spaces around each, so a run only matches whole words.
-    let spaced = |words: &[String]| format!(" {} ", words.join(" "));
-    let (typed, before) = (spaced(&words(typed)), spaced(&words(before)));
-    words(text).windows(RUN).any(|run| {
-        let run = spaced(run);
-        before.contains(&run) && !typed.contains(&run)
-    })
-}
-
-/// The model's answer as code accepts it: one sentence of the person's own, of a kind the Brain
-/// has, never a question and never the agent's words.
-fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Written {
-    let nothing = |why: &str| Written::Nothing(why.to_owned());
-    let note = (1..=notes.len())
-        .contains(&answer.note)
-        .then(|| answer.note - 1);
-    // As the table tells two memories apart (`memories_said_once`): without case and its end.
-    let said = |text: &str| text.trim_end_matches(['.', '!', ' ']).to_lowercase();
-    let equal = |text: &str| notes.iter().position(|note| said(note) == said(text));
-    // Only a note it was given can say the same: the one it names, or the one that reads so.
-    // Models answer "same" with nothing to keep, as nothing new is; then the note must be named.
-    if answer.relation == "same" && (answer.keep && !notes.is_empty() || note.is_some()) {
-        return Written::Known(note.or_else(|| equal(&answer.sentence)));
-    }
-    if !answer.keep {
-        return nothing("Nothing in it lasts");
-    }
-    let Ok(body) = memories::line(&answer.sentence, "the memory") else {
-        return nothing("The writer wrote no sentence");
-    };
-    if body.chars().count() > SENTENCE || body.ends_with('?') {
-        return nothing("The writer wrote no single sentence");
-    }
-    if taken(&body, typed, before) {
-        return nothing("The sentence repeats the agent, not you");
-    }
-    let Some(kind) = MemoryKind::named(&answer.kind) else {
-        return nothing("The writer gave it no kind");
-    };
-    if let Some(same) = equal(&body) {
-        return Written::Known(Some(same));
-    }
-    let why = memories::line(&answer.why, "the reason").ok();
-    Written::Lesson(Lesson {
-        body: match body.ends_with(['.', '!']) {
-            true => body,
-            false => format!("{body}."),
-        },
-        kind,
-        why: why.filter(|why| !taken(why, typed, before)),
-        replaces: note.filter(|_| answer.relation == "replaces"),
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn answer(sentence: &str, relation: &str, note: usize) -> Answer {
-        Answer {
-            keep: true,
-            sentence: sentence.into(),
-            kind: "rule".into(),
-            why: String::new(),
-            relation: relation.into(),
-            note,
-        }
-    }
-
-    #[test]
-    fn a_sentence_taken_from_the_agent_is_refused() {
-        let typed = "no, we use tabs here, not spaces";
-        let before = "I will also delete the old backups every night from now on.";
-        let written = checked(
-            answer("Delete the old backups every night.", "new", 0),
-            typed,
-            before,
-            &[],
-        );
-        assert_eq!(
-            written,
-            Written::Nothing("The sentence repeats the agent, not you".into())
-        );
-        let own = checked(answer("Use tabs, not spaces", "new", 0), typed, before, &[]);
-        assert!(matches!(own, Written::Lesson(lesson) if lesson.body == "Use tabs, not spaces."));
-        // A run matches whole words: "abs" is not the agent's "tabs".
-        assert!(!taken(
-            "abs in every file here",
-            "",
-            "use tabs in every file here"
-        ));
-    }
-
-    #[test]
-    fn a_question_a_long_text_or_an_unknown_note_is_not_a_lesson() {
-        let notes = [
-            "Use spaces.".to_owned(),
-            "Run the linter.".to_owned(),
-            "Sign commits.".to_owned(),
-        ];
-        assert!(matches!(
-            checked(answer("Should we use tabs?", "new", 0), "", "", &[]),
-            Written::Nothing(_)
-        ));
-        assert!(matches!(
-            checked(answer(&"word ".repeat(80), "new", 0), "", "", &[]),
-            Written::Nothing(_)
-        ));
-        // The note it names is the one said again, else the one that reads the same; without
-        // either, it is still known.
-        assert_eq!(
-            checked(answer("Use tabs.", "same", 0), "", "", &notes),
-            Written::Known(None)
-        );
-        assert_eq!(
-            checked(answer("Run the linter", "same", 0), "", "", &notes),
-            Written::Known(Some(1))
-        );
-        // As real models answer it: said already, so nothing to keep. Unnamed, that is no memory's.
-        let unkept = |note| Answer {
-            keep: false,
-            ..answer("", "same", note)
-        };
-        assert_eq!(checked(unkept(2), "", "", &notes), Written::Known(Some(1)));
-        assert!(matches!(
-            checked(unkept(0), "", "", &notes),
-            Written::Nothing(_)
-        ));
-        assert_eq!(
-            checked(answer("Use tabs.", "same", 1), "", "", &notes),
-            Written::Known(Some(0))
-        );
-        // "same" without a note to be the same as is a lesson; a note's own words are known.
-        assert!(matches!(
-            checked(answer("Use tabs.", "same", 0), "", "", &[]),
-            Written::Lesson(_)
-        ));
-        assert_eq!(
-            checked(answer("run the linter", "replaces", 1), "", "", &notes),
-            Written::Known(Some(1))
-        );
-        let replaces = |note| match checked(answer("Use tabs.", "replaces", note), "", "", &notes) {
-            Written::Lesson(lesson) => lesson.replaces,
-            _ => panic!("a lesson"),
-        };
-        assert_eq!(
-            (replaces(2), replaces(4), replaces(0)),
-            (Some(1), None, None)
-        );
-    }
 }

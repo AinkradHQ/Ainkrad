@@ -4,17 +4,33 @@
 
 use std::time::Duration;
 
-use app::models::Kind;
-use laravel::db;
+use ainkrad_protocol::link::Down;
+use app::models::{Ask, Decision, Kind, Level};
+use laravel::db::{self, Json};
 use laravel::http::client;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-use super::sessions::{Socket, chunk, linked, paired, project, said, start, turn_end, typed};
+use super::sessions::{Socket, chunk, linked, next, paired, project, said, start, turn_end, typed};
 
 pub const WRITER: &str = "writer.test/v1/chat/completions";
 /// A turn that reads as lasting to the stand-in model.
 pub const RULE: &str = "always run the linter before every commit and never skip it";
+
+/// Waits for a lesson to be put to the person as a suggestion: nothing was saved for them.
+pub async fn put_to_the_person(app: &Application, token: &str) {
+    let open = async || list(app, token, "/api/decisions?kind=brain.keep&open=true").await;
+    until("the lesson is put to the person", async || {
+        !open().await.is_empty()
+    })
+    .await;
+    let open = open().await;
+    assert_eq!(
+        (&open[0]["level"], &open[0]["asked"]),
+        (&json!("suggest"), &json!("suggest"))
+    );
+}
 
 /// The writer's answer to one turn.
 pub fn writes(answer: Value) -> client::FakeResponse {
@@ -130,4 +146,64 @@ pub async fn answer(app: &Application, token: &str, decision: &Value, chosen: &s
         .await;
     answered.assert_ok();
     answered.json()
+}
+
+/// Lets "Which lessons the Brain keeps" act: 59 checked decisions the person agreed with, the
+/// least that allows it, and the level set.
+pub async fn acting(app: &Application, token: &str) {
+    for count in 0..59 {
+        create!(Decision {
+            // Sorts before real ids, so the newest decision is still a real one.
+            id: format!("dec_00_keep_{count}"),
+            kind: "brain.keep",
+            subject: None::<String>,
+            level: Level::Suggest,
+            decider: "rules",
+            rules: 1,
+            facts: json!({}),
+            candidates: Json(vec![]),
+            chosen: Some("keep".to_owned()),
+            pick: Some("keep".to_owned()),
+            blocked: None::<String>,
+            expected: None::<String>,
+            agrees: None::<bool>,
+            asked: Some(Ask::Suggest),
+            open: false,
+            correct: Some(true),
+        })
+        .await
+        .unwrap();
+    }
+    let act = json!({ "level": "act" });
+    let set = (app.patch("/api/decision-kinds/brain.keep").token(token)).json(act);
+    set.await.assert_ok();
+}
+
+/// Sends `body` as the session's next prompt, as an app does, and returns what the machine got
+/// before it: what the Brain tells the agent with the prompt, if anything. The machine then
+/// reports the prompt back at `seq`, with the end of its turn.
+pub async fn prompted(
+    app: &Application,
+    machine: &mut Socket,
+    token: &str,
+    session: &str,
+    seq: u64,
+    body: Value,
+) -> Option<String> {
+    let sent = app.post(format!("/api/sessions/{session}/prompt"));
+    sent.token(token)
+        .json(body.clone())
+        .await
+        .assert_status(202);
+    let mut told = None;
+    loop {
+        match next(machine).await {
+            Down::SessionTell { text, .. } => told = Some(text),
+            Down::SessionPrompt { .. } => break,
+            other => panic!("not a prompt: {other:?}"),
+        }
+    }
+    let text = body["text"].as_str().unwrap();
+    said(machine, session, seq, &[typed(text), turn_end()]).await;
+    told
 }

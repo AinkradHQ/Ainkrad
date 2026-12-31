@@ -275,7 +275,7 @@ pub enum Down {
     SessionTell {
         /// The session.
         session_id: SessionId,
-        /// One sentence for the agent.
+        /// What the agent is told: a sentence, or the notes that bear on the next prompt.
         text: String,
     },
     /// Stop the current turn.

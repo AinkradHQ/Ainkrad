@@ -172,13 +172,13 @@ final class BrainModel {
     }
 
     /// Saves the writer. Without an address it is off and Core forgets its key; without `key` the saved one stays.
-    func setWriter(address: String, model: String, key: String?, daily: Int?) {
+    func setWriter(address: String, model: String, key: String?, daily: Int?, picks: Int?) {
         send("Couldn't save the writer") { core in
             let body = Operations.SetBrainWriter.Input.Body.JsonPayload(
-                address: address, model: model, key: key, daily: daily)
+                address: address, model: model, key: key, daily: daily, picks: picks)
             self.writer = try await core.call { try await $0.setBrainWriter(body: .json(body)).ok.body.json }
             let off = self.writer?.address.isEmpty == true
-            self.showToast(ToastItem(off ? "Writer off: nothing is proposed" : "Writer saved", kind: .info))
+            self.showToast(ToastItem(off ? "Writer off: nothing is proposed or picked" : "Writer saved", kind: .info))
         }
     }
 
@@ -251,15 +251,20 @@ final class BrainModel {
         change(memory.id, .init(body: version.body, why: version.why ?? ""), says: "Restored")
     }
 
-    /// Says a memory that needs a recheck still holds: AI Sessions are told it as a fact again.
+    /// Says a memory that needs a recheck or was archived still holds: AI Sessions are told it as a fact again.
     func stillHolds(_ memory: BrainMemory) {
-        guard memory.recheck != nil else { return }
+        guard memory.standsToConfirm else { return }
+        let archived = memory.archivedAt != nil
         send("Couldn't confirm the memory") { core in
             let held = try await core.call {
                 try await $0.confirmMemory(path: .init(id: memory.id)).ok.body.json
             }
             self.stores.memories.upsert(held)
-            self.showToast(ToastItem("Confirmed. AI Sessions are told it as a fact again."))
+            self.showToast(
+                ToastItem(
+                    archived
+                        ? "Brought back. AI Sessions are told it again."
+                        : "Confirmed. AI Sessions are told it as a fact again."))
         }
     }
 

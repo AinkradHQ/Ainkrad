@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
 use crate::brain::memories::{self, Draft, Edit};
-use crate::brain::recheck;
+use crate::brain::{brief, recheck};
 use crate::http::errors::problem;
 use crate::http::present;
 use crate::models::{Project, Session};
@@ -120,7 +120,7 @@ pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Json<api::Me
 
 /// `POST /api/brain/memories/{id}/confirm`.
 pub async fn confirm(Params(id): Params<String>) -> laravel::Result<Json<api::Memory>> {
-    Ok(Json(recheck::confirm(&id, true).await?))
+    Ok(Json(recheck::confirm(&id, true, true).await?))
 }
 
 /// `POST /api/brain/changes/{id}/undo`.
@@ -130,5 +130,5 @@ pub async fn undo(Params(change): Params<u64>) -> laravel::Result<Json<api::Memo
 
 /// `GET /api/brain/brief?project`.
 pub async fn brief(Query(input): Query<Told>) -> laravel::Result<Json<api::Brief>> {
-    Ok(Json(memories::brief(input.project.as_deref()).await?))
+    Ok(Json(brief::brief(input.project.as_deref()).await?))
 }

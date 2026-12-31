@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2154 # the variables are e2e.sh's
-# e2e step 13b, sourced by scripts/commands/e2e.sh after lore.sh: the Brain's record of the sessions
+# e2e steps 13b to 13e, sourced by scripts/commands/e2e.sh after lore.sh: the Brain's record of the sessions
 # above. It uses their helpers and variables, with Core (the stand-in model, BRAIN_MODEL=words) running.
 
 step "13b. brain: the first session's prompt is found, by the CLI and by a session's own tool; the model has read the record"
@@ -71,3 +71,41 @@ stop
 [ "$(memories '[(m.get("recheck"), m["confirmed"]) for m in d if m["kind"] == "fact"][0]')" = "(None, 1)" ] \
   || fail "the confirmed fact still needs a recheck: $("$A" brain memories --json)"
 pass "notes.txt changed in a session: the fact needed a recheck, the next session was told it with its date, confirmed once"
+
+step "13e. brain: the writer (a stand-in) picks a memory for a prompt, and the agent is told it with that prompt"
+# The stand-in answers every call with the first note it was given.
+writer_port="$(free_port)"
+python3 -c '
+import http.server, json, sys
+class Picks(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["content-length"]))
+        body = json.dumps({"choices": [{"message": {"content": "[1]"}}]}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Picks).serve_forever()' "$writer_port" & writer_pid=$!
+"$A" api PUT /brain/writer "{\"address\":\"http://127.0.0.1:$writer_port/v1\",\"model\":\"stand-in\"}" >/dev/null \
+  || fail "couldn't set the writer"
+told "make a change" "$T/remind.out"
+until_ 60 asking "$told_id" "Write notes.txt" || fail "no ask to write notes.txt: $(session "$told_id")"
+"$A" answer "$told_id" allow >/dev/null || fail "answer failed"
+until_ 60 asking "$told_id" "Edit README.md" || fail "no second ask: $(session "$told_id")"
+"$A" answer "$told_id" allow >/dev/null || fail "the second answer failed"
+until_ 60 state_is "$told_id" waiting || fail "the first turn didn't end: $(session "$told_id")"
+"$A" say "$told_id" "install the dependencies and build the demo" < /dev/null > "$T/remind-say.out" 2>&1 \
+  || fail "say failed: $(cat "$T/remind-say.out")"
+log="$AINKRAD_MACHINE_DIR/logs/$told_id.log"
+reminded() {
+  grep '^prompt: ' "$log" | grep -F "install the dependencies and build the demo" \
+    | grep -qF "(From Ainkrad, not the person: these notes, kept for them, bear on what they ask now:"
+}
+until_ 30 reminded || fail "the agent wasn't told a memory with the prompt: $(grep '^prompt: ' "$log")"
+[ "$(memories 'sum(m["matched"] for m in d)')" = 1 ] || fail "the pick isn't counted as a use: $("$A" brain memories --json)"
+stop
+"$A" api PUT /brain/writer '{"address":"","model":""}' >/dev/null || fail "couldn't switch the writer off"
+kill "$writer_pid"; wait "$writer_pid" 2>/dev/null || true; writer_pid=""
+pass "the stand-in writer picked 1 memory, the agent heard it before the prompt, and it counts as used once"

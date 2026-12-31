@@ -139,6 +139,7 @@ final class SessionsModel {
         let pasted = draft.prompt.pasted.ranges(in: prompt)
         let body = Operations.CreateSession.Input.Body.JsonPayload(
             projectId: project.id, agent: agent, prompt: prompt, pasted: pasted.isEmpty ? nil : pasted,
+            typed: draft.prompt.pasted.typed(in: prompt),
             runnerId: runner, branch: nil, mode: mode, model: model
         ).withSettings(defaults).pinned(to: login)
         await send { core throws(CoreError) in
@@ -159,10 +160,12 @@ final class SessionsModel {
             reply, images: attachments[id] ?? [], pasted: replies[id]?.pasted ?? PastedText(), to: id, fromDraft: true)
     }
 
-    /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its images in the box.
+    /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its images in the box. The
+    /// words are the agent's, so all of it is marked as not typed.
     func sendReply(text: String) async {
         guard let id = selection else { return }
-        await sendReply(text, to: id, fromDraft: false)
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        await sendReply(text, pasted: .foreign(text), to: id, fromDraft: false)
     }
 
     private func sendReply(
@@ -208,7 +211,8 @@ final class SessionsModel {
         let images = message.images.isEmpty ? nil : message.images.map(\.payload)
         let pasted = message.pasted.ranges(in: message.text)
         let body = Operations.PromptSession.Input.Body.JsonPayload(
-            text: message.text, attachments: images, pasted: pasted.isEmpty ? nil : pasted)
+            text: message.text, attachments: images, pasted: pasted.isEmpty ? nil : pasted,
+            typed: message.pasted.typed(in: message.text))
         await send(queued: queued) { core throws(CoreError) in
             _ = try await core.call { try await $0.promptSession(path: .init(id: id), body: .json(body)).accepted }
             if clearsDraft {
@@ -374,15 +378,8 @@ final class SessionsModel {
             await sendReply()
             return
         }
-        let body = Operations.CreateSession.Input.Body.JsonPayload(
-            projectId: session.projectId, agent: session.agent, prompt: text, runnerId: session.runnerId, branch: nil,
-            mode: nil, model: nil
-        )
-        .withSettings(defaults)
-        .withDefaults(
-            of: SessionDraft(
-                project: session.projectId, runner: session.runnerId, agent: session.agent, preset: .stored(defaults)),
-            in: stores)
+        let body = Operations.CreateSession.Input.Body.JsonPayload.again(
+            session, text, defaults: defaults, in: stores)
         await send { core throws(CoreError) in
             let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(again)

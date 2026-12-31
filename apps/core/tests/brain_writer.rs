@@ -180,23 +180,24 @@ async fn the_writer_is_set_by_the_owner_and_its_key_is_never_shown(app: Applicat
     let none = app.get("/api/brain/writer").token(&token).await.json();
     assert_eq!(
         none,
-        json!({ "address": "", "model": "", "key_set": false, "daily": 40 })
+        json!({ "address": "", "model": "", "key_set": false, "daily": 40, "picks": 400 })
     );
 
     for wrong in [
         json!({ "address": "writer.test/v1", "model": "small-one" }),
         json!({ "address": "https://writer.test/v1" }),
         json!({ "address": "https://writer.test/v1", "model": "small-one", "daily": 0 }),
+        json!({ "address": "https://writer.test/v1", "model": "small-one", "picks": 5001 }),
     ] {
         let refused = app.put("/api/brain/writer").token(&token).json(wrong).await;
         refused.assert_unprocessable();
     }
 
-    let set = json!({ "address": "https://writer.test/v1/", "model": " small-one ", "key": "sk-test-0123456789", "daily": 5 });
+    let set = json!({ "address": "https://writer.test/v1/", "model": " small-one ", "key": "sk-test-0123456789", "daily": 5, "picks": 100 });
     let set = set_writer(&app, &token, set).await;
     assert_eq!(
         set,
-        json!({ "address": "https://writer.test/v1", "model": "small-one", "key_set": true, "daily": 5 })
+        json!({ "address": "https://writer.test/v1", "model": "small-one", "key_set": true, "daily": 5, "picks": 100 })
     );
     let stored = db::query!("SELECT value::text FROM settings WHERE key = 'brain.writer'")
         .scalar::<String>()
@@ -214,6 +215,6 @@ async fn the_writer_is_set_by_the_owner_and_its_key_is_never_shown(app: Applicat
     let off = set_writer(&app, &token, json!({})).await;
     assert_eq!(
         off,
-        json!({ "address": "", "model": "", "key_set": false, "daily": 5 })
+        json!({ "address": "", "model": "", "key_set": false, "daily": 5, "picks": 100 })
     );
 }

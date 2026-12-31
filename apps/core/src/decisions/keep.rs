@@ -1,6 +1,8 @@
 //! Whether something the person typed is kept as a memory: only what reads as lasting and came
 //! out of the writer as a sentence of their own ([`crate::brain::suggest`] gathers both). The
-//! person answers with the sentence in front of them, so every answer checks the pick.
+//! person answers with the sentence in front of them, so every answer checks the pick. Once the
+//! checks allow it the kind may act: what is the person's words alone ([`Facts::own`]) is then
+//! saved without them, and a spot check that says no takes it back.
 
 use ainkrad_decide::{Choice, Ranking, Rules};
 use serde::{Deserialize, Serialize};
@@ -15,9 +17,6 @@ pub const KIND: Kind = Kind {
     rules: 1,
     first: Level::Suggest,
     shown: true,
-    // Not yet: an acted save has to be undone by a spot check that says no, and what a planted
-    // instruction can get saved has to be tested first.
-    alone: false,
     again: |facts| Some(decide(&serde_json::from_value(facts.clone()).ok()?)),
 };
 
@@ -40,6 +39,10 @@ pub struct Facts {
     pub lasting: i64,
     /// Why no sentence came of it; `None` when the writer wrote one that passed the checks.
     pub refused: Option<String>,
+    /// It is the person's words alone: a prompt its sender saw them type, and no answer to
+    /// the agent. Only that is saved without them.
+    #[serde(default)]
+    pub own: bool,
 }
 
 struct Way(&'static str, &'static str);
@@ -81,6 +84,7 @@ mod tests {
             signal: signal.into(),
             lasting,
             refused: refused.map(str::to_owned),
+            own: true,
         }
     }
 

@@ -374,7 +374,7 @@ impl Session {
             }
             // Before everything else, and after the `user` row went out: the person never said it.
             // ponytail: told once, in the first prompt. An agent that compacts a long session may
-            // lose it; tell it again per prompt (B5) if rules get forgotten late in a session.
+            // lose it; Core tells the memories a later prompt needs with that prompt (`take_told`).
             let brief = self.brief.take();
             if let Some(brief) = &brief {
                 blocks.insert(0, json!({ "type": "text", "text": brief }));
@@ -385,8 +385,11 @@ impl Session {
                 // A usage limit or a rejected login: Core may move the session to another account.
                 Err(Stop::Refused { error, login }) => {
                     self.asks.clear();
-                    // The agent refused the prompt that carried it: the next one tells it again.
+                    // The agent refused the prompt that carried them: the next one tells them again.
                     self.brief = brief;
+                    for line in told {
+                        self.shared.tell(self.id.as_str(), line);
+                    }
                     let error = Some(self.redactor.text(&error).into_owned());
                     let stop_reason = "error".to_owned();
                     self.emit(Update::TurnEnd {

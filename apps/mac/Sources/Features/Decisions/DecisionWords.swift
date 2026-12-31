@@ -109,9 +109,15 @@ enum DecisionWords {
             ? "\(evidence.checked) checked" : "\(evidence.checked) of \(evidence.needed) checked"
     }
 
+    /// What counted as a check of `kind`. A lesson's pick is always shown, so every answer to one counts.
+    static func checked(_ kind: DecisionKind) -> String {
+        kind.id == keep
+            ? "checked decisions were right."
+            : "checked decisions were right. Agreeing with a pick you were shown never counts."
+    }
+
     /// What stands between a kind and acting.
     static func notReady(_ kind: DecisionKind) -> String {
-        if kind.id == keep { return "It asks you about every lesson for now." }
         let evidence = kind.evidence
         let missing = evidence.needed - evidence.checked
         if missing > 0 {
@@ -140,7 +146,7 @@ enum DecisionWords {
         case keep:
             // The sentence ends in a stop of its own.
             let sentence = subject.hasSuffix(".") ? String(subject.dropLast()) : subject
-            return "Keep “\(sentence)”?"
+            return spot ? "Ainkrad kept “\(sentence)” by itself. Keep it?" : "Keep “\(sentence)”?"
         case machine:
             return spot
                 ? "Which machine would you have picked for “\(subject)”?" : "Which machine should “\(subject)” run on?"
@@ -152,6 +158,15 @@ enum DecisionWords {
         }
     }
 
+    /// Under a question whose pick isn't marked: what Ainkrad did already, or that it has a pick.
+    static func unshown(_ decision: CoreDecision) -> String {
+        switch (decision.asked, decision.kind) {
+        case (.spot, keep): "It is saved already. Skip takes it back, unless you changed it since."
+        case (.spot, _): "Ainkrad already acted. Its pick shows after you answer."
+        default: "Ainkrad has a pick. It shows after you answer."
+        }
+    }
+
     /// What happened, in one line: "Ran … on build-box". The parts in bold are `subject` and the option's name.
     static func line(_ decision: CoreDecision, subject: String) -> AttributedString {
         var bold = AttributeContainer()
@@ -160,7 +175,10 @@ enum DecisionWords {
         if decision.kind == keep {
             // Without a subject no sentence came of the turn.
             guard decision.subject != nil else { return AttributedString("Passed on something you typed") }
-            return AttributedString(decision.chosen == keepOption ? "Kept " : "Skipped ") + name
+            // A spot check that said no: the save is taken back, unless the person changed it since.
+            let no = decision.asked == .spot && decision.answer != nil && decision.answer != keepOption
+            return AttributedString(no ? "You said no to " : decision.chosen == keepOption ? "Kept " : "Skipped ")
+                + name
         }
         guard let chosen = label(decision.chosen, in: decision) else {
             return AttributedString("Couldn’t choose for ") + name
@@ -196,7 +214,14 @@ enum DecisionWords {
     /// Why a lesson was kept, skipped or never written.
     private static func whyKept(_ decision: CoreDecision) -> String {
         if let refused = decision.candidates.first(where: { $0.id == keepOption })?.rejected { return "\(refused)." }
-        guard let answer = decision.answer else { return "It reads as an instruction that lasts." }
+        guard let answer = decision.answer else {
+            return decision.level == .act
+                ? "It reads as an instruction that lasts, in your words alone."
+                : "It reads as an instruction that lasts."
+        }
+        if decision.asked == .spot {
+            return answer == keepOption ? "You kept it." : "You said no. It isn’t proposed again."
+        }
         return answer == keepOption ? "You kept it." : "You skipped it. It isn’t proposed again."
     }
 

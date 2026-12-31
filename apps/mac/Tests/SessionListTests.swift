@@ -361,6 +361,11 @@ struct SessionLayoutTests {
 /// A Core that holds each request until the test lets it through, then accepts it (202).
 actor GatedCore: ClientTransport {
     private var held: [String: CheckedContinuation<Void, Never>] = [:]
+    /// The body of the last request to each path.
+    private var bodies: [String: Data] = [:]
+
+    /// The body last sent to the path ending in `suffix`.
+    func sent(_ suffix: String) -> Data? { bodies.first { $0.key.hasSuffix(suffix) }?.value }
 
     func holds(_ suffix: String) -> Bool { held.keys.contains { $0.hasSuffix(suffix) } }
 
@@ -373,6 +378,7 @@ actor GatedCore: ClientTransport {
         HTTPResponse, HTTPBody?
     ) {
         let path = request.path ?? ""
+        if let body { bodies[path] = try? await Data(collecting: body, upTo: 1 << 20) }
         await withCheckedContinuation { held[path] = $0 }
         return (HTTPResponse(status: .accepted), nil)
     }

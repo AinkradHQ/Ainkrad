@@ -42,15 +42,21 @@ struct MemoriesIsland: View {
     /// How many an agent's change put in doubt, first so a narrow window still shows it; then who is told these, and
     /// in what order.
     private var line: String {
-        let everywhere = model.memories(in: nil).count
+        let everywhere = model.memories(in: nil).count { $0.archivedAt == nil }
         let told =
             model.place == nil
             ? "Told to every AI Session first."
             : everywhere == 0
                 ? "Told to AI Sessions here, in this order."
                 : "Told after the \(everywhere) from Everywhere, in this order."
-        let doubted = model.memories(in: model.place).count { $0.recheck != nil }
-        return doubted == 0 ? told : "\(doubted) \(doubted == 1 ? "needs" : "need") a recheck. \(told)"
+        let here = model.memories(in: model.place)
+        let doubted = here.count { $0.recheck != nil && $0.archivedAt == nil }
+        let archived = here.count { $0.archivedAt != nil }
+        let parts: [String?] = [
+            doubted == 0 ? nil : "\(doubted) \(doubted == 1 ? "needs" : "need") a recheck.",
+            archived == 0 ? nil : "\(archived) archived.", told,
+        ]
+        return parts.compactMap(\.self).joined(separator: " ")
     }
 
     private func empty(all: [BrainMemory]) -> some View {
@@ -167,6 +173,8 @@ struct MemoryRow: View {
                     .accessibilityHint(open ? "Hides its details" : "Shows its reason, source and history")
                     if hovering || selected {
                         actions
+                    } else if memory.archivedAt != nil {
+                        StateBadge(BrainWords.archived, tone: .neutral)
                     } else if memory.recheck != nil {
                         StateBadge(BrainWords.recheck, tone: .caution)
                     } else {
@@ -181,21 +189,26 @@ struct MemoryRow: View {
         .background(open ? GlassInk.well : selected || hovering ? GlassInk.dim : .clear, in: coreShape(Radius.row))
         .onHover { hovering = $0 }
         .coreContextMenu {
-            let confirm = CoreDropdownItem("Confirm", symbol: "checkmark") { model.stillHolds(memory) }
-            return (memory.recheck == nil ? [] : [confirm]) + [
+            let confirm = CoreDropdownItem(confirmTitle, symbol: "checkmark") { model.stillHolds(memory) }
+            return (memory.standsToConfirm ? [confirm] : []) + [
                 CoreDropdownItem("Edit", symbol: "pencil") { model.edit(memory) },
                 CoreDropdownItem("Delete", symbol: "trash", destructive: true) { model.delete(memory) },
             ]
         }
     }
 
+    private var confirmTitle: String { memory.archivedAt == nil ? "Confirm" : "Bring Back" }
+
     private var actions: some View {
         HStack(spacing: Space.s1) {
-            if memory.recheck != nil {
-                Button("Confirm") { model.stillHolds(memory) }
+            if memory.standsToConfirm {
+                Button(confirmTitle) { model.stillHolds(memory) }
                     .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                     .environment(\.coreKeycap, BrainKey.confirmKeys)
-                    .help("Say it still holds. AI Sessions are told it as a fact again.")
+                    .help(
+                        memory.archivedAt == nil
+                            ? "Say it still holds. AI Sessions are told it as a fact again."
+                            : "Say it still holds. AI Sessions are told it again.")
             }
             Button("Edit") { model.edit(memory) }
                 .buttonStyle(CoreButtonStyle(.secondary, size: .small))
@@ -242,8 +255,11 @@ private struct MemoryDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
+            if let day = memory.archivedAt {
+                fact(BrainWords.archived, BrainWords.faded(day))
+            }
             if let recheck = memory.recheck {
-                fact(BrainWords.recheck, BrainWords.doubt(recheck))
+                fact(BrainWords.recheck, BrainWords.doubt(recheck, archived: memory.archivedAt != nil))
             }
             if let why = memory.why { fact("Why", why) }
             if let other = memory.insteadOf {
@@ -296,8 +312,8 @@ private struct MemoryDetail: View {
 
     private var use: String {
         let given = memory.lastGivenAt.map { "\(BrainWords.use(of: memory)), last on \(BrainWords.day($0))." }
-        return [given ?? "No AI Session was told it yet.", BrainWords.confirmed(memory)].compactMap(\.self)
-            .joined(separator: " ")
+        return [given ?? "No AI Session was told it yet.", BrainWords.matched(memory), BrainWords.confirmed(memory)]
+            .compactMap(\.self).joined(separator: " ")
     }
 
     private func fact(_ label: String, _ text: String) -> some View {
