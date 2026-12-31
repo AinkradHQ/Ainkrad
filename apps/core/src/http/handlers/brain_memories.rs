@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
 use crate::brain::memories::{self, Draft, Edit};
+use crate::brain::recheck;
 use crate::http::errors::problem;
 use crate::http::present;
 use crate::models::{Project, Session};
@@ -92,6 +93,7 @@ pub async fn store(
         project_id: input.project_id,
         via,
         source,
+        instead_of: None,
     })
     .await?;
     Ok((StatusCode::CREATED, Json(saved)))
@@ -114,6 +116,11 @@ pub async fn update(
 /// `DELETE /api/brain/memories/{id}`.
 pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Json<api::MemoryChanged>> {
     Ok(Json(memories::delete(&id).await?))
+}
+
+/// `POST /api/brain/memories/{id}/confirm`.
+pub async fn confirm(Params(id): Params<String>) -> laravel::Result<Json<api::Memory>> {
+    Ok(Json(recheck::confirm(&id, true).await?))
 }
 
 /// `POST /api/brain/changes/{id}/undo`.

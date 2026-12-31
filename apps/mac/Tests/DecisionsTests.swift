@@ -131,6 +131,19 @@ struct DecisionWordsTests: DecisionFixtures {
         #expect(String(DecisionWords.line(blocked, subject: "X").characters) == "Couldn’t choose for X")
     }
 
+    @Test func aLessonSaysItsReasonAndWhatItChanges() {
+        func lesson(why: String? = nil, replaces: String? = nil, insteadOf: String? = nil) -> BrainSuggestion {
+            BrainSuggestion(
+                id: "g1", at: now, kind: .rule, body: "Indent with tabs.", why: why, signal: .correction,
+                state: .waiting, replaces: replaces, insteadOf: insteadOf)
+        }
+        #expect(DecisionWords.detail(of: lesson()) == nil)
+        let replacing = lesson(why: "Diffs stay small.", replaces: "Indent with spaces.")
+        #expect(DecisionWords.detail(of: replacing) == "Why: Diffs stay small.\nReplaces “Indent with spaces.”")
+        let here = DecisionWords.detail(of: lesson(insteadOf: "Indent with spaces."))
+        #expect(here == "Here, in place of “Indent with spaces.”, which every other project is still told")
+    }
+
     @Test func evidenceIsSaidAsABoundNeverABarePercent() {
         let few = kind("k", "t", level: .watch, checked: 12, right: 10, atLeast: 56).evidence
         #expect(DecisionWords.headline(few) == "10 of 12 right so far")

@@ -49,9 +49,29 @@ enum BrainWords {
         }
     }
 
-    /// "Rule · You said it in “Fix the login redirect” · 12 Dec".
+    /// "Rule · You said it in “Fix the login redirect” · 12 Dec"; for one that needs a recheck, what put it in
+    /// doubt: "Fact · compose.yaml changed 30 Dec".
     static func line(of memory: BrainMemory) -> String {
-        [name(memory.kind), source(of: memory), day(memory.createdAt)].joined(separator: " · ")
+        let rest = memory.recheck.map { ["\($0.file) changed \(day($0.at))"] }
+        return ([name(memory.kind)] + (rest ?? [source(of: memory), day(memory.createdAt)])).joined(separator: " · ")
+    }
+
+    /// The state of a memory an agent's change put in doubt.
+    static let recheck = "Needs recheck"
+
+    /// What put it in doubt, and what that means until the person looks.
+    static func doubt(_ recheck: BrainMemory.RecheckPayload) -> String {
+        "An AI Session changed \(recheck.file) on \(day(recheck.at)). "
+            + "Until you confirm or edit this, AI Sessions are told it with its date, not as a fact."
+    }
+
+    /// "You said it again or confirmed it 2 times.", once the person stood by it: Core counts both together.
+    static func confirmed(_ memory: BrainMemory) -> String? {
+        switch memory.confirmed {
+        case 0: nil
+        case 1: "You said it again or confirmed it once."
+        default: "You said it again or confirmed it \(memory.confirmed) times."
+        }
     }
 
     /// "Given to 14 sessions", or that no session was told it yet.

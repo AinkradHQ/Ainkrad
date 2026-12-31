@@ -48,6 +48,7 @@ pub fn routes(route: &mut Router) {
             route.post("/brain/memories", brain_memories::store);
             route.patch("/brain/memories/{id}", brain_memories::update);
             route.delete("/brain/memories/{id}", brain_memories::destroy);
+            route.post("/brain/memories/{id}/confirm", brain_memories::confirm);
             route.get("/brain/suggestions", brain_suggestions::index);
             route.get("/brain/writer", brain_writer::show);
             route.put("/brain/writer", brain_writer::update);

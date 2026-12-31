@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 use super::memories::{self, Draft, Edit};
 use super::record::{SAME, WORDS};
 use super::writer::{self, Written};
-use super::{lasting, meaning};
+use super::{lasting, meaning, recheck};
 use crate::decisions::keep::{self, Facts};
 use crate::decisions::{self, Made, trust};
 use crate::event_log;
@@ -99,6 +99,9 @@ struct Row {
     seq: Option<i64>,
     replaces: Option<String>,
     replaces_body: Option<String>,
+    /// The memory for every project it would be told in place of, while that one is kept.
+    instead_of: Option<String>,
+    instead_of_body: Option<String>,
 }
 
 #[derive(db::FromRow)]
@@ -219,7 +222,16 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
                     (lesson.replaces.and_then(|at| notes.get(at))).map(|(id, _)| id.as_str());
                 suggestion = Some(propose(turn, signal, &lesson, replaces).await?);
             }
-            Ok(Written::Known) => facts.refused = Some("A memory says it already".to_owned()),
+            Ok(Written::Known(said_again)) => {
+                // Saying a memory again is standing by it. The count is not worth the turn:
+                // a memory deleted just now has none to add to.
+                if let Some((id, _)) = said_again.and_then(|at| notes.get(at))
+                    && let Err(error) = recheck::confirm(id, false).await
+                {
+                    tracing::warn!(memory = %id, %error, "couldn't count a memory said again");
+                }
+                facts.refused = Some("A memory says it already".to_owned());
+            }
             Ok(Written::Nothing(why)) => facts.refused = Some(why),
             Ok(Written::Unsure) => return Ok(Looked::Unsure),
             Err(error) => {
@@ -253,7 +265,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
 
 /// Keeps what the writer made of `turn` as a waiting suggestion; its id. It replaces a memory of
 /// its own project only: one that holds for every project isn't rewritten from one of them, so
-/// there the lesson is proposed as the project's own.
+/// there the lesson is proposed as the project's own, told there in place of that one.
 async fn propose(
     turn: &Turn,
     signal: SuggestionSignal,
@@ -266,9 +278,10 @@ async fn propose(
     let why = lesson.why.clone().unwrap_or_default();
     let replaces = replaces.unwrap_or_default();
     db::query!(
-        "INSERT INTO brain_suggestions (id, session_id, seq, project_id, signal, kind, body, why, replaces, state, created_at, updated_at)
+        "INSERT INTO brain_suggestions (id, session_id, seq, project_id, signal, kind, body, why, replaces, instead_of, state, created_at, updated_at)
          VALUES ({id}, {session}, {seq}, {project}, {signal}, {kind}, {body}, NULLIF({why}, ''),
                  (SELECT id FROM memories WHERE id = {replaces} AND project_id = {project}),
+                 (SELECT id FROM memories WHERE id = {replaces} AND project_id IS NULL),
                  'waiting', now(), now())"
     )
     .statement()
@@ -337,9 +350,11 @@ async fn sweep() -> laravel::Result<()> {
 pub async fn list() -> laravel::Result<Vec<api::Suggestion>> {
     let rows = db::query!(
         "SELECT g.id, g.created_at, g.kind, g.body, g.why, g.project_id, g.signal, g.state, s.id AS session_id,
-                s.title AS session_title, g.seq, g.replaces, m.body AS replaces_body
+                s.title AS session_title, g.seq, g.replaces, m.body AS replaces_body,
+                o.id AS instead_of, o.body AS instead_of_body
          FROM brain_suggestions g LEFT JOIN sessions s ON s.id = g.session_id AND s.deleted_at IS NULL
               LEFT JOIN memories m ON m.id = g.replaces AND m.deleted_at IS NULL
+              LEFT JOIN memories o ON o.id = g.instead_of AND o.deleted_at IS NULL AND o.project_id IS NULL
          WHERE g.state = 'waiting' OR g.updated_at > now() - make_interval(days => {SHOWN}::int)
          ORDER BY g.state = 'waiting' DESC, g.created_at DESC, g.id LIMIT {MOST}"
     )
@@ -368,6 +383,7 @@ fn shown(row: Row) -> Option<api::Suggestion> {
         state: SuggestionState::named(&row.state)?,
         source,
         replaces: row.replaces_body,
+        instead_of: row.instead_of_body,
     })
 }
 
@@ -396,9 +412,11 @@ pub async fn answered(decision: &Decision) {
 async fn kept(id: &str) -> laravel::Result<()> {
     let waiting = db::query!(
         "SELECT g.id, g.created_at, g.kind, g.body, g.why, g.project_id, g.signal, g.state, s.id AS session_id,
-                s.title AS session_title, g.seq, m.id AS replaces, m.body AS replaces_body
+                s.title AS session_title, g.seq, m.id AS replaces, m.body AS replaces_body,
+                o.id AS instead_of, o.body AS instead_of_body
          FROM brain_suggestions g LEFT JOIN sessions s ON s.id = g.session_id
               LEFT JOIN memories m ON m.id = g.replaces AND m.deleted_at IS NULL
+              LEFT JOIN memories o ON o.id = g.instead_of AND o.deleted_at IS NULL AND o.project_id IS NULL
          WHERE g.id = {id} AND g.state = 'waiting'"
     )
     .select_as::<Row>()
@@ -425,6 +443,7 @@ async fn kept(id: &str) -> laravel::Result<()> {
                 project_id: row.project_id,
                 via: MemoryVia::Suggested,
                 source: row.session_id.zip(row.seq.map(|seq| seq as u64)),
+                instead_of: row.instead_of,
             };
             memories::add(draft).await
         }

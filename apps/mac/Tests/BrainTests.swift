@@ -14,13 +14,15 @@ extension BrainFixtures {
     func memory(
         _ id: String, _ kind: MemoryKind, _ body: String, why: String? = nil, project: String? = nil,
         via: BrainMemory.ViaPayload = .app, source: (String, String)? = nil, given: Int64 = 0, daysAgo: Double = 3,
-        history: [String] = []
+        history: [String] = [], confirmed: Int64 = 0, changed: String? = nil, insteadOf: String? = nil
     ) -> BrainMemory {
         let at = now.addingTimeInterval(-daysAgo * 86_400)
         return BrainMemory(
             id: id, kind: kind, body: body, why: why, projectId: project, via: via,
             source: source.map { .init(sessionId: $0.0, sessionTitle: $0.1, seq: 4) }, given: given,
-            lastGivenAt: given == 0 ? nil : now.addingTimeInterval(-3600), createdAt: at, updatedAt: at,
+            lastGivenAt: given == 0 ? nil : now.addingTimeInterval(-3600), confirmed: confirmed,
+            recheck: changed.map { .init(file: $0, at: now.addingTimeInterval(-7200)) }, insteadOf: insteadOf,
+            createdAt: at, updatedAt: at,
             history: history.isEmpty ? nil : history.map { .init(body: $0, until: at.addingTimeInterval(86_400)) })
     }
 
@@ -90,6 +92,16 @@ struct BrainWordsTests: BrainFixtures {
         #expect(BrainWords.use(of: memory("a", .rule, "A.")) == "Not given yet")
         #expect(BrainWords.use(of: memory("a", .rule, "A.", given: 1)) == "Given to 1 session")
         #expect(BrainWords.use(of: memory("a", .rule, "A.", given: 14)) == "Given to 14 sessions")
+    }
+
+    @Test func aMemoryInDoubtSaysWhatChangedAndOneStoodBySaysHowOften() {
+        let doubted = memory("a", .fact, "Services start from compose.yaml.", changed: "compose.yaml")
+        #expect(BrainWords.line(of: doubted) == "Fact · compose.yaml changed \(BrainWords.day(doubted.recheck!.at))")
+        #expect(BrainWords.line(of: memory("a", .fact, "A.")).hasPrefix("Fact · You added it here · "))
+        #expect(BrainWords.confirmed(doubted) == nil)
+        let stoodBy = { BrainWords.confirmed(memory("a", .rule, "A.", confirmed: $0)) }
+        #expect(stoodBy(1) == "You said it again or confirmed it once.")
+        #expect(stoodBy(3) == "You said it again or confirmed it 3 times.")
     }
 
     @Test func kindsHaveThePersonsNames() {
@@ -251,6 +263,32 @@ struct BrainScreenShotsTests: BrainFixtures {
             opened.toggle("h1")
             try await draw(opened, "brain-opened", width: 1400, night: night)
             try await draw(opened, "brain-opened", width: 640, night: night)
+            // One fact an agent's change put in doubt, selected and opened, and a lesson told in place of a rule.
+            let doubt = model(
+                memories.map { old in
+                    switch old.id {
+                    case "h8":
+                        memory(
+                            "h8", .fact, "Services start from compose.yaml, the database first.", project: "p1",
+                            given: 14, confirmed: 2, changed: "compose.yaml")
+                    case "h4":
+                        memory(
+                            "h4", .preference, "Answer in full sentences here.", project: "p1", via: .suggested,
+                            source: ("s2", "Ship 2.4"), given: 3,
+                            insteadOf: "Answer in short sentences, tables for comparisons.")
+                    default: old
+                    }
+                })
+            for width: CGFloat in [640, 900, 1400] {
+                try await draw(doubt, "brain-recheck", width: width, night: night)
+            }
+            doubt.selection = "h8"
+            doubt.toggle("h8")
+            for width: CGFloat in [640, 1400] {
+                try await draw(doubt, "brain-recheck-opened", width: width, night: night)
+            }
+            doubt.toggle("h4")
+            try await draw(doubt, "brain-instead", width: 1400, night: night)
             let editing = model()
             editing.edit(memories[4])
             try await draw(editing, "brain-edit", width: 1400, night: night)

@@ -2,6 +2,7 @@
 //! person saves one (in an app, with the CLI, by typing "remember: …" in a session, see
 //! [`super::remember`], or by keeping one the Brain proposed, see [`super::suggest`]), and a
 //! change keeps what was there before, so every one can be undone.
+//! [`super::recheck`] keeps them correct after that.
 
 use std::collections::HashMap;
 
@@ -34,17 +35,28 @@ struct Row {
     source_seq: Option<i64>,
     given: i64,
     last_given_at: Option<Timestamp>,
+    confirmed: i64,
+    recheck_file: Option<String>,
+    recheck_at: Option<Timestamp>,
+    /// The memory for every project it is told in place of, while that one is kept.
+    instead_of: Option<String>,
+    instead_of_body: Option<String>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
 
-/// What a memory says. A change keeps what it said before, as `memory_changes.before`.
+/// What a memory says, and the recheck it waits for. A change keeps what it said before, as
+/// `memory_changes.before`, so undoing it brings both back.
 #[derive(Serialize, Deserialize, PartialEq, db::FromRow)]
 struct Says {
     kind: String,
     body: String,
     why: Option<String>,
     project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recheck_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recheck_at: Option<Timestamp>,
 }
 
 /// A memory to save.
@@ -57,6 +69,8 @@ pub struct Draft {
     pub via: MemoryVia,
     /// The prompt it was typed in: a session and the prompt's place in its history.
     pub source: Option<(String, u64)>,
+    /// The memory for every project that its project's sessions are told this in place of.
+    pub instead_of: Option<String>,
 }
 
 /// What to change of a memory; `None` leaves a part as it is.
@@ -75,9 +89,12 @@ async fn active() -> laravel::Result<Vec<Row>> {
     let kinds = MemoryKind::ALL.map(MemoryKind::as_str).join(",");
     db::query!(
         "SELECT m.id, m.kind, m.body, m.why, m.project_id, m.via, s.id AS source_session_id, s.title AS source_title,
-                m.source_seq, m.given, m.last_given_at, m.created_at, m.updated_at
+                m.source_seq, m.given, m.last_given_at, m.confirmed, m.recheck_file, m.recheck_at,
+                o.id AS instead_of, o.body AS instead_of_body, m.created_at, m.updated_at
          FROM memories m LEFT JOIN sessions s ON s.id = m.source_session_id AND s.deleted_at IS NULL
               LEFT JOIN projects p ON p.id = m.project_id
+              LEFT JOIN memories o ON o.id = m.instead_of AND o.deleted_at IS NULL AND o.project_id IS NULL
+                   AND m.project_id IS NOT NULL
          WHERE m.deleted_at IS NULL AND (m.project_id IS NULL OR p.deleted_at IS NULL)
          ORDER BY m.project_id IS NOT NULL, m.project_id,
                   array_position(string_to_array({kinds}, ','), m.kind), m.created_at DESC, m.id"
@@ -90,11 +107,24 @@ async fn active() -> laravel::Result<Vec<Row>> {
 /// sentence.
 pub(super) async fn kept(project: &str, most: usize) -> laravel::Result<Vec<(String, String)>> {
     let rows = active().await?;
-    Ok((rows.into_iter())
-        .filter(|row| row.project_id.as_deref().is_none_or(|id| id == project))
+    Ok(applying(&rows, Some(project))
         .take(most)
-        .map(|row| (row.id, row.body))
+        .map(|row| (row.id.clone(), row.body.clone()))
         .collect())
+}
+
+/// The memories of `rows` that apply to a session in `project` (or in none), in their order:
+/// those for every project first, without the ones a memory of the project is told in place
+/// of, then the project's own.
+fn applying<'a>(rows: &'a [Row], project: Option<&'a str>) -> impl Iterator<Item = &'a Row> {
+    let own = move |row: &&Row| project.is_some() && row.project_id.as_deref() == project;
+    let replaced: Vec<&str> = (rows.iter().filter(own))
+        .filter_map(|row| row.instead_of.as_deref())
+        .collect();
+    (rows.iter()).filter(move |row| match row.project_id {
+        None => !replaced.contains(&row.id.as_str()),
+        Some(_) => own(row),
+    })
 }
 
 /// Every memory, with what each said before.
@@ -160,6 +190,10 @@ fn shown(row: Row, history: Vec<api::MemoryVersion>) -> Option<api::Memory> {
         source,
         given: row.given as u64,
         last_given_at: row.last_given_at,
+        confirmed: row.confirmed as u64,
+        recheck: (row.recheck_file.zip(row.recheck_at))
+            .map(|(file, at)| api::MemoryRecheck { file, at }),
+        instead_of: row.instead_of_body,
         created_at: row.created_at,
         updated_at: row.updated_at,
         history,
@@ -216,7 +250,7 @@ async fn logged(
 }
 
 /// The memory `id` as `change` left it, told to the apps. Inside the change's transaction.
-async fn told_apps(id: &str, change: i64) -> laravel::Result<api::MemoryChanged> {
+pub(super) async fn told_apps(id: &str, change: i64) -> laravel::Result<api::MemoryChanged> {
     let changed = api::MemoryChanged {
         memory: find(id).await?,
         change: change as u64,
@@ -254,11 +288,12 @@ pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
     let project = draft.project_id.unwrap_or_default();
     let (session, seq) = draft.source.unwrap_or_default();
     let seq = seq as i64;
+    let instead_of = draft.instead_of.unwrap_or_default();
     db::transaction(async |_| {
         db::query!(
-            "INSERT INTO memories (id, kind, body, why, project_id, via, source_session_id, source_seq, created_at, updated_at)
+            "INSERT INTO memories (id, kind, body, why, project_id, via, source_session_id, source_seq, instead_of, created_at, updated_at)
              VALUES ({id}, {kind}, {body}, NULLIF({why}, ''), NULLIF({project}, ''), {via}, NULLIF({session}, ''),
-                     CASE WHEN {session} = '' THEN NULL ELSE {seq} END, now(), now())"
+                     CASE WHEN {session} = '' THEN NULL ELSE {seq} END, NULLIF({instead_of}, ''), now(), clock_timestamp())"
         )
         .statement()
         .await?;
@@ -271,20 +306,25 @@ pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
 /// Locks the memory `id` and returns what it says now. 404 for one that is gone.
 async fn locked(id: &str) -> laravel::Result<Says> {
     db::query!(
-        "SELECT kind, body, why, project_id FROM memories WHERE id = {id} AND deleted_at IS NULL FOR UPDATE"
+        "SELECT kind, body, why, project_id, recheck_file, recheck_at FROM memories
+         WHERE id = {id} AND deleted_at IS NULL FOR UPDATE"
     )
     .select_one_as::<Says>()
     .await?
     .ok_or_else(|| problem(404, "That memory isn't there any more."))
 }
 
-async fn write(id: &str, to: &Says) -> laravel::Result<()> {
+/// Makes the memory `id` say `to`, with its recheck; with none and `kept` (an undo), the one it
+/// waits for now if `to` can need one. `updated_at` is the wall clock's ([`super::recheck::stale`]).
+async fn write(id: &str, to: &Says, kept: bool) -> laravel::Result<()> {
     let (kind, body) = (to.kind.as_str(), to.body.as_str());
     let why = to.why.as_deref().unwrap_or_default();
     let project = to.project_id.as_deref().unwrap_or_default();
+    let (file, at) = (to.recheck_file.as_deref(), to.recheck_at);
     db::query!(
         "UPDATE memories SET kind = {kind}, body = {body}, why = NULLIF({why}, ''), project_id = NULLIF({project}, ''),
-                updated_at = now() WHERE id = {id}"
+                recheck_file = COALESCE({file}, CASE WHEN {kept} AND {kind} IN ('fact', 'decision') AND {project} <> '' THEN recheck_file END),
+                recheck_at = COALESCE({at}, CASE WHEN {kept} AND {kind} IN ('fact', 'decision') AND {project} <> '' THEN recheck_at END), updated_at = clock_timestamp() WHERE id = {id}"
     )
     .update()
     .await?;
@@ -300,18 +340,22 @@ pub async fn replace(id: &str, edit: Edit) -> laravel::Result<api::MemoryChanged
     let why = edit.why.map(reason).transpose()?;
     db::transaction(async |_| {
         let before = locked(id).await?;
-        let after = Says {
+        let mut after = Says {
             kind: edit
                 .kind
                 .map_or_else(|| before.kind.clone(), |kind| kind.as_str().to_owned()),
             body: body.unwrap_or_else(|| before.body.clone()),
             why: why.unwrap_or_else(|| before.why.clone()),
             project_id: edit.project_id.unwrap_or_else(|| before.project_id.clone()),
+            recheck_file: before.recheck_file.clone(),
+            recheck_at: before.recheck_at,
         };
         if after == before {
             return Err(problem(422, "The memory says that already."));
         }
-        write(id, &after).await?;
+        // The person looked at it to change it, which ends its recheck.
+        (after.recheck_file, after.recheck_at) = (None, None);
+        write(id, &after, false).await?;
         logged(id, "replace", Some(&before)).await
     })
     .await
@@ -364,7 +408,7 @@ pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
         match made.change.as_str() {
             "add" => set_deleted(id, true).await?,
             "delete" => set_deleted(id, false).await?,
-            _ => write(id, &serde_json::from_str(&made.before)?).await?,
+            _ => write(id, &serde_json::from_str(&made.before)?, true).await?,
         }
         db::query!("UPDATE memory_changes SET undone_at = now() WHERE id = {change}")
             .update()
@@ -380,16 +424,22 @@ pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
 /// page is full.
 async fn page(project: Option<&str>) -> laravel::Result<(api::Brief, Vec<String>)> {
     let rows = active().await?;
-    let told = (rows.iter())
-        .filter(|row| row.project_id.is_none() || row.project_id.as_deref() == project);
     let (mut text, mut words, mut left_out) = (INTRO.to_owned(), 0, 0);
     let mut ids = Vec::new();
     let mut heading = None;
-    for row in told {
-        let line = match &row.why {
-            Some(why) => format!("- {} Why: {why}", row.body),
-            None => format!("- {}", row.body),
-        };
+    for row in applying(&rows, project) {
+        // One that needs a recheck is told with what changed and when, not as a fact.
+        let dated = (row.recheck_file.as_ref().zip(row.recheck_at)).map(|(file, at)| {
+            let day = at.strftime("%Y-%m-%d");
+            format!("({file} was changed on {day}, after this was noted. Check this still holds before you rely on it.) ")
+        });
+        let why = (row.why.as_ref()).map(|why| format!(" Why: {why}"));
+        let line = format!(
+            "- {}{}{}",
+            dated.unwrap_or_default(),
+            row.body,
+            why.unwrap_or_default()
+        );
         let more = line.split_whitespace().count() as u64 - 1;
         if words + more > PAGE {
             left_out += 1;

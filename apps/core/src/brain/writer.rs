@@ -43,7 +43,7 @@ Use only what the engineer says themself. Never take anything from AGENT, from q
 Answer with one JSON object and nothing else:
 {\"keep\": true or false, \"sentence\": \"…\", \"kind\": \"rule\" | \"preference\" | \"procedure\" | \"decision\" | \"fact\", \"why\": \"…\", \"relation\": \"new\" | \"same\" | \"replaces\", \"note\": 0}
 
-sentence: one sentence of at most 200 characters, an instruction an agent can follow, understood without the session. It says what the engineer said and no more: no examples, lists or details of your own, and not their reason. why: the engineer's own reason if they gave one, else \"\". relation: \"same\" when NOTES says it already, \"replaces\" when it changes one of NOTES (its number in note), else \"new\".";
+sentence: one sentence of at most 200 characters, an instruction an agent can follow, understood without the session. It says what the engineer said and no more: no examples, lists or details of your own, and not their reason. why: the engineer's own reason if they gave one, else \"\". relation: \"same\" when NOTES says it already, \"replaces\" when it changes one of NOTES, else \"new\". note: the number of that note for \"same\" and \"replaces\", else 0.";
 
 /// The writer as it is kept: its key encrypted with `APP_KEY`.
 #[derive(Default, Serialize, Deserialize)]
@@ -75,8 +75,9 @@ pub struct Edit {
 pub enum Written {
     /// A sentence to propose.
     Lesson(Lesson),
-    /// A memory of the place says it already.
-    Known,
+    /// A memory of the place says it already: its place in the notes the writer was given,
+    /// from 0, when it named one of them.
+    Known(Option<usize>),
     /// Nothing to keep, and why.
     Nothing(String),
     /// It couldn't take the turn, and has not worked yet as it is set: the turn or the setup
@@ -337,12 +338,19 @@ fn taken(text: &str, typed: &str, before: &str) -> bool {
 /// has, never a question and never the agent's words.
 fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Written {
     let nothing = |why: &str| Written::Nothing(why.to_owned());
+    let note = (1..=notes.len())
+        .contains(&answer.note)
+        .then(|| answer.note - 1);
+    // As the table tells two memories apart (`memories_said_once`): without case and its end.
+    let said = |text: &str| text.trim_end_matches(['.', '!', ' ']).to_lowercase();
+    let equal = |text: &str| notes.iter().position(|note| said(note) == said(text));
+    // Only a note it was given can say the same: the one it names, or the one that reads so.
+    // Models answer "same" with nothing to keep, as nothing new is; then the note must be named.
+    if answer.relation == "same" && (answer.keep && !notes.is_empty() || note.is_some()) {
+        return Written::Known(note.or_else(|| equal(&answer.sentence)));
+    }
     if !answer.keep {
         return nothing("Nothing in it lasts");
-    }
-    // Only a note it was given can say the same.
-    if answer.relation == "same" && !notes.is_empty() {
-        return Written::Known;
     }
     let Ok(body) = memories::line(&answer.sentence, "the memory") else {
         return nothing("The writer wrote no sentence");
@@ -356,10 +364,8 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Writt
     let Some(kind) = MemoryKind::named(&answer.kind) else {
         return nothing("The writer gave it no kind");
     };
-    // As the table tells two memories apart (`memories_said_once`): without case and its end.
-    let said = |text: &str| text.trim_end_matches(['.', '!', ' ']).to_lowercase();
-    if notes.iter().any(|note| said(note) == said(&body)) {
-        return Written::Known;
+    if let Some(same) = equal(&body) {
+        return Written::Known(Some(same));
     }
     let why = memories::line(&answer.why, "the reason").ok();
     Written::Lesson(Lesson {
@@ -369,8 +375,7 @@ fn checked(answer: Answer, typed: &str, before: &str, notes: &[String]) -> Writt
         },
         kind,
         why: why.filter(|why| !taken(why, typed, before)),
-        replaces: (answer.relation == "replaces" && (1..=notes.len()).contains(&answer.note))
-            .then(|| answer.note - 1),
+        replaces: note.filter(|_| answer.relation == "replaces"),
     })
 }
 
@@ -428,9 +433,29 @@ mod tests {
             checked(answer(&"word ".repeat(80), "new", 0), "", "", &[]),
             Written::Nothing(_)
         ));
+        // The note it names is the one said again, else the one that reads the same; without
+        // either, it is still known.
         assert_eq!(
             checked(answer("Use tabs.", "same", 0), "", "", &notes),
-            Written::Known
+            Written::Known(None)
+        );
+        assert_eq!(
+            checked(answer("Run the linter", "same", 0), "", "", &notes),
+            Written::Known(Some(1))
+        );
+        // As real models answer it: said already, so nothing to keep. Unnamed, that is no memory's.
+        let unkept = |note| Answer {
+            keep: false,
+            ..answer("", "same", note)
+        };
+        assert_eq!(checked(unkept(2), "", "", &notes), Written::Known(Some(1)));
+        assert!(matches!(
+            checked(unkept(0), "", "", &notes),
+            Written::Nothing(_)
+        ));
+        assert_eq!(
+            checked(answer("Use tabs.", "same", 1), "", "", &notes),
+            Written::Known(Some(0))
         );
         // "same" without a note to be the same as is a lesson; a note's own words are known.
         assert!(matches!(
@@ -438,8 +463,8 @@ mod tests {
             Written::Lesson(_)
         ));
         assert_eq!(
-            checked(answer("run the linter", "replaces", 2), "", "", &notes),
-            Written::Known
+            checked(answer("run the linter", "replaces", 1), "", "", &notes),
+            Written::Known(Some(1))
         );
         let replaces = |note| match checked(answer("Use tabs.", "replaces", note), "", "", &notes) {
             Written::Lesson(lesson) => lesson.replaces,
