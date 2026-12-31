@@ -27,7 +27,7 @@ fixture="$ROOT/packages/rust/runner/tests/fixtures/claude.jsonl"
 T="$(mktemp -d)"; db="ainkrad_e2e_$$"; port="$(free_port)"; repo_port="$(free_port)"
 url="http://127.0.0.1:$port"
 export AINKRAD_CLI_CONFIG="$T/cli.json" AINKRAD_MACHINE_DIR="$T/machine"
-core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid="" term_pids="" sshd=""
+core_pid="" machine_pid="" repo_pid="" run_pid="" second_pid="" term_pids="" writer_pid="" sshd=""
 trap cleanup EXIT
 
 step "1. Core on an empty database; ainkrad core pair prints a code"

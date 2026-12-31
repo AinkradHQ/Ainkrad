@@ -16,6 +16,8 @@ pub struct Prompt {
     /// The parts of `text` that were pasted, not typed: a list of `[start, end)` in characters.
     #[validate(max_items(100))]
     pasted: Option<Vec<Vec<u64>>>,
+    /// The sender saw everything outside `pasted` typed by the person.
+    typed: Option<bool>,
 }
 
 #[laravel::input]
@@ -44,7 +46,8 @@ pub struct Mode {
 }
 
 pub async fn prompt(session: Session, Valid(input): Valid<Prompt>) -> laravel::Result<StatusCode> {
-    crate::brain::prompts::keep(&session.id, &input.text, input.pasted.as_deref()).await;
+    let typed = input.typed.unwrap_or(false);
+    crate::brain::prompts::keep(&session.id, &input.text, input.pasted.as_deref(), typed).await;
     session_actions::prompt(session, input.text, input.attachments.unwrap_or_default()).await?;
     Ok(StatusCode::ACCEPTED)
 }

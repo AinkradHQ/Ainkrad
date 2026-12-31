@@ -18,5 +18,6 @@ pub mod record;
 pub mod remember;
 pub mod remind;
 pub mod search;
+mod signals;
 pub mod suggest;
 pub mod writer;

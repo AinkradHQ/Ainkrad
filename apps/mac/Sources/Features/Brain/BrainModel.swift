@@ -172,10 +172,10 @@ final class BrainModel {
     }
 
     /// Saves the writer. Without an address it is off and Core forgets its key; without `key` the saved one stays.
-    func setWriter(address: String, model: String, key: String?, daily: Int?) {
+    func setWriter(address: String, model: String, key: String?, daily: Int?, picks: Int?) {
         send("Couldn't save the writer") { core in
             let body = Operations.SetBrainWriter.Input.Body.JsonPayload(
-                address: address, model: model, key: key, daily: daily)
+                address: address, model: model, key: key, daily: daily, picks: picks)
             self.writer = try await core.call { try await $0.setBrainWriter(body: .json(body)).ok.body.json }
             let off = self.writer?.address.isEmpty == true
             self.showToast(ToastItem(off ? "Writer off: nothing is proposed" : "Writer saved", kind: .info))

@@ -14,13 +14,15 @@ extension BrainFixtures {
     func memory(
         _ id: String, _ kind: MemoryKind, _ body: String, why: String? = nil, project: String? = nil,
         via: BrainMemory.ViaPayload = .app, source: (String, String)? = nil, given: Int64 = 0, daysAgo: Double = 3,
-        history: [String] = [], confirmed: Int64 = 0, changed: String? = nil, insteadOf: String? = nil
+        history: [String] = [], confirmed: Int64 = 0, changed: String? = nil, insteadOf: String? = nil,
+        matched: Int64 = 0, archived: Bool = false
     ) -> BrainMemory {
         let at = now.addingTimeInterval(-daysAgo * 86_400)
         return BrainMemory(
             id: id, kind: kind, body: body, why: why, projectId: project, via: via,
             source: source.map { .init(sessionId: $0.0, sessionTitle: $0.1, seq: 4) }, given: given,
-            lastGivenAt: given == 0 ? nil : now.addingTimeInterval(-3600), confirmed: confirmed,
+            lastGivenAt: given == 0 ? nil : now.addingTimeInterval(-3600), confirmed: confirmed, matched: matched,
+            archivedAt: archived ? now.addingTimeInterval(-1800) : nil,
             recheck: changed.map { .init(file: $0, at: now.addingTimeInterval(-7200)) }, insteadOf: insteadOf,
             createdAt: at, updatedAt: at,
             history: history.isEmpty ? nil : history.map { .init(body: $0, until: at.addingTimeInterval(86_400)) })
@@ -102,6 +104,17 @@ struct BrainWordsTests: BrainFixtures {
         let stoodBy = { BrainWords.confirmed(memory("a", .rule, "A.", confirmed: $0)) }
         #expect(stoodBy(1) == "You said it again or confirmed it once.")
         #expect(stoodBy(3) == "You said it again or confirmed it 3 times.")
+    }
+
+    @Test func anArchivedMemorySaysSinceWhenAndAUsedOneHowOften() {
+        let archived = memory("a", .fact, "Staging is rebuilt every night.", via: .suggested, given: 30, archived: true)
+        #expect(BrainWords.line(of: archived) == "Fact · Not told since \(BrainWords.day(archived.archivedAt!))")
+        #expect(archived.standsToConfirm)
+        #expect(!memory("a", .fact, "A.").standsToConfirm)
+        let used = { BrainWords.matched(memory("a", .rule, "A.", matched: $0)) }
+        #expect(used(0) == nil)
+        #expect(used(1) == "Brought up with a prompt in 1 session.")
+        #expect(used(4) == "Brought up with a prompt in 4 sessions.")
     }
 
     @Test func kindsHaveThePersonsNames() {
@@ -276,6 +289,15 @@ struct BrainScreenShotsTests: BrainFixtures {
                             "h4", .preference, "Answer in full sentences here.", project: "p1", via: .suggested,
                             source: ("s2", "Ship 2.4"), given: 3,
                             insteadOf: "Answer in short sentences, tables for comparisons.")
+                    case "h7":
+                        memory(
+                            "h7", .decision, "Postgres holds the queue; no separate broker.",
+                            why: "One thing to back up.", project: "p1", via: .suggested, source: ("s2", "Ship 2.4"),
+                            given: 30, archived: true)
+                    case "h2":
+                        memory(
+                            "h2", .rule, "Target the development branch with every pull request.", project: "p1",
+                            given: 14, matched: 4)
                     default: old
                     }
                 })
@@ -289,6 +311,14 @@ struct BrainScreenShotsTests: BrainFixtures {
             }
             doubt.toggle("h4")
             try await draw(doubt, "brain-instead", width: 1400, night: night)
+            // One the Brain proposed that no prompt needed, archived, and one prompts brought up.
+            doubt.selection = "h7"
+            doubt.toggle("h7")
+            for width: CGFloat in [640, 1400] {
+                try await draw(doubt, "brain-archived", width: width, night: night)
+            }
+            doubt.toggle("h2")
+            try await draw(doubt, "brain-used", width: 1400, night: night)
             let editing = model()
             editing.edit(memories[4])
             try await draw(editing, "brain-edit", width: 1400, night: night)

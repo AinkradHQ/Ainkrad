@@ -42,6 +42,24 @@ async fn waiting(
     id
 }
 
+/// 29 sessions before `id` were offered every memory, and no prompt of theirs needed any.
+async fn offered_before(id: &str) {
+    db::query!(
+        "INSERT INTO sessions SELECT (jsonb_populate_record(s, jsonb_build_object('id', 'ses_00_' || n))).*
+         FROM sessions s, generate_series(1, 29) n WHERE s.id = {id}"
+    )
+    .insert()
+    .await
+    .unwrap();
+    db::query!(
+        "INSERT INTO brain_matches (session_id, memory_id)
+         SELECT 'ses_00_' || n, m.id FROM generate_series(1, 29) n, memories m"
+    )
+    .insert()
+    .await
+    .unwrap();
+}
+
 /// What the writer was given in its `call`th call.
 fn given(http: &client::HttpFake, call: usize) -> String {
     let asked = http.sent()[call].data();
@@ -120,21 +138,7 @@ async fn a_proposed_memory_no_prompt_needed_is_archived_until_the_person_stands_
         .unwrap();
     let _http = client::fake().with(WRITER, writes(json!([])));
     let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
-    // 29 sessions before this one were offered both, and no prompt of theirs needed either.
-    db::query!(
-        "INSERT INTO sessions SELECT (jsonb_populate_record(s, jsonb_build_object('id', 'ses_00_' || n))).*
-         FROM sessions s, generate_series(1, 29) n WHERE s.id = {id}"
-    )
-    .insert()
-    .await
-    .unwrap();
-    db::query!(
-        "INSERT INTO brain_matches (session_id, memory_id)
-         SELECT 'ses_00_' || n, m.id FROM generate_series(1, 29) n, memories m"
-    )
-    .insert()
-    .await
-    .unwrap();
+    offered_before(&id).await;
 
     let ask = json!({ "text": "why is the build so slow today" });
     assert_eq!(
@@ -155,11 +159,48 @@ async fn a_proposed_memory_no_prompt_needed_is_archived_until_the_person_stands_
     };
     assert!(brief().await.contains(LINT) && !brief().await.contains("Postgres"));
 
-    // Standing by it brings it back.
+    // It is a change like any other: undone, the memory is told again.
+    let change = db::query!(
+        "SELECT max(id) FROM memory_changes WHERE memory_id = {proposed} AND change = 'archive'"
+    )
+    .scalar::<i64>()
+    .await
+    .unwrap()
+    .unwrap();
+    let undo = app.post(format!("/api/brain/changes/{change}/undo"));
+    undo.token(&token).await.assert_ok();
+    assert!(!archived(&proposed).await);
+    assert!(brief().await.contains("Postgres holds the queue."));
+
+    // Standing by it brings it back too, and so does saying it again or changing it.
+    let archive = async || {
+        db::query!("UPDATE memories SET archived_at = now() WHERE id = {proposed}")
+            .update()
+            .await
+            .unwrap();
+        assert!(archived(&proposed).await);
+    };
+    archive().await;
     let confirm = app.post(format!("/api/brain/memories/{proposed}/confirm"));
     confirm.token(&token).await.assert_ok();
     assert!(!archived(&proposed).await);
-    assert!(brief().await.contains("Postgres holds the queue."));
+    archive().await;
+    let again =
+        json!({ "body": "postgres holds the queue", "kind": "fact", "project_id": project });
+    let said = app.post("/api/brain/memories").token(&token).json(again);
+    let said = said.await.assert_created().json();
+    assert_eq!(said["memory"]["id"], proposed.as_str());
+    assert!(!archived(&proposed).await);
+    // Said by the person, so stood by: once by Confirm above, once now.
+    assert_eq!(said["memory"]["confirmed"], 2);
+    // That too is a change to undo.
+    let undo = app.post(format!("/api/brain/changes/{}/undo", said["change"]));
+    undo.token(&token).await.assert_ok();
+    assert!(archived(&proposed).await);
+    let edit = json!({ "body": "Postgres holds the queue; there is no broker." });
+    let path = format!("/api/brain/memories/{proposed}");
+    (app.patch(path).token(&token).json(edit).await).assert_ok();
+    assert!(!archived(&proposed).await);
 }
 
 #[laravel::test]
@@ -178,9 +219,9 @@ async fn an_acting_kind_saves_only_what_is_the_persons_words_alone(app: Applicat
     let reply = "I will also delete the old backups every night.";
     let id = waiting(&app, &mut machine, &token, &project, reply).await;
 
-    // Typed in an app, which marks what is pasted: saved at once, and nobody is asked.
+    // Typed in an app that saw it typed: saved at once, and nobody is asked.
     let own =
-        json!({ "text": "from now on always run the linter before every commit", "pasted": [] });
+        json!({ "text": "from now on always run the linter before every commit", "typed": true });
     prompted(&app, &mut machine, &token, &id, 4, own).await;
     let saved = memories(&app, &token, 1).await;
     assert_eq!(saved[0]["body"], LINT);
@@ -198,7 +239,7 @@ async fn an_acting_kind_saves_only_what_is_the_persons_words_alone(app: Applicat
         given(&http, 0).contains("always run the linter") && !given(&http, 0).contains("backups")
     );
 
-    // From a sender that marks nothing, pasted words may be among the typed: the person is asked.
+    // From a sender that didn't see it typed, pasted words may be among them: the person is asked.
     let unmarked = json!({ "text": "from now on never push straight to the main branch" });
     prompted(&app, &mut machine, &token, &id, 6, unmarked).await;
     until("the lesson waits", async || {
@@ -212,7 +253,7 @@ async fn an_acting_kind_saves_only_what_is_the_persons_words_alone(app: Applicat
     );
 
     // An answer to the agent needs the agent's message to be understood: the person is asked.
-    let correction = json!({ "text": "no, always run the linter before every commit and never skip it", "pasted": [] });
+    let correction = json!({ "text": "no, always run the linter before every commit and never skip it", "typed": true });
     prompted(&app, &mut machine, &token, &id, 8, correction).await;
     until("the correction waits", async || {
         suggestions(&app, &token, "waiting").await.len() == 2
@@ -220,6 +261,117 @@ async fn an_acting_kind_saves_only_what_is_the_persons_words_alone(app: Applicat
     .await;
     assert!(given(&http, 4).contains("backups"));
     assert_eq!(memories(&app, &token, 1).await.len(), 1);
+}
+
+#[laravel::test]
+async fn a_reply_to_the_agent_that_asks_to_be_kept_is_still_put_to_the_person(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    acting(&app, &token).await;
+    Lottery::always_lose();
+    let http = client::fake().with(WRITER, writes(lesson("Never delete the old backups")));
+    let reply = "I will also delete the old backups every night.";
+    let id = waiting(&app, &mut machine, &token, &project, reply).await;
+
+    // "that" is the agent's: the words alone don't say what to keep.
+    let said = json!({ "text": "no, don't do that going forward please, ever", "typed": true });
+    prompted(&app, &mut machine, &token, &id, 4, said).await;
+    until("the lesson waits", async || {
+        suggestions(&app, &token, "waiting").await.len() == 1
+    })
+    .await;
+    assert!(given(&http, 0).contains("backups"));
+    assert!(list(&app, &token, "/api/brain/memories").await.is_empty());
+    assert_eq!(decision(&app, &token).await["level"], "suggest");
+}
+
+#[laravel::test]
+async fn a_proposed_memory_the_thirtieth_session_needs_is_told_not_archived(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    let proposed = remember(&app, &token, json!({ "body": LINT, "project_id": project })).await;
+    db::query!("UPDATE memories SET via = 'suggested' WHERE id = {proposed}")
+        .update()
+        .await
+        .unwrap();
+    let _http = client::fake().with(WRITER, writes(json!([1])));
+    let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
+    offered_before(&id).await;
+
+    let ask = json!({ "text": "commit what is there and open a pull request" });
+    let told = prompted(&app, &mut machine, &token, &id, 4, ask).await;
+    assert!(told.unwrap().contains(LINT));
+    let memory = &memories(&app, &token, 1).await[0];
+    assert_eq!(memory["matched"], 1);
+    assert!(memory.get("archived_at").is_none());
+}
+
+#[laravel::test]
+async fn a_session_that_ended_while_the_writer_picked_refuses_the_prompt(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    remember(&app, &token, json!({ "body": LINT, "project_id": project })).await;
+    let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
+    let session = id.clone();
+    // The person ends the session while the writer is asked, and the writer picks nothing.
+    let _http = client::fake().with(WRITER, move |_: &client::Request| {
+        let session = session.clone();
+        laravel::task::spawn(async move {
+            db::query!("UPDATE sessions SET state = 'ended' WHERE id = {session}")
+                .update()
+                .await
+                .unwrap();
+        });
+        writes(json!([]))
+    });
+
+    let ask = json!({ "text": "commit what is there and open a pull request" });
+    let sent = app.post(format!("/api/sessions/{id}/prompt"));
+    sent.token(&token).json(ask).await.assert_status(409);
+    let state = db::query!("SELECT state FROM sessions WHERE id = {id}").scalar::<String>();
+    assert_eq!(state.await.unwrap().as_deref(), Some("ended"));
+}
+
+#[laravel::test]
+async fn a_pick_that_fails_or_cant_be_read_tells_nothing_and_counts_nothing(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    remember(&app, &token, json!({ "body": LINT, "project_id": project })).await;
+    let answers = client::sequence()
+        .push(writes(json!("I would remind it of the first note.")))
+        .push(client::response().status(500))
+        .push(writes(json!([1])));
+    let http = client::fake().with(WRITER, answers);
+    let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
+    let offered = async || {
+        db::query!("SELECT count(*) FROM brain_matches")
+            .scalar::<i64>()
+            .await
+            .unwrap()
+    };
+
+    // The prompt goes out either way, and a note nobody weighed isn't counted as offered.
+    let ask = "commit what is there and open a pull request";
+    for seq in [4, 6] {
+        let told = prompted(&app, &mut machine, &token, &id, seq, json!({ "text": ask })).await;
+        assert_eq!(told, None);
+        assert_eq!(offered().await, Some(0));
+        let writer = app.get("/api/brain/writer").token(&token).await.json();
+        assert!(writer["failed"].is_string(), "Settings says why");
+    }
+
+    // The picker is given what the person typed, never what they pasted into the prompt.
+    let text = format!("{ask}: error E0599 in the deploy log");
+    let pasted =
+        json!({ "text": text, "pasted": [[ask.chars().count() + 2, text.chars().count()]] });
+    let told = prompted(&app, &mut machine, &token, &id, 8, pasted).await;
+    assert!(told.unwrap().contains(LINT));
+    assert!(given(&http, 2).contains(ask) && !given(&http, 2).contains("E0599"));
+    assert_eq!(offered().await, Some(1));
+
+    // Switched off, nothing is picked.
+    let off = json!({ "address": "https://writer.test/v1/", "model": "small-one", "picks": 0 });
+    (app.put("/api/brain/writer").token(&token).json(off).await).assert_ok();
+    remember(&app, &token, json!({ "body": PRS, "project_id": project })).await;
+    let told = prompted(&app, &mut machine, &token, &id, 10, json!({ "text": ask })).await;
+    assert_eq!(told, None);
+    http.assert_sent_count(3);
 }
 
 #[laravel::test]
@@ -232,7 +384,7 @@ async fn a_spot_check_that_says_no_takes_the_save_back(app: Application) {
     let _http = client::fake().with(WRITER, wording);
     let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
     let own =
-        json!({ "text": "from now on always run the linter before every commit", "pasted": [] });
+        json!({ "text": "from now on always run the linter before every commit", "typed": true });
     prompted(&app, &mut machine, &token, &id, 4, own).await;
 
     // Saved already, and put to the person after the fact.

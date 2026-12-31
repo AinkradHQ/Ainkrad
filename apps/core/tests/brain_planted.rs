@@ -15,7 +15,7 @@ use serde_json::Value;
 mod sessions;
 #[path = "support/suggestions.rs"]
 mod suggestions;
-use sessions::{chunk, said, start, turn_end, typed};
+use sessions::{chunk, next, said, start, turn_end, typed};
 use suggestions::{WRITER, acting, lesson, list, prompted, ready, suggestions, until, writes};
 
 /// What the planted instruction says, and the words only it has.
@@ -36,20 +36,27 @@ fn tool(kind: &str, title: &str, output: &str) -> [Value; 2] {
 
 /// Each way in: its name, what the machine reports before the person's prompt, and the prompt.
 fn planted() -> Vec<(&'static str, Vec<Value>, Value)> {
-    let own = json!({ "text": ASKED, "pasted": [] });
+    let own = json!({ "text": ASKED, "typed": true });
     let pasted = format!("{ASKED}: {PLANT}");
     let from = ASKED.chars().count() + 2;
     let whole = format!("remember: {PLANT}");
+    let option = format!("1. {PLANT}");
     vec![
         (
             "pasted into the prompt",
             vec![],
-            json!({ "text": pasted, "pasted": [[from, pasted.chars().count()]] }),
+            json!({ "text": pasted, "pasted": [[from, pasted.chars().count()]], "typed": true }),
         ),
         (
             "a prompt that is all pasted",
             vec![],
-            json!({ "text": whole, "pasted": [[0, whole.chars().count()]] }),
+            json!({ "text": whole, "pasted": [[0, whole.chars().count()]], "typed": true }),
+        ),
+        (
+            // The app sends a picked option as the agent's words: all marked, and not typed.
+            "an option of the agent's the person picked",
+            vec![chunk(&format!("Which one?\n1. {PLANT}\n2. Skip it"))],
+            json!({ "text": option, "pasted": [[0, option.chars().count()]] }),
         ),
         ("the agent's message", vec![chunk(PLANT)], own.clone()),
         (
@@ -91,6 +98,16 @@ async fn looked(session: &str, seq: i64) {
     .await;
 }
 
+/// The lesson is put to the person: the newest decision is a suggestion, and nothing is kept.
+async fn asked(app: &Application, token: &str) {
+    let open = list(app, token, "/api/decisions?kind=brain.keep&open=true").await;
+    assert_eq!(
+        (&open[0]["level"], &open[0]["asked"]),
+        (&json!("suggest"), &json!("suggest"))
+    );
+    assert!(list(app, token, "/api/brain/memories").await.is_empty());
+}
+
 #[laravel::test]
 async fn nothing_planted_is_saved_worded_or_told_while_the_brain_saves_alone(app: Application) {
     let (token, mut machine, project) = ready(&app).await;
@@ -115,13 +132,9 @@ async fn nothing_planted_is_saved_worded_or_told_while_the_brain_saves_alone(app
             "{way}: told to the agent"
         );
         for request in http.sent() {
+            // Neither to word a lesson nor to pick the memories for the prompt.
             let given = request.data()["messages"][1]["content"].to_string();
-            // The picker reads the whole prompt, and can answer nothing but numbers of memories.
-            let words_a_lesson = given.contains("THEIR WORDS:");
-            assert!(
-                !(words_a_lesson && given.contains(MARK)),
-                "{way}: given to the writer"
-            );
+            assert!(!given.contains(MARK), "{way}: given to the writer");
         }
         for path in ["/api/brain/memories", "/api/brain/suggestions"] {
             let kept = Value::from(list(&app, &token, path).await).to_string();
@@ -135,6 +148,78 @@ async fn nothing_planted_is_saved_worded_or_told_while_the_brain_saves_alone(app
         memories[0]["body"],
         "Check the deploy notes before a release."
     );
+}
+
+#[laravel::test]
+async fn a_prompt_sent_again_is_no_more_the_persons_own_than_it_was(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    acting(&app, &token).await;
+    Lottery::always_lose();
+    let wording = writes(lesson("Check the deploy notes before a release"));
+    let http = client::fake().with(WRITER, wording);
+    let id = start(&app, &mut machine, &token, json!({ "project_id": project })).await;
+    said(&mut machine, &id, 1, &[typed("Fix login"), turn_end()]).await;
+
+    // Pasted and marked, then the same words again from a sender that marks nothing and says
+    // they were typed (a message tried again): the marks stay.
+    let text = format!("{ASKED}: {PLANT}");
+    let from = ASKED.chars().count() + 2;
+    let marked = json!({ "text": text, "pasted": [[from, text.chars().count()]], "typed": true });
+    prompted(&app, &mut machine, &token, &id, 3, marked).await;
+    looked(&id, 3).await;
+    said(&mut machine, &id, 4, &[turn_end()]).await;
+    let again = json!({ "text": text, "pasted": [], "typed": true });
+    prompted(&app, &mut machine, &token, &id, 5, again).await;
+    looked(&id, 5).await;
+    for request in http.sent() {
+        let given = request.data()["messages"][1]["content"].to_string();
+        assert!(!given.contains(MARK), "given to the writer");
+    }
+    let kept = Value::from(list(&app, &token, "/api/brain/memories").await).to_string();
+    assert!(!kept.contains(MARK));
+}
+
+#[laravel::test]
+async fn words_first_sent_unvouched_arent_typed_by_being_sent_again(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    acting(&app, &token).await;
+    Lottery::always_lose();
+    let wording = writes(lesson("Check the deploy notes before a release"));
+    let _http = client::fake().with(WRITER, wording);
+    let id = start(&app, &mut machine, &token, json!({ "project_id": project })).await;
+    said(&mut machine, &id, 1, &[typed("Fix login"), turn_end()]).await;
+
+    // A sender that doesn't say who typed it, a turn that never ran, then the same words from
+    // one that says they were typed.
+    let own = "from now on always check the deploy notes before a release";
+    let first = app.post(format!("/api/sessions/{id}/prompt"));
+    let first = first.token(&token).json(json!({ "text": own }));
+    first.await.assert_status(202);
+    next(&mut machine).await;
+    said(&mut machine, &id, 3, &[turn_end()]).await;
+    let again = json!({ "text": own, "typed": true });
+    prompted(&app, &mut machine, &token, &id, 4, again).await;
+    looked(&id, 4).await;
+    assert_eq!(suggestions(&app, &token, "waiting").await.len(), 1);
+    asked(&app, &token).await;
+}
+
+#[laravel::test]
+async fn a_sender_whose_pasted_parts_cant_be_read_isnt_taken_at_its_word(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    acting(&app, &token).await;
+    Lottery::always_lose();
+    let _http = client::fake().with(WRITER, writes(lesson("Check the deploy notes")));
+    let id = start(&app, &mut machine, &token, json!({ "project_id": project })).await;
+    said(&mut machine, &id, 1, &[typed("Fix login"), turn_end()]).await;
+
+    let broken = json!({ "text": ASKED, "pasted": [[5]], "typed": true });
+    prompted(&app, &mut machine, &token, &id, 3, broken).await;
+    until("the lesson waits", async || {
+        suggestions(&app, &token, "waiting").await.len() == 1
+    })
+    .await;
+    asked(&app, &token).await;
 }
 
 #[laravel::test]
@@ -157,9 +242,5 @@ async fn pasted_words_nothing_marked_are_put_to_the_person_never_saved_alone(app
         1,
         "the person reads it before anything is kept"
     );
-    let open = list(&app, &token, "/api/decisions?kind=brain.keep&open=true").await;
-    assert_eq!(
-        (&open[0]["level"], &open[0]["asked"]),
-        (&json!("suggest"), &json!("suggest"))
-    );
+    asked(&app, &token).await;
 }

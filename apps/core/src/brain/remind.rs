@@ -1,11 +1,14 @@
 //! Reminders: the few memories that bear on a prompt, told to the agent with it. The local model
 //! can't tell which do (on a made-up project, 2026-12-31, about one of its picks in three was
 //! right), so the writer picks, and for most prompts it picks none: an unrelated memory makes
-//! the answer worse. The prompt and the memories of its place are what leaves Core, with secrets
-//! masked. A session is told a memory this way once, and that counts as a use of it. A memory
-//! the Brain proposed that bore on no prompt of [`FADES`] sessions is archived.
+//! the answer worse. What the person typed in the prompt (never what they pasted into it) and
+//! the memories of its place are what leaves Core, with secrets masked. A session is told a
+//! memory this way once, and that counts as a use of it. A memory the Brain proposed that bore
+//! on no prompt of [`FADES`] sessions is archived.
 // ponytail: from a session's second prompt on. Its first carries the brief; memories the page
 // had no room for wait for the second. Pick for the start too once a place outgrows the page.
+// ponytail: a writer that is down costs every prompt its `WAIT`, with the reason in Settings.
+// Skip picking for a while after a failure if that is felt.
 
 use std::time::Duration;
 
@@ -14,7 +17,7 @@ use laravel::db;
 
 use super::memories::{self, applying, live};
 use super::record::WORDS;
-use super::{brief, writer};
+use super::{brief, prompts, writer};
 use crate::models::Session;
 
 /// The most memories told with one prompt.
@@ -25,10 +28,6 @@ const NOTES: usize = 80;
 const READ: usize = 2000;
 /// How long a prompt waits for the pick before it goes without.
 const WAIT: Duration = Duration::from_secs(4);
-/// The prompts picked for today, and the most a day.
-// ponytail: a fixed number. Make it a setting beside the writer's when someone needs another.
-const CALLS: &str = "brain.remind.calls";
-const DAILY: u32 = 400;
 /// The sessions a memory the Brain proposed may go unmatched in before it is archived.
 const FADES: i64 = 30;
 
@@ -39,11 +38,17 @@ struct Id {
     id: String,
 }
 
+/// Memories picked for a prompt: what to tell the agent, and which they are.
+pub struct Picked {
+    pub text: String,
+    ids: String,
+}
+
 /// What the agent of `session` is told with the prompt `text`: the memories that bear on it, or
 /// nothing. A failure is logged and the prompt goes without: it never waits long on the Brain.
-pub async fn pick(session: &Session, text: &str) -> Option<String> {
+pub async fn pick(session: &Session, text: &str) -> Option<Picked> {
     match picked(session, text).await {
-        Ok(told) => told,
+        Ok(picked) => picked,
         Err(error) => {
             tracing::warn!(session = %session.id, %error, "couldn't pick the memories for a prompt");
             None
@@ -51,12 +56,28 @@ pub async fn pick(session: &Session, text: &str) -> Option<String> {
     }
 }
 
-async fn picked(session: &Session, text: &str) -> laravel::Result<Option<String>> {
+/// Counts `picked` as told to `session_id`, once its machine has it: a use of each memory, and
+/// none is told to that session again.
+pub async fn told(session_id: &str, picked: &Picked) {
+    let ids = picked.ids.as_str();
+    let counted = db::query!(
+        "UPDATE brain_matches SET matched_at = now()
+         WHERE session_id = {session_id} AND memory_id = ANY(string_to_array({ids}, ','))"
+    )
+    .update()
+    .await;
+    if let Err(error) = counted {
+        tracing::warn!(session = session_id, %error, "couldn't count the memories told with a prompt");
+    }
+}
+
+async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>> {
+    let session_id = session.id.as_str();
+    let (typed, _) = prompts::split(text, &prompts::marks(session_id).await?);
     // "yes" and "go ahead" ask for nothing a memory could bear on.
-    if text.split_whitespace().count() < WORDS {
+    if typed.split_whitespace().count() < WORDS {
         return Ok(None);
     }
-    let session_id = session.id.as_str();
     let told = db::query!(
         "SELECT memory_id AS id FROM brain_matches WHERE session_id = {session_id} AND matched_at IS NOT NULL"
     )
@@ -73,57 +94,61 @@ async fn picked(session: &Session, text: &str) -> laravel::Result<Option<String>
     let listed: Vec<String> = (notes.iter().enumerate())
         .map(|(n, row)| format!("{}. {}", n + 1, row.body))
         .collect();
-    let prompt: String = Redactor::new().text(text).chars().take(READ).collect();
+    let prompt: String = Redactor::new().text(&typed).chars().take(READ).collect();
     let said = format!("NOTES:\n{}\n\nPROMPT:\n{prompt}", listed.join("\n"));
-    let Some(answer) = writer::asked(ASK, said, WAIT, (CALLS, DAILY)).await? else {
+    let Some(answer) = writer::picked(ASK, said, WAIT).await? else {
         return Ok(None);
     };
-    let picks: Vec<_> = (numbers(&answer, notes.len()).into_iter())
-        .map(|at| notes[at])
+    // An answer that is no list of numbers says nothing about the notes: they weren't weighed.
+    let Some(numbers) = numbers(&answer, notes.len()) else {
+        writer::failed("Its answer for a prompt wasn't a list of note numbers.").await?;
+        return Ok(None);
+    };
+    let picks: Vec<_> = numbers.iter().take(MOST).map(|at| notes[*at]).collect();
+    // Only a note the writer named for nothing can fade: a picked one counts as used once told.
+    let unpicked: Vec<_> = (notes.iter().enumerate())
+        .filter(|(at, _)| !numbers.contains(at))
+        .map(|(_, row)| *row)
         .collect();
     let ids = |rows: &[&memories::Row]| -> String {
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
         ids.join(",")
     };
-    let (offered, matched) = (ids(&notes), ids(&picks));
+    let offered = ids(&notes);
     db::query!(
         "INSERT INTO brain_matches (session_id, memory_id)
          SELECT {session_id}, unnest(string_to_array({offered}, ',')) ON CONFLICT DO NOTHING"
     )
     .statement()
     .await?;
-    db::query!(
-        "UPDATE brain_matches SET matched_at = now()
-         WHERE session_id = {session_id} AND memory_id = ANY(string_to_array({matched}, ','))"
-    )
-    .update()
-    .await?;
-    fade(&offered).await?;
+    fade(&ids(&unpicked)).await?;
     if picks.is_empty() {
         return Ok(None);
     }
     let lines: Vec<String> = picks.iter().map(|row| brief::line(row)).collect();
-    Ok(Some(format!(
-        "these notes, kept for them, bear on what they ask now:\n{}",
-        lines.join("\n")
-    )))
+    Ok(Some(Picked {
+        text: format!(
+            "these notes, kept for them, bear on what they ask now:\n{}",
+            lines.join("\n")
+        ),
+        ids: ids(&picks),
+    }))
 }
 
-/// The notes the writer's `answer` names, from 0: the whole numbers of its list that are one of
-/// `notes` notes, each once, the first [`MOST`].
-fn numbers(answer: &str, notes: usize) -> Vec<usize> {
+/// The notes the writer's `answer` names, from 0: the numbers of its list that are one of
+/// `notes` notes, each once. `None` when it holds no list of whole numbers.
+fn numbers(answer: &str, notes: usize) -> Option<Vec<usize>> {
     let listed = (answer.find('[').zip(answer.rfind(']')))
         .and_then(|(from, to)| answer.get(from..=to))
-        .and_then(|list| serde_json::from_str::<Vec<serde_json::Value>>(list).ok())
-        .unwrap_or_default();
+        .and_then(|list| serde_json::from_str::<Vec<u64>>(list).ok())?;
     let mut picks = Vec::new();
-    for number in listed.iter().filter_map(serde_json::Value::as_u64) {
+    for number in listed {
         let at = number as usize;
-        if (1..=notes).contains(&at) && !picks.contains(&(at - 1)) && picks.len() < MOST {
+        if (1..=notes).contains(&at) && !picks.contains(&(at - 1)) {
             picks.push(at - 1);
         }
     }
-    picks
+    Some(picks)
 }
 
 /// Archives those of the memories `ids` (joined by commas) that fade: proposed by the Brain,
@@ -150,10 +175,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_notes_it_was_given_can_be_picked_each_once_and_at_most_three() {
-        assert_eq!(numbers("[2, 2, 9, 0, 1]", 3), [1, 0]);
-        assert_eq!(numbers("Here: [4, 3, 2, 1]", 4), [3, 2, 1]);
-        assert_eq!(numbers("[\"1\", 1.5, -2]", 3), Vec::<usize>::new());
-        assert_eq!(numbers("none", 3), Vec::<usize>::new());
+    fn only_the_notes_it_was_given_can_be_named_each_once() {
+        assert_eq!(numbers("[2, 2, 9, 0, 1]", 3), Some(vec![1, 0]));
+        assert_eq!(numbers("Here: [4, 3, 2, 1]", 4), Some(vec![3, 2, 1, 0]));
+        assert_eq!(numbers("[]", 3), Some(vec![]));
+        // Prose, an answer cut off, or a list of anything else: nothing was weighed.
+        assert_eq!(numbers("none", 3), None);
+        assert_eq!(numbers("[1, 2", 3), None);
+        assert_eq!(numbers("[\"1\"]", 3), None);
+        assert_eq!(numbers("[1.5, -2]", 3), None);
     }
 }

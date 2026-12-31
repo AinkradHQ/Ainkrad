@@ -3,7 +3,7 @@ use laravel::db::AnyTransaction;
 /// What the Brain needs to work without the person (`crate::brain::remind`,
 /// `crate::brain::suggest`): which memories each session was offered for its prompts and which
 /// of them matched one, a memory's archive, the change a kept suggestion made (so a spot check
-/// that says no can take it back), and whether a prompt's sender marks what was pasted.
+/// that says no can take it back), and whether a prompt's sender saw the person type it.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("brain_matches", |table| {
@@ -26,11 +26,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.big_integer("change_id").nullable();
         })
         .await?;
-    // False for the prompts from before this, and for a sender that marks nothing (the CLI):
+    // False for the prompts from before this, and for a sender that doesn't say so (the CLI):
     // their text may hold pasted words, so nothing of it is saved without the person.
     tx.schema()
         .alter("brain_prompts", |table| {
-            table.boolean("marked").default(false);
+            table.boolean("typed").default(false);
         })
         .await
 }

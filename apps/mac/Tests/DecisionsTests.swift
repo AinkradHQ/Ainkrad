@@ -144,6 +144,26 @@ struct DecisionWordsTests: DecisionFixtures {
         #expect(here == "Here, in place of “Indent with spaces.”, which every other project is still told")
     }
 
+    @Test func aLessonSavedAloneIsAskedAboutAfterTheFact() {
+        func lesson(asked: Components.Schemas.DecisionAsk? = nil, open: Bool = false, answer: String? = nil)
+            -> CoreDecision
+        {
+            decision(
+                "d1", kind: DecisionWords.keep, subject: "g1", level: .act, chosen: "keep", pick: "keep", asked: asked,
+                open: open, answer: answer, right: answer.map { $0 == "keep" })
+        }
+        let spot = lesson(asked: .spot, open: true)
+        #expect(
+            DecisionWords.question(spot, subject: "Indent with tabs.")
+                == "Ainkrad kept “Indent with tabs” by itself. Keep it?")
+        #expect(DecisionWords.unshown(spot) == "It is saved already. Skip takes it back.")
+        let back = lesson(asked: .spot, answer: "skip")
+        #expect(String(DecisionWords.line(back, subject: "X").characters) == "Took back X")
+        #expect(DecisionWords.why(back) == "You said no, so it was taken back. It isn’t proposed again.")
+        #expect(String(DecisionWords.line(lesson(asked: .spot, answer: "keep"), subject: "X").characters) == "Kept X")
+        #expect(DecisionWords.why(lesson()) == "It reads as an instruction that lasts, in your words alone.")
+    }
+
     @Test func evidenceIsSaidAsABoundNeverABarePercent() {
         let few = kind("k", "t", level: .watch, checked: 12, right: 10, atLeast: 56).evidence
         #expect(DecisionWords.headline(few) == "10 of 12 right so far")
@@ -274,6 +294,22 @@ struct DecisionScreenShotsTests: DecisionFixtures {
             let asked = model()
             if let kind = asked.kinds.first(where: { $0.id == DecisionWords.account }) {
                 try await draw(PromoteSheet(kind: kind), asked, "decisions-promote", width: 640, night: night)
+            }
+            // A lesson the Brain saved by itself, put to the person after the fact.
+            let keeps = [Candidate(id: "keep", label: "Keep"), Candidate(id: "skip", label: "Skip")]
+            let saved = stores(decisions: [
+                CoreDecision(
+                    id: "k1", at: now.addingTimeInterval(-240), kind: DecisionWords.keep, subject: "g1", level: .act,
+                    decider: "rules", chosen: "keep", candidates: keeps, pick: "keep", asked: .spot, open: true)
+            ])
+            saved.suggestions.load([
+                BrainSuggestion(
+                    id: "g1", at: now, kind: .rule, body: "Run the linter before every commit.", signal: .remember,
+                    state: .kept)
+            ])
+            for width: CGFloat in [640, 1400] {
+                let spot = DecisionsModel(stores: saved) { nil }
+                try await draw(spot, "decisions-lesson-spot", width: width, night: night)
             }
             let empty = DecisionsModel(stores: stores(decisions: [])) { nil }
             try await draw(empty, "decisions-empty", width: 1400, night: night)

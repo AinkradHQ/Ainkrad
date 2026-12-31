@@ -146,7 +146,7 @@ private struct WaitingCard: View {
             WhyLine(decision: decision)
         } else {
             Text(DecisionWords.unshown(decision))
-            .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
         }
     }
 

@@ -109,9 +109,15 @@ enum DecisionWords {
             ? "\(evidence.checked) checked" : "\(evidence.checked) of \(evidence.needed) checked"
     }
 
+    /// What counted as a check of `kind`. A lesson's pick is always shown, so every answer to one counts.
+    static func checked(_ kind: DecisionKind) -> String {
+        kind.id == keep
+            ? "checked decisions were right."
+            : "checked decisions were right. Agreeing with a pick you were shown never counts."
+    }
+
     /// What stands between a kind and acting.
     static func notReady(_ kind: DecisionKind) -> String {
-        if kind.id == keep { return "It asks you about every lesson for now." }
         let evidence = kind.evidence
         let missing = evidence.needed - evidence.checked
         if missing > 0 {
@@ -155,7 +161,7 @@ enum DecisionWords {
     /// Under a question whose pick isn't marked: what Ainkrad did already, or that it has a pick.
     static func unshown(_ decision: CoreDecision) -> String {
         switch (decision.asked, decision.kind) {
-        case (.spot, keep): "It is saved already. Skip takes it back, and it isn’t proposed again."
+        case (.spot, keep): "It is saved already. Skip takes it back."
         case (.spot, _): "Ainkrad already acted. Its pick shows after you answer."
         default: "Ainkrad has a pick. It shows after you answer."
         }
@@ -210,7 +216,8 @@ enum DecisionWords {
         if let refused = decision.candidates.first(where: { $0.id == keepOption })?.rejected { return "\(refused)." }
         guard let answer = decision.answer else {
             return decision.level == .act
-                ? "It reads as an instruction that lasts, in your words alone." : "It reads as an instruction that lasts."
+                ? "It reads as an instruction that lasts, in your words alone."
+                : "It reads as an instruction that lasts."
         }
         if decision.asked == .spot {
             return answer == keepOption ? "You kept it." : "You said no, so it was taken back. It isn’t proposed again."

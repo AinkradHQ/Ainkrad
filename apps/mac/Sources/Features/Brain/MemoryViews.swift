@@ -52,11 +52,11 @@ struct MemoriesIsland: View {
         let here = model.memories(in: model.place)
         let doubted = here.count { $0.recheck != nil }
         let archived = here.count { $0.archivedAt != nil }
-        return [
+        let parts: [String?] = [
             doubted == 0 ? nil : "\(doubted) \(doubted == 1 ? "needs" : "need") a recheck.",
             archived == 0 ? nil : "\(archived) archived.", told,
         ]
-        .compactMap(\.self).joined(separator: " ")
+        return parts.compactMap(\.self).joined(separator: " ")
     }
 
     private func empty(all: [BrainMemory]) -> some View {
@@ -258,7 +258,8 @@ private struct MemoryDetail: View {
             if let day = memory.archivedAt {
                 fact(BrainWords.archived, BrainWords.faded(day))
             }
-            if let recheck = memory.recheck {
+            // An archived one is told to nobody, so its recheck waits until it is back.
+            if let recheck = memory.recheck, memory.archivedAt == nil {
                 fact(BrainWords.recheck, BrainWords.doubt(recheck))
             }
             if let why = memory.why { fact("Why", why) }

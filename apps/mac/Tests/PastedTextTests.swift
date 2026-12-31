@@ -1,3 +1,5 @@
+import AinkradKit
+import Foundation
 import Testing
 
 @testable import AinkradMac
@@ -13,9 +15,11 @@ struct PastedTextTests {
             pasted.note(from: text, to: text + String(character))
             text.append(character)
         }
-        #expect(pasted.pieces.isEmpty)
+        #expect(pasted.pieces.isEmpty && pasted.typed(in: text))
         pasted.note(from: text, to: text + log + "\n")
         #expect(pasted.pieces == [log])
+        // Marked, so the rest still counts as seen typed.
+        #expect(pasted.typed(in: text + log))
         // "Why? " is 5 characters; the é and the emoji after it are one scalar and two.
         #expect(pasted.ranges(in: "Why? " + log) == [[5, 5 + log.unicodeScalars.count]])
         #expect(pasted.ranges(in: "é👍🏽 " + log) == [[4, 4 + log.unicodeScalars.count]])
@@ -25,14 +29,31 @@ struct PastedTextTests {
         var pasted = PastedText()
         pasted.note(from: "See OLD here", to: "See \(log) here")
         #expect(pasted.pieces == [log])
+        // Measured by what came in, not by how much longer the prompt got.
+        let long = String(repeating: "x", count: 40)
+        pasted.note(from: "See \(log) here \(long)", to: "See \(log) here \(log)")
+        #expect(pasted.pieces == [log, log])
     }
 
-    @Test func aShortPasteAndAnEditedOneCountAsTyped() {
-        var pasted = PastedText()
-        pasted.note(from: "Use ", to: "Use feat/brain-record")
-        #expect(pasted.pieces.isEmpty)
-        pasted.note(from: "", to: log)
-        #expect(pasted.ranges(in: "error: the lockfile is fine") == [])
+    @Test func aShortPasteAndAnEditedOneAreNotMarkedAndThePromptNoLongerCountsAsTyped() {
+        var short = PastedText()
+        short.note(from: "Use ", to: "Use feat/brain-record")
+        #expect(short.pieces.isEmpty && !short.typed(in: "Use feat/brain-record"))
+        var edited = PastedText()
+        edited.note(from: "", to: log)
+        #expect(edited.typed(in: log))
+        #expect(edited.ranges(in: "error: the lockfile is fine") == [])
+        #expect(!edited.typed(in: "error: the lockfile is fine"))
+        // A small autocorrection is typing.
+        var corrected = PastedText()
+        corrected.note(from: "I recieve", to: "I receive")
+        #expect(corrected.typed(in: "I receive"))
+    }
+
+    @Test func wordsNobodyTypedHereAreAllMarkedAndNeverCountAsTyped() {
+        let picked = PastedText.foreign("2. Keep both")
+        #expect(picked.ranges(in: "2. Keep both") == [[0, 12]])
+        #expect(!picked.typed(in: "2. Keep both"))
     }
 
     @Test func theSamePiecePastedTwiceIsMarkedTwiceAndAnEmptiedPromptForgets() {
@@ -45,12 +66,34 @@ struct PastedTextTests {
         #expect(pasted.pieces.isEmpty)
     }
 
+    @MainActor @Test func aFailedSessionsMessageTriedAgainIsSentAsNotTyped() throws {
+        let at = Date(timeIntervalSince1970: 1_797_087_600)
+        let failed = Session(
+            id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: .failed, branch: "b",
+            branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil), error: nil,
+            archived: false, createdAt: at, updatedAt: at)
+        let text = "remember: " + log
+        let defaults = try #require(UserDefaults(suiteName: "pasted-text-tests"))
+        defer { defaults.removePersistentDomain(forName: "pasted-text-tests") }
+        let body = Operations.CreateSession.Input.Body.JsonPayload.again(
+            failed, text, defaults: defaults, in: CoreStores())
+        // Its marks stayed with the failed session, so none of it counts as the person's typing.
+        #expect(body.pasted == [[0, text.unicodeScalars.count]])
+        #expect(body.typed == false)
+        #expect(body.projectId == "p1" && body.runnerId == "r" && body.prompt == text)
+    }
+
     @Test func onlyWhatThePromptBoxEditsCanBePasted() {
         var draft = PromptDraft()
         // A file name the app completed, or a message tried again: long, at one go, and not pasted.
         draft.text = "@Sources/Features/Sessions/SessionComposer.swift "
         #expect(draft.pasted.pieces.isEmpty)
+        // Nobody typed it either, so the app doesn't say the prompt was typed, until it is emptied.
+        #expect(!draft.pasted.typed(in: draft.text))
         draft.edited = draft.text + log
         #expect(draft.pasted.pieces == [log])
+        draft.edited = ""
+        draft.edited = "o"
+        #expect(draft.pasted.typed(in: "o"))
     }
 }

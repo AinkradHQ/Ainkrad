@@ -14,24 +14,32 @@ pub(super) fn hash(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// Remembers a prompt on its way to `session_id`, and which parts of it were pasted, as the app
-/// marked them; `None` from a sender that marks nothing (the CLI), whose text may hold pasted
-/// words all the same, so nothing of it is saved without the person (`suggest`). A machine sends the prompt back word for word, so Core keeps the marks itself,
-/// by the prompt's hash, and a machine needs to know nothing of them. A prompt with nothing
-/// pasted is kept too: its hash is how Core knows a `user` row a machine reports as one it sent
-/// itself (see [`claim`]). They stay with the session: the same prompt sent again (a message
-/// tried again) is split the same way, and may save its "remember: …" again. Failing to keep
-/// them is logged and never fails the prompt: it then counts as typed, and saves no memory.
-pub async fn keep(session_id: &str, text: &str, ranges: Option<&[Vec<u64>]>) {
-    let marked = ranges.is_some();
-    // Anything that isn't a `[start, end)` pair marks nothing.
-    let ranges: Vec<[u64; 2]> = (ranges.unwrap_or_default().iter())
+/// Remembers a prompt on its way to `session_id`, which parts of it were pasted, as the app
+/// marked them, and whether the app saw the rest `typed` by the person: only then may a lesson
+/// from it be saved without asking them (`suggest`). A machine sends the prompt back word for
+/// word, so Core keeps the marks itself, by the prompt's hash, and a machine needs to know
+/// nothing of them. A prompt with nothing pasted is kept too: its hash is how Core knows a
+/// `user` row a machine reports as one it sent itself (see [`claim`]). They stay with the
+/// session: the same prompt sent again (a message tried again) may save its "remember: …"
+/// again, and never counts as more the person's own than before: a later send without marks
+/// keeps the ones there are, and one the app didn't see typed stays so. Failing to keep them is
+/// logged and never fails the prompt: it then counts as typed, and saves no memory.
+pub async fn keep(session_id: &str, text: &str, ranges: Option<&[Vec<u64>]>, typed: bool) {
+    let given = ranges.unwrap_or_default();
+    // Anything that isn't a `[start, end)` pair marks nothing, and its sender isn't taken at
+    // its word for the rest.
+    let ranges: Vec<[u64; 2]> = (given.iter())
         .filter_map(|range| range.as_slice().try_into().ok())
+        .filter(|[start, end]: &[u64; 2]| start <= end)
         .collect();
+    let typed = typed && ranges.len() == given.len();
     let (hash, ranges) = (hash(text), serde_json::json!(ranges).to_string());
     let kept = db::query!(
-        "INSERT INTO brain_prompts (session_id, hash, ranges, marked) VALUES ({session_id}, {hash}, {ranges}::jsonb, {marked})
-         ON CONFLICT (session_id, hash) DO UPDATE SET ranges = EXCLUDED.ranges, marked = EXCLUDED.marked, remembered_at = NULL"
+        "INSERT INTO brain_prompts (session_id, hash, ranges, typed)
+         VALUES ({session_id}, {hash}, {ranges}::jsonb, {typed})
+         ON CONFLICT (session_id, hash) DO UPDATE SET
+             ranges = CASE WHEN EXCLUDED.ranges = '[]'::jsonb THEN brain_prompts.ranges ELSE EXCLUDED.ranges END,
+             typed = brain_prompts.typed AND EXCLUDED.typed, remembered_at = NULL"
     )
     .statement()
     .await;

@@ -373,8 +373,8 @@ pub struct Suggestion {
     pub instead_of: Option<String>,
 }
 
-/// The model that writes the Brain's suggestions (`GET /api/brain/writer`): any server that
-/// speaks the OpenAI chat API. Never its key.
+/// The model that writes the Brain's suggestions and picks the memories for a prompt
+/// (`GET /api/brain/writer`): any server that speaks the OpenAI chat API. Never its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrainWriter {
     /// Where it is, like `https://openrouter.ai/api/v1`. Empty: no writer, nothing is proposed.
@@ -385,6 +385,9 @@ pub struct BrainWriter {
     pub key_set: bool,
     /// The most turns a day it is given.
     pub daily: u32,
+    /// The most prompts a day it picks memories for; 0: none.
+    #[serde(default)]
+    pub picks: u32,
     /// Why its last call failed, until one works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,

@@ -27,6 +27,9 @@ const WORKED: &str = "brain.writer.worked";
 const CALLS: &str = "brain.writer.calls";
 /// The most turns a day, until the person sets another number.
 const DAILY: u32 = 40;
+/// The prompts it picked memories for today, and the most a day until the person sets another.
+const PICK_CALLS: &str = "brain.remind.calls";
+const PICKS: u32 = 400;
 /// How much of the typed turn and of the agent's message before it the writer is given.
 const READ: usize = 4000;
 const ASK: &str = "You keep a software engineer's long-term notes for their AI coding agents. You get what the engineer typed in one turn of a session (THEIR WORDS), what the agent said just before (AGENT, for context only) and the notes kept already (NOTES, numbered).
@@ -47,6 +50,7 @@ struct Stored {
     model: String,
     key: String,
     daily: Option<u32>,
+    picks: Option<u32>,
 }
 
 /// The turns given today.
@@ -63,6 +67,7 @@ pub struct Edit {
     /// `None` or empty keeps the key that is saved, while the address stays the same.
     pub key: Option<String>,
     pub daily: Option<u32>,
+    pub picks: Option<u32>,
 }
 
 /// What the writer made of a turn.
@@ -144,6 +149,7 @@ pub async fn get() -> laravel::Result<api::BrainWriter> {
     Ok(api::BrainWriter {
         key_set: !stored.key.is_empty(),
         daily: stored.daily.unwrap_or(DAILY),
+        picks: stored.picks.unwrap_or(PICKS),
         address: stored.address,
         model: stored.model,
         failed: failed.and_then(|why| why.as_str().map(str::to_owned)),
@@ -182,6 +188,7 @@ pub async fn set(edit: Edit) -> laravel::Result<api::BrainWriter> {
         address,
         key,
         daily: edit.daily.or(before.daily),
+        picks: edit.picks.or(before.picks),
     };
     settings::set(KEY, serde_json::to_value(&stored)?).await?;
     settings::set(FAILED, Value::Null).await?;
@@ -255,26 +262,35 @@ pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Resu
     }
 }
 
-/// What the writer answers `said` under `system` within `wait`, for another use of it that
-/// has its own count of calls a day (`key`, at most `most`). `None` without a writer, and once
-/// the day had its most.
-pub(super) async fn asked(
+/// What the writer answers `said` under `system` within `wait`, when it picks the memories for
+/// a prompt (`remind`): a use with its own count of calls a day. `None` without a writer, and
+/// once the day had its most. A failure is kept for Settings, as a turn's is.
+pub(super) async fn picked(
     system: &str,
     said: String,
     wait: Duration,
-    (key, most): (&str, u32),
 ) -> laravel::Result<Option<String>> {
     let stored = stored().await?;
-    let mut calls = calls(key).await?;
-    if stored.address.is_empty() || calls.count >= most {
+    let mut calls = calls(PICK_CALLS).await?;
+    if stored.address.is_empty() || calls.count >= stored.picks.unwrap_or(PICKS) {
         return Ok(None);
     }
     calls.count += 1;
-    settings::set(key, serde_json::to_value(&calls)?).await?;
+    settings::set(PICK_CALLS, serde_json::to_value(&calls)?).await?;
     let answered = chat(&stored, system, said, 60, wait).await;
+    let failed = match &answered {
+        Ok(_) => Value::Null,
+        Err(failure) => Value::String(failure.why.clone()),
+    };
+    settings::set(FAILED, failed).await?;
     answered
         .map(Some)
         .map_err(|failure| laravel::Error::msg(failure.why))
+}
+
+/// Keeps `why` for Settings as the reason the writer's last call gave nothing.
+pub(super) async fn failed(why: &str) -> laravel::Result<()> {
+    settings::set(FAILED, why.into()).await
 }
 
 /// One call to the writer's chat API: its answer of at most `tokens` to `said` under `system`.

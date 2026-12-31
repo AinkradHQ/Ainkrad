@@ -144,7 +144,7 @@ struct PromoteSheet: View {
                         "right, with 95% confidence. Not a guess from a few lucky answers.")
                     fact(
                         "\(evidence.right) of \(evidence.checked)",
-                        "checked decisions were right. Agreeing with a pick you were shown never counts.")
+                        DecisionWords.checked(kind))
                 }
                 VStack(alignment: .leading, spacing: Space.s1h) {
                     point("It decides, and tells you in Recent with the reason.")

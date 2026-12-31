@@ -18,6 +18,9 @@ pub struct EditWriter {
     key: Option<String>,
     #[validate(min_value(1), max_value(500))]
     daily: Option<u32>,
+    /// 0: it picks no memories for prompts.
+    #[validate(max_value(5000))]
+    picks: Option<u32>,
 }
 
 /// `GET /api/brain/writer`.
@@ -32,6 +35,7 @@ pub async fn update(Valid(input): Valid<EditWriter>) -> laravel::Result<Json<api
         model: input.model.unwrap_or_default(),
         key: input.key,
         daily: input.daily,
+        picks: input.picks,
     })
     .await?;
     laravel::task::spawn(async {

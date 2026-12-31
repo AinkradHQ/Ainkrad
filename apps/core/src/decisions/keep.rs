@@ -40,8 +40,8 @@ pub struct Facts {
     pub lasting: i64,
     /// Why no sentence came of it; `None` when the writer wrote one that passed the checks.
     pub refused: Option<String>,
-    /// It is the person's words alone: typed into a prompt whose sender marks what was pasted,
-    /// and no answer to the agent. Only that is saved without them.
+    /// It is the person's words alone: a prompt its sender saw them type, and no answer to
+    /// the agent. Only that is saved without them.
     #[serde(default)]
     pub own: bool,
 }

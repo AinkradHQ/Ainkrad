@@ -1,7 +1,8 @@
-//! The Brain's memories: the sentences a session is told before its first prompt. Only the
-//! person saves one (in an app, with the CLI, by typing "remember: …" in a session, see
-//! [`super::remember`], or by keeping one the Brain proposed, see [`super::suggest`]), and a
-//! change keeps what was there before, so every one can be undone.
+//! The Brain's memories: the sentences a session is told before its first prompt. The person
+//! saves one (in an app, with the CLI, by typing "remember: …" in a session, see
+//! [`super::remember`], or by keeping one the Brain proposed), and the Brain saves a lesson in
+//! their own words once they trust it to (see [`super::suggest`]). A change keeps what was
+//! there before, so every one can be undone.
 //! [`super::recheck`] keeps them correct after that, [`super::brief`] and [`super::remind`]
 //! tell them to sessions.
 
@@ -320,7 +321,8 @@ fn twice(error: laravel::Error) -> laravel::Error {
     }
 }
 
-/// Saves a memory. The next session that starts is told it. 409 for one that is kept already.
+/// Saves a memory. The next session that starts is told it. 409 for one that is kept already;
+/// one that is kept but archived comes back instead (the change `restore`).
 /// So are [`replace`] and [`undo`], when they would make a second copy.
 pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
     let body = line(&draft.body, "the memory")?;
@@ -331,6 +333,25 @@ pub async fn add(draft: Draft) -> laravel::Result<api::MemoryChanged> {
     let (session, seq) = draft.source.unwrap_or_default();
     let seq = seq as i64;
     let instead_of = draft.instead_of.unwrap_or_default();
+    // Said again while it is archived brings it back, and said by the person themself they
+    // stand by it: it doesn't fade again.
+    let archived = db::query!(
+        "SELECT id FROM memories WHERE deleted_at IS NULL AND archived_at IS NOT NULL
+           AND lower(rtrim(body, '.! ')) = lower(rtrim({body}, '.! ')) AND COALESCE(project_id, '') = {project}"
+    )
+    .scalar::<String>()
+    .await?;
+    if let Some(id) = archived {
+        let stood = i64::from(draft.via != MemoryVia::Suggested);
+        return db::transaction(async |_| {
+            restore(&id).await?;
+            db::query!("UPDATE memories SET confirmed = confirmed + {stood} WHERE id = {id}")
+                .update()
+                .await?;
+            logged(&id, "restore", None).await
+        })
+        .await;
+    }
     db::transaction(async |_| {
         db::query!(
             "INSERT INTO memories (id, kind, body, why, project_id, via, source_session_id, source_seq, instead_of, created_at, updated_at)
@@ -395,9 +416,10 @@ pub async fn replace(id: &str, edit: Edit) -> laravel::Result<api::MemoryChanged
         if after == before {
             return Err(problem(422, "The memory says that already."));
         }
-        // The person looked at it to change it, which ends its recheck.
+        // The person looked at it to change it, which ends its recheck and its time archived.
         (after.recheck_file, after.recheck_at) = (None, None);
         write(id, &after, false).await?;
+        restore(id).await?;
         logged(id, "replace", Some(&before)).await
     })
     .await
@@ -451,6 +473,11 @@ pub async fn undo(change: u64) -> laravel::Result<api::MemoryChanged> {
             "add" => set_deleted(id, true).await?,
             "delete" => set_deleted(id, false).await?,
             "archive" => restore(id).await?,
+            "restore" => {
+                db::query!("UPDATE memories SET archived_at = now() WHERE id = {id}")
+                    .update()
+                    .await?;
+            }
             _ => write(id, &serde_json::from_str(&made.before)?, true).await?,
         }
         db::query!("UPDATE memory_changes SET undone_at = now() WHERE id = {change}")

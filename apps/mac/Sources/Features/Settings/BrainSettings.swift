@@ -2,28 +2,32 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
-/// Settings → Apps → Brain: the model that words the lessons Ainkrad proposes in Decisions. Core holds it, so the
-/// fields are saved together with Save.
+/// Settings → Apps → Brain: the model that words the lessons Ainkrad proposes in Decisions and picks the memories a
+/// prompt needs. Core holds it, so the fields are saved together with Save.
 struct BrainSettings: View {
     @Environment(BrainModel.self) private var brain
     @State private var address = ""
     @State private var model = ""
     @State private var key = ""
     @State private var daily = ""
+    @State private var picks = ""
 
     /// The turns a day on offer; one Core holds that isn't among them is offered too.
     private static let turns = [10, 20, 40, 80, 160, 320]
+    /// The prompts a day on offer, in the same way; 0 is off.
+    private static let prompts = [0, 100, 200, 400, 800, 1600]
 
     var body: some View {
         let writer = brain.writer
         GlassSection(
-            "Suggestions", sub: "The model that words the lessons Ainkrad proposes in Decisions", symbol: "sparkles",
+            "Writer", sub: "The model that words the lessons Ainkrad proposes and picks the memories a prompt needs",
+            symbol: "sparkles",
             hue: .accent, index: 0
         ) {
             CoreSettingLine(
                 "Address",
                 sub: "Any server that speaks the OpenAI chat API: a provider, or a model on your own machine. "
-                    + "Without one, nothing is proposed."
+                    + "Without one, nothing is proposed or picked."
             ) {
                 CoreTextField("", placeholder: "https://openrouter.ai/api/v1", text: $address)
                     .frame(width: SettingsControl.field).accessibilityLabel("Address")
@@ -38,7 +42,7 @@ struct BrainSettings: View {
                 )
                 .frame(width: SettingsControl.field).accessibilityLabel("Key")
             }
-            CoreSettingLine("Turns a day", sub: "The most turns it is given in one day.") {
+            CoreSettingLine("Turns a day", sub: "The most turns a day it is given to word a lesson.") {
                 CoreSelect(
                     nil, selection: $daily,
                     options: Set(Self.turns + [writer?.daily].compactMap(\.self)).sorted().map {
@@ -49,9 +53,24 @@ struct BrainSettings: View {
                 .frame(width: SettingsControl.width)
             }
             CoreSettingLine(
+                "Prompts a day",
+                sub: "The most prompts a day it picks memories for, so the agent hears the few that matter with "
+                    + "the prompt."
+            ) {
+                CoreSelect(
+                    nil, selection: $picks,
+                    options: Set(Self.prompts + [writer?.picks].compactMap(\.self)).sorted().map {
+                        CoreSelectOption("\($0)", $0 == 0 ? "Off" : "\($0)")
+                    },
+                    accessibilityLabel: "Prompts a day"
+                )
+                .frame(width: SettingsControl.width)
+            }
+            CoreSettingLine(
                 "What it is sent",
-                sub: "What you typed in a turn that may last, the agent’s message before it and that project’s "
-                    + "memories. Secrets are masked."
+                sub: "For a lesson: what you typed in a turn that may last and the agent’s message before it. For a "
+                    + "prompt: what you typed in it, from a session’s second prompt on, never what you pasted. "
+                    + "Both with that project’s memories. Secrets are masked."
             ) {
                 Button("Save", action: save).buttonStyle(CoreButtonStyle(.prominent)).disabled(!changed)
             }
@@ -67,15 +86,18 @@ struct BrainSettings: View {
     private var changed: Bool {
         guard let writer = brain.writer else { return false }
         return address != writer.address || model != writer.model || !key.isEmpty || daily != "\(writer.daily)"
+            || picks != "\(writer.picks)"
     }
 
     /// Shows what Core holds.
     private func fill() {
         guard let writer = brain.writer else { return }
         (address, model, key, daily) = (writer.address, writer.model, "", "\(writer.daily)")
+        picks = "\(writer.picks)"
     }
 
     private func save() {
-        brain.setWriter(address: address, model: model, key: key.isEmpty ? nil : key, daily: Int(daily))
+        brain.setWriter(
+            address: address, model: model, key: key.isEmpty ? nil : key, daily: Int(daily), picks: Int(picks))
     }
 }
