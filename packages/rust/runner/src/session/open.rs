@@ -110,7 +110,7 @@ impl Session {
             queued: VecDeque::new(),
             images: false,
             asks: HashMap::new(),
-            config_requests: HashSet::new(),
+            config_requests: HashMap::new(),
             redactor,
             hidden: HashSet::new(),
             login_folder,

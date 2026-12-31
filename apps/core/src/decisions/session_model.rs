@@ -349,7 +349,16 @@ async fn unstick(session: &Session) -> laravel::Result<()> {
         }
         super::record(made).await;
         if level == Level::Act {
-            set(&hub, session, to).await?;
+            let name = |id: &str| {
+                (offered.iter().find(|model| model.id == id))
+                    .map_or_else(|| id.to_owned(), |model| model.name.clone())
+            };
+            let note = format!(
+                "Moved to {}: its last {STUCK} steps failed on {}.",
+                name(&to),
+                name(&on)
+            );
+            set(&hub, session, to, note).await?;
         }
         Ok(())
     })
@@ -395,13 +404,14 @@ async fn stuck(session: &str) -> laravel::Result<bool> {
 }
 
 /// Gives a running session the model `to`: its agent switches from its next step.
-async fn set(hub: &Hub, mut session: Session, to: String) -> laravel::Result<()> {
+async fn set(hub: &Hub, mut session: Session, to: String, note: String) -> laravel::Result<()> {
     // ponytail: agents that take their model as the `model` setting; one that only takes ACP
     // `session/set_model` ignores this and stays where it is.
     let frame = Down::SessionConfig {
         session_id: session.id.clone().into(),
         config_id: "model".to_owned(),
         value: to.clone(),
+        note: Some(note),
     };
     if !hub.send(&session.runner_id, frame).await {
         return Ok(());
