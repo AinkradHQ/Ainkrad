@@ -275,6 +275,7 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         branches,
         repos,
         focus: _,
+        needs,
     } = snapshot;
     // Its machine has it now, or it ended before any did: what its first prompt carried goes.
     if session.state == State::Starting && state != State::Starting {
@@ -297,7 +298,8 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         step_call,
         branch,
         branches: laravel::db::Json(branches),
-        repos: laravel::db::Json(repos)
+        repos: laravel::db::Json(repos),
+        needs: needs.and_then(|needs| serde_json::to_value(needs).ok())
     })
     .await?;
     event_log::append("session.updated", &session.id, session.to_api()).await?;

@@ -101,6 +101,7 @@ mod tests {
             branches: Vec::new(),
             repos: Vec::new(),
             focus: None,
+            needs: None,
         }
     }
 

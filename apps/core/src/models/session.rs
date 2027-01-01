@@ -95,6 +95,8 @@ pub struct Session {
     pub login_pinned: bool,
     /// Since when it has been working without a pause.
     pub working_since: Option<Timestamp>,
+    /// What it needs from the person, once it stopped without finishing ([`api::Needs`]).
+    pub needs: Option<serde_json::Value>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -154,6 +156,7 @@ impl Session {
             answers_stopped: (self.answers_stopped.clone())
                 .and_then(|why| serde_json::from_value(why.into()).ok()),
             working_since: self.working_since.filter(|_| self.state == State::Working),
+            needs: (self.needs.clone()).and_then(|needs| serde_json::from_value(needs).ok()),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

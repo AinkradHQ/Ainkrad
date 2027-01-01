@@ -9,11 +9,19 @@
 //! ```
 //!
 //! `ended` is final; `failed` only moves to `ended`.
+//!
+//! A turn that ends with work of its own still running (`busy`) stays `working`: the machine
+//! sends another `turn_end` once that is over. A `waiting` session that didn't simply finish
+//! says so in `needs`: its agent was refused, or its last words ask something of the person.
 
-use ainkrad_protocol::api::{self, SessionState, Update, Usage};
+use ainkrad_protocol::api::{self, NeedsKind, SessionState, Update, Usage};
 use serde_json::Value;
 
+use crate::login_switch::Refusal;
 use crate::models::{Session, SessionRepo, State};
+
+/// The longest line kept of an agent's own failure.
+const FAILURE: usize = 160;
 
 /// The fields of a session that its state logic changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +43,8 @@ pub struct Snapshot {
     pub repos: Vec<SessionRepo>,
     /// The focused repo: read here, never changed.
     pub focus: Option<String>,
+    /// What it needs from the person, once it stopped without finishing.
+    pub needs: Option<api::Needs>,
 }
 
 impl Snapshot {
@@ -56,6 +66,7 @@ impl Snapshot {
             branches: session.branches.0.clone(),
             repos: session.repos.0.clone(),
             focus: session.focus.clone(),
+            needs: (session.needs.clone()).and_then(|needs| serde_json::from_value(needs).ok()),
         }
     }
 
@@ -124,11 +135,20 @@ pub fn apply(session: &mut Snapshot, input: Input) -> bool {
             Update::Answer { .. } => {
                 move_to(session, State::Working);
             }
-            Update::TurnEnd { usage, .. } => {
+            Update::TurnEnd {
+                usage,
+                error,
+                busy,
+                needs,
+                ..
+            } => {
                 if let Some(usage) = usage {
                     add_tokens(session, usage);
                 }
-                move_to(session, State::Waiting);
+                // Work of its own goes on: it keeps working until the machine says that is over.
+                if !busy && move_to(session, State::Waiting) {
+                    session.needs = stopped(error.as_deref(), needs.as_ref());
+                }
             }
             Update::State { state, error, .. } => machine_state(session, state, error.as_deref()),
             Update::Branches {
@@ -171,11 +191,46 @@ fn move_to(session: &mut Snapshot, to: State) -> bool {
     if to != State::Asking {
         session.pending_ask = None;
     }
+    // Only a session that waits needs something; the turn's end that made it wait says what.
+    if to != State::Waiting {
+        session.needs = None;
+    }
     // A step only describes work in progress; a new turn starts without one.
     if !matches!(to, State::Working | State::Asking) {
         session.clear_step();
     }
     true
+}
+
+/// Why a turn that ended isn't simply done: its agent's refusal in plain words, else what the
+/// agent's last words ask (`asked`, read by the machine).
+fn stopped(error: Option<&str>, asked: Option<&api::Needs>) -> Option<api::Needs> {
+    let Some(error) = error else {
+        return asked.cloned();
+    };
+    let (kind, text) = match crate::login_switch::refusal(error) {
+        Some(Refusal::Limited(_)) => (
+            NeedsKind::Blocked,
+            "Its account is at its usage limit. Send your message again on another account, or \
+             once the limit resets."
+                .to_owned(),
+        ),
+        Some(Refusal::Expired) => (
+            NeedsKind::Blocked,
+            "Its account was refused. Add it again in Settings, then send your message again."
+                .to_owned(),
+        ),
+        // The agent's own words, one line of them: the whole of it stays in the turn's row.
+        None => {
+            let line = error.trim().lines().next().unwrap_or_default().trim();
+            let text = match line.char_indices().nth(FAILURE) {
+                Some((end, _)) => format!("{}…", line[..end].trim_end()),
+                None => line.to_owned(),
+            };
+            (NeedsKind::Failed, text)
+        }
+    };
+    Some(api::Needs { kind, text })
 }
 
 /// Each word that is one of the session's repo names in another case gets the repo's own: agents
@@ -283,254 +338,4 @@ pub fn pending(pending_ask: &Option<Value>) -> Option<api::Ask> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn session(state: State) -> Snapshot {
-        Snapshot {
-            state,
-            title: "Fix it".into(),
-            pending_ask: None,
-            usage: None,
-            error: None,
-            step: None,
-            step_call: None,
-            branch: None,
-            branches: Vec::new(),
-            repos: Vec::new(),
-            focus: None,
-        }
-    }
-
-    fn row(update: Value) -> Update {
-        serde_json::from_value(update).unwrap()
-    }
-
-    fn ask() -> Update {
-        row(json!({ "kind": "ask", "data": { "ask_id": "a1", "tool_call": {}, "options": [] } }))
-    }
-
-    fn acp(data: Value) -> Update {
-        row(json!({ "kind": "acp", "data": data }))
-    }
-
-    #[test]
-    fn a_long_command_step_is_one_short_line() {
-        let mut s = session(State::Working);
-        let command = format!(
-            "cargo test --workspace {}\nsecond line",
-            "-p crate ".repeat(30)
-        );
-        apply(
-            &mut s,
-            Input::Row(&acp(
-                json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": command }),
-            )),
-        );
-        let step = s.step.unwrap();
-        assert!(step.chars().count() <= 61 && !step.contains('\n') && step.ends_with('…'));
-    }
-
-    #[test]
-    fn only_its_own_call_renames_the_step() {
-        let mut s = session(State::Working);
-        let call = |id: &str, title: &str| {
-            acp(json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": title }))
-        };
-        let update = |id: &str, title: &str| {
-            acp(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "title": title }))
-        };
-        apply(&mut s, Input::Row(&call("a", "Read File")));
-        apply(&mut s, Input::Row(&call("b", "Run tests")));
-        apply(&mut s, Input::Row(&update("a", "Read README.md")));
-        assert_eq!(s.step.as_deref(), Some("Run tests"));
-        apply(&mut s, Input::Row(&update("b", "Run cargo test")));
-        assert_eq!(s.step.as_deref(), Some("Run cargo test"));
-        // A machine restart mid-turn ends the step with the turn.
-        apply(&mut s, Input::Machine(&SessionState::Interrupted, None));
-        assert_eq!((s.step, s.step_call), (None, None));
-    }
-
-    #[test]
-    fn the_step_follows_tool_calls_while_it_works() {
-        let mut s = session(State::Working);
-        let call = |title: &str| {
-            row(
-                json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call", "toolCallId": "t", "title": title } }),
-            )
-        };
-        assert!(apply(&mut s, Input::Row(&call("Edit README.md"))));
-        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
-        let update = row(
-            json!({ "kind": "acp", "data": { "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed" } }),
-        );
-        apply(&mut s, Input::Row(&update));
-        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
-        apply(&mut s, Input::Row(&call("  ")));
-        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
-        apply(&mut s, Input::Row(&ask()));
-        assert_eq!(s.step.as_deref(), Some("Edit README.md"));
-        apply(
-            &mut s,
-            Input::Row(&row(
-                json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn" } }),
-            )),
-        );
-        assert_eq!((s.state, s.step.as_deref()), (State::Waiting, None));
-        // Waiting, a stray tool call doesn't bring a step back.
-        apply(&mut s, Input::Row(&call("Run tests")));
-        assert_eq!(s.step, None);
-    }
-
-    #[test]
-    fn a_turn_moves_through_its_states() {
-        let mut s = session(State::Starting);
-        assert!(apply(
-            &mut s,
-            Input::Row(&row(
-                json!({ "kind": "user", "data": { "text": "Fix it" } })
-            ))
-        ));
-        assert_eq!(s.state, State::Working);
-        apply(&mut s, Input::Row(&ask()));
-        assert_eq!(
-            (s.state, pending_ask_id(&s.pending_ask).as_deref()),
-            (State::Asking, Some("a1"))
-        );
-        apply(
-            &mut s,
-            Input::Row(&row(
-                json!({ "kind": "answer", "data": { "ask_id": "a1", "option_id": "o" } }),
-            )),
-        );
-        assert_eq!((s.state, s.pending_ask.is_none()), (State::Working, true));
-        let end = row(
-            json!({ "kind": "turn_end", "data": { "stop_reason": "end_turn", "usage": { "inputTokens": 8, "outputTokens": 643, "cachedReadTokens": 900, "cachedWriteTokens": 100 } } }),
-        );
-        apply(&mut s, Input::Row(&end));
-        apply(&mut s, Input::Row(&end));
-        assert_eq!(s.state, State::Waiting);
-        assert_eq!(
-            s.usage(),
-            Usage {
-                input: 16,
-                output: 1286,
-                cached: 2000,
-                cost_usd: None
-            }
-        );
-    }
-
-    #[test]
-    fn the_agent_names_the_session_and_reports_cost() {
-        let mut s = session(State::Starting);
-        apply(
-            &mut s,
-            Input::Row(&row(
-                json!({ "kind": "acp", "data": { "sessionUpdate": "session_info_update", "title": "README and notes task list" } }),
-            )),
-        );
-        apply(
-            &mut s,
-            Input::Row(&row(
-                json!({ "kind": "acp", "data": { "sessionUpdate": "usage_update", "used": 1, "size": 2, "cost": { "amount": 0.04, "currency": "USD" } } }),
-            )),
-        );
-        assert_eq!(
-            (s.state, s.title.as_str()),
-            (State::Working, "README and notes task list")
-        );
-        assert_eq!(s.usage().cost_usd, Some(0.04));
-        // ACP's cost is a total: a later one replaces it.
-        let cost = |amount: f64, meta: Value| {
-            row(
-                json!({ "kind": "acp", "data": { "sessionUpdate": "usage_update", "used": 1, "size": 2,
-                "cost": { "amount": amount, "currency": "USD" }, "_meta": meta } }),
-            )
-        };
-        apply(&mut s, Input::Row(&cost(0.25, json!({}))));
-        assert_eq!(s.usage().cost_usd, Some(0.25));
-        // Claude's adapter reports each turn's own cost: they add up.
-        apply(
-            &mut s,
-            Input::Row(&cost(0.5, json!({ "_claude/model": "opus" }))),
-        );
-        assert_eq!(s.usage().cost_usd, Some(0.75));
-        // An update that changes nothing the API shows reports no change.
-        assert!(!apply(
-            &mut s,
-            Input::Row(&row(
-                json!({ "kind": "acp", "data": { "sessionUpdate": "agent_message_chunk" } })
-            ))
-        ));
-    }
-
-    #[test]
-    fn the_machine_reports_failure_and_restarts() {
-        let mut s = session(State::Starting);
-        apply(
-            &mut s,
-            Input::Machine(&SessionState::Failed, Some("claude isn't logged in")),
-        );
-        assert_eq!(
-            (s.state, s.error.as_deref()),
-            (State::Failed, Some("claude isn't logged in"))
-        );
-        apply(&mut s, Input::Machine(&SessionState::Working, None));
-        assert_eq!(s.state, State::Failed, "failed only moves to ended");
-
-        let mut s = session(State::Asking);
-        apply(&mut s, Input::Row(&ask()));
-        apply(&mut s, Input::Machine(&SessionState::Interrupted, None));
-        assert_eq!(
-            (s.state, s.pending_ask.is_none()),
-            (State::Interrupted, true)
-        );
-        apply(
-            &mut s,
-            Input::Machine(&SessionState::Unknown("paused".into()), None),
-        );
-        assert_eq!(s.state, State::Interrupted);
-    }
-
-    #[test]
-    fn a_title_keeps_the_repos_own_case() {
-        assert_eq!(
-            repo_case("Ainkrad-sandbox src file overview", &["ainkrad-sandbox"]),
-            "ainkrad-sandbox src file overview"
-        );
-        assert_eq!(repo_case("Fix the login", &[]), "Fix the login");
-        assert_eq!(
-            repo_case("Live-pass.txt in ainkrad-sandbox", &["ainkrad-sandbox"]),
-            "live-pass.txt in ainkrad-sandbox"
-        );
-        assert_eq!(repo_case("README.md cleanup", &[]), "README.md cleanup");
-        assert_eq!(repo_case("Fix e.g. typos", &[]), "Fix e.g. typos");
-    }
-
-    #[test]
-    fn ended_is_final() {
-        let mut s = session(State::Ended);
-        for update in [
-            ask(),
-            row(json!({ "kind": "turn_end", "data": { "stop_reason": "x" } })),
-        ] {
-            apply(&mut s, Input::Row(&update));
-        }
-        apply(&mut s, Input::Machine(&SessionState::Working, None));
-        assert_eq!((s.state, s.pending_ask.is_none()), (State::Ended, true));
-    }
-
-    #[test]
-    fn actions_follow_the_state() {
-        use State::*;
-        assert!(allows(Waiting, Action::Prompt) && allows(Interrupted, Action::Prompt));
-        assert!(!allows(Working, Action::Prompt) && !allows(Starting, Action::Prompt));
-        assert!(allows(Asking, Action::Answer) && !allows(Waiting, Action::Answer));
-        assert!(allows(Working, Action::Cancel) && !allows(Waiting, Action::Cancel));
-        assert!(allows(Failed, Action::End) && !allows(Ended, Action::End));
-        assert!(!allows(Ended, Action::Mode) && !allows(Starting, Action::Diff));
-        assert!(allows(Ended, Action::Files) && !allows(Working, Action::Files));
-    }
-}
+mod tests;
