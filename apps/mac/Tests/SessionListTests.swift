@@ -236,17 +236,19 @@ struct SessionListTests {
         draft.model = "opus"
         #expect(draft.startModel(in: stores) == "opus")
         // No count until the machine says how many it runs.
-        #expect(stores.slots(of: stores.runners["on"]!) == nil)
+        #expect(stores.slots(of: [stores.runners["on"]!]) == nil)
         let roomy = Runner(
             id: "x", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 3)
-        #expect(stores.slots(of: roomy) == "3 of 3 free")
+        #expect(stores.slots(of: [roomy]) == "3 of 3 free")
         // Ready sessions give their slot up, so only running ones count.
         let busy = Runner(
             id: "r", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 2)
         stores.sessions.load([session("w", "p1", .working), session("q", "p1", .waiting), session("a", "p1", .asking)])
-        #expect(stores.slots(of: busy) == "all 2 busy, it waits")
+        #expect(stores.slots(of: [busy]) == "all 2 busy, it waits")
         stores.sessions.load([session("w", "p1", .working), session("q", "p1", .waiting)])
-        #expect(stores.slots(of: busy) == "1 of 2 free")
+        #expect(stores.slots(of: [busy]) == "1 of 2 free")
+        // "Any machine" counts over all of them.
+        #expect(stores.slots(of: [busy, roomy]) == "4 of 5 free")
         // Picking the offline machine on purpose keeps it.
         draft.runner = "off"
         #expect(draft.runner(in: stores)?.id == "off" && draft.pinned(in: stores)?.id == "off")

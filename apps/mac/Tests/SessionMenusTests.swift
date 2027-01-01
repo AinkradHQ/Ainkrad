@@ -1,6 +1,6 @@
 import Testing
 
-@testable import Ainkrad
+@testable import AinkradMac
 
 /// The mode menu and the model menu list their rows one way, whatever order and names the agent gives.
 @MainActor struct SessionMenusTests {
