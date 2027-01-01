@@ -13,7 +13,10 @@ use laravel::http::client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::meaning;
+use crate::decisions::{keep, trust};
 use crate::http::errors::problem;
+use crate::models::Level;
 use crate::settings;
 
 mod checks;
@@ -156,10 +159,38 @@ pub async fn get() -> laravel::Result<api::BrainWriter> {
         key_set: !stored.key.is_empty(),
         daily: stored.daily.unwrap_or(DAILY),
         picks: stored.picks.unwrap_or(PICKS),
+        idle: idle(&stored).await?,
         address: stored.address,
         model: stored.model,
         failed,
     })
+}
+
+/// Why no lesson is looked for right now (`suggest::pass`), as a sentence for the person: a Brain
+/// that learns nothing otherwise looks the same as one with nothing to learn. What they can fix
+/// themself comes first.
+async fn idle(stored: &Stored) -> laravel::Result<Option<String>> {
+    Ok(Some(if stored.address.is_empty() {
+        "No writer is set, so no lesson is proposed.".to_owned()
+    } else if stored.key.is_empty() && !worked().await? {
+        "The writer has no key and hasn't answered yet.".to_owned()
+    } else if trust::level(&keep::KIND).await == Level::Watch {
+        let kind = keep::KIND.title;
+        format!("“{kind}” is on Watch in Decisions, so lessons aren't proposed.")
+    } else if meaning::ready().await?.is_none() {
+        "The model that reads your sessions isn't loaded on your Core.".to_owned()
+    } else if !ready().await? {
+        let turns = stored.daily.unwrap_or(DAILY);
+        format!("The writer was given its {turns} turns for today. It goes on tomorrow.")
+    } else {
+        return Ok(None);
+    }))
+}
+
+/// Whether the writer, as it is set, has answered a turn in a way code could read.
+pub(super) async fn worked() -> laravel::Result<bool> {
+    let worked = settings::get(WORKED).await?;
+    Ok(worked.and_then(|worked| worked.as_bool()).unwrap_or(false))
 }
 
 /// Sets the writer. An empty address switches it off and forgets its key; so does a change of
@@ -248,9 +279,7 @@ pub async fn write(typed: &str, before: &str, notes: &[String]) -> laravel::Resu
         Err(failure) => Value::String(failure.why.clone()),
     };
     settings::set(FAILED, failed).await?;
-    let worked = (settings::get(WORKED).await?)
-        .and_then(|worked| worked.as_bool())
-        .unwrap_or(false);
+    let worked = worked().await?;
     match answered {
         Ok(answer) => {
             if !worked {

@@ -4192,6 +4192,7 @@ components:
         daily: { type: integer, description: "The most turns a day it is given to word a lesson" }
         picks: { type: integer, description: "The most prompts a day it picks memories for; 0: none" }
         failed: { type: string, description: "Why its last call for a lesson failed, else its last pick, each until one of its kind works" }
+        idle: { type: string, description: "Why no lesson is looked for right now, as a sentence for the person: no writer, a writer with no key that never answered, the kind on Watch, the local model not loaded, or the day's turns used up. Left out while lessons are looked for" }
       example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key_set: true, daily: 40, picks: 400 }
     TypedRest:
       type: boolean

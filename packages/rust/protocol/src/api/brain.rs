@@ -391,4 +391,7 @@ pub struct BrainWriter {
     /// Why its last call for a lesson failed, else its last pick, each until one of its kind works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// Why no lesson is looked for right now, as a sentence for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<String>,
 }
