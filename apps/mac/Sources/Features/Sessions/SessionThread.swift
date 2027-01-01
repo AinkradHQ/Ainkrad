@@ -61,7 +61,8 @@ private struct ThreadScroll: View {
                     }
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
-                            YouBubble(text: message.text, images: message.images.map(\.name), session: session)
+                            YouBubble(
+                                text: message.text, attachments: message.attachments.map(\.name), session: session)
                             PendingCaption(message: message, session: session, agent: model.agentName(session)) {
                                 model.unqueue(message, from: session.id)
                             }
@@ -165,7 +166,7 @@ private struct ThreadBlockView: View {
             let history = model.stores.histories[session.id]
             VStack(alignment: .trailing, spacing: Space.s1) {
                 YouBubble(
-                    text: text, images: history?.images[id] ?? [], checkpoint: history?.checkpoints[id],
+                    text: text, attachments: history?.attachments[id] ?? [], checkpoint: history?.checkpoints[id],
                     session: session)
                 if let memory = model.stores.memory(savedFrom: Int64(id), in: session.id) {
                     SavedCaption(memory: memory)
@@ -299,8 +300,8 @@ struct WorkingTime: View {
 /// What you wrote, on the right.
 private struct YouBubble: View {
     let text: String
-    /// The names of the images sent with it.
-    var images: [String] = []
+    /// The names of the images and files sent with it.
+    var attachments: [String] = []
     /// The snapshot of the files taken just before it: on hover, it can put them back.
     var checkpoint: String?
     let session: Session
@@ -347,8 +348,8 @@ private struct YouBubble: View {
                 .coreFont(size: MacTextSize.body)
                 .foregroundStyle(GlassInk.primary)
                 .textSelection(.enabled)
-            ForEach(Array(images.enumerated()), id: \.offset) { _, name in
-                Label(name, systemImage: "photo")
+            ForEach(Array(attachments.enumerated()), id: \.offset) { _, name in
+                Label(name, systemImage: Attachment.symbol(name))
                     .coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.secondary)
                     .lineLimit(1).truncationMode(.middle)

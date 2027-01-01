@@ -98,8 +98,8 @@ enum DebugSnapshot {
                     // `sidepanel:<tab>`: the open session's side panel on that tab (`changes`, `plan`, …).
                     case "sidepanel": if let tab = SidePanel(rawValue: value) { sessions.open(tab) }
                     case "endsession": if let id = sessions.selection { Task { await sessions.end(id) } }
-                    // `attach:<image path>`: as if the image were picked in the open panel.
-                    case "attach": sessions.attach([URL(fileURLWithPath: value)].compactMap(ImageAttachment.file))
+                    // `attach:<path>`: as if the image or file were picked in the open panel.
+                    case "attach": sessions.attach(files: [URL(fileURLWithPath: value)])
                     case "pick": projects.draft?.pickLink(value)
                     case "confirm": projects.draft?.step = .confirm
                     case "open":

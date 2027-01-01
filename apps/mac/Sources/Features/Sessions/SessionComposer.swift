@@ -43,14 +43,16 @@ struct SessionComposer: View {
                     ask: ask, project: model.stores.projects[session.projectId]?.name,
                     pick: DecisionWords.pick(for: session.id, in: model.stores.decisions.records))
             }
-            if let images = model.attachments[session.id], !images.isEmpty {
-                AttachmentStrip(images: images) { model.detach($0) }
+            let attached = model.attachments[session.id] ?? []
+            if !attached.isEmpty {
+                AttachmentStrip(attachments: attached) { model.detach($0) }
             }
             CommandSuggestions(
                 text: $model.reply, commands: timeline?.commands ?? [], files: model.files[session.id] ?? [])
             CorePromptBox(
                 running ? "Send a follow-up… it's read after the current step" : "Reply…", text: $model.editedReply,
-                busy: model.sending, sendKey: sendKey, focus: $focused, send: { Task { await model.sendReply() } }
+                busy: model.sending, sendKey: sendKey, focus: $focused, attached: !attached.isEmpty,
+                paste: model.paste, send: { Task { await model.sendReply() } }
             ) {
                 // A narrow pane cut every name to "Clau…": then the tools show only their symbols (hover names them).
                 ViewThatFits(in: .horizontal) {
@@ -80,13 +82,7 @@ struct SessionComposer: View {
         .frame(maxWidth: .infinity)
         .animation(Motion.out(Motion.ui), value: openAsk(timeline)?.id)
         .onChange(of: model.focusRequest) { _, _ in focused = true }
-        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
-            ImageAttachment.load(providers) { [model] in model.attach([$0]) }
-            return true
-        }
-        .onPasteCommand(of: [.png, .tiff, .fileURL]) { providers in
-            ImageAttachment.load(providers) { [model] in model.attach([$0]) }
-        }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: model.take)
         // The file list loads the first time an "@" is typed.
         .onChange(of: CommandSuggestions.mention(in: model.reply) != nil) { _, mentioning in
             if mentioning { Task { await model.loadFiles(session.id) } }
@@ -109,8 +105,7 @@ struct SessionComposer: View {
         } else {
             CoreToolLabel(symbol: "sparkle", title: agent)
         }
-        CoreIconButton(symbol: "paperclip", label: "Attach images") { model.attach(pickImages()) }
-            .help("Attach images to send with your message, or drop or paste them")
+        AttachButton()
         SessionModeMenu(session: session, option: timeline?.setting("mode"), compact: compact)
         if let option = timeline?.setting("model") {
             SettingMenu(

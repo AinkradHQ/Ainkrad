@@ -11,6 +11,8 @@ struct SessionDraft {
         get { prompt.text }
         set { prompt.text = newValue }
     }
+    /// The images and files that go with the first prompt.
+    var attachments: [Attachment] = []
     var project: String?
     /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?

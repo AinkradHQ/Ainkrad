@@ -60,12 +60,17 @@ struct SessionStart: View {
                         if let problem = model.problem {
                             CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
                         }
+                        if !model.draft.attachments.isEmpty {
+                            AttachmentStrip(attachments: model.draft.attachments) { model.detach($0) }
+                        }
                         CorePromptBox(
                             "Describe the task…", text: $model.draft.prompt.edited, minHeight: Self.boxHeight,
                             busy: model.sending, sendKey: sendKey, focus: $typing,
+                            attached: !model.draft.attachments.isEmpty, paste: model.paste,
                             send: { Task { await model.start() } }
                         ) {
                             AgentPicker()
+                            AttachButton()
                             AccountPicker()
                             ModePicker()
                             ModelPicker()
@@ -78,6 +83,7 @@ struct SessionStart: View {
                 .padding(.vertical, Space.s8)
                 .frame(maxWidth: .infinity)
             }
+            .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: model.take)
             .scrollIndicators(.never)
             .defaultScrollAnchor(.center)
         }
