@@ -51,7 +51,7 @@ private struct ThreadScroll: View {
                     }
                     let lastSteps = blocks.last { if case .steps = $0 { true } else { false } }?.id
                     ForEach(blocks.suffix(limit)) { block in
-                        ThreadBlockView(block: block, session: session, lastSteps: lastSteps)
+                        ThreadBlockView(block: block, session: session, lastSteps: lastSteps, newest: blocks.last?.id)
                     }
                     let waiting = model.waiting(session.id)
                     if waiting.isEmpty, session.takesPrompt, case .answer(_, let text)? = blocks.last,
@@ -159,7 +159,10 @@ private struct ThreadBlockView: View {
     let session: Session
     /// The newest steps card: it shows the session's live state.
     let lastSteps: Int?
+    /// The thread's last block: nothing came after it yet.
+    let newest: Int?
     @Environment(SessionsModel.self) private var model
+    @Environment(BrainModel.self) private var brain
 
     var body: some View {
         switch block {
@@ -171,6 +174,13 @@ private struct ThreadBlockView: View {
                     session: session)
                 if let memory = model.stores.memory(savedFrom: Int64(id), in: session.id) {
                     SavedCaption(memory: memory)
+                } else if id != newest, model.stores.memories.loaded, let asked = BrainWords.remembered(text),
+                    !brain.knows(asked.sentence, everywhere: asked.everywhere, in: session.projectId)
+                {
+                    // Once something came after it: Core saves a typed one as the turn starts.
+                    UnsavedCaption(sentence: asked.sentence) {
+                        brain.remember(asked.sentence, everywhere: asked.everywhere, from: id, of: session)
+                    }
                 }
             }
         case .answer(_, let text):
@@ -371,6 +381,25 @@ private struct SavedCaption: View {
             .coreFont(size: MacTextSize.meta)
             .foregroundStyle(GlassInk.tertiary)
             .help("New sessions are told: \(memory.body)")
+    }
+}
+
+/// Under a prompt that asked to be remembered and wasn't: Core saves such a line only from words it saw typed, so a
+/// pasted or dictated one was lost with the person and the agent each sure the other kept it (2027-01-01 walk).
+private struct UnsavedCaption: View {
+    let sentence: String
+    let save: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            Label("Not saved as a memory", systemImage: Route.brain.symbol)
+                .coreFont(size: MacTextSize.meta)
+                .foregroundStyle(GlassInk.tertiary)
+                .help("Ainkrad saves a “remember: …” line by itself only when it saw you type it, never pasted words")
+            Button("Save as Memory", action: save)
+                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                .help("Save “\(sentence)”")
+        }
     }
 }
 

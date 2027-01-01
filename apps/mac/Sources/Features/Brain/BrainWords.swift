@@ -35,6 +35,23 @@ enum BrainWords {
         }
     }
 
+    /// The sentence a prompt asks to be remembered, when it is nothing but that: "remember: …", "please remember
+    /// this: …", with "everywhere" after "remember" for every project. Core's own rule (`brain/remember.rs`), kept
+    /// here only to say under a prompt that it asked and nothing was saved.
+    static func remembered(_ prompt: String) -> (everywhere: Bool, sentence: String)? {
+        func after(_ text: Substring, _ word: String) -> Substring? {
+            text.lowercased().hasPrefix(word) ? text.dropFirst(word.count) : nil
+        }
+        let text = Substring(prompt.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard var rest = after(after(text, "please ") ?? text, "remember") else { return nil }
+        let everywhere = after(rest, " everywhere")
+        rest = everywhere ?? rest
+        guard let said = (after(rest, ":") ?? after(rest, " this:"))?.trimmingCharacters(in: .whitespaces),
+            !said.contains("\n"), !said.hasSuffix("?"), said.split(separator: " ").count >= 2
+        else { return nil }
+        return (everywhere != nil, said.hasSuffix(".") || said.hasSuffix("!") ? said : said + ".")
+    }
+
     /// "a rule", "a how-to": the kind in the add field's prompt.
     static func one(_ kind: MemoryKind?) -> String { kind.map { "a \(name($0).lowercased())" } ?? "a memory" }
 

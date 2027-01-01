@@ -163,6 +163,7 @@ final class BrainModel {
         guard let connection = connection() else { return }
         status =
             (try? await connection.call { try await $0.getBrain(query: .init(weeks: 6)).ok.body.json }) ?? status
+        await loadWriter()
     }
 
     /// Reads the writer of the Brain's suggestions.
@@ -196,6 +197,24 @@ final class BrainModel {
     func pick(_ hit: RecordHit) {
         adding = MemoryDraft(body: hit.snippet, project: hit.projectId, source: hit)
     }
+
+    /// Saves what the prompt at `seq` of `session` asked to be remembered, on the person's click: Core saves such a
+    /// line by itself only when it saw them type it.
+    func remember(_ sentence: String, everywhere: Bool, from seq: Int, of session: Session) {
+        let line = RecordHit(
+            sessionId: session.id, sessionTitle: session.title, projectId: session.projectId, seq: Int64(seq),
+            at: session.updatedAt, origin: .pasted, snippet: sentence, ranges: [])
+        confirm(MemoryDraft(body: sentence, project: everywhere ? nil : session.projectId, source: line))
+    }
+
+    /// Whether a memory for that place says `sentence` already, however it got there.
+    func knows(_ sentence: String, everywhere: Bool, in project: String) -> Bool {
+        let plain = { (body: String) in body.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".! ")) }
+        return memories.contains { $0.projectId == (everywhere ? nil : project) && plain($0.body) == plain(sentence) }
+    }
+
+    /// Why the Brain proposes nothing right now, when it doesn't: Core's reason, else its writer's last failure.
+    var notLearning: String? { writer?.idle ?? writer?.failed.map { "A call to the writer failed. \($0)" } }
 
     /// Saves the Add sheet's memory and closes the sheet.
     func confirm(_ draft: MemoryDraft) {

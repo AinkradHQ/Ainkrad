@@ -21,6 +21,7 @@ struct BrainScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s5) {
                     header
+                    if let why = model.notLearning { notLearning(why) }
                     if wide {
                         HStack(alignment: .top, spacing: Space.s4) {
                             VStack(spacing: Space.s4) {
@@ -103,6 +104,20 @@ struct BrainScreen: View {
             }
             .buttonStyle(CoreButtonStyle(.secondary, size: .large))
             .help("The notes an AI Session in \(model.placeName) gets before your first prompt")
+        }
+    }
+
+    /// A Brain that learns nothing looked the same as one with nothing to learn (2027-01-01 walk): it says why.
+    private func notLearning(_ why: String) -> some View {
+        CoreNotice(
+            symbol: "exclamationmark.triangle", title: "Not learning from your sessions", text: why, tone: .caution
+        ) {
+            Button("Open Settings") {
+                shell.settings.open(.brain)
+                if !shell.settingsOpen { shell.go(.settings) }
+            }
+            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            .help("Settings → Brain, where its writer is set")
         }
     }
 

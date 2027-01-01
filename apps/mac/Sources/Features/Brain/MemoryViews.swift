@@ -87,15 +87,20 @@ struct MemoriesIsland: View {
     private var place: String { model.place == nil ? "every project" : model.placeName }
 }
 
-/// "Add a rule for Harbor app ⏎ | Advanced…": Return saves it at once; Advanced opens the sheet.
+/// "Add a rule for Harbor app | Add | Advanced…": Return or Add saves it at once; Advanced opens the sheet.
 private struct AddRow: View {
     @Environment(BrainModel.self) private var model
     var body: some View {
         @Bindable var model = model
         HStack(alignment: .top, spacing: Space.s2) {
-            CoreTextField("", placeholder: prompt, text: $model.quick, suffix: "⏎")
+            CoreTextField("", placeholder: prompt, text: $model.quick)
                 .onSubmit { model.quickAdd() }
                 .accessibilityLabel(prompt)
+            // A "⏎" drawn in the field looked like a button and wasn't one: the pointer and VoiceOver had no Save.
+            Button("Add") { model.quickAdd() }
+                .buttonStyle(CoreButtonStyle(.prominent, size: .large))
+                .disabled(model.quick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Save it as written (⏎)")
             Button("Advanced…") {
                 model.adding = MemoryDraft(body: model.quick, kind: model.kind ?? .rule, project: model.place)
                 model.quick = ""

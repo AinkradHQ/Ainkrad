@@ -117,6 +117,21 @@ struct BrainWordsTests: BrainFixtures {
         #expect(used(4) == "Brought up with a prompt in 4 sessions.")
     }
 
+    @Test func aPromptThatOnlyAsksToRememberIsRead() {
+        // The same lines Core's own rule is checked with (`brain/remember.rs`).
+        let pnpm = BrainWords.remembered("remember: use pnpm here, never npm")
+        #expect(pnpm?.everywhere == false && pnpm?.sentence == "use pnpm here, never npm.")
+        let short = BrainWords.remembered(" Please remember everywhere this: short answers first! ")
+        #expect(short?.everywhere == true && short?.sentence == "short answers first!")
+        for task in [
+            "remember to run the tests, then fix the login", "remember: what did we decide about the queue?",
+            "remember: pnpm", "remember: use pnpm here\n\nnow fix the login redirect",
+            "fix the login and remember: use pnpm",
+        ] {
+            #expect(BrainWords.remembered(task) == nil, "\(task)")
+        }
+    }
+
     @Test func kindsHaveThePersonsNames() {
         #expect(
             MemoryKind.allCases.map(BrainWords.plural) == ["Rules", "Preferences", "How-tos", "Decisions", "Facts"])

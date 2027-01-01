@@ -75,7 +75,7 @@ struct BrainSettings: View {
             ) {
                 Button("Save", action: save).buttonStyle(CoreButtonStyle(.prominent)).disabled(!changed)
             }
-            if let failed = writer?.failed { CoreFieldError("A call to it failed. \(failed)") }
+            if let why = brain.notLearning { CoreFieldError("Not learning from your sessions. \(why)") }
         }
         .settingsCard("writer")
         // Until Core says how it is set.
