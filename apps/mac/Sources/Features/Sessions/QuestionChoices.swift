@@ -5,20 +5,31 @@ import SwiftUI
 /// The numbered options an agent's last message offers ("Which would you like? 1. … 2. …"), so they can be picked
 /// with one click: the agent asks in plain text, and the walk had nothing to press (2026-12-25).
 enum QuestionChoices {
-    /// The options, in order, when the message asks a question and lists two to six numbered lines; nil otherwise.
+    /// The options, in order, when the message asks a question and then lists two to six numbered lines; nil
+    /// otherwise.
     static func parse(_ text: String) -> [String]? {
-        guard text.contains("?") else { return nil }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
         var options: [String] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard let option = numbered(trimmed, expecting: options.count + 1) else {
+        var span = 0..<0
+        for (index, line) in lines.enumerated() {
+            guard let option = numbered(line, expecting: options.count + 1) else {
                 // Only one run of numbers counts: a later list starts over.
-                if !options.isEmpty, numbered(trimmed, expecting: 1) != nil { options = [] }
+                if !options.isEmpty, numbered(line, expecting: 1) != nil { options = [] }
                 continue
             }
+            span = (options.isEmpty ? index : span.lowerBound)..<(index + 1)
             options.append(option)
         }
-        return (2...6).contains(options.count) ? options : nil
+        guard (2...6).contains(options.count) else { return nil }
+        // The question leads into its options, and nothing is asked after them. A numbered list above a question
+        // ("1. … 2. … 3. … Should I make these three fixes?") is what the question is about, not what to answer with:
+        // picking one sent a finding back as the answer (2027-01-01 walk).
+        let lead = lines[..<span.lowerBound].last { !$0.isEmpty }
+        guard lead?.contains("?") == true, !lines[span.upperBound...].contains(where: { $0.contains("?") }) else {
+            return nil
+        }
+        return options
     }
 
     /// "2. Keep both" or "2) **Keep both**" read as option 2, without its markdown emphasis.

@@ -8,9 +8,9 @@ import Testing
 
 /// Pictures of the small session pieces that have no screen test of their own: the note on a session that works long,
 /// what an agent without modes says in place of a mode menu, a filled island's list where it goes on, and the rows and
-/// the note of sessions that need you (asks, blocked, failed) beside one that works and one that is ready. At 640, 900
-/// and 1400, night and day, over the wallpaper, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is
-/// skipped.
+/// the note of sessions that need you (asks, blocked, failed) beside one that works and one that is ready; and a
+/// request to edit and to run a command beside the bell's panel. At 640, 900 and 1400, night and day, over the
+/// wallpaper, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is skipped.
 @MainActor
 struct SessionPiecesShotsTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
@@ -92,11 +92,58 @@ struct SessionPiecesShotsTests {
         stores.sessions.load([working])
         let report = "Moved the deploy steps into one script.\\n\\nChecked: the rehearsal passes on staging."
         let data = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\#(report)"}}"#
-        let row = #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"acp","data":\#(data)}"#
+        stores.histories.load("s1", rows: [try row("acp", data)])
+        return SessionsModel(stores: stores, defaults: Scratch().defaults, remembers: false) { nil }
+    }
+
+    private func row(_ kind: String, _ data: String) throws -> SessionUpdateRow {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        stores.histories.load("s1", rows: [try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))])
-        return SessionsModel(stores: stores, defaults: Scratch().defaults, remembers: false) { nil }
+        let row = #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"\#(kind)","data":\#(data)}"#
+        return try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))
+    }
+
+    /// The open request for `call` (an ACP tool call), with the three answers an agent offers.
+    private func ask(_ call: String) throws -> SessionTimeline.Ask {
+        let options = [
+            ("n", "Reject", "reject_once"), ("a", "Always allow", "allow_always"), ("y", "Allow", "allow_once"),
+        ]
+        .map { #"{"option_id":"\#($0.0)","name":"\#($0.1)","kind":"\#($0.2)"}"# }.joined(separator: ",")
+        let data = #"{"ask_id":"a1","tool_call":\#(call),"options":[\#(options)]}"#
+        return try #require(SessionTimeline(rows: [try row("ask", data)]).openAsk)
+    }
+
+    /// An edit with a long line among more lines than the card shows, and a command longer than a row: nothing may
+    /// be cut.
+    private func requests() throws -> some View {
+        let old = (1...12).map { "const step\($0) = load(\($0))" }.joined(separator: "\\n")
+        let long =
+            "const to = isLocalPath(next) && !next.startsWith('//') && allowed.includes(new URL(next, origin).pathname)"
+            + " ? next : '/'"
+        let new = (1...12).map { $0 == 2 ? long : "const step\($0) = load(\($0 > 9 ? $0 + 1 : $0))" }
+            .joined(separator: "\\n")
+        let path = "/work/s1/lanterna-api/src/auth/redirect.ts"
+        let edit =
+            #"{"toolCallId":"t1","title":"Edit \#(path)","kind":"edit","content":[{"type":"diff","path":"\#(path)","oldText":"\#(old)","newText":"\#(new)"}]}"#
+        let command =
+            "cd packages/app && pnpm install --frozen-lockfile && pnpm test --filter onboarding --reporter dot"
+        let run = #"{"toolCallId":"t2","title":"\#(command)","kind":"execute","rawInput":{"command":"\#(command)"}}"#
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.asks = [
+            ShellItem(
+                id: "s1", title: "Wants to run \(command)", detail: "Lanterna · Claude Code · studio-mac",
+                answerable: true),
+            ShellItem(
+                id: "s2", title: "Blocked: its account is at its usage limit", detail: "Lanterna · Codex · studio-mac"),
+        ]
+        let (editing, running) = (try ask(edit), try ask(run))
+        return VStack(alignment: .leading, spacing: Space.s4) {
+            AskDock(ask: editing, project: "Lanterna")
+            AskDock(ask: running, project: "Lanterna")
+            BellGlance().environment(shell)
+        }
+        .padding(Space.s4)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func draw(_ name: String, width: CGFloat, night: Bool, _ content: some View) async throws {
@@ -129,6 +176,7 @@ struct SessionPiecesShotsTests {
         for night in [true, false] {
             for width: CGFloat in [640, 900, 1400] {
                 try await draw("session-pieces", width: width, night: night, pieces)
+                try await draw("session-requests", width: width, night: night, try requests())
                 let sheet = PullRequestSheet(
                     session: working, ask: PullRequestAsk(session: "s1", branch: "chore/deploy"))
                 try await draw("pull-request-sheet", width: width, night: night, sheet)

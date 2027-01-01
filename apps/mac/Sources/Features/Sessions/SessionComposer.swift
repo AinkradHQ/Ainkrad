@@ -122,8 +122,12 @@ struct SessionComposer: View {
         }
     }
 
+    /// The request to show: the open one, until it is answered here.
     private func openAsk(_ timeline: SessionTimeline?) -> SessionTimeline.Ask? {
-        session.pendingAsk == nil ? nil : timeline?.openAsk
+        guard session.pendingAsk != nil, let ask = timeline?.openAsk, !model.answered.contains(ask.id) else {
+            return nil
+        }
+        return ask
     }
 }
 

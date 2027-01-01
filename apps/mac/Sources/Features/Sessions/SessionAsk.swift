@@ -3,9 +3,12 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
-/// The tallest a plan to approve or an edit grows inside the ask before it scrolls.
+/// The tallest a plan to approve or an edit grows inside the ask before it scrolls; an edit opened to read whole.
 private let askPlanHeight: CGFloat = 320
 private let askDiffHeight: CGFloat = 180
+private let askDiffOpenHeight: CGFloat = 480
+/// An edit of more lines than fit in `askDiffHeight` offers "Show All".
+private let askDiffLines = 10
 
 /// A permission request, docked on the box (the AI Sessions mockup): an icon and a question ("Run a command?"), what it
 /// is for, the command, edits or plan itself, then one row of equal buttons, Deny on the left and Allow once on the
@@ -51,7 +54,9 @@ struct AskDock: View {
         .padding(Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .coreWell(active: true)
-        .transition(.opacity.combined(with: .offset(y: Space.s2)))
+        // It comes in softly and leaves at once: fading out, it lay over the steps that followed and neither could
+        // be read (2027-01-01 walk).
+        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: Space.s2)), removal: .identity))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(question)
     }
@@ -126,10 +131,7 @@ struct AskDock: View {
             .padding(Space.s3)
             .coreWell(radius: Radius.control)
         }
-        ForEach(Array(ask.diffs.enumerated()), id: \.offset) { _, diff in
-            Text(diff.path).coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.secondary)
-            CoreDiffView(DiffLine.lines(old: diff.oldText, new: diff.newText), maxHeight: askDiffHeight)
-        }
+        ForEach(Array(ask.diffs.enumerated()), id: \.offset) { _, diff in AskDiff(diff: diff) }
         if ask.diffs.isEmpty, ask.command == nil, !ask.paths.isEmpty {
             Text(ask.paths.joined(separator: ", ")).coreFont(size: MacTextSize.detail)
                 .foregroundStyle(GlassInk.secondary).lineLimit(2).truncationMode(.middle)
@@ -153,7 +155,10 @@ struct AskDock: View {
     private var detail: String? {
         if ask.kind == .switchMode { return "To change it, say what to change in the box and send: it plans again." }
         let title = ask.title.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty, title != ask.command, ask.kind != nil, ask.kind != .other else { return nil }
+        // An edit's file is named once, over its lines: the title said it again ("Edit src/a.ts").
+        guard !title.isEmpty, title != ask.command, ask.diffs.isEmpty, ask.kind != nil, ask.kind != .other else {
+            return nil
+        }
         return title
     }
 
@@ -198,6 +203,31 @@ struct AskDock: View {
         case .rejectAlways: "Always deny"
         case .other: option.name
         }
+    }
+}
+
+/// One edit of a request: its file once, how much changes, then the lines, wrapped so none is cut at the edge. A
+/// long one opens to be read whole: half of a 24-line edit sat in a small box inside the thread (2027-01-01 walk).
+private struct AskDiff: View {
+    let diff: SessionTimeline.FileDiff
+    @State private var open = false
+
+    var body: some View {
+        let lines = DiffLine.lines(old: diff.oldText, new: diff.newText)
+        HStack(spacing: Space.s2) {
+            Text(diff.path).coreFont(size: MacTextSize.meta, weight: .medium).foregroundStyle(GlassInk.secondary)
+                .lineLimit(1).truncationMode(.head).help(diff.path)
+            let counts = DiffLine.counts(lines)
+            Text("+\(counts.added) −\(counts.removed)")
+                .coreFont(size: MacTextSize.meta).monospacedDigit().foregroundStyle(GlassInk.tertiary).fixedSize()
+            Spacer(minLength: 0)
+            if lines.count > askDiffLines {
+                Button(open ? "Show Less" : "Show All") { open.toggle() }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .help(open ? "Back to a few lines" : "Show the whole edit")
+            }
+        }
+        CoreDiffView(lines, maxHeight: open ? askDiffOpenHeight : askDiffHeight, wraps: true)
     }
 }
 

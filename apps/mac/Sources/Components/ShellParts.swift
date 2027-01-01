@@ -47,12 +47,14 @@ struct EmptyLine: View {
 /// An item's name over its detail, one line each.
 struct ItemLabel: View {
     let item: ShellItem
+    /// The most lines the title takes: more than one where what it says must be read whole (the bell).
+    var titleLines = 1
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(item.title).coreFont(size: MacTextSize.body, weight: .medium)
-            Text(item.detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            Text(item.title).coreFont(size: MacTextSize.body, weight: .medium).lineLimit(titleLines)
+                .multilineTextAlignment(.leading)
+            Text(item.detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary).lineLimit(1)
         }
-        .lineLimit(1)
     }
 }
 

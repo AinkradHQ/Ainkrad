@@ -21,6 +21,26 @@ struct QuestionChoicesTests {
         #expect(QuestionChoices.parse("Want this?\n1. Yes") == nil)
     }
 
+    /// A numbered list is what to answer with only when the question leads into it.
+    @Test func aListTheQuestionIsAboutIsNotAChoice() {
+        let review = """
+            I found three things:
+
+            1. The token is logged
+            2. The retry never stops
+            3. A test is skipped
+
+            Should I make these three fixes on the PR branch?
+            """
+        #expect(QuestionChoices.parse(review) == nil)
+        #expect(QuestionChoices.parse("Is it done? Yes.\n\nWhat changed:\n1. Added shout\n2. Added tests") == nil)
+        #expect(QuestionChoices.parse("Which one?\n1. Keep both\n2. Keep mine\nOr should I stop?") == nil)
+        #expect(
+            QuestionChoices.parse("Which one?\n\n1. Keep both\n2. Keep mine\n\nSay which.") == [
+                "Keep both", "Keep mine",
+            ])
+    }
+
     @MainActor @Test func aPickedChoiceGoesOutWithoutTheDraftOrItsImages() async throws {
         let core = GatedCore()
         let connection = CoreConnection(

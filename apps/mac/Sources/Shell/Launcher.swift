@@ -67,7 +67,7 @@ enum Launcher {
                 keywords: ["screen", "open"], target: .route(route))
         }
         // What needs an answer first, then every command, with its keys: anything the app does is a few letters away.
-        for ask in shell.asks ?? [] {
+        for ask in shell.asks ?? [] where ask.answerable {
             all.append(
                 LauncherEntry(
                     id: "do.allow.\(ask.id)", title: "Allow once: \(ask.title)", symbol: "bubble.left", group: .act,

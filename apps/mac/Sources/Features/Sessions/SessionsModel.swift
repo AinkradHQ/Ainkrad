@@ -279,6 +279,10 @@ final class SessionsModel {
         }
     }
 
+    /// The requests just answered here: their card leaves at the click, and comes back if the answer didn't go out.
+    /// It stayed, dimmed and with live-looking buttons, until Core said so (2027-01-01 walk).
+    private(set) var answered: Set<String> = []
+
     /// Switches the open session's mode (an id the agent offered). It stays in that session: the mode new sessions
     /// start in is Settings' alone (one session switched to Auto made every later one start in Auto, 2027-01-01 walk).
     func setMode(_ mode: String) async {
@@ -360,12 +364,15 @@ final class SessionsModel {
     @discardableResult
     func answer(_ askID: String, option: String, of session: String? = nil) async -> Bool {
         guard let id = session ?? selection else { return false }
-        return await send { core throws(CoreError) in
+        answered.insert(askID)
+        let sent = await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.answerSession(path: .init(id: id), body: .json(.init(askId: askID, optionId: option)))
                     .accepted
             }
         }
+        if !sent { answered.remove(askID) }
+        return sent
     }
 
     /// Tries the open session's last message again. A failed session can't take another, so it starts a new one
@@ -398,7 +405,7 @@ final class SessionsModel {
         if selection != id { await edit(id, .init(archived: true)) }
     }
 
-    /// Answers a session's open question from outside its window (the bell): allow once, or reject once. Returns why
+    /// Answers a session's open request from outside its window (the bell): allow once, or deny once. Returns why
     /// it failed, if it did.
     func answerFromBell(_ id: String, allow: Bool) async -> String? {
         guard let ask = stores.sessions[id]?.pendingAsk else { return "It no longer asks anything." }
@@ -407,6 +414,7 @@ final class SessionsModel {
             ask.options.first { $0.kind == wanted }
             ?? (allow ? ask.options.first : ask.options.last)
         guard let option, let connection = connection() else { return "This Mac isn't connected to a Core yet." }
+        answered.insert(ask.askId)
         do {
             _ = try await connection.call { core in
                 try await core.answerSession(
@@ -415,6 +423,7 @@ final class SessionsModel {
             }
             return nil
         } catch {
+            answered.remove(ask.askId)
             return error.line
         }
     }
@@ -438,28 +447,6 @@ final class SessionsModel {
         }
         // A failed read leaves it unloaded, so the next "@" tries again.
         files[id] = listed
-    }
-
-    /// Puts a session's files back as a checkpoint holds them, then reads the changes again.
-    func rewind(_ id: String, to checkpoint: String) async {
-        await send { core throws(CoreError) in
-            _ = try await core.call {
-                try await $0.rewindSession(path: .init(id: id), body: .json(.init(checkpoint: checkpoint))).noContent
-            }
-            self.showToast(ToastItem("Files put back as they were before that message"))
-        }
-        await loadChanges(id)
-    }
-
-    /// Takes one hunk of a session's changes back (in `repo`, across repos), then reads the changes again.
-    func revert(_ id: String, patch: String, repo: String? = nil) async {
-        await send { core throws(CoreError) in
-            _ = try await core.call {
-                try await $0.revertSessionHunk(path: .init(id: id), body: .json(.init(repo: repo, patch: patch)))
-                    .noContent
-            }
-        }
-        await loadChanges(id)
     }
 
     /// The session whose branch is being pushed for a pull request.

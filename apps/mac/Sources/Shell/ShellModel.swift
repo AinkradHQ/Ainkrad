@@ -8,6 +8,9 @@ struct ShellItem: Identifiable, Equatable, Sendable {
     let title: String
     /// The quiet second line: "Harbor · claude · studio".
     let detail: String
+    /// A permission request that can be answered where it is listed: the bell's Deny and Allow once, the launcher's
+    /// Allow once. A question, a plan, a blocked or failed session and failed checks are opened instead.
+    var answerable = false
 }
 
 /// The Core link as the top bar's Core icon shows it.
@@ -420,7 +423,7 @@ final class ShellModel {
                 if let problem = await answerAsk?(id, allow) {
                     toast = ToastItem(problem, kind: .info)
                 } else {
-                    say(allow ? "Allowed once" : "Rejected")
+                    say(allow ? "Allowed once" : "Denied")
                 }
             }
         case .openSession(let id):
