@@ -100,14 +100,22 @@ impl Session {
     pub(super) async fn command(&mut self, command: Command) {
         match command {
             Command::Prompt(turn) => self.queued.push_back(turn),
-            Command::Answer { ask_id, option_id } => {
+            Command::Answer {
+                ask_id,
+                option_id,
+                rule,
+            } => {
                 let Some(id) = self.asks.remove(&ask_id) else {
                     tracing::warn!(session = %self.id, "skipped an answer to an ask that isn't open");
                     return;
                 };
                 let outcome = json!({ "outcome": "selected", "optionId": option_id });
                 self.reply(id, json!({ "outcome": outcome })).await;
-                self.emit(Update::Answer { ask_id, option_id });
+                self.emit(Update::Answer {
+                    ask_id,
+                    option_id,
+                    rule,
+                });
                 self.set_state(SessionState::Working);
             }
             Command::Cancel => {
@@ -199,8 +207,12 @@ impl Session {
                 let mut tool_call = msg["params"]["toolCall"].clone();
                 // Read from the step as the agent sent it, before its paths are shortened.
                 let edits_inside = readonly::edits_inside(&tool_call, &self.root);
-                self.redactor.json(&mut tool_call);
-                relative(&mut tool_call, &self.root);
+                let runs_inside = readonly::runs_inside(&tool_call, &self.root);
+                let mut parts = json!(readonly::parts(&tool_call, &self.root));
+                for shown in [&mut tool_call, &mut parts] {
+                    self.redactor.json(shown);
+                    relative(shown, &self.root);
+                }
                 let options = msg["params"]["options"]
                     .as_array()
                     .into_iter()
@@ -217,6 +229,9 @@ impl Session {
                     tool_call,
                     options,
                     edits_inside,
+                    runs_inside,
+                    parts: serde_json::from_value(parts).unwrap_or_default(),
+                    always: None,
                 }));
                 // What hello reports: Core keeps the open question only for `asking`.
                 self.set_state(SessionState::Asking);

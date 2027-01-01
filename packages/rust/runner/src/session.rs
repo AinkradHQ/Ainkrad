@@ -62,6 +62,8 @@ enum Command {
     Answer {
         ask_id: String,
         option_id: String,
+        /// The kind of the person's own rule that answered it.
+        rule: Option<String>,
     },
     Cancel,
     Mode(String),
@@ -165,7 +167,15 @@ impl Sessions {
                 session_id,
                 ask_id,
                 option_id,
-            } => self.send(&session_id, Command::Answer { ask_id, option_id }),
+                rule,
+            } => self.send(
+                &session_id,
+                Command::Answer {
+                    ask_id,
+                    option_id,
+                    rule,
+                },
+            ),
             Down::SessionCancel { session_id } => self.send(&session_id, Command::Cancel),
             Down::SessionTell { session_id, text } => {
                 self.shared.tell(session_id.as_str(), text);

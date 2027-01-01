@@ -4,6 +4,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use ainkrad_protocol::api::AskPart;
 use serde_json::Value;
 
 mod command;
@@ -38,6 +39,31 @@ pub(super) fn only_reads(tool_call: &Value, root: &str) -> bool {
                     .is_some_and(|command| command::only_reads(command, root, root.join(cwd)))
         }
         _ => false,
+    }
+}
+
+/// A command's request: whether it is given `root` (or a folder in it) to run in, or none.
+pub(super) fn runs_inside(tool_call: &Value, root: &str) -> bool {
+    let root = Path::new(root);
+    let cwd = tool_call["rawInput"]["cwd"].as_str().unwrap_or_default();
+    tool_call["kind"] == "execute" && inside(cwd, root, root)
+}
+
+/// The commands a command's request runs, when there are several: each with whether it only
+/// reads inside `root`. Empty for a single command, and for one the shell would read more into.
+pub(super) fn parts(tool_call: &Value, root: &str) -> Vec<AskPart> {
+    let root = Path::new(root);
+    let input = &tool_call["rawInput"];
+    let cwd = root.join(input["cwd"].as_str().unwrap_or_default());
+    let parts = (input["command"].as_str())
+        .filter(|_| tool_call["kind"] == "execute")
+        .and_then(|command| command::read_parts(command, root, cwd))
+        .unwrap_or_default();
+    match parts.len() {
+        0 | 1 => Vec::new(),
+        _ => (parts.into_iter())
+            .map(|(command, reads)| AskPart { command, reads })
+            .collect(),
     }
 }
 
@@ -256,13 +282,43 @@ fn inside(path: &str, root: &Path, cwd: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{edits_inside, only_reads};
+    use super::{edits_inside, only_reads, parts, runs_inside};
     use serde_json::json;
 
     const ROOT: &str = "/s/work/ses_1/";
 
     fn shell(command: &str) -> serde_json::Value {
         json!({ "kind": "execute", "rawInput": { "command": command } })
+    }
+
+    #[test]
+    fn a_bundle_names_its_parts_and_a_command_says_where_it_runs() {
+        let bundle = "git status; git switch -c fix/a && cd /etc && ls; cat 'a b.txt' | grep x";
+        let named: Vec<(String, bool)> = (parts(&shell(bundle), ROOT).into_iter())
+            .map(|part| (part.command, part.reads))
+            .collect();
+        let part = |command: &str, reads| (command.to_owned(), reads);
+        assert_eq!(
+            named,
+            [
+                part("git status", true),
+                part("git switch -c fix/a", false),
+                part("cd /etc", false),
+                // After a `cd` out of the folder, a look is a look elsewhere.
+                part("ls", false),
+                part("cat a b.txt", false),
+                part("grep x", false),
+            ]
+        );
+        // One command has no parts to name, and neither has one a shell reads more into.
+        assert!(parts(&shell("git push origin main"), ROOT).is_empty());
+        assert!(parts(&shell("git status; echo $(id) > x"), ROOT).is_empty());
+
+        assert!(runs_inside(&shell("git push"), ROOT));
+        let at = |cwd: &str| json!({ "kind": "execute", "rawInput": { "command": "git push", "cwd": cwd } });
+        assert!(runs_inside(&at("/s/work/ses_1/web"), ROOT));
+        assert!(!runs_inside(&at("/s/work/other"), ROOT));
+        assert!(!runs_inside(&json!({ "kind": "edit" }), ROOT));
     }
 
     #[test]

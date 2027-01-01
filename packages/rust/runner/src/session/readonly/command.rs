@@ -7,31 +7,37 @@ use super::inside;
 
 /// `git status && ls -la | grep x`: every part a read-only program, every path in `root`.
 pub(super) fn only_reads(command: &str, root: &Path, cwd: PathBuf) -> bool {
+    read_parts(command, root, cwd).is_some_and(|parts| parts.iter().all(|(_, reads)| *reads))
+}
+
+/// The command's parts in order, each with whether it only reads inside `root`. `None` when the
+/// shell would do more than run them, or they change folder too often to follow.
+pub(super) fn read_parts(command: &str, root: &Path, cwd: PathBuf) -> Option<Vec<(String, bool)>> {
     // ponytail: a short allow-list; anything it doesn't know asks, as before.
     // Dropping errors, or sending them where the output goes, writes nothing.
     let command = command.replace("2>/dev/null", "").replace("2>&1", "");
-    let Some(parts) = parts(&command) else {
-        return false;
-    };
+    let parts = parts(&command)?;
     // Where each part may run: a `cd` might fail, or run in a pipe's subshell, so the folders
     // before it stay possible too.
     let mut cwds = vec![cwd];
+    // A `cd` may have left `root`: nothing after it is a look inside, whatever it names.
+    let mut left = false;
+    let mut read = Vec::new();
     for part in &parts {
         let words: Vec<&str> = part.iter().map(String::as_str).collect();
         let (program, args) = match words.as_slice() {
             [] => continue,
             // `cd -` goes back to where the shell was before: unknown here.
             ["cd", to] if !to.starts_with('-') => {
-                if !cwds.iter().all(|cwd| inside(to, root, cwd)) {
-                    return false;
-                }
+                left |= !cwds.iter().all(|cwd| inside(to, root, cwd));
+                read.push((part.join(" "), !left));
                 let moved: Vec<PathBuf> = cwds.iter().map(|cwd| cwd.join(to)).collect();
                 cwds.extend(moved);
                 cwds.sort();
                 cwds.dedup();
                 // ponytail: many `cd`s ask instead of tracking every folder they could leave.
                 if cwds.len() > 16 {
-                    return false;
+                    return None;
                 }
                 continue;
             }
@@ -47,11 +53,10 @@ pub(super) fn only_reads(command: &str, root: &Path, cwd: PathBuf) -> bool {
         // the flags that read one.
         let reads_inside =
             |cwd: &PathBuf| program == "gh" || args.iter().all(|arg| arg_inside(arg, root, cwd));
-        if !part_only_reads(program, args) || !cwds.iter().all(reads_inside) {
-            return false;
-        }
+        let reads = !left && part_only_reads(program, args) && cwds.iter().all(reads_inside);
+        read.push((part.join(" "), reads));
     }
-    true
+    Some(read)
 }
 
 /// The command's parts (what `|`, `;` and `&` separate), each as its words with their quotes

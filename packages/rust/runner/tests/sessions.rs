@@ -146,26 +146,26 @@ async fn answers_let_the_turn_go_on() {
     let mut machine = machine(4);
     let (id, frame) = start("claude", "Fix it");
     machine.sessions.handle(frame);
-    let answer = |ask_id: String| Down::SessionAnswer {
+    let answer = |ask_id: String, rule: Option<&str>| Down::SessionAnswer {
         session_id: id.clone(),
         ask_id,
         option_id: "allow".into(),
+        rule: rule.map(str::to_owned),
     };
 
     let first = next_ask(&mut machine).await;
-    machine.sessions.handle(Down::SessionAnswer {
-        session_id: id.clone(),
-        ask_id: "nope".into(),
-        option_id: "allow".into(),
-    });
-    machine.sessions.handle(answer(first.clone()));
+    machine.sessions.handle(answer("nope".into(), None));
+    machine.sessions.handle(answer(first.clone(), None));
     let second = next_ask(&mut machine).await;
     assert_ne!(first, second);
-    machine.sessions.handle(answer(second.clone()));
+    // Answered by the person's own rule: the row says which.
+    machine
+        .sessions
+        .handle(answer(second.clone(), Some("cargo test")));
 
     let rest = machine.turn().await;
     assert!(
-        matches!(&rest[0].update, Update::Answer { ask_id, option_id } if *ask_id == second && option_id == "allow")
+        matches!(&rest[0].update, Update::Answer { ask_id, option_id, rule } if *ask_id == second && option_id == "allow" && rule.as_deref() == Some("cargo test"))
     );
     assert!(
         matches!(&rest.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn")
