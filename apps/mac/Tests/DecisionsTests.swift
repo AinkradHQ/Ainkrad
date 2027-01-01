@@ -17,10 +17,16 @@ extension DecisionFixtures {
         [
             Candidate(
                 id: "m1", label: "build-box",
-                scores: [.init(name: "free_slots", value: 3), .init(name: "ran_project", value: 1)]),
+                scores: [
+                    .init(name: "has_memory", value: 1), .init(name: "free_slots", value: 3),
+                    .init(name: "ran_project", value: 1),
+                ]),
             Candidate(
                 id: "m2", label: "studio-mac",
-                scores: [.init(name: "free_slots", value: 1), .init(name: "ran_project", value: 1)]),
+                scores: [
+                    .init(name: "has_memory", value: 0), .init(name: "free_slots", value: 1),
+                    .init(name: "ran_project", value: 1),
+                ]),
             Candidate(id: "m3", label: "lab-pi", rejected: "It is offline"),
         ]
     }
@@ -132,6 +138,7 @@ struct DecisionWordsTests: DecisionFixtures {
         #expect(DecisionWords.notes(made)[0] == "3 options, 1 ruled out")
         #expect(String(DecisionWords.line(made, subject: "Fix it").characters) == "Ran Fix it on build-box")
         #expect(DecisionWords.note(machines[0], kind: made.kind) == "3 free slots · ran this project")
+        #expect(DecisionWords.note(machines[1], kind: made.kind) == "short of memory · 1 free slot · ran this project")
         #expect(DecisionWords.note(accounts[1], kind: DecisionWords.account) == "Number 2 in your order")
         #expect(DecisionWords.note(machines[2], kind: made.kind) == "It is offline")
     }

@@ -118,7 +118,11 @@ async fn a_new_session_records_its_machine_and_account_at_watch(app: Application
     let of = |id: &str| candidates.iter().find(|c| c["id"] == id).unwrap().clone();
     assert_eq!(
         of(&runner)["scores"],
-        json!([{ "name": "free_slots", "value": 1 }, { "name": "ran_project", "value": 0 }])
+        json!([
+            { "name": "has_memory", "value": 1 },
+            { "name": "free_slots", "value": 1 },
+            { "name": "ran_project", "value": 0 }
+        ])
     );
     assert_eq!(of(&offline)["rejected"], "It is offline");
     assert!(made.get("facts").is_none(), "facts stay in Core");

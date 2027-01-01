@@ -343,6 +343,7 @@ enum DecisionWords {
             switch (kind, score.name) {
             case (machine, "free_slots"): score.value == 1 ? "1 free slot" : "\(score.value) free slots"
             case (machine, "ran_project"): score.value == 1 ? "ran this project" : nil
+            case (machine, "has_memory"): score.value == 1 ? nil : "short of memory"
             case (account, "priority"): "Number \(-score.value) in your order"
             case (model, "fit"):
                 ["Fastest", "Balanced", "Strongest", "Fits a small task"][Int(min(max(score.value, 0), 3))]
