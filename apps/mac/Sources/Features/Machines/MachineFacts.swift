@@ -240,6 +240,19 @@ enum MachineFacts {
         runner.memoryMb.map { "\(max(1, Int((Double($0) / 1024).rounded()))) GB" }
     }
 
+    /// What the machine has left right now, like "0.6 GB" or "5 GB", while it is online and says so.
+    static func freeMemory(_ runner: Runner) -> String? {
+        guard runner.online, let mb = runner.freeMemoryMb else { return nil }
+        let gb = Double(mb) / 1024
+        return gb < 2 ? String(format: "%.1f GB", gb) : "\(Int(gb.rounded())) GB"
+    }
+
+    /// "Low on memory: 0.6 GB free", while the machine itself says it is short of memory.
+    static func shortOfMemory(_ runner: Runner) -> String? {
+        guard runner.online, runner.lowMemory == true else { return nil }
+        return "Low on memory" + (freeMemory(runner).map { ": \($0) free" } ?? "")
+    }
+
     /// Under 2 GB (the runner's `SMALL_MEMORY_MB`) AI Sessions crawl: a 1 GB server swapped for 12 minutes.
     static func lowMemory(_ runner: Runner) -> Bool { runner.memoryMb.map { $0 < 2048 } ?? false }
 

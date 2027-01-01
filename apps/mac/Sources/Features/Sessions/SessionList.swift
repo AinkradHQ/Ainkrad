@@ -44,9 +44,10 @@ struct SessionList: Equatable {
     ///   - projects: every project, in the order their groups show.
     ///   - query: words to find in a session's title or its project's name; blank finds all.
     ///   - project: only this project's sessions, or every project's when nil.
+    ///   - needing: sessions that need a look though they ask nothing (`SessionGuard`); they join "Needs you".
     init(
-        sessions: [Session], projects: [Project], query: String = "", project: String? = nil, now: Date = .now,
-        calendar: Calendar = .current
+        sessions: [Session], projects: [Project], query: String = "", project: String? = nil,
+        needing: Set<String> = [], now: Date = .now, calendar: Calendar = .current
     ) {
         let names = Dictionary(projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let words = query.split(whereSeparator: \.isWhitespace)
@@ -56,7 +57,8 @@ struct SessionList: Equatable {
             return words.allSatisfy { text.localizedStandardContains($0) }
         }
 
-        let waiting = shown.filter(\.needsYou)
+        let needsYou = { (session: Session) in session.needsYou || needing.contains(session.id) }
+        let waiting = shown.filter(needsYou)
         var groups: [Group] = []
         if !waiting.isEmpty {
             groups.append(
@@ -64,7 +66,7 @@ struct SessionList: Equatable {
                     id: "needs-you", kind: .needsYou, title: "Needs you", working: 0,
                     buckets: [Bucket(age: .today, sessions: waiting)]))
         }
-        let rest = Dictionary(grouping: shown.filter { !$0.needsYou }, by: \.projectId)
+        let rest = Dictionary(grouping: shown.filter { !needsYou($0) }, by: \.projectId)
         // Known projects in their order, then sessions whose project this Mac hasn't loaded (or that was deleted).
         let ids = projects.map(\.id).filter { rest[$0] != nil } + rest.keys.filter { names[$0] == nil }.sorted()
         for id in ids {

@@ -70,6 +70,7 @@ private struct ThreadScroll: View {
                         }
                     }
                     if session.state.isRunning && waiting.isEmpty { WorkingLine() }
+                    if let note = model.guardNote(session) { SessionGuardNotice(note: note, session: session) }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
                 .frame(maxWidth: SessionStart.width, alignment: .leading)

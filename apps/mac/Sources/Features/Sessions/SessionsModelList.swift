@@ -11,7 +11,8 @@ extension SessionsModel {
         let sessions = query.isEmpty ? stores.sessions.records.filter { $0.archived != true } : stores.sessions.records
         return SessionList(
             sessions: sessions, projects: stores.projects.records, query: query,
-            project: projectFilter, now: now)
+            project: projectFilter, needing: Set(sessions.filter { guardNote($0, now: now) != nil }.map(\.id)),
+            now: now)
     }
 
     /// The messages still waiting: those the thread doesn't show yet.

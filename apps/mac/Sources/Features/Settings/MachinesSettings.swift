@@ -116,14 +116,14 @@ private struct SlotsRow: View {
                         noun: "AI Sessions at once on \(runner.name)")
                 }
             }
-            if let problem = problem ?? tooMany(total) {
+            if let problem = problem ?? MachineFacts.shortOfMemory(runner) ?? tooMany(total) {
                 Text(verbatim: problem).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.amberInk)
                     .padding(.leading, Space.s8 + Space.s3)
                     .padding(.bottom, Space.s2)
                     .transition(.opacity)
             }
         }
-        .animation(Motion.out(Motion.hover), value: problem ?? tooMany(total))
+        .animation(Motion.out(Motion.hover), value: problem ?? MachineFacts.shortOfMemory(runner) ?? tooMany(total))
         // The machine took the new count: what it says is the truth again.
         .onChange(of: runner.slots) { asked = nil }
     }

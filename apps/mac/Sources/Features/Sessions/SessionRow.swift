@@ -62,7 +62,8 @@ struct SessionRow: View {
         if inNeedsYou {
             // The project in the caution tone, then what it asks: the reason to open it, before opening it.
             (Text(projectName ?? "Other project").foregroundStyle(palette.tone(.caution)).fontWeight(.medium)
-                + Text(" · " + (session.askSummary ?? "Asks you something")).foregroundStyle(GlassInk.secondary))
+                + Text(" · " + (session.askSummary ?? model.guardNote(session) ?? "Asks you something"))
+                .foregroundStyle(GlassInk.secondary))
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let usage =

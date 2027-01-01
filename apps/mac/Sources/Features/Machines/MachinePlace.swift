@@ -140,6 +140,13 @@ struct MachinePlace: View {
                 )
                 .padding(.bottom, Space.s1)
             }
+            if let short = MachineFacts.shortOfMemory(runner) {
+                CoreNotice(
+                    symbol: "memorychip", title: short,
+                    text:
+                        "AI Sessions on \(runner.name) get slow. New ones go to another machine when one is free; stop one here to give it room.",
+                    tone: .caution)
+            }
             if runner.online, MachineFacts.lacksGh(runner) {
                 let line = MachineFacts.installGh(runner.platform)
                 CoreNotice(

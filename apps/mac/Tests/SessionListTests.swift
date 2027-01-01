@@ -18,6 +18,29 @@ struct SessionListTests {
     }()
     private let projects = [project("p1", "Orbit"), project("p2", "Nimbus")]
 
+    @Test func aSessionThatWorksLongOrOnAMachineShortOfMemoryNeedsALook() {
+        var long = session("long", "p1", .working)
+        long.workingSince = now.addingTimeInterval(-45 * 60)
+        var fresh = session("fresh", "p1", .working)
+        fresh.workingSince = now.addingTimeInterval(-5 * 60)
+        var machine = Runner(id: "r", name: "lab", platform: "macos-arm64", online: true, agents: [])
+        #expect(SessionGuard.note(long, on: machine, now: now) == "It has worked for 45 min without a pause.")
+        #expect(SessionGuard.note(fresh, on: machine, now: now) == nil)
+
+        machine.freeMemoryMb = 614
+        machine.lowMemory = true
+        #expect(SessionGuard.note(fresh, on: machine, now: now) == "lab is low on memory: 0.6 GB free.")
+        // Only a working session: one that waits for you uses nothing.
+        #expect(SessionGuard.note(session("idle", "p1", .waiting), on: machine, now: now) == nil)
+
+        // It joins "Needs you", though it asks nothing.
+        let list = SessionList(
+            sessions: [fresh, long], projects: [project("p1", "Lanterna")], needing: ["long"], now: now)
+        #expect(list.groups.map(\.kind) == [.needsYou, .project])
+        #expect(list.groups[0].buckets.flatMap(\.sessions).map(\.id) == ["long"])
+        #expect(list.groups[1].buckets.flatMap(\.sessions).map(\.id) == ["fresh"])
+    }
+
     @Test func needsYouComesFirstThenEachProjectInItsOrder() {
         let list = SessionList(
             sessions: [

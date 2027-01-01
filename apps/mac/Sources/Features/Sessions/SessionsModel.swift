@@ -469,13 +469,8 @@ final class SessionsModel {
     var naming: String?
     var namingRepo: String?
 
-    /// Stops what a session is doing (the open one by default); it keeps its history and can be written to again.
-    func stop(_ session: String? = nil) async {
-        guard let id = session ?? selection else { return }
-        await send { core throws(CoreError) in
-            _ = try await core.call { try await $0.cancelSession(path: .init(id: id)).accepted }
-        }
-    }
+    /// Sessions you told to Keep Going past the load guard (`SessionGuard`), each until when.
+    var keptGoing: [String: Date] = [:]
 
     /// Runs one request to Core with the box busy, and keeps its failure in words. A `queued` message goes out whether
     /// or not the box is busy, and leaves it as it is: only the person's own requests make it busy.
