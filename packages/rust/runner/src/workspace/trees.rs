@@ -6,7 +6,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::{Workspace, io, run, text};
+use super::branches::has_branch;
+use super::{Workspace, git, io, path_arg, run, text};
 use crate::{Error, Result};
 
 /// One repo's worktree in a session.
@@ -87,4 +88,102 @@ pub(super) fn config(work: &Path, key: &str) -> Result<Option<String>> {
     )?);
     let found = found.trim();
     Ok((!found.is_empty()).then(|| found.to_owned()))
+}
+
+/// What a new worktree has checked out.
+#[derive(Clone, Copy)]
+pub(super) enum Head<'a> {
+    /// Nothing: the agent makes its own branches as it works.
+    Detached,
+    /// A new branch, cut from the base.
+    New(&'a str),
+    /// A branch origin already has, to go on with.
+    Existing(&'a str),
+}
+
+/// Adds a worktree of the clone `repo` at `path` with `head` checked out; `start` is its base
+/// on origin.
+pub(super) fn add_worktree(repo: &Path, path: &Path, head: Head, start: &str) -> Result<()> {
+    let path = path_arg(path);
+    let path = path.as_str();
+    match head {
+        Head::Existing(branch) if has_branch(repo, branch)? => {
+            // An earlier session left it here, maybe with commits it never pushed: they
+            // stay. Core keeps two live sessions off one branch, so `--force` only takes it
+            // from the folder of one that is over.
+            git(
+                repo,
+                ["worktree", "add", "--quiet", "--force", path, branch],
+            )?;
+            // What origin got since then; refused when the two parted, and then it stays as it is.
+            let theirs = format!("origin/{branch}");
+            let merge = ["merge", "--quiet", "--ff-only", &theirs];
+            run(Path::new(path), merge, &[0, 1, 128], &BTreeMap::new())?
+        }
+        Head::Existing(branch) => git(
+            repo,
+            [
+                "worktree",
+                "add",
+                "--quiet",
+                "--track",
+                "-b",
+                branch,
+                path,
+                &format!("origin/{branch}"),
+            ],
+        )?,
+        Head::New(branch) => git(
+            repo,
+            [
+                "worktree",
+                "add",
+                "--quiet",
+                "--no-track",
+                "-b",
+                branch,
+                path,
+                start,
+            ],
+        )?,
+        Head::Detached => git(
+            repo,
+            ["worktree", "add", "--quiet", "--detach", path, start],
+        )?,
+    };
+    Ok(())
+}
+
+/// Fails, in words, unless work can start from `origin/<base>` (`HEAD`: the default branch). A
+/// repo nobody pushed to has no branch at all, whatever name its project keeps for one: the
+/// error names it (`owner/name`, from `url`), since a project has several.
+pub(super) fn require_base(repo: &Path, url: &str, base: &str) -> Result<()> {
+    let start = format!("origin/{base}^{{commit}}");
+    let args = ["rev-parse", "--verify", "--quiet", &start];
+    if run(repo, args, &[0, 1], &BTreeMap::new())?.status.success() {
+        return Ok(());
+    }
+    let pushed = git(repo, ["for-each-ref", "--count=1", "refs/remotes/origin"])?;
+    Err(Error::Git(if base == "HEAD" || pushed.stdout.is_empty() {
+        let path = url.trim_end_matches('/').trim_end_matches(".git");
+        let name: Vec<&str> = path.rsplit('/').take(2).collect();
+        format!(
+            "{} has no commits yet. Create its first commit, then try again.",
+            name.into_iter().rev().collect::<Vec<_>>().join("/")
+        )
+    } else {
+        format!("The repo has no branch `{base}`: check the project's default branch.")
+    }))
+}
+
+/// Fails, in words, unless origin has the branch a session is to go on with.
+pub(super) fn require_branch(repo: &Path, branch: &str) -> Result<()> {
+    let tip = format!("refs/remotes/origin/{branch}");
+    let args = ["show-ref", "--verify", "--quiet", &tip];
+    if run(repo, args, &[0, 1], &BTreeMap::new())?.status.success() {
+        return Ok(());
+    }
+    Err(Error::Git(format!(
+        "The repo has no branch `{branch}` any more: it was merged or deleted. Start from another one."
+    )))
 }

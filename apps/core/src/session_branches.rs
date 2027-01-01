@@ -147,6 +147,7 @@ mod tests {
             url: format!("https://github.com/o/{name}.git"),
             base: "main".into(),
             current: None,
+            start: None,
         };
         let mut s = session(State::Working);
         s.repos = vec![repo("api"), repo("web")];

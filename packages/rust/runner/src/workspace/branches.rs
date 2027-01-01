@@ -400,7 +400,7 @@ pub(super) fn current_branch(work: &Path) -> Result<Option<String>> {
 }
 
 /// Whether the shared clone has a branch `name`.
-fn has_branch(work: &Path, name: &str) -> Result<bool> {
+pub(super) fn has_branch(work: &Path, name: &str) -> Result<bool> {
     let tip = format!("refs/heads/{name}");
     // Exit 1: no such branch.
     let found = run(

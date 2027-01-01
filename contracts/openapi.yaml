@@ -1066,7 +1066,7 @@ paths:
                   description: "Lanes of tool kinds Core allows without asking: read covers the ACP kinds read, search and fetch; edit covers edit, delete and move; execute covers execute. An ask whose tool_call kind is in an allowed lane is answered at once with its allow_once option, recorded as a normal answer. Other kinds (think, switch_mode, other) still ask. Empty or left out: everything asks"
                 focus:
                   type: object
-                  description: "What the work is about (\"Start from here\"). The agent is told the repo; the branch and pull request are kept for later clients"
+                  description: "What the work is about (\"Start from here\"). The agent is told the repo. With `branch`, a branch origin already has (a pull request's, or any other than the repo's default one), the session's folder of that repo starts on it and the agent goes on with it, instead of starting from the default branch and making its own. While a live session of the project is on that branch, the new one starts from the default branch, as without `branch`. Once a turn ends, Core ties the branch's open pull request to the session. `pr` is kept for the clients"
                   required: [repo]
                   properties:
                     repo: { type: string, description: "One of the project's repos, by name (422 otherwise)" }

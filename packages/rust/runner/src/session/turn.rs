@@ -146,14 +146,17 @@ pub(super) fn instructions(start: &SessionStart) -> String {
     }
 }
 
-/// Nothing for a session without a repo, or one started on a branch.
+/// Nothing for a session without a repo, or one started on a new branch of its own.
 fn branch_instructions(start: &SessionStart) -> Option<String> {
     // A branch to start on is for a single repo; across repos each worktree starts detached.
     let on_a_branch = start.repos.len() < 2 && start.branch.is_some();
     let text = match start.repos.as_slice() {
         _ if on_a_branch => None,
         [] => start.repo_url.as_ref().map(|_| branching(&start.base)),
-        [one] => Some(branching(one.base.as_deref().unwrap_or(&start.base))),
+        [one] => Some(match &one.start {
+            Some(branch) => continuing(branch),
+            None => branching(one.base.as_deref().unwrap_or(&start.base)),
+        }),
         many => Some(branching_across(many, &start.base, start.focus.as_deref())),
     }?;
     Some(match &start.branch_prefix {
@@ -184,12 +187,28 @@ fn branching(base: &str) -> String {
     )
 }
 
+/// For a worktree that starts on a branch origin already has: the agent goes on with it.
+fn continuing(branch: &str) -> String {
+    format!(
+        "You work in a git worktree on the branch `{branch}`, which origin already has: go on \
+         with it. Commit on it when a piece of work is done, with a Conventional Commits \
+         message, and make no other branch unless the person asks for a separate change. {NO_PUSH}"
+    )
+}
+
 fn branching_across(repos: &[StartRepo], base: &str, focus: Option<&str>) -> String {
     let folders: Vec<String> = repos
         .iter()
-        .map(|repo| {
-            let from = origin(repo.base.as_deref().unwrap_or(base));
-            format!("`{}/` (detached at {from})", repo.name)
+        .map(|repo| match &repo.start {
+            Some(branch) => format!(
+                "`{}/` (on the branch `{branch}`, which origin already has: go on with it \
+                 there, without a new branch)",
+                repo.name
+            ),
+            None => {
+                let from = origin(repo.base.as_deref().unwrap_or(base));
+                format!("`{}/` (detached at {from})", repo.name)
+            }
         })
         .collect();
     let focus = focus
@@ -197,8 +216,8 @@ fn branching_across(repos: &[StartRepo], base: &str, focus: Option<&str>) -> Str
         .unwrap_or_default();
     format!(
         "You work in a folder that holds one git worktree per repo of the project: {}. Each is \
-         its own repo: run git inside its folder. Before you change files in a repo, create a \
-         branch there with `git switch -c <name>`, named the way that repo names branches (see \
+         its own repo: run git inside its folder. Before you change files in a detached repo, \
+         create a branch there with `git switch -c <name>`, named the way that repo names branches (see \
          its AGENTS.md, CONTRIBUTING.md or recent branches). If it has no rule, {NAMING}. \
          Branch only in the repos you change. Commit on each branch when a piece of work is \
          done, with a Conventional Commits message. {NO_PUSH}{focus}",
@@ -367,6 +386,16 @@ mod tests {
         assert_eq!(
             instructions(&start(json!([]), Some("fix/a"))),
             format!("{PLAN} {STOPPED}")
+        );
+        // A repo that starts on a branch origin already has: the agent goes on with it.
+        let on = json!([{ "name": "web", "url": "w", "start": "feat/cache" }]);
+        let text = instructions(&start(on, None));
+        assert!(text.starts_with("You work in a git worktree on the branch `feat/cache`"));
+        assert!(!text.contains("git switch -c"), "{text}");
+        let beside = json!([{ "name": "api", "url": "a" }, { "name": "web", "url": "w", "start": "feat/cache" }]);
+        let text = instructions(&start(beside, None));
+        assert!(
+            text.contains("`api/` (detached at origin/main), `web/` (on the branch `feat/cache`")
         );
         let mut prefixed = start(json!([]), None);
         prefixed.branch_prefix = Some("ahmed/".into());

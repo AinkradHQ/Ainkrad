@@ -94,6 +94,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
             url: API.into(),
             base: "main".into(),
             current: None,
+            start: None,
         }]),
         focus: None,
         allow: Json(vec![]),

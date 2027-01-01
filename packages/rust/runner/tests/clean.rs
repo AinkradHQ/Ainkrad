@@ -330,6 +330,7 @@ fn across_repos_one_unsaved_repo_keeps_them_all() {
             name: name.into(),
             url: machine.origin(name),
             base: Some("main".into()),
+            start: None,
         })
         .into();
     let start = serde_json::json!({

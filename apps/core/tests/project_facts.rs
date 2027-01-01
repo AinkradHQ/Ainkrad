@@ -96,6 +96,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
             url: API.into(),
             base: "main".into(),
             current: None,
+            start: None,
         }]),
         focus: None,
         allow: Json(vec![]),
@@ -330,6 +331,7 @@ async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application)
         url: url.into(),
         base: "main".into(),
         current: None,
+        start: None,
     };
     let branch = |repo: &str| SessionBranch {
         repo: Some(repo.into()),

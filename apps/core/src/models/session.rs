@@ -47,6 +47,10 @@ pub struct SessionRepo {
     /// The branch checked out in it, across repos (a single repo's is [`Session::branch`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<String>,
+    /// The branch of origin it started on, to go on with; none when it started from `base`,
+    /// as most do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// An AI session: one agent on one machine, in its own worktree of each repo of its project,

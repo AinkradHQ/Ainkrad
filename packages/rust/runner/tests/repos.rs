@@ -71,6 +71,7 @@ fn repo(name: &str, url: &str, base: Option<&str>) -> StartRepo {
         name: name.into(),
         url: url.into(),
         base: base.map(str::to_owned),
+        start: None,
     }
 }
 
@@ -127,6 +128,57 @@ fn each_repo_gets_its_worktree_side_by_side_and_one_repo_keeps_the_old_layout() 
         .prepare_start(&start("ses_2", vec![repo("web", &url, None)]))
         .unwrap();
     assert!(one.join(".git").exists() && one.join("web.txt").exists());
+}
+
+/// A session that starts on a branch origin already has goes on with it: it is checked out (not
+/// detached), its changes are still measured against the repo's base, and the next session on it
+/// gets what the first left unpushed plus what origin got meanwhile.
+#[test]
+fn a_session_starts_on_a_branch_origin_already_has() {
+    let Fixture { tmp, ws, .. } = fixture();
+    let web = tmp.path().join("web");
+    let url = web.to_string_lossy().into_owned();
+    let on = |branch: &str| StartRepo {
+        start: Some(branch.into()),
+        ..repo("web", &url, None)
+    };
+    let head = |work: &Path| git(work, &["rev-parse", "--abbrev-ref", "HEAD"]);
+
+    // Alone, and beside another repo.
+    let one = ws.prepare_start(&start("ses_2", vec![on("dev")])).unwrap();
+    assert_eq!(head(&one), "dev");
+    assert!(one.join("dev.txt").exists());
+    let branches = ws.branches("ses_2").unwrap();
+    assert_eq!(branches.current.as_deref(), Some("dev"));
+    assert_eq!(branches.names, ["dev"]);
+    // Against main, as its pull request would show it: the one commit dev has.
+    let diff = ws.diff("ses_2", None).unwrap();
+    assert_eq!(diff.len(), 1, "{diff:?}");
+    let api = tmp.path().join("api").to_string_lossy().into_owned();
+    let repos = vec![repo("api", &api, None), on("dev")];
+    let two = ws.prepare_start(&start("ses_3", repos)).unwrap();
+    assert_eq!(head(&two.join("web")), "dev");
+    assert_eq!(
+        head(&two.join("api")),
+        "HEAD",
+        "the other repo stays detached"
+    );
+
+    // The first session commits without pushing and is over: the next one on the branch goes on
+    // from there, though the branch is still checked out in the first one's folder.
+    fs::write(one.join("mine.txt"), "mine\n").unwrap();
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "-qm", "unpushed"]);
+    let next = ws.prepare_start(&start("ses_4", vec![on("dev")])).unwrap();
+    assert!(next.join("mine.txt").exists(), "its unpushed commit stays");
+
+    // A branch that is gone says so, and leaves no folder.
+    let gone = ws.prepare_start(&start("ses_5", vec![on("merged-away")]));
+    let Err(Error::Git(why)) = gone else {
+        panic!("a missing branch starts nothing");
+    };
+    assert!(why.contains("no branch `merged-away`"), "{why}");
+    assert!(!ws.worktree("ses_5").exists());
 }
 
 #[test]

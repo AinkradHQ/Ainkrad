@@ -444,6 +444,7 @@ mod pick_tests {
             url: String::new(),
             base: "main".into(),
             current: None,
+            start: None,
         };
         let branch = |repo: &str| SessionBranch {
             repo: Some(repo.into()),

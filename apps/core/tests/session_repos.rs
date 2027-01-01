@@ -148,11 +148,12 @@ async fn a_session_starts_on_every_repo_with_its_focus(app: Application) {
     let mut machine = linked(&app, &runner_token).await;
 
     let body = json!({ "project_id": project, "agent": "claude", "prompt": "Fix login", "runner_id": runner, "focus": { "repo": "web", "branch": "dev", "pr": 7 } });
-    let (_, start) = start(&app, &mut machine, &token, body).await;
+    let (_, start) = self::start(&app, &mut machine, &token, body).await;
     let repo = |name: &str, url: &str, base: &str| StartRepo {
         name: name.into(),
         url: url.into(),
         base: Some(base.into()),
+        start: None,
     };
     assert_eq!(
         start.repos,
@@ -161,6 +162,27 @@ async fn a_session_starts_on_every_repo_with_its_focus(app: Application) {
     assert_eq!(start.focus.as_deref(), Some("web"));
     // A machine from before repos still gets the first.
     assert_eq!(start.repo_url.as_deref(), Some(API));
+
+    // A branch other than the repo's default one: its folder starts on it, and the branch is the
+    // session's own from the first moment. While that session lives, the next one asked onto the
+    // branch starts as every session does.
+    let on = json!({ "project_id": project, "agent": "claude", "prompt": "Go on", "runner_id": runner, "focus": { "repo": "web", "branch": "feat/cache", "pr": 7 } });
+    let (id, start) = self::start(&app, &mut machine, &token, on.clone()).await;
+    assert_eq!(
+        start.repos[1],
+        StartRepo {
+            start: Some("feat/cache".into()),
+            ..repo("web", WEB, "dev")
+        }
+    );
+    assert_eq!((start.repos[0].start.as_ref(), start.branch), (None, None));
+    let session = app.get(format!("/api/sessions/{id}")).token(&token).await;
+    assert_eq!(
+        session.json()["branches"],
+        json!([{ "repo": "web", "name": "feat/cache" }])
+    );
+    let (_, start) = self::start(&app, &mut machine, &token, on).await;
+    assert_eq!(start.repos[1], repo("web", WEB, "dev"));
 
     for (body, field, message) in [
         (

@@ -65,9 +65,9 @@ impl Allow {
     }
 }
 
-/// Where "Start from here" was: a repo, maybe one of its branches or pull requests. Only the
-/// repo reaches the agent so far; the branch and pull request are taken for the clients that
-/// send them (M2 E3-5 P5).
+/// Where "Start from here" was: a repo, maybe one of its branches or pull requests. The agent
+/// is told the repo, and with a branch its folder of that repo starts on it
+/// (`sessions::NewSession::start`); the pull request is taken for the clients that send it.
 #[laravel::input]
 pub struct Focus {
     #[validate(required, max_length(100))]
@@ -171,7 +171,10 @@ pub async fn store(
         .find(&input.project_id)
         .await?
         .ok_or_else(|| problem(404, "Project not found."))?;
-    let focus = input.focus.map(|focus| focus.repo);
+    let (focus, start) = match input.focus {
+        Some(focus) => (Some(focus.repo), focus.branch),
+        None => (None, None),
+    };
     if let Some(repo) = &focus
         && !project.repos.iter().any(|r| &r.name == repo)
     {
@@ -207,6 +210,7 @@ pub async fn store(
         mode: input.mode,
         model: input.model,
         focus,
+        start,
         branch_prefix,
         login,
         allow: (input.allow.unwrap_or_default().into_iter())

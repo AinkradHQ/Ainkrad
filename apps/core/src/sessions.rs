@@ -13,7 +13,7 @@ use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
 use crate::models::{Project, ProjectRepo, Session, SessionRepo, State};
-use crate::{logins, project_repos, session_attachments, session_decisions};
+use crate::{logins, project_branches, project_repos, session_attachments, session_decisions};
 
 /// A session to create, already validated.
 pub struct NewSession {
@@ -33,6 +33,8 @@ pub struct NewSession {
     pub model: Option<String>,
     /// One of the project's repos, by name.
     pub focus: Option<String>,
+    /// A branch of origin in that repo to go on with, instead of starting from its base.
+    pub start: Option<String>,
     /// Tool kinds answered without asking.
     pub allow: Vec<String>,
     /// Checked with [`branch_prefix_ok`].
@@ -98,13 +100,18 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
         // Read under the project's lock, so a repo can't be removed while a session starts on it.
         project_repos::lock(&new.project).await?;
         new.project.load(Project::repos_in_order()).await?;
-        let repos = session_repos(&new.project.repos);
+        let mut repos = session_repos(&new.project.repos);
         // Without one, the agent makes its own branches as it works, named the way the repo names them.
-        let branch = new.branch.clone();
+        let mut branch = new.branch.clone();
         if let Some(name) = &branch {
             check_branch(&new.project.id, &repos, name).await?;
         }
+        let on = go_on_with(&new, &mut repos).await?;
         let only = repos.first().filter(|_| repos.len() == 1);
+        // A single repo's checked-out branch is the session's own.
+        if let (Some(on), Some(_)) = (&on, only) {
+            branch = Some(on.name.clone());
+        }
         let session = create!(Session {
             id: id.to_owned(),
             project_id: new.project.id.clone(),
@@ -114,8 +121,9 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
             state: State::Starting,
             mode: new.mode.clone(),
             model: model.clone(),
-            branches: Json(
-                branch
+            branches: Json(match on {
+                Some(on) => vec![on],
+                None => branch
                     .iter()
                     .map(|name| api::SessionBranch {
                         repo: only.map(|repo| repo.name.clone()),
@@ -124,8 +132,8 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
                         base: None,
                         checks: None,
                     })
-                    .collect()
-            ),
+                    .collect(),
+            }),
             branch,
             base: repos
                 .first()
@@ -179,8 +187,42 @@ fn session_repos(repos: &[ProjectRepo]) -> Vec<SessionRepo> {
             // `HEAD` is the repo's default branch, for a repo that names none.
             base: repo.default_branch.clone().unwrap_or_else(|| "HEAD".into()),
             current: None,
+            start: None,
         })
         .collect()
+}
+
+/// Points the repo the work is about at the branch of origin the session is to go on with
+/// (`NewSession::start`) and gives that branch as the session's own; `None` when it starts as
+/// most do, from the repo's base. That is also how it starts while a live session is on the
+/// branch: two agents on one branch commit under each other's feet, and a review of a pull
+/// request whose session still waits must start all the same.
+async fn go_on_with(
+    new: &NewSession,
+    repos: &mut [SessionRepo],
+) -> laravel::Result<Option<api::SessionBranch>> {
+    let (Some(focus), Some(branch), None) = (&new.focus, &new.start, &new.branch) else {
+        return Ok(None);
+    };
+    let Some(repo) = repos.iter_mut().find(|repo| &repo.name == focus) else {
+        return Ok(None);
+    };
+    if &repo.base == branch {
+        return Ok(None);
+    }
+    let live = project_branches::live_sessions(&new.project.id).await?;
+    if project_branches::used_in(&live, &repo.url).contains(branch) {
+        return Ok(None);
+    }
+    repo.start = Some(branch.clone());
+    repo.current = Some(branch.clone());
+    Ok(Some(api::SessionBranch {
+        repo: Some(repo.name.clone()),
+        name: branch.clone(),
+        pr_url: None,
+        base: None,
+        checks: None,
+    }))
 }
 
 /// 422 unless a session may start on the branch `name`: only on a single repo, and never one
@@ -246,10 +288,13 @@ async fn start_frame(session: &Session) -> laravel::Result<(Down, Vec<String>)> 
                 name: repo.name.clone(),
                 url: repo.url.clone(),
                 base: Some(repo.base.clone()),
+                start: repo.start.clone(),
             })
             .collect(),
         focus: session.focus.clone(),
-        branch: session.branch.clone(),
+        // A branch to go on with is the repo's `start`. As `branch` a machine from before it
+        // would cut a new branch of that name from the base; without it, it starts detached.
+        branch: (session.branch.clone()).filter(|_| repos.iter().all(|repo| repo.start.is_none())),
         base: session.base.clone(),
         prompt: session.prompt.clone(),
         attachments: session_attachments::kept(&session.id).await?,

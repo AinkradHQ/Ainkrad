@@ -77,6 +77,10 @@ pub struct StartRepo {
     /// The branch it starts from; the session's `base` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// A branch origin already has, to go on with: it is checked out, instead of nothing (the
+    /// agent then makes its own branches). `base` stays what its changes are measured against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// A stored agent login: env vars (Claude's token) and/or files (Codex's `auth.json`, base64).
