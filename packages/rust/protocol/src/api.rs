@@ -344,6 +344,10 @@ pub struct AgentInfo {
     /// The models it offers (its `model` config option), the one a new session starts with first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<Choice>,
+    /// Whether it asks before it edits or runs a command, when the machine can tell: it offers
+    /// modes, or its own ask setting is on there. `false`: it is started to run without asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<bool>,
 }
 
 /// One of an agent's choices, like a mode or a model.

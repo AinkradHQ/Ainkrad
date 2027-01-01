@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 mod acp;
 pub mod agents;
+pub mod asks;
 mod diff;
 pub mod github;
 pub mod hosts;

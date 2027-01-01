@@ -67,6 +67,7 @@ pub async fn probe(id: &str, agent: &AgentConfig, dir: &Path) -> AgentInfo {
         installable,
         installing: false,
         needs_login: agent.needs_login(),
+        asks: crate::asks::asks(&agent.command, !offers.modes.is_empty(), &agent.env),
         modes: offers.modes,
         models: offers.models,
     }
@@ -324,6 +325,7 @@ mod tests {
             needs_login: false,
             modes: Vec::new(),
             models: Vec::new(),
+            asks: None,
         };
         let checking = info(Some(ainkrad_protocol::api::AGENT_CHECKING.into()));
         let list = AgentList::new(vec![checking.clone()]);
@@ -357,6 +359,7 @@ pub(crate) fn checking(config: &Config) -> Vec<AgentInfo> {
             needs_login: agent.needs_login(),
             modes: Vec::new(),
             models: Vec::new(),
+            asks: None,
         })
         .collect()
 }
@@ -461,6 +464,7 @@ mod list_tests {
             needs_login: false,
             modes: vec![],
             models: vec![],
+            asks: None,
         }
     }
 

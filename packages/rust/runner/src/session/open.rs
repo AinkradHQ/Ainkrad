@@ -76,6 +76,14 @@ impl Session {
                 env.entry(key.to_owned()).or_insert_with(|| "1".to_owned());
             }
         }
+        // An agent without modes asks through its own setting (OpenCode's is off until told).
+        let command = config.command.clone();
+        let mut env = tokio::task::spawn_blocking(move || {
+            crate::asks::turn_on(&command, &mut env);
+            env
+        })
+        .await
+        .map_err(|e| Stop::Failed(e.to_string()))?;
         env.extend(start.env.clone());
         env.extend(applied.env);
         let exe = std::env::current_exe().unwrap_or_default();

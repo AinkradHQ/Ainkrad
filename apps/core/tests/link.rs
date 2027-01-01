@@ -61,6 +61,7 @@ fn hello() -> Up {
             needs_login: false,
             modes: vec![],
             models: vec![],
+            asks: None,
         }],
         sessions: vec![],
         slots: Some(3),
@@ -211,6 +212,7 @@ async fn an_agent_still_being_checked_keeps_what_core_knew(app: Application) {
             needs_login: false,
             modes: vec![],
             models: vec![],
+            asks: None,
         };
         let Up::Hello {
             version,
@@ -526,6 +528,7 @@ async fn a_missing_agent_installs_through_the_link(app: Application) {
                     needs_login: false,
                     modes: vec![],
                     models: vec![],
+                    asks: None,
                 });
                 frames.push(Up::Hello {
                     version,

@@ -556,6 +556,7 @@ async fn an_agent_that_needs_an_account_starts_only_with_one_of_cores(app: Appli
         needs_login,
         modes: vec![],
         models: vec![],
+        asks: None,
     };
     let hello = Up::Hello {
         version: "1".into(),

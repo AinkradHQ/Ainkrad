@@ -3428,6 +3428,12 @@ components:
           type: array
           description: The models it offers; a new session starts with the first. Missing when unknown.
           items: { $ref: "#/components/schemas/Choice" }
+        asks:
+          type: boolean
+          description: >-
+            Whether it asks before it edits files or runs commands, when the machine can tell: it offers modes, or
+            its own ask setting is on there (the machine turns OpenCode's on). false: it is started to run without
+            asking, and clients label it Bypass. Left out when the machine can't tell.
     Attachments:
       type: array
       maxItems: 4
