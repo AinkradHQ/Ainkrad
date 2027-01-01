@@ -117,6 +117,7 @@ async fn an_edit_inside_the_folder_is_answered_only_for_a_person_who_is_away_onc
         (&made["pick"], &made["open"]),
         (&json!("allow"), &json!(true))
     );
+    assert_eq!(made.get("about"), None, "only a command goes out with it");
     answers(&app, &token, &mut machine, &session, "a1", "yes").await;
     let made = decided(&app, &token, 1).await;
     assert_eq!(
@@ -216,6 +217,8 @@ async fn a_command_is_never_answered_and_picked_only_once_the_person_allowed_its
             seq - 1
         );
         assert_eq!(made["candidates"][0]["rejected"], allowed.as_str());
+        // The trail can name what was asked for.
+        assert_eq!(made["about"], test.as_str());
         answers(&app, &token, &mut machine, &session, id, "yes").await;
     }
     // Known now: recorded with the pick, to show with the request, and still theirs to answer,

@@ -4378,6 +4378,7 @@ components:
         open: { type: boolean, description: "It waits for the person's answer" }
         answer: { type: string, description: "What the person answered" }
         right: { type: boolean, description: "Checked: whether the person chose the same as pick. Absent: not checked" }
+        about: { type: string, description: "A session's request to run a command: that command, on one line of at most 200 characters, as its request showed it. Absent for every other decision: a decision's other facts are never sent" }
     LoreSettings:
       type: object
       required: [ai_access]

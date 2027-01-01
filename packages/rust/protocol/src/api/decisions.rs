@@ -251,6 +251,10 @@ pub struct Decision {
     /// Checked: whether the person chose the same as [`Self::pick`]. Absent: not checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub right: Option<bool>,
+    /// A session's request to run a command: that command, on one line, as its request showed
+    /// it. Absent for every other decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// At watch: whether the code from before chose the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agrees: Option<bool>,
