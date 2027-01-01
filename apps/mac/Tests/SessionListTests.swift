@@ -207,6 +207,39 @@ struct SessionListTests {
         #expect(model.reply == "Also add tests")
     }
 
+    @MainActor @Test func wordsSentWhileAPlanWaitsSendThePlanBack() async throws {
+        let core = GatedCore()
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        var asking = session("a", "p1", .asking)
+        let plan = try OpenAPIObjectContainer(unvalidatedValue: ["kind": "switch_mode", "title": "Ready to code?"])
+        asking.pendingAsk = .init(
+            askId: "ask-1", toolCall: plan,
+            options: [
+                .init(optionId: "go", name: "Yes, and edit", kind: "allow_once"),
+                .init(optionId: "plan", name: "No, keep planning", kind: "reject_once"),
+            ])
+        let stores = CoreStores()
+        stores.sessions.load([asking])
+        let model = SessionsModel(stores: stores) { connection }
+        model.selection = "a"
+        model.reply = "Drop fix 3"
+        let sent = Task { await model.sendReply() }
+        // The plan goes back with "keep planning"; the words wait for the turn that ends with it.
+        try await until { await core.holds("/answer") }
+        let answer = try #require(await core.sent("/answer"))
+        #expect(String(decoding: answer, as: UTF8.self).contains("\"plan\""))
+        #expect(model.waiting("a").map(\.queued) == [true])
+        await core.release("/answer")
+        await sent.value
+        // A command waiting for a yes is not answered by words: they only queue.
+        var command = session("c", "p1", .asking)
+        command.pendingAsk = .init(
+            askId: "ask-2", toolCall: try OpenAPIObjectContainer(unvalidatedValue: ["kind": "execute"]),
+            options: [.init(optionId: "no", name: "Deny", kind: "reject_once")])
+        #expect(command.planToSendBack == nil)
+    }
+
     @MainActor @Test func aQueuedMessageGoingOutNeverLeavesTheBoxBusy() async throws {
         let core = GatedCore()
         let connection = CoreConnection(

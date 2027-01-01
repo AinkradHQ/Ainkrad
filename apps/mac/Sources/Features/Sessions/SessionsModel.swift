@@ -198,6 +198,9 @@ final class SessionsModel {
             }
             message.queued = true
             pending[id, default: []].append(message)
+            // A plan waits for a yes or a no. Words typed instead are the no, with what to change: sent back, the
+            // agent's turn ends and the message goes out. Queued alone, it waited behind the card it answered.
+            if let plan = session.planToSendBack { _ = await answer(plan.askID, option: plan.option, of: id) }
             return
         }
         await prompt(message, to: id, clearsDraft: fromDraft)
@@ -245,7 +248,7 @@ final class SessionsModel {
         .sorted()
     }
 
-    /// Sends each session's next queued message as soon as it can take one.
+    /// Sends each session's next queued message as soon as it can take one: its turn ended, or it was stopped.
     private func watchQueue() {
         withObservationTracking {
             _ = readyQueues

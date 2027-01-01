@@ -63,9 +63,10 @@ private struct ThreadScroll: View {
                         VStack(alignment: .trailing, spacing: Space.s1) {
                             YouBubble(
                                 text: message.text, attachments: message.names, session: session)
-                            PendingCaption(message: message, session: session, agent: model.agentName(session)) {
-                                model.unqueue(message, from: session.id)
-                            }
+                            PendingCaption(
+                                message: message, session: session, agent: model.agentName(session),
+                                sendNow: { Task { await model.stop(session.id) } },
+                                drop: { model.unqueue(message, from: session.id) })
                         }
                     }
                     if session.state.isRunning && waiting.isEmpty { WorkingLine() }
@@ -378,6 +379,9 @@ private struct PendingCaption: View {
     let message: PendingMessage
     let session: Session
     let agent: String
+    /// Stops the session so a queued message goes out now: an agent takes no message in the middle of a turn, and a
+    /// turn can last an hour (2027-01-01 walk).
+    let sendNow: () -> Void
     /// Drops a queued message.
     let drop: () -> Void
 
@@ -385,7 +389,13 @@ private struct PendingCaption: View {
         HStack(spacing: Space.s2) {
             if message.queued {
                 Image(systemName: "clock")
-                Text("Queued · sends when this step ends")
+                // The whole turn, not the step it is on: an agent takes a message only between turns.
+                Text("Queued · sends when \(agent) finishes this turn")
+                if session.state == .working {
+                    Button("Stop and Send Now", action: sendNow)
+                        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                        .help("Stop what \(agent) is doing and send this message now")
+                }
                 Button("Remove", systemImage: "xmark", action: drop)
                     .labelStyle(.iconOnly).buttonStyle(.plain)
                     .help("Take it out of the queue; it goes back in the box")

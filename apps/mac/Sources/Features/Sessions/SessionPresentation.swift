@@ -51,6 +51,14 @@ extension Session {
         ["edit", "delete", "move"].contains(pendingAsk?.toolCall.value["kind"] as? String ?? "")
     }
 
+    /// The open question is a plan to approve, with the answer that sends it back: its "keep planning" option.
+    var planToSendBack: (askID: String, option: String)? {
+        guard let ask = pendingAsk, ask.toolCall.value["kind"] as? String == "switch_mode",
+            let back = ask.options.first(where: { $0.kind.hasPrefix("reject") }) ?? ask.options.last
+        else { return nil }
+        return (ask.askId, back.optionId)
+    }
+
     /// One sentence for what an ask wants, used by the row, the bell and the ask card alike.
     nonisolated static func askLine(kind: String?, title: String?) -> String {
         let title = title.flatMap { $0.isEmpty ? nil : $0 }

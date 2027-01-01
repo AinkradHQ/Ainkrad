@@ -151,7 +151,7 @@ struct AskDock: View {
 
     /// What it is for: the step's title when it says more than the command or question already does.
     private var detail: String? {
-        if ask.kind == .switchMode { return "To change it, say what to change in the box, then send." }
+        if ask.kind == .switchMode { return "To change it, say what to change in the box and send: it plans again." }
         let title = ask.title.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty, title != ask.command, ask.kind != nil, ask.kind != .other else { return nil }
         return title
