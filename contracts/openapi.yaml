@@ -3072,6 +3072,64 @@ paths:
               schema: { $ref: "#/components/schemas/Autonomy" }
         "422": { $ref: "#/components/responses/Invalid" }
 
+  /permission-rules:
+    get:
+      operationId: listPermissionRules
+      tags: [Sessions]
+      summary: The commands the person always allows, per project
+      description: |
+        The person's own standing answers, made from a request ("Always allow `gh run view` in this project").
+        A session's request for one plain command of a rule's kind, in the rule's project, is answered with its
+        allow-once option at once, in every mode: its answer row carries `rule`. Nothing else is ever covered: not
+        a bundle of commands, a pipe or a redirect, not a command given another folder to run in or a path outside
+        the session's folder, and never an edit.
+      responses:
+        "200":
+          description: OK, by project, newest first
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/PermissionRule" } }
+    post:
+      operationId: createPermissionRule
+      tags: [Sessions]
+      summary: Always allow a kind of command in a project
+      description: |
+        With `session_id` and `ask_id`: the session's open request is allowed once, and its kind (the request's
+        `always`) is allowed in the session's project from then on. With `project_id` and `kind`: puts a removed
+        rule back. A rule that already exists is returned as it is. Says `permission_rules.changed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                session_id: { type: string }
+                ask_id: { type: string }
+                project_id: { type: string }
+                kind: { type: string, maxLength: 200 }
+      responses:
+        "201":
+          description: Kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionRule" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /permission-rules/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      operationId: deletePermissionRule
+      tags: [Sessions]
+      summary: Stop always allowing it
+      description: "Commands of its kind ask again. Says `permission_rules.changed`."
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /deciders:
     get:
       operationId: listDeciders
@@ -3707,6 +3765,30 @@ components:
             (git hooks, CI, agent instructions, package and build scripts) or holds secrets, and none reached
             through a symlink. Said by the machine, which knows where the folder is; left out when it isn't
             so, and for a tool whose request doesn't name its file (a patch of several files).
+        runs_inside:
+          type: boolean
+          description: >-
+            A command: it is given the session's own folder to run in, or none. Said by the machine; left out
+            when it isn't so, and by a machine older than this field.
+        parts:
+          type: array
+          description: >-
+            A command made of several (`git status; git switch -c fix/a && ls`): each one, in order, and
+            whether it only reads inside the session's folder. Said by the machine; left out for a single
+            command and for one a shell would read more into (a redirect, a substitution).
+          items:
+            type: object
+            required: [command, reads]
+            properties:
+              command: { type: string }
+              reads: { type: boolean }
+        always:
+          type: string
+          description: >-
+            The command's kind (`gh run view --log`: its program, subcommand and option names, without what
+            it is run on), when the person can always allow it: `POST /permission-rules`. Said by Core, for
+            one plain command that runs inside the session's folder; never for a bundle, a pipe, a redirect,
+            a program without a subcommand, or a path outside the folder.
         options:
           type: array
           items:
@@ -3716,6 +3798,17 @@ components:
               option_id: { type: string }
               name: { type: string }
               kind: { type: string, description: "allow_once, allow_always, reject_once or reject_always" }
+    PermissionRule:
+      type: object
+      required: [id, project_id, kind, used, created_at]
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        kind: { type: string, description: "The kind of command it allows: `gh run view --log`" }
+        session_id: { type: string, description: "The session whose request it was made from, while that session exists" }
+        used: { type: integer, description: "How many requests it has answered" }
+        used_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
     SessionUpdateRow:
       type: object
       required: [seq, at, kind, data]
@@ -3727,7 +3820,7 @@ components:
           type: object
           description: |
             user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
-            tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
+            tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id, rule?}: rule is the kind of the person's own rule (`GET /permission-rules`) that answered it; without it they answered themselves, or Core did for them.
             turn_end: {stop_reason, usage?, error?, login_id?, busy?, needs?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
             account it ran on; busy: work of its own goes on after the turn, so the session stays working; needs: {kind, text} when its last words ask
             something of the person or say it is blocked). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
@@ -3746,7 +3839,7 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            memory.changed (data: MemoryChanged), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            memory.changed (data: MemoryChanged), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), permission_rules.changed (data: {id}; load GET /permission-rules again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),

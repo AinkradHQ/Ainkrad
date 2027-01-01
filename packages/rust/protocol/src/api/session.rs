@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{DeviceId, LoginId, ProjectId, SessionId};
+use crate::ids::{DeviceId, LoginId, PermissionRuleId, ProjectId, SessionId};
 
 /// Where a session is in its life.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +153,48 @@ pub struct Ask {
     /// the machine can tell: it knows where the folder is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edits_inside: bool,
+    /// A command: it is given the session's own folder to run in, or none. Only the machine can
+    /// tell.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runs_inside: bool,
+    /// A command made of several: each one, in order. Said by the machine; empty for a single
+    /// command and for one a shell would read more into.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<AskPart>,
+    /// The command's kind, when the person can always allow it ([`PermissionRule`]). Said by
+    /// Core, whatever a machine sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
+}
+
+/// One command of a request that runs several.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskPart {
+    /// Its words.
+    pub command: String,
+    /// It only reads inside the session's folder.
+    pub reads: bool,
+}
+
+/// A kind of command the person always allows in a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRule {
+    /// The rule.
+    pub id: PermissionRuleId,
+    /// The project it holds in.
+    pub project_id: ProjectId,
+    /// The kind of command it allows: `gh run view --log`.
+    pub kind: String,
+    /// The session whose request it was made from, while that session exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionId>,
+    /// How many requests it has answered.
+    pub used: u32,
+    /// When it last answered one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_at: Option<Timestamp>,
+    /// When the person made it.
+    pub created_at: Timestamp,
 }
 
 /// One choice of an [`Ask`].
@@ -257,6 +299,9 @@ pub enum Update {
         ask_id: String,
         /// The option chosen.
         option_id: String,
+        /// The kind of the person's own rule ([`PermissionRule`]) that answered it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
     },
     /// A turn ended.
     TurnEnd {

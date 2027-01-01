@@ -275,6 +275,9 @@ pub enum Down {
         ask_id: String,
         /// The option chosen.
         option_id: String,
+        /// The kind of the person's own rule that answered it, for the answer's row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
     },
     /// From its next turn, run on another account: the agent restarts and loads its session.
     /// Either way the machine records `note` as a [`crate::api::Update::Note`] row.
