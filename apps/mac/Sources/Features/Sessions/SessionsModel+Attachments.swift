@@ -58,8 +58,8 @@ extension SessionsModel {
 
     /// Whether a session's last message went out with images or files, which aren't kept: its thread says so, or,
     /// until it reaches the thread, the message this window sent (a start that failed never reaches it).
-    // ponytail: after a relaunch, and from Pulse, a failed start that had words is tried again without its files.
-    // Telling it there needs Core to say a session's first prompt carried some.
+    // ponytail: after a relaunch, and from Pulse or another window, a failed start that had words is tried again
+    // without its files. Telling it there needs Core to say a session's first prompt carried some.
     func lastCarriedAttachments(_ id: String) -> Bool {
         let sent = waiting(id).last { !$0.queued }
         return stores.lastPromptCarriedAttachments(of: id) || sent?.names.isEmpty == false

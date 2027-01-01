@@ -141,7 +141,10 @@ struct AttachmentTests {
         // A start that failed never reaches the thread: the window that sent it still knows what it carried.
         let shot = Attachment(name: "shot.png", mime: .imagePng, data: Data([1]))
         model.noteSent("Match it", with: [shot], to: "a")
-        #expect(model.waiting("a").first?.names == ["shot.png"] && model.lastCarriedAttachments("a"))
+        #expect(model.waiting("a").first?.names == ["shot.png"])
+        await model.retry()
+        #expect(model.problem == "That message's images and files weren't kept. Send it again with them attached.")
+        model.problem = nil
         // Its thread names what the last message carried.
         let sent = #"{"text":"Match it","attachments":[{"type":"image","name":"shot.png","mime_type":"image/png"}]}"#
         let row = #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"user","data":\#(sent)}"#
@@ -156,12 +159,15 @@ struct AttachmentTests {
         let words = try decoder.decode(SessionUpdateRow.self, from: Data(plain.utf8))
         model.stores.histories.load("a", rows: [carried, words])
         #expect(!model.lastCarriedAttachments("a"))
-        // A session that failed before its thread began: attachments alone went out under the app's own line.
+    }
+
+    @Test func tryAgainKnowsAFailedStartOfAttachmentsAloneByItsLine() async throws {
+        // Nothing in the thread, nothing this window sent: the app's own line is all that says it.
+        let model = try model(GatedCore(), session: true)
         var failed = try #require(model.stores.sessions["a"])
         failed.state = .failed
         failed.prompt = "See the attached files."
         model.stores.sessions.upsert(failed)
-        model.stores.histories.load("a", rows: [])
         await model.retry()
         #expect(
             model.problem
