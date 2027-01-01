@@ -12,10 +12,13 @@ public struct CoreDropdownItem: Identifiable {
     public let checked: Bool
     /// Quiet words at the right of the row.
     public let note: String?
+    /// Set off from the rows above it by a gap: the one choice that is not like the others.
+    public let apart: Bool
     public let run: @MainActor () -> Void
     public init(
         _ title: String, id: AnyHashable? = nil, symbol: String? = nil, destructive: Bool = false,
-        enabled: Bool = true, checked: Bool = false, note: String? = nil, run: @escaping @MainActor () -> Void
+        enabled: Bool = true, checked: Bool = false, note: String? = nil, apart: Bool = false,
+        run: @escaping @MainActor () -> Void
     ) {
         self.id = id ?? AnyHashable(title)
         self.title = title
@@ -24,6 +27,7 @@ public struct CoreDropdownItem: Identifiable {
         self.enabled = enabled
         self.checked = checked
         self.note = note
+        self.apart = apart
         self.run = run
     }
 }
@@ -175,7 +179,8 @@ public struct CoreDropdown<Label: View>: View {
     private var rows: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, item in
-                choice(item, on: i == selected).id(item.id)
+                // A search brings rows together: the gap is the whole list's.
+                choice(item, on: i == selected).id(item.id).padding(.top, item.apart && i > 0 ? Space.s2 : 0)
             }
         }
     }
@@ -240,7 +245,8 @@ public struct CoreDropdown<Label: View>: View {
     private var estimatedHeight: CGFloat {
         let n = CGFloat(min(max(items.count, 1), Self.mostRows))
         let search = searches ? MacSize.controlMd + Space.s1 : 0
-        return search + n * (MacSize.controlMd + Space.s1) + max(n - 1, 0) * Space.s1 + Space.s1 * 4
+        let gaps = CGFloat(items.dropFirst().count(where: \.apart)) * Space.s2
+        return search + n * (MacSize.controlMd + Space.s1) + max(n - 1, 0) * Space.s1 + Space.s1 * 4 + gaps
     }
 
     private func choose(_ item: CoreDropdownItem) {

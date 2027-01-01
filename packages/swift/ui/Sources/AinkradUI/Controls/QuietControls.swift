@@ -12,17 +12,21 @@ private let quietHeight: CGFloat = MacSize.controlSm + 2
 public struct CoreQuietPicker: View {
     let symbol: String
     let mark: String?
+    let label: String?
     let title: String
     let help: String
     let items: () -> [CoreDropdownItem]
     @State private var hover = false
 
-    /// `mark`: a provider's mark (`AgentMark`) drawn in place of `symbol`, when it has one.
+    /// `mark`: a provider's mark (`AgentMark`) drawn in place of `symbol`, when it has one. `label`: what the value
+    /// is ("Mode"), said quietly before it, so three pickers that all read "Auto" can be told apart.
     public init(
-        symbol: String, mark: String? = nil, title: String, help: String, items: @escaping () -> [CoreDropdownItem]
+        symbol: String, mark: String? = nil, label: String? = nil, title: String, help: String,
+        items: @escaping () -> [CoreDropdownItem]
     ) {
         self.symbol = symbol
         self.mark = mark
+        self.label = label
         self.title = title
         self.help = help
         self.items = items
@@ -36,6 +40,9 @@ public struct CoreQuietPicker: View {
                         .foregroundStyle(GlassInk.secondary)
                 } else {
                     Image(systemName: symbol).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                }
+                if let label {
+                    Text(label).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 }
                 Text(title).coreFont(size: MacTextSize.detail, weight: .medium).foregroundStyle(GlassInk.primary)
                 Image(systemName: "chevron.down").coreFont(size: chevronSize, weight: .semibold)
