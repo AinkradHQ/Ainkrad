@@ -364,13 +364,18 @@ final class SessionsModel {
     @discardableResult
     func answer(_ askID: String, option: String, of session: String? = nil) async -> Bool {
         guard let id = session ?? selection else { return false }
-        answered.insert(askID)
-        let sent = await send { core throws(CoreError) in
+        return await answering(askID) { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.answerSession(path: .init(id: id), body: .json(.init(askId: askID, optionId: option)))
                     .accepted
             }
         }
+    }
+
+    /// Sends what answers a request: its card leaves at the click, and comes back if the answer didn't go.
+    func answering(_ askID: String, _ request: (CoreConnection) async throws(CoreError) -> Void) async -> Bool {
+        answered.insert(askID)
+        let sent = await send(request)
         if !sent { answered.remove(askID) }
         return sent
     }

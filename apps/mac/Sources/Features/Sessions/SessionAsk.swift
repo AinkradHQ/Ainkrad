@@ -14,12 +14,18 @@ private let askDiffLines = 10
 /// is for, the command, edits or plan itself, then one row of equal buttons, Deny on the left and Allow once on the
 /// right. ⌘⏎ allows once, ⇧⌘⌫ denies (plain ⌘⌫ stays a text edit in the box). The agent's own words for each choice
 /// stay in the button's tooltip.
+///
+/// "Always" says what it covers (2027-01-01 walk: naming only the project didn't, and the next command asked again). A
+/// command's is its kind, kept by Core as a rule of the project; an edit's is the session's Accept edits mode; a
+/// bundle of commands has none, and names its parts instead.
 struct AskDock: View {
     let ask: SessionTimeline.Ask
-    /// The project's name, for "Always in <project>".
+    /// The project's name, for "Always allow … in <project>".
     let project: String?
     /// What Ainkrad's rules would answer, when they say (`DecisionWords.pick`).
     var pick: CoreDecision?
+    /// The mode in which the session's agent edits without asking, when it has one: an edit's "always".
+    var acceptEdits: String?
     @Environment(SessionsModel.self) private var model
     @Environment(\.corePalette) private var palette
 
@@ -50,6 +56,10 @@ struct AskDock: View {
                 VStack(spacing: Space.s2) { answers(short: false) }
             }
             .disabled(model.sending)
+            if let scope {
+                Text(scope).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,24 +94,73 @@ struct AskDock: View {
     }
 
     @ViewBuilder private func answers(short useShort: Bool) -> some View {
-        ForEach(ordered, id: \.id) { option in
-            let role = Role(option.kind)
+        ForEach(choices) { choice in
             Button {
-                Task {
-                    let taken = await model.answer(ask.id, option: option.id)
-                    // "Always" on a plan also changes the session's mode: say so rather than switch silently.
-                    if taken, ask.plan != nil, role == .allowAlways {
-                        model.showToast(ToastItem("Approved the plan. From now on: \(option.name)"))
-                    }
-                }
+                Task { await choice.run() }
             } label: {
-                Text(useShort ? short(option, role) : title(option, role)).lineLimit(1).fixedSize()
-                    .frame(maxWidth: .infinity)
+                (useShort ? choice.short : choice.title).lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
-            .buttonStyle(CoreButtonStyle(role == .allowOnce ? .prominent : .secondary, size: .large))
-            .modifier(AskKey(role: role))
-            .help(option.name)
+            .buttonStyle(CoreButtonStyle(choice.role == .allowOnce ? .prominent : .secondary, size: .large))
+            .modifier(AskKey(role: choice.role))
+            .help(choice.help)
         }
+    }
+
+    /// The agent's choices, Deny first and Allow once last. For a command, and for a file change when the agent
+    /// has an Accept edits mode, Ainkrad's own "always" stands in for the agent's, whose reach nobody could see.
+    private var choices: [AskChoice] {
+        let ours = ask.kind == .execute || (changesFiles && acceptEdits != nil)
+        var list = ordered.filter { !ours || Role($0.kind) != .allowAlways }.map { option in
+            let role = Role(option.kind)
+            return AskChoice(
+                id: option.id, title: Text(title(option, role)), short: Text(short(option, role)), help: option.name,
+                role: role
+            ) {
+                let taken = await model.answer(ask.id, option: option.id)
+                // "Always" on a plan also changes the session's mode: say so rather than switch silently.
+                if taken, ask.plan != nil, role == .allowAlways {
+                    model.showToast(ToastItem("Approved the plan. From now on: \(option.name)"))
+                }
+            }
+        }
+        if let always {
+            list.insert(always, at: list.firstIndex { $0.role == .allowOnce } ?? list.endIndex)
+        }
+        return list
+    }
+
+    private var changesFiles: Bool { [.edit, .delete, .move].contains(ask.kind) }
+
+    private var always: AskChoice? {
+        if let kind = ask.always {
+            let place = project.map { " in \($0)" } ?? ""
+            return AskChoice(
+                id: "ainkrad.always", title: Text("Always allow \(Text(kind).monospaced())\(place)"),
+                short: Text("Always"), help: "Saves a rule for this project: \(kind) never asks there again",
+                role: .allowAlways
+            ) { await model.alwaysAllow(ask) }
+        }
+        if changesFiles, let acceptEdits {
+            return AskChoice(
+                id: "ainkrad.edits", title: Text("Accept edits in this session"), short: Text("Accept edits"),
+                help: "Switches this session to Accept edits: no rule is saved", role: .allowAlways
+            ) { await model.setMode(acceptEdits) }
+        }
+        return nil
+    }
+
+    /// What one answer covers, where the buttons can't say it all.
+    private var scope: String? {
+        if let kind = ask.always {
+            let place = project ?? "this project"
+            return
+                "“Always” covers \(kind) with anything after it, in every AI Session of \(place). Nothing else: a "
+                + "different command asks again. Take it back in Settings › AI Sessions."
+        }
+        if !ask.parts.isEmpty {
+            return "One approval covers these \(ask.parts.count), once. “Always” is offered for a single command only."
+        }
+        return nil
     }
 
     @ViewBuilder private var content: some View {
@@ -118,9 +177,13 @@ struct AskDock: View {
         }
         if let command = ask.command {
             HStack(alignment: .top, spacing: Space.s2) {
-                Text(command).coreFont(size: MacTextSize.detail, design: .monospaced)
-                    .foregroundStyle(GlassInk.primary).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if ask.parts.isEmpty {
+                    Text(command).coreFont(size: MacTextSize.detail, design: .monospaced)
+                        .foregroundStyle(GlassInk.primary).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    AskParts(parts: ask.parts)
+                }
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(command, forType: .string)
@@ -198,11 +261,44 @@ struct AskDock: View {
         if shared(role) { return option.name }
         return switch role {
         case .allowOnce: "Allow once"
-        case .allowAlways: project.map { "Always in \($0)" } ?? "Always allow"
+        // The agent's own "always" (a fetch, a tool of its own) reaches as far as the agent says, in its words.
+        case .allowAlways: option.name
         case .rejectOnce: "Deny"
         case .rejectAlways: "Always deny"
         case .other: option.name
         }
+    }
+}
+
+/// One of a request's buttons: an option of the agent's, or Ainkrad's own "always".
+private struct AskChoice: Identifiable {
+    let id: String
+    let title: Text
+    let short: Text
+    let help: String
+    let role: Role
+    let run: @MainActor () async -> Void
+}
+
+/// The commands of a bundle, one per line, those that may change something first: one approval ran a new branch
+/// hidden between five reads (2027-01-01 walk).
+private struct AskParts: View {
+    let parts: [SessionTimeline.AskPart]
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.s3, verticalSpacing: Space.s1) {
+            ForEach(Array((parts.filter { !$0.reads } + parts.filter(\.reads)).enumerated()), id: \.offset) { _, part in
+                GridRow {
+                    Text(part.reads ? "Only reads" : "May change")
+                        .coreFont(size: MacTextSize.meta, weight: part.reads ? .regular : .semibold)
+                        .foregroundStyle(part.reads ? GlassInk.tertiary : GlassInk.primary).fixedSize()
+                    Text(part.command).coreFont(size: MacTextSize.detail, design: .monospaced)
+                        .foregroundStyle(part.reads ? GlassInk.secondary : GlassInk.primary).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

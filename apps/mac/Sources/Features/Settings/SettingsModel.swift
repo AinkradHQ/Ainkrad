@@ -13,6 +13,8 @@ final class SettingsModel {
     let gitHub: GitHubModel
     /// General → Backups: Core's database backups.
     let backups: BackupsModel
+    /// AI Sessions → Always allowed: the commands the person always allows.
+    let rules: PermissionRulesModel
     /// The row that just changed, on any page.
     let flash: RowFlash
     /// A sheet asked for from outside Logins (Machines' Add Account…, the debug walk), opened by Logins once it shows.
@@ -37,6 +39,7 @@ final class SettingsModel {
         logins = LoginsModel(context: context)
         gitHub = GitHubModel(context: context)
         backups = BackupsModel(context: context)
+        rules = PermissionRulesModel(context: context)
         logins.deviceID = { [thisMac] in thisMac.me?.id }
         thisMac.onLeave = { [logins, gitHub, flash] in
             logins.reset()
@@ -61,6 +64,7 @@ final class SettingsModel {
     /// The events no store keeps.
     func heard(_ event: Event) {
         logins.heard(event)
+        rules.heard(event)
         gitHub.heard(event)
         thisMac.heard(event)
     }

@@ -119,6 +119,12 @@ extension CoreStores {
         session.loginId.flatMap { logins[$0] }?.kind == .subscription
     }
 
+    /// The modes a session's agent offers: from the session once it has said, else from its machine.
+    func modes(of session: Session, _ timeline: SessionTimeline?) -> [MenuChoice] {
+        timeline?.setting("mode")?.options.map { MenuChoice(id: $0.value, name: $0.name, note: $0.description) }
+            ?? (agentInfo(session)?.modes ?? []).map { MenuChoice(id: $0.id, name: $0.name) }
+    }
+
     /// What the session's machine says about its agent: its name, modes and models.
     func agentInfo(_ session: Session) -> Components.Schemas.AgentInfo? {
         runners[session.runnerId]?.agents.first { $0.id == session.agent }

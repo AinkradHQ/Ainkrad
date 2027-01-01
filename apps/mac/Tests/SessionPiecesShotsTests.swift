@@ -8,8 +8,9 @@ import Testing
 
 /// Pictures of the small session pieces that have no screen test of their own: the note on a session that works long,
 /// what an agent without modes says in place of a mode menu, a filled island's list where it goes on, and the rows and
-/// the note of sessions that need you (asks, blocked, failed) beside one that works and one that is ready; and a
-/// request to edit and to run a command beside the bell's panel. At 640, 900 and 1400, night and day, over the
+/// the note of sessions that need you (asks, blocked, failed) beside one that works and one that is ready; a
+/// request to edit and to run a command beside the bell's panel; and what "always" covers on a command, a bundle of
+/// commands and an edit. At 640, 900 and 1400, night and day, over the
 /// wallpaper, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is skipped.
 @MainActor
 struct SessionPiecesShotsTests {
@@ -103,13 +104,14 @@ struct SessionPiecesShotsTests {
         return try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))
     }
 
-    /// The open request for `call` (an ACP tool call), with the three answers an agent offers.
-    private func ask(_ call: String) throws -> SessionTimeline.Ask {
+    /// The open request for `call` (an ACP tool call), with the three answers an agent offers; `more` is what the
+    /// machine and Core add to it (`,"always":"…"`).
+    private func ask(_ call: String, more: String = "") throws -> SessionTimeline.Ask {
         let options = [
             ("n", "Reject", "reject_once"), ("a", "Always allow", "allow_always"), ("y", "Allow", "allow_once"),
         ]
         .map { #"{"option_id":"\#($0.0)","name":"\#($0.1)","kind":"\#($0.2)"}"# }.joined(separator: ",")
-        let data = #"{"ask_id":"a1","tool_call":\#(call),"options":[\#(options)]}"#
+        let data = #"{"ask_id":"a1","tool_call":\#(call),"options":[\#(options)]\#(more)}"#
         return try #require(SessionTimeline(rows: [try row("ask", data)]).openAsk)
     }
 
@@ -146,6 +148,34 @@ struct SessionPiecesShotsTests {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    /// What "always" covers: a command's kind as a rule of the project, nothing for a bundle (its parts are named
+    /// instead), and the session's Accept edits mode for an edit.
+    private func always() throws -> some View {
+        let run = { (id: String, command: String) in
+            #"{"toolCallId":"\#(id)","title":"\#(command)","kind":"execute","rawInput":{"command":"\#(command)"}}"#
+        }
+        let one = try ask(run("t1", "gh run view 4821 --log"), more: #","always":"gh run view --log""#)
+        let parts = [
+            ("git fetch origin", false), ("git switch -c chore/ci-cache", false), ("git status --short", true),
+            ("git log --oneline -5", true),
+        ]
+        let bundle = try ask(
+            run("t2", parts.map(\.0).joined(separator: " && ")),
+            more: #","parts":["#
+                + parts.map { #"{"command":"\#($0.0)","reads":\#($0.1)}"# }.joined(separator: ",") + "]")
+        let path = "/work/s1/lanterna-api/src/auth/redirect.ts"
+        let edit =
+            #"{"toolCallId":"t3","title":"Edit \#(path)","kind":"edit","content":[{"type":"diff","path":"\#(path)","oldText":"const to = next","newText":"const to = isLocalPath(next) ? next : '/'"}]}"#
+        let editing = try ask(edit)
+        return VStack(alignment: .leading, spacing: Space.s4) {
+            AskDock(ask: one, project: "Lanterna")
+            AskDock(ask: bundle, project: "Lanterna")
+            AskDock(ask: editing, project: "Lanterna", acceptEdits: "acceptEdits")
+        }
+        .padding(Space.s4)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
     private func draw(_ name: String, width: CGFloat, night: Bool, _ content: some View) async throws {
         // Over the wallpaper, as in the app: glass over nothing draws as a blank slab.
         let root = ZStack {
@@ -177,6 +207,7 @@ struct SessionPiecesShotsTests {
             for width: CGFloat in [640, 900, 1400] {
                 try await draw("session-pieces", width: width, night: night, pieces)
                 try await draw("session-requests", width: width, night: night, try requests())
+                try await draw("session-always", width: width, night: night, try always())
                 let sheet = PullRequestSheet(
                     session: working, ask: PullRequestAsk(session: "s1", branch: "chore/deploy"))
                 try await draw("pull-request-sheet", width: width, night: night, sheet)

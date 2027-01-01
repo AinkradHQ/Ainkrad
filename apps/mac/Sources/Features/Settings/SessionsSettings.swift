@@ -27,6 +27,7 @@ struct SessionsSettings: View {
             }
             composer
             permissions
+            AlwaysAllowedSection(model: model.rules, stores: model.stores, index: 3)
             usage
             opening
         }
@@ -73,7 +74,7 @@ struct SessionsSettings: View {
     }
 
     private var usage: some View {
-        GlassSection("Usage", sub: "Tokens and cost on each AI Session", symbol: "chart.bar", hue: .accent, index: 3) {
+        GlassSection("Usage", sub: "Tokens and cost on each AI Session", symbol: "chart.bar", hue: .accent, index: 4) {
             CorePreviewSplit {
                 SwitchLine(title: "Show tokens and cost", sub: "On each session and in its details", isOn: $showUsage)
             } preview: {
@@ -85,7 +86,7 @@ struct SessionsSettings: View {
     private var opening: some View {
         GlassSection(
             "Opening an AI Session", sub: "How much is around a conversation when it opens",
-            symbol: "arrow.up.left.and.arrow.down.right", hue: .accent, index: 4
+            symbol: "arrow.up.left.and.arrow.down.right", hue: .accent, index: 5
         ) {
             SwitchLine(
                 title: "Start AI Sessions in Focus",

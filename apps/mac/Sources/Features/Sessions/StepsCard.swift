@@ -136,8 +136,10 @@ private struct AnsweredAskRow: View {
 extension SessionTimeline.Ask {
     /// The user allowed it; an answer without a kind counts as yes.
     fileprivate var allowed: Bool { chosen?.kind.map { $0.rawValue.hasPrefix("allow") } ?? true }
-    /// What you said, as a step's row reads it.
-    fileprivate var answerLine: String { allowed ? "You allowed it" : "You declined" }
+    /// What you said, as a step's row reads it: then and there, or once and for all as a rule.
+    fileprivate var answerLine: String {
+        rule != nil ? "Allowed by your rule" : allowed ? "You allowed it" : "You declined"
+    }
 }
 
 private struct StepRow: View {

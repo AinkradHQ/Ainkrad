@@ -41,7 +41,8 @@ struct SessionComposer: View {
             if let ask = openAsk(timeline) {
                 AskDock(
                     ask: ask, project: model.stores.projects[session.projectId]?.name,
-                    pick: DecisionWords.pick(for: session.id, in: model.stores.decisions.records))
+                    pick: DecisionWords.pick(for: session.id, in: model.stores.decisions.records),
+                    acceptEdits: model.stores.modes(of: session, timeline).first { ModeKind($0.id) == .edit }?.id)
             }
             let attached = model.attachments[session.id] ?? []
             if !attached.isEmpty {
@@ -110,7 +111,7 @@ struct SessionComposer: View {
             CoreToolLabel(symbol: "sparkle", title: agent)
         }
         AttachButton()
-        SessionModeMenu(session: session, option: timeline?.setting("mode"), fold: fold)
+        SessionModeMenu(session: session, timeline: timeline, fold: fold)
         if let option = timeline?.setting("model") {
             let models = option.options.map { MenuChoice(id: $0.value, name: $0.name, note: $0.description) }
             SettingMenu(
@@ -171,16 +172,13 @@ struct AskingLabel: View {
 /// menu. An agent without modes gets `AskingLabel`.
 private struct SessionModeMenu: View {
     let session: Session
-    let option: SessionTimeline.ConfigOption?
+    let timeline: SessionTimeline?
     let fold: ToolFold
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let offered = model.agentInfo(session)?.modes ?? []
-        let choices =
-            option?.options.map { MenuChoice(id: $0.value, name: $0.name, note: $0.description) }
-            ?? offered.map { MenuChoice(id: $0.id, name: $0.name) }
-        let current = option?.currentValue ?? session.mode ?? choices.first?.id
+        let choices = model.stores.modes(of: session, timeline)
+        let current = timeline?.setting("mode")?.currentValue ?? session.mode ?? choices.first?.id
         if choices.isEmpty {
             AskingLabel(asks: model.agentInfo(session)?.asks, compact: fold == .symbols)
         } else {
