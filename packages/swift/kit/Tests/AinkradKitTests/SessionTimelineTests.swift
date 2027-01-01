@@ -231,6 +231,21 @@ struct SessionTimelineTests {
         #expect(timeline.openAsk == nil)
     }
 
+    @Test func aRequestSaysWhatAlwaysCoversAndARuleAnswersIt() throws {
+        let data =
+            #"{"ask_id":"a1","tool_call":{"toolCallId":"t1","title":"Run","kind":"execute"},"options":[{"option_id":"y","name":"Allow","kind":"allow_once"}],"always":"gh run view --log","parts":[{"command":"gh run view 4 --log","reads":true},{"command":"rm out.log","reads":false}]}"#
+        var timeline = SessionTimeline(rows: [try row(1, "ask", data)])
+        let open = try #require(timeline.openAsk)
+        #expect(open.always == "gh run view --log" && open.parts.map(\.reads) == [true, false] && open.rule == nil)
+        timeline.apply(try row(2, "answer", #"{"ask_id":"a1","option_id":"y","rule":"gh run view --log"}"#))
+        guard case .ask(let answered) = timeline.items[0].content else { throw Unexpected(timeline.items[0].content) }
+        #expect(answered.chosen?.kind == .allowOnce && answered.rule == "gh run view --log")
+        // A request from an older machine says neither.
+        let plain = #"{"ask_id":"a2","tool_call":{"toolCallId":"t2","title":"Run"},"options":[]}"#
+        let old = try #require(SessionTimeline(rows: [try row(1, "ask", plain)]).openAsk)
+        #expect(old.always == nil && old.parts.isEmpty)
+    }
+
     @Test func rowsThisBuildCantReadAreSkipped() throws {
         let timeline = SessionTimeline(rows: [
             try row(1, "summary", #"{"text":"Done"}"#),

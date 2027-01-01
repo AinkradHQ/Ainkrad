@@ -196,12 +196,26 @@ extension SessionTimeline {
         public let diffs: [FileDiff]
         /// The plan it asks you to approve before it leaves plan mode, as Markdown.
         public let plan: String?
+        /// The command's kind (`gh run view --log`), when the person can always allow it in the project
+        /// (`POST /permission-rules`): one plain command that runs inside the session's folder.
+        public let always: String?
+        /// A command made of several: each one, in order. Empty for a single command.
+        public let parts: [AskPart]
         /// The option the user picked; `nil` while open.
         public internal(set) var chosenOptionID: String?
+        /// The kind of the person's own rule that answered it; `nil` when they answered themselves.
+        public internal(set) var rule: String?
 
         public var isOpen: Bool { chosenOptionID == nil }
         /// The option the user picked, while it is one of ``options``.
         public var chosen: AskOption? { options.first { $0.id == chosenOptionID } }
+    }
+
+    /// One command of an ``Ask`` that runs several.
+    public struct AskPart: Decodable, Equatable, Sendable {
+        public let command: String
+        /// It only reads inside the session's folder.
+        public let reads: Bool
     }
 
     /// One choice of an ``Ask``.

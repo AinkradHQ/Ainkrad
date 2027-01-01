@@ -146,12 +146,15 @@ public struct SessionTimeline: Equatable, Sendable {
                 paths: request.toolCall?.paths ?? [],
                 command: request.toolCall?.command,
                 diffs: request.toolCall?.diffs ?? [],
-                plan: request.toolCall?.plan
+                plan: request.toolCall?.plan,
+                always: request.always,
+                parts: request.parts
             )
             append(.ask(ask), seq: row.seq, at: row.at)
-        case .answer(let askID, let optionID):
+        case .answer(let askID, let optionID, let rule):
             guard let index = askIndex[askID], case .ask(var ask) = items[index].content else { return }
             ask.chosenOptionID = optionID
+            ask.rule = rule
             items[index].content = .ask(ask)
             // When it was answered: the time between asking and answering was spent waiting for the user.
             items[index].updatedAt = row.at

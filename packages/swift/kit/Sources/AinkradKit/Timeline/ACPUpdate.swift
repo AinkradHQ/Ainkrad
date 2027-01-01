@@ -150,17 +150,21 @@ struct AskRequest: Decodable, Equatable, Sendable {
     let id: String
     let toolCall: ToolCallFields?
     let options: [SessionTimeline.AskOption]
+    let always: String?
+    let parts: [SessionTimeline.AskPart]
 
     init(from decoder: any Decoder) throws {
         let ask = try decoder.container(keyedBy: CodingKeys.self)
         id = try ask.decode(String.self, forKey: .askID)
         toolCall = try? ask.decodeIfPresent(ToolCallFields.self, forKey: .toolCall)
         options = try ask.decode([SessionTimeline.AskOption].self, forKey: .options)
+        always = try? ask.decodeIfPresent(String.self, forKey: .always)
+        parts = (try? ask.decodeIfPresent([SessionTimeline.AskPart].self, forKey: .parts)) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
         case askID = "ask_id"
         case toolCall = "tool_call"
-        case options
+        case options, always, parts
     }
 }
