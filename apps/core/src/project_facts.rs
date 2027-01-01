@@ -19,6 +19,8 @@ use crate::github::{self, API};
 use crate::models::{Project, ProjectRepo};
 use crate::project_branches;
 
+mod ahead;
+
 /// How long a repo's facts are reused.
 const FRESH: i64 = 10;
 /// The weeks of commit counts a card draws.
@@ -36,7 +38,7 @@ const GITHUB_DOWN: &str = "GitHub didn't answer. Try again later.";
 const QUERY: &str = r#"query($owner: String!, $name: String!, $since: GitTimestamp!) {
   repository(owner: $owner, name: $name) {
     languages(first: 20, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name } } }
-    defaultBranchRef { target { ... on Commit {
+    defaultBranchRef { name target { ... on Commit {
       latest: history(first: 1) { nodes { oid messageHeadline committedDate } }
       month: history(since: $since) { totalCount }
     } } }
@@ -140,6 +142,7 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
             share: edge.size as f64 / total as f64,
         })
         .collect();
+    let default_branch = (repository.default_branch_ref.as_ref()).map(|r| r.name.clone());
     let history = repository.default_branch_ref.map(|r| r.target);
     let last_commit = (history.as_ref())
         .and_then(|h| h.latest.as_ref()?.nodes.first())
@@ -149,7 +152,7 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
             at: commit.committed_date,
         });
     let commits_this_month = history.and_then(|h| h.month).map_or(0, |m| m.total_count);
-    let open_pull_requests = (repository.pull_requests.nodes.into_iter())
+    let open_pull_requests: Vec<OpenPullRequest> = (repository.pull_requests.nodes.into_iter())
         .map(|pr| OpenPullRequest {
             number: pr.number,
             title: pr.title,
@@ -186,13 +189,26 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
         })
         .collect();
     merged_pull_requests.sort_by_key(|pr| std::cmp::Reverse(pr.merged_at));
-    let branches = (repository.refs.nodes.into_iter())
+    let mut branches: Vec<RepoBranch> = (repository.refs.nodes.into_iter())
         .map(|head| RepoBranch {
             name: head.name,
             last_commit_at: head.target.and_then(|t| t.committed_date),
             in_session: false,
+            ahead: None,
         })
         .collect();
+    // A branch nobody asked to merge: whether its commits are anywhere else is only known by asking.
+    if let Some(base) = default_branch.filter(|base| !base.is_empty()) {
+        let loose: Vec<&str> = (branches.iter().map(|b| b.name.as_str()))
+            .filter(|b| *b != base)
+            .filter(|b| !open_pull_requests.iter().any(|pr| pr.branch == *b))
+            .filter(|b| !merged_pull_requests.iter().any(|pr| pr.branch == *b))
+            .collect();
+        let only = ahead::of(owner, name, token, &base, &loose).await;
+        for branch in &mut branches {
+            branch.ahead = only.get(&branch.name).copied();
+        }
+    }
     RepoFacts {
         repo: String::new(),
         fetch_state: FetchState::Ok,
@@ -363,6 +379,9 @@ struct Nodes<T> {
 
 #[derive(Deserialize)]
 struct Head<T> {
+    /// The branch's name; GitHub always sends it.
+    #[serde(default)]
+    name: String,
     target: T,
 }
 

@@ -152,6 +152,48 @@ async fn a_pull_request_the_agent_opened_joins_its_session_with_its_checks(app: 
     );
 }
 
+/// A branch nobody asked to merge says how many commits exist only on it, so deleting it can say
+/// what is lost; one with a pull request, and the default branch, are not asked about.
+#[laravel::test]
+async fn a_branch_without_a_pull_request_says_how_many_commits_only_it_has(app: Application) {
+    let (token, device) = owner(&app).await;
+    log_in_to_github(&device).await;
+    let (id, _) = project(&app, &token).await;
+    let mut github = repository();
+    let repo = &mut github["data"]["repository"];
+    repo["defaultBranchRef"]["name"] = json!("main");
+    (repo["refs"]["nodes"].as_array_mut().unwrap()).extend([
+        json!({ "name": "spike/graph-tiles", "target": { "committedDate": "2026-10-01T09:00:00Z" } }),
+        json!({ "name": "chore/old-notes", "target": { "committedDate": "2026-09-01T09:00:00Z" } }),
+    ]);
+    // The second question's answer: the oldest branch first. GitHub has no word on `b1`.
+    repo["b0"] = json!({ "compare": { "behindBy": 0 } });
+    let http = client::fake()
+        .with(GRAPHQL, github)
+        .with(STATS, weeks())
+        .prevent_stray_requests();
+
+    let facts = (app.get(format!("/api/projects/{id}/facts")).token(&token)).await;
+
+    assert_eq!(
+        facts.json()["repos"][0]["branches"],
+        json!([
+            { "name": "main", "last_commit_at": "2026-12-10T09:00:00Z", "in_session": false },
+            { "name": "feat/facts", "last_commit_at": "2026-12-09T09:00:00Z", "in_session": false },
+            { "name": "spike/graph-tiles", "last_commit_at": "2026-10-01T09:00:00Z", "in_session": false },
+            { "name": "chore/old-notes", "last_commit_at": "2026-09-01T09:00:00Z", "in_session": false, "ahead": 0 },
+        ])
+    );
+    http.assert_sent(|r| {
+        let asked = &r.data()["variables"];
+        asked["base"] == "main"
+            && asked["b0"] == "refs/heads/chore/old-notes"
+            && asked["b1"] == "refs/heads/spike/graph-tiles"
+            && asked["b2"].is_null()
+    });
+    assert_eq!(http.sent().len(), 3);
+}
+
 /// 14 weeks of counts, 1 to 14: the card gets the last 12.
 fn weeks() -> serde_json::Value {
     (1..=14)
