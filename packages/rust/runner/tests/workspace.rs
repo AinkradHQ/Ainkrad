@@ -622,9 +622,9 @@ fn a_checkpoint_puts_the_files_back_and_keeps_the_commits() {
 }
 
 #[test]
-fn an_empty_repo_says_to_push_a_first_commit() {
+fn an_empty_repo_is_named_and_says_to_create_its_first_commit() {
     let tmp = tempfile::tempdir().unwrap();
-    let bare = tmp.path().join("empty.git");
+    let bare = tmp.path().join("example/empty.git");
     git(
         tmp.path(),
         &["init", "--quiet", "--bare", bare.to_str().unwrap()],
@@ -636,7 +636,10 @@ fn an_empty_repo_says_to_push_a_first_commit() {
             .prepare("ses_1", bare.to_str(), Some("ainkrad/x"), base)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("push a first commit"), "{base}: {error}");
+        assert!(
+            error.contains("example/empty has no commits yet. Create its first commit"),
+            "{base}: {error}"
+        );
     }
     assert!(!workspace.worktree("ses_1").exists());
 }

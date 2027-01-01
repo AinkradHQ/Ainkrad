@@ -171,7 +171,7 @@ impl Workspace {
             )?;
         }
         self.refresh(&repo, &self.online(Some(session)))?;
-        require_base(&repo, base)?;
+        require_base(&repo, url, base)?;
         let start = format!("origin/{base}");
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
@@ -342,8 +342,9 @@ fn check_branch(name: &str) -> Result<()> {
 }
 
 /// Fails, in words, unless work can start from `origin/<base>` (`HEAD`: the default branch). A
-/// repo nobody pushed to has no branch at all, whatever name its project keeps for one.
-fn require_base(repo: &Path, base: &str) -> Result<()> {
+/// repo nobody pushed to has no branch at all, whatever name its project keeps for one: the
+/// error names it (`owner/name`, from `url`), since a project has several.
+fn require_base(repo: &Path, url: &str, base: &str) -> Result<()> {
     let start = format!("origin/{base}^{{commit}}");
     let args = ["rev-parse", "--verify", "--quiet", &start];
     if run(repo, args, &[0, 1], &BTreeMap::new())?.status.success() {
@@ -351,7 +352,12 @@ fn require_base(repo: &Path, base: &str) -> Result<()> {
     }
     let pushed = git(repo, ["for-each-ref", "--count=1", "refs/remotes/origin"])?;
     Err(Error::Git(if base == "HEAD" || pushed.stdout.is_empty() {
-        "The repo has no default branch yet: push a first commit to it.".to_owned()
+        let path = url.trim_end_matches('/').trim_end_matches(".git");
+        let name: Vec<&str> = path.rsplit('/').take(2).collect();
+        format!(
+            "{} has no commits yet. Create its first commit, then try again.",
+            name.into_iter().rev().collect::<Vec<_>>().join("/")
+        )
     } else {
         format!("The repo has no branch `{base}`: check the project's default branch.")
     }))

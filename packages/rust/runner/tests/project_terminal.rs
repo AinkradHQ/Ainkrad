@@ -191,6 +191,6 @@ fn an_empty_repo_says_to_push_a_first_commit() {
             .prepare_project("terminals/prj_1/empty", url, base, "trm_1", stall)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("push a first commit"), "{base}: {error}");
+        assert!(error.contains("has no commits yet"), "{base}: {error}");
     }
 }
