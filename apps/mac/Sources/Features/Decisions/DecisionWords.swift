@@ -205,13 +205,20 @@ enum DecisionWords {
                 && (decision.answer == nil || decision.asked == .spot)
             let words =
                 switch decision.answer {
-                case _ where allowed: ("Allowed an edit by ", " while you were away")
+                case _ where allowed: ("Allowed ", " while you were away")
                 // They answered it themselves, here or in its session.
-                case allow?: ("You allowed a request of ", "")
-                case _?: ("You said no to a request of ", "")
-                case nil: ("Left a request of ", " for you")
+                case allow?: ("You allowed ", "")
+                case _?: ("You said no to ", "")
+                case nil: ("Left ", " for you")
                 }
-            return AttributedString(words.0) + name + AttributedString(words.1)
+            // A command is named (four rows read "a request of …" with nothing to tell them apart, 2027-01-01 walk).
+            var what = AttributedString(allowed ? "an edit by " : "a request of ")
+            if let command = decision.about {
+                var code = AttributeContainer()
+                code.inlinePresentationIntent = .code
+                what = AttributedString(command, attributes: code) + AttributedString(" in ")
+            }
+            return AttributedString(words.0) + what + name + AttributedString(words.1)
         }
         guard let chosen = label(decision.chosen, in: decision) else {
             return AttributedString("Couldn’t choose for ") + name
@@ -397,6 +404,11 @@ enum DecisionWords {
 
     private static func you(_ decision: CoreDecision) -> String {
         if decision.decider == "human" { return "You asked for \(label(decision.chosen, in: decision) ?? "it")" }
+        // A request left to the person is answered on its card, not here: Ainkrad's pick and their answer are two
+        // things, and "Not asked" beside "You said no" read as one muddled story.
+        if decision.kind == permission, decision.asked == nil, let answer = decision.answer {
+            return answer == allow ? "You allowed it in its session" : "You said no in its session"
+        }
         switch (decision.asked, decision.open) {
         case (.suggest, true): return "You are asked: this type is on Suggest"
         case (.blind, true): return "You are asked: this is a blind check"

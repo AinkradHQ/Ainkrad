@@ -149,6 +149,14 @@ struct DecisionModelsTests: DecisionModelFixtures {
             line(request("a", level: .act, asked: .spot, answer: "wait"))
                 == "Allowed an edit by Refactor the importer while you were away", "a check doesn’t undo it")
         #expect(line(request("a", answer: "wait")) == "You said no to a request of Refactor the importer")
+        // A command is named, and a request left to the person says where they answered.
+        var command = request("a", against: "You allowed `gh run view` commands 1 of 3 times", answer: "wait")
+        command.about = "gh run view 41 --log"
+        #expect(line(command) == "You said no to gh run view 41 --log in Refactor the importer")
+        #expect(DecisionWords.notes(command).last == "You said no in its session")
+        command.answer = nil
+        #expect(line(command) == "Left gh run view 41 --log in Refactor the importer for you")
+        #expect(DecisionWords.notes(command).last == "Not asked")
         // And a spot check of one still counts as answered while away.
         let away = modelsModel(decisions: [request("a", level: .act, asked: .spot, answer: "allow")])
         #expect(away.answered(during: AwayStretch(since: now.addingTimeInterval(-600), until: now)) == 1)
