@@ -1,0 +1,20 @@
+{"dir":"out","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/demo","mcpServers":[]}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-background"}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-background","prompt":[{"type":"text","text":"Run the tests"}]}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"make test","kind":"execute","status":"in_progress"}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"task-1","name":"make test","taskType":"local_bash","description":"make test","showInTranscript":true,"canStop":true,"toolCallId":"call-1"}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The tests run in the background. I'll look again when they end."}}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"acp-background","modeId":"wake"}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"async_task_state_update","asyncTaskId":"task-1","state":"completed"}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"turn-1","name":"Claude is working","taskType":"turn","description":"A scheduled wakeup fired.","showInTranscript":false,"canStop":true}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"All 41 tests pass.\n\nNeeds you: should the flaky one be skipped or fixed?"}}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"async_task_state_update","asyncTaskId":"turn-1","state":"completed"}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":4,"result":{}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"acp-background","prompt":[{"type":"text","text":"Again"}]}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-background","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"task-2","name":"make test","taskType":"local_bash","description":"make test","showInTranscript":true,"canStop":true}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":6,"method":"_session/async_task/stop","params":{"sessionId":"acp-background","asyncTaskId":"task-2"}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":6,"result":{"stopped":true}}}

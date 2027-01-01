@@ -128,8 +128,11 @@ impl Session {
             said: None,
             notes: None,
             brief: None,
+            background: HashSet::new(),
+            words: String::new(),
         };
-        let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
+        let init =
+            json!({ "protocolVersion": 1, "clientCapabilities": super::rest::capabilities() });
         let init = session.call("initialize", init).await?;
         let resumable = init["agentCapabilities"]["loadSession"] == true;
         if let Some(method) = sign_in(&config, &env, &init) {

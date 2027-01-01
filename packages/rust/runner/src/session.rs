@@ -35,6 +35,7 @@ use crate::workspace::Workspace;
 mod heard;
 mod open;
 mod readonly;
+mod rest;
 mod slots;
 mod turn;
 
@@ -283,9 +284,6 @@ impl Sessions {
     }
 }
 
-/// How long a Ready session keeps its agent running before it stops it.
-const IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
 /// Why a session stops early.
 enum Stop {
     /// Core ended it.
@@ -339,6 +337,11 @@ struct Session {
     notes: Option<crate::mcp::TokenFile>,
     /// What the Brain tells the agent, until its next prompt carries it: once per agent session.
     brief: Option<String>,
+    /// Work the agent left running beyond a turn, by the ids its adapter gives it: a command in
+    /// the background, a turn it started itself. While there is any, the session works.
+    background: HashSet<String>,
+    /// The end of the agent's latest message: what it asks of the person is read from it.
+    words: String,
 }
 
 /// What a session waits on.
@@ -388,6 +391,7 @@ impl Session {
             }
             let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
             self.said = Some(String::new());
+            self.words.clear();
             let answered = self.call("session/prompt", prompt).await;
             let result = match answered.and_then(|result| self.refused_in_words(result)) {
                 Ok(result) => result,
@@ -406,6 +410,8 @@ impl Session {
                         usage: None,
                         error,
                         login_id: login,
+                        busy: false,
+                        needs: None,
                     });
                     self.set_state(SessionState::Waiting);
                     continue;
@@ -423,44 +429,7 @@ impl Session {
                 .cloned();
             // A request the agent left open is dead once its turn is over.
             self.asks.clear();
-            self.emit(Update::TurnEnd {
-                stop_reason,
-                usage,
-                error: None,
-                login_id: None,
-            });
-            self.branches().await;
-            self.set_state(SessionState::Waiting);
-        }
-    }
-
-    /// Between turns: waits for the next prompt, still taking what the agent sends. Gives its slot
-    /// up when another session waits for one, or after `IDLE`: each idle agent held 100+ MB, and a
-    /// small machine swapped (2026-12-25 walk). The next prompt resumes it.
-    async fn idle(&mut self) -> Result<Turn, Stop> {
-        let deadline = tokio::time::Instant::now() + IDLE;
-        loop {
-            if let Some(login) = self.switch.take() {
-                return Err(Stop::Switch(login, VecDeque::new()));
-            }
-            let shared = Arc::clone(&self.shared);
-            let heard = tokio::select! {
-                heard = self.hear() => heard,
-                () = shared.park.notified() => {
-                    if shared.take_request() {
-                        return Err(Stop::Parked);
-                    }
-                    continue;
-                }
-                () = tokio::time::sleep_until(deadline) => return Err(Stop::Parked),
-            };
-            match heard {
-                Heard::Core(None) => return Err(Stop::Ended),
-                Heard::Core(Some(Command::Prompt(turn))) => return Ok(turn),
-                Heard::Core(Some(command)) => self.command(command).await,
-                Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
-                Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
-            }
+            self.turn_ended(stop_reason, usage).await;
         }
     }
 

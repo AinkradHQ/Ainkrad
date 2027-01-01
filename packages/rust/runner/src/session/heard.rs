@@ -119,6 +119,7 @@ impl Session {
                     self.reply(id, json!({ "outcome": { "outcome": "cancelled" } }))
                         .await;
                 }
+                self.stop_background().await;
             }
             // Its answer is skipped like any answer nobody waits for.
             Command::Mode(mode) => {
@@ -164,8 +165,16 @@ impl Session {
                         {
                             said.push_str(text);
                         }
+                        self.heard_words(text.unwrap_or_default());
                     }
-                    Some("tool_call") => self.said = None,
+                    Some("tool_call") => {
+                        self.said = None;
+                        self.words.clear();
+                    }
+                    // The adapter's word on work that outlives a turn: the session's state, never a row.
+                    Some(kind) if kind.starts_with("async_task_") => {
+                        return self.heard_background(kind, &update);
+                    }
                     _ => {}
                 }
                 name_own_tool(&mut update);

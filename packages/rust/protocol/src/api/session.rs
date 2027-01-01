@@ -79,6 +79,9 @@ pub struct Session {
     /// Why none of its requests is answered for the person any more, away or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_stopped: Option<AnswersStopped>,
+    /// What it needs from the person before it can go on, once it stopped without finishing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Needs>,
     /// Since when it has been working without a pause; absent unless it is working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_since: Option<Timestamp>,
@@ -86,6 +89,30 @@ pub struct Session {
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+}
+
+/// Why a session that stopped isn't simply done, in one line for the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needs {
+    /// What kind of stop it is.
+    pub kind: NeedsKind,
+    /// The line: its question, what blocks it, or what broke.
+    pub text: String,
+}
+
+/// The ways a session stops without finishing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedsKind {
+    /// Its answer ended with a question for the person.
+    Question,
+    /// It can't go on until something outside it changes: a limit, a login, a missing tool.
+    Blocked,
+    /// Its agent or provider broke.
+    Failed,
+    /// A kind this build does not know, kept as sent.
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 /// Why a session's requests all wait for the person.
@@ -227,6 +254,13 @@ pub enum Update {
         /// refusals carry it, so only they can mark an account limited or expired.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login_id: Option<LoginId>,
+        /// Work of its own goes on after the turn (a command in the background, a turn the agent
+        /// started itself): the session keeps working until the machine says it waits.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        busy: bool,
+        /// What the agent's last words ask of the person, when it stopped with a question or blocked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        needs: Option<Needs>,
     },
     /// The session changed state.
     State {

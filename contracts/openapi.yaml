@@ -3540,7 +3540,8 @@ components:
       type: string
       enum: [starting, working, waiting, asking, interrupted, ended, failed]
       description: |
-        working: a turn is running. waiting: the turn ended, ready for a prompt. asking: a
+        working: a turn is running, or work the agent left running goes on (a command in the background, a
+        turn it started itself). waiting: nothing of it runs, ready for a prompt (see `needs`). asking: a
         permission request is open. interrupted: the machine restarted mid-turn; a prompt resumes
         it. failed: the agent could not start (see `error`).
     Session:
@@ -3598,6 +3599,17 @@ components:
           description: >-
             Put away: lists leave it out, search still finds it. Core always sends it; events stored before it
             existed leave it out, so clients read it as false then.
+        needs:
+          type: object
+          required: [kind, text]
+          description: >-
+            What it needs from the person before it can go on, once it stopped without finishing; left out while it
+            works, asks, or is simply done. question: its answer ended with a question. blocked: it can't go on until
+            something outside it changes (a usage limit, a rejected login, a missing tool). failed: its agent or
+            provider broke. With it, a `waiting` session is not "ready to review".
+          properties:
+            kind: { type: string, enum: [question, blocked, failed] }
+            text: { type: string, description: "One line for the person: the question, what blocks it, or what broke" }
         working_since: { type: string, format: date-time, description: "Since when it has been working without a pause; left out unless it is working" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -3643,8 +3655,9 @@ components:
           description: |
             user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
-            turn_end: {stop_reason, usage?, error?, login_id?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
-            account it ran on). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
+            turn_end: {stop_reason, usage?, error?, login_id?, busy?, needs?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
+            account it ran on; busy: work of its own goes on after the turn, so the session stays working; needs: {kind, text} when its last words ask
+            something of the person or say it is blocked). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
             branches: {current?, names, bases?, repos?}: the branches it made, after a turn, and in bases the branch each grew from; across repos, repos: [{repo, current?, names, bases?}] instead. gap: {from, to}.
             note: {text}: a quiet line for the person, like "Switched to work@example.com".
     Event:

@@ -129,15 +129,20 @@ const NAMING: &str = "use <type>/<short-kebab-summary>, where type is feat, fix,
 const PLAN: &str = "When a task has more than one step, share your plan with your plan tool \
                     (TodoWrite or the plan update), not only as text: Ainkrad shows it as a plan \
                     card with progress.";
+/// How the agent says it stopped short: Ainkrad files the session under "Needs you", not as done.
+const STOPPED: &str = "When you stop because you need the person's answer, end your message with \
+                       one line that starts \"Needs you:\" and says what you need. When something \
+                       outside your reach blocks you, end it with one line that starts \
+                       \"Blocked:\" and says what would unblock you.";
 /// What the agent never does: the person pushes from Ainkrad.
 const NO_PUSH: &str = "Never push and never open pull requests: the person does that from Ainkrad.";
 
-/// What every session is told: to share its plan with the plan tool, and, without a branch, to make
-/// its own the way a developer on each repo would.
+/// What every session is told: to share its plan with the plan tool, to say when it stops short,
+/// and, without a branch, to make its own the way a developer on each repo would.
 pub(super) fn instructions(start: &SessionStart) -> String {
     match branch_instructions(start) {
-        Some(text) => format!("{text} {PLAN}"),
-        None => PLAN.to_owned(),
+        Some(text) => format!("{text} {PLAN} {STOPPED}"),
+        None => format!("{PLAN} {STOPPED}"),
     }
 }
 
@@ -359,11 +364,14 @@ mod tests {
         assert!(
             single.starts_with("You work in a git worktree that starts detached at origin/main.")
         );
-        assert_eq!(instructions(&start(json!([]), Some("fix/a"))), PLAN);
+        assert_eq!(
+            instructions(&start(json!([]), Some("fix/a"))),
+            format!("{PLAN} {STOPPED}")
+        );
         let mut prefixed = start(json!([]), None);
         prefixed.branch_prefix = Some("ahmed/".into());
         assert!(instructions(&prefixed).ends_with(&format!(
-            "Start every branch name with `ahmed/`, like `ahmed/fix/login-redirect`. {PLAN}"
+            "Start every branch name with `ahmed/`, like `ahmed/fix/login-redirect`. {PLAN} {STOPPED}"
         )));
     }
 }
