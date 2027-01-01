@@ -178,6 +178,18 @@ describe('the version this Mac’s text derives from (baseVersion, protocol 4)',
     expect(lastChanged()).toMatchObject({ baseVersion: 2 })
   })
 
+  test('this Mac’s own save coming back while more is typed moves the base as well', async () => {
+    load('# T\n\nx\n', 'bv-typing', 1)
+    typeAt('y', 'x')
+    await tick(300)
+    const saved = lastChanged()!.markdown
+    typeAt('z', 'xy')
+    send({ type: 'setDocument', noteId: 'bv-typing', markdown: saved, version: 2 })
+    posted.length = 0
+    await tick(300)
+    expect(lastChanged()).toMatchObject({ markdown: '# T\n\nxyz\n', baseVersion: 2 })
+  })
+
   test('a setDocument without its version is refused', () => {
     load('# Kept\n', 'bv-none', 1)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

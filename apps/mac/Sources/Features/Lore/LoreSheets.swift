@@ -66,7 +66,7 @@ private struct LoreConflictSheet: View {
         CoreSheet(
             whole
                 ? "The whole note changed on both sides"
-                : titleOnly ? "Both Macs renamed this note" : "Both Macs changed the same line",
+                : titleOnly ? "This note was renamed on both sides" : "The same line changed on both sides",
             symbol: nil,
             subtitle: whole
                 ? "“\(name)” changed too much on both sides to merge line by line. Keep one version, or both one after the other."
@@ -82,9 +82,11 @@ private struct LoreConflictSheet: View {
                 ) {
                     mine = true
                 }
+                // "On Core", never the device's name as a second writer beside "This Mac": the device may be this Mac.
                 side(
-                    conflict?.overlap.device ?? "Core",
-                    detail: conflict?.overlap.at.formatted(.dateTime.hour().minute()) ?? "",
+                    "On Core",
+                    detail: [conflict?.overlap.device, conflict?.overlap.at.formatted(.dateTime.hour().minute())]
+                        .compactMap { $0 }.joined(separator: " · "),
                     text: lines.theirs, on: !mine
                 ) { mine = false }
             }
@@ -94,7 +96,7 @@ private struct LoreConflictSheet: View {
             Button("Decide Later") { model.decideLater() }.buttonStyle(CoreButtonStyle(.secondary))
                 .coreShortcut(.cancel)
             if whole {
-                Button("Keep the Other") { model.keep(mine: false) }.buttonStyle(CoreButtonStyle(.secondary))
+                Button("Keep Core’s") { model.keep(mine: false) }.buttonStyle(CoreButtonStyle(.secondary))
                 Button("Keep This Mac") { model.keep(mine: true) }.buttonStyle(CoreButtonStyle(.prominent))
                     .coreShortcut(.primary)
             } else {

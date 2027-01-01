@@ -162,10 +162,12 @@ function changed() {
 function setDocument(id: string, markdown: string, at: number) {
   if (diff.showing) diff.clear()
   if (id === noteId) {
-    // The text the page has already, now at this version (this Mac's own save came back).
+    // The text the page has already, now at this version (this Mac's own save came back). Typing held since is typed
+    // on that very text, so it derives from this version too: left on the old one, the next save reached Core as a
+    // second writer, and a new note conflicted with itself (2027-01-01 walk).
     if (markdown === synced || markdown === current()) {
       synced = markdown
-      if (!timer) baseVersion = at
+      baseVersion = at
       return
     }
     // The same note changed elsewhere, on the text Swift had: that change, made on `baseDoc`, is carried over this

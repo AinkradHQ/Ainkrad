@@ -39,6 +39,9 @@ final class NoteSaver {
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     /// Notes in Trash or deleted: nothing is sent for them (their text stays kept until Restore, or goes with them).
     @ObservationIgnored private var parked: Set<String> = []
+    /// Per note, the versions this Mac's own saves made one after another with nothing from elsewhere between, and the
+    /// last one's text: text typed on any of them was typed on the last.
+    @ObservationIgnored private var own: [String: (from: Int, to: Int, body: String)] = [:]
     /// `flushAndWait`s, per note, until nothing of it is in flight.
     @ObservationIgnored private var idleWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
@@ -69,6 +72,7 @@ final class NoteSaver {
         problems = [:]
         conflicts = [:]
         merges = [:]
+        own = [:]
         for id in pending.keys { states[id] = .saving }
     }
     /// A failed save of this note will be tried again on its own (offline, a server hiccup); a refusal or an overlap
@@ -80,9 +84,12 @@ final class NoteSaver {
     /// A note's text changed on this Mac: kept on disk at once, sent a moment after the typing pauses. `base` and
     /// `baseBody` are Core's version and text as the page loaded them (used only when nothing was pending).
     /// `rebase`: the page said which version it typed on, so that is the base even over what was kept (the page took a
-    /// newer text since).
+    /// newer text since). A page that hasn't heard yet that its last words became a new version still names the one
+    /// before: its typing goes on the new one, or Core would take this Mac's next save for a second writer.
     func edit(_ id: String, body: String, base: Int, baseBody: String, rebase: Bool = false) {
         guard !parked.contains(id) else { return }
+        var (base, baseBody) = (base, baseBody)
+        if rebase, let mine = own[id], mine.from <= base, base < mine.to { (base, baseBody) = (mine.to, mine.body) }
         var entry = pending[id] ?? Entry(id: id, body: body, base: base, baseBody: baseBody, editedAt: .now)
         if rebase, entry.base != base, !inFlight.contains(id) {
             entry.base = base
@@ -169,6 +176,7 @@ final class NoteSaver {
     func discard(_ id: String) {
         park(id)
         forget(id)
+        own[id] = nil
         states[id] = nil
         problems[id] = nil
         conflicts[id] = nil
@@ -199,7 +207,12 @@ final class NoteSaver {
     private func saved(_ sent: Entry, _ note: NoteItem, merge: SaveOutcome.Merge?) {
         let id = sent.id
         let core = note.body ?? sent.body
-        if let merge { merges[id] = merge }
+        if let merge {
+            merges[id] = merge
+            own[id] = nil
+        } else {
+            own[id] = (own[id].flatMap { $0.to == sent.base ? $0.from : nil } ?? sent.base, note.version, core)
+        }
         guard var now = pending[id], now.body != sent.body else {
             // Nothing typed since: Core has it all; the page shows Core's text (with another device's lines merged in).
             forget(id)
