@@ -186,7 +186,8 @@ pub async fn branches(owner: &str, repo: &str) -> laravel::Result<GitHubBranches
 }
 
 /// The branch a project on `url` should store (E2-11): GitHub's default branch when `given` is
-/// `None`, or `given` once GitHub confirms the repo has it (422 when it doesn't). `None` means
+/// `None`, or `given` once GitHub confirms the repo has it (422 when it doesn't; a repo nobody
+/// pushed to has no branch yet, and keeps its default branch's name). `None` means
 /// "leave it as it is": not a `https://github.com/<owner>/<repo>` URL, no GitHub login, or
 /// GitHub didn't answer. Sessions then use the repo's default branch, as before.
 pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Option<String>> {
@@ -218,10 +219,12 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
             };
             // A repo nobody pushed to has its default branch's name and no branch yet: keep the name.
             let branches = format!("{API}/repos/{owner}/{repo}/branches");
-            if about["default_branch"] == branch
-                && answer(&token, branches).await == Some(json!([]))
-            {
-                return Ok(Some(branch.to_owned()));
+            if about["default_branch"] == branch {
+                match answer(&token, branches).await {
+                    Some(list) if list == json!([]) => return Ok(Some(branch.to_owned())),
+                    Some(_) => {}
+                    None => return Ok(None),
+                }
             }
             Err(problem(
                 422,
