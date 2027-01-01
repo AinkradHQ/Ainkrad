@@ -50,7 +50,10 @@ enum Changes: Equatable {
 /// session can take it.
 struct PendingMessage: Equatable {
     let text: String
+    /// What a queued one still has to send. Once sent only `names` stay, never the bytes.
     var attachments: [Attachment] = []
+    /// The names of the images and files it carries, for its bubble and for Try Again.
+    var names: [String] = []
     var pasted = PastedText()
     var queued = false
     var sentAt = Date.now

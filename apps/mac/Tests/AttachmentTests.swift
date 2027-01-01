@@ -138,14 +138,24 @@ struct AttachmentTests {
         // An ordinary state is never refused for attachments: here there is nothing to try again at all.
         await model.retry()
         #expect(model.problem == "There's no message to try again. Write it below.")
+        // A start that failed never reaches the thread: the window that sent it still knows what it carried.
+        let shot = Attachment(name: "shot.png", mime: .imagePng, data: Data([1]))
+        model.noteSent("Match it", with: [shot], to: "a")
+        #expect(model.waiting("a").first?.names == ["shot.png"] && model.lastCarriedAttachments("a"))
         // Its thread names what the last message carried.
         let sent = #"{"text":"Match it","attachments":[{"type":"image","name":"shot.png","mime_type":"image/png"}]}"#
         let row = #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"user","data":\#(sent)}"#
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        model.stores.histories.load("a", rows: [try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))])
+        let carried = try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))
+        model.stores.histories.load("a", rows: [carried])
         await model.retry()
         #expect(model.problem == "That message's images and files weren't kept. Send it again with them attached.")
+        // Words alone, sent after it, can be tried again.
+        let plain = #"{"seq":2,"at":"2027-01-01T00:01:00Z","kind":"user","data":{"text":"Thanks"}}"#
+        let words = try decoder.decode(SessionUpdateRow.self, from: Data(plain.utf8))
+        model.stores.histories.load("a", rows: [carried, words])
+        #expect(!model.lastCarriedAttachments("a"))
         // A session that failed before its thread began: attachments alone went out under the app's own line.
         var failed = try #require(model.stores.sessions["a"])
         failed.state = .failed

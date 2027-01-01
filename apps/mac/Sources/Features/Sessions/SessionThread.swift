@@ -62,7 +62,7 @@ private struct ThreadScroll: View {
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
                             YouBubble(
-                                text: message.text, attachments: message.attachments.map(\.name), session: session)
+                                text: message.text, attachments: message.names, session: session)
                             PendingCaption(message: message, session: session, agent: model.agentName(session)) {
                                 model.unqueue(message, from: session.id)
                             }
@@ -388,7 +388,7 @@ private struct PendingCaption: View {
                 Text("Queued · sends when this step ends")
                 Button("Remove", systemImage: "xmark", action: drop)
                     .labelStyle(.iconOnly).buttonStyle(.plain)
-                    .help("Take it out of the queue; its words go back in the box")
+                    .help("Take it out of the queue; it goes back in the box")
             } else {
                 ProgressView().controlSize(.mini)
                 CoreTicking { now in
