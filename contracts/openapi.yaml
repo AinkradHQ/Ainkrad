@@ -3464,6 +3464,7 @@ components:
               name: { type: string }
               last_commit_at: { type: [string, "null"], format: date-time }
               in_session: { type: boolean, description: "A live AI Session of the project has it, so it can't be deleted" }
+              ahead: { type: integer, minimum: 0, description: "The commits that exist only on it, not on the repo's default branch: what deleting it would lose. Left out for a branch with a pull request, open or merged, and when GitHub didn't say" }
         merged_pull_requests:
           type: array
           description: The most recently merged (up to 30), newest first; for the timeline's pr_merged

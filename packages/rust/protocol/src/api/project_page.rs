@@ -162,6 +162,10 @@ pub struct RepoBranch {
     /// A live AI Session of the project has it, so it can't be deleted.
     #[serde(default)]
     pub in_session: bool,
+    /// The commits that exist only on it, not on the repo's default branch: what deleting it would
+    /// lose. Absent for a branch with a pull request, open or merged, and when GitHub didn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u32>,
 }
 
 /// `GET /api/projects/{id}/timeline`: a page of what the project's sessions did, oldest first.
