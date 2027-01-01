@@ -555,6 +555,34 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
 
+  /projects/{id}/repos/{repo}/first-commit:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: createProjectRepoFirstCommit
+      tags: [Projects]
+      summary: Make the first commit of a GitHub repo of the project that nobody pushed to
+      description: |
+        A README that names the repo, on the repo's default branch, which GitHub makes with it. AI
+        Sessions and terminals can't start in a repo without a commit (the facts list no branch for
+        it). Refuses a repo that has a branch already: nothing is ever written over.
+      responses:
+        "204": { description: Made }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The repo has commits already, isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "demo-web has commits already." } }
+        "502":
+          description: GitHub didn't answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
+
   /runners:
     get:
       operationId: listRunners
@@ -3440,6 +3468,7 @@ components:
         last_seen_at: { type: [string, "null"], format: date-time }
         slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
         memory_mb: { type: integer, description: "Its memory in MB, from its last hello; older machines leave it out" }
+        tools: { type: array, items: { type: string }, description: "The command-line tools an AI Session finds on its PATH there, of the ones the machine looks for (git, gh), from its last hello; older machines leave it out. Without gh, AI Sessions there open no pull request and read no CI" }
         outdated: { type: boolean, description: "Its API is older than Core's: no new AI Sessions start there until it updates" }
         update: { $ref: "#/components/schemas/MachineUpdate" }
     MachineUpdate:

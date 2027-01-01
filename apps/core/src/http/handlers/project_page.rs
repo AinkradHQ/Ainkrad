@@ -1,5 +1,5 @@
 //! What a project's page shows beside its sessions: `/projects/{project}/facts`, `/timeline`,
-//! and deleting stale branches of a repo.
+//! deleting stale branches of a repo, and the first commit of an empty one.
 
 use ainkrad_protocol::api::{BranchRef, DeletedBranches, ProjectFacts, Timeline};
 use laravel::prelude::*;
@@ -92,4 +92,15 @@ pub async fn store_branch(
         StatusCode::CREATED,
         Json(project_branches::create(&repo, branch).await?),
     ))
+}
+
+/// `POST /api/projects/{project}/repos/{project_repo}/first-commit`: the first commit of a repo
+/// nobody pushed to.
+pub async fn store_first_commit(
+    project: Project,
+    repo: ProjectRepo,
+) -> laravel::Result<StatusCode> {
+    live(project)?;
+    project_branches::first_commit(&repo).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

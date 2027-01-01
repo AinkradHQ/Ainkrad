@@ -115,6 +115,12 @@ pub fn routes(route: &mut Router) {
                     project_page::store_branch,
                 )
                 .scope_bindings();
+            route
+                .post(
+                    "/projects/{project}/repos/{project_repo}/first-commit",
+                    project_page::store_first_commit,
+                )
+                .scope_bindings();
             route.get("/sessions", sessions::index);
             // Images and files ride base64 in the JSON: the limit follows theirs.
             route

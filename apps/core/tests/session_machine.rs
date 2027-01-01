@@ -53,6 +53,7 @@ async fn linked(app: &Application, token: &str) -> Socket {
         sessions: vec![],
         slots: None,
         memory_mb: None,
+        tools: None,
         terminals: vec![],
         api: None,
         update: None,

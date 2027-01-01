@@ -44,6 +44,7 @@ async fn linked(
         sessions: vec![],
         slots: None,
         memory_mb: None,
+        tools: None,
         terminals: vec![],
         api,
         update: None,

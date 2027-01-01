@@ -52,6 +52,8 @@ pub struct Device {
     pub slots: Option<i32>,
     /// A machine's memory in MB, from its last hello.
     pub memory_mb: Option<i32>,
+    /// The tools a machine found on its `PATH`, from its last hello: `[String]`.
+    pub tools: Option<serde_json::Value>,
     pub last_seen_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
     /// The API a machine speaks, from its last hello; older machines don't say (API 1).
@@ -94,6 +96,10 @@ impl Device {
             version: self.version.clone(),
             slots: self.slots.and_then(|n| u32::try_from(n).ok()),
             memory_mb: self.memory_mb.and_then(|n| u64::try_from(n).ok()),
+            tools: self
+                .tools
+                .clone()
+                .and_then(|tools| serde_json::from_value(tools).ok()),
             last_seen_at: self.last_seen_at,
             outdated: self.outdated(),
             update: self
