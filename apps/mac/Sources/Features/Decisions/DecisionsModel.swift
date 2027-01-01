@@ -24,6 +24,8 @@ final class DecisionsModel {
     var decideFailed: String?
     /// A model is being tried or tested: one call to it at a time.
     var asking = false
+    /// The model in the sheet is being asked its test question (`asking` is true then too).
+    var testing = false
     var query = ""
     /// The waiting decision shown in full; the first one when it is nil or gone.
     var selection: String?

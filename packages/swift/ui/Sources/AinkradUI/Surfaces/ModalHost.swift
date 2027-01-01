@@ -146,6 +146,11 @@ private struct ModalLayer: View {
                         return true
                     }
                     .id(top.id)
+                    // What the modal asks for itself (a sheet's "Delete…" confirmation) is drawn over it, the whole
+                    // layer wide. Its request leaves through this overlay, so the host that drew the modal never saw
+                    // it and nothing opened (2027-01-01 walk).
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(ModalHost(dim: dim, changed: { _ in }))
                     .transition(.opacity)
             }
         }

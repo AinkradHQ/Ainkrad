@@ -83,7 +83,12 @@ struct DecisionsScreen: View {
         .coreModal(item: Binding(get: { model.deciding }, set: { if !model.asking { model.deciding = $0 } })) { kind in
             DecideSheet(kind: kind)
         }
-        .coreModal(item: $model.editing) { draft in
+        // Esc closes it as Cancel does: a model that was only tried goes away again.
+        .coreModal(
+            item: Binding(
+                get: { model.editing },
+                set: { if let draft = $0 { model.editing = draft } else { model.cancelModel() } })
+        ) { draft in
             // The sheet edits the model's own draft: Test fills its result in while it stays open.
             ModelSheet(draft: Binding(get: { model.editing ?? draft }, set: { model.editing = $0 }))
         }

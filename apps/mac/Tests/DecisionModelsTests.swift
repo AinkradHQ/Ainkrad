@@ -191,6 +191,47 @@ struct DecisionModelsTests: DecisionModelFixtures {
         #expect(!model.canCheck(decision("r", level: .act, decider: "human")), "theirs")
     }
 
+    @Test func testingANewModelAddsNothingUntilAddModel() async throws {
+        let saved =
+            #"{"id":"d9","name":"Quick Finch","shape":"state","address":"https://finch.example/v1","model":"finch-1","key_set":false}"#
+        let core = FakeCore([
+            "/deciders": [.json(200, saved)],
+            "/deciders/d9/test": [.json(200, #"{"ok":false,"ms":5000,"failed":"It didn’t answer in time."}"#)],
+            "/deciders/d9": [.json(204, "")],
+        ])
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let stores = CoreStores()
+        let model = DecisionsModel(stores: stores) { connection }
+        var draft = ModelDraft()
+        (draft.name, draft.address, draft.version) = ("Quick Finch", "https://finch.example/v1", "finch-1")
+        model.editing = draft
+        model.saveModel(test: true)
+        #expect(model.testing, "the button says Testing…")
+        try await until { model.editing?.test != nil }
+        // Core had to hold it to ask it, but the sheet still adds it.
+        #expect(model.editing?.adds == true)
+        try await until { !model.asking }
+        #expect(!model.testing)
+        // A field changed: the answer was about what the fields said before.
+        model.editing?.version = "finch-2"
+        #expect(model.editing?.test == nil)
+        model.cancelModel()
+        try await until { stores.decisionModels.records.isEmpty }
+        #expect(model.editing == nil)
+        // A model of the catalog is changed, and Cancel leaves it there.
+        stores.decisionModels.load(catalog)
+        model.editing = ModelDraft(catalog[0])
+        #expect(model.editing?.adds == false)
+        model.cancelModel()
+        #expect(stores.decisionModels.records.count == 2)
+    }
+
+    private func until(_ done: @MainActor () -> Bool) async throws {
+        for _ in 0..<300 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
+    }
+
     @Test func autoAtTheStartWinsOverASavedModel() {
         let stores = CoreStores()
         stores.runners.load([

@@ -6,11 +6,15 @@ import Foundation
 struct ModelDraft: Identifiable {
     /// The model it changes; nil adds one.
     var model: String?
-    var name = ""
-    var shape = Components.Schemas.DeciderShape.state { didSet { test = nil } }
-    var address = "" { didSet { test = nil } }
-    var version = "" { didSet { test = nil } }
-    var key = "" { didSet { test = nil } }
+    /// Core holds it only because Test saved it: the sheet still adds it, and Cancel takes it away again.
+    // ponytail: the try still counts in the day's questions, and the model shows in the list behind the sheet until
+    // Cancel; a Core call that tests a draft would end both.
+    fileprivate(set) var tried = false
+    var name = "" { didSet { problem = nil } }
+    var shape = Components.Schemas.DeciderShape.state { didSet { changed() } }
+    var address = "" { didSet { changed() } }
+    var version = "" { didSet { changed() } }
+    var key = "" { didSet { changed() } }
     /// The address Core holds a key for. Core drops the key when the address changes: it was that address's.
     private var keyAt: String?
     /// What its last test said, while it is still the model that was tested.
@@ -32,9 +36,15 @@ struct ModelDraft: Identifiable {
     /// The saved key still goes with the address in the field.
     var keyKept: Bool { keyAt == address }
 
+    /// The sheet adds a model: none is saved, or only its try is.
+    var adds: Bool { model == nil || tried }
+
+    /// A field that says what is asked changed: the last test and Core's refusal were about what it held before.
+    private mutating func changed() { (test, problem) = (nil, nil) }
+
     /// Core holds the draft as `model` now: its key is saved, so the field is empty again.
-    fileprivate mutating func saved(as model: DecisionModel) {
-        (self.model, key, problem) = (model.id, "", nil)
+    fileprivate mutating func saved(as model: DecisionModel, tried: Bool) {
+        (self.model, key, self.tried) = (model.id, "", tried)
         keyAt = model.keySet ? model.address : nil
     }
 
@@ -61,11 +71,13 @@ extension DecisionsModel {
     // MARK: The catalog
 
     /// Saves the model in the sheet, then closes it; with `test`, asks it one question and keeps the sheet open
-    /// with the answer. A model can only be tested as Core holds it, so Test saves first.
+    /// with the answer. A model can only be tested as Core holds it, so Test saves first; a new one saved that way is
+    /// only tried (`ModelDraft.tried`) until Add Model keeps it.
     func saveModel(test: Bool) {
         guard let draft = editing, draft.complete, !asking else { return }
         let sheet = draft.id
         asking = true
+        testing = test
         send("Couldn't save the model") { core in
             let saved = try await core.call {
                 if let id = draft.model {
@@ -80,7 +92,7 @@ extension DecisionsModel {
                 self.showToast(ToastItem("\(saved.name): saved"))
                 return
             }
-            self.edit(sheet) { $0?.saved(as: saved) }
+            self.edit(sheet) { $0?.saved(as: saved, tried: draft.adds) }
             let result = try await core.call { try await $0.testDecider(path: .init(id: saved.id)).ok.body.json }
             self.edit(sheet) { $0?.test = result }
             await self.load()
@@ -90,7 +102,18 @@ extension DecisionsModel {
                 self.showToast(ToastItem("\(draft.name): \(why)", kind: .error))
             }
         } finally: {
-            self.asking = false
+            (self.asking, self.testing) = (false, false)
+        }
+    }
+
+    /// Closes the sheet. A model Core holds only because Test saved it goes away again: only Add Model adds one.
+    func cancelModel() {
+        let tried = editing.flatMap { $0.tried ? $0.model : nil }
+        editing = nil
+        guard let tried else { return }
+        send("Couldn't take the tested model away again") { core in
+            _ = try await core.call { try await $0.deleteDecider(path: .init(id: tried)).noContent }
+            self.stores.decisionModels.remove(tried)
         }
     }
 
