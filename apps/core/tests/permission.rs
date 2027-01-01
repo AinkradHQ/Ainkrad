@@ -193,6 +193,21 @@ async fn an_edit_inside_the_folder_is_answered_only_for_a_person_who_is_away_onc
     );
     said(&mut machine, &session, 6, &[edit("a6", true)]).await;
     assert_eq!(decided(&app, &token, 6).await["open"], true);
+    answers(&app, &token, &mut machine, &session, "a6", "yes").await;
+
+    // A session in Plan mode is there to plan: away or not, its edit waits for them.
+    autonomy(&app, &token, json!({ "away": true })).await;
+    let planning = start(&app, &mut machine, &token, json!({ "mode": "plan" })).await;
+    said(&mut machine, &planning, 1, &[edit("p1", true)]).await;
+    let made = decided(&app, &token, 7).await;
+    assert_eq!(
+        (&made["subject"], &made["chosen"]),
+        (&json!(planning), &json!("wait"))
+    );
+    assert_eq!(
+        made["candidates"][0]["rejected"],
+        "The session is in Plan mode, where nothing changes without you"
+    );
 }
 
 #[laravel::test]

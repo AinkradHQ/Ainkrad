@@ -76,6 +76,9 @@ pub struct Facts {
     inside: bool,
     /// The agent offers to allow it just once.
     once: bool,
+    /// The session is in Plan mode: it is there to plan, and changes nothing without the person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    plans: bool,
     project: String,
     /// A command, as the agent wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,6 +111,9 @@ fn why_not(facts: &Facts) -> Option<String> {
     let why = match (facts.stopped.as_deref(), facts.tool) {
         (Some(OUTSIDE), _) => "This session took something in from outside its folder",
         (Some(_), _) => "You refused this session's requests too often",
+        (None, _) if facts.plans => {
+            "The session is in Plan mode, where nothing changes without you"
+        }
         (None, _) if !facts.once => "It can't be allowed just once",
         (None, Tool::Other) => "Neither an edit inside the session's folder nor a command you know",
         (None, Tool::Edit) if !facts.inside => {
@@ -152,6 +158,7 @@ async fn facts(session: &Session, ask: &api::Ask) -> laravel::Result<Facts> {
         tool,
         inside: ask.edits_inside,
         once: once(ask).is_some(),
+        plans: plans(session.mode.as_deref()),
         project: session.project_id.clone(),
         command: command.map(str::to_owned),
         shape,
@@ -159,6 +166,11 @@ async fn facts(session: &Session, ask: &api::Ask) -> laravel::Result<Facts> {
         refused,
         stopped: session.answers_stopped.clone(),
     })
+}
+
+/// Whether a session's mode (an id its agent offers: `plan`, Gemini's `planning`) is one that only plans.
+fn plans(mode: Option<&str>) -> bool {
+    mode.is_some_and(|mode| mode.to_lowercase().contains("plan"))
 }
 
 fn once(ask: &api::Ask) -> Option<&api::AskOption> {
@@ -519,6 +531,7 @@ mod tests {
             tool,
             inside: true,
             once: true,
+            plans: false,
             project: "prj_1".into(),
             command: None,
             shape: None,
@@ -544,6 +557,12 @@ mod tests {
             ..facts(Tool::Edit)
         }));
         assert!(!allows(&facts(Tool::Other)));
+        // Plan mode: a write asks, wherever the file is.
+        assert!(plans(Some("Plan")) && !plans(Some("acceptEdits")) && !plans(None));
+        assert!(!allows(&Facts {
+            plans: true,
+            ..facts(Tool::Edit)
+        }));
         for stopped in [REFUSED, OUTSIDE] {
             let stopped = Some(stopped.to_owned());
             assert!(!allows(&Facts {
