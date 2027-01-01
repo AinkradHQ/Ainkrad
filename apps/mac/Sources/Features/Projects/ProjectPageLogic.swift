@@ -157,14 +157,6 @@ extension Session {
         return seen
     }
 
-    /// Its pull requests: the repo and number from each branch's pull request address.
-    var pullRequests: [(repo: String?, number: Int)] {
-        (branches ?? []).compactMap { branch in
-            guard let url = branch.prUrl, let number = Int(url.split(separator: "/").last ?? "") else { return nil }
-            return (branch.repo, number)
-        }
-    }
-
     /// Where it worked, in a few words: "all repos" when it changed every repo of a project of several, else "tiles + web";
     /// nil when it changed none. Now's rows and the timeline's popover say it the same way.
     func reposWords(of repoCount: Int) -> String? {
@@ -188,6 +180,8 @@ struct ProjectHealth: Equatable {
         case review(repo: String, number: Int, title: String, branch: String, since: Date)
         case stale([StaleBranch])
         case failed(session: String, title: String, at: Date)
+        /// The checks of a pull request an AI Session opened failed, or have run far longer than checks do.
+        case checks(session: String, title: String, number: Int, url: String?, words: CheckWords)
 
         var id: String {
             switch self {
@@ -196,6 +190,7 @@ struct ProjectHealth: Equatable {
             case .review(let repo, let number, _, _, _): "pr:\(repo)#\(number)"
             case .stale: "stale"
             case .failed(let id, _, _): "failed:\(id)"
+            case .checks(let id, _, let number, _, _): "checks:\(id)#\(number)"
             }
         }
     }
@@ -243,6 +238,12 @@ struct ProjectHealth: Equatable {
         if offerCleanup, !stale.isEmpty { items.append(.stale(stale)) }
         for s in sessions where s.phase == .failed && now.timeIntervalSince(s.updatedAt) < 7 * 86_400 {
             items.append(.failed(session: s.id, title: s.title, at: s.updatedAt))
+        }
+        for s in sessions {
+            for pr in s.pullRequests {
+                guard let words = pr.checks.map({ CheckWords($0, now: now) }), words.wantsALook else { continue }
+                items.append(.checks(session: s.id, title: s.title, number: pr.number, url: pr.url, words: words))
+            }
         }
         self.items = items
         let today = calendar.startOfDay(for: now)

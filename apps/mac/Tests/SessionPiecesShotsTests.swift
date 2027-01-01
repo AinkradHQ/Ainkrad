@@ -51,6 +51,18 @@ struct SessionPiecesShotsTests {
         }
     }
 
+    /// A pull request with each thing its checks can say: none ran, running, hung, failed, passed.
+    private var checked: [SessionPullRequest] {
+        let states: [(Checks.StatePayload, Double)] = [
+            (.none, 5), (.running, 5), (.running, 120), (.failed, 5), (.passed, 5),
+        ]
+        return states.enumerated().map { number, state in
+            SessionPullRequest(
+                repo: nil, number: number + 1,
+                checks: Checks(state: state.0, since: Date().addingTimeInterval(-state.1 * 60)))
+        }
+    }
+
     private var pieces: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
             SessionGuardNotice(note: "It has worked for 45 min without a pause.", session: working)
@@ -59,6 +71,7 @@ struct SessionPiecesShotsTests {
                 AskingLabel(asks: false)
                 AskingLabel(asks: false, compact: true)
             }
+            PullRequestChips(prs: checked, multi: false)
             CoreIsland("Repos", symbol: "shippingbox", count: 14, fill: true) {
                 ForEach(1...14, id: \.self) { number in
                     Text("northwind/service-\(number)").coreFont(size: MacTextSize.body)

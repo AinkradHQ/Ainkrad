@@ -195,7 +195,8 @@ struct ProjectBranchesPage: View {
             } trailing: {
                 Group {
                     if let pr = item.pr {
-                        PullRequestChips(prs: [(nil, pr.number)], multi: false)
+                        PullRequestChips(
+                            prs: [SessionPullRequest(repo: nil, number: pr.number, checks: pr.checks)], multi: false)
                     } else if let merged = item.merged {
                         Label("#\(merged)", systemImage: "arrow.triangle.merge")
                             .coreFont(size: MacTextSize.detail, weight: .medium)

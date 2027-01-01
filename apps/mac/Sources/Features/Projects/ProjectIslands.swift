@@ -261,6 +261,7 @@ struct PulseIsland: View {
     private func symbol(_ item: ProjectHealth.Item) -> String {
         switch item {
         case .cantFetch, .failed: "exclamationmark.triangle"
+        case .checks(_, _, _, _, let words): words.symbol
         case .waiting: "questionmark.bubble"
         case .review: "arrow.triangle.pull"
         case .stale: "arrow.triangle.branch"
@@ -270,6 +271,7 @@ struct PulseIsland: View {
     private func hue(_ item: ProjectHealth.Item) -> Hue {
         switch item {
         case .cantFetch, .failed: .red
+        case .checks(_, _, _, _, let words): words.tone == .critical ? .red : .amber
         case .waiting: .amber
         case .review, .stale: .faint
         }
@@ -292,6 +294,8 @@ struct PulseIsland: View {
                 + Text(names).foregroundStyle(GlassInk.tertiary)
         case .failed(_, let title, let at):
             return bold(title) + Text(" stopped with an error \(BranchWords.ago(at)).")
+        case .checks(_, let title, let number, _, let words):
+            return bold("#\(number)") + Text(" from ") + bold(title) + Text(": \(words.sentence).")
         }
     }
 
@@ -328,6 +332,16 @@ struct PulseIsland: View {
                     .help("Start it again with its last message")
                 Button("Open AI Session") { model.openSession(id) }.buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help("See what went wrong")
+            }
+        case .checks(let id, _, _, let url, _):
+            HStack(spacing: Space.s2) {
+                Button("Open AI Session") { model.openSession(id) }.buttonStyle(small)
+                    .help("Ask it to look at its pull request's checks")
+                if let url = url.flatMap(URL.init(string:)) {
+                    Button("View Pull Request") { NSWorkspace.shared.open(url) }
+                        .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                        .help("Open its pull request on GitHub")
+                }
             }
         }
     }

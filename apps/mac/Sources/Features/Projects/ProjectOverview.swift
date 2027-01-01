@@ -167,18 +167,27 @@ private enum Fresh {
 
 /// "#41 tiles  #88 web": a session's pull requests, each with its repo when the project has several.
 struct PullRequestChips: View {
-    let prs: [(repo: String?, number: Int)]
+    let prs: [SessionPullRequest]
     let multi: Bool
+    @Environment(\.corePalette) private var palette
 
     var body: some View {
         HStack(spacing: Space.s2) {
             ForEach(prs.indices, id: \.self) { i in
+                let checks = prs[i].checks.map { CheckWords($0) }
                 HStack(spacing: Space.s1) {
                     Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
                     // The number stays whole in a tight row ("#2" was clipped to "#:"); the repo chip gives way.
                     Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary).fixedSize()
                     if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
+                    // Its checks as a mark in their tone; the words are its tooltip and what VoiceOver reads.
+                    if let checks {
+                        Image(systemName: checks.symbol).foregroundStyle(palette.tone(checks.tone))
+                            .accessibilityLabel(checks.label)
+                    }
                 }
+                .help(
+                    checks.map { "Pull request #\(prs[i].number): \($0.sentence)" } ?? "Pull request #\(prs[i].number)")
             }
         }
         .coreFont(size: MacTextSize.detail, weight: .medium)
@@ -193,6 +202,7 @@ private struct PullRequestsIsland: View {
     let project: Project
     let fill: Bool
     @Environment(ProjectsModel.self) private var model
+    @Environment(\.corePalette) private var palette
 
     var body: some View {
         let facts = model.repoFacts[project.id]
@@ -218,6 +228,9 @@ private struct PullRequestsIsland: View {
                             if multi { SmallChip(name: item.repo, help: item.repo) }
                             Text("\(item.pr.branch) · \(SessionRow.ago(item.pr.createdAt, now: .now))")
                             if item.pr.draft { Text("· draft") }
+                            if let checks = item.pr.checks.map({ CheckWords($0) }) {
+                                Text("· \(checks.sentence)").foregroundStyle(palette.tone(checks.tone))
+                            }
                         }
                     } link: {
                         URL(string: item.pr.url)

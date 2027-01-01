@@ -27,7 +27,11 @@ final class ShellFeed {
     private func write() {
         guard stores.sessions.loaded else { return }
         let sessions = stores.sessions.records
-        shell.asks = sessions.filter(\.needsYou).map { item($0, title: $0.needLine ?? $0.title) }
+        // Then the pull requests whose checks failed or hang: nothing said so while one hung for an hour (2027-01-01).
+        let checks = sessions.filter { $0.archived != true && !$0.needsYou && $0.checked()?.words.wantsALook == true }
+        shell.asks =
+            sessions.filter(\.needsYou).map { item($0, title: $0.needLine ?? $0.title) }
+            + checks.map { item($0, title: "\($0.checksLabel() ?? ""): \($0.title)") }
         // Waiting on you is still running: the bar said "No AI Sessions running" beside "1 needs you" (2026-12-25 walk).
         shell.running = sessions.filter { $0.state.isRunning || $0.state == .asking }.map { item($0, title: $0.title) }
         shell.projects = stores.projects.records.map {

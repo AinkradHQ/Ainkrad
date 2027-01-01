@@ -83,6 +83,37 @@ struct ProjectPageTests {
         #expect(FactsSummary(ProjectFacts(repos: [], fetchedAt: now), now: now).month == "0 commits this month")
     }
 
+    /// Checks that failed, or still run after 45 minutes, on a pull request an AI Session opened want a look; ones that
+    /// pass, run, or never started are only said on the row.
+    @Test func checksThatFailedOrHangWantALook() {
+        func opened(_ id: String, _ state: Checks.StatePayload, minutesAgo: Double) -> Session {
+            var s = session(id, .waiting, hoursAgo: 1)
+            s.branches = [
+                .init(
+                    name: "fix/\(id)", prUrl: "https://github.com/example/api/pull/\(id.count)",
+                    checks: Checks(state: state, since: now.addingTimeInterval(-minutesAgo * 60)))
+            ]
+            return s
+        }
+        let sessions = [
+            opened("a", .failed, minutesAgo: 5), opened("bb", .running, minutesAgo: 90),
+            opened("ccc", .running, minutesAgo: 10), opened("dddd", .passed, minutesAgo: 5),
+            opened("eeeee", .none, minutesAgo: 5),
+        ]
+        let health = ProjectHealth(project: atlas(), sessions: sessions, facts: nil, now: now, calendar: utc)
+        #expect(health.items.map(\.id) == ["checks:a#1", "checks:bb#2"])
+        let words = sessions.compactMap { $0.checksLabel(now: now) }
+        #expect(
+            words == [
+                "Checks failed", "Checks have run for 1 h", "Checks are running", "Checks passed", "No checks ran",
+            ])
+        // Several pull requests: the one that wants a look is the one named.
+        var both = sessions[3]
+        both.branches = (sessions[3].branches ?? []) + (sessions[0].branches ?? [])
+        #expect(both.checksLabel(now: now) == "Checks failed on #1")
+        #expect(session("f", .waiting, hoursAgo: 1).checksLabel(now: now) == nil)
+    }
+
     @Test func aQuietProjectIsCalmAndCountsItsWeek() {
         var cheap = session("a", .ended, hoursAgo: 30)
         cheap.usage.costUsd = 0.5

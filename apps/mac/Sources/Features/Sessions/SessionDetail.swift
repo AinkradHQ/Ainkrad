@@ -143,6 +143,11 @@ private struct SessionHeader: View {
                         let review = session.phase == .ready && model.changeCounts(session.id) != nil
                         Text(review ? "Ready to review" : session.phaseLabel).foregroundStyle(GlassInk.secondary)
                     }
+                    if let checked = session.checked(), let label = session.checksLabel() {
+                        Label(label, systemImage: checked.words.symbol)
+                            .foregroundStyle(palette.tone(checked.words.tone))
+                            .help("What GitHub's checks say about its pull request's last commit")
+                    }
                     Text(line).foregroundStyle(GlassInk.tertiary)
                 }
                 .coreFont(size: MacTextSize.detail)
