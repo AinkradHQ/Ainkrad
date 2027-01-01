@@ -6,6 +6,11 @@ typealias ProjectFacts = Components.Schemas.ProjectFacts
 typealias RepoFacts = Components.Schemas.RepoFacts
 typealias TimelineEvent = Components.Schemas.TimelineEvent
 
+extension RepoFacts {
+    /// Nobody pushed to it: GitHub answered and it has no branch. AI Sessions and terminals can't start there.
+    var isEmpty: Bool { fetchState == .ok && branches.isEmpty && lastCommit == nil }
+}
+
 /// The project page's rail (Ahmed, 2026-12-12, the mockup's `rail()`): Overview, the project's AI Sessions, its branches
 /// and pull requests, and the project's settings at the rail's foot. Later sections (tasks, sprints, docs…) join here
 /// when they exist; none shows before.

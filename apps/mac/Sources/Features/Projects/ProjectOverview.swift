@@ -398,7 +398,18 @@ private struct RepoRow: View {
             }
         case .ok:
             let branch = repo.defaultBranch ?? "default branch"
-            if facts?.pending == true {
+            if facts?.isEmpty == true {
+                HStack(spacing: Space.s1) {
+                    Text("Empty").foregroundStyle(GlassInk.amberInk)
+                    Button("Create the First Commit") {
+                        Task { await model.createFirstCommit(in: repo, of: project.id) }
+                    }
+                    .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                    .help(
+                        "Add a README as its first commit. AI Sessions and terminals can’t start in a repo with no commits"
+                    )
+                }
+            } else if facts?.pending == true {
                 Text("\(branch) · GitHub is still counting commits…")
             } else if let last = facts?.lastCommit {
                 Text("\(branch) · \(BranchWords.ago(last.at))")

@@ -170,6 +170,21 @@ extension ProjectsModel {
         await refreshFacts(project, refresh: false)
     }
 
+    /// Makes the first commit of a repo nobody pushed to (a README on its default branch), so AI Sessions and terminals
+    /// can start there. Says whether it was made.
+    @discardableResult
+    func createFirstCommit(in repo: Components.Schemas.ProjectRepo, of project: String) async -> Bool {
+        let made = await send { core throws(CoreError) in
+            _ = try await core.call {
+                try await $0.createProjectRepoFirstCommit(path: .init(id: project, repo: repo.id)).noContent
+            }
+        }
+        guard made else { return false }
+        showToast(ToastItem("\(repo.name) has its first commit: a README on its default branch."))
+        await refreshFacts(project)
+        return true
+    }
+
     func addBack(_ repo: Components.Schemas.ProjectRepo, to project: String) async {
         let body = Components.Schemas.NewProjectRepo(
             url: repo.repoUrl, name: repo.name, defaultBranch: repo.defaultBranch)

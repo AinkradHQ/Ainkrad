@@ -78,6 +78,12 @@ extension Error {
 
 /// A machine's error, said as one sentence a person can act on. The raw text stays available as the detail.
 enum PlainError {
+    /// The repo (`owner/name`) a session couldn't start in because nobody pushed to it, from the machine's words.
+    static func emptyRepo(_ raw: String?) -> String? {
+        guard let raw, let end = raw.range(of: " has no commits yet") else { return nil }
+        return String(raw[..<end.lowerBound])
+    }
+
     static func sentence(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "It stopped with an error." }
         let text = raw.lowercased()

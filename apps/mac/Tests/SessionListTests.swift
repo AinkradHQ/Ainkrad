@@ -271,6 +271,11 @@ struct SessionListTests {
             PlainError.sentence("git worktree add failed: fatal: x")
                 == "The machine couldn't make a working copy of the project.")
         #expect(PlainError.sentence("Out of credits") == "Out of credits")
+        // An empty repo's error reads as it is and names the repo, so the notice can offer its first commit.
+        let empty = "example/demo-web has no commits yet. Create its first commit, then try again."
+        #expect(PlainError.sentence(empty) == empty)
+        #expect(PlainError.emptyRepo(empty) == "example/demo-web")
+        #expect(PlainError.emptyRepo("Out of credits") == nil)
         let git = "git fetch failed: fatal: Authentication failed for 'https://github.com/river/demo.git/'"
         #expect(PlainError.sentence(git) == "The machine couldn't sign in to the repository.")
         #expect(
