@@ -176,8 +176,14 @@ case "$cmd" in
     done ;;
   db)
     require docker "install Docker Desktop"
+    # postgres:17 with the pgvector extension, which the Brain searches by meaning with.
+    image=pgvector/pgvector:pg17-trixie
+    # A container made before that runs plain postgres:17: made again on the same volume, which keeps its data.
+    if [ "$(docker inspect -f '{{.Config.Image}}' ainkrad-pg 2>/dev/null || echo "$image")" != "$image" ]; then
+      docker rm -f ainkrad-pg >/dev/null
+    fi
     docker start ainkrad-pg >/dev/null 2>&1 || docker run -d --name ainkrad-pg --restart unless-stopped \
-      -p 127.0.0.1:5432:5432 -v ainkrad-pg:/var/lib/postgresql/data -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 >/dev/null
+      -p 127.0.0.1:5432:5432 -v ainkrad-pg:/var/lib/postgresql/data -e POSTGRES_HOST_AUTH_METHOD=trust "$image" >/dev/null
     until docker exec ainkrad-pg pg_isready -q -U postgres; do sleep 1; done
     docker exec ainkrad-pg psql -U postgres -tAc "select 1 from pg_database where datname = 'ainkrad'" | grep -q 1 \
       || docker exec ainkrad-pg createdb -U postgres ainkrad

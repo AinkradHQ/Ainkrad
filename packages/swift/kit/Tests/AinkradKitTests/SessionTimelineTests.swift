@@ -228,7 +228,7 @@ struct SessionTimelineTests {
             )
         ])
         #expect(timeline.items.map(\.content) == [.user("Look")])
-        #expect(timeline.images == [5: ["shot.png"]])
+        #expect(timeline.attachments == [5: ["shot.png"]])
         #expect(timeline.checkpoints == [5: "abc"])
     }
 

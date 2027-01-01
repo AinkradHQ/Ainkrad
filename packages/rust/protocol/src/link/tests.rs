@@ -63,6 +63,13 @@ fn down_frames_match_contract() {
         json!({ "t": "session.login", "session_id": "ses_1", "note": "Stays pinned" }),
     );
     round_trip::<Down>(
+        json!({ "t": "session.config", "session_id": "ses_1", "config_id": "model",
+        "value": "opus", "note": "Moved to Opus" }),
+    );
+    round_trip::<Down>(
+        json!({ "t": "session.config", "session_id": "ses_1", "config_id": "effort", "value": "high" }),
+    );
+    round_trip::<Down>(
         json!({ "t": "welcome", "runner_id": "dev_1", "ack": [{ "session_id": "ses_1", "seq": 12 }] }),
     );
     round_trip::<Down>(json!({ "t": "ack", "session_id": "ses_1", "seq": 13 }));

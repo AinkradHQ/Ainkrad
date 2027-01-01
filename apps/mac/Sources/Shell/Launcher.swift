@@ -131,7 +131,8 @@ enum Launcher {
         .addMachine: ["runner", "join", "install"], .addHost: ["ssh", "server", "connect"],
         .newTerminal: ["shell", "console", "zsh", "bash"], .newTerminalAdvanced: ["shell", "console", "folder"],
         .newProject: ["repository", "repo", "create"],
-        .keyboardShortcuts: ["keys", "help"], .showNotifications: ["bell", "asks", "questions"],
+        .keyboardShortcuts: ["keys", "help"], .away: ["back", "idle", "leave", "permissions"],
+        .showNotifications: ["bell", "asks", "questions"],
         .fullScreen: ["zoom", "maximize"], .overview: ["all", "screens", "mission"],
         .cycleWidth: ["resize", "size"], .stackWindow: ["split", "vertical"], .unstackWindow: ["split", "column"],
     ]

@@ -130,6 +130,10 @@ final class ShellModel {
     @ObservationIgnored var connectHost: (@MainActor (String) -> Void)?
     /// Does something in Lore (it is in front by then); set by the app.
     @ObservationIgnored var loreAction: (@MainActor (ShellAction.Lore) -> Void)?
+    /// Says the person is away, or back; set by the app.
+    @ObservationIgnored var toggleAway: @MainActor () -> Void = {}
+    /// ⌘N in Decisions while its Models side shows adds a model: whether it took the key; set by the app.
+    @ObservationIgnored var addDecisionModel: @MainActor () -> Bool = { false }
     var link: CoreLink = .notConnected
     /// The Core's name, address and version for the Core menu; each row hides while unknown.
     var coreName: String?
@@ -292,7 +296,11 @@ final class ShellModel {
         case .goTo: if takesKeys(.lore) { loreAction?(.palette) } else { launcherOpen.toggle() }
         // ⌘N in Hosts adds a host (the mockup), in Lore a note; File's item says so there.
         case .newSession:
-            if takesKeys(.lore) { loreAction?(.newNote) } else { perform(takesKeys(.hosts) ? .addHost : .newSession) }
+            if takesKeys(.lore) {
+                loreAction?(.newNote)
+            } else if !(takesKeys(.decisions) && addDecisionModel()) {
+                perform(takesKeys(.hosts) ? .addHost : .newSession)
+            }
         case .newSessionAdvanced: perform(.newSessionAdvanced)
         case .newProject: perform(.newProject)
         case .addMachine: perform(.addMachine)
@@ -300,6 +308,7 @@ final class ShellModel {
         case .newTerminalAdvanced: perform(.newTerminalAdvanced)
         case .addHost: perform(.addHost)
         case .keyboardShortcuts: if takesKeys(.lore) { loreAction?(.shortcuts) } else { showKeyboardShortcuts() }
+        case .away: toggleAway()
         case .showMachines: toggleMenu(.machines)
         case .showRunning: toggleMenu(.running)
         case .showNotifications: toggleMenu(.asks)
@@ -321,7 +330,7 @@ final class ShellModel {
         case .moveToPreviousScreen: moveToScreen(-1)
         case .moveToNewScreen: moveToNewScreen()
         case .settings, .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore,
-            .goDecisions:
+            .goDecisions, .goBrain:
             break
         }
     }

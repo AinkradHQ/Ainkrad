@@ -170,35 +170,9 @@ impl Workspace {
                 &self.online(Some(session)),
             )?;
         }
-        let online = self.online(Some(session));
-        self.fetch(&repo, &online)?;
-        // `set-head --auto` asks GitHub too: it needs the token as much as the fetch does.
-        run(
-            &repo,
-            ["remote", "set-head", "origin", "--auto"],
-            &[0],
-            &online,
-        )?;
+        self.refresh(&repo, &self.online(Some(session)))?;
+        require_base(&repo, base)?;
         let start = format!("origin/{base}");
-        let found = run(
-            &repo,
-            [
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{start}^{{commit}}"),
-            ],
-            &[0, 1],
-            &BTreeMap::new(),
-        )?;
-        if !found.status.success() {
-            let said = if base == "HEAD" {
-                "The repo has no default branch yet: push a first commit to it.".to_owned()
-            } else {
-                format!("The repo has no branch `{base}`: check the project's default branch.")
-            };
-            return Err(Error::Git(said));
-        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
         }
@@ -227,6 +201,15 @@ impl Workspace {
         // Kept with the repo, so the diff knows the base for as long as the worktree lives.
         git(&repo, ["config", key, base])?;
         Ok(())
+    }
+
+    /// [`Workspace::fetch`], then points `origin/HEAD` at the remote's default branch. A repo nobody
+    /// pushed to has none: git then exits 1, and [`require_base`] says it in words.
+    fn refresh(&self, repo: &Path, online: &BTreeMap<String, String>) -> Result<()> {
+        self.fetch(repo, online)?;
+        // `set-head --auto` asks GitHub too: it needs the token as much as the fetch does.
+        let args = ["remote", "set-head", "origin", "--auto"];
+        run(repo, args, &[0, 1], online).map(drop)
     }
 
     /// Brings a clone's `origin/*` up to date. Remote branches land there, so a fetch never touches
@@ -356,6 +339,22 @@ fn check_branch(name: &str) -> Result<()> {
     } else {
         Err(Error::BadBranchName(name.to_owned()))
     }
+}
+
+/// Fails, in words, unless work can start from `origin/<base>` (`HEAD`: the default branch). A
+/// repo nobody pushed to has no branch at all, whatever name its project keeps for one.
+fn require_base(repo: &Path, base: &str) -> Result<()> {
+    let start = format!("origin/{base}^{{commit}}");
+    let args = ["rev-parse", "--verify", "--quiet", &start];
+    if run(repo, args, &[0, 1], &BTreeMap::new())?.status.success() {
+        return Ok(());
+    }
+    let pushed = git(repo, ["for-each-ref", "--count=1", "refs/remotes/origin"])?;
+    Err(Error::Git(if base == "HEAD" || pushed.stdout.is_empty() {
+        "The repo has no default branch yet: push a first commit to it.".to_owned()
+    } else {
+        format!("The repo has no branch `{base}`: check the project's default branch.")
+    }))
 }
 
 fn git<const N: usize>(dir: &Path, args: [&str; N]) -> Result<Output> {

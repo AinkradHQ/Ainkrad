@@ -81,6 +81,10 @@ pub struct Session {
     pub archived_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub model: Option<String>,
+    /// The person chose the model: Auto never moves it.
+    pub model_pinned: bool,
+    /// Why none of its requests is answered for the person any more: `refused` or `outside`.
+    pub answers_stopped: Option<String>,
     /// Tool kinds Core allows without asking (`read`, `edit`, `execute`).
     pub allow: Json<Vec<String>>,
     /// Put before every branch name its agent makes, like `ahmed/`.
@@ -131,6 +135,7 @@ impl Session {
             branches: self.branches.0.clone(),
             mode: self.mode.clone(),
             login_id: self.login_id.clone().map(Into::into),
+            model_auto: !self.model_pinned,
             pending_ask: self
                 .pending_ask
                 .clone()
@@ -144,6 +149,8 @@ impl Session {
             step: self.step.clone(),
             prompt: Some(self.prompt.clone()),
             archived: self.archived_at.is_some(),
+            answers_stopped: (self.answers_stopped.clone())
+                .and_then(|why| serde_json::from_value(why.into()).ok()),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

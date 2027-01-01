@@ -54,20 +54,18 @@ extension ProjectsModel {
     /// Sessions' Try Again does). Undo stops and archives the new one.
     func tryAgain(_ id: String, item: String) async {
         guard let session = stores.sessions[id], let core, !starting else { return }
-        guard let text = stores.lastPrompt(of: id) else {
+        // Busy from here on: loading the thread waits, and a second click must not start a second one.
+        starting = true
+        defer { starting = false }
+        // Its thread says what its last message carried; Pulse loads a thread only for a working session.
+        await openThread(id)
+        // Nothing to send again, or not as it was (its images and files aren't kept): its own page says so.
+        guard let text = stores.lastPrompt(of: id), !stores.lastPromptCarriedAttachments(of: id) else {
             openSession(id)
             return
         }
-        starting = true
-        defer { starting = false }
-        let body = Operations.CreateSession.Input.Body.JsonPayload(
-            projectId: session.projectId, agent: session.agent, prompt: text, runnerId: session.runnerId
-        ).withSettings(defaults)
-            .withDefaults(
-                of: SessionDraft(
-                    project: session.projectId, runner: session.runnerId, agent: session.agent,
-                    preset: .stored(defaults)),
-                in: stores)
+        let body = Operations.CreateSession.Input.Body.JsonPayload.again(
+            session, text, defaults: defaults, in: stores)
         do {
             let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             stores.sessions.upsert(again)

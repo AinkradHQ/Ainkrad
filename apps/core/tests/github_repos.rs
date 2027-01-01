@@ -140,6 +140,31 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
             client::response().status(404),
         )
         .with(
+            "api.github.com/repos/example/demo/branches",
+            json!([{ "name": "feat/x" }]),
+        )
+        .with(
+            "api.github.com/repos/example/busy/branches/*",
+            client::response().status(404),
+        )
+        .with(
+            "api.github.com/repos/example/busy/branches",
+            client::response().status(503),
+        )
+        .with(
+            "api.github.com/repos/example/busy",
+            json!({ "default_branch": "main" }),
+        )
+        .with(
+            "api.github.com/repos/example/empty/branches/*",
+            client::response().status(404),
+        )
+        .with("api.github.com/repos/example/empty/branches", json!([]))
+        .with(
+            "api.github.com/repos/example/empty",
+            json!({ "default_branch": "main" }),
+        )
+        .with(
             "api.github.com/repos/example/demo",
             json!({ "default_branch": "development" }),
         )
@@ -175,6 +200,25 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
         .assert_created()
         .assert_json(json!({ "default_branch": "feat/x" }));
     create(json!({ "name": "d", "repo_url": "https://github.com/example/demo.git", "default_branch": "master" }))
+        .await
+        .assert_status(422)
+        .assert_see("The repo has no branch with that name");
+    // The default branch's name alone isn't enough: the repo has branches, and not that one.
+    create(json!({ "name": "j", "repo_url": "https://github.com/example/demo.git", "default_branch": "development" }))
+        .await
+        .assert_status(422)
+        .assert_see("The repo has no branch with that name");
+    // GitHub didn't say which branches there are: the branch is kept as given, not refused.
+    create(json!({ "name": "k", "repo_url": "https://github.com/example/busy", "default_branch": "main" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "default_branch": "main" }));
+    // A repo with no commits has a default branch name but no branch: it can still be added.
+    create(json!({ "name": "h", "repo_url": "https://github.com/example/empty", "default_branch": "main" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "default_branch": "main" }));
+    create(json!({ "name": "i", "repo_url": "https://github.com/example/empty", "default_branch": "other" }))
         .await
         .assert_status(422)
         .assert_see("The repo has no branch with that name");

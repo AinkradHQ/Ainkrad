@@ -19,7 +19,13 @@ final class SessionsModel {
             listOver = false
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
-                if let oldValue { replies[oldValue] = nil } else { draft.text = "" }
+                if let oldValue {
+                    replies[oldValue] = nil
+                    attachments[oldValue] = nil
+                } else {
+                    draft.prompt = PromptDraft()
+                    draft.attachments = []
+                }
             }
         }
     }
@@ -41,11 +47,26 @@ final class SessionsModel {
     /// The next AI Session, while it is being written on the start screen.
     var draft = SessionDraft()
     /// What is being written to each session, so switching away keeps it.
-    private var replies: [String: String] = [:]
+    private var replies: [String: PromptDraft] = [:]
     /// What is being written to the open session.
     var reply: String {
-        get { selection.flatMap { replies[$0] } ?? "" }
-        set { if let selection { replies[selection] = newValue } }
+        get { selection.flatMap { replies[$0]?.text } ?? "" }
+        set { if let selection { replies[selection, default: PromptDraft()].text = newValue } }
+    }
+    /// `reply` as the prompt box edits it.
+    var editedReply: String {
+        get { reply }
+        set { if let selection { replies[selection, default: PromptDraft()].edited = newValue } }
+    }
+
+    /// Puts a message that didn't go out back in its session's box, as it was written, with what was attached: only
+    /// into the open box, and only while it is empty.
+    private func restore(_ message: PendingMessage, to id: String) {
+        guard selection == id, reply.isEmpty, attached.isEmpty else { return }
+        // Attachments sent alone went out under a line of the app's, which is nobody's draft.
+        let alone = !message.attachments.isEmpty && message.text == Attachment.caption(message.attachments)
+        if !alone { replies[id] = PromptDraft(text: message.text, pasted: message.pasted) }
+        attachments[id] = message.attachments
     }
     /// Messages Core accepted that the agent hasn't picked up yet: shown at once, until its own copy arrives.
     private(set) var pending: [String: [PendingMessage]] = [:]
@@ -125,16 +146,22 @@ final class SessionsModel {
         let mode = draft.startMode(in: stores)
         let model = draft.startModel(in: stores)
         let login = draft.loginID(in: stores)
-        let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attached = draft.attachments
+        let (prompt, marks) = Attachment.words(
+            draft.text.trimmingCharacters(in: .whitespacesAndNewlines), pasted: draft.prompt.pasted, with: attached)
+        let pasted = marks.ranges(in: prompt)
         let body = Operations.CreateSession.Input.Body.JsonPayload(
-            projectId: project.id, agent: agent, prompt: prompt, runnerId: runner, branch: nil, mode: mode, model: model
+            projectId: project.id, agent: agent, prompt: prompt,
+            attachments: attached.isEmpty ? nil : attached.map(\.payload), pasted: pasted.isEmpty ? nil : pasted,
+            typed: marks.typed(in: prompt), runnerId: runner, branch: nil, mode: mode, model: model
         ).withSettings(defaults).pinned(to: login)
         await send { core throws(CoreError) in
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(session)
-            self.noteSent(prompt, to: session.id)
+            self.noteSent(prompt, with: attached, to: session.id)
             self.selection = session.id
-            self.draft.text = ""
+            self.draft.prompt = PromptDraft()
+            self.draft.attachments.removeAll(where: attached.contains)
             SessionAlerts.askOnce()
         }
     }
@@ -143,75 +170,71 @@ final class SessionsModel {
     /// here, queued, and goes out when the session is ready for it.
     func sendReply() async {
         guard let id = selection else { return }
-        await sendReply(reply, images: attachments[id] ?? [], to: id, fromDraft: true)
+        await sendReply(
+            reply, with: attachments[id] ?? [], pasted: replies[id]?.pasted ?? PastedText(), to: id, fromDraft: true)
     }
 
-    /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its images in the box.
+    /// Sends `text` (a picked choice) to the open session as is, leaving the draft and its attachments in the box.
+    /// The words are the agent's, so all of it is marked as not typed.
     func sendReply(text: String) async {
         guard let id = selection else { return }
-        await sendReply(text, to: id, fromDraft: false)
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        await sendReply(text, pasted: .foreign(text), to: id, fromDraft: false)
     }
 
-    private func sendReply(_ raw: String, images: [ImageAttachment] = [], to id: String, fromDraft: Bool) async {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func sendReply(
+        _ raw: String, with attached: [Attachment] = [], pasted: PastedText = PastedText(), to id: String,
+        fromDraft: Bool
+    ) async {
+        let (text, pasted) = Attachment.words(
+            raw.trimmingCharacters(in: .whitespacesAndNewlines), pasted: pasted, with: attached)
         guard !text.isEmpty else { return }
+        let names = attached.map(\.name)
+        var message = PendingMessage(text: text, attachments: attached, names: names, pasted: pasted)
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
             if fromDraft {
-                replies[id] = ""
+                replies[id] = nil
                 attachments[id] = nil
             }
-            pending[id, default: []].append(PendingMessage(text: text, images: images, queued: true))
+            message.queued = true
+            pending[id, default: []].append(message)
             return
         }
-        await prompt(text, images: images, to: id, clearsDraft: fromDraft)
+        await prompt(message, to: id, clearsDraft: fromDraft)
     }
 
-    /// Images waiting to go with each session's next message.
-    var attachments: [String: [ImageAttachment]] = [:]
-
-    /// Adds images to the open session's next message, up to four of up to 5 MB each.
-    func attach(_ images: [ImageAttachment]) {
-        guard let id = selection, !images.isEmpty else { return }
-        let fitting = images.filter { $0.data.count <= ImageAttachment.largest }
-        if fitting.count < images.count { problem = "Each image can be at most 5 MB." }
-        let room = ImageAttachment.most - (attachments[id]?.count ?? 0)
-        if fitting.count > room { problem = "A message carries at most four images." }
-        attachments[id, default: []].append(contentsOf: fitting.prefix(max(0, room)))
-    }
-
-    func detach(_ image: ImageAttachment) {
-        guard let id = selection else { return }
-        attachments[id]?.removeAll { $0 == image }
-    }
+    /// Images and files waiting to go with each session's next message (`attached` is the open box's).
+    var attachments: [String: [Attachment]] = [:]
 
     /// Sends one message to a session that is ready for it. A `queued` one goes out on its own, past the busy box;
-    /// `clearsDraft` empties the box and its images once Core takes it.
-    private func prompt(
-        _ text: String, images: [ImageAttachment] = [], to id: String, queued: Bool = false, clearsDraft: Bool = true
-    ) async {
-        let payload = images.isEmpty ? nil : images.map(\.payload)
+    /// `clearsDraft` empties the box and what is attached once Core takes it.
+    private func prompt(_ message: PendingMessage, to id: String, queued: Bool = false, clearsDraft: Bool = true) async
+    {
+        let attached = message.attachments.isEmpty ? nil : message.attachments.map(\.payload)
+        let pasted = message.pasted.ranges(in: message.text)
+        let body = Operations.PromptSession.Input.Body.JsonPayload(
+            text: message.text, attachments: attached, pasted: pasted.isEmpty ? nil : pasted,
+            typed: message.pasted.typed(in: message.text))
         await send(queued: queued) { core throws(CoreError) in
-            _ = try await core.call {
-                try await $0.promptSession(path: .init(id: id), body: .json(.init(text: text, attachments: payload)))
-                    .accepted
-            }
+            _ = try await core.call { try await $0.promptSession(path: .init(id: id), body: .json(body)).accepted }
             if clearsDraft {
-                self.replies[id] = ""
-                if self.attachments[id] == images { self.attachments[id] = nil }
+                self.replies[id] = nil
+                // Only what went out: more can have been attached while it was on its way.
+                self.attachments[id]?.removeAll(where: message.attachments.contains)
             }
-            self.noteSent(text, to: id)
+            self.noteSent(message.text, with: message.attachments, to: id)
         }
     }
 
     /// Shows a message Core accepted right away, until the agent's own copy reaches the thread.
-    func noteSent(_ text: String, to id: String) {
-        pending[id, default: []].append(PendingMessage(text: text))
+    func noteSent(_ text: String, with attached: [Attachment] = [], to id: String) {
+        pending[id, default: []].append(PendingMessage(text: text, names: attached.map(\.name)))
     }
 
-    /// Drops a queued message before it goes out; its words go back in the box.
+    /// Drops a queued message before it goes out; its words and attachments go back in the box.
     func unqueue(_ message: PendingMessage, from id: String) {
         pending[id]?.removeAll { $0 == message }
-        if reply.isEmpty, selection == id { reply = message.text }
+        restore(message, to: id)
     }
 
     /// Sessions holding a queued message that can take it now.
@@ -249,8 +272,8 @@ final class SessionsModel {
                 continue
             }
             pending[id]?.remove(at: index)
-            await prompt(message.text, images: message.images, to: id, queued: true)
-            if problem != nil, selection == id, reply.isEmpty { reply = message.text }
+            await prompt(message, to: id, queued: true)
+            if problem != nil { restore(message, to: id) }
         }
     }
 
@@ -349,6 +372,11 @@ final class SessionsModel {
     /// with the same project, machine, agent and mode, and opens it.
     func retry() async {
         guard let id = selection, let session = stores.sessions[id] else { return }
+        guard !lastCarriedAttachments(id) else {
+            let next = session.state == .failed ? "Start a new AI Session with them" : "Send it again with them"
+            problem = "That message's images and files weren't kept. \(next) attached."
+            return
+        }
         guard let text = stores.lastPrompt(of: id) else {
             problem = "There's no message to try again. Write it below."
             return
@@ -358,15 +386,8 @@ final class SessionsModel {
             await sendReply()
             return
         }
-        let body = Operations.CreateSession.Input.Body.JsonPayload(
-            projectId: session.projectId, agent: session.agent, prompt: text, runnerId: session.runnerId, branch: nil,
-            mode: nil, model: nil
-        )
-        .withSettings(defaults)
-        .withDefaults(
-            of: SessionDraft(
-                project: session.projectId, runner: session.runnerId, agent: session.agent, preset: .stored(defaults)),
-            in: stores)
+        let body = Operations.CreateSession.Input.Body.JsonPayload.again(
+            session, text, defaults: defaults, in: stores)
         await send { core throws(CoreError) in
             let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(again)

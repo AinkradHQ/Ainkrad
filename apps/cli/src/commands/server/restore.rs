@@ -8,10 +8,12 @@ use ainkrad_runner::Result;
 use super::answers;
 use super::files::{BACKUPS, BIN, CLI, HOME, UNIT};
 use super::release::build;
-use super::system::{active, core, create, fail, io, owner, run};
+use super::services::vectors;
+use super::system::{Steps, active, core, create, fail, io, owner, run};
 
 /// `sudo ainkrad core restore <file> [--yes]`: Core's own restore, with Core stopped for it and
 /// started again whatever came of it. The file is copied to where Core's user can read it.
+/// pgvector is put back after it: Core's own role can't.
 pub fn restore(args: &[String]) -> Result<()> {
     let mut args = args.to_vec();
     let file = args.iter().position(|arg| !arg.starts_with('-'));
@@ -37,7 +39,8 @@ pub fn restore(args: &[String]) -> Result<()> {
     }
     // Both results first, so a Core that doesn't come up never hides how the restore went.
     let restored = match status {
-        Ok(status) if status.success() => Ok(()),
+        // The restore dropped everything in the database, pgvector with it.
+        Ok(status) if status.success() => vectors(&Steps::new(false)).map(drop),
         Ok(_) => fail("The restore didn't finish; the lines above say why."),
         Err(source) => Err(io(CLI, source)),
     };

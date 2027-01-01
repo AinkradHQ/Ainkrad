@@ -19,8 +19,8 @@ public struct SessionTimeline: Equatable, Sendable {
     public private(set) var usage: ContextUsage?
     /// The `/` commands the agent offers.
     public private(set) var commands: [AgentCommand] = []
-    /// The names of the images sent with a message, by the message item's id.
-    public private(set) var images: [Int: [String]] = [:]
+    /// The names of the images and files sent with a message, by the message item's id.
+    public private(set) var attachments: [Int: [String]] = [:]
     /// The snapshot of the files taken just before a message, by the message item's id.
     public private(set) var checkpoints: [Int: String] = [:]
     /// The setting in one category (`model`, `mode`), if the agent reported it.
@@ -115,7 +115,7 @@ public struct SessionTimeline: Equatable, Sendable {
     private mutating func fold(_ row: SessionUpdateRow) {
         switch row.update {
         case .user(let text, let sent, let checkpoint):
-            if !sent.isEmpty { images[row.seq] = sent }
+            if !sent.isEmpty { attachments[row.seq] = sent }
             if let checkpoint { checkpoints[row.seq] = checkpoint }
             append(.user(text), seq: row.seq, at: row.at)
         case .acp(.message(let chunk)): appendText(chunk, seq: row.seq, at: row.at, thought: false)

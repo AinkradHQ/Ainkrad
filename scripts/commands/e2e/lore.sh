@@ -107,7 +107,7 @@ ai_session() { # ai_session <out file>: runs "notes: Release 2.4" on demo; sets 
 }
 ai_session "$T/ai.out"; ai_id="$ai_sid"
 "$A" api GET "/sessions/$ai_id/updates?limit=500" > "$T/ai.json"
-grep -q "Tools: notes_search, notes_read, notes_write. Found [1-9][0-9]* note(s). Read version 4. Saved .Release 2.4. as version 5." "$T/ai.json" \
+grep -q "Tools: notes_search, notes_read, notes_write, record_search. Found [1-9][0-9]* note(s). Read version 4. Saved .Release 2.4. as version 5." "$T/ai.json" \
   || fail "the notes tools didn't search, read and write: $(cat "$T/ai.json")"
 [ "$("$A" api GET "/lore/notes/$note_id/versions" | py '(d[0]["n"], d[0]["device"])')" = "(5, 'AI Session · demo')" ] \
   || fail "History doesn't name the AI Session: $("$A" api GET "/lore/notes/$note_id/versions")"

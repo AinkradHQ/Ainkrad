@@ -1,5 +1,6 @@
 //! Which permission asks are only looking: those are allowed without asking the person, even in
 //! Manual mode. Anything unclear still asks, and so does a look outside the session's worktree.
+//! And which only edit files inside it: Core may answer those for a person who is away.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -35,6 +36,194 @@ pub(super) fn only_reads(tool_call: &Value, root: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Folders and files that run by themselves or tell an agent what to do: git's own folder and
+/// hooks, CI, editor and agent settings, agent instructions, and what a package manager or a
+/// build runs. An edit to one is never the plain edit it looks like. Lower case: names are
+/// compared without their case, as the Mac's disk does.
+// ponytail: a list of names. A manifest that only lists what to build or fetch (`Cargo.toml`,
+// `go.mod`, a lockfile) isn't on it: an edit there runs nothing until a command does, and a
+// command always asks.
+const RUNS_BY_ITSELF: &[&str] = &[
+    ".git",
+    ".gitmodules",
+    ".gitattributes",
+    ".githooks",
+    ".husky",
+    ".pre-commit-config.yaml",
+    ".pre-commit-config.yml",
+    "lefthook.yml",
+    "lefthook.yaml",
+    ".lefthook.yml",
+    ".lefthook.yaml",
+    ".github",
+    ".gitlab",
+    ".gitlab-ci.yml",
+    ".circleci",
+    ".buildkite",
+    ".travis.yml",
+    ".drone.yml",
+    "azure-pipelines.yml",
+    "bitbucket-pipelines.yml",
+    ".claude",
+    "claude.md",
+    "claude.local.md",
+    ".codex",
+    "agents.md",
+    "agents.override.md",
+    ".agents",
+    ".agent",
+    ".gemini",
+    "gemini.md",
+    ".opencode",
+    "opencode.json",
+    "opencode.jsonc",
+    ".cursor",
+    ".cursorrules",
+    ".windsurf",
+    ".windsurfrules",
+    ".clinerules",
+    ".mcp.json",
+    ".vscode",
+    ".devcontainer",
+    "package.json",
+    ".npmrc",
+    ".yarnrc",
+    ".yarnrc.yml",
+    ".pnpmfile.cjs",
+    "composer.json",
+    ".cargo",
+    "build.rs",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "conftest.py",
+    "noxfile.py",
+    "tox.ini",
+    "package.swift",
+    "mise.toml",
+    ".mise.toml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "gemfile",
+    "rakefile",
+    "makefile",
+    "gnumakefile",
+    "justfile",
+    "taskfile.yml",
+    "taskfile.yaml",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+    "compose.yml",
+    "compose.yaml",
+    ".netrc",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+];
+/// How the names with variants start (`.env.local`, `Dockerfile.dev`), and how keys, included
+/// makefiles and the settings a build tool runs (`vite.config.js`) end.
+const STARTS: &[&str] = &[
+    ".env",
+    "dockerfile",
+    "jenkinsfile",
+    ".woodpecker",
+    "credentials",
+    "secrets",
+];
+const ENDS: &[&str] = &[
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".mk",
+    ".config.js",
+    ".config.cjs",
+    ".config.mjs",
+    ".config.ts",
+    ".config.cts",
+    ".config.mts",
+];
+
+/// Whether the step in a `session/request_permission` is an edit of files that are all inside
+/// `root` (the session's worktree) and none of them one that runs by itself or holds secrets.
+/// Only a tool whose own input names its one file counts: a patch may move or delete a file its
+/// request doesn't name, so it asks, and so do deleting and moving.
+// ponytail: what the request names is believed (its input's path, its locations, its diffs). An
+// agent whose edit touches a file it doesn't name isn't caught here; the worktree's checkpoint
+// still takes back what stayed inside it.
+pub(super) fn edits_inside(tool_call: &Value, root: &str) -> bool {
+    if tool_call["kind"] != "edit" {
+        return false;
+    }
+    let root = Path::new(root);
+    let Ok(real_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let input = &tool_call["rawInput"];
+    let own: Vec<&Value> = ["path", "file_path", "filePath", "notebook_path"]
+        .into_iter()
+        .map(|key| &input[key])
+        .filter(|path| !path.is_null())
+        .collect();
+    let listed = |list: &str| tool_call[list].as_array().into_iter().flatten();
+    let locations = listed("locations").map(|location| &location["path"]);
+    let diffs = listed("content")
+        .filter(|content| content["type"] == "diff")
+        .map(|diff| &diff["path"]);
+    // A path that isn't text is one nobody checked.
+    !own.is_empty()
+        && (own.into_iter().chain(locations).chain(diffs)).all(|path| {
+            (path.as_str()).is_some_and(|path| plain_file_inside(path, root, &real_root))
+        })
+}
+
+/// Whether `path` names a file under the worktree by plain folder names: no `..`, no symlink
+/// on the way or at its end (a link may lead out, or to a file that runs by itself), and no
+/// name that runs by itself. A file that isn't there yet is fine: the edit makes it.
+fn plain_file_inside(path: &str, root: &Path, real_root: &Path) -> bool {
+    if path.starts_with('~') || path.contains("://") {
+        return false;
+    }
+    let path = root.join(path);
+    let Ok(under) = (path.strip_prefix(root)).or_else(|_| path.strip_prefix(real_root)) else {
+        return false;
+    };
+    let (mut at, mut there, mut names) = (real_root.to_owned(), true, 0);
+    for part in under.components() {
+        let Component::Normal(name) = part else {
+            return false;
+        };
+        // A letter outside ASCII can be one the disk reads as an ASCII one (`ſ` as `s`).
+        let Some(name) = name.to_str().filter(|name| name.is_ascii()) else {
+            return false;
+        };
+        if runs_by_itself(name) {
+            return false;
+        }
+        at.push(name);
+        names += 1;
+        if there {
+            match std::fs::symlink_metadata(&at) {
+                Ok(found) if found.is_symlink() => return false,
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => there = false,
+                Err(_) => return false,
+            }
+        }
+    }
+    names > 0
+}
+
+fn runs_by_itself(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    RUNS_BY_ITSELF.contains(&name.as_str())
+        || STARTS.iter().any(|start| name.starts_with(start))
+        || ENDS.iter().any(|end| name.ends_with(end))
 }
 
 /// `git status && ls -la | grep x`: every part a read-only program, every path in `root`.
@@ -144,7 +333,7 @@ fn part_only_reads(program: &str, args: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::only_reads;
+    use super::{edits_inside, only_reads};
     use serde_json::json;
 
     const ROOT: &str = "/s/work/ses_1/";
@@ -238,5 +427,89 @@ mod tests {
         assert!(only_reads(&shell("cat mine"), &root));
         assert!(!only_reads(&shell("cat out/secret"), &root));
         assert!(!only_reads(&shell("cd out && ls"), &root));
+    }
+
+    #[test]
+    fn only_a_plain_edit_inside_the_worktree_is_one_core_may_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+        std::fs::write(dir.path().join("src/greet.py"), "x").unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), "x").unwrap();
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, dir.path().join(name)).unwrap();
+        };
+        link(outside.path().to_str().unwrap(), "out");
+        link("../AGENTS.md", "docs/guide.md");
+        link("/nowhere/new", "dangling");
+        let root = format!("{}/", dir.path().display());
+        let edit = |path: &str| json!({ "kind": "edit", "rawInput": { "file_path": path }, "locations": [{ "path": path }] });
+        let inside = format!("{root}src/greet.py");
+        for plain in [
+            inside.as_str(),
+            "src/greet.py",
+            "src/new/deep/a.rs",
+            "notes.txt",
+        ] {
+            assert!(edits_inside(&edit(plain), &root), "{plain} is a plain edit");
+        }
+        let git_hook = format!("{root}.git/hooks/pre-commit");
+        for asks in [
+            "/etc/hosts",
+            "../ses_2/src/a.rs",
+            "docs/../src/greet.py",
+            "~/.zshrc",
+            "",
+            ".",
+            "file:///etc/hosts",
+            // Through a link: out of the folder, to a file that runs by itself, to nowhere.
+            "out/.zshenv",
+            "docs/guide.md",
+            "dangling",
+            git_hook.as_str(),
+            "src/.GIT/config",
+            ".github/workflows/ci.yml",
+            "AGENTS.md",
+            "AGENT\u{17f}.md",
+            "web/package.json",
+            ".claude/settings.json",
+            "opencode.json",
+            ".env.local",
+            ".cargo/config.toml",
+            "Makefile",
+            "Jenkinsfile",
+            "Dockerfile.dev",
+            "composer.json",
+            ".mcp.json",
+            "deploy/server.pem",
+            "web/vite.config.ts",
+            "Package.swift",
+            "id_ed25519",
+        ] {
+            assert!(!edits_inside(&edit(asks), &root), "{asks} asks");
+        }
+        // One path outside is enough, in its locations or in its diff.
+        let two = json!({ "kind": "edit", "rawInput": { "file_path": "src/a.rs" }, "locations": [{ "path": "/etc/hosts" }] });
+        assert!(!edits_inside(&two, &root));
+        let diff = json!({ "kind": "edit", "rawInput": { "file_path": "src/a.rs" },
+            "content": [{ "type": "diff", "path": "Makefile", "newText": "x" }] });
+        assert!(!edits_inside(&diff, &root));
+        let unreadable = json!({ "kind": "edit", "rawInput": { "file_path": "src/a.rs" }, "locations": [{ "path": 7 }] });
+        assert!(!edits_inside(&unreadable, &root));
+        // A patch names its files only as places: what it does to them isn't said, so it asks.
+        let patch = json!({ "kind": "edit", "locations": [{ "path": "src/greet.py" }] });
+        assert!(!edits_inside(&patch, &root));
+        assert!(!edits_inside(
+            &json!({ "kind": "edit", "rawInput": {} }),
+            &root
+        ));
+        // Deleting, moving and running are never plain edits, and nothing is in a folder that
+        // isn't there.
+        for kind in ["delete", "move", "execute", "other"] {
+            let step = json!({ "kind": kind, "rawInput": { "file_path": "src/a.rs" } });
+            assert!(!edits_inside(&step, &root), "{kind} asks");
+        }
+        assert!(!edits_inside(&edit("src/a.rs"), "/s/work/ses_1/"));
     }
 }

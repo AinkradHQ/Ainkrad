@@ -308,6 +308,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Go".into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),
@@ -319,6 +320,7 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         resume: None,
         branch_prefix: None,
         notes: false,
+        brief: None,
     })));
     loop {
         let frame = timeout(Duration::from_secs(10), from.recv())

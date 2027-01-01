@@ -300,7 +300,14 @@ async fn write(pg_dump: &str, url: &str, temp: &Path) -> Result<(), String> {
     let (url, password) = split_url(url)?;
     let mut command = tokio::process::Command::new(pg_dump);
     command
-        .args(["--format=custom", "--no-owner", "--file"])
+        // Without the Brain's vectors (`crate::brain::meaning`): their type is of an extension
+        // Core's role can't add, and they are made again from the record.
+        .args([
+            "--format=custom",
+            "--no-owner",
+            "--exclude-table=brain_meaning",
+            "--file",
+        ])
         .arg(temp)
         .arg(format!("--dbname={url}"))
         .stdin(Stdio::null())

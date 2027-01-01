@@ -97,6 +97,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Go".into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),
@@ -105,6 +106,7 @@ async fn the_diff_shows_the_sessions_changes_with_secrets_masked_even_after_it_e
         resume: None,
         branch_prefix: None,
         notes: false,
+        brief: None,
     };
     sessions.handle(Down::SessionStart(Box::new(start)));
     loop {

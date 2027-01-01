@@ -51,6 +51,7 @@ fn start(agent: &str) -> (SessionId, Down) {
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: "Fix it".into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),
@@ -59,6 +60,7 @@ fn start(agent: &str) -> (SessionId, Down) {
         resume: None,
         branch_prefix: None,
         notes: false,
+        brief: None,
     };
     (id, Down::SessionStart(Box::new(start)))
 }
@@ -392,6 +394,8 @@ async fn saves_at_once_each_land_whole() {
         acp_id: "acp".into(),
         state: SessionState::Waiting,
         notes: false,
+        brief: None,
+        told: false,
     };
     let logs = Logs::default();
     std::thread::scope(|scope| {
@@ -449,6 +453,8 @@ async fn an_ack_never_undoes_a_state_saved_meanwhile() {
             SessionState::Asking
         },
         notes: false,
+        brief: None,
+        told: false,
     };
     // Rows the acks rewrite: the longer that write, the wider the window an old copy could slip through.
     let long = "x".repeat(4096);
@@ -509,6 +515,8 @@ async fn a_failed_session_stays_failed_after_a_restart() {
                 acp_id: "acp".into(),
                 state: SessionState::Asking,
                 notes: false,
+                brief: None,
+                told: false,
             },
         );
         outbox.push(

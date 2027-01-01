@@ -144,3 +144,53 @@ fn a_stalled_clone_gives_the_git_lock_back() {
     );
     held.lock().unwrap().clear();
 }
+
+#[test]
+fn a_checkout_still_opens_once_its_branch_is_gone_from_the_remote() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, seed) = origin(root.path());
+    git(&seed, &["push", "--quiet", "origin", "HEAD:old"]);
+    let workspace = Workspace::at(root.path().join("machine"));
+    let stall = Duration::from_secs(30);
+    let open = || workspace.prepare_project("terminals/prj_1/demo", &url, "old", "trm_1", stall);
+    let folder = open().unwrap();
+    std::fs::write(folder.join("notes.txt"), "kept\n").unwrap();
+
+    git(&seed, &["push", "--quiet", "origin", "--delete", "old"]);
+    assert_eq!(open().unwrap(), folder);
+    assert!(folder.join("notes.txt").exists());
+    // A first checkout on that branch has nothing to start from, and says so.
+    let error = workspace
+        .prepare_project("terminals/prj_1/other", &url, "old", "trm_2", stall)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no branch `old`"), "{error}");
+}
+
+#[test]
+fn an_empty_repo_says_to_push_a_first_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let bare = root.path().join("empty.git");
+    git(
+        root.path(),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "-b",
+            "main",
+            bare.to_str().unwrap(),
+        ],
+    );
+    let url = bare.to_str().unwrap();
+    let workspace = Workspace::at(root.path().join("machine"));
+    let stall = Duration::from_secs(30);
+    // Whatever branch the project keeps for it: nobody has pushed one yet.
+    for base in ["HEAD", "main"] {
+        let error = workspace
+            .prepare_project("terminals/prj_1/empty", url, base, "trm_1", stall)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("push a first commit"), "{base}: {error}");
+    }
+}

@@ -88,6 +88,39 @@ extension DecisionFixtures {
         ])
         return stores
     }
+
+    /// The folder pictures are written to, when asked for.
+    nonisolated static var shots: String? { ProcessInfo.processInfo.environment["AINKRAD_SHOTS"] }
+
+    /// Draws `view` over `model` in a window off the screen, and writes the picture when `AINKRAD_SHOTS` is set.
+    func draw(
+        _ view: some View, _ model: DecisionsModel, _ name: String, width: CGFloat, night: Bool
+    ) async throws {
+        // Over the wallpaper, as in the app: glass over nothing draws as a blank slab.
+        let root = ZStack {
+            WallpaperView(nil, theme: night ? .night : .day)
+            view
+        }
+        .environment(model)
+        .environment(ShellModel(defaults: Scratch().defaults))
+        .coreTheme()
+        .frame(width: width, height: 900)
+        let window = NSWindow(
+            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 900), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        // Closed by the test, released by Swift: AppKit must not release it too.
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: night ? .darkAqua : .aqua)
+        window.backgroundColor = night ? .black : .lightGray
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(800))
+        guard let folder = Self.shots, let png = try await WindowShot.png(host) else { return }
+        try png.write(
+            to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(Int(width))-\(night ? "night" : "day").png"))
+    }
 }
 
 @MainActor
@@ -129,6 +162,39 @@ struct DecisionWordsTests: DecisionFixtures {
         #expect(DecisionWords.why(blocked) == "No machine is online.")
         #expect(DecisionWords.stage(blocked) == .rules)
         #expect(String(DecisionWords.line(blocked, subject: "X").characters) == "Couldn’t choose for X")
+    }
+
+    @Test func aLessonSaysItsReasonAndWhatItChanges() {
+        func lesson(why: String? = nil, replaces: String? = nil, insteadOf: String? = nil) -> BrainSuggestion {
+            BrainSuggestion(
+                id: "g1", at: now, kind: .rule, body: "Indent with tabs.", why: why, signal: .correction,
+                state: .waiting, replaces: replaces, insteadOf: insteadOf)
+        }
+        #expect(DecisionWords.detail(of: lesson()) == nil)
+        let replacing = lesson(why: "Diffs stay small.", replaces: "Indent with spaces.")
+        #expect(DecisionWords.detail(of: replacing) == "Why: Diffs stay small.\nReplaces “Indent with spaces.”")
+        let here = DecisionWords.detail(of: lesson(insteadOf: "Indent with spaces."))
+        #expect(here == "Here, in place of “Indent with spaces.”, which every other project is still told")
+    }
+
+    @Test func aLessonSavedAloneIsAskedAboutAfterTheFact() {
+        func lesson(asked: Components.Schemas.DecisionAsk? = nil, open: Bool = false, answer: String? = nil)
+            -> CoreDecision
+        {
+            decision(
+                "d1", kind: DecisionWords.keep, subject: "g1", level: .act, chosen: "keep", pick: "keep", asked: asked,
+                open: open, answer: answer, right: answer.map { $0 == "keep" })
+        }
+        let spot = lesson(asked: .spot, open: true)
+        #expect(
+            DecisionWords.question(spot, subject: "Indent with tabs.")
+                == "Ainkrad kept “Indent with tabs” by itself. Keep it?")
+        #expect(DecisionWords.unshown(spot) == "It is saved already. Skip takes it back, unless you changed it since.")
+        let back = lesson(asked: .spot, answer: "skip")
+        #expect(String(DecisionWords.line(back, subject: "X").characters) == "You said no to X")
+        #expect(DecisionWords.why(back) == "You said no. It isn’t proposed again.")
+        #expect(String(DecisionWords.line(lesson(asked: .spot, answer: "keep"), subject: "X").characters) == "Kept X")
+        #expect(DecisionWords.why(lesson()) == "It reads as an instruction that lasts, in your words alone.")
     }
 
     @Test func evidenceIsSaidAsABoundNeverABarePercent() {
@@ -191,8 +257,6 @@ struct DecisionsModelTests: DecisionFixtures {
 /// screen, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is skipped.
 @MainActor
 struct DecisionScreenShotsTests: DecisionFixtures {
-    nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
-
     private func model() -> DecisionsModel {
         let moved = DecisionKind.BackPayload(at: now.addingTimeInterval(-8 * 86_400), why: "Its rules changed.")
         let stores = stores(decisions: [
@@ -218,33 +282,7 @@ struct DecisionScreenShotsTests: DecisionFixtures {
         try await draw(DecisionsScreen(), model, name, width: width, night: night)
     }
 
-    private func draw(
-        _ view: some View, _ model: DecisionsModel, _ name: String, width: CGFloat, night: Bool
-    ) async throws {
-        let root =
-            view
-            .environment(model)
-            .environment(ShellModel(defaults: Scratch().defaults))
-            .coreTheme()
-            .frame(width: width, height: 900)
-        let window = NSWindow(
-            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 900), styleMask: [.borderless],
-            backing: .buffered, defer: false)
-        // Closed by the test, released by Swift: AppKit must not release it too.
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: night ? .darkAqua : .aqua)
-        window.backgroundColor = night ? .black : .lightGray
-        let host = NSHostingView(rootView: root)
-        window.contentView = host
-        window.orderFrontRegardless()
-        defer { window.close() }
-        try await Task.sleep(for: .milliseconds(800))
-        guard let folder = Self.folder, let png = try await WindowShot.png(host) else { return }
-        try png.write(
-            to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(Int(width))-\(night ? "night" : "day").png"))
-    }
-
-    @Test(.enabled(if: folder != nil)) func theScreenDrawsAtEachWidth() async throws {
+    @Test(.enabled(if: shots != nil)) func theScreenDrawsAtEachWidth() async throws {
         for night in [true, false] {
             for width: CGFloat in [640, 900, 1400] {
                 try await draw(model(), "decisions", width: width, night: night)
@@ -261,6 +299,22 @@ struct DecisionScreenShotsTests: DecisionFixtures {
             let asked = model()
             if let kind = asked.kinds.first(where: { $0.id == DecisionWords.account }) {
                 try await draw(PromoteSheet(kind: kind), asked, "decisions-promote", width: 640, night: night)
+            }
+            // A lesson the Brain saved by itself, put to the person after the fact.
+            let keeps = [Candidate(id: "keep", label: "Keep"), Candidate(id: "skip", label: "Skip")]
+            let saved = stores(decisions: [
+                CoreDecision(
+                    id: "k1", at: now.addingTimeInterval(-240), kind: DecisionWords.keep, subject: "g1", level: .act,
+                    decider: "rules", chosen: "keep", candidates: keeps, pick: "keep", asked: .spot, open: true)
+            ])
+            saved.suggestions.load([
+                BrainSuggestion(
+                    id: "g1", at: now, kind: .rule, body: "Run the linter before every commit.", signal: .remember,
+                    state: .kept)
+            ])
+            for width: CGFloat in [640, 1400] {
+                let spot = DecisionsModel(stores: saved) { nil }
+                try await draw(spot, "decisions-lesson-spot", width: width, night: night)
             }
             let empty = DecisionsModel(stores: stores(decisions: [])) { nil }
             try await draw(empty, "decisions-empty", width: 1400, night: night)

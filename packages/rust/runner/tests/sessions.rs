@@ -69,6 +69,7 @@ fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: prompt.into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),
@@ -77,6 +78,7 @@ fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
         resume: None,
         branch_prefix: None,
         notes: false,
+        brief: None,
     };
     (id, Down::SessionStart(Box::new(start)))
 }
@@ -137,6 +139,25 @@ impl Machine {
             .await
             .is_err()
     }
+}
+
+#[tokio::test]
+async fn a_sessions_first_prompt_names_what_was_attached_in_its_row() {
+    let mut machine = machine(4);
+    let (_, Down::SessionStart(mut start)) = start("codex", "Read this") else {
+        panic!("not a start")
+    };
+    let file = |data: Option<&str>| serde_json::json!({ "type": "file", "name": "plan.md", "mime_type": "text/markdown", "data": data });
+    start.attachments = vec![file(Some("IyBQbGFu"))];
+    machine.sessions.handle(Down::SessionStart(start));
+    // Its row names the file and keeps none of its bytes.
+    let rows = machine.turn().await;
+    let Update::User { attachments, .. } = &rows[0].update else {
+        panic!("not the prompt")
+    };
+    let mut named = file(None);
+    named.as_object_mut().unwrap().remove("data");
+    assert_eq!(attachments, &[named]);
 }
 
 #[tokio::test]
@@ -386,6 +407,41 @@ impl Said for SessionUpdateRow {
             other => panic!("expected the prompt first, got {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn the_brain_s_brief_goes_before_the_first_prompt_and_is_never_the_person_s() {
+    let mut machine = machine(4);
+    let dir = machine._dir.path().to_owned();
+    let (id, mut frame) = start("codex", "Go");
+    if let Down::SessionStart(start) = &mut frame {
+        start.brief = Some("Notes from Ainkrad: use pnpm here.".into());
+    }
+    machine.sessions.handle(frame);
+    let first = machine.turn_of(&id).await;
+    machine.sessions.handle(Down::SessionPrompt {
+        session_id: id.clone(),
+        text: "And more".into(),
+        attachments: None,
+    });
+    let second = machine.turn_of(&id).await;
+
+    // The agent read it once, in front of the first prompt.
+    let log = std::fs::read_to_string(dir.join(format!("logs/{id}.log"))).unwrap();
+    let prompts: Vec<&str> = (log.lines())
+        .filter_map(|line| line.strip_prefix("prompt: "))
+        .collect();
+    assert_eq!(prompts, [r#"["Notes from Ainkrad: use pnpm here.","Go"]"#]);
+    // Core is sent what the person wrote, and nothing of the brief.
+    let said: Vec<&str> = (first.iter().chain(&second))
+        .filter_map(|row| match &row.update {
+            Update::User { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, ["Go", "And more"]);
+    let rows = serde_json::to_string(&(first, second)).unwrap();
+    assert!(!rows.contains("Notes from Ainkrad"));
 }
 
 #[tokio::test]

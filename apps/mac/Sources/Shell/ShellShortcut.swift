@@ -6,8 +6,8 @@ import SwiftUI
 enum ShellShortcut: String, CaseIterable, Sendable {
     case goTo, newSession, newSessionAdvanced, newProject, addMachine, newTerminal, newTerminalAdvanced, addHost,
         settings
-    case keyboardShortcuts
-    case goDesktop, goSessions, goProjects, goMachines, goTerminals, goHosts, goLore, goDecisions
+    case keyboardShortcuts, away
+    case goDesktop, goSessions, goProjects, goMachines, goTerminals, goHosts, goLore, goDecisions, goBrain
     case showMachines, showRunning, showNotifications, showCore
     case newWindow, closeWindow, nextWindow, previousWindow, cycleWidth, fullScreen, overview
     case moveWindowLeft, moveWindowRight, stackWindow, unstackWindow
@@ -51,9 +51,11 @@ enum ShellShortcut: String, CaseIterable, Sendable {
     var group: Group {
         switch self {
         case .goTo, .newSession, .newSessionAdvanced, .newProject, .addMachine, .newTerminal, .newTerminalAdvanced,
-            .addHost, .settings, .keyboardShortcuts:
+            .addHost, .settings, .keyboardShortcuts, .away:
             .anywhere
-        case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore, .goDecisions: .apps
+        case .goDesktop, .goSessions, .goProjects, .goMachines, .goTerminals, .goHosts, .goLore, .goDecisions,
+            .goBrain:
+            .apps
         case .showMachines, .showRunning, .showNotifications, .showCore: .topBar
         case .newWindow, .closeWindow, .nextWindow, .previousWindow, .cycleWidth, .fullScreen, .overview,
             .moveWindowLeft, .moveWindowRight, .stackWindow, .unstackWindow:
@@ -75,6 +77,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .addHost: "Add Host…"
         case .settings: "Settings…"
         case .keyboardShortcuts: "Keyboard Shortcuts"
+        case .away: "I’m Away"
         case .goDesktop: Route.home.title
         case .goSessions: Route.sessions.title
         case .goProjects: Route.projects.title
@@ -83,6 +86,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goHosts: Route.hosts.title
         case .goLore: Route.lore.title
         case .goDecisions: Route.decisions.title
+        case .goBrain: Route.brain.title
         case .showMachines: "Machines Menu"
         case .showRunning: "Running AI Sessions Menu"
         case .showNotifications: "Notifications"
@@ -114,6 +118,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
             "plus"
         case .settings: Route.settings.symbol
         case .keyboardShortcuts: "keyboard"
+        case .away: "figure.walk.departure"
         case .goDesktop: Route.home.symbol
         case .goSessions, .showRunning: Route.sessions.symbol
         case .goProjects: Route.projects.symbol
@@ -122,6 +127,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goHosts: Route.hosts.symbol
         case .goLore: Route.lore.symbol
         case .goDecisions: Route.decisions.symbol
+        case .goBrain: Route.brain.symbol
         case .showNotifications: "bell"
         case .showCore: "server.rack"
         case .newWindow: "macwindow.badge.plus"
@@ -154,6 +160,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .goHosts: .hosts
         case .goLore: .lore
         case .goDecisions: .decisions
+        case .goBrain: .brain
         case .settings: .settings
         default: nil
         }
@@ -184,6 +191,8 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .addHost: KeyCombo("h", [.command, .control])
         case .settings: KeyCombo(",")
         case .keyboardShortcuts: KeyCombo("/")
+        // ⌥⌘ as Decisions' own keys (Find, Pause Autonomy), but anywhere: leaving is said on the way out.
+        case .away: KeyCombo("a", [.command, .option])
         // Each app by its first letter, as Finder's Go menu does (⇧⌘D Desktop, ⇧⌘A Applications).
         case .goDesktop: KeyCombo("d", [.command, .shift])
         case .goSessions: KeyCombo("a", [.command, .shift])
@@ -194,6 +203,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         // L is Lore's Linked (⇧⌘L), so Lore takes the O of its name.
         case .goLore: KeyCombo("o", [.command, .shift])
         case .goDecisions: KeyCombo("i", [.command, .shift])
+        case .goBrain: KeyCombo("b", [.command, .shift])
         // ⌥ added: the same object's menu in the top bar instead of its app.
         case .showMachines: KeyCombo("m", [.command, .shift, .option])
         case .showRunning: KeyCombo("a", [.command, .shift, .option])

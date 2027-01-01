@@ -6,6 +6,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::decisions::model::Judged;
+
 /// How much a kind of decision may do without the person. Stored as its snake_case name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +91,9 @@ impl Decision {
             subject: self.subject.clone(),
             level: self.level.into(),
             decider: self.decider.clone(),
+            model: serde_json::from_value::<Judged>(self.facts["model"].clone())
+                .ok()
+                .map(|judged| judged.to_api()),
             chosen: self.chosen.clone(),
             blocked: self.blocked.clone(),
             candidates: self.candidates.0.clone(),

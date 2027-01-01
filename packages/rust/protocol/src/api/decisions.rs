@@ -4,7 +4,7 @@ pub use ainkrad_decide::{Candidate as DecisionCandidate, Score as DecisionScore}
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::DecisionId;
+use crate::ids::{DeciderId, DecisionId};
 
 /// How much a kind of decision may do without the person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,13 +77,135 @@ pub struct DecisionKind {
     /// Set after Core took it back from acting, until the person sets a level again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back: Option<DecisionBack>,
+    /// Only for a kind whose question can be put to a model: the model it has, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<KindModel>,
 }
 
-/// Whether Core may act by itself at all (`GET /api/autonomy`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The decision model of a kind that can have one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindModel {
+    /// The decider it is put to. Absent: none, the kind's rules decide alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decider: Option<DeciderId>,
+    /// Its answer decides. False: it is asked beside the rules, and its answer is only recorded.
+    #[serde(default)]
+    pub live: bool,
+    /// How it did on the kind's test cases when it was last tried on them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried: Option<Tally>,
+    /// How its recorded answers compare with the person's own.
+    #[serde(default)]
+    pub agreed: Tally,
+    /// The share of the test cases, in percent, it must get right before its answer decides.
+    pub pass: u8,
+}
+
+/// So many right, of so many.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tally {
+    /// How many were right.
+    pub right: u32,
+    /// Of how many.
+    pub of: u32,
+}
+
+/// Whether Core may act by itself at all, and how much it may ask decision models in a day
+/// (`GET /api/autonomy`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Autonomy {
     /// Paused: every kind set to act asks instead. The levels are kept.
     pub paused: bool,
+    /// The most questions a day put to decision models.
+    pub daily: u32,
+    /// The most US dollars a day spent on them, as far as they report their cost.
+    pub budget_usd: f64,
+    /// How many questions they were asked today.
+    pub asked: u32,
+    /// What they reported as cost today, in US dollars.
+    pub spent_usd: f64,
+    /// Away: the person isn't there to answer. Only then is a session's request answered for
+    /// them, and only by a kind that acts.
+    pub away: bool,
+    /// Who turned Away on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_by: Option<AwayBy>,
+    /// Since when they are away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_since: Option<Timestamp>,
+    /// Minutes without a key or pointer before an app turns Away on; 0: never.
+    pub away_after: u32,
+    /// Edits inside a session's folder are answered while away.
+    pub away_edits: bool,
+    /// Refusals in a row after which a session's requests all wait for the person.
+    pub away_stop: u32,
+}
+
+/// Who turned Away on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AwayBy {
+    /// The person, by hand.
+    You,
+    /// An app, after no key or pointer for a while: the first one turns it off again.
+    Idle,
+}
+
+/// How a decision model is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeciderShape {
+    /// The typed-decision API: `{model, state, questions}` in, `answers` out, a bearer key.
+    State,
+    /// The same with the state as text under `input`, and the key in `x-goog-api-key`.
+    Input,
+    /// An OpenAI chat API, told to answer yes or no.
+    Chat,
+}
+
+/// A decision model in the catalog (`GET /api/deciders`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decider {
+    /// Its id.
+    pub id: DeciderId,
+    /// What the person calls it.
+    pub name: String,
+    /// How it is asked.
+    pub shape: DeciderShape,
+    /// Where a question is posted to.
+    pub address: String,
+    /// The model named in each request: one version, never a `latest` alias.
+    pub model: String,
+    /// Whether a key is saved for it. The key itself is never returned.
+    pub key_set: bool,
+    /// Why its last call failed, until one works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
+/// What one test question gave (`POST /api/deciders/{id}/test`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeciderTest {
+    /// It answered, and answered right.
+    pub ok: bool,
+    /// How long it took, in milliseconds.
+    pub ms: u64,
+    /// Why not, when it is not ok.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
+/// What a decision model said about one decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionModel {
+    /// The decider's name when it was asked.
+    pub name: String,
+    /// The model it ran as.
+    pub model: String,
+    /// How sure it was of yes, in percent.
+    pub yes: u8,
+    /// Its answer decided. False: it was only recorded.
+    pub live: bool,
 }
 
 /// One decision as it was made (`GET /api/decisions`).
@@ -100,8 +222,12 @@ pub struct Decision {
     pub subject: Option<String>,
     /// The level its kind had when it was made.
     pub level: DecisionLevel,
-    /// Who chose: `rules` (Core's rules and scores) or `human` (the person asked for it).
+    /// Who chose: `rules` (Core's rules and scores), `model` (the rules with a decision model's
+    /// answer) or `human` (the person asked for it).
     pub decider: String,
+    /// What the kind's decision model said, when one was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DecisionModel>,
     /// The chosen candidate's id. Absent: every option was ruled out ([`Self::blocked`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen: Option<String>,

@@ -53,6 +53,7 @@ fn start(id: &str, repos: Vec<StartRepo>) -> SessionStart {
         branch: None,
         base: "main".into(),
         prompt: "Go".into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),
@@ -61,6 +62,7 @@ fn start(id: &str, repos: Vec<StartRepo>) -> SessionStart {
         resume: None,
         branch_prefix: None,
         notes: false,
+        brief: None,
     }
 }
 

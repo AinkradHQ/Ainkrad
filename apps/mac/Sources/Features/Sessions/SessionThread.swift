@@ -61,7 +61,8 @@ private struct ThreadScroll: View {
                     }
                     ForEach(Array(waiting.enumerated()), id: \.offset) { _, message in
                         VStack(alignment: .trailing, spacing: Space.s1) {
-                            YouBubble(text: message.text, images: message.images.map(\.name), session: session)
+                            YouBubble(
+                                text: message.text, attachments: message.names, session: session)
                             PendingCaption(message: message, session: session, agent: model.agentName(session)) {
                                 model.unqueue(message, from: session.id)
                             }
@@ -163,9 +164,14 @@ private struct ThreadBlockView: View {
         switch block {
         case .you(let id, let text):
             let history = model.stores.histories[session.id]
-            YouBubble(
-                text: text, images: history?.images[id] ?? [], checkpoint: history?.checkpoints[id],
-                session: session)
+            VStack(alignment: .trailing, spacing: Space.s1) {
+                YouBubble(
+                    text: text, attachments: history?.attachments[id] ?? [], checkpoint: history?.checkpoints[id],
+                    session: session)
+                if let memory = model.stores.memory(savedFrom: Int64(id), in: session.id) {
+                    SavedCaption(memory: memory)
+                }
+            }
         case .answer(_, let text):
             CoreMarkdown(text)
                 .coreFont(size: MacTextSize.body)
@@ -294,8 +300,8 @@ struct WorkingTime: View {
 /// What you wrote, on the right.
 private struct YouBubble: View {
     let text: String
-    /// The names of the images sent with it.
-    var images: [String] = []
+    /// The names of the images and files sent with it.
+    var attachments: [String] = []
     /// The snapshot of the files taken just before it: on hover, it can put them back.
     var checkpoint: String?
     let session: Session
@@ -342,8 +348,8 @@ private struct YouBubble: View {
                 .coreFont(size: MacTextSize.body)
                 .foregroundStyle(GlassInk.primary)
                 .textSelection(.enabled)
-            ForEach(Array(images.enumerated()), id: \.offset) { _, name in
-                Label(name, systemImage: "photo")
+            ForEach(Array(attachments.enumerated()), id: \.offset) { _, name in
+                Label(name, systemImage: Attachment.symbol(name))
                     .coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.secondary)
                     .lineLimit(1).truncationMode(.middle)
@@ -352,6 +358,18 @@ private struct YouBubble: View {
         .padding(.horizontal, Space.s3)
         .padding(.vertical, Space.s2)
         .coreWell(radius: Radius.cardMac)
+    }
+}
+
+/// Under a prompt the Brain keeps as a memory ("remember: …", or a line saved from a search): the sign that it did.
+private struct SavedCaption: View {
+    let memory: BrainMemory
+
+    var body: some View {
+        Label("Saved as a memory", systemImage: Route.brain.symbol)
+            .coreFont(size: MacTextSize.meta)
+            .foregroundStyle(GlassInk.tertiary)
+            .help("New sessions are told: \(memory.body)")
     }
 }
 
@@ -370,7 +388,7 @@ private struct PendingCaption: View {
                 Text("Queued · sends when this step ends")
                 Button("Remove", systemImage: "xmark", action: drop)
                     .labelStyle(.iconOnly).buttonStyle(.plain)
-                    .help("Take it out of the queue; its words go back in the box")
+                    .help("Take it out of the queue; it goes back in the box")
             } else {
                 ProgressView().controlSize(.mini)
                 CoreTicking { now in

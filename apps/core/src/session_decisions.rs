@@ -4,7 +4,7 @@
 use laravel::db;
 use laravel::model::update;
 
-use crate::decisions::{self, Before, Made, machine, trust};
+use crate::decisions::{self, Before, Made, machine, permission, session_model, trust};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -16,11 +16,12 @@ use crate::sessions;
 pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
     // Read before the lock: the session is locked first, then its decision, the order ending a
     // session takes them in.
-    let subject = (Decision::query()
+    let before = Decision::query()
         .filter(Decision::id.eq(id))
         .first()
-        .await?)
-        .and_then(|decision| decision.subject);
+        .await?;
+    let subject = (before.as_ref()).and_then(|decision| decision.subject.clone());
+    let request = before.is_some_and(|before| before.kind == permission::KIND.id);
     let (decision, ready) = db::transaction(async |_| {
         let session = match &subject {
             Some(subject) => {
@@ -31,6 +32,20 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             }
             None => None,
         };
+        // With the session held, and read again: its request can't be answered, dropped or put
+        // back to the person in between.
+        let request = match request {
+            true => {
+                Decision::query()
+                    .filter(Decision::id.eq(id))
+                    .first()
+                    .await?
+            }
+            false => None,
+        };
+        if let Some(request) = &request {
+            permission::sendable(request, chosen).await?;
+        }
         let decision = decisions::answer(id, chosen).await?;
         let ready = match session {
             Some(session) => decided(&decision, session).await?,
@@ -49,6 +64,9 @@ pub async fn answer(id: &str, chosen: &str) -> laravel::Result<Decision> {
             tracing::error!(session = session.id, %error, "couldn't start a session after its answer");
         }
     }
+    if decision.kind == permission::KIND.id {
+        permission::confirmed(&decision).await;
+    }
     decisions::checked(&decision).await;
     Ok(decision)
 }
@@ -65,6 +83,13 @@ async fn decided(decision: &Decision, mut session: Session) -> laravel::Result<O
     }
     if decision.kind == machine::KIND.id {
         update!(session { runner_id: chosen }).await?;
+    } else if decision.kind == session_model::KIND.id {
+        // Their answer, even one that agrees with the pick: the model is theirs now.
+        update!(session {
+            model: Some(chosen),
+            model_pinned: true,
+        })
+        .await?;
     } else {
         update!(session {
             login_id: Some(chosen)

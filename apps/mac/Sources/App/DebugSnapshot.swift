@@ -32,13 +32,22 @@ import SwiftUI
 ///   `lore:shortcuts`), `note:<title>` (opens it), `lorepanel:<outline|linked|history|>`, `loreversion:<n|>` (History's
 ///   diff), `loresearch:<words>` (⌘K with them), `lorefilter:<all|today|pinned|folder name>`.
 /// - Updates: `news:` opens What's New.
+/// - Brain (`DebugSnapshot+Brain.swift`): `brain:<project name|>` (the place; empty for Everywhere),
+///   `brainkind:<rule|preference|procedure|decision|fact|>`, `brainadd:<sentence>`, `brainrow:<n>` (opens the n-th
+///   row), `brainedit:<n>=<sentence>`, `braindelete:<n>`, `brainundo:`, `brainsearch:<words>`, `brainpick:<n>` (Save
+///   as Memory… on the n-th past-session line), `brainconfirm:` (its Save), `brainopen:<n>` (Open Session on it),
+///   `braintold:`.
+/// - Decisions: `decide:<n>` answers the waiting decision in view with its n-th option, as that key does;
+///   `decisionrow:<n>` opens the n-th row of Recent.
+/// - Setup: `pair:<ainkrad://pair link>` connects with that link, as a pasted one does.
 /// - Any screen: `theme:<night|day|system>`; `hide:` and `unhide:` (a background copy's loops run as if hidden, or as
 ///   if seen); `quit:` quits as ⌘Q does (through `applicationShouldTerminate`); `locked:<true|false>` locks the shell;
 ///   `menus:<path>` writes the menu bar (titles, enabled) as JSON.
 enum DebugSnapshot {
     @MainActor static func listen(
         _ shell: ShellModel, projects: ProjectsModel, windows: AppWindows, machines: MachinesModel,
-        hosts: HostsModel, lore: LoreModel, settings: SettingsModel, updates: UpdatesModel
+        hosts: HostsModel, lore: LoreModel, settings: SettingsModel, updates: UpdatesModel, brain: BrainModel,
+        decisions: DecisionsModel, setup: SetupModel
     ) {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("io.ainkrad.debug.\(ProcessInfo.processInfo.processIdentifier)"), object: nil, queue: .main
@@ -89,8 +98,8 @@ enum DebugSnapshot {
                     // `sidepanel:<tab>`: the open session's side panel on that tab (`changes`, `plan`, …).
                     case "sidepanel": if let tab = SidePanel(rawValue: value) { sessions.open(tab) }
                     case "endsession": if let id = sessions.selection { Task { await sessions.end(id) } }
-                    // `attach:<image path>`: as if the image were picked in the open panel.
-                    case "attach": sessions.attach([URL(fileURLWithPath: value)].compactMap(ImageAttachment.file))
+                    // `attach:<path>`: as if the image or file were picked in the open panel.
+                    case "attach": sessions.attach(files: [URL(fileURLWithPath: value)])
                     case "pick": projects.draft?.pickLink(value)
                     case "confirm": projects.draft?.step = .confirm
                     case "open":
@@ -183,6 +192,18 @@ enum DebugSnapshot {
                         walk(hosts, key: key, value: value, shell: shell)
                     case "lore", "note", "lorepanel", "loreversion", "loresearch", "lorefilter":
                         walk(lore, key: key, value: value, shell: shell)
+                    case "brain", "brainkind", "brainadd", "brainrow", "brainedit", "braindelete", "brainundo",
+                        "brainsearch", "brainpick", "brainconfirm", "brainopen", "braintold":
+                        walk(brain, key: key, value: value, shell: shell)
+                    case "decide":
+                        shell.go(.decisions)
+                        decisions.choose(Int(value) ?? 0)
+                    case "decisionrow":
+                        shell.go(.decisions)
+                        let rows = decisions.recent.flatMap(\.decisions)
+                        decisions.opened = Int(value).flatMap { rows.indices.contains($0 - 1) ? rows[$0 - 1].id : nil }
+                    case "pair":
+                        if let link = try? PairingLink(value) { Task { await setup.connect(link) } }
                     case "theme":
                         if let theme = AppTheme(rawValue: value) {
                             UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
