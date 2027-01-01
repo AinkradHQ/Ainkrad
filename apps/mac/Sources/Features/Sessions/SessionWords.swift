@@ -53,6 +53,21 @@ enum ModeWords {
         case .read, .other: nil
         }
     }
+
+    /// What an agent without modes does before it acts, as its machine says (`AgentInfo.asks`); nil when the machine
+    /// can't tell. An empty "Default" menu said nothing, and OpenCode then ran every command unasked (2027-01-01 walk).
+    static func asking(_ asks: Bool?) -> (symbol: String, title: String, help: String)? {
+        switch asks {
+        case true?:
+            (
+                ModeSymbol.of("ask"), "Asks first",
+                "Asks before edits, commands and steps outside its folder. This agent has no other modes."
+            )
+        case false?:
+            (ModeSymbol.of("bypass"), "Bypass", "Runs everything without asking: this agent can’t ask on this machine.")
+        case nil: nil
+        }
+    }
 }
 
 extension CoreError {

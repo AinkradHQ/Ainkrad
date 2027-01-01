@@ -114,6 +114,9 @@ struct SessionListTests {
         #expect(!session("a", "p1", .working).asksToChangeFiles)
         #expect(ModeKind("bypassPermissions") == .bypass && ModeKind("acceptEdits") == .edit)
         #expect(ModeKind("auto") == .auto && ModeKind("plan") == .plan && ModeKind("default") == .manual)
+        // An agent without modes says whether it asks; nothing when its machine can't tell.
+        #expect(ModeWords.asking(true)?.title == "Asks first" && ModeWords.asking(false)?.title == "Bypass")
+        #expect(ModeWords.asking(nil) == nil)
     }
 
     @MainActor @Test func aDraftStartsWhereYouWorkedLastOnThatProjectsMachine() {

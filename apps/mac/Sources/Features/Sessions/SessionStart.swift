@@ -167,7 +167,10 @@ private struct AgentPicker: View {
         let name = agents.first(where: { $0.id == current })?.name ?? "No agent ready"
         CoreQuietPicker(symbol: "sparkle", mark: current, title: name, help: "Pick the agent") {
             agents.map { agent in
-                CoreDropdownItem(agent.name, id: agent.id, checked: agent.id == current) {
+                CoreDropdownItem(
+                    agent.name, id: agent.id, checked: agent.id == current,
+                    note: agent.asks == false ? "Runs without asking" : nil
+                ) {
                     model.draft.agent = agent.id
                 }
             }
@@ -205,7 +208,8 @@ private struct AccountPicker: View {
     }
 }
 
-/// How much it may do before it asks: the chosen agent's own modes. Hidden when its machine hasn't said.
+/// How much it may do before it asks: the chosen agent's own modes. One without modes says whether it asks
+/// (`AskingLabel`).
 private struct ModePicker: View {
     @Environment(SessionsModel.self) private var model
 
@@ -222,6 +226,10 @@ private struct ModePicker: View {
                     ) { model.draft.mode = mode.id }
                 }
             }
+        } else {
+            let stores = model.stores
+            let agent = model.draft.agent(in: stores)
+            AskingLabel(asks: model.draft.agents(in: stores).first { $0.id == agent }?.asks)
         }
     }
 }

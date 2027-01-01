@@ -127,7 +127,31 @@ struct SessionComposer: View {
     }
 }
 
-/// The mode, as a menu of the modes the agent offers: from the session once it has said, else from its machine.
+/// In place of the mode menu for an agent without modes: whether it asks before it acts. Nothing when its machine
+/// can't tell. `compact`: the symbol only.
+struct AskingLabel: View {
+    let asks: Bool?
+    var compact = false
+
+    var body: some View {
+        if let words = ModeWords.asking(asks) {
+            Group {
+                if compact {
+                    Image(systemName: words.symbol).coreFont(size: MacTextSize.meta)
+                        .foregroundStyle(GlassInk.tertiary).padding(.horizontal, Space.s2)
+                } else {
+                    CoreToolLabel(symbol: words.symbol, title: words.title)
+                }
+            }
+            .help(compact ? "\(words.title). \(words.help)" : words.help)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(words.title). \(words.help)")
+        }
+    }
+}
+
+/// The mode, as a menu of the modes the agent offers: from the session once it has said, else from its machine. An
+/// agent without modes gets `AskingLabel`.
 private struct SessionModeMenu: View {
     let session: Session
     let option: SessionTimeline.ConfigOption?
@@ -139,7 +163,17 @@ private struct SessionModeMenu: View {
         let choices: [(value: String, name: String, note: String?)] =
             option?.options.map { ($0.value, $0.name, $0.description) } ?? offered.map { ($0.id, $0.name, nil) }
         let current = option?.currentValue ?? session.mode ?? choices.first?.value
-        let name = choices.first { $0.value == current }?.name ?? current ?? "Default"
+        let name = choices.first { $0.value == current }?.name ?? current ?? ""
+        if choices.isEmpty {
+            AskingLabel(asks: model.agentInfo(session)?.asks, compact: compact)
+        } else {
+            picker(choices, current: current, name: name)
+        }
+    }
+
+    private func picker(_ choices: [(value: String, name: String, note: String?)], current: String?, name: String)
+        -> some View
+    {
         CoreQuietPicker(
             symbol: ModeSymbol.of(current), title: compact ? "" : name,
             help: compact
