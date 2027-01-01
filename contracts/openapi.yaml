@@ -985,6 +985,7 @@ paths:
                     private: { type: boolean }
                     language: { type: string, description: "Its main language, when GitHub knows one" }
                     pushed_at: { type: string, format: date-time, description: "When it was last pushed to" }
+                    size: { type: integer, minimum: 0, description: "Its size on GitHub in kilobytes: 0 for a repo nobody pushed to (GitHub counts it within the hour after a first push)" }
               example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true, language: Swift, pushed_at: "2026-12-12T09:30:00Z" }]
         "409": { description: "No GitHub connection, or GitHub refused every one. A connection GitHub refuses is skipped and marked expired (github.updated), and the others still answer" }
         "502": { description: "GitHub didn't answer" }

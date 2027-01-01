@@ -96,7 +96,7 @@ async fn search_and_refresh_skip_a_refused_connection_and_expire_it(app: Applica
         .with("api.github.com/user/orgs", 404)
         .with(
             "api.github.com/user/repos*",
-            refused_later(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true }])),
+            refused_later(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true, "size": 0 }])),
         )
         .prevent_stray_requests();
     connect(&app, &token, 1).await;
@@ -106,7 +106,8 @@ async fn search_and_refresh_skip_a_refused_connection_and_expire_it(app: Applica
         .token(&token)
         .await
         .assert_ok()
-        .assert_json(json!([{ "full_name": "example/demo" }]));
+        // `size` 0: nobody pushed to it, which the picker says as "Empty".
+        .assert_json(json!([{ "full_name": "example/demo", "size": 0 }]));
     app.get("/api/github/repos")
         .token(&token)
         .await

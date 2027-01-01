@@ -136,6 +136,9 @@ pub struct GitHubRepo {
     /// When it was last pushed to (RFC 3339).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pushed_at: Option<String>,
+    /// Its size on GitHub in kilobytes: 0 for a repo nobody pushed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 /// A repo's branches for the branch picker (`GET /api/github/repos/{owner}/{repo}/branches`).
