@@ -279,7 +279,8 @@ final class SessionsModel {
         }
     }
 
-    /// Switches the open session's mode (an id the agent offered).
+    /// Switches the open session's mode (an id the agent offered). It stays in that session: the mode new sessions
+    /// start in is Settings' alone (one session switched to Auto made every later one start in Auto, 2027-01-01 walk).
     func setMode(_ mode: String) async {
         guard let id = selection else { return }
         let sent = await send { core throws(CoreError) in
@@ -289,9 +290,6 @@ final class SessionsModel {
         }
         guard sent, let session = stores.sessions[id] else { return }
         let kind = ModeKind(mode)
-        // The next AI Session starts in it too (every session started in Manual again, 2026-12-25 walk); Bypass never
-        // carries over on its own.
-        if kind != .bypass { defaults.set(mode, forKey: Prefs.agentMode(session.agent).key) }
         // A mode that wouldn't have asked answers what waits now: Bypass any ask, an edits-on-its-own mode only a
         // file change.
         let answers = kind == .bypass || ([.auto, .edit].contains(kind) && session.asksToChangeFiles)

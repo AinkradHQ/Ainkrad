@@ -310,7 +310,8 @@ struct SessionListTests {
             endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
         let stores = CoreStores()
         stores.sessions.load([session("a", "p1", .working, minutesAgo: 2)])
-        let model = SessionsModel(stores: stores) { connection }
+        let scratch = Scratch()
+        let model = SessionsModel(stores: stores, defaults: scratch.defaults, remembers: false) { connection }
         model.selection = "a"
         model.reply = "Also add tests"
         await model.sendReply()
@@ -323,6 +324,7 @@ struct SessionListTests {
         // The mode change finishes first, then the queued message.
         await core.release("/mode")
         await mode.value
+        #expect(scratch.defaults.string(forKey: Prefs.agentMode("claude").key) == nil, "the pick stays in its session")
         await core.release("/prompt")
         try await until { model.pending["a"]?.map(\.queued) == [false] }
         try await Task.sleep(for: .milliseconds(50))
