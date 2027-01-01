@@ -88,6 +88,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
             name: branch.into(),
             pr_url: None,
             base: None,
+            checks: None,
         }]),
         base: "main".to_owned(),
         repos: Json(vec![SessionRepo {
@@ -115,10 +116,39 @@ fn repository() -> serde_json::Value {
             "latest": { "nodes": [{ "oid": "abc123", "messageHeadline": "Fix the login", "committedDate": "2026-12-10T09:00:00Z" }] },
             "month": { "totalCount": 42 } } },
         "pullRequests": { "nodes": [{ "number": 7, "title": "Add facts", "url": "https://github.com/example/lanterna-api/pull/7",
-            "headRefName": "feat/facts", "isDraft": true, "createdAt": "2026-12-09T09:00:00Z", "author": { "login": "octo" } }] },
+            "headRefName": "feat/facts", "baseRefName": "main", "isDraft": true, "isCrossRepository": false,
+            "createdAt": "2026-12-09T09:00:00Z", "author": { "login": "octo" },
+            "commits": { "nodes": [{ "commit": { "committedDate": "2026-12-09T10:00:00Z", "statusCheckRollup": { "state": "FAILURE" } } }] } }] },
         "refs": { "nodes": [{ "name": "main", "target": { "committedDate": "2026-12-10T09:00:00Z" } },
             { "name": "feat/facts", "target": { "committedDate": "2026-12-09T09:00:00Z" } }] }
     } } })
+}
+
+/// The agent opened #7 itself with `gh`: after a turn Core finds it by the session's branch, ties it to
+/// the session with the branch it goes into, and keeps what its checks say beside it.
+#[laravel::test]
+async fn a_pull_request_the_agent_opened_joins_its_session_with_its_checks(app: Application) {
+    let (token, device) = owner(&app).await;
+    log_in_to_github(&device).await;
+    let (id, _) = project(&app, &token).await;
+    session(&id, State::Waiting, "feat/facts").await;
+    let _http = client::fake()
+        .with(GRAPHQL, repository())
+        .with(STATS, weeks())
+        .prevent_stray_requests();
+    let sessions = async || app.get("/api/sessions").token(&token).await.json();
+    let session_id = sessions().await[0]["id"].as_str().unwrap().to_owned();
+
+    app::session_pulls::follow(&session_id, true).await.unwrap();
+
+    assert_eq!(
+        sessions().await[0]["branches"],
+        json!([{
+            "repo": "api", "name": "feat/facts", "base": "main",
+            "pr_url": "https://github.com/example/lanterna-api/pull/7",
+            "checks": { "state": "failed", "since": "2026-12-09T10:00:00Z" },
+        }])
+    );
 }
 
 /// 14 weeks of counts, 1 to 14: the card gets the last 12.
@@ -151,7 +181,9 @@ async fn facts_come_from_github_once_per_ten_minutes(app: Application) {
           "commits_this_month": 42, "weekly_commits": [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "pending": false,
           "last_commit": { "sha": "abc123", "message": "Fix the login", "at": "2026-12-10T09:00:00Z" },
           "open_pull_requests": [{ "number": 7, "title": "Add facts", "url": "https://github.com/example/lanterna-api/pull/7",
-            "branch": "feat/facts", "author": "octo", "created_at": "2026-12-09T09:00:00Z", "draft": true }],
+            "branch": "feat/facts", "author": "octo", "created_at": "2026-12-09T09:00:00Z", "draft": true,
+            // Where it goes, and what the checks say about its last commit.
+            "base": "main", "checks": { "state": "failed", "since": "2026-12-09T10:00:00Z" } }],
           // An ended session's branch is free; a live one's isn't.
           "branches": [{ "name": "main", "in_session": false }, { "name": "feat/facts", "in_session": true }] },
         { "repo": "docs", "fetch_state": "cant_fetch", "reason": "Facts come from GitHub repos only.", "branches": [] }
@@ -304,6 +336,7 @@ async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application)
         name: "feat/x".into(),
         pr_url: None,
         base: None,
+        checks: None,
     };
     create!(Session {
         id: String::from(SessionId::generate()),

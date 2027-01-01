@@ -3393,6 +3393,9 @@ components:
               author: { type: [string, "null"] }
               created_at: { type: string, format: date-time }
               draft: { type: boolean }
+              base: { type: string, description: "The branch it goes into; left out by a Core older than 0.1.5" }
+              from_fork: { type: boolean, description: "Its branch lives in a fork, not in this repo; left out when it doesn't" }
+              checks: { $ref: "#/components/schemas/Checks" }
         branches:
           type: array
           description: Most recently committed to first
@@ -3659,6 +3662,19 @@ components:
         working_since: { type: string, format: date-time, description: "Since when it has been working without a pause; left out unless it is working" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Checks:
+      type: object
+      description: >-
+        What GitHub's checks (CI) say about a pull request's last commit, as Core last read it (after each
+        turn of its session, and every few minutes while it is open). Left out when Core hasn't read it,
+        and once the pull request is merged or closed.
+      required: [state, since]
+      properties:
+        state:
+          type: string
+          enum: [none, running, failed, passed]
+          description: "`none`: no check has started for the commit."
+        since: { type: string, format: date-time, description: "When that last commit was made: how long checks have been running, or how long none has started" }
     PullRequestText:
       type: object
       description: A pull request's own words on GitHub.
@@ -3675,7 +3691,8 @@ components:
       properties:
         repo: { type: string, description: "The repo it is in, by name in the project. Core always sends it for a session on a repo; events stored before sessions spanned repos lack it" }
         name: { type: string, example: "fix/login-redirect" }
-        pr_url: { type: string, description: "The pull request opened from it, once there is one." }
+        pr_url: { type: string, description: "The pull request opened from it, once there is one: by Ainkrad, or by the agent itself (Core finds it on GitHub by the branch after each turn)." }
+        checks: { $ref: "#/components/schemas/Checks" }
         base: { type: string, example: "release/2", description: "The branch of the repo it grew from, as its machine found it: its changes and its pull request are against this one. Left out while only the session's own base is known" }
     Ask:
       type: object

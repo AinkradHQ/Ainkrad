@@ -326,6 +326,7 @@ async fn save_branches(
                 name: pushed.to_owned(),
                 pr_url: pr.clone(),
                 base: None,
+                checks: None,
             }),
         }
         session_updates::save(&mut fresh, snapshot).await?;
@@ -449,6 +450,7 @@ mod pick_tests {
             name: "b".into(),
             pr_url: None,
             base: None,
+            checks: None,
         };
         let repos = [repo("api"), repo("web")];
         let one = super::only_branched(&repos, &[branch("web"), branch("web")]);

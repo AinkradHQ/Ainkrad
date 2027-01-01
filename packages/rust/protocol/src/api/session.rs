@@ -195,6 +195,10 @@ pub struct SessionBranch {
     /// the session's own base is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// What the checks say about its pull request's last commit; left out until Core read them,
+    /// and once the pull request is merged or closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<super::Checks>,
 }
 
 /// A pull request's own words on GitHub.

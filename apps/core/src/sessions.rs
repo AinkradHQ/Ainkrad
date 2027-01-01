@@ -122,6 +122,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
                         name: name.clone(),
                         pr_url: None,
                         base: None,
+                        checks: None,
                     })
                     .collect()
             ),

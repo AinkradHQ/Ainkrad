@@ -59,6 +59,7 @@ impl Snapshot {
                     name: name.clone(),
                     pr_url: None,
                     base: None,
+                    checks: None,
                 });
             }
         }

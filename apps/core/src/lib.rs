@@ -36,6 +36,7 @@ pub mod session_attachments;
 mod session_branches;
 pub mod session_decisions;
 pub mod session_machine;
+pub mod session_pulls;
 pub mod session_state;
 pub mod session_updates;
 pub mod sessions;

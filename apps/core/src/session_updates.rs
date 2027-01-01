@@ -154,6 +154,10 @@ pub async fn ingest(
         if let Err(error) = crate::session_actions::answer_if_allowed(session, asked).await {
             tracing::warn!(session = %id, %error, "couldn't answer an allowed ask");
         }
+        // The agent may have opened a pull request itself, and a push starts its checks.
+        if said && let Err(error) = crate::session_pulls::follow(&id, true).await {
+            tracing::warn!(session = %id, %error, "couldn't read the session's pull requests");
+        }
         // Last: the model reads the new rows, which can take seconds.
         if said {
             let recorded = async {
