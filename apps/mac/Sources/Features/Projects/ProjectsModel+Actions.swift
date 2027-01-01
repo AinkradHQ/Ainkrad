@@ -54,7 +54,8 @@ extension ProjectsModel {
     /// Sessions' Try Again does). Undo stops and archives the new one.
     func tryAgain(_ id: String, item: String) async {
         guard let session = stores.sessions[id], let core, !starting else { return }
-        guard let text = stores.lastPrompt(of: id) else {
+        // Nothing to send again, or not as it was (its images and files aren't kept): its own page says so.
+        guard let text = stores.lastPrompt(of: id), !stores.lastPromptCarriedAttachments(of: id) else {
             openSession(id)
             return
         }

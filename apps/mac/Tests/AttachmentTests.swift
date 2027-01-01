@@ -131,12 +131,42 @@ struct AttachmentTests {
         await core.release("/prompt")
         await sent.value
         #expect(model.attached == [later])
-        // Until the agent's own copy arrives, the thread shows it with what it carried.
-        #expect(model.waiting("a").first?.attachments.map(\.name) == ["notes.md"])
-        // What it carried isn't kept: it can't be tried again as it was.
-        model.detach(later)
+    }
+
+    @Test func tryAgainSaysWhenAMessagesFilesCanNotGoOutAgain() async throws {
+        let model = try model(GatedCore(), session: true)
+        // An ordinary state is never refused for attachments: here there is nothing to try again at all.
         await model.retry()
-        #expect(model.problem == "That message's images and files weren't kept. Attach them again and send it.")
+        #expect(model.problem == "There's no message to try again. Write it below.")
+        // Its thread names what the last message carried.
+        let sent = #"{"text":"Match it","attachments":[{"type":"image","name":"shot.png","mime_type":"image/png"}]}"#
+        let row = #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"user","data":\#(sent)}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        model.stores.histories.load("a", rows: [try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))])
+        await model.retry()
+        #expect(model.problem == "That message's images and files weren't kept. Send it again with them attached.")
+        // A session that failed before its thread began: attachments alone went out under the app's own line.
+        var failed = try #require(model.stores.sessions["a"])
+        failed.state = .failed
+        failed.prompt = "See the attached files."
+        model.stores.sessions.upsert(failed)
+        model.stores.histories.load("a", rows: [])
+        await model.retry()
+        #expect(
+            model.problem
+                == "That message's images and files weren't kept. Start a new AI Session with them attached.")
+    }
+
+    @Test func withoutADraftPerSessionWhatWasAttachedGoesWithTheWords() throws {
+        let model = try model(GatedCore(), session: true)
+        model.defaults.set(false, forKey: Prefs.keepDraft.key)
+        model.attach([Attachment(name: "notes.md", mime: .textMarkdown, data: Data("# Hi".utf8))])
+        model.selection = nil
+        #expect(model.attachments["a"] == nil)
+        model.attach([Attachment(name: "shot.png", mime: .imagePng, data: Data([1]))])
+        model.selection = "a"
+        #expect(model.draft.attachments.isEmpty)
     }
 
     @Test func aDropLandsInTheBoxItWasDroppedOnWhateverIsOpenWhenItLoads() async throws {

@@ -158,7 +158,7 @@ final class SessionsModel {
         await send { core throws(CoreError) in
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(session)
-            self.noteSent(prompt, with: attached, to: session.id)
+            self.noteSent(prompt, to: session.id)
             self.selection = session.id
             self.draft.prompt = PromptDraft()
             self.draft.attachments.removeAll(where: attached.contains)
@@ -221,13 +221,13 @@ final class SessionsModel {
                 // Only what went out: more can have been attached while it was on its way.
                 self.attachments[id]?.removeAll(where: message.attachments.contains)
             }
-            self.noteSent(message.text, with: message.attachments, to: id)
+            self.noteSent(message.text, to: id)
         }
     }
 
     /// Shows a message Core accepted right away, until the agent's own copy reaches the thread.
-    func noteSent(_ text: String, with attached: [Attachment] = [], to id: String) {
-        pending[id, default: []].append(PendingMessage(text: text, attachments: attached))
+    func noteSent(_ text: String, to id: String) {
+        pending[id, default: []].append(PendingMessage(text: text))
     }
 
     /// Drops a queued message before it goes out; its words and attachments go back in the box.
@@ -371,8 +371,9 @@ final class SessionsModel {
     /// with the same project, machine, agent and mode, and opens it.
     func retry() async {
         guard let id = selection, let session = stores.sessions[id] else { return }
-        guard !lastCarriedAttachments(id) else {
-            problem = "That message's images and files weren't kept. Attach them again and send it."
+        guard !stores.lastPromptCarriedAttachments(of: id) else {
+            let next = session.state == .failed ? "Start a new AI Session with them" : "Send it again with them"
+            problem = "That message's images and files weren't kept. \(next) attached."
             return
         }
         guard let text = stores.lastPrompt(of: id) else {

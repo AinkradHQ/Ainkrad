@@ -55,6 +55,11 @@ struct Attachment: Equatable, Identifiable, Sendable {
         return "See the attached \(noun)\(attached.count == 1 ? "" : "s")."
     }
 
+    /// Whether `text` is such a line: all there was of a message that was attachments alone.
+    static func isCaption(_ text: String) -> Bool {
+        ["image", "images", "file", "files"].contains { text == "See the attached \($0)." }
+    }
+
     /// The words that go out with `attached`: what was written, or for attachments sent alone their caption, marked
     /// as nobody's typing.
     static func words(_ written: String, pasted: PastedText, with attached: [Attachment]) -> (String, PastedText) {
@@ -178,7 +183,6 @@ struct AttachButton: View {
     var body: some View {
         CoreIconButton(symbol: "paperclip", label: "Attach images or files") {
             let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.image, .text, .pdf]
             panel.allowsMultipleSelection = true
             panel.message = "Pick images or files to send with your message"
             if panel.runModal() == .OK { model.attach(files: panel.urls) }

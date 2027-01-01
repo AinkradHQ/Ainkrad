@@ -55,13 +55,4 @@ extension SessionsModel {
             }
         }
     }
-
-    /// Whether a session's last message went out with images or files: by its thread, or by what still waits here
-    /// when it never got there. They aren't kept once sent, so it can't be tried again as it was.
-    func lastCarriedAttachments(_ id: String) -> Bool {
-        let history = stores.histories[id]
-        let last = history?.items.last { if case .user = $0.content { true } else { false } }
-        let named = last.flatMap { history?.attachments[$0.id] } ?? []
-        return !named.isEmpty || pending[id]?.last?.attachments.isEmpty == false
-    }
 }

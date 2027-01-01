@@ -304,4 +304,13 @@ extension CoreStores {
         guard let text = last ?? sessions[id]?.prompt, !text.isEmpty else { return nil }
         return text
     }
+
+    /// Whether that message went out with images or files: its thread names them, or its words are the line
+    /// attachments go out under alone. They aren't kept once sent, so it can't be tried again as it was.
+    func lastPromptCarriedAttachments(of id: String) -> Bool {
+        let history = histories[id]
+        let last = history?.items.last { if case .user = $0.content { true } else { false } }
+        let named = last.flatMap { history?.attachments[$0.id] } ?? []
+        return !named.isEmpty || lastPrompt(of: id).map(Attachment.isCaption) == true
+    }
 }
