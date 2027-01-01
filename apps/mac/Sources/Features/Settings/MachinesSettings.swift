@@ -6,6 +6,7 @@ import SwiftUI
 /// Machines' first view (the mockup's `machinesHTML`).
 struct MachinesSettings: View {
     @Environment(SettingsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
     @AppStorage(Prefs.machinesView) private var layout: MachinesView
 
     var body: some View {
@@ -16,10 +17,7 @@ struct MachinesSettings: View {
                 "This Mac works too", sub: "Run AI Sessions on this Mac as well", symbol: "laptopcomputer",
                 hue: .accent, index: 2
             ) {
-                SwitchLine(
-                    title: "Use this Mac as a machine", sub: "Not available yet.", isOn: .constant(false)
-                )
-                .disabled(true)
+                thisMac
             }
             GlassSection(
                 "Open Machines as", sub: "The first view of Machines", symbol: "macwindow", hue: .accent, index: 3
@@ -34,6 +32,28 @@ struct MachinesSettings: View {
                 } preview: {
                     MapListPreview(layout: layout)
                 }
+            }
+        }
+    }
+
+    /// This Mac's own machine, when it runs one: the row read "Not available yet" beside a switch that was off, three
+    /// rows under this Mac running a session (2027-01-01 walk).
+    @ViewBuilder private var thisMac: some View {
+        if let mine = model.stores.runners.records.first(where: { $0.id == TerminalLocal.machineID }) {
+            CoreSettingLine(
+                "This Mac is a machine", sub: "It runs AI Sessions as “\(mine.name)”. Its slots are above."
+            ) {
+                CoreStatusLine(
+                    mine.online ? "Online" : "Offline", color: mine.online ? GlassInk.green : GlassInk.tertiary)
+            }
+        } else {
+            CoreSettingLine(
+                "This Mac isn’t a machine yet",
+                sub: "Add Machine in Machines gives you one line: run it in a terminal on this Mac."
+            ) {
+                Button("Open Machines") { shell.go(.machines) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .help("Open Machines, where Add Machine is")
             }
         }
     }
@@ -85,7 +105,8 @@ private struct SlotsRow: View {
             CoreSettingLine(runner.name, symbol: runner.platform.hasPrefix("macos") ? "laptopcomputer" : "server.rack")
             {
                 CoreStatusLine(
-                    runner.online ? (busy > 0 ? "Online · \(busy) working" : "Online") : "Offline",
+                    [runner.online ? (busy > 0 ? "Online · \(busy) working" : "Online") : "Offline", carries]
+                        .compactMap { $0 }.joined(separator: " · "),
                     color: runner.online ? GlassInk.green : GlassInk.tertiary)
             } trailing: {
                 HStack(spacing: Space.s2) {
@@ -95,16 +116,29 @@ private struct SlotsRow: View {
                         noun: "AI Sessions at once on \(runner.name)")
                 }
             }
-            if let problem {
+            if let problem = problem ?? tooMany(total) {
                 Text(verbatim: problem).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.amberInk)
                     .padding(.leading, Space.s8 + Space.s3)
                     .padding(.bottom, Space.s2)
                     .transition(.opacity)
             }
         }
-        .animation(Motion.out(Motion.hover), value: problem)
+        .animation(Motion.out(Motion.hover), value: problem ?? tooMany(total))
         // The machine took the new count: what it says is the truth again.
         .onChange(of: runner.slots) { asked = nil }
+    }
+
+    /// "16 GB, about 4 at once": a slot count was a bare number, with nothing about what the machine can carry.
+    private var carries: String? {
+        guard let memory = MachineFacts.memory(runner), let count = MachineFacts.comfortable(runner) else { return nil }
+        return "\(memory), about \(count) at once"
+    }
+
+    /// More slots than the machine's memory carries: said under the row, in amber.
+    private func tooMany(_ total: Int) -> String? {
+        guard let memory = MachineFacts.memory(runner), let count = MachineFacts.comfortable(runner), total > count
+        else { return nil }
+        return "\(memory) of memory carries about \(count) at once. More may slow \(runner.name) down."
     }
 
     /// Steps quickly in a row send only the last count, a moment after the last step.

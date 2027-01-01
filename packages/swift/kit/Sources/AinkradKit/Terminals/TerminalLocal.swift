@@ -12,6 +12,9 @@ public enum TerminalLocal {
         return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".ainkrad/machine")
     }
 
+    /// The id of the machine this computer runs, when it runs one.
+    public static var machineID: String? { read(folder)?.deviceID }
+
     /// The local socket for terminal `id`. Each open reads the file again (the machine may write it later, and its
     /// port and token change when it restarts); it throws `TerminalNotLocal` unless `machineID` is this computer's.
     public static func opener(_ id: String, machineID: String, folder: URL = folder) -> TerminalAttachment.Opener {

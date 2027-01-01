@@ -240,6 +240,22 @@ struct MachinesTests {
         #expect(MachineFacts.platformLine("macos-arm64") == "macOS · Apple silicon")
     }
 
+    @Test func aMachineSaysWhatItCarriesAndWhenGhIsMissing() {
+        func runner(_ platform: String, memoryMb: Int? = nil, tools: [String]? = nil) -> Runner {
+            Runner(
+                id: "m", name: "lab", platform: platform, online: true, agents: [], memoryMb: memoryMb, tools: tools)
+        }
+        #expect(MachineFacts.comfortable(runner("macos-arm64", memoryMb: 16 * 1024)) == 4)
+        #expect(MachineFacts.comfortable(runner("linux-x64", memoryMb: 1024)) == 1)
+        #expect(MachineFacts.comfortable(runner("linux-x64")) == nil)
+        #expect(MachineFacts.lacksGh(runner("linux-x64", tools: ["git"])))
+        #expect(!MachineFacts.lacksGh(runner("linux-x64", tools: ["git", "gh"])))
+        // An older machine doesn't say its tools: nothing is claimed.
+        #expect(!MachineFacts.lacksGh(runner("linux-x64")))
+        #expect(MachineFacts.installGh("macos-arm64") == "brew install gh")
+        #expect(MachineFacts.installGh("linux-arm64") == "sudo apt install gh")
+    }
+
     @Test func addMachineMakesACodeWaitsThenJoinsOrExpires() {
         var flow = JoinFlow(known: ["old"])
         #expect(flow.phase(now: now) == .making)
