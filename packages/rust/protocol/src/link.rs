@@ -122,9 +122,18 @@ pub enum Up {
     /// machine restarts and says so with its next hello's version.
     #[serde(rename = "runner.update")]
     RunnerUpdate(crate::api::MachineUpdate),
-    /// The answer to [`Down::Ping`].
+    /// The answer to [`Down::Ping`], with the machine's memory right now; older machines send
+    /// it bare.
     #[serde(rename = "pong")]
-    Pong,
+    Pong {
+        /// The memory a new process could still get, in MB.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        free_memory_mb: Option<u64>,
+        /// The machine is short of memory: macOS says so itself (memory pressure), Linux has
+        /// under a tenth of its memory left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        low_memory: Option<bool>,
+    },
     /// A frame type this build does not know. Skip it.
     #[serde(other)]
     Unknown,

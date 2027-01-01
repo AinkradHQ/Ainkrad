@@ -386,6 +386,7 @@ async fn the_diff_comes_from_the_machine(app: Application) {
         .token(&token)
         .await
         .assert_status(409);
+    assert!(session(&app, &token, &id).await["working_since"].is_null());
 
     up(
         &mut machine,
@@ -398,6 +399,8 @@ async fn the_diff_comes_from_the_machine(app: Application) {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // A working session says since when, for "working for 45 min".
+    assert!(session(&app, &token, &id).await["working_since"].is_string());
     let files = json!({ "files": [{ "path": "src/login.rs", "status": "modified", "patch": "@@ -1 +1 @@" }] });
     for (ok, status) in [(true, 200), (false, 409)] {
         let (response, ()) = tokio::join!(

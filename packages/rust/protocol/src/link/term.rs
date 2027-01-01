@@ -417,7 +417,11 @@ mod tests {
 
         assert_eq!(Up::from_binary(&[1, 200, b'x']), None, "a cut-off id");
         assert_eq!(Down::from_binary(&[1, 0]), None, "an up kind sent down");
-        assert!(Up::Pong.to_binary().is_none());
+        let pong = Up::Pong {
+            free_memory_mb: None,
+            low_memory: None,
+        };
+        assert!(pong.to_binary().is_none());
     }
 
     #[test]

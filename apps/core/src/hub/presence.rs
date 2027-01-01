@@ -120,6 +120,30 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
     .await
 }
 
+/// Keeps a machine's memory from its heartbeat. The figure is stored when it moved by a gigabyte;
+/// clients hear of it (`runner.online`, the machine as it is now) only when it turns short of
+/// memory or has enough again, so a heartbeat every 20 seconds doesn't fill the event log.
+pub(super) async fn memory(runner: &str, free_mb: u64, low: bool) -> laravel::Result<()> {
+    let Some(mut device) = Device::find(runner).await? else {
+        return Ok(());
+    };
+    let free = i32::try_from(free_mb).unwrap_or(i32::MAX);
+    let turned = device.low_memory.unwrap_or(false) != low;
+    let moved = (device.free_memory_mb).is_none_or(|was| (was - free).abs() >= 1024);
+    if !turned && !moved {
+        return Ok(());
+    }
+    update!(device {
+        free_memory_mb: Some(free),
+        low_memory: Some(low)
+    })
+    .await?;
+    if turned {
+        event_log::append("runner.online", &device.id, device.to_runner(true)).await?;
+    }
+    Ok(())
+}
+
 /// Records when Core last heard from the machine, and `runner.offline`. A revoked machine says nothing: its
 /// `device.revoked` already took it off every list, and a late `runner.offline` would put it back. The row is locked
 /// first, so a revoke committing meanwhile is seen here; the event carries the row as it is now (a rename while linked).

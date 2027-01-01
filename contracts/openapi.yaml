@@ -3470,6 +3470,8 @@ components:
         slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
         memory_mb: { type: integer, description: "Its memory in MB, from its last hello; older machines leave it out" }
         tools: { type: array, items: { type: string }, description: "The command-line tools an AI Session finds on its PATH there, of the ones the machine looks for (git, gh), from its last hello; older machines leave it out. Without gh, AI Sessions there open no pull request and read no CI" }
+        free_memory_mb: { type: integer, minimum: 0, description: "The memory a new process could still get there, in MB, from its last heartbeat (every 20 seconds while online); older machines leave it out" }
+        low_memory: { type: boolean, description: "It is short of memory right now (macOS reports memory pressure; Linux has under a tenth of its memory left): AI Sessions there get slow, and Core gives new ones to another machine when it can. Left out when false" }
         outdated: { type: boolean, description: "Its API is older than Core's: no new AI Sessions start there until it updates" }
         update: { $ref: "#/components/schemas/MachineUpdate" }
     MachineUpdate:
@@ -3590,6 +3592,7 @@ components:
           description: >-
             Put away: lists leave it out, search still finds it. Core always sends it; events stored before it
             existed leave it out, so clients read it as false then.
+        working_since: { type: string, format: date-time, description: "Since when it has been working without a pause; left out unless it is working" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     SessionBranch:

@@ -280,8 +280,15 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
     if session.state == State::Starting && state != State::Starting {
         crate::session_attachments::forget(&session.id).await?;
     }
+    // The moment it began working; an ask, a pause or an end clears it.
+    let working_since = match (session.state, state) {
+        (State::Working, State::Working) => session.working_since,
+        (_, State::Working) => Some(laravel::now().timestamp()),
+        _ => None,
+    };
     update!(session {
         state,
+        working_since,
         title,
         pending_ask,
         usage,

@@ -199,6 +199,77 @@ pub fn memory_mb() -> Option<u64> {
     Some(bytes / (1024 * 1024))
 }
 
+/// The memory a new process could still get, in MB, and whether the computer is short of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryNow {
+    /// What a new process could still get.
+    pub free_mb: u64,
+    /// The computer is short of memory.
+    pub low: bool,
+}
+
+/// This computer's memory right now; `None` if unread. Linux: `MemAvailable`, low under a tenth of
+/// `MemTotal`. macOS: the pages a process can get without swapping, low when the system itself
+/// reports memory pressure (swap in use says nothing there: it stays used long after).
+pub fn memory_now() -> Option<MemoryNow> {
+    if cfg!(target_os = "linux") {
+        return linux_memory(&std::fs::read_to_string("/proc/meminfo").ok()?);
+    }
+    let said = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    mac_memory(
+        &said("vm_stat", &[])?,
+        &said("sysctl", &["-n", "kern.memorystatus_vm_pressure_level"])?,
+    )
+}
+
+fn linux_memory(meminfo: &str) -> Option<MemoryNow> {
+    let kb = |key: &str| -> Option<u64> {
+        let line = meminfo.lines().find(|l| l.starts_with(key))?;
+        line.split_whitespace().nth(1)?.parse().ok()
+    };
+    let (total, free) = (kb("MemTotal:")?, kb("MemAvailable:")?);
+    Some(MemoryNow {
+        free_mb: free / 1024,
+        low: free < total / 10,
+    })
+}
+
+/// `vm_stat`'s free, inactive, speculative and purgeable pages; pressure level 1 is normal, 2 a
+/// warning, 4 critical.
+fn mac_memory(vm_stat: &str, pressure: &str) -> Option<MemoryNow> {
+    let page: u64 = (vm_stat.split("page size of ").nth(1)?)
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let pages: u64 = (vm_stat.lines())
+        .filter(|line| {
+            [
+                "Pages free",
+                "Pages inactive",
+                "Pages speculative",
+                "Pages purgeable",
+            ]
+            .iter()
+            .any(|key| line.starts_with(key))
+        })
+        .filter_map(|line| {
+            line.rsplit(' ')
+                .next()?
+                .trim_end_matches('.')
+                .parse::<u64>()
+                .ok()
+        })
+        .sum();
+    Some(MemoryNow {
+        free_mb: pages * page / (1024 * 1024),
+        low: pressure.trim().parse::<u32>().ok()? >= 2,
+    })
+}
+
 /// Under this much memory a machine starts with one slot, and the Mac says it is low.
 pub const SMALL_MEMORY_MB: u64 = 2048;
 
@@ -391,6 +462,32 @@ mod tests {
     #[test]
     fn memory_is_read() {
         assert!(memory_mb().is_some_and(|mb| mb > 0));
+        assert!(memory_now().is_some_and(|now| now.free_mb > 0));
+    }
+
+    #[test]
+    fn memory_now_is_read_from_what_each_system_says() {
+        let meminfo = "MemTotal:       16000000 kB\nMemFree:          200000 kB\nMemAvailable:    1024000 kB\n";
+        let now = linux_memory(meminfo).unwrap();
+        assert_eq!((now.free_mb, now.low), (1000, true));
+        assert!(
+            !linux_memory(&meminfo.replace("1024000", "8192000"))
+                .unwrap()
+                .low
+        );
+
+        let vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
+            Pages free:                                     5467.\n\
+            Pages active:                                 283929.\n\
+            Pages inactive:                               298633.\n\
+            Pages speculative:                              1195.\n\
+            Pages wired down:                             173899.\n\
+            Pages purgeable:                                3129.\n";
+        // (5467 + 298633 + 1195 + 3129) pages of 16 KB.
+        let now = mac_memory(vm_stat, "1\n").unwrap();
+        assert_eq!((now.free_mb, now.low), (4819, false));
+        assert!(mac_memory(vm_stat, "2\n").unwrap().low);
+        assert!(mac_memory("nothing", "1").is_none());
     }
 
     #[test]

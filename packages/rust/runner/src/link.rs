@@ -189,7 +189,13 @@ async fn serve(
                 match frame {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<Down>(&text) {
                         Ok(Down::Ping) => {
-                            if let Err(e) = send(&mut socket, &Up::Pong).await {
+                            // ponytail: two short commands on macOS, every 20 s, on this task.
+                            let memory = crate::join::memory_now();
+                            let pong = Up::Pong {
+                                free_memory_mb: memory.map(|now| now.free_mb),
+                                low_memory: memory.map(|now| now.low),
+                            };
+                            if let Err(e) = send(&mut socket, &pong).await {
                                 return Ended::Dropped(e.to_string());
                             }
                         }

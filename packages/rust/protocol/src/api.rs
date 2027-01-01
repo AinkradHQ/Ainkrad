@@ -298,6 +298,13 @@ pub struct Runner {
     /// hello; older machines leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    /// The memory a new process could still get there, in MB, from its last heartbeat (every 20
+    /// seconds while online); older machines leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_memory_mb: Option<u64>,
+    /// It is short of memory right now: AI Sessions there get slow, and new ones go elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub low_memory: bool,
     /// Its API is older than Core's: it gets no new AI Sessions until it updates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outdated: bool,

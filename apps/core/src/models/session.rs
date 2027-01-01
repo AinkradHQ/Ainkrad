@@ -93,6 +93,8 @@ pub struct Session {
     pub login_id: Option<String>,
     /// The person chose the account: it never switches.
     pub login_pinned: bool,
+    /// Since when it has been working without a pause.
+    pub working_since: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -151,6 +153,7 @@ impl Session {
             archived: self.archived_at.is_some(),
             answers_stopped: (self.answers_stopped.clone())
                 .and_then(|why| serde_json::from_value(why.into()).ok()),
+            working_since: self.working_since.filter(|_| self.state == State::Working),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

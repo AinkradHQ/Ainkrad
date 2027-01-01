@@ -79,6 +79,9 @@ pub struct Session {
     /// Why none of its requests is answered for the person any more, away or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_stopped: Option<AnswersStopped>,
+    /// Since when it has been working without a pause; absent unless it is working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_since: Option<Timestamp>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.

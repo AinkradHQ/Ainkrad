@@ -102,7 +102,7 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
         fingerprint: None,
     };
     let (down, mut from_core) = mpsc::channel(8);
-    let (_to_core, up) = mpsc::channel(8);
+    let (to_core, up) = mpsc::channel(8);
     let machine =
         laravel::task::spawn(async move { link::run(&credentials, hello, down, up, FAST).await });
 
@@ -132,6 +132,25 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
             "agents": [{ "id": "claude", "name": "Claude Code", "ready": true }],
         }]));
     wait_for_event(&app, &app_token, "runner.online", &runner_id).await;
+
+    // A heartbeat saying the machine is short of memory shows on it.
+    let short = Up::Pong {
+        free_memory_mb: Some(512),
+        low_memory: Some(true),
+    };
+    to_core.send(short).await.unwrap();
+    let mut machine_now = json!(null);
+    for _ in 0..100 {
+        machine_now = app.get("/api/runners").token(&app_token).await.json()[0].clone();
+        if machine_now["low_memory"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        (&machine_now["low_memory"], &machine_now["free_memory_mb"]),
+        (&json!(true), &json!(512))
+    );
 
     // Revoking ends the live link; the machine's reconnect is refused, so it stops for good.
     app.delete(format!("/api/devices/{runner_id}"))

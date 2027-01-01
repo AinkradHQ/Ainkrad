@@ -1,6 +1,7 @@
 //! Which machine an AI Session runs on: the one the person asked for, else among the online
-//! machines with the agent ready and no update waiting, the one with the most free slots, then
-//! one that ran the project before (its repos are there already).
+//! machines with the agent ready and no update waiting, one that isn't short of memory, then the
+//! one with the most free slots, then one that ran the project before (its repos are there
+//! already).
 
 use ainkrad_decide::{Candidate, Choice, Ranking, Rules};
 use laravel::db;
@@ -42,6 +43,9 @@ pub struct Machine {
     pub agent_ready: bool,
     /// Outdated, or waiting for a quiet moment to update: a new session would keep it waiting.
     pub needs_update: bool,
+    /// It is short of memory right now; facts stored before Core knew say it isn't.
+    #[serde(default)]
+    pub low_memory: bool,
     /// Its slots less the sessions busy on it.
     pub free_slots: i64,
     /// A session of the project ran on it.
@@ -111,6 +115,8 @@ fn rules(agent: &str) -> Rules<Machine> {
                     .then(|| "It needs an update first".to_owned())
             },
         )
+        // Load before slots: a laptop deep in swap with two free slots is the worse choice.
+        .score("has_memory", |machine| i64::from(!machine.low_memory))
         .score("free_slots", |machine| machine.free_slots)
         .score("ran_project", |machine| i64::from(machine.ran_project))
 }
@@ -151,6 +157,7 @@ pub async fn facts(
                     .iter()
                     .any(|info| info.id == agent && info.ready),
                 needs_update: runner.outdated() || runner.waits_to_update(),
+                low_memory: runner.low_memory == Some(true),
                 free_slots: i64::from(runner.slots.unwrap_or(1))
                     - i64::try_from(held).unwrap_or(i64::MAX),
                 ran_project: ran.contains(&runner.id),
@@ -178,6 +185,7 @@ mod tests {
             online: true,
             agent_ready: true,
             needs_update: false,
+            low_memory: false,
             free_slots,
             ran_project: false,
         }
@@ -202,6 +210,28 @@ mod tests {
             (decider, ranking.chosen.as_deref()),
             ("rules", Some("dev_b"))
         );
+    }
+
+    #[test]
+    fn a_machine_short_of_memory_loses_to_one_with_fewer_free_slots() {
+        let swapping = Machine {
+            low_memory: true,
+            ..machine("laptop", 3)
+        };
+        let ranking = decide(&facts(vec![swapping, machine("server", 1)])).1;
+        assert_eq!(ranking.chosen.as_deref(), Some("dev_server"));
+        // Alone, it still gets the session: slow beats not at all.
+        let alone = Machine {
+            low_memory: true,
+            ..machine("laptop", 3)
+        };
+        assert_eq!(
+            decide(&facts(vec![alone])).1.chosen.as_deref(),
+            Some("dev_laptop")
+        );
+        // Facts stored before Core knew a machine's memory still read.
+        let old = serde_json::json!({ "id": "dev_a", "name": "a", "online": true, "agent_ready": true, "needs_update": false, "free_slots": 1, "ran_project": false });
+        assert!(serde_json::from_value::<Machine>(old).is_ok_and(|machine| !machine.low_memory));
     }
 
     #[test]

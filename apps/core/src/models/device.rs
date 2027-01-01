@@ -60,6 +60,10 @@ pub struct Device {
     pub api: Option<i32>,
     /// How a machine's update is going: `MachineUpdate`, from the machine.
     pub update_state: Option<serde_json::Value>,
+    /// The memory a new process could still get there, from its last heartbeat.
+    pub free_memory_mb: Option<i32>,
+    /// It is short of memory, from its last heartbeat.
+    pub low_memory: Option<bool>,
     /// When Core last asked the machine to clean its old workspaces ([`crate::machine_clean`]).
     pub cleaned_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -100,6 +104,10 @@ impl Device {
                 .tools
                 .clone()
                 .and_then(|tools| serde_json::from_value(tools).ok()),
+            // Only a live machine's memory is known.
+            free_memory_mb: (self.free_memory_mb.filter(|_| online))
+                .and_then(|mb| u64::try_from(mb).ok()),
+            low_memory: online && self.low_memory == Some(true),
             last_seen_at: self.last_seen_at,
             outdated: self.outdated(),
             update: self

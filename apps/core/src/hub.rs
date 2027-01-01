@@ -425,7 +425,11 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
             crate::terminals::relay_frame(hub, runner, frame).await
         }
         Up::RunnerUpdate(update) => update_state(runner, update).await,
-        Up::Pong | Up::Unknown => Ok(()),
+        Up::Pong {
+            free_memory_mb: Some(free),
+            low_memory,
+        } => presence::memory(runner, free, low_memory.unwrap_or(false)).await,
+        Up::Pong { .. } | Up::Unknown => Ok(()),
     };
     if let Err(error) = result {
         tracing::error!(%runner, %error, "couldn't apply a frame from the machine");
