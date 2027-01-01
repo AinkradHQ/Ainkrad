@@ -3402,7 +3402,7 @@ components:
     Attachments:
       type: array
       maxItems: 4
-      description: The images and files sent with a prompt
+      description: "The images and files sent with a prompt: up to 10 MB together (422 otherwise). The prompt's own words are still required"
       items: { $ref: "#/components/schemas/Attachment" }
     Attachment:
       type: object
@@ -3414,8 +3414,8 @@ components:
           type: string
           enum: [image/png, image/jpeg, image/gif, image/webp, text/plain, text/markdown, text/csv, application/json, application/pdf]
           description: "An `image` has one of the image types, a `file` one of the others (422 otherwise)"
-        data: { type: string, description: Base64 }
-        name: { type: string }
+        data: { type: string, description: "Base64, not empty" }
+        name: { type: string, maxLength: 255, description: One line }
     Choice:
       type: object
       required: [id, name]
@@ -4356,7 +4356,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: { code: cursor_expired, message: "Those events are gone. Reload." } }
     AttachmentsTooLarge:
-      description: The body is larger than every attachment at its largest plus the text
+      description: The body is larger than the most its attachments may be together plus the text
     RunnerOffline:
       description: The session's machine is not connected
       content:

@@ -186,7 +186,8 @@ pub async fn store(
     };
     let attachments = input.attachments.unwrap_or_default();
     crate::session_attachments::check(&attachments)?;
-    let session = sessions::create(sessions::NewSession {
+    // Boxed: creating is a deep chain of calls, and the route's body limit wraps all of it.
+    let session = Box::pin(sessions::create(sessions::NewSession {
         project,
         agent: input.agent,
         prompt: input.prompt,
@@ -203,7 +204,7 @@ pub async fn store(
         allow: (input.allow.unwrap_or_default().into_iter())
             .map(|allow| allow.kind().to_owned())
             .collect(),
-    })
+    }))
     .await?;
     Ok((StatusCode::CREATED, Json(session.to_api())))
 }

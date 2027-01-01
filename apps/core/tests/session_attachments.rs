@@ -38,13 +38,21 @@ async fn a_new_sessions_files_reach_its_machine_and_are_kept_only_until_it_start
         }))
     };
 
-    // An image called a file, a type no agent reads, and one too many: none starts a session.
+    // An image called a file, a type no agent reads, one too many, what isn't base64, a name of
+    // two lines or none at all, and more than a machine takes at once: none starts a session.
     let pdf_image = json!({ "type": "image", "mime_type": "application/pdf", "data": "JVBE" });
     let archive = json!({ "type": "file", "mime_type": "application/zip", "data": "UEsD" });
+    let text = |data: &str, name: Value| json!({ "type": "file", "mime_type": "text/plain", "data": data, "name": name });
+    let large = text(&"AAAA".repeat(1_250_000), json!("large.txt"));
     for refused in [
         json!([pdf_image]),
         json!([archive]),
         json!([png(), png(), png(), png(), notes()]),
+        json!([text("%%%", json!("a.txt"))]),
+        json!([text("", json!("a.txt"))]),
+        json!([text("aGk=", json!("a\nb.txt"))]),
+        json!([text("aGk=", json!({ "is": "no name" }))]),
+        json!([large.clone(), large.clone(), large]),
     ] {
         begin(refused).await.assert_status(422);
     }
