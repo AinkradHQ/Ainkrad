@@ -274,7 +274,9 @@ struct BranchLine {
             }.joined(separator: "\n")
         } else if let branch = session.branch {
             let pr = session.pullRequest(branch)?.pullRequestNumber
-            title = [[branch, base].compactMap { $0 }.joined(separator: " → "), pr].compactMap { $0 }
+            // The branch it grew from, when the agent cut it from another than the session started on.
+            let target = (session.branches ?? []).first { $0.name == branch }?.base ?? base
+            title = [[branch, target].compactMap { $0 }.joined(separator: " → "), pr].compactMap { $0 }
                 .joined(separator: " · ")
             help = pr == nil ? "The work lands on this branch, made from its base" : "Its pull request is \(pr ?? "")"
         } else {

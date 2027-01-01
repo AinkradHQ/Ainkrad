@@ -152,7 +152,10 @@ private struct NowIsland: View {
         let ago = s.needsYou ? "waiting \(BranchWords.span(s.updatedAt))" : when
         // A working row leads with the step it is on, once its thread is loaded (the mockup's live step).
         let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map(StepText.title) : nil
-        return [step, model.stores.agentName(s), where_, s.branch, ago].compactMap { $0 }.joined(separator: " · ")
+        // Ready, on a branch, and nothing on GitHub to review yet: the row says so.
+        let unopened = s.state == .waiting && s.branch != nil && s.pullRequests.isEmpty ? "no pull request yet" : nil
+        return [step, model.stores.agentName(s), where_, s.branch, unopened, ago].compactMap { $0 }
+            .joined(separator: " · ")
     }
 }
 

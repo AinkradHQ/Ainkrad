@@ -27,7 +27,16 @@ struct ProjectPage: View {
                 .onChange(of: proxy.size.width, initial: true) { width = proxy.size.width }
         }
         .background { keys }
-        .task(id: project.id) { await model.refreshFacts(project.id, refresh: false) }
+        // The page can stay open for hours: its facts were read once, when it opened, so branches and pull requests
+        // made since never showed (2027-01-01 walk). Core keeps GitHub's answer for minutes, so asking again is cheap.
+        .task(id: project.id) {
+            while !Task.isCancelled {
+                await model.refreshFacts(project.id, refresh: false)
+                try? await Task.sleep(for: .seconds(ProjectsModel.factsEvery))
+            }
+        }
+        // An AI Session made or pushed a branch, or its pull request opened: GitHub has news now.
+        .onChange(of: model.branchesKey(of: project.id)) { Task { await model.refreshFacts(project.id) } }
         .task(id: "\(project.id) \(model.page.timeline.days)") {
             await model.loadTimeline(project.id, days: model.page.timeline.days)
         }

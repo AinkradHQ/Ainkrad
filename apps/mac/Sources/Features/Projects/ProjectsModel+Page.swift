@@ -107,6 +107,15 @@ extension ProjectsModel {
 
     static let pendingTries = 6
     static let pendingWait: Double = 4
+    /// How often an open page asks for its facts again, in seconds.
+    static let factsEvery: Double = 300
+
+    /// The branches and pull requests of the project's AI Sessions, as one value that changes when any does.
+    func branchesKey(of project: String) -> String {
+        sessions(of: project).flatMap { $0.branches ?? [] }
+            .map { "\($0.repo ?? "")/\($0.name) \($0.prUrl ?? "")" }
+            .joined(separator: "\n")
+    }
 
     // MARK: Timeline
 

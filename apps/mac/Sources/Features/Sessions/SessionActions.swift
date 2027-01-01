@@ -37,35 +37,31 @@ enum SessionActions {
     }
 
     /// The pull request of the branch it is on: open it, view it and push to it, and rename the branch before it opens.
+    /// Viewing is always there; the rest waits while the agent works on the files (Core takes no push then).
     private static func pullRequests(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
-        guard session.canOpenPullRequest else { return [] }
-        if session.spansRepos { return session.repoHeads.flatMap { repoItems(session, $0, model) } }
+        let free = session.canOpenPullRequest
+        if session.spansRepos { return session.repoHeads.flatMap { repoItems(session, $0, model, free: free) } }
         var items: [CoreDropdownItem] = []
-        let changed = model.changeCounts(session.id) != nil
+        let changed = model.mayHaveChanges(session)
         let url = session.pullRequest(session.branch)
-        if changed {
-            if let url {
+        if let url {
+            items.append(
+                CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") { NSWorkspace.shared.open(url) })
+            // A turn after the pull request opened leaves its changes here until they are pushed.
+            if free, changed, model.needsPush(session.id) {
                 items.append(
-                    CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") {
-                        NSWorkspace.shared.open(url)
-                    })
-                // A turn after the pull request opened leaves its changes here until they are pushed.
-                if model.needsPush(session.id) {
-                    items.append(
-                        CoreDropdownItem("Push New Changes", symbol: "arrow.up.circle", enabled: model.pushing == nil) {
-                            Task { await model.openPullRequest(session.id, update: true) }
-                        })
-                }
-            } else {
-                items.append(
-                    CoreDropdownItem("Open Pull Request", symbol: "arrow.triangle.pull", enabled: model.pushing == nil)
-                    {
-                        Task { await model.openPullRequest(session.id) }
+                    CoreDropdownItem("Push New Changes", symbol: "arrow.up.circle", enabled: model.pushing == nil) {
+                        Task { await model.openPullRequest(session.id, update: true) }
                     })
             }
+        } else if free, changed {
+            items.append(
+                CoreDropdownItem("Open Pull Request", symbol: "arrow.triangle.pull", enabled: model.pushing == nil) {
+                    Task { await model.openPullRequest(session.id) }
+                })
         }
         // Its name can change until its pull request opens.
-        if url == nil, session.branch != nil || changed {
+        if free, url == nil, session.branch != nil || changed {
             items.append(
                 CoreDropdownItem("Rename Branch…", symbol: "character.cursor.ibeam") {
                     model.selection = session.id
@@ -76,7 +72,7 @@ enum SessionActions {
     }
 
     /// Across repos, one repo's branch: its pull request (open, view, push to) and Rename Branch… before it opens.
-    private static func repoItems(_ session: Session, _ head: SessionBranch, _ model: SessionsModel)
+    private static func repoItems(_ session: Session, _ head: SessionBranch, _ model: SessionsModel, free: Bool)
         -> [CoreDropdownItem]
     {
         guard let repo = head.repo else { return [] }
@@ -85,7 +81,7 @@ enum SessionActions {
             let view = CoreDropdownItem(
                 "View Pull Request in \(repo)", id: "view \(id)", symbol: "arrow.up.right.square"
             ) { NSWorkspace.shared.open(url) }
-            if !model.needsPush(session.id) { return [view] }
+            if !free || !model.needsPush(session.id) { return [view] }
             return [
                 view,
                 CoreDropdownItem(
@@ -96,6 +92,7 @@ enum SessionActions {
                 },
             ]
         }
+        guard free else { return [] }
         return [
             CoreDropdownItem(
                 "Open Pull Request in \(repo)", id: "open \(id)", symbol: "arrow.triangle.pull",
@@ -113,25 +110,25 @@ enum SessionActions {
 
     /// The other branches it made: each is its own change, with its own pull request.
     private static func otherBranches(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
-        guard session.canOpenPullRequest else { return [] }
+        let free = session.canOpenPullRequest
         let heads = session.repoHeads
         let across = session.spansRepos
         return (session.branches ?? []).filter { branch in
             across
                 ? !heads.contains { $0.name == branch.name && $0.repo == branch.repo } : branch.name != session.branch
         }
-        .map { other in
+        .compactMap { other in
             if let url = other.prUrl.flatMap(URL.init(string:)) {
-                CoreDropdownItem("View Pull Request for \(other.name)", symbol: "arrow.up.right.square") {
+                return CoreDropdownItem("View Pull Request for \(other.name)", symbol: "arrow.up.right.square") {
                     NSWorkspace.shared.open(url)
                 }
-            } else {
-                CoreDropdownItem(
-                    "Open Pull Request for \(other.name)", symbol: "arrow.triangle.pull", enabled: model.pushing == nil
-                ) {
-                    Task {
-                        await model.openPullRequest(session.id, repo: across ? other.repo : nil, branch: other.name)
-                    }
+            }
+            guard free else { return nil }
+            return CoreDropdownItem(
+                "Open Pull Request for \(other.name)", symbol: "arrow.triangle.pull", enabled: model.pushing == nil
+            ) {
+                Task {
+                    await model.openPullRequest(session.id, repo: across ? other.repo : nil, branch: other.name)
                 }
             }
         }

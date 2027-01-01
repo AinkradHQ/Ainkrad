@@ -304,6 +304,16 @@ struct SessionListTests {
         #expect(!session.spansRepos && session.repoHeads.isEmpty)
     }
 
+    @MainActor @Test func theBranchLineNamesTheBranchItsWorkGrewFrom() {
+        var session = session("a", "p1", .waiting)
+        session.branch = "fix/ci"
+        session.branches = [.init(name: "fix/ci")]
+        #expect(BranchLine(session: session, base: "main").title == "fix/ci → main")
+        // The agent cut it from a pull request's branch, not from the project's base: that is where it lands.
+        session.branches = [.init(name: "fix/ci", base: "chore/import")]
+        #expect(BranchLine(session: session, base: "main").title == "fix/ci → chore/import")
+    }
+
     @Test func changesGroupByRepoOnlyAcrossRepos() {
         let api = Changes.File(path: "README.md", status: "modified", patch: "", repo: "api")
         let web = Changes.File(path: "README.md", status: "modified", patch: "", repo: "web")

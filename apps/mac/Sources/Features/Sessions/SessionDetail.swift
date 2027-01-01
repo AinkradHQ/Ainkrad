@@ -116,7 +116,7 @@ private struct SessionHeader: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
     @Environment(\.corePalette) private var palette
-    /// Its width: below `roomy` the pull request button leaves the header (it stays in the ••• menu).
+    /// Its width: below `roomy` the changes button is an icon, so the pull request button keeps its place.
     @State private var width: CGFloat = 0
     private static let roomy: CGFloat = 620
     /// The space between the title and the line under it.
@@ -149,7 +149,7 @@ private struct SessionHeader: View {
                 .lineLimit(1)
             }
             Spacer(minLength: Space.s2)
-            ChangesButton(session: session, withPullRequest: width >= Self.roomy)
+            ChangesButton(session: session, compact: width < Self.roomy)
             CoreIconButton(
                 symbol: "sidebar.right",
                 label: model.panel == nil ? "Show the side panel (⌥⌘P)" : "Hide the side panel (⌥⌘P)",
@@ -203,14 +203,23 @@ private struct SessionHeader: View {
     }
 }
 
-/// "Changes +148 −40": what is on the session's branch; opens the Changes tab.
+/// "Changes +148 −40": what is on the session's branch; opens the Changes tab. Then its pull request: at half a
+/// screen with the side card open the header had room for one of the two, and the pull request lost (2027-01-01), so
+/// in a `compact` header the changes are an icon.
 private struct ChangesButton: View {
     let session: Session
-    var withPullRequest = true
+    var compact = false
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        if let counts = model.changeCounts(session.id) {
+        let counts = model.changeCounts(session.id)
+        if let counts, compact {
+            CoreIconButton(
+                symbol: "plusminus", label: "Review what it changed (+\(counts.added) −\(counts.removed))"
+            ) {
+                model.open(.changes)
+            }
+        } else if let counts {
             Button {
                 model.open(.changes)
             } label: {
@@ -222,44 +231,52 @@ private struct ChangesButton: View {
             .buttonStyle(CoreButtonStyle(.secondary, size: .small))
             .fixedSize()
             .help("Review what it changed")
-            if withPullRequest, session.canOpenPullRequest {
-                PullRequestButton(session: session).fixedSize()
-            }
+        }
+        // A pull request that is open stays one click away, whatever the diff says now.
+        if counts != nil || (session.branches ?? []).contains(where: { $0.prUrl != nil }) {
+            PullRequestButton(session: session).fixedSize()
         }
     }
 }
 
-/// Opens a pull request from the branch checked out, once it's ready; then opens that pull request. Changes made
-/// without a branch go up at once on a branch named from the title (`suggestedBranch`); ••• Rename Branch… renames it.
+/// Opens a pull request from the branch checked out; then opens that pull request. Changes made without a branch go up
+/// at once on a branch named from the title (`suggestedBranch`); ••• Rename Branch… renames it. While the agent works
+/// on the files Core takes no push, so the button waits (and says why), and an open pull request can still be viewed.
 private struct PullRequestButton: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
 
+    private static let busyHelp = "It's still working on these files. Push when it's done, or stop it first"
+
     var body: some View {
+        let busy = !session.canOpenPullRequest
         if session.spansRepos {
-            acrossRepos
-        } else if session.pullRequest(session.branch) != nil, model.needsPush(session.id) {
-            pushNew { await model.openPullRequest(session.id, update: true) }
+            acrossRepos(busy: busy)
         } else if let url = session.pullRequest(session.branch) {
-            Button("View Pull Request") { NSWorkspace.shared.open(url) }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                .help("Open its pull request on GitHub")
+            if !busy, model.needsPush(session.id) {
+                pushNew { await model.openPullRequest(session.id, update: true) }
+            } else {
+                Button("View Pull Request") { NSWorkspace.shared.open(url) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .help("Open its pull request on GitHub")
+            }
         } else {
             Button(model.pushing == session.id ? "Pushing…" : "Open Pull Request") {
                 Task { await model.openPullRequest(session.id) }
             }
             .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.pushing == session.id))
-            .disabled(model.pushing != nil)
-            .help("Commit and push its branch, then open a pull request on GitHub")
+            .disabled(model.pushing != nil || busy)
+            .help(busy ? Self.busyHelp : "Commit and push its branch, then open a pull request on GitHub")
         }
     }
 
     /// Across repos: one button for every repo's pull request, opening those not open yet and showing the rest.
-    @ViewBuilder private var acrossRepos: some View {
+    @ViewBuilder private func acrossRepos(busy: Bool) -> some View {
         let heads = session.repoHeads
-        if heads.allSatisfy({ $0.prUrl != nil }), model.needsPush(session.id) {
+        let allOpen = heads.allSatisfy { $0.prUrl != nil }
+        if allOpen, !busy, model.needsPush(session.id) {
             pushNew { await model.pushNewChanges(session.id) }
-        } else if heads.allSatisfy({ $0.prUrl != nil }) {
+        } else if allOpen {
             // One pull request per repo: pick which to open, not every tab at once.
             CoreDropdown(
                 items: heads.compactMap { head in
@@ -283,9 +300,11 @@ private struct PullRequestButton: View {
                 Task { await model.openPullRequests(session.id) }
             }
             .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.pushing == session.id))
-            .disabled(model.pushing != nil)
+            .disabled(model.pushing != nil || busy)
             .help(
-                "Commit and push each repo's branch, then open a pull request in each: \(heads.compactMap(\.repo).joined(separator: ", "))"
+                busy
+                    ? Self.busyHelp
+                    : "Commit and push each repo's branch, then open a pull request in each: \(heads.compactMap(\.repo).joined(separator: ", "))"
             )
         }
     }
