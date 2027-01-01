@@ -44,7 +44,7 @@ struct SessionPanel: View {
             switch tab {
             // A terminal scrolls itself.
             case .terminal: SessionTerminalTab(session: session)
-            case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits ?? []) }
+            case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits(in: session.id) ?? []) }
             case .plan: scrolled { PlanTab(plan: timeline?.plan ?? []) }
             case .files: scrolled { FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id)) }
             case .usage: scrolled { UsageTab(session: session, timeline: timeline) }
@@ -294,8 +294,13 @@ private struct UsageTab: View {
             }
             if let name = timeline?.setting("model")?.current?.name { Row(title: "Model", value: name) }
             if let effort = timeline?.setting("thought_level")?.current?.name { Row(title: "Effort", value: effort) }
-            Row(title: "Tokens in", value: session.usage.input.formatted())
-            Row(title: "Tokens out", value: session.usage.output.formatted())
+            // The agent reports its tokens when a turn ends: before that there is no count, and "0" would be a wrong one.
+            if session.usage.input + session.usage.output > 0 {
+                Row(title: "Tokens in", value: session.usage.input.formatted())
+                Row(title: "Tokens out", value: session.usage.output.formatted())
+            } else {
+                Row(title: "Tokens", value: "Counted when a turn ends")
+            }
             if let cached = session.usage.cached, cached > 0 {
                 Row(title: "Tokens from cache", value: cached.formatted())
             }

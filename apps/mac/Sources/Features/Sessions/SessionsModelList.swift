@@ -87,7 +87,7 @@ extension SessionsModel {
 
     /// The size of a session's edits, once its conversation is loaded.
     private func editCounts(_ id: String) -> (added: Int, removed: Int)? {
-        guard let edits = stores.histories[id]?.edits, !edits.isEmpty else { return nil }
+        guard let edits = stores.histories[id]?.edits(in: id), !edits.isEmpty else { return nil }
         return StepText.counts(edits)
     }
 

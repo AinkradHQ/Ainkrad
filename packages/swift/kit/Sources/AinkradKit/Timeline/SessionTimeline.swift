@@ -32,6 +32,10 @@ public struct SessionTimeline: Equatable, Sendable {
     /// Every file edit the agent made, in order.
     public var edits: [FileDiff] { steps.flatMap(\.diffs) }
 
+    /// Its edits to the session's own files: the agent's notes to itself elsewhere on the machine (a plan file in its
+    /// home folder) are no change to the work.
+    public func edits(in session: String) -> [FileDiff] { edits.filter { $0.isInside(session) } }
+
     /// The agent changed files or committed after Ainkrad last pushed (its "Pushed …" note): its pull request lacks
     /// them. A commit counts too: an agent that edits with the shell (`echo … >> README.md && git commit`) shows no
     /// diff (2026-12-26 walk). False before any push, or with no note (pushed by an older machine).

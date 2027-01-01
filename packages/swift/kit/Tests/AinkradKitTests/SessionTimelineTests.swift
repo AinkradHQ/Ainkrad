@@ -176,6 +176,27 @@ struct SessionTimelineTests {
         #expect(end.stopReason == .error && end.error == "Usage limit reached")
     }
 
+    /// The agent's plan file in its home folder is no change to the session's work: only edits under its own folder are.
+    @Test func editsOutsideTheSessionsFolderAreNotItsChanges() throws {
+        func edit(_ seq: Int, _ path: String) throws -> SessionUpdateRow {
+            let diff = #"{"type":"diff","path":"\#(path)","oldText":null,"newText":"x\n"}"#
+            return try acp(
+                seq,
+                #"{"sessionUpdate":"tool_call","toolCallId":"t\#(seq)","title":"Write","kind":"edit","status":"completed","content":[\#(diff)]}"#
+            )
+        }
+        let timeline = SessionTimeline(rows: [
+            try edit(1, "/Users/sam/.claude/plans/tidy.md"),
+            try edit(2, "/Users/sam/.ainkrad/machine/work/ses_1/web/README.md"),
+            try edit(3, "docs/notes.md"),
+        ])
+        #expect(timeline.edits.count == 3)
+        #expect(
+            timeline.edits(in: "ses_1").map(\.path) == [
+                "/Users/sam/.ainkrad/machine/work/ses_1/web/README.md", "docs/notes.md",
+            ])
+    }
+
     /// A commit after Ainkrad's push leaves the pull request behind, even one made with the shell; a read doesn't.
     @Test func aCommitAfterThePushIsNew() throws {
         func after(_ command: String) throws -> Bool {

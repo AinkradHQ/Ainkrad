@@ -156,6 +156,11 @@ extension SessionTimeline {
         /// `nil` for a new file.
         public let oldText: String?
         public let newText: String
+
+        /// The file is in the session's own folder. A path that isn't absolute is taken from that folder.
+        // ponytail: goes by the machine keeping a session's files under `work/<session id>` (runner
+        // `Workspaces::worktree`). If that layout changes, have the machine name the folder instead.
+        public func isInside(_ session: String) -> Bool { !path.hasPrefix("/") || path.contains("/\(session)/") }
     }
 
     /// One line of the agent's plan (ACP `PlanEntry`).
