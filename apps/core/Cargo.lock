@@ -86,6 +86,7 @@ dependencies = [
  "ainkrad-runner",
  "ainkrad-update",
  "axum",
+ "base64 0.23.1",
  "candle-core",
  "candle-nn",
  "candle-transformers",

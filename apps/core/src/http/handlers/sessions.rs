@@ -16,6 +16,8 @@ pub struct NewSession {
     agent: String,
     #[validate(required, max_length(100000))]
     prompt: String,
+    /// Images and files sent with it, checked in `store` (`session_attachments::check`).
+    attachments: Option<Vec<serde_json::Value>>,
     /// The parts of `prompt` that were pasted, not typed: a list of `[start, end)` in characters.
     #[validate(max_items(100))]
     pasted: Option<Vec<Vec<u64>>>,
@@ -182,10 +184,14 @@ pub async fn store(
         },
         None => None,
     };
-    let session = sessions::create(sessions::NewSession {
+    let attachments = input.attachments.unwrap_or_default();
+    crate::session_attachments::check(&attachments)?;
+    // Boxed: creating is a large future, which the route's body limit would hold on the stack once more.
+    let session = Box::pin(sessions::create(sessions::NewSession {
         project,
         agent: input.agent,
         prompt: input.prompt,
+        attachments,
         pasted: input.pasted,
         typed: input.typed.unwrap_or(false),
         runner_id: input.runner_id,
@@ -198,7 +204,7 @@ pub async fn store(
         allow: (input.allow.unwrap_or_default().into_iter())
             .map(|allow| allow.kind().to_owned())
             .collect(),
-    })
+    }))
     .await?;
     Ok((StatusCode::CREATED, Json(session.to_api())))
 }

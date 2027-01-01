@@ -69,6 +69,7 @@ fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
         branch: Some("ainkrad/test".into()),
         base: "HEAD".into(),
         prompt: prompt.into(),
+        attachments: Vec::new(),
         mode: None,
         model: None,
         env: BTreeMap::new(),
@@ -138,6 +139,25 @@ impl Machine {
             .await
             .is_err()
     }
+}
+
+#[tokio::test]
+async fn a_sessions_first_prompt_names_what_was_attached_in_its_row() {
+    let mut machine = machine(4);
+    let (_, Down::SessionStart(mut start)) = start("codex", "Read this") else {
+        panic!("not a start")
+    };
+    let file = |data: Option<&str>| serde_json::json!({ "type": "file", "name": "plan.md", "mime_type": "text/markdown", "data": data });
+    start.attachments = vec![file(Some("IyBQbGFu"))];
+    machine.sessions.handle(Down::SessionStart(start));
+    // Its row names the file and keeps none of its bytes.
+    let rows = machine.turn().await;
+    let Update::User { attachments, .. } = &rows[0].update else {
+        panic!("not the prompt")
+    };
+    let mut named = file(None);
+    named.as_object_mut().unwrap().remove("data");
+    assert_eq!(attachments, &[named]);
 }
 
 #[tokio::test]

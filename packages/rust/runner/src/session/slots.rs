@@ -11,7 +11,6 @@ use ainkrad_protocol::api::{SessionState, Update};
 use ainkrad_protocol::ids::{LoginId, SessionId};
 use ainkrad_protocol::link::{BranchesReply, Login, Resume, SessionStart, Up};
 use ainkrad_redact::Redactor;
-use serde_json::Value;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
 use super::{Command, Session, Stop, Turn};
@@ -205,6 +204,7 @@ pub(super) async fn resume(
             branch: meta.branch.clone(),
             base: meta.base.clone(),
             prompt: prompt.text,
+            attachments: prompt.attachments,
             mode,
             // The resumed agent session keeps the model it was started with.
             model: None,
@@ -220,8 +220,7 @@ pub(super) async fn resume(
             brief: meta.brief.clone(),
         };
         let queued = std::mem::take(&mut pending);
-        let turns = (prompt.images, queued);
-        match serve(Arc::clone(&shared), start, commands, turns, meta.told).await {
+        match serve(Arc::clone(&shared), start, commands, queued, meta.told).await {
             Some(((parked, still), switch, left)) => {
                 (meta, commands, login, pending) = (parked, still, switch, left);
             }
@@ -234,12 +233,10 @@ pub(super) async fn run(
     shared: Arc<Shared>,
     start: SessionStart,
     commands: mpsc::UnboundedReceiver<Command>,
-    images: Vec<Value>,
 ) {
     let id = start.session_id.clone();
-    let turns = (images, VecDeque::new());
     if let Some(((meta, commands), login, pending)) =
-        serve(Arc::clone(&shared), start, commands, turns, false).await
+        serve(Arc::clone(&shared), start, commands, VecDeque::new(), false).await
     {
         resume(shared, id, meta, commands, login, pending).await;
     }
@@ -247,13 +244,13 @@ pub(super) async fn run(
 
 /// Runs the agent while the session holds a slot. Returns what resuming needs when it gave the
 /// slot up while idle, or stopped its agent to switch accounts (with that account); nothing once
-/// it ended or failed. `turns`: the first prompt's images, and the prompts queued behind it.
+/// it ended or failed. `queued`: the prompts waiting behind the start's own.
 /// `told`: its agent was told the Brain's page already (`Meta::told`).
 async fn serve(
     shared: Arc<Shared>,
     start: SessionStart,
     commands: mpsc::UnboundedReceiver<Command>,
-    (images, queued): (Vec<Value>, VecDeque<Turn>),
+    queued: VecDeque<Turn>,
     told: bool,
 ) -> Option<(Parked, Option<Login>, VecDeque<Turn>)> {
     let id = start.session_id.clone();
@@ -277,7 +274,7 @@ async fn serve(
     let result = session
         .serve(Turn {
             text: start.prompt,
-            images,
+            attachments: start.attachments,
         })
         .await;
     // Before its login folder can go: the refreshed login is read from there.

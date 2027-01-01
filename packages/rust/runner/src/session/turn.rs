@@ -8,28 +8,76 @@ use serde_json::{Value, json};
 
 use super::Session;
 
-/// One prompt: its text and the images sent with it (`{type: "image", mime_type, data, name}`).
+/// One prompt: its text, and the images and files sent with it
+/// (`{type: "image" | "file", mime_type, data, name}`).
 pub(super) struct Turn {
     pub(super) text: String,
-    pub(super) images: Vec<Value>,
+    pub(super) attachments: Vec<Value>,
+}
+
+/// What an agent takes in a prompt besides text (ACP `promptCapabilities`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Takes {
+    /// `image`: pictures.
+    pub(super) images: bool,
+    /// `embeddedContext`: a file's own bytes, which a PDF needs.
+    pub(super) files: bool,
 }
 
 impl Turn {
-    /// The ACP prompt blocks (images only when the agent takes them), and the row's attachments:
-    /// each image's name and type, never its bytes.
-    pub(super) fn blocks(&self, images: bool) -> (Vec<Value>, Vec<Value>) {
+    /// The ACP prompt blocks, the row's attachments (each one's name and type, never its bytes),
+    /// and what to tell the person when the agent can't take some of them. A text file is
+    /// written into the prompt, which every agent reads.
+    pub(super) fn blocks(&self, takes: Takes) -> (Vec<Value>, Vec<Value>, Option<String>) {
         let mut blocks = vec![json!({ "type": "text", "text": self.text })];
-        let mut attachments = Vec::new();
-        for image in &self.images {
-            if images {
-                blocks.push(json!({ "type": "image", "mimeType": image["mime_type"], "data": image["data"] }));
+        let mut rows = Vec::new();
+        let (mut no_images, mut no_pdfs) = (false, false);
+        for item in &self.attachments {
+            let (kind, mime, data) = (&item["type"], &item["mime_type"], &item["data"]);
+            let name = item["name"].as_str().unwrap_or("file");
+            if kind == "image" {
+                match takes.images {
+                    true => blocks.push(json!({ "type": "image", "mimeType": mime, "data": data })),
+                    false => no_images = true,
+                }
+            } else if mime == "application/pdf" {
+                // Not a `file:` address: nothing of that name is on the machine's disk.
+                let plain = |c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c));
+                let uri = format!("attachment:{}", name.replace(plain, "_"));
+                match takes.files {
+                    true => blocks.push(json!({ "type": "resource", "resource": { "uri": uri, "mimeType": mime, "blob": data } })),
+                    false => no_pdfs = true,
+                }
+            } else if let Some(text) = text(data) {
+                let fence = fence(&text);
+                let text = format!("Attached file {name}:\n\n{fence}\n{text}\n{fence}");
+                blocks.push(json!({ "type": "text", "text": text }));
             }
-            attachments.push(
-                json!({ "type": "image", "name": image["name"], "mime_type": image["mime_type"] }),
-            );
+            rows.push(json!({ "type": kind, "name": item["name"], "mime_type": mime }));
         }
-        (blocks, attachments)
+        let cant = match (no_images, no_pdfs) {
+            (true, true) => "see images or read PDFs",
+            (true, false) => "see images",
+            (false, true) => "read PDFs",
+            (false, false) => return (blocks, rows, None),
+        };
+        let note = format!("This agent can't {cant}, so they were left out.");
+        (blocks, rows, Some(note))
     }
+}
+
+/// A text file's words from its base64. `None`: it isn't base64, which Core refuses.
+fn text(data: &Value) -> Option<String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_str()?);
+    Some(String::from_utf8_lossy(&bytes.ok()?).into_owned())
+}
+
+/// A code fence no line of `text` can close: one backtick longer than its longest run, and at
+/// least four, so the file's own fences stay inside it.
+fn fence(text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(longest.max(3) + 1)
 }
 
 impl Session {
@@ -220,11 +268,15 @@ mod tests {
     fn images_become_blocks_and_rows_keep_only_their_names() {
         let turn = Turn {
             text: "Look".into(),
-            images: vec![
+            attachments: vec![
                 json!({ "type": "image", "mime_type": "image/png", "data": "iVBO", "name": "shot.png" }),
             ],
         };
-        let (blocks, rows) = turn.blocks(true);
+        let sees = Takes {
+            images: true,
+            files: false,
+        };
+        let (blocks, rows, note) = turn.blocks(sees);
         assert_eq!(
             blocks[1],
             json!({ "type": "image", "mimeType": "image/png", "data": "iVBO" })
@@ -233,7 +285,60 @@ mod tests {
             rows,
             vec![json!({ "type": "image", "name": "shot.png", "mime_type": "image/png" })]
         );
-        assert_eq!(turn.blocks(false).0.len(), 1);
+        assert_eq!(note, None);
+        let (blocks, _, note) = turn.blocks(Takes::default());
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(
+            note.as_deref(),
+            Some("This agent can't see images, so they were left out.")
+        );
+    }
+
+    #[test]
+    fn a_text_file_is_written_into_the_prompt_and_a_pdf_needs_an_agent_that_takes_files() {
+        let turn = Turn {
+            text: "Read".into(),
+            attachments: vec![
+                json!({ "type": "file", "mime_type": "text/markdown", "data": "IyBQbGFu", "name": "plan.md" }),
+                json!({ "type": "file", "mime_type": "application/pdf", "data": "JVBE", "name": "the spec.pdf" }),
+            ],
+        };
+        let reads = Takes {
+            images: false,
+            files: true,
+        };
+        let (blocks, rows, note) = turn.blocks(reads);
+        assert_eq!(
+            blocks[1]["text"],
+            "Attached file plan.md:\n\n````\n# Plan\n````"
+        );
+        assert_eq!(
+            blocks[2],
+            json!({ "type": "resource", "resource": { "uri": "attachment:the_spec.pdf", "mimeType": "application/pdf", "blob": "JVBE" } })
+        );
+        assert_eq!(
+            rows[1],
+            json!({ "type": "file", "name": "the spec.pdf", "mime_type": "application/pdf" })
+        );
+        assert_eq!(note, None);
+        // A file with a fence of its own can't end the one around it and pass as the person's words.
+        let fenced = Turn {
+            text: "Go".into(),
+            attachments: vec![
+                json!({ "type": "file", "mime_type": "text/markdown", "data": "YGBgYApoaQ==", "name": "a.md" }),
+            ],
+        };
+        assert_eq!(
+            fenced.blocks(reads).0[1]["text"],
+            "Attached file a.md:\n\n`````\n````\nhi\n`````"
+        );
+        // Any agent reads the text file; without files the PDF stays out, and the person is told.
+        let (blocks, rows, note) = turn.blocks(Takes::default());
+        assert_eq!((blocks.len(), rows.len()), (2, 2));
+        assert_eq!(
+            note.as_deref(),
+            Some("This agent can't read PDFs, so they were left out.")
+        );
     }
 
     #[test]

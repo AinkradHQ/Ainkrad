@@ -32,6 +32,7 @@ pub mod projects;
 pub mod routes;
 pub mod secrets;
 pub mod session_actions;
+pub mod session_attachments;
 mod session_branches;
 pub mod session_decisions;
 pub mod session_machine;

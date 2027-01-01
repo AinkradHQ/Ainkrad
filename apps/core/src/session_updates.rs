@@ -276,6 +276,10 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         repos,
         focus: _,
     } = snapshot;
+    // Its machine has it now, or it ended before any did: what its first prompt carried goes.
+    if session.state == State::Starting && state != State::Starting {
+        crate::session_attachments::forget(&session.id).await?;
+    }
     update!(session {
         state,
         title,

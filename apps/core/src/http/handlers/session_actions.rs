@@ -11,7 +11,7 @@ use crate::session_actions;
 pub struct Prompt {
     #[validate(required, max_length(100000))]
     text: String,
-    /// Images sent with it: `{type: "image", mime_type, data, name}`, checked by `session_actions::prompt`.
+    /// Images and files sent with it, checked by `session_attachments::check`.
     attachments: Option<Vec<serde_json::Value>>,
     /// The parts of `text` that were pasted, not typed: a list of `[start, end)` in characters.
     #[validate(max_items(100))]

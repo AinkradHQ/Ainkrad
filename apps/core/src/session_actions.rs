@@ -13,7 +13,7 @@ use crate::http::errors::problem;
 use crate::hub::Hub;
 use crate::models::{Session, State};
 use crate::session_state::{self, Action, Input, Snapshot};
-use crate::session_updates;
+use crate::{session_attachments, session_updates};
 
 /// Sends the user's next turn. The session counts as working at once, so a second prompt
 /// can't slip in before the machine reports back.
@@ -24,7 +24,7 @@ pub async fn prompt(
 ) -> laravel::Result<()> {
     const WAITING: &str = "This session isn't waiting for a prompt.";
     check(&session, Action::Prompt, WAITING)?;
-    check_images(&attachments)?;
+    session_attachments::check(&attachments)?;
     // The memories that bear on it, for the agent to hear at the start of the turn. Not for a
     // machine that is away: the prompt is refused below, and should be at once.
     let hub = laravel::resolve::<Hub>().await?;
@@ -52,39 +52,6 @@ pub async fn prompt(
         attachments: (!attachments.is_empty()).then_some(attachments),
     };
     send_moved(session, Input::Machine(&SessionState::Working, None), frame).await
-}
-
-/// The most images one prompt carries.
-pub const MAX_IMAGES: usize = 4;
-/// The most base64 text one image may be: base64 grows by a third, so 5 MB of image is about
-/// 6.7 MB of text.
-pub const MAX_IMAGE_BYTES: usize = 7_000_000;
-/// The largest prompt body: every image at its largest, plus room for the text and the JSON.
-pub const MAX_PROMPT_BODY: usize = MAX_IMAGES * MAX_IMAGE_BYTES + 2_000_000;
-
-/// Images in a prompt: at most [`MAX_IMAGES`] PNG, JPEG, GIF or WebP files of up to 5 MB each.
-fn check_images(attachments: &[serde_json::Value]) -> laravel::Result<()> {
-    const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-    if attachments.len() > MAX_IMAGES {
-        return Err(problem(422, "Send at most four images at a time."));
-    }
-    for image in attachments {
-        let typed = image["type"] == "image"
-            && image["mime_type"]
-                .as_str()
-                .is_some_and(|mime| TYPES.contains(&mime));
-        let data = image["data"].as_str().unwrap_or_default();
-        if !typed || data.is_empty() {
-            return Err(problem(
-                422,
-                "Only PNG, JPEG, GIF and WebP images can be sent.",
-            ));
-        }
-        if data.len() > MAX_IMAGE_BYTES {
-            return Err(problem(422, "Each image can be at most 5 MB."));
-        }
-    }
-    Ok(())
 }
 
 /// The person answers the open permission request.
