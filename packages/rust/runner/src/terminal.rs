@@ -380,6 +380,10 @@ impl Inner {
             for (key, value) in crate::github::env(Some(folder), &exe) {
                 command.env(key, value);
             }
+            // The person's own shell: their scripts may read it. A job's environment never has it.
+            if let Some(token) = crate::github::token(folder) {
+                command.env("GH_TOKEN", token);
+            }
         }
         for (key, value) in startup.into_iter().flat_map(|s| s.env) {
             command.env(key, value);

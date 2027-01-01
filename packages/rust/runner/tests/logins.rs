@@ -346,11 +346,9 @@ async fn a_session_runs_on_its_login_and_sends_back_a_refreshed_copy() {
         env.contains(&format!("CODEX_HOME={}", folder.display())),
         "{env}"
     );
-    // Core's GitHub token, for gh and through git's helper.
-    assert!(
-        env.contains("GH_TOKEN=gho_session_token_0123456789"),
-        "{env}"
-    );
+    // Core's GitHub token reaches git through its helper and `gh` through `bin/gh`: never the
+    // agent's environment, which every program it starts inherits.
+    assert!(!env.contains("gho_session_token_0123456789"), "{env}");
     assert!(
         env.contains("GIT_CONFIG_KEY_1=credential.https://github.com.helper"),
         "{env}"

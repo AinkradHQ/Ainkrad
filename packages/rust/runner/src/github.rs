@@ -4,9 +4,16 @@
 //! login of its own. git then runs with a config that clears any machine-wide
 //! helper for github.com and asks `ainkrad git-credential` instead, which answers with the token
 //! for github.com only, the token for the repo's owner when Core sent one per owner (`owners`,
-//! one `owner token` per line); `gh` gets `GH_TOKEN` and a config folder of its own, and runs
-//! through `bin/gh`, which swaps in the token of the repo's owner (`-R owner/repo`, else the
-//! folder's origin). Without a token github.com gets nothing, never the machine's own login.
+//! one `owner token` per line); `gh` gets a config folder of its own and runs through `bin/gh`,
+//! which hands it the token of the repo's owner (`-R owner/repo`, else the folder's origin), else
+//! the job's. The token is in no job's environment: there every program the job starts (a
+//! package's install script, a test) would inherit it, and `env` would print it. Only a terminal,
+//! the person's own shell, has `GH_TOKEN`. Without a token github.com gets nothing, never the
+//! machine's own login.
+//!
+//! ponytail: the files are still the job's to read (0600, outside its worktree, so a read asks
+//! in a mode that asks): `gh` and git run as the same user. Out of reach for good means a
+//! sandbox, or short-lived tokens scoped to the job's repos (a GitHub App's).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -50,8 +57,8 @@ pub(crate) fn write_whole(file: &Path, content: &str, mode: u32) -> std::io::Res
     fs::rename(fresh, file)
 }
 
-/// `bin/gh`: picks the token of the owner `gh` works on, then runs the real `gh` (the next one on
-/// `PATH`). Tokens stay in the folder's files, never in the script.
+/// `bin/gh`: picks the token of the owner `gh` works on, else the job's own, then runs the real
+/// `gh` (the next one on `PATH`) with it. Tokens stay in the folder's files, never in the script.
 fn shim(folder: &Path) -> String {
     let folder = quote(folder);
     format!(
@@ -67,6 +74,7 @@ done
 [ -n "$repo" ] || repo=$(git remote get-url origin 2>/dev/null)
 owner=$(printf '%s' "$repo" | sed -E 's#^(https://|ssh://)?(git@)?github\.com[:/]##; s#/.*##' | tr 'A-Z' 'a-z')
 token=$(awk -v o="$owner" '$1 == o {{ print $2 }}' "$dir/owners" 2>/dev/null)
+[ -n "$token" ] || token=$(cat "$dir/token" 2>/dev/null)
 [ -n "$token" ] && GH_TOKEN=$token && export GH_TOKEN
 set -f; IFS=:; path=
 for d in $PATH; do [ "$d" = "$dir/bin" ] || path=${{path:+$path:}}$d; done
@@ -136,6 +144,11 @@ pub(crate) fn forget_all_but(state: &Path, keep: &[&str]) {
     }
 }
 
+/// The job's own token, for a terminal's `GH_TOKEN`.
+pub(crate) fn token(folder: &Path) -> Option<String> {
+    fs::read_to_string(token_file(folder)).ok()
+}
+
 /// Every token in a job's folder, so its logs can hide them.
 pub(crate) fn tokens(folder: &Path) -> Vec<String> {
     let file = token_file(folder);
@@ -152,7 +165,8 @@ pub(crate) fn tokens(folder: &Path) -> Vec<String> {
 
 /// Writes the token a job's frame carries into its `folder`, or removes it when the frame
 /// carries none (Core has no connection for the owner). A resumed session has no start, so it
-/// keeps what is there.
+/// keeps what is there, with this version's `bin/gh`: one written by an older machine counted on
+/// `GH_TOKEN` in the environment.
 pub(crate) fn apply(folder: &Path, github: Option<&GitHub>, resumed: bool) -> std::io::Result<()> {
     let file = token_file(folder);
     match github {
@@ -180,7 +194,10 @@ pub(crate) fn apply(folder: &Path, github: Option<&GitHub>, resumed: bool) -> st
             write_whole(&bin.join("gh"), &shim(folder), 0o700)?;
             write_whole(&file, &github.token, 0o600)
         }
-        None if resumed => Ok(()),
+        None if resumed => match folder.join("bin/gh") {
+            gh if gh.exists() => write_whole(&gh, &shim(folder), 0o700),
+            _ => Ok(()),
+        },
         None => {
             remove(&owners_file(&file))?;
             remove(&identity_file(&file))?;
@@ -221,10 +238,9 @@ pub fn env(folder: Option<&Path>, exe: &Path) -> BTreeMap<String, String> {
             env.insert(key.into(), email.to_owned());
         }
     }
-    if let Ok(token) = fs::read_to_string(&file) {
+    if file.exists() {
         let helper = format!("!{} git-credential {}", quote(exe), quote(&file));
         env.extend([
-            ("GH_TOKEN".into(), token),
             ("GIT_CONFIG_COUNT".into(), "3".into()),
             ("GIT_CONFIG_KEY_1".into(), HELPER_KEY.into()),
             ("GIT_CONFIG_VALUE_1".into(), helper),
@@ -351,6 +367,9 @@ mod tests {
         fs::write(real.join("gh"), "#!/bin/sh\necho \"$GH_TOKEN $*\"\n").unwrap();
         fs::set_permissions(real.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
         let vars = env(Some(root.path()), Path::new("/x"));
+        // The token is in no environment: `bin/gh` reads it for `gh` alone.
+        assert!(!vars.contains_key("GH_TOKEN"), "{vars:?}");
+        assert_eq!(token(root.path()).as_deref(), Some("gho_secret"));
         assert_eq!(tokens(root.path()), ["gho_secret", "gho_harbor"]);
         let path = vars["PATH"].split(':').next().unwrap().to_owned();
         let gh = |args: &[&str]| {
@@ -358,7 +377,7 @@ mod tests {
                 .args(args)
                 .current_dir(root.path())
                 .env("PATH", format!("{path}:{}:/usr/bin:/bin", real.display()))
-                .env("GH_TOKEN", &vars["GH_TOKEN"])
+                .env_remove("GH_TOKEN")
                 .output()
                 .unwrap();
             String::from_utf8(out.stdout).unwrap()
@@ -402,9 +421,14 @@ mod tests {
             "{said}"
         );
 
-        // A resumed session keeps it; a start without GitHub removes it.
+        // A resumed session keeps it, and gets this version's `bin/gh` over an older one.
+        fs::write(root.path().join("bin/gh"), "#!/bin/sh\nexec false\n").unwrap();
         apply(root.path(), None, true).unwrap();
         assert!(file.exists());
+        assert_eq!(
+            gh(&["auth", "status"]).split(' ').next(),
+            Some("gho_secret")
+        );
         apply(root.path(), None, false).unwrap();
         assert!(!file.exists() && !owners_file(&file).exists());
         // Without Core's token: no token, and none of the machine's own either.
