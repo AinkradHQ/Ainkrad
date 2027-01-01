@@ -186,7 +186,8 @@ pub async fn branches(owner: &str, repo: &str) -> laravel::Result<GitHubBranches
 }
 
 /// The branch a project on `url` should store (E2-11): GitHub's default branch when `given` is
-/// `None`, or `given` once GitHub confirms the repo has it (422 when it doesn't). `None` means
+/// `None`, or `given` once GitHub confirms the repo has it (422 when it doesn't; a repo nobody
+/// pushed to has no branch yet, and keeps its default branch's name). `None` means
 /// "leave it as it is": not a `https://github.com/<owner>/<repo>` URL, no GitHub login, or
 /// GitHub didn't answer. Sessions then use the repo's default branch, as before.
 pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Option<String>> {
@@ -211,10 +212,25 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
     };
     match (given, response.status().as_u16()) {
         (Some(branch), 200) => Ok(Some(branch.to_owned())),
-        (Some(_), 404) if repo_visible(&owner, &repo, &token).await => Err(problem(
-            422,
-            "The repo has no branch with that name. Leave the branch empty to use its default.",
-        )),
+        (Some(branch), 404) => {
+            // Not visible to this account, or GitHub didn't answer: the branch stays as it is.
+            let Some(about) = answer(&token, format!("{API}/repos/{owner}/{repo}")).await else {
+                return Ok(None);
+            };
+            // A repo nobody pushed to has its default branch's name and no branch yet: keep the name.
+            let branches = format!("{API}/repos/{owner}/{repo}/branches");
+            if about["default_branch"] == branch {
+                match answer(&token, branches).await {
+                    Some(list) if list == json!([]) => return Ok(Some(branch.to_owned())),
+                    Some(_) => {}
+                    None => return Ok(None),
+                }
+            }
+            Err(problem(
+                422,
+                "The repo has no branch with that name. Leave the branch empty to use its default.",
+            ))
+        }
         (None, 200) => Ok(response.json::<Value>()?["default_branch"]
             .as_str()
             .map(str::to_owned)),
@@ -323,11 +339,8 @@ async fn request_reviews(
     }
 }
 
-/// A 404 on a branch only means "no such branch" when the repo itself is visible.
-async fn repo_visible(owner: &str, repo: &str, token: &str) -> bool {
-    client::get(format!("{API}/repos/{owner}/{repo}"))
-        .token(token)
-        .accept_json()
-        .await
-        .is_ok_and(|response| response.successful())
+/// GitHub's JSON answer to a GET of `url`: `None` when it refused, or didn't answer.
+async fn answer(token: &str, url: String) -> Option<Value> {
+    let response = client::get(url).token(token).accept_json().await.ok()?;
+    response.successful().then(|| response.json().ok())?
 }

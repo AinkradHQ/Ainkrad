@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, path_arg, run};
+use super::{REMOTE_BRANCHES, Workspace, check_branch, git, io, lock, path_arg, require_base, run};
 use crate::Result;
 
 impl Workspace {
@@ -40,14 +40,18 @@ impl Workspace {
                 &online,
             )?;
         }
-        self.fetch(&repo, &online)?;
-        // `set-head --auto` asks GitHub too: it needs the token as much as the fetch does.
-        run(
-            &repo,
-            ["remote", "set-head", "origin", "--auto"],
-            &[0],
-            &online,
-        )?;
+        self.refresh(&repo, &online)?;
+        if work.exists() {
+            // Clean and behind: catch up. Anything else stays and still opens: local commits,
+            // edits, and a branch since renamed or deleted on the remote.
+            let clean = git(&work, ["status", "--porcelain"]).is_ok_and(|o| o.stdout.is_empty());
+            if clean {
+                let upstream = format!("origin/{base}");
+                let _ = git(&work, ["merge", "--ff-only", "--quiet", &upstream]);
+            }
+            return Ok(work);
+        }
+        require_base(&repo, base)?;
         let branch = if base == "HEAD" {
             let head = git(
                 &repo,
@@ -59,14 +63,6 @@ impl Workspace {
             base.to_owned()
         };
         let upstream = format!("origin/{branch}");
-        if work.exists() {
-            // Clean and behind: catch up. Anything else (local commits, edits) stays.
-            let clean = git(&work, ["status", "--porcelain"]).is_ok_and(|o| o.stdout.is_empty());
-            if clean {
-                let _ = git(&work, ["merge", "--ff-only", "--quiet", &upstream]);
-            }
-            return Ok(work);
-        }
         if let Some(parent) = work.parent() {
             std::fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
         }
