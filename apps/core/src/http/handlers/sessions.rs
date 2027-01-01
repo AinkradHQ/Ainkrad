@@ -97,6 +97,14 @@ pub struct OpenPr {
     pub branch: Option<String>,
     /// Open it as a draft.
     pub draft: Option<bool>,
+    /// Its title and description, as the person wrote them before it opens.
+    #[validate(max_length(256))]
+    pub title: Option<String>,
+    #[validate(max_length(65536))]
+    pub body: Option<String>,
+    /// The branch it goes into.
+    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    pub base: Option<String>,
     /// GitHub logins, or teams as `org/team`, asked to review it.
     #[validate(bail, max_items(15), each(regex(r"\A[A-Za-z0-9-]{1,39}(/[A-Za-z0-9._-]{1,100})?\z").message("A reviewer is a GitHub login, or a team as org/team.")))]
     pub reviewers: Option<Vec<String>>,
@@ -238,11 +246,15 @@ pub async fn pr(
     session: Session,
     Valid(input): Valid<OpenPr>,
 ) -> laravel::Result<Json<api::Session>> {
-    let reviewers = input.reviewers.unwrap_or_default();
-    let draft = input.draft.unwrap_or(false);
+    let choice = session_machine::PrChoice {
+        title: input.title,
+        body: input.body,
+        base: input.base,
+        draft: input.draft.unwrap_or(false),
+        reviewers: input.reviewers.unwrap_or_default(),
+    };
     let session =
-        session_machine::open_pr(live(session)?, input.repo, input.branch, draft, &reviewers)
-            .await?;
+        session_machine::open_pr(live(session)?, input.repo, input.branch, choice).await?;
     Ok(Json(session.to_api()))
 }
 

@@ -1134,9 +1134,10 @@ paths:
       tags: [Sessions]
       summary: Push one of the session's branches, then open its pull request on that repo's GitHub (or return the open one)
       description: |
-        On the branch checked out, what is left uncommitted is committed first. The pull request's
-        title is the branch's last commit. A session across repos needs `repo` (422 without it, or
-        with one it doesn't have).
+        On the branch checked out, what is left uncommitted is committed first. Left out, the pull
+        request's title is the branch's last commit, its description what its commits and the task
+        say, and its base the branch it grew from. A session across repos needs `repo` (422 without
+        it, or with one it doesn't have).
       requestBody:
         required: false
         content:
@@ -1147,6 +1148,9 @@ paths:
                 repo: { type: string, description: "Which of its repos, by name; required across repos" }
                 branch: { type: string, description: "One of its branches in that repo; the one checked out when left out. In a worktree with no branch yet, the name for a new one" }
                 draft: { type: boolean, default: false, description: "Open it as a draft" }
+                title: { type: string, maxLength: 256, description: "Its title, as the person wrote it before it opens" }
+                body: { type: string, maxLength: 65536, description: "Its description (markdown), as the person wrote it" }
+                base: { type: string, maxLength: 200, description: "The branch it goes into" }
                 reviewers:
                   type: array
                   maxItems: 15
@@ -1163,6 +1167,48 @@ paths:
         "422": { $ref: "#/components/responses/Invalid" }
         "502": { description: "GitHub refused or didn't answer" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
+    get:
+      operationId: getSessionPullRequest
+      tags: [Sessions]
+      summary: The words of a pull request the session opened, as GitHub has them now
+      parameters:
+        - { name: repo, in: query, schema: { type: string }, description: "Which of its repos, by name; needed when its branches are in more than one" }
+        - { name: branch, in: query, schema: { type: string }, description: "One of its branches with a pull request; the one checked out when left out" }
+      responses:
+        "200":
+          description: The pull request's title, description and whether it is a draft
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequestText" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "That branch has no pull request, or GitHub isn't connected" }
+        "502": { description: "GitHub refused or didn't answer" }
+    patch:
+      operationId: updateSessionPullRequest
+      tags: [Sessions]
+      summary: Change a pull request's title or description on GitHub, or mark a draft ready for review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repo: { type: string, description: "Which of its repos, by name" }
+                branch: { type: string, description: "One of its branches with a pull request; the one checked out when left out" }
+                title: { type: string, minLength: 1, maxLength: 256 }
+                body: { type: string, maxLength: 65536 }
+                ready: { type: boolean, description: "True takes it out of draft. A pull request can't be made a draft again from here" }
+      responses:
+        "200":
+          description: The pull request as GitHub has it after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequestText" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "That branch has no pull request, or GitHub isn't connected" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502": { description: "GitHub refused or didn't answer" }
 
   /sessions/{id}/branch:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -3613,6 +3659,16 @@ components:
         working_since: { type: string, format: date-time, description: "Since when it has been working without a pause; left out unless it is working" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PullRequestText:
+      type: object
+      description: A pull request's own words on GitHub.
+      required: [number, url, title, body, draft]
+      properties:
+        number: { type: integer, example: 12 }
+        url: { type: string, example: "https://github.com/example/demo/pull/12" }
+        title: { type: string, example: "Fix the login redirect" }
+        body: { type: string, description: "Its description (markdown); empty when it has none" }
+        draft: { type: boolean }
     SessionBranch:
       type: object
       required: [name]

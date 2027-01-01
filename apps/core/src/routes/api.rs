@@ -8,7 +8,7 @@ use crate::http::handlers::{
     decider_tests, deciders, decision_answers, decision_kinds, decisions, devices, events, github,
     health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
     lore_settings, me, pair, project_page, project_repos, projects, runners, session_actions,
-    session_history, sessions, ssh_keys, terminals, updates,
+    session_history, session_pulls, sessions, ssh_keys, terminals, updates,
 };
 use crate::http::middleware::ai_session;
 
@@ -131,6 +131,8 @@ pub fn routes(route: &mut Router) {
             route.delete("/sessions/{session}", sessions::destroy);
             route.post("/sessions/{session}/restore", sessions::restore);
             route.post("/sessions/{session}/pr", sessions::pr);
+            route.get("/sessions/{session}/pr", session_pulls::show);
+            route.patch("/sessions/{session}/pr", session_pulls::update);
             route.post("/sessions/{session}/branch", sessions::branch);
             route.post("/sessions/{session}/revert", sessions::revert);
             route.post("/sessions/{session}/rewind", sessions::rewind);

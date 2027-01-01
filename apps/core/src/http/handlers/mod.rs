@@ -30,6 +30,7 @@ pub mod projects;
 pub mod runners;
 pub mod session_actions;
 pub mod session_history;
+pub mod session_pulls;
 pub mod sessions;
 pub mod ssh_keys;
 pub mod terminals;

@@ -182,7 +182,9 @@ async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: 
     let (opened, pushed_with) = tokio::join!(
         app.post(format!("/api/sessions/{id}/pr"))
             .token(&token)
-            .json(json!({ "branch": "fix/login" })),
+            .json(
+                json!({ "branch": "fix/login", "title": "Fix the login redirect", "draft": true })
+            ),
         pushes(&mut machine, branches)
     );
     // The push carries its own token: an ended session's may be gone from the machine.
@@ -192,10 +194,15 @@ async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: 
         "branches": [{ "name": "fix/login", "base": "release/2",
             "pr_url": "https://github.com/example/demo/pull/1" }],
     }));
-    // So the pull request is against that branch: against `main` it would hold both.
+    // So the pull request is against that branch: against `main` it would hold both. The title
+    // is the person's, and the description they left out is Core's.
     http.assert_sent(|request| {
+        let sent = request.data();
         request.url().ends_with("/repos/example/demo/pulls")
-            && request.data()["base"] == "release/2"
+            && sent["base"] == "release/2"
+            && sent["title"] == "Fix the login redirect"
+            && sent["draft"] == true
+            && sent["body"].as_str().is_some_and(|body| !body.is_empty())
     });
 
     // While the agent works, nothing changes its files from outside.
@@ -240,4 +247,62 @@ async fn a_branch_with_nothing_new_says_so_instead_of_try_again(app: Application
     opened
         .assert_status(409)
         .assert_see("`fix/login` has nothing new for `main`");
+}
+
+#[laravel::test]
+async fn an_open_pull_request_is_read_edited_and_made_ready(app: Application) {
+    let on_github = |title: &str, draft: bool| {
+        json!({ "number": 1, "html_url": "https://github.com/example/demo/pull/1", "node_id": "PR_1",
+            "title": title, "body": null, "draft": draft })
+    };
+    let http = client::fake()
+        .with("github.com/login/device/code", json!({ "device_code": "dc-1", "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0 }))
+        .with("github.com/login/oauth/access_token", json!({ "access_token": "gho_test_token", "scope": "repo" }))
+        .with("api.github.com/user", json!({ "login": "octo-tester" }))
+        .with("api.github.com/repos/example/demo/pulls", json!({ "html_url": "https://github.com/example/demo/pull/1" }))
+        .with("api.github.com/repos/example/demo/pulls/1", move |request: &client::Request| {
+            match request.method().as_str() {
+                "PATCH" => client::response().json(on_github("Fix the login redirect", true)),
+                _ => client::response().json(on_github("fix: login", true)),
+            }
+        })
+        .with("api.github.com/graphql", json!({ "data": { "markPullRequestReadyForReview": { "pullRequest": { "isDraft": false } } } }))
+        .prevent_stray_requests();
+    let (token, mut machine, id) = waiting_session(&app).await;
+    let pr = format!("/api/sessions/{id}/pr");
+
+    // Nothing is open yet.
+    app.get(&pr).token(&token).await.assert_status(409);
+    let branches = json!({ "current": "fix/login", "names": ["fix/login"] });
+    let (opened, _) = tokio::join!(
+        app.post(&pr).token(&token).json(json!({ "draft": true })),
+        pushes(&mut machine, branches)
+    );
+    opened.assert_ok();
+
+    // Its words as GitHub has them; a description GitHub has none of reads as empty.
+    app.get(&pr)
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "number": 1, "title": "fix: login", "body": "", "draft": true }));
+    // A new title alone leaves the description alone, and ready takes it out of draft.
+    app.patch(&pr)
+        .token(&token)
+        .json(json!({ "title": "Fix the login redirect", "ready": true }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "title": "Fix the login redirect", "draft": false }));
+    http.assert_sent(|request| {
+        request.method().as_str() == "PATCH"
+            && request.data() == json!({ "title": "Fix the login redirect" })
+    });
+    http.assert_sent(|request| {
+        request.url().ends_with("/graphql") && request.data()["variables"]["id"] == "PR_1"
+    });
+    app.patch(&pr)
+        .token(&token)
+        .json(json!({ "branch": "fix/other", "title": "x" }))
+        .await
+        .assert_status(409);
 }

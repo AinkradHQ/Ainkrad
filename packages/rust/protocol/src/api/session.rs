@@ -197,6 +197,21 @@ pub struct SessionBranch {
     pub base: Option<String>,
 }
 
+/// A pull request's own words on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestText {
+    /// Its number in the repo.
+    pub number: u64,
+    /// Its web address.
+    pub url: String,
+    /// Its title.
+    pub title: String,
+    /// Its description (markdown); empty when it has none.
+    pub body: String,
+    /// It is a draft: not yet up for review.
+    pub draft: bool,
+}
+
 /// One repo's branches in a session across repos.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoBranches {

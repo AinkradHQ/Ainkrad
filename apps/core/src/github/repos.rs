@@ -54,7 +54,7 @@ pub(crate) async fn get_json(
 
 /// Marks the connection whose token GitHub refuses expired, so sessions stop carrying it and the
 /// app asks to connect it again.
-async fn refused(token: &str) -> laravel::Result<laravel::Error> {
+pub(super) async fn refused(token: &str) -> laravel::Result<laravel::Error> {
     let id = expire(token).await?;
     let data = json!({ "reason": REFUSED, "id": id });
     event_log::append("github.login_failed", NAME, data).await?;

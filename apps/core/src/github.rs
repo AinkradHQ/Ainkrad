@@ -18,8 +18,10 @@ use crate::http::errors::problem;
 use crate::models::Device;
 
 pub mod connections;
+mod pulls;
 mod repos;
 pub use connections::for_start;
+pub use pulls::{edit_pr, read_pr};
 pub use repos::{branch_for, branches, open_pr, repos};
 pub(crate) use repos::{get_json, require_token_for};
 
