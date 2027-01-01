@@ -134,8 +134,9 @@ pub fn apply(session: &mut Snapshot, input: Input) -> bool {
             Update::Branches {
                 current,
                 names,
+                bases,
                 repos,
-            } => session.branches(current.clone(), names, repos),
+            } => session.branches(current.clone(), names, bases, repos),
             Update::Gap { .. } | Update::Note { .. } | Update::Unknown { .. } => {}
         },
     }

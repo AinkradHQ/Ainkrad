@@ -106,10 +106,11 @@ async fn set_state(id: &str, state: &str) {
         .unwrap();
 }
 
-#[laravel::test]
-async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: Application) {
-    let (token, _) = paired(&app, app::models::Kind::App).await;
-    let (runner_token, runner) = paired(&app, app::models::Kind::Runner).await;
+/// A project on GitHub, a login, and a session waiting on a linked machine: its app token, the
+/// machine's socket and the session's id. The caller fakes GitHub's login first.
+async fn waiting_session(app: &Application) -> (String, Socket, String) {
+    let (token, _) = paired(app, app::models::Kind::App).await;
+    let (runner_token, runner) = paired(app, app::models::Kind::Runner).await;
     let body = json!({ "name": "demo", "repo_url": "https://github.com/example/demo.git", "default_branch": "main" });
     let project = app
         .post("/api/projects")
@@ -118,24 +119,43 @@ async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: 
         .await
         .json()["id"]
         .clone();
-    let _http = client::fake()
-        .with("github.com/login/device/code", json!({ "device_code": "dc-1", "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0 }))
-        .with("github.com/login/oauth/access_token", json!({ "access_token": "gho_test_token", "scope": "repo" }))
-        .with("api.github.com/user", json!({ "login": "octo-tester" }))
-        .with("api.github.com/repos/example/demo/pulls", json!({ "html_url": "https://github.com/example/demo/pull/1" }))
-        .prevent_stray_requests();
     app.post("/api/github/login")
         .token(&token)
         .await
         .assert_ok();
-    logged_in(&app, &token).await;
-
-    let mut machine = linked(&app, &runner_token).await;
+    logged_in(app, &token).await;
+    let mut machine = linked(app, &runner_token).await;
     let body = json!({ "project_id": project, "agent": "claude", "prompt": "Fix login", "runner_id": runner });
     let created = app.post("/api/sessions").token(&token).json(body).await;
     let id = created.json()["id"].as_str().unwrap().to_owned();
     assert!(matches!(next(&mut machine).await, Down::SessionStart(_)));
     set_state(&id, "waiting").await;
+    (token, machine, id)
+}
+
+/// The machine's side of a pull request: it pushes `fix/login` and says so.
+async fn pushes(machine: &mut Socket, branches: Value) -> Option<String> {
+    let Down::SessionPush { req, github, .. } = next(machine).await else {
+        panic!("no push request")
+    };
+    let data = json!({ "branch": "fix/login", "subject": "fix: login", "branches": branches });
+    up(
+        machine,
+        json!({ "t": "reply", "req": req, "ok": true, "data": data }),
+    )
+    .await;
+    github.map(|github| github.token)
+}
+
+#[laravel::test]
+async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: Application) {
+    let http = client::fake()
+        .with("github.com/login/device/code", json!({ "device_code": "dc-1", "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0 }))
+        .with("github.com/login/oauth/access_token", json!({ "access_token": "gho_test_token", "scope": "repo" }))
+        .with("api.github.com/user", json!({ "login": "octo-tester" }))
+        .with("api.github.com/repos/example/demo/pulls", json!({ "html_url": "https://github.com/example/demo/pull/1" }))
+        .prevent_stray_requests();
+    let (token, mut machine, id) = waiting_session(&app).await;
 
     // The machine names what went wrong; Core says it in a sentence.
     let (named, ()) = tokio::join!(
@@ -155,29 +175,27 @@ async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: 
         .assert_status(409)
         .assert_see("A branch with that name already exists. Pick another.");
 
-    let (opened, ()) = tokio::join!(
+    // The agent cut its branch from `release/2`, not from `main` where the session started.
+    let branches = json!({ "current": "fix/login", "names": ["fix/login"],
+        "bases": { "fix/login": "release/2" } });
+    let (opened, pushed_with) = tokio::join!(
         app.post(format!("/api/sessions/{id}/pr"))
             .token(&token)
             .json(json!({ "branch": "fix/login" })),
-        async {
-            let Down::SessionPush { req, github, .. } = next(&mut machine).await else {
-                panic!("no push request")
-            };
-            // The push carries its own token: an ended session's may be gone from the machine.
-            assert_eq!(github.unwrap().token, "gho_test_token");
-            let data = json!({ "branch": "fix/login", "subject": "fix: login",
-                "branches": { "current": "fix/login", "names": ["fix/login"] } });
-            up(
-                &mut machine,
-                json!({ "t": "reply", "req": req, "ok": true, "data": data }),
-            )
-            .await;
-        }
+        pushes(&mut machine, branches)
     );
+    // The push carries its own token: an ended session's may be gone from the machine.
+    assert_eq!(pushed_with.as_deref(), Some("gho_test_token"));
     opened.assert_ok().assert_json(json!({
         "branch": "fix/login",
-        "branches": [{ "name": "fix/login", "pr_url": "https://github.com/example/demo/pull/1" }],
+        "branches": [{ "name": "fix/login", "base": "release/2",
+            "pr_url": "https://github.com/example/demo/pull/1" }],
     }));
+    // So the pull request is against that branch: against `main` it would hold both.
+    http.assert_sent(|request| {
+        request.url().ends_with("/repos/example/demo/pulls")
+            && request.data()["base"] == "release/2"
+    });
 
     // While the agent works, nothing changes its files from outside.
     set_state(&id, "working").await;
@@ -192,4 +210,33 @@ async fn a_branch_is_named_and_its_pull_request_opened_through_the_machine(app: 
             .await
             .assert_status(409);
     }
+}
+
+#[laravel::test]
+async fn a_branch_with_nothing_new_says_so_instead_of_try_again(app: Application) {
+    let nothing = json!({ "message": "Validation Failed",
+        "errors": [{ "message": "No commits between main and fix/login" }] });
+    let _http = client::fake()
+        .with("github.com/login/device/code", json!({ "device_code": "dc-1", "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0 }))
+        .with("github.com/login/oauth/access_token", json!({ "access_token": "gho_test_token", "scope": "repo" }))
+        .with("api.github.com/user", json!({ "login": "octo-tester" }))
+        // Opening it is refused, and the look for one already open finds none.
+        .with("api.github.com/repos/example/demo/pulls*", move |request: &client::Request| {
+            match request.method().as_str() {
+                "POST" => client::response().status(422).json(nothing.clone()),
+                _ => client::response().json(json!([])),
+            }
+        })
+        .prevent_stray_requests();
+    let (token, mut machine, id) = waiting_session(&app).await;
+    let branches = json!({ "current": "fix/login", "names": ["fix/login"] });
+    let (opened, _) = tokio::join!(
+        app.post(format!("/api/sessions/{id}/pr"))
+            .token(&token)
+            .json(json!({ "branch": "fix/login" })),
+        pushes(&mut machine, branches)
+    );
+    opened
+        .assert_status(409)
+        .assert_see("`fix/login` has nothing new for `main`");
 }

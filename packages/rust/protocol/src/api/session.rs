@@ -1,5 +1,7 @@
 //! AI sessions as the REST API and the event log show them, and the rows of their history.
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -159,6 +161,10 @@ pub struct SessionBranch {
     /// The pull request opened from it, once there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
+    /// The branch of the repo it grew from, which its pull request targets; left out while only
+    /// the session's own base is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// One repo's branches in a session across repos.
@@ -172,6 +178,9 @@ pub struct RepoBranches {
     /// Every branch the session made in it that still exists, oldest first.
     #[serde(default)]
     pub names: Vec<String>,
+    /// The branch of the repo each of `names` grew from, where the machine could tell.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bases: BTreeMap<String, String>,
 }
 
 /// What a [`SessionUpdateRow`] records: `kind` names the variant and `data` holds its fields.
@@ -235,8 +244,11 @@ pub enum Update {
         current: Option<String>,
         /// Every branch it made that still exists, oldest first.
         names: Vec<String>,
-        /// Per repo, for a session across repos (then `current` and `names` stay empty); left
-        /// out for a single repo.
+        /// The branch of the repo each of `names` grew from, where the machine could tell.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        bases: BTreeMap<String, String>,
+        /// Per repo, for a session across repos (then `current`, `names` and `bases` stay
+        /// empty); left out for a single repo.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         repos: Vec<RepoBranches>,
     },

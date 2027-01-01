@@ -120,7 +120,8 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
                     .map(|name| api::SessionBranch {
                         repo: only.map(|repo| repo.name.clone()),
                         name: name.clone(),
-                        pr_url: None
+                        pr_url: None,
+                        base: None,
                     })
                     .collect()
             ),

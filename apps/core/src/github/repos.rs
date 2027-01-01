@@ -301,6 +301,15 @@ pub async fn open_pr(
         return Ok(url.to_owned());
     }
     tracing::warn!(status = %response.status(), "GitHub didn't open a pull request");
+    let said: Value = response.json().unwrap_or_default();
+    let nothing_new = (said["errors"][0]["message"].as_str())
+        .is_some_and(|message| message.starts_with("No commits between"));
+    if nothing_new {
+        return Err(problem(
+            409,
+            format!("`{head}` has nothing new for `{base}`, so there is no pull request to open."),
+        ));
+    }
     Err(problem(
         502,
         "GitHub didn't open the pull request. Try again.",

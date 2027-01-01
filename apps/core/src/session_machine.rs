@@ -146,7 +146,14 @@ pub async fn open_pr(
     let title = Some(pushed.subject)
         .filter(|subject| !subject.is_empty())
         .unwrap_or_else(|| session.title.clone());
-    let base = (repo.base != "HEAD").then_some(repo.base.as_str());
+    // The branch it grew from, as the machine found it: the agent may have cut its branch from
+    // another than the session started on, and a pull request against that one would hold both.
+    let grew_from = (session.branches.0.iter())
+        .find(|b| b.repo == tag && b.name == pushed.branch)
+        .and_then(|b| b.base.clone());
+    let base = grew_from
+        .as_deref()
+        .or((repo.base != "HEAD").then_some(repo.base.as_str()));
     let siblings: Vec<String> = (session.branches.0.iter())
         .filter(|b| b.repo.is_some() && b.repo.as_deref() != Some(repo.name.as_str()))
         .filter_map(|b| b.pr_url.clone())
@@ -263,7 +270,12 @@ pub async fn name_branch(
     db::transaction(async |_| {
         let mut fresh = session_updates::locked(&session.id).await?;
         let mut snapshot = Snapshot::of(&fresh);
-        snapshot.branches(branches.current, &branches.names, &branches.repos);
+        snapshot.branches(
+            branches.current,
+            &branches.names,
+            &branches.bases,
+            &branches.repos,
+        );
         session_updates::save(&mut fresh, snapshot).await?;
         session = fresh;
         Ok(())
@@ -287,10 +299,11 @@ async fn save_branches(
         if let Some(BranchesReply {
             current,
             names,
+            bases,
             repos,
         }) = &reported
         {
-            snapshot.branches(current.clone(), names, repos);
+            snapshot.branches(current.clone(), names, bases, repos);
         }
         let found = (snapshot.branches.iter_mut()).find(|b| &b.repo == repo && b.name == pushed);
         match found {
@@ -299,6 +312,7 @@ async fn save_branches(
                 repo: repo.clone(),
                 name: pushed.to_owned(),
                 pr_url: pr.clone(),
+                base: None,
             }),
         }
         session_updates::save(&mut fresh, snapshot).await?;
@@ -421,6 +435,7 @@ mod pick_tests {
             repo: Some(repo.into()),
             name: "b".into(),
             pr_url: None,
+            base: None,
         };
         let repos = [repo("api"), repo("web")];
         let one = super::only_branched(&repos, &[branch("web"), branch("web")]);

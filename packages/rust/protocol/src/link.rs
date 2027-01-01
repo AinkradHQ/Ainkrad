@@ -6,6 +6,7 @@
 //! newer peer never breaks the link. Frames are never relayed, so unlike the REST types they
 //! don't keep the unknown content.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -162,7 +163,11 @@ pub struct BranchesReply {
     /// Every branch it made that still exists, oldest first.
     #[serde(default)]
     pub names: Vec<String>,
-    /// Per repo, for a session across repos (then `current` and `names` stay empty).
+    /// The branch of the repo each of `names` grew from, where the machine could tell: its diff
+    /// and its pull request are against that one. Older machines leave it out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bases: BTreeMap<String, String>,
+    /// Per repo, for a session across repos (then `current`, `names` and `bases` stay empty).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<RepoBranches>,
 }

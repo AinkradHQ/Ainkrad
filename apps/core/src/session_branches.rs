@@ -1,17 +1,25 @@
 //! A session's branches as its machine reports them (see [`Snapshot::branches`]): which exist in
 //! each repo, which is checked out, and which keep their place for their pull request.
 
+use std::collections::BTreeMap;
+
 use ainkrad_protocol::api::{self, RepoBranches};
 
 use crate::session_state::Snapshot;
 
 impl Snapshot {
-    /// Takes the branches the machine reports: a single repo's in `current` and `names`, or each
-    /// repo's in `repos` across repos.
-    pub fn branches(&mut self, current: Option<String>, names: &[String], repos: &[RepoBranches]) {
+    /// Takes the branches the machine reports: a single repo's in `current`, `names` and `bases`
+    /// (the branch each grew from), or each repo's in `repos` across repos.
+    pub fn branches(
+        &mut self,
+        current: Option<String>,
+        names: &[String],
+        bases: &BTreeMap<String, String>,
+        repos: &[RepoBranches],
+    ) {
         if repos.is_empty() {
             let only = self.repos.first().map(|repo| repo.name.clone());
-            self.take(only.as_deref(), current.clone(), names);
+            self.take(only.as_deref(), current.clone(), names, bases);
             self.branch = current;
             return;
         }
@@ -20,6 +28,7 @@ impl Snapshot {
                 Some(&reported.repo),
                 reported.current.clone(),
                 &reported.names,
+                &reported.bases,
             );
         }
         let focused = self
@@ -31,8 +40,15 @@ impl Snapshot {
     }
 
     /// One repo's branches: new ones join the end of the list, gone ones leave it unless they
-    /// have a pull request, which outlives its local branch.
-    fn take(&mut self, repo: Option<&str>, current: Option<String>, names: &[String]) {
+    /// have a pull request, which outlives its local branch. A base the machine names replaces
+    /// the one known; a machine that names none (an older one) leaves it.
+    fn take(
+        &mut self,
+        repo: Option<&str>,
+        current: Option<String>,
+        names: &[String],
+        bases: &BTreeMap<String, String>,
+    ) {
         let here = |branch: &api::SessionBranch| branch.repo.as_deref() == repo;
         self.branches
             .retain(|b| !here(b) || b.pr_url.is_some() || names.contains(&b.name));
@@ -42,7 +58,13 @@ impl Snapshot {
                     repo: repo.map(str::to_owned),
                     name: name.clone(),
                     pr_url: None,
+                    base: None,
                 });
+            }
+        }
+        for branch in self.branches.iter_mut().filter(|b| here(b)) {
+            if let Some(base) = bases.get(&branch.name) {
+                branch.base = Some(base.clone());
             }
         }
         if let Some(stored) = self
@@ -58,6 +80,8 @@ impl Snapshot {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use ainkrad_protocol::api::{RepoBranches, Update};
     use serde_json::{Value, json};
 
@@ -95,12 +119,21 @@ mod tests {
             )),
         );
         s.branches[0].pr_url = Some("https://github.com/o/r/pull/1".into());
-        s.branches(Some("fix/b".into()), &names(&["fix/b", "docs/c"]), &[]);
+        let grew = BTreeMap::from([("fix/b".to_owned(), "release/2".to_owned())]);
+        s.branches(
+            Some("fix/b".into()),
+            &names(&["fix/b", "docs/c"]),
+            &grew,
+            &[],
+        );
         let listed: Vec<_> = s.branches.iter().map(|b| b.name.as_str()).collect();
         // feat/a was deleted locally, but its pull request keeps it listed.
         assert_eq!(listed, ["feat/a", "fix/b", "docs/c"]);
         assert_eq!(s.branch.as_deref(), Some("fix/b"));
-        s.branches(None, &[], &[]);
+        // fix/b grew from another branch than the session's base, and says so.
+        let bases: Vec<_> = s.branches.iter().map(|b| b.base.as_deref()).collect();
+        assert_eq!(bases, [None, Some("release/2"), None]);
+        s.branches(None, &[], &BTreeMap::new(), &[]);
         assert_eq!(s.branches.len(), 1);
         assert_eq!(s.branch, None);
     }
@@ -134,8 +167,9 @@ mod tests {
             repo: "api".into(),
             current: None,
             names: vec![],
+            bases: BTreeMap::new(),
         };
-        s.branches(None, &[], &[api]);
+        s.branches(None, &[], &BTreeMap::new(), &[api]);
         assert_eq!(s.branches.len(), 1);
         assert_eq!(
             (s.repos[0].current.as_deref(), s.branch.as_deref()),

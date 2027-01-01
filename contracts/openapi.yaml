@@ -3569,6 +3569,7 @@ components:
         repo: { type: string, description: "The repo it is in, by name in the project. Core always sends it for a session on a repo; events stored before sessions spanned repos lack it" }
         name: { type: string, example: "fix/login-redirect" }
         pr_url: { type: string, description: "The pull request opened from it, once there is one." }
+        base: { type: string, example: "release/2", description: "The branch of the repo it grew from, as its machine found it: its changes and its pull request are against this one. Left out while only the session's own base is known" }
     Ask:
       type: object
       required: [ask_id, tool_call, options]
@@ -3605,7 +3606,7 @@ components:
             tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
             turn_end: {stop_reason, usage?, error?, login_id?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
             account it ran on). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
-            branches: {current?, names, repos?}: the branches it made, after a turn; across repos, repos: [{repo, current?, names}] instead. gap: {from, to}.
+            branches: {current?, names, bases?, repos?}: the branches it made, after a turn, and in bases the branch each grew from; across repos, repos: [{repo, current?, names, bases?}] instead. gap: {from, to}.
             note: {text}: a quiet line for the person, like "Switched to work@example.com".
     Event:
       type: object

@@ -85,6 +85,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
             repo: Some("api".into()),
             name: branch.into(),
             pr_url: None,
+            base: None,
         }]),
         base: "main".to_owned(),
         repos: Json(vec![SessionRepo {

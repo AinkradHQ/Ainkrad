@@ -87,6 +87,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
             repo: Some("api".into()),
             name: branch.into(),
             pr_url: None,
+            base: None,
         }]),
         base: "main".to_owned(),
         repos: Json(vec![SessionRepo {
@@ -302,6 +303,7 @@ async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application)
         repo: Some(repo.into()),
         name: "feat/x".into(),
         pr_url: None,
+        base: None,
     };
     create!(Session {
         id: String::from(SessionId::generate()),

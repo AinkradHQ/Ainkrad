@@ -91,11 +91,13 @@ impl Session {
                     let BranchesReply {
                         current,
                         names,
+                        bases,
                         repos,
                     } = heard;
                     self.emit(Update::Branches {
                         current,
                         names,
+                        bases,
                         repos,
                     });
                 }
