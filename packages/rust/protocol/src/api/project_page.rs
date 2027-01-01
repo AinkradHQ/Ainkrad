@@ -117,7 +117,8 @@ pub struct OpenPullRequest {
     pub created_at: Timestamp,
     /// It is a draft.
     pub draft: bool,
-    /// The branch it goes into.
+    /// The branch it goes into. Empty in a copy kept before Core read it.
+    #[serde(default)]
     pub base: String,
     /// Its branch lives in a fork, not in this repo.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
