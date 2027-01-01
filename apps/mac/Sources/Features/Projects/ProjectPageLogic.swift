@@ -207,7 +207,7 @@ struct ProjectHealth: Equatable {
         for repo in facts?.repos ?? [] where repo.fetchState == .cantFetch {
             items.append(.cantFetch(repo: repo.repo, reason: repo.reason ?? "Core can't fetch it from GitHub."))
         }
-        for s in sessions.filter(\.needsYou).sorted(by: { $0.updatedAt < $1.updatedAt }) {
+        for s in sessions.filter({ $0.needsYou && $0.phase != .failed }).sorted(by: { $0.updatedAt < $1.updatedAt }) {
             items.append(.waiting(session: s.id, title: s.title, since: s.updatedAt))
         }
         let prs = (facts?.repos ?? []).flatMap { repo in repo.openPullRequests.map { (repo.repo, $0) } }
@@ -218,7 +218,7 @@ struct ProjectHealth: Equatable {
         }
         let stale = StaleBranch.all(facts, project: project, now: now, after: staleAfter)
         if offerCleanup, !stale.isEmpty { items.append(.stale(stale)) }
-        for s in sessions where s.state == .failed && now.timeIntervalSince(s.updatedAt) < 7 * 86_400 {
+        for s in sessions where s.phase == .failed && now.timeIntervalSince(s.updatedAt) < 7 * 86_400 {
             items.append(.failed(session: s.id, title: s.title, at: s.updatedAt))
         }
         self.items = items

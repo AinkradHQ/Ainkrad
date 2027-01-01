@@ -31,7 +31,7 @@ struct SessionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
-                StatusDot(color: palette.tone(session.state.tone))
+                StatusDot(color: palette.tone(session.phase.tone))
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - Self.dotDrop }
                 VStack(alignment: .leading, spacing: Self.lineGap) {
                     Text(session.title).coreFont(size: MacTextSize.body, weight: .semibold)
@@ -54,7 +54,7 @@ struct SessionRow: View {
         .animation(Motion.out(Motion.hover), value: hover)
         .help(session.title)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.title), \(session.state.label)")
+        .accessibilityLabel("\(session.title), \(session.phaseLabel)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -62,13 +62,13 @@ struct SessionRow: View {
         if inNeedsYou {
             // The project in the caution tone, then what it asks: the reason to open it, before opening it.
             (Text(projectName ?? "Other project").foregroundStyle(palette.tone(.caution)).fontWeight(.medium)
-                + Text(" · " + (session.askSummary ?? model.guardNote(session) ?? "Asks you something"))
+                + Text(" · " + (session.needLine ?? model.guardNote(session) ?? "Asks you something"))
                 .foregroundStyle(GlassInk.secondary))
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let usage =
                     showUsage ? session.usageLine(cost: !model.stores.onPlan(session)).map { " · \($0)" } ?? "" : ""
-                Text("\(lastAction ?? session.state.label) · \(Self.ago(session.updatedAt, now: context.date))\(usage)")
+                Text("\(lastAction ?? session.phaseLabel) · \(Self.ago(session.updatedAt, now: context.date))\(usage)")
                     .foregroundStyle(GlassInk.secondary)
             }
         }

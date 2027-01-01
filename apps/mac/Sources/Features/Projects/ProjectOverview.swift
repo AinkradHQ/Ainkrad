@@ -71,8 +71,8 @@ private struct NowIsland: View {
     var body: some View {
         let sessions = model.sessions(of: project.id).filter { $0.archived != true }
         let need = sessions.filter(\.needsYou)
-        let working = sessions.filter { $0.state.isRunning }
-        let ready = sessions.filter { $0.state == .waiting }
+        let working = sessions.filter { $0.phase == .working }
+        let ready = sessions.filter { $0.phase == .ready }
         let summary = [
             need.isEmpty ? nil : "\(need.count) needs you", working.isEmpty ? nil : "\(working.count) working",
         ]
@@ -91,10 +91,10 @@ private struct NowIsland: View {
                 if session.pendingAsk != nil {
                     AnswerToggle(key: "\(session.id) now")
                 } else {
-                    Button("Answer…") { model.openSession(session.id) }.buttonStyle(
-                        CoreButtonStyle(.secondary, size: .small)
-                    )
-                    .help("Open it to answer its question")
+                    Button(session.phase == .asks ? "Answer…" : "Open") { model.openSession(session.id) }
+                        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                        .help(
+                            session.phase == .asks ? "Open it to answer its question" : "Open it to see what it needs")
                 }
             }
             group("Working", working, caution: false) { session in
@@ -118,12 +118,12 @@ private struct NowIsland: View {
             GroupLabel(title, count: list.count, caution: caution)
             ForEach(list) { session in
                 WorkRow(title: session.title, showsActions: true) {
-                    StatusDot(color: palette.tone(session.state.tone))
+                    StatusDot(color: palette.tone(session.phase.tone))
                 } sub: {
                     VStack(alignment: .leading, spacing: Space.s1) {
                         Text(line(session)).lineLimit(1)
                         if session.state.isRunning { CoreBusyBar().frame(width: Space.s8 * 7) }
-                        if session.state == .waiting, !session.pullRequests.isEmpty {
+                        if session.phase == .ready, !session.pullRequests.isEmpty {
                             PullRequestChips(prs: session.pullRequests, multi: project.repoList.count > 1)
                         }
                     }
@@ -153,8 +153,10 @@ private struct NowIsland: View {
         // A working row leads with the step it is on, once its thread is loaded (the mockup's live step).
         let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map(StepText.title) : nil
         // Ready, on a branch, and nothing on GitHub to review yet: the row says so.
-        let unopened = s.state == .waiting && s.branch != nil && s.pullRequests.isEmpty ? "no pull request yet" : nil
-        return [step, model.stores.agentName(s), where_, s.branch, unopened, ago].compactMap { $0 }
+        let unopened = s.phase == .ready && s.branch != nil && s.pullRequests.isEmpty ? "no pull request yet" : nil
+        // What it needs leads its row: "Blocked: Its account is at its usage limit…".
+        let needs = s.need.flatMap { need in need.kind.map { "\($0): \(need.line)" } }
+        return [needs, step, model.stores.agentName(s), where_, s.branch, unopened, ago].compactMap { $0 }
             .joined(separator: " · ")
     }
 }
@@ -266,7 +268,7 @@ private struct PullRequestsIsland: View {
 enum BranchWords {
     /// "Working · Speed up route search" for a session's branch, else "Last commit 34 days ago".
     static func line(session: Session?, lastCommit: Date?) -> String {
-        if let session { return "\(session.state.label) · \(session.title)" }
+        if let session { return "\(session.phaseLabel) · \(session.title)" }
         guard let lastCommit else { return "No commits yet" }
         return "Last commit \(ago(lastCommit))"
     }

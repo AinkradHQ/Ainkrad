@@ -11,8 +11,8 @@ import UserNotifications
 final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     private let shell: ShellModel
     private let stores: CoreStores
-    /// Each session's state when last seen; nil until the first load, so old asks don't all ring at launch.
-    private var seen: [String: Components.Schemas.SessionState]?
+    /// Where each session stood when last seen; nil until the first load, so old asks don't all ring at launch.
+    private var seen: [String: SessionPhase]?
     /// The sessions the load guard had a note for when last seen (`SessionGuard`): each rings once.
     private var seenGuarded: Set<String> = []
     /// Each machine as last seen: online, and its agents that were ready; nil until the first load.
@@ -50,7 +50,7 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     private func check() {
         guard stores.sessions.loaded else { return }
         let sessions = stores.sessions.records
-        defer { seen = Dictionary(sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { $1 }) }
+        defer { seen = Dictionary(sessions.map { ($0.id, $0.phase) }, uniquingKeysWith: { $1 }) }
         guard let seen else { return }
         let guarded = sessions.compactMap { session in
             SessionGuard.note(session, on: stores.runners[session.runnerId], now: .now).map { (session, $0) }
@@ -60,14 +60,17 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
             post(session, title: "\(session.title) may need you", body: note)
         }
         seenGuarded = Set(guarded.map(\.0.id))
-        for session in sessions where seen[session.id] != session.state && !isShowing(session.id) {
-            switch session.state {
-            case .asking where Prefs.Alert.needsYou.isOn(defaults):
-                post(session, title: "\(session.title) needs you", body: session.askSummary ?? "It asks you something.")
-            case .waiting where seen[session.id] == .working && Prefs.Alert.finished.isOn(defaults):
-                post(session, title: "\(session.title) is ready", body: "It finished. Reply or review its changes.")
+        for session in sessions where seen[session.id] != session.phase && !isShowing(session.id) {
+            let needs = session.need?.line ?? ""
+            switch session.phase {
+            case .asks where Prefs.Alert.needsYou.isOn(defaults):
+                post(session, title: "\(session.title) needs you", body: needs)
+            case .blocked where Prefs.Alert.needsYou.isOn(defaults):
+                post(session, title: "\(session.title) is blocked", body: needs)
             case .failed where Prefs.Alert.failed.isOn(defaults):
-                post(session, title: "\(session.title) stopped", body: PlainError.sentence(session.error))
+                post(session, title: "\(session.title) failed", body: needs)
+            case .ready where seen[session.id] == .working && Prefs.Alert.finished.isOn(defaults):
+                post(session, title: "\(session.title) is ready", body: "It finished. Reply or review its changes.")
             default: continue
             }
         }

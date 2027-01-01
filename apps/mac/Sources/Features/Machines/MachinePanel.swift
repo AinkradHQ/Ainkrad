@@ -126,7 +126,7 @@ struct SlotWells: View {
                         StatusDot(
                             color: session.state == .asking ? GlassInk.amber : GlassInk.live, size: StatusDot.small)
                         // The state in a word too, never by colour alone.
-                        Text(MachineFacts.stateWord(session.state)).fontWeight(.semibold)
+                        Text(session.phaseLabel).fontWeight(.semibold)
                             .foregroundStyle(session.state == .asking ? GlassInk.amberInk : GlassInk.live)
                         Text(session.title).fontWeight(.medium).foregroundStyle(GlassInk.primary).lineLimit(1)
                     } else {
@@ -143,7 +143,7 @@ struct SlotWells: View {
             ForEach(slots.ready.prefix(MapSize.panelReady), id: \.id) { session in
                 HStack(spacing: Space.s1h) {
                     StatusDot(color: GlassInk.tertiary, size: StatusDot.small)
-                    Text("\(MachineFacts.stateWord(session.state)): \(session.title)").lineLimit(1)
+                    Text("\(session.phaseLabel): \(session.title)").lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)

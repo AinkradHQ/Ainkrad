@@ -27,7 +27,7 @@ struct ProjectGalleryTests {
                 session("c", .asking, minutesAgo: 30),
             ], now: now)
         #expect(pulse.lines.map(\.sessionID) == ["c", "a"])
-        #expect(pulse.lines.map(\.kind) == [.needsYou, .working])
+        #expect(pulse.lines.map(\.kind) == [.asks, .working])
         #expect(pulse.quiet == nil)
     }
 
@@ -38,10 +38,11 @@ struct ProjectGalleryTests {
                 session("c", .working, minutesAgo: 3), session("d", .failed, minutesAgo: 4),
                 session("e", .ended, minutesAgo: 60),
             ], now: now)
-        #expect(pulse.lines.map(\.sessionID) == ["a", "b"])
-        // a and b are on the picture: the strip counts only c, d and e.
-        #expect(pulse.parts == [.working(1, more: true), .stopped(1, more: false), .doneThisWeek(1)])
-        #expect(pulse.parts.map(\.text) == ["1 more working", "1 stopped", "1 done this week"])
+        // What asks and what failed both need you: they are the picture, and the strip counts only b, c and e.
+        #expect(pulse.lines.map(\.sessionID) == ["a", "d"])
+        #expect(pulse.lines.map(\.kind.label) == ["Needs you", "Failed"])
+        #expect(pulse.parts == [.working(2, more: false), .doneThisWeek(1)])
+        #expect(pulse.parts.map(\.text) == ["2 working", "1 done this week"])
         #expect(!pulse.parts.contains { if case .needsYou = $0 { true } else { false } })
     }
 

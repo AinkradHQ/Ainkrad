@@ -397,6 +397,8 @@ final class SessionsModel {
             self.noteSent(text, to: again.id)
             self.selection = again.id
         }
+        // The one it replaces is put away: it would sit in "Needs you" beside its own retry.
+        if selection != id { await edit(id, .init(archived: true)) }
     }
 
     /// Answers a session's open question from outside its window (the bell): allow once, or reject once. Returns why
@@ -465,6 +467,8 @@ final class SessionsModel {
 
     /// The session whose branch is being pushed for a pull request.
     var pushing: String?
+    /// The pull request sheet that is open, and what for.
+    var pullRequestAsk: PullRequestAsk?
     /// The session whose branch is being renamed (Rename Branch…), and in which repo across repos.
     var naming: String?
     var namingRepo: String?

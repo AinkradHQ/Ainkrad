@@ -41,6 +41,44 @@ struct SessionListTests {
         #expect(list.groups[1].buckets.flatMap(\.sessions).map(\.id) == ["fresh"])
     }
 
+    @Test func oneStateModelSaysWhereASessionStands() {
+        func stopped(_ kind: Components.Schemas.Session.NeedsPayload.KindPayload?, _ text: String = "") -> Session {
+            var stopped = session("w", "p1", .waiting)
+            stopped.needs = kind.map { .init(kind: $0, text: text) }
+            return stopped
+        }
+        #expect(session("a", "p1", .working).phase == .working)
+        #expect(session("a", "p1", .starting).phaseLabel == "Starting")
+        // Nothing runs and nothing is open: only then is it ready, and it needs nobody.
+        #expect(stopped(nil).phase == .ready && !stopped(nil).needsYou)
+        // It stopped short: the row says which way, and why.
+        #expect(
+            stopped(.question, "Skip the flaky test, or fix it?").needLine == "Asks: Skip the flaky test, or fix it?")
+        let limit = stopped(.blocked, "Its account is at its usage limit. Send your message again on another account.")
+        #expect(limit.phase == .blocked && limit.needsYou)
+        let raw = "agent executor error: model crashed at step 4: 0x7f"
+        #expect(stopped(.failed, raw).needLine == "Failed: It stopped with an error.")
+        #expect(session("a", "p1", .interrupted).needLine == "Blocked: The machine restarted. Send a message to go on.")
+        #expect(session("a", "p1", .failed).phase == .failed)
+        var away = session("a", "p1", .failed)
+        away.archived = true
+        #expect(!away.needsYou)
+
+        // One "Needs you" group holds all three.
+        let list = SessionList(
+            sessions: [limit, session("f", "p1", .failed), session("r", "p2", .waiting)], projects: projects, now: now,
+            calendar: calendar)
+        #expect(list.groups.map(\.title) == ["Needs you", "Nimbus"])
+        #expect(list.groups[0].buckets.flatMap(\.sessions).map(\.id) == ["w", "f"])
+
+        // The thread's last note says it in two lines: what, then what to do.
+        let note = ThreadBlock.Note(kind: .caution, text: "It stopped with an error.")
+        let words = ThreadNoteView.words(note, need: limit.need)
+        #expect(words.title == "Blocked: Its account is at its usage limit.")
+        #expect(words.text == "Send your message again on another account.")
+        #expect(ThreadNoteView.words(note, need: nil).title == "It stopped with an error.")
+    }
+
     @Test func needsYouComesFirstThenEachProjectInItsOrder() {
         let list = SessionList(
             sessions: [

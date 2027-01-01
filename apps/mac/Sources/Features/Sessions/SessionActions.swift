@@ -47,6 +47,10 @@ enum SessionActions {
         if let url {
             items.append(
                 CoreDropdownItem("View Pull Request", symbol: "arrow.up.right.square") { NSWorkspace.shared.open(url) })
+            items.append(
+                CoreDropdownItem("Edit Pull Request…", symbol: "pencil") {
+                    model.askPullRequest(session.id, kind: .edit)
+                })
             // A turn after the pull request opened leaves its changes here until they are pushed.
             if free, changed, model.needsPush(session.id) {
                 items.append(
@@ -56,8 +60,8 @@ enum SessionActions {
             }
         } else if free, changed {
             items.append(
-                CoreDropdownItem("Open Pull Request", symbol: "arrow.triangle.pull", enabled: model.pushing == nil) {
-                    Task { await model.openPullRequest(session.id) }
+                CoreDropdownItem("Open Pull Request…", symbol: "arrow.triangle.pull", enabled: model.pushing == nil) {
+                    model.askPullRequest(session.id)
                 })
         }
         // Its name can change until its pull request opens.
@@ -81,9 +85,12 @@ enum SessionActions {
             let view = CoreDropdownItem(
                 "View Pull Request in \(repo)", id: "view \(id)", symbol: "arrow.up.right.square"
             ) { NSWorkspace.shared.open(url) }
-            if !free || !model.needsPush(session.id) { return [view] }
+            let edit = CoreDropdownItem("Edit Pull Request in \(repo)…", id: "edit \(id)", symbol: "pencil") {
+                model.askPullRequest(session.id, repo: repo, branch: head.name, kind: .edit)
+            }
+            if !free || !model.needsPush(session.id) { return [view, edit] }
             return [
-                view,
+                view, edit,
                 CoreDropdownItem(
                     "Push New Changes in \(repo)", id: "push \(id)", symbol: "arrow.up.circle",
                     enabled: model.pushing == nil
@@ -95,10 +102,10 @@ enum SessionActions {
         guard free else { return [] }
         return [
             CoreDropdownItem(
-                "Open Pull Request in \(repo)", id: "open \(id)", symbol: "arrow.triangle.pull",
+                "Open Pull Request in \(repo)…", id: "open \(id)", symbol: "arrow.triangle.pull",
                 enabled: model.pushing == nil
             ) {
-                Task { await model.openPullRequest(session.id, repo: repo, branch: head.name) }
+                model.askPullRequest(session.id, repo: repo, branch: head.name)
             },
             CoreDropdownItem("Rename Branch in \(repo)…", id: "rename \(id)", symbol: "character.cursor.ibeam") {
                 model.selection = session.id
@@ -125,11 +132,9 @@ enum SessionActions {
             }
             guard free else { return nil }
             return CoreDropdownItem(
-                "Open Pull Request for \(other.name)", symbol: "arrow.triangle.pull", enabled: model.pushing == nil
+                "Open Pull Request for \(other.name)…", symbol: "arrow.triangle.pull", enabled: model.pushing == nil
             ) {
-                Task {
-                    await model.openPullRequest(session.id, repo: across ? other.repo : nil, branch: other.name)
-                }
+                model.askPullRequest(session.id, repo: across ? other.repo : nil, branch: other.name)
             }
         }
     }

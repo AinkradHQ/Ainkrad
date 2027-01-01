@@ -18,8 +18,6 @@ struct MachinesTests {
         #expect(MachineFacts.ago(now.addingTimeInterval(-30), now: now) == "now")
         #expect(MachineFacts.ago(now.addingTimeInterval(-240), now: now) == "4 min ago")
         #expect(MachineFacts.ago(now.addingTimeInterval(-86_400 * 3), now: now) == "3 days ago")
-        #expect(MachineFacts.stateWord(.asking) == "Needs you")
-        #expect(MachineFacts.stateWord(.waiting) == "Ready")
     }
 
     @Test func slotsCountRunningSessionsWorkingFirst() {

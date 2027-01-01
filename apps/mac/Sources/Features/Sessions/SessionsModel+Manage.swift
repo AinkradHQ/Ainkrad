@@ -45,7 +45,8 @@ extension SessionsModel {
         }
     }
 
-    private func edit(_ id: String, _ body: Operations.UpdateSession.Input.Body.JsonPayload) async {
+    /// Changes a session on Core and keeps what comes back.
+    func edit(_ id: String, _ body: Operations.UpdateSession.Input.Body.JsonPayload) async {
         await send { core throws(CoreError) in
             let session = try await core.call {
                 try await $0.updateSession(path: .init(id: id), body: .json(body)).ok.body.json

@@ -293,10 +293,10 @@ private struct PickUpRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.s3) {
-                StatusDot(color: palette.tone(session.state.tone))
+                StatusDot(color: palette.tone(session.phase.tone))
                 Text(session.title).coreFont(size: MacTextSize.body, weight: .semibold)
                     .foregroundStyle(GlassInk.primary)
-                Text([project, session.state.label].compactMap { $0 }.joined(separator: " · "))
+                Text([project, session.phaseLabel].compactMap { $0 }.joined(separator: " · "))
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 Spacer(minLength: Space.s2)
                 TimelineView(.periodic(from: .now, by: 30)) { context in

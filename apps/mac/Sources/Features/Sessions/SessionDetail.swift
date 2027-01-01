@@ -136,12 +136,12 @@ private struct SessionHeader: View {
                         .onTapGesture(count: 2) { model.renaming = session.id }
                 }
                 HStack(spacing: Space.s2) {
-                    StatusDot(color: palette.tone(session.state.tone), size: StatusDot.small)
+                    StatusDot(color: palette.tone(session.phase.tone), size: StatusDot.small)
                     if session.state == .working {
                         WorkingTime().foregroundStyle(GlassInk.secondary)
                     } else {
-                        let review = session.state == .waiting && model.changeCounts(session.id) != nil
-                        Text(review ? "Ready to review" : session.state.label).foregroundStyle(GlassInk.secondary)
+                        let review = session.phase == .ready && model.changeCounts(session.id) != nil
+                        Text(review ? "Ready to review" : session.phaseLabel).foregroundStyle(GlassInk.secondary)
                     }
                     Text(line).foregroundStyle(GlassInk.tertiary)
                 }
@@ -171,6 +171,15 @@ private struct SessionHeader: View {
             width = $0
         }
         .coreModal(isPresented: naming) { BranchNameSheet(session: session) }
+        .coreModal(isPresented: askingPullRequest) {
+            if let ask = model.pullRequestAsk {
+                if ask.kind == .edit {
+                    PullRequestEditSheet(ask: ask)
+                } else {
+                    PullRequestSheet(session: session, ask: ask)
+                }
+            }
+        }
         // Reads the branch again whenever the session changes state, so a finished turn's files show.
         .task(id: "\(session.id) \(session.state)") {
             guard session.state != .working else { return }
@@ -179,6 +188,14 @@ private struct SessionHeader: View {
         .padding(.horizontal, Space.s4)
         .padding(.top, Space.s4)
         .padding(.bottom, Space.s2)
+    }
+
+    private var askingPullRequest: Binding<Bool> {
+        Binding {
+            model.pullRequestAsk?.session == session.id
+        } set: {
+            if !$0 { model.pullRequestAsk = nil }
+        }
     }
 
     private var naming: Binding<Bool> {
@@ -261,12 +278,13 @@ private struct PullRequestButton: View {
                     .help("Open its pull request on GitHub")
             }
         } else {
-            Button(model.pushing == session.id ? "Pushing…" : "Open Pull Request") {
-                Task { await model.openPullRequest(session.id) }
+            Button(model.pushing == session.id ? "Pushing…" : "Open Pull Request…") {
+                model.askPullRequest(session.id)
             }
             .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.pushing == session.id))
             .disabled(model.pushing != nil || busy)
-            .help(busy ? Self.busyHelp : "Commit and push its branch, then open a pull request on GitHub")
+            .help(
+                busy ? Self.busyHelp : "Look at its title and description, then push its branch and open it on GitHub")
         }
     }
 
@@ -296,15 +314,15 @@ private struct PullRequestButton: View {
             .buttonStyle(CoreButtonStyle(.secondary, size: .small))
             .help("Open one of its pull requests on GitHub")
         } else {
-            Button(model.pushing == session.id ? "Pushing…" : "Open Pull Requests") {
-                Task { await model.openPullRequests(session.id) }
+            Button(model.pushing == session.id ? "Pushing…" : "Open Pull Requests…") {
+                model.askPullRequest(session.id, kind: .openAll)
             }
             .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.pushing == session.id))
             .disabled(model.pushing != nil || busy)
             .help(
                 busy
                     ? Self.busyHelp
-                    : "Commit and push each repo's branch, then open a pull request in each: \(heads.compactMap(\.repo).joined(separator: ", "))"
+                    : "Look at the title and description, then push each repo's branch and open one in each: \(heads.compactMap(\.repo).joined(separator: ", "))"
             )
         }
     }

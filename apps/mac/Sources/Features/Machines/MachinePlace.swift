@@ -412,7 +412,7 @@ private struct SlotBranch: View {
                 if let session {
                     HStack(spacing: Space.s2) {
                         if !waiting {
-                            Text(MachineFacts.stateWord(session.state)).fontWeight(.semibold)
+                            Text(session.phaseLabel).fontWeight(.semibold)
                                 .foregroundStyle(session.state == .asking ? GlassInk.amberInk : GlassInk.live)
                         }
                         Text(session.title).fontWeight(.semibold).foregroundStyle(GlassInk.primary).lineLimit(1)

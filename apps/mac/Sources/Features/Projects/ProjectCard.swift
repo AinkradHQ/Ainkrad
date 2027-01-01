@@ -113,7 +113,12 @@ private struct LiveLines: View {
             case nil:
                 ForEach(pulse.lines, id: \.sessionID) { live in
                     line {
-                        Text(live.kind.word).fontWeight(.semibold).foregroundStyle(ink(live.kind)).fixedSize()
+                        Text(live.kind.label).fontWeight(.semibold)
+                            .foregroundStyle(
+                                live.kind.needsYou || live.kind == .working
+                                    ? palette.tone(live.kind.tone) : GlassInk.primary
+                            )
+                            .fixedSize()
                         Text(live.title).foregroundStyle(GlassInk.secondary).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Space.s2)
                         Text(SessionRow.ago(live.at, now: .now))
@@ -132,15 +137,6 @@ private struct LiveLines: View {
 
     private func line<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         HStack(spacing: Space.s2 - 2) { content() }.frame(height: Space.s5)
-    }
-
-    private func ink(_ kind: ProjectPulse.Line.Kind) -> Color {
-        switch kind {
-        case .needsYou, .interrupted: palette.tone(.caution)
-        case .working: palette.tone(.positive)
-        case .stopped: palette.tone(.critical)
-        case .ready, .done: GlassInk.primary
-        }
     }
 
     /// "Last work 6 days ago", "Last work yesterday".
@@ -176,7 +172,6 @@ private struct RemainderStrip: View {
             switch part {
             case .needsYou: StatusDot(color: GlassInk.amber)
             case .working: StatusDot(color: GlassInk.green)
-            case .stopped: StatusDot(color: GlassInk.red)
             case .ready: StatusDot(color: GlassInk.primary)
             case .doneThisWeek: StatusDot(color: GlassInk.tertiary)
             case .openPullRequests:

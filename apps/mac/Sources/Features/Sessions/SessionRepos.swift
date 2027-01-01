@@ -39,14 +39,15 @@ extension SessionsModel {
     /// repos, `repo` says which repo's branch. True once Core took it.
     @discardableResult
     func openPullRequest(
-        _ id: String, repo: String? = nil, branch: String? = nil, update: Bool = false, quiet: Bool = false
+        _ id: String, repo: String? = nil, branch: String? = nil, update: Bool = false, quiet: Bool = false,
+        words: PullRequestWords? = nil
     ) async -> Bool {
         guard let session = stores.sessions[id] else { return false }
         let name = branch ?? session.branch ?? session.suggestedBranch
         pushing = id
         defer { pushing = nil }
         let body = Operations.OpenSessionPullRequest.Input.Body.JsonPayload(repo: repo, branch: name)
-            .withSettings(defaults)
+            .withSettings(defaults).with(words)
         return await send { core throws(CoreError) in
             let session = try await core.call {
                 try await $0.openSessionPullRequest(path: .init(id: id), body: .json(body)).ok.body.json
@@ -68,13 +69,13 @@ extension SessionsModel {
 
     /// The header's button across repos: opens each repo's pull request, one after the other, without asking; a repo
     /// whose pull request is open already just shows it.
-    func openPullRequests(_ id: String) async {
+    func openPullRequests(_ id: String, words: PullRequestWords? = nil) async {
         guard let session = stores.sessions[id] else { return }
         for head in session.repoHeads {
             if let url = head.prUrl.flatMap(URL.init(string:)) {
                 NSWorkspace.shared.open(url)
             } else {
-                await openPullRequest(id, repo: head.repo, branch: head.name)
+                await openPullRequest(id, repo: head.repo, branch: head.name, words: words)
             }
         }
     }
@@ -107,5 +108,18 @@ extension SessionsModel {
             }
             self.stores.sessions.upsert(session)
         }
+    }
+}
+
+extension Operations.OpenSessionPullRequest.Input.Body.JsonPayload {
+    /// With what the sheet chose. Blank is left to Core: the last commit, what the commits say, the branch it grew from.
+    func with(_ words: PullRequestWords?) -> Self {
+        guard let words else { return self }
+        let filled = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text }
+        var body = self
+        (body.title, body.body, body.base, body.draft) = (
+            filled(words.title), filled(words.body), filled(words.base), words.draft
+        )
+        return body
     }
 }

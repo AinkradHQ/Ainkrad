@@ -176,19 +176,6 @@ enum MachineFacts {
         return device.kind == .app && device.id != me
     }
 
-    /// What a session's slot light says: its state in a word.
-    static func stateWord(_ state: SessionState) -> String {
-        switch state {
-        case .working: "Working"
-        case .starting: "Starting"
-        case .asking: "Needs you"
-        case .waiting: "Ready"
-        case .interrupted: "Interrupted"
-        case .ended: "Ended"
-        case .failed: "Failed"
-        }
-    }
-
     /// Why an agent can't start, as a chip or a line says it: no trailing full stop.
     static func reason(_ agent: Components.Schemas.AgentInfo) -> String {
         var text = (agent.error ?? "Not ready").trimmingCharacters(in: .whitespacesAndNewlines)

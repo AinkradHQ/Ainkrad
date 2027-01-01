@@ -7,12 +7,14 @@ import Testing
 @testable import AinkradMac
 
 /// Pictures of the small session pieces that have no screen test of their own: the note on a session that works long,
-/// what an agent without modes says in place of a mode menu, and a filled island's list where it goes on. At 640, 900
+/// what an agent without modes says in place of a mode menu, a filled island's list where it goes on, and the rows and
+/// the note of sessions that need you (asks, blocked, failed) beside one that works and one that is ready. At 640, 900
 /// and 1400, night and day, over the wallpaper, written as PNGs to the `AINKRAD_SHOTS` folder. Without it the test is
 /// skipped.
 @MainActor
 struct SessionPiecesShotsTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"]
+    private static let height: CGFloat = 820
 
     private var working: Session {
         let now = Date()
@@ -21,6 +23,32 @@ struct SessionPiecesShotsTests {
             state: .working, branch: "b", branches: [], mode: nil, pendingAsk: nil,
             usage: .init(input: 0, output: 0, costUsd: nil), error: nil, archived: false, createdAt: now,
             updatedAt: now)
+    }
+
+    /// `working` as it stands after it stopped: what it needs, or nil when it is ready.
+    private func stopped(
+        _ id: String, _ title: String, _ kind: Components.Schemas.Session.NeedsPayload.KindPayload?, _ text: String = ""
+    ) -> Session {
+        var session = working
+        (session.id, session.title, session.state) = (id, title, .waiting)
+        session.needs = kind.map { .init(kind: $0, text: text) }
+        return session
+    }
+
+    private var states: some View {
+        let limit = stopped(
+            "s3", "Write the mobile release notes", .blocked,
+            "Its account is at its usage limit. Send your message again on another account, or once the limit resets.")
+        return VStack(alignment: .leading, spacing: Space.s2) {
+            StateRows(needing: [
+                stopped("s2", "Gate the Go tests in CI", .question, "Where does the deploy run from?"), limit,
+                stopped("s4", "Audit the console’s forms", .failed, "agent executor error: model crashed: 0x7f"),
+            ])
+            StateRows(others: [working, stopped("s5", "Rewrite the agent guide", nil)])
+            ThreadNoteView(
+                note: .init(kind: .caution, text: "It stopped with an error.", detail: "429 RESOURCE_EXHAUSTED"),
+                session: limit, last: true)
+        }
     }
 
     private var pieces: some View {
@@ -38,23 +66,38 @@ struct SessionPiecesShotsTests {
                         .padding(.horizontal, Space.s2).padding(.vertical, Space.s2)
                 }
             }
-            .frame(height: 260)
+            .frame(height: 200)
+            states
         }
         .padding(Space.s4)
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func draw(_ name: String, width: CGFloat, night: Bool) async throws {
+    /// A model that knows `working` and the report it ended with, so the pull request sheet opens filled.
+    private func model() throws -> SessionsModel {
+        let stores = CoreStores()
+        stores.sessions.load([working])
+        let report = "Moved the deploy steps into one script.\\n\\nChecked: the rehearsal passes on staging."
+        let data = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\#(report)"}}"#
+        let row = #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"acp","data":\#(data)}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        stores.histories.load("s1", rows: [try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))])
+        return SessionsModel(stores: stores, defaults: Scratch().defaults, remembers: false) { nil }
+    }
+
+    private func draw(_ name: String, width: CGFloat, night: Bool, _ content: some View) async throws {
         // Over the wallpaper, as in the app: glass over nothing draws as a blank slab.
         let root = ZStack {
             WallpaperView(nil, theme: night ? .night : .day)
-            pieces
+            content
         }
-        .environment(SessionsModel(stores: CoreStores(), defaults: Scratch().defaults, remembers: false) { nil })
+        .environment(try model())
+        .environment(ProjectsModel(stores: CoreStores()) { nil })
         .coreTheme()
-        .frame(width: width, height: 520)
+        .frame(width: width, height: Self.height)
         let window = NSWindow(
-            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 520), styleMask: [.borderless],
+            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: Self.height), styleMask: [.borderless],
             backing: .buffered, defer: false)
         // Closed by the test, released by Swift: AppKit must not release it too.
         window.isReleasedWhenClosed = false
@@ -72,8 +115,27 @@ struct SessionPiecesShotsTests {
     @Test(.enabled(if: folder != nil)) func thePiecesDrawAtEachWidth() async throws {
         for night in [true, false] {
             for width: CGFloat in [640, 900, 1400] {
-                try await draw("session-pieces", width: width, night: night)
+                try await draw("session-pieces", width: width, night: night, pieces)
+                let sheet = PullRequestSheet(
+                    session: working, ask: PullRequestAsk(session: "s1", branch: "chore/deploy"))
+                try await draw("pull-request-sheet", width: width, night: night, sheet)
             }
+        }
+    }
+}
+
+/// Session rows as the sidebar draws them: under "Needs you", or under their project.
+private struct StateRows: View {
+    var needing: [Session] = []
+    var others: [Session] = []
+    @Namespace private var glide
+
+    var body: some View {
+        ForEach(needing + others) { session in
+            SessionRow(
+                session: session, inNeedsYou: needing.contains { $0.id == session.id }, projectName: "Lanterna",
+                selected: false, glide: glide
+            ) {}
         }
     }
 }

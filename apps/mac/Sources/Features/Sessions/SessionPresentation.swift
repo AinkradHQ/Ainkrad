@@ -2,30 +2,50 @@ import AinkradKit
 import AinkradUI
 import Foundation
 
-/// A session's state as people read it: one word and a tone, the tone never alone (`StateBadge`, the row's square).
-extension Components.Schemas.SessionState {
+/// Where a session stands, as people read it: the one source for every list, header, count, bell and alert. A
+/// session that still has something running is never "ready", and one that stopped short is never "to review"
+/// (2027-01-01 walk: a session running tests read "Ready", a failed one "Ready to review").
+enum SessionPhase: Equatable {
+    /// Something of it runs: a turn, or work its agent left running. It can be stopped.
+    case working
+    /// It asks: a permission or a plan is open, or its answer ended with a question.
+    case asks
+    /// It can't go on until something outside it changes: a limit, a login, a machine that restarted.
+    case blocked
+    /// Its agent or provider broke.
+    case failed
+    /// Nothing runs and nothing is open: its work waits for a look.
+    case ready
+    /// It ended.
+    case done
+
     var label: String {
         switch self {
-        case .starting: "Starting"
         case .working: "Working"
-        case .waiting: "Ready"
-        case .asking: "Needs you"
-        case .interrupted: "Interrupted"
-        case .ended: "Done"
-        case .failed: "Stopped with an error"
+        case .asks: "Needs you"
+        case .blocked: "Blocked"
+        case .failed: "Failed"
+        case .ready: "Ready"
+        case .done: "Done"
         }
     }
 
+    /// The tone, never alone: the label stands beside it (`StateBadge`, the row's square).
     var tone: Tone {
         switch self {
         case .working: .positive
-        case .asking, .interrupted: .caution
+        case .asks, .blocked: .caution
         case .failed: .critical
-        case .starting, .waiting: .accent
-        case .ended: .neutral
+        case .ready: .accent
+        case .done: .neutral
         }
     }
 
+    /// It waits on a person: the "Needs you" group and the bell hold it.
+    var needsYou: Bool { self == .asks || self == .blocked || self == .failed }
+}
+
+extension Components.Schemas.SessionState {
     /// The agent is on it: the row says what it is doing, the list counts it as working.
     var isRunning: Bool { self == .starting || self == .working }
 
@@ -37,8 +57,42 @@ extension Components.Schemas.SessionState {
 }
 
 extension Session {
-    /// It waits on a person: it asks something.
-    var needsYou: Bool { state == .asking }
+    var phase: SessionPhase {
+        switch state {
+        case .starting, .working: .working
+        case .asking: .asks
+        case .interrupted: .blocked
+        case .failed: .failed
+        case .ended: .done
+        case .waiting:
+            switch needs?.kind {
+            case .question: .asks
+            case .blocked: .blocked
+            case .failed: .failed
+            case nil: .ready
+            }
+        }
+    }
+
+    /// The phase in a word; a session that has not begun says "Starting".
+    var phaseLabel: String { state == .starting ? "Starting" : phase.label }
+
+    /// It waits on a person: it asks, is blocked, or failed. An archived one was put away.
+    var needsYou: Bool { archived != true && phase.needsYou }
+
+    /// What it needs, its kind apart from the line: ("Blocked", "Its account is at its usage limit…"). Nil unless
+    /// it needs you. An open permission or plan has no kind: its line already says what it wants.
+    var need: (kind: String?, line: String)? {
+        switch phase {
+        case .asks: (state == .asking ? nil : "Asks", askSummary ?? needs?.text ?? "Asks you something")
+        case .blocked: ("Blocked", needs?.text ?? error ?? "The machine restarted. Send a message to go on.")
+        case .failed: ("Failed", PlainError.sentence(needs?.text ?? error))
+        case .working, .ready, .done: nil
+        }
+    }
+
+    /// `need` as one line: "Blocked: its account is at its usage limit…".
+    var needLine: String? { need.map { need in need.kind.map { "\($0): \(need.line)" } ?? need.line } }
 
     /// What the open question is about, in a few words: "Wants to edit src/auth.ts". Nil when nothing is asked.
     var askSummary: String? {

@@ -164,7 +164,6 @@ private struct ThreadBlockView: View {
     let newest: Int?
     @Environment(SessionsModel.self) private var model
     @Environment(BrainModel.self) private var brain
-    @Environment(ProjectsModel.self) private var projects
 
     var body: some View {
         switch block {
@@ -199,42 +198,9 @@ private struct ThreadBlockView: View {
                 rows: rows, span: span, waited: waited,
                 live: rows.contains { $0.step?.status == .inProgress } || (last && session.state == .working),
                 waitingForYou: last && session.state == .asking)
-        case .note(_, let note):
-            switch note.kind {
-            case .quiet:
-                Text(note.text).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-            case .caution:
-                CoreNotice(symbol: "exclamationmark.triangle", title: note.text, tone: .caution)
-            case .critical:
-                CoreNotice(symbol: "xmark.octagon", title: note.text, text: note.detail ?? "", tone: .critical) {
-                    if let repo = emptyRepo(note) {
-                        Button("Create the First Commit") {
-                            Task {
-                                if await projects.createFirstCommit(in: repo, of: session.projectId) {
-                                    await model.retry()
-                                }
-                            }
-                        }
-                        .buttonStyle(CoreButtonStyle(.plain, size: .small))
-                        .help("Add a README as \(repo.name)’s first commit, then start this AI Session again")
-                    }
-                    // The mockup's main way on: a prominent Try again with its key (no ask is open when it stopped).
-                    Button("Try Again") { Task { await model.retry() } }
-                        .buttonStyle(CoreButtonStyle(.prominent, size: .small))
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .environment(\.coreKeycap, "⌘⏎")
-                        .help("Send your last message again; a session that failed to start begins again")
-                }
-            }
+        case .note(let id, let note):
+            ThreadNoteView(note: note, session: session, last: id == newest)
         }
-    }
-}
-
-extension ThreadBlockView {
-    /// The project's repo the session couldn't start in because nobody pushed to it, when the error names one.
-    fileprivate func emptyRepo(_ note: ThreadBlock.Note) -> Components.Schemas.ProjectRepo? {
-        guard let full = PlainError.emptyRepo(note.detail ?? note.text) else { return nil }
-        return model.stores.projects[session.projectId]?.repoList.first { Project.fullName($0.repoUrl) == full }
     }
 }
 

@@ -33,10 +33,10 @@ struct ProjectSessionsPage: View {
             }
             ForEach(list) { session in
                 WorkRow(title: session.title) {
-                    StatusDot(color: palette.tone(session.state.tone))
+                    StatusDot(color: palette.tone(session.phase.tone))
                 } sub: {
                     Text(
-                        [session.state.label, model.stores.agentName(session), session.branch].compactMap { $0 }
+                        [session.phaseLabel, model.stores.agentName(session), session.branch].compactMap { $0 }
                             .joined(separator: " · "))
                 } trailing: {
                     columns(session)
@@ -78,8 +78,8 @@ struct ProjectSessionsPage: View {
         switch filter {
         case .all: true
         case .needsYou: s.needsYou
-        case .working: s.state.isRunning
-        case .done: s.state.isOver || s.state == .failed || s.state == .waiting
+        case .working: s.phase == .working
+        case .done: s.phase == .done || s.phase == .ready
         }
     }
 }
@@ -230,7 +230,7 @@ struct ProjectBranchesPage: View {
 
     private func sub(_ item: Item, session: Session?) -> String {
         if let session {
-            return "\(session.state.label) · made by “\(session.title)” · \(model.stores.agentName(session))"
+            return "\(session.phaseLabel) · made by “\(session.title)” · \(model.stores.agentName(session))"
         }
         let last = BranchWords.line(session: nil, lastCommit: item.at)
         return "No AI Session · \(last.prefix(1).lowercased() + last.dropFirst())"
