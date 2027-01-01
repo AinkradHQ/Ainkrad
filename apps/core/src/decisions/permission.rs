@@ -1,6 +1,6 @@
 //! Whether a session's permission request is answered for the person. An edit that stays inside
-//! the session's folder can be. A command is only ever suggested, once they allowed the very same
-//! one a few times. Everything else waits. Nothing is answered unless they are away and the kind
+//! the session's folder can be. A command is only ever suggested, once they allowed its kind
+//! ([`shape`]) a few times. Everything else waits. Nothing is answered unless they are away and the kind
 //! acts, and a session they keep refusing, or one that took something in from outside its
 //! folder, is theirs alone from then on.
 
@@ -18,6 +18,8 @@ use crate::models::{Ask, Decision, Level, Session};
 use crate::session_state;
 use crate::session_updates;
 
+mod shape;
+
 /// The kind.
 pub const KIND: Kind = Kind {
     id: "ask.permission",
@@ -34,7 +36,7 @@ const ALLOW: &str = "allow";
 const WAIT: &str = "wait";
 const ANSWERS: [Answer; 2] = [Answer(ALLOW, "Allow once"), Answer(WAIT, "Wait for you")];
 
-/// Times the person allowed the very same command in a project before it is suggested.
+/// Times the person allowed a command of that kind in a project before it is suggested.
 const KNOWN: u32 = 3;
 /// Refusals in all after which a session's requests all wait for the person.
 const REFUSALS: usize = 20;
@@ -78,7 +80,11 @@ pub struct Facts {
     /// A command, as the agent wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     command: Option<String>,
-    /// How often the person allowed that very command in the project, and refused it.
+    /// Its kind ([`shape::of`]), when it has one: what the two counts go by. Without one they go
+    /// by the very same text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape: Option<String>,
+    /// How often the person allowed a command of that kind in the project, and refused one.
     allowed: u32,
     refused: u32,
     /// Why none of the session's requests is answered any more.
@@ -107,10 +113,19 @@ fn why_not(facts: &Facts) -> Option<String> {
         (None, Tool::Edit) if !facts.inside => {
             "It changes a file outside the session's folder, or one that runs by itself"
         }
-        (None, Tool::Command) if facts.refused > 0 => "You refused this command before",
+        (None, Tool::Command) if facts.refused > 0 => {
+            return Some(match &facts.shape {
+                Some(shape) => format!("You refused a `{shape}` command before"),
+                None => "You refused this command before".to_owned(),
+            });
+        }
         (None, Tool::Command) if facts.allowed < KNOWN => {
+            let what = match &facts.shape {
+                Some(shape) => format!("`{shape}` commands"),
+                None => "this command".to_owned(),
+            };
             return Some(format!(
-                "You allowed this command {} of {KNOWN} times",
+                "You allowed {what} {} of {KNOWN} times",
                 facts.allowed
             ));
         }
@@ -127,8 +142,9 @@ async fn facts(session: &Session, ask: &api::Ask) -> laravel::Result<Facts> {
         (_, Some(_)) => Tool::Command,
         _ => Tool::Other,
     };
+    let shape = command.and_then(shape::of);
     let (allowed, refused) = match command {
-        Some(command) => known(&session.project_id, command).await?,
+        Some(command) => known(&session.project_id, command, shape.as_deref()).await?,
         None => (0, 0),
     };
     Ok(Facts {
@@ -138,6 +154,7 @@ async fn facts(session: &Session, ask: &api::Ask) -> laravel::Result<Facts> {
         once: once(ask).is_some(),
         project: session.project_id.clone(),
         command: command.map(str::to_owned),
+        shape,
         allowed,
         refused,
         stopped: session.answers_stopped.clone(),
@@ -150,11 +167,12 @@ fn once(ask: &api::Ask) -> Option<&api::AskOption> {
         .find(|option| option.kind == "allow_once")
 }
 
-/// How often the person allowed and refused the very same `command` in `project`. A command
-/// that differs by one character is another command: nothing reads into it.
+/// How often the person allowed and refused a command of `command`'s kind in `project`: one of
+/// the same `shape`, or without one the very same text, where one character more is another
+/// command and nothing reads into it.
 // ponytail: reads the kind's whole record of the project; a column for the command when that
 // gets slow.
-async fn known(project: &str, command: &str) -> laravel::Result<(u32, u32)> {
+async fn known(project: &str, command: &str, shape: Option<&str>) -> laravel::Result<(u32, u32)> {
     #[derive(db::FromRow)]
     struct Known {
         allowed: i64,
@@ -165,7 +183,8 @@ async fn known(project: &str, command: &str) -> laravel::Result<(u32, u32)> {
         "SELECT count(*) FILTER (WHERE answer = {ALLOW}) AS allowed,
                 count(*) FILTER (WHERE answer = {WAIT}) AS refused
          FROM decisions
-         WHERE kind = {kind} AND facts->>'project' = {project} AND facts->>'command' = {command}"
+         WHERE kind = {kind} AND facts->>'project' = {project}
+           AND (facts->>'command' = {command} OR facts->>'shape' = {shape})"
     )
     .select_as::<Known>()
     .await?;
@@ -502,6 +521,7 @@ mod tests {
             once: true,
             project: "prj_1".into(),
             command: None,
+            shape: None,
             allowed: 0,
             refused: 0,
             stopped: None,
@@ -579,6 +599,15 @@ mod tests {
         assert_eq!(
             twice.candidates[0].rejected.as_deref(),
             Some("You allowed this command 2 of 3 times")
+        );
+        // A command with a kind is counted, and named, by it.
+        let kind = decide(&Facts {
+            shape: Some("gh run view --log".into()),
+            ..command(1, 0)
+        });
+        assert_eq!(
+            kind.candidates[0].rejected.as_deref(),
+            Some("You allowed `gh run view --log` commands 1 of 3 times")
         );
     }
 }
