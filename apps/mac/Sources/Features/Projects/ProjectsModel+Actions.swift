@@ -34,7 +34,7 @@ extension ProjectsModel {
 
     func run(_ undo: PageUndo, in project: String) async {
         switch undo {
-        case .takeBack(let session): await takeBack(session)
+        case .takeBack(let session, let failed): await takeBack(session, restoring: failed)
         case .restore(let branches): await restore(branches, in: project)
         }
     }
@@ -51,7 +51,8 @@ extension ProjectsModel {
     }
 
     /// Pulse's Try Again on a failed AI Session: a new one with the same agent, machine and last message (as AI
-    /// Sessions' Try Again does). Undo stops and archives the new one.
+    /// Sessions' Try Again does), and the failed one is put away: its card stayed with its Try Again button while the
+    /// retry ran, and the week counted both (2027-01-01 walk). Undo stops and archives the new one and brings it back.
     func tryAgain(_ id: String, item: String) async {
         guard let session = stores.sessions[id], let core, !starting else { return }
         // Busy from here on: loading the thread waits, and a second click must not start a second one.
@@ -70,7 +71,10 @@ extension ProjectsModel {
             let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             stores.sessions.upsert(again)
             highlight(again.id)
-            pulseDone(item, "Trying “\(session.title)” again", undo: .takeBack(session: again.id), open: again.id)
+            try await archive(id, true, on: core)
+            pulseDone(
+                item, "Trying “\(session.title)” again", undo: .takeBack(session: again.id, restoring: id),
+                open: again.id)
         } catch {
             showToast(ToastItem(error.line, kind: .error))
         }

@@ -42,8 +42,8 @@ struct PulseDone: Equatable, Identifiable {
 
 /// What Undo puts back after an action on the project page.
 enum PageUndo: Equatable {
-    /// Stops and archives an AI Session just started.
-    case takeBack(session: String)
+    /// Stops and archives an AI Session just started; `restoring` the failed one it replaced (Try Again).
+    case takeBack(session: String, restoring: String? = nil)
     /// Makes deleted branches again at their last commits.
     case restore([RestoreBranch])
 }
@@ -225,15 +225,22 @@ extension ProjectsModel {
         try? await stores.histories.open(id, using: core)
     }
 
-    /// Undo on the start toast: stops the session just started and archives it (Find still finds it).
-    func takeBack(_ session: String) async {
+    /// Undo on the start toast: stops the session just started and archives it (Find still finds it). After Try Again
+    /// the failed one it replaced comes back.
+    func takeBack(_ session: String, restoring failed: String? = nil) async {
         await send { core throws(CoreError) in
             _ = try await core.call { try await $0.cancelSession(path: .init(id: session)).accepted }
-            let archived = try await core.call {
-                try await $0.updateSession(path: .init(id: session), body: .json(.init(archived: true))).ok.body.json
-            }
-            stores.sessions.upsert(archived)
+            try await archive(session, true, on: core)
+            if let failed { try await archive(failed, false, on: core) }
         }
+    }
+
+    /// Puts a session away, or brings it back.
+    func archive(_ session: String, _ archived: Bool, on core: CoreConnection) async throws(CoreError) {
+        let updated = try await core.call {
+            try await $0.updateSession(path: .init(id: session), body: .json(.init(archived: archived))).ok.body.json
+        }
+        stores.sessions.upsert(updated)
     }
 
     // MARK: The ••• menu

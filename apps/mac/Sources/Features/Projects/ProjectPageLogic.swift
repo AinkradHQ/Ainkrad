@@ -9,6 +9,28 @@ typealias TimelineEvent = Components.Schemas.TimelineEvent
 extension RepoFacts {
     /// Nobody pushed to it: GitHub answered and it has no branch. AI Sessions and terminals can't start there.
     var isEmpty: Bool { fetchState == .ok && branches.isEmpty && lastCommit == nil }
+
+    /// Branches that got a commit this month, besides the default one. GitHub counts a month's commits on the default
+    /// branch only: a repo whose work is all on branches read "0 commits this month" on its busiest day (2027-01-01 walk).
+    func branchesWorkedOn(now: Date, calendar: Calendar = .current) -> Int {
+        let month = calendar.dateInterval(of: .month, for: now)?.start ?? now
+        let busy = branches.count { ($0.lastCommitAt ?? .distantPast) >= month }
+        return max(0, busy - (commitsThisMonth > 0 ? 1 : 0))
+    }
+}
+
+/// A month of work in words: "42 commits this month", "Work on 2 branches this month".
+enum MonthWords {
+    static func commits(_ count: Int) -> String { count == 1 ? "1 commit this month" : "\(count) commits this month" }
+
+    /// Nil when nothing was committed anywhere.
+    static func work(commits: Int, branches: Int) -> String? {
+        let onBranches = branches == 1 ? "1 branch" : "\(branches) branches"
+        if commits > 0 {
+            return branches > 0 ? "\(Self.commits(commits)) · work on \(onBranches)" : Self.commits(commits)
+        }
+        return branches > 0 ? "Work on \(onBranches) this month" : nil
+    }
 }
 
 /// The project page's rail (Ahmed, 2026-12-12, the mockup's `rail()`): Overview, the project's AI Sessions, its branches
@@ -178,7 +200,8 @@ struct ProjectHealth: Equatable {
         }
     }
 
-    /// One repo in a line: "42 commits this month · 2 open pull requests", or why it can't be fetched.
+    /// One repo in a line: "42 commits this month · 2 open pull requests", or why it can't be fetched. A repo where
+    /// nothing happened this month and nothing is open has no line: five "0 commits" lines said nothing to act on.
     struct RepoLine: Equatable {
         let repo: String
         let text: String
@@ -231,13 +254,15 @@ struct ProjectHealth: Equatable {
                 calendar.dateComponents([.day], from: calendar.startOfDay(for: $0.createdAt), to: today).day == 6 - i
             }
         }
-        repos = (facts?.repos ?? []).map { repo in
+        repos = (facts?.repos ?? []).compactMap { repo in
             guard repo.fetchState == .ok else { return RepoLine(repo: repo.repo, text: "Can't fetch", ok: false) }
-            let commits = repo.commitsThisMonth == 1 ? "1 commit" : "\(repo.commitsThisMonth) commits"
             let open = repo.openPullRequests.count
-            let prs =
-                open == 0 ? "no open pull requests" : open == 1 ? "1 open pull request" : "\(open) open pull requests"
-            return RepoLine(repo: repo.repo, text: "\(commits) this month · \(prs)", ok: true)
+            let parts = [
+                MonthWords.work(
+                    commits: repo.commitsThisMonth, branches: repo.branchesWorkedOn(now: now, calendar: calendar)),
+                open == 0 ? nil : open == 1 ? "1 open pull request" : "\(open) open pull requests",
+            ].compactMap { $0 }
+            return parts.isEmpty ? nil : RepoLine(repo: repo.repo, text: parts.joined(separator: " · "), ok: true)
         }
     }
 

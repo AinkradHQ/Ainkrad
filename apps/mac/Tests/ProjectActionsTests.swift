@@ -38,6 +38,35 @@ struct ProjectActionsTests {
         #expect(model.page.done.isEmpty)
     }
 
+    /// Try Again starts the work once more and puts the failed session away: its card, with its own Try Again, would
+    /// otherwise stay beside the retry, and the week would count both. Undo brings it back.
+    @Test func tryAgainPutsTheFailedSessionAway() async throws {
+        func json(_ id: String, _ state: String, archived: Bool) -> FakeCore.Reply {
+            .json(
+                id == "b" ? 201 : 200,
+                #"{"id":"\#(id)","project_id":"p1","runner_id":"r","agent":"claude","title":"Fix login","state":"\#(state)","branch":null,"mode":null,"usage":{"input":0,"output":0},"prompt":"Fix the login","archived":\#(archived),"created_at":"2027-01-01T00:00:00Z","updated_at":"2027-01-01T00:00:00Z"}"#
+            )
+        }
+        let core = FakeCore([
+            "/sessions": [json("b", "starting", archived: false)], "/sessions/a": [json("a", "failed", archived: true)],
+        ])
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let model = ProjectsModel(stores: CoreStores()) { connection }
+        model.showToast = { _ in }
+        model.open = "p1"
+        model.stores.sessions.load([
+            Session(
+                id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Fix login", state: .failed,
+                branch: nil, branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil),
+                error: "It stopped.", prompt: "Fix the login", archived: false, createdAt: at, updatedAt: at)
+        ])
+        await model.tryAgain("a", item: "failed:a")
+        #expect(model.stores.sessions["a"]?.archived == true)
+        #expect(model.stores.sessions["b"]?.state == .starting)
+        #expect(model.page.done.first?.undo == .takeBack(session: "b", restoring: "a"))
+    }
+
     @Test func aToastsUndoLeavesAnotherProjectsDoneRowAlone() {
         let (model, box) = model()
         model.open = "p1"

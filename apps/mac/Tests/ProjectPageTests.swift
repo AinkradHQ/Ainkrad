@@ -60,7 +60,27 @@ struct ProjectPageTests {
             offerCleanup: true)
         #expect(health.items.map(\.id) == ["fetch:web", "ask:a", "pr:api#7", "stale", "failed:b"])
         #expect(health.headline == "5 things want a look")
-        #expect(health.repos.map(\.text) == ["0 commits this month · 2 open pull requests", "Can't fetch"])
+        #expect(health.repos.map(\.text) == ["2 open pull requests", "Can't fetch"])
+    }
+
+    /// GitHub counts a month's commits on the default branch only: work still on its branches is said as that, and a
+    /// repo where nothing happened has no line.
+    @Test func aRepoLineSaysWhereTheMonthsWorkIs() {
+        var merged = repo("api", branches: [("main", 0, false), ("feat/a", 1, false), ("old", 80, false)])
+        merged.commitsThisMonth = 12
+        let facts = ProjectFacts(
+            repos: [
+                merged, repo("import", branches: [("main", 80, false), ("chore/import", 0, false)], prs: [(1, 0)]),
+                repo("quiet", branches: [("main", 80, false)]),
+            ], fetchedAt: now)
+        let health = ProjectHealth(project: atlas(), sessions: [], facts: facts, now: now, calendar: utc)
+        #expect(
+            health.repos.map(\.text) == [
+                "12 commits this month · work on 1 branch", "Work on 1 branch this month · 1 open pull request",
+            ])
+        #expect(health.repos.map(\.repo) == ["api", "import"])
+        #expect(FactsSummary(facts, now: now).month == "12 commits this month · work on 2 branches")
+        #expect(FactsSummary(ProjectFacts(repos: [], fetchedAt: now), now: now).month == "0 commits this month")
     }
 
     @Test func aQuietProjectIsCalmAndCountsItsWeek() {

@@ -120,10 +120,17 @@ struct FactsSummary: Equatable {
     let languages: [LanguageShare]
     let weekly: [Int]
     let commitsThisMonth: Int
+    /// Branches with a commit this month, besides each repo's default one.
+    let branchesThisMonth: Int
     let openPullRequests: Int
     let cantFetch: [String]
 
-    init(_ facts: Components.Schemas.ProjectFacts) {
+    /// The month under the card's sparkline: its commits, or the branches the work is still on.
+    var month: String {
+        MonthWords.work(commits: commitsThisMonth, branches: branchesThisMonth) ?? MonthWords.commits(0)
+    }
+
+    init(_ facts: Components.Schemas.ProjectFacts, now: Date = .now) {
         let ok = facts.repos.filter { $0.fetchState == .ok }
         var shares: [String: Double] = [:]
         for repo in ok {
@@ -139,6 +146,7 @@ struct FactsSummary: Equatable {
             }
         }
         commitsThisMonth = ok.reduce(0) { $0 + $1.commitsThisMonth }
+        branchesThisMonth = ok.reduce(0) { $0 + $1.branchesWorkedOn(now: now) }
         openPullRequests = ok.reduce(0) { $0 + $1.openPullRequests.count }
         cantFetch = facts.repos.filter { $0.fetchState == .cantFetch }.map(\.repo)
     }

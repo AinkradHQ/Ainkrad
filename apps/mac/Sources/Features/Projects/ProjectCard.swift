@@ -25,7 +25,7 @@ struct ProjectCard: View {
                     if let facts {
                         HStack(alignment: .bottom, spacing: Space.s4) {
                             LanguageBar(facts.languages)
-                            Sparkline(weekly: facts.weekly, caption: Self.commits(facts.commitsThisMonth))
+                            Sparkline(weekly: facts.weekly, caption: facts.month)
                         }
                         .padding(.top, Space.s3)
                     }
@@ -90,8 +90,6 @@ struct ProjectCard: View {
         .lineLimit(1)
         .padding(.top, Space.s1 / 2)
     }
-
-    static func commits(_ count: Int) -> String { count == 1 ? "1 commit this month" : "\(count) commits this month" }
 }
 
 /// The live lines over the art (the mockup's `.live`): needs you in amber, working in green, stopped in red; the title,
