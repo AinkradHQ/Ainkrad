@@ -91,7 +91,7 @@ struct SessionStart: View {
     }
 }
 
-/// "Orbit ▾ on a new branch from main, on studio-mac ▾ · online": where the next session runs, each part a dropdown.
+/// "Orbit ▾ starting from main ▾ on studio-mac ▾ · online": where the next session runs, each part a dropdown.
 private struct WhereLine: View {
     @Environment(SessionsModel.self) private var model
 
@@ -108,16 +108,10 @@ private struct WhereLine: View {
                     }
                 }
             }
-            // The agent makes its own branches from here. Without a stored branch, it starts from the repo's default one.
-            Group {
-                if let base = project?.defaultBranch {
-                    Text("starting from ") + Text(base).fontWeight(.semibold) + Text(", on")
-                } else {
-                    Text("starting from its default branch, on")
-                }
-            }
-            .coreFont(size: MacTextSize.detail)
-            .foregroundStyle(GlassInk.secondary)
+            // From the default branch the agent makes its own branches; on a picked one it goes on with that.
+            Text("starting from").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+            StartBranchPicker(project: project)
+            Text("on").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
             CoreQuietPicker(
                 symbol: "server.rack", title: pinned?.name ?? (runner == nil ? "No machine" : "any machine"),
                 help: "Pick the machine, or let Core pick one that's free"

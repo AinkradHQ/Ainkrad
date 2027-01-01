@@ -154,14 +154,13 @@ final class SessionsModel {
             projectId: project.id, agent: agent, prompt: prompt,
             attachments: attached.isEmpty ? nil : attached.map(\.payload), pasted: pasted.isEmpty ? nil : pasted,
             typed: marks.typed(in: prompt), runnerId: runner, branch: nil, mode: mode, model: model
-        ).withSettings(defaults).pinned(to: login)
+        ).withSettings(defaults).pinned(to: login).starting(on: draft.start(in: project))
         await send { core throws(CoreError) in
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(session)
             self.noteSent(prompt, with: attached, to: session.id)
             self.selection = session.id
-            self.draft.prompt = PromptDraft()
-            self.draft.attachments.removeAll(where: attached.contains)
+            self.draft.sent(attached)
             SessionAlerts.askOnce()
         }
     }

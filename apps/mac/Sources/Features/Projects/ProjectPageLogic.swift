@@ -114,9 +114,18 @@ struct StartFocus: Hashable, Sendable {
     func body(project: String, agent: String, runner: String?, prompt: String)
         -> Operations.CreateSession.Input.Body.JsonPayload
     {
-        .init(
-            projectId: project, agent: agent, prompt: prompt, runnerId: runner,
-            focus: repo.map { .init(repo: $0, branch: branch, pr: pr) })
+        Operations.CreateSession.Input.Body.JsonPayload(
+            projectId: project, agent: agent, prompt: prompt, runnerId: runner
+        ).starting(on: self)
+    }
+}
+
+extension Operations.CreateSession.Input.Body.JsonPayload {
+    /// The body with its focus: the repo, and the branch or pull request to go on with when there is one.
+    func starting(on focus: StartFocus?) -> Self {
+        var body = self
+        body.focus = focus.flatMap { focus in focus.repo.map { .init(repo: $0, branch: focus.branch, pr: focus.pr) } }
+        return body
     }
 }
 

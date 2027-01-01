@@ -14,6 +14,9 @@ struct SessionDraft {
     /// The images and files that go with the first prompt.
     var attachments: [Attachment] = []
     var project: String?
+    /// A branch or an open pull request of one of the project's repos to go on with; nil starts from each repo's
+    /// default branch, and the agent makes its own branches.
+    var start: StartFocus?
     /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?
     var agent: String?
@@ -25,6 +28,19 @@ struct SessionDraft {
     var account: String?
     /// Settings → AI Sessions' defaults, used for each choice left open; empty changes nothing.
     var preset = SessionPreset()
+
+    /// What it starts on, while that repo is one of `project`'s: a pick made for another project doesn't count.
+    func start(in project: Project) -> StartFocus? {
+        start.flatMap { start in project.repoList.contains { $0.name == start.repo } ? start : nil }
+    }
+
+    /// Its first prompt went out with `attached`: the words, those files and the start go; the rest stays for the
+    /// next one.
+    mutating func sent(_ attached: [Attachment]) {
+        prompt = PromptDraft()
+        attachments.removeAll(where: attached.contains)
+        start = nil
+    }
 
     /// The project it starts in: the one picked, else the one worked in last, else the first.
     func project(in stores: CoreStores) -> Project? {

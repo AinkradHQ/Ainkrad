@@ -275,6 +275,7 @@ struct AttachmentTests {
             SessionDetail()
         }
         .environment(model)
+        .environment(ProjectsModel(stores: CoreStores()) { nil })
         .environment(ShellModel(defaults: Scratch().defaults))
         .coreTheme()
         .frame(width: width, height: 700)

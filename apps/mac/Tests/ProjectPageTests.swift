@@ -114,6 +114,37 @@ struct ProjectPageTests {
         #expect(session("f", .waiting, hoursAgo: 1).checksLabel(now: now) == nil)
     }
 
+    /// New AI Session's "starting from" picker: each repo's open pull requests, then its branches; never the default
+    /// branch, never a pull request's branch twice, and one a live AI Session is on can't be picked.
+    @MainActor @Test func aNewSessionCanStartOnABranchOrAPullRequest() {
+        let facts = ProjectFacts(
+            repos: [
+                repo(
+                    "api", branches: [("main", 0, false), ("feat/a", 1, false), ("busy", 2, true), ("pr/7", 3, false)],
+                    prs: [(7, 1)]),
+                repo("web", branches: [("main", 0, false), ("fix/b", 1, false)]),
+            ], fetchedAt: now)
+        let choices = StartChoice.all(facts, project: atlas())
+        #expect(choices.map(\.title) == ["#7 PR 7", "feat/a", "busy", "fix/b"])
+        #expect(choices.map(\.note) == ["pr/7 · api", "api", "An AI Session is on it", "web"])
+        #expect(choices.map(\.enabled) == [true, true, false, true])
+        #expect(choices[0].focus == StartFocus(repo: "api", branch: "pr/7", pr: 7))
+        #expect(StartChoice.all(nil, project: atlas()).isEmpty)
+
+        // The pick goes out as the session's focus, and only for a project that has that repo.
+        var draft = SessionDraft()
+        draft.start = choices[3].focus
+        #expect(draft.start(in: atlas()) == StartFocus(repo: "web", branch: "fix/b"))
+        var other = atlas()
+        other.repos = other.repos?.filter { $0.name == "api" }
+        #expect(draft.start(in: other) == nil)
+        let body = Operations.CreateSession.Input.Body.JsonPayload(projectId: "p1", agent: "claude", prompt: "Go")
+        #expect(body.starting(on: draft.start).focus == .init(repo: "web", branch: "fix/b", pr: nil))
+        #expect(body.starting(on: nil).focus == nil)
+        draft.sent([])
+        #expect(draft.start == nil)
+    }
+
     @Test func aQuietProjectIsCalmAndCountsItsWeek() {
         var cheap = session("a", .ended, hoursAgo: 30)
         cheap.usage.costUsd = 0.5
