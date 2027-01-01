@@ -24,6 +24,31 @@ enum ModeKind: Equatable {
             self = .other
         }
     }
+
+    /// Its place in a menu: by how much it may do without asking.
+    var order: Int {
+        switch self {
+        case .plan: 0
+        case .read: 1
+        case .manual: 2
+        case .other: 3
+        case .edit: 4
+        case .auto: 5
+        case .bypass: 6
+        }
+    }
+
+    /// Our name for it; nil where only the agent's own name says what it is.
+    var word: String? {
+        switch self {
+        case .plan: "Plan"
+        case .manual: "Manual"
+        case .edit: "Accept edits"
+        case .auto: "Auto"
+        case .bypass: "Bypass permissions"
+        case .read, .other: nil
+        }
+    }
 }
 
 /// The icon for one of an agent's modes. The modes and their names come from the agent; only the picture is ours.

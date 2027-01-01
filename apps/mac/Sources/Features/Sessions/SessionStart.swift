@@ -113,7 +113,7 @@ private struct WhereLine: View {
             StartBranchPicker(project: project)
             Text("on").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
             CoreQuietPicker(
-                symbol: "server.rack", title: pinned?.name ?? (runner == nil ? "No machine" : "any machine"),
+                symbol: "server.rack", title: pinned?.name ?? (runner == nil ? "No machine" : "Any machine"),
                 help: "Pick the machine, or let Core pick one that's free"
             ) {
                 [
@@ -132,6 +132,8 @@ private struct WhereLine: View {
                 Text(runner.online ? "· " + (note(runner) ?? "online") : "· offline")
                     .coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.tertiary)
+            } else if let free = stores.slots(of: stores.runners.records.filter(\.online)) {
+                Text("· \(free)").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
             }
         }
         .lineLimit(1)
@@ -146,7 +148,7 @@ extension WhereLine {
         let stores = model.stores
         let accounts = stores.logins.records.map(LoginAccount.init)
         let ready = MachineFacts.agents(runner, accounts: accounts).filter(\.ready)
-        return ready.isEmpty ? "No agent ready" : stores.slots(of: runner)
+        return ready.isEmpty ? "No agent ready" : stores.slots(of: [runner])
     }
 }
 
@@ -159,7 +161,7 @@ private struct AgentPicker: View {
         let agents = model.draft.agents(in: stores)
         let current = model.draft.agent(in: stores)
         let name = agents.first(where: { $0.id == current })?.name ?? "No agent ready"
-        CoreQuietPicker(symbol: "sparkle", mark: current, title: name, help: "Pick the agent") {
+        CoreQuietPicker(symbol: "sparkle", mark: current, label: "Agent", title: name, help: "Pick the agent") {
             agents.map { agent in
                 CoreDropdownItem(
                     agent.name, id: agent.id, checked: agent.id == current,
@@ -183,7 +185,7 @@ private struct AccountPicker: View {
         if !accounts.isEmpty {
             let pinned = model.draft.loginID(in: stores)
             CoreQuietPicker(
-                symbol: "person.crop.circle", title: model.draft.accountTitle(in: stores),
+                symbol: "person.crop.circle", label: "Account", title: model.draft.accountTitle(in: stores),
                 help: "Pick the account it runs on"
             ) {
                 [
@@ -208,17 +210,14 @@ private struct ModePicker: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let modes = model.draft.modes(in: model.stores)
+        let modes = model.draft.modes(in: model.stores).map { MenuChoice(id: $0.id, name: $0.name) }
         if let first = modes.first {
             let current = modes.first { $0.id == model.draft.startMode(in: model.stores) } ?? first
             CoreQuietPicker(
-                symbol: ModeSymbol.of(current.id), title: current.name, help: "Pick how much it may do before it asks"
+                symbol: ModeSymbol.of(current.id), label: "Mode", title: ModeMenu.title(current, among: modes),
+                help: "Pick how much it may do before it asks"
             ) {
-                modes.map { mode in
-                    CoreDropdownItem(
-                        mode.name, id: mode.id, symbol: ModeSymbol.of(mode.id), checked: mode.id == current.id
-                    ) { model.draft.mode = mode.id }
-                }
+                ModeMenu.items(modes, current: current.id) { model.draft.mode = $0 }
             }
         } else {
             let stores = model.stores
@@ -233,11 +232,12 @@ private struct ModelPicker: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let models = model.draft.models(in: model.stores)
+        let models = model.draft.models(in: model.stores).map { MenuChoice(id: $0.id, name: $0.name) }
         if models.count > 1 {
             let current = models.first { $0.id == model.draft.startModel(in: model.stores) }
             CoreQuietPicker(
-                symbol: "cpu", title: current?.name ?? ModelChoice.standard.title,
+                symbol: "cpu", label: "Model",
+                title: current.map { ModelMenu.title($0.name) } ?? ModelChoice.standard.title,
                 help: "Pick the model it answers with"
             ) {
                 [
@@ -245,10 +245,10 @@ private struct ModelPicker: View {
                         ModelChoice.standard.title, id: "auto", checked: current == nil, note: ModelChoice.autoNote
                     ) { model.draft.model = "" }
                 ]
-                    + models.map { choice in
-                        CoreDropdownItem(choice.name, id: choice.id, checked: choice.id == current?.id) {
-                            model.draft.model = choice.id
-                        }
+                    + ModelMenu.rows(models, auto: true, keeping: current?.id).map { row in
+                        CoreDropdownItem(
+                            row.title, id: row.id, checked: row.id == current?.id, note: row.note, apart: row.apart
+                        ) { model.draft.model = row.id }
                     }
             }
         }

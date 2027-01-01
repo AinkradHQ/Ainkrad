@@ -112,13 +112,19 @@ struct SessionDraft {
 
     /// The agents it can start with now, as Core would allow: ready on the machine and with a usable account in Core
     /// (`MachineFacts.agents`). The pinned machine's, else the union over the online machines (Core picks one that has
-    /// the agent); with none online, those of the machine shown (a start is refused until one connects).
+    /// the agent); with none online, those of the machine shown (a start is refused until one connects). An agent
+    /// several machines have is the one that names its modes and models: with "Any machine" the first machine's
+    /// entry won, and when that one listed none the mode and model pickers were gone (2027-01-01 walk).
     func agents(in stores: CoreStores) -> [Components.Schemas.AgentInfo] {
         let accounts = stores.logins.records.map(LoginAccount.init)
         func ready(_ machines: [Runner]) -> [Components.Schemas.AgentInfo] {
+            let all = machines.flatMap { MachineFacts.agents($0, accounts: accounts).filter(\.ready) }
+            let says = { (agent: Components.Schemas.AgentInfo) in (agent.modes ?? []).count + (agent.models ?? []).count
+            }
             var seen = Set<String>()
-            return machines.flatMap { MachineFacts.agents($0, accounts: accounts).filter(\.ready) }
-                .filter { seen.insert($0.id).inserted }
+            return all.filter { seen.insert($0.id).inserted }.map { first in
+                all.filter { $0.id == first.id }.max { says($0) < says($1) } ?? first
+            }
         }
         let found = ready(pinned(in: stores).map { [$0] } ?? stores.runners.records.filter(\.online))
         return found.isEmpty ? ready(runner(in: stores).map { [$0] } ?? []) : found
