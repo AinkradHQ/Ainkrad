@@ -24,6 +24,7 @@ pub mod machine_here;
 pub mod machine_update;
 pub mod models;
 pub mod pairing;
+pub mod permission_rules;
 pub mod project_branches;
 pub mod project_facts;
 pub mod project_repos;

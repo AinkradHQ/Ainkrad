@@ -61,9 +61,13 @@ pub async fn ingest(
             // row after a missing one isn't stored: the ack says where the machine resends from. A
             // `gap` stands for the rows the machine dropped, `from` to `to`, and takes the seq `to`:
             // it fills the hole when it starts at or before the next seq.
-            for row in rows {
+            for mut row in rows {
                 if row.seq as i64 <= last {
                     continue;
+                }
+                // What the person can always allow is Core's to say, whatever a machine sends.
+                if let Update::Ask(ask) = &mut row.update {
+                    ask.always = permission::kind(ask);
                 }
                 let fills =
                     matches!(row.update, Update::Gap { from, .. } if from as i64 <= last + 1);

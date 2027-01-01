@@ -173,10 +173,25 @@ fn plans(mode: Option<&str>) -> bool {
     mode.is_some_and(|mode| mode.to_lowercase().contains("plan"))
 }
 
-fn once(ask: &api::Ask) -> Option<&api::AskOption> {
+/// The option that allows `ask` just once, when its agent offers one.
+pub fn once(ask: &api::Ask) -> Option<&api::AskOption> {
     ask.options
         .iter()
         .find(|option| option.kind == "allow_once")
+}
+
+/// The kind of `ask`'s command, when the person can always allow it
+/// ([`crate::permission_rules`]): one plain command ([`shape`]) that its machine says runs
+/// inside the session's folder.
+pub fn kind(ask: &api::Ask) -> Option<String> {
+    let call = &ask.tool_call;
+    let command = (call["rawInput"]["command"].as_str()).filter(|_| call["kind"] == "execute")?;
+    shape::of(command).filter(|_| ask.runs_inside)
+}
+
+/// Whether `kind` reads as a command's kind: what [`kind`] gives for it is itself.
+pub fn is_kind(kind: &str) -> bool {
+    shape::of(kind).as_deref() == Some(kind)
 }
 
 /// How often the person allowed and refused a command of `command`'s kind in `project`: one of
@@ -426,7 +441,7 @@ pub async fn confirmed(decision: &Decision) {
             return Ok(());
         };
         if let Some((ask_id, option_id)) = option_for(&session, decision, chosen) {
-            crate::session_actions::reply(session, ask_id, option_id).await?;
+            crate::session_actions::reply(session, ask_id, option_id, None).await?;
         }
         refused_too_often(subject).await
     };

@@ -24,6 +24,7 @@ pub mod lore_pages;
 pub mod lore_settings;
 pub mod me;
 pub mod pair;
+pub mod permission_rules;
 pub mod project_page;
 pub mod project_repos;
 pub mod projects;

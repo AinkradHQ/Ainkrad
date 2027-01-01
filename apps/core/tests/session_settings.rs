@@ -172,7 +172,8 @@ async fn allowed_tool_kinds_are_answered_at_once_and_others_still_ask(app: Appli
         Down::SessionAnswer {
             session_id: id.clone().into(),
             ask_id: "a1".into(),
-            option_id: "yes".into()
+            option_id: "yes".into(),
+            rule: None,
         }
     );
     let shown = app

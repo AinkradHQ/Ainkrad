@@ -7,8 +7,8 @@ use crate::http::handlers::{
     autonomy, backups, brain_memories, brain_record, brain_suggestions, brain_writer,
     decider_tests, deciders, decision_answers, decision_kinds, decisions, devices, events, github,
     health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
-    lore_settings, me, pair, project_page, project_repos, projects, runners, session_actions,
-    session_history, session_pulls, sessions, ssh_keys, terminals, updates,
+    lore_settings, me, pair, permission_rules, project_page, project_repos, projects, runners,
+    session_actions, session_history, session_pulls, sessions, ssh_keys, terminals, updates,
 };
 use crate::http::middleware::ai_session;
 
@@ -60,6 +60,9 @@ pub fn routes(route: &mut Router) {
             route.patch("/autonomy", autonomy::update);
             route.get("/decision-kinds", decision_kinds::index);
             route.patch("/decision-kinds/{id}", decision_kinds::update);
+            route.get("/permission-rules", permission_rules::index);
+            route.post("/permission-rules", permission_rules::store);
+            route.delete("/permission-rules/{id}", permission_rules::destroy);
             route.get("/deciders", deciders::index);
             route.post("/deciders", deciders::store);
             route.put("/deciders/{id}", deciders::update);
