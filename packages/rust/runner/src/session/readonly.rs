@@ -1,14 +1,17 @@
-//! Which permission asks are only looking: those are allowed without asking the person, even in
-//! Manual mode. Anything unclear still asks, and so does a look outside the session's worktree.
+//! Which permission asks are only looking: those are allowed without asking the person, in every
+//! mode. Anything unclear still asks, and so does a look outside the session's worktree.
 //! And which only edit files inside it: Core may answer those for a person who is away.
 
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
+mod command;
+
 /// Whether the step in a `session/request_permission` only reads inside `root` (the session's
 /// worktree): a read or search step whose paths are all in it, or a shell command made only of
-/// read-only programs, with no redirection or substitution, whose paths are all in it.
+/// read-only programs, with no redirection or substitution, whose paths are all in it. Asking
+/// GitHub (`gh pr view`) counts as looking too.
 pub(super) fn only_reads(tool_call: &Value, root: &str) -> bool {
     let root = Path::new(root);
     let input = &tool_call["rawInput"];
@@ -32,7 +35,7 @@ pub(super) fn only_reads(tool_call: &Value, root: &str) -> bool {
             inside(cwd, root, root)
                 && input["command"]
                     .as_str()
-                    .is_some_and(|command| command_only_reads(command, root, root.join(cwd)))
+                    .is_some_and(|command| command::only_reads(command, root, root.join(cwd)))
         }
         _ => false,
     }
@@ -226,64 +229,6 @@ fn runs_by_itself(name: &str) -> bool {
         || ENDS.iter().any(|end| name.ends_with(end))
 }
 
-/// `git status && ls -la | grep x`: every part a read-only program, every path in `root`.
-fn command_only_reads(command: &str, root: &Path, cwd: PathBuf) -> bool {
-    // ponytail: a short allow-list; anything it doesn't know asks, as before.
-    // Dropping errors is the one redirection that writes nothing.
-    let command = command.replace("2>/dev/null", "");
-    // Redirection, substitution, brace expansion and escapes make the shell read a path the words
-    // don't show (`cat </etc/x`, `cat {/etc/x,y}`, `cat \/etc/x`).
-    if command.contains(['>', '<', '`', '$', '{', '\\', '\n']) {
-        return false;
-    }
-    // Where each part may run: a `cd` might fail, or run in a pipe's subshell, so the folders
-    // before it stay possible too.
-    let mut cwds = vec![cwd];
-    for part in command.split(['|', ';', '&']).map(str::trim) {
-        let words: Vec<&str> = part
-            .split_whitespace()
-            .map(|word| word.trim_matches(['\'', '"']))
-            .collect();
-        match words.as_slice() {
-            [] => {}
-            // `cd -` goes back to where the shell was before: unknown here.
-            ["cd", to] if !to.starts_with('-') => {
-                if !cwds.iter().all(|cwd| inside(to, root, cwd)) {
-                    return false;
-                }
-                let moved: Vec<PathBuf> = cwds.iter().map(|cwd| cwd.join(to)).collect();
-                cwds.extend(moved);
-                cwds.sort();
-                cwds.dedup();
-                // ponytail: many `cd`s ask instead of tracking every folder they could leave.
-                if cwds.len() > 16 {
-                    return false;
-                }
-            }
-            [program, args @ ..] => {
-                let reads_inside =
-                    |cwd: &PathBuf| args.iter().all(|arg| arg_inside(arg, root, cwd));
-                if !part_only_reads(program, args) || !cwds.iter().all(reads_inside) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
-/// An argument as a path: a flag's `=value`, or the word itself. A flag with a path glued on
-/// (`-f/etc/x`) asks.
-fn arg_inside(arg: &str, root: &Path, cwd: &Path) -> bool {
-    match arg.strip_prefix('-') {
-        Some(flag) => match flag.split_once('=') {
-            Some((_, value)) => inside(value, root, cwd),
-            None => !flag.contains(['/', '~']),
-        },
-        None => inside(arg, root, cwd),
-    }
-}
-
 /// Whether `path`, read from `cwd`, stays in `root`: never `~`, no `..` out of it, and, when it
 /// exists, no symlink out of it either.
 fn inside(path: &str, root: &Path, cwd: &Path) -> bool {
@@ -309,28 +254,6 @@ fn inside(path: &str, root: &Path, cwd: &Path) -> bool {
             .is_none_or(|real| real.starts_with(&real_root))
 }
 
-fn part_only_reads(program: &str, args: &[&str]) -> bool {
-    // Flags that make a looking program write a file or run another one.
-    let writes = |flags: &[&str]| {
-        args.iter()
-            .any(|arg| flags.iter().any(|flag| arg.starts_with(flag)))
-    };
-    match program {
-        "pwd" | "ls" | "cat" | "head" | "tail" | "wc" | "grep" | "file" | "stat" | "du"
-        | "which" | "echo" | "basename" | "dirname" | "true" => true,
-        "rg" => !writes(&["--pre"]),
-        "sort" => !writes(&["-o", "--output", "--compress-program"]),
-        "find" => !writes(&["-exec", "-ok", "-delete", "-fprint", "-fls"]),
-        "git" => {
-            matches!(
-                args.first().copied(),
-                Some("status" | "log" | "diff" | "show" | "ls-files" | "rev-parse" | "blame")
-            ) && !writes(&["--output", "--ext-diff", "-o"])
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{edits_inside, only_reads};
@@ -353,6 +276,27 @@ mod tests {
             "grep -rn shout . | wc -l",
             "find . -name '*.py'",
             "cd ainkrad-sandbox && git status --short | head; ls; cat AGENTS.md 2>/dev/null || true",
+            "git log --oneline -5 2>&1 | head -3",
+            "git log --format='%an <%ae>' | sort | uniq -c",
+            "grep -E 'shout|greet' src/greet.py",
+            "sed -n '1,40p' src/greet.py",
+            "git branch -a",
+            "git ls-tree -r HEAD --name-only",
+            "git -C ainkrad-sandbox log --oneline main..HEAD",
+            "git --no-pager show HEAD:src/greet.py",
+            "git remote -v",
+            "git stash list",
+            "git fetch origin fix/login",
+            // Behind the output filter `rtk`.
+            "rtk git log --oneline -5",
+            "rtk read src/greet.py",
+            "rtk proxy ls -la",
+            "rtk grep -rn shout .",
+            // GitHub, asked and not told.
+            "gh pr view 12 --json title,body",
+            "rtk gh pr diff 12",
+            "gh run view 99 --log 2>&1 | head -50",
+            "gh api /repos/o/r/pulls/1/comments --paginate",
         ] {
             assert!(only_reads(&shell(reads), ROOT), "{reads} only reads");
         }
@@ -372,6 +316,29 @@ mod tests {
             "sort --compress-program=sh x",
             "rg --pre sh x",
             "find . -fprint0 x",
+            "cat 'a",
+            "tree -o out",
+            "uniq a b",
+            "sed -i s/a/b/ x",
+            "sed -n '1,5w out' x",
+            "git branch new",
+            "git tag v1",
+            "git stash",
+            "git remote add x y",
+            "git -c core.fsmonitor=x status",
+            "git grep -Oless x",
+            "git fetch origin main:main",
+            "git fetch https://example.com/x.git",
+            "git -C ainkrad-sandbox diff --no-index a b",
+            "rtk run rm -rf x",
+            "rtk env",
+            "rtk proxy rm x",
+            "gh pr merge 12",
+            "gh pr view 12 --web",
+            "gh api -X DELETE repos/o/r",
+            "gh api repos/o/r/issues -f title=x",
+            "gh api graphql -f query=x",
+            "gh auth token",
         ] {
             assert!(!only_reads(&shell(changes), ROOT), "{changes} asks");
         }
@@ -398,6 +365,11 @@ mod tests {
             "cat </etc/passwd",
             "cat {/etc/passwd,x}",
             r"cat \/etc/passwd",
+            "rtk read ~/.ssh/id_rsa",
+            "rtk read /etc/passwd",
+            "git -C /tmp log",
+            "grep -E 'a|b' /etc/passwd",
+            "cat '../ses_2/a.rs'",
         ] {
             assert!(!only_reads(&shell(outside), ROOT), "{outside} asks");
         }
