@@ -91,6 +91,15 @@ struct SessionThreadTests {
             )
         ])
         #expect(search.steps.map(StepText.title) == ["Loaded a tool"])
+        // The agent's own plan file is "the plan", not a path in the person's home folder.
+        let file = "/Users/ada/.claude/plans/quiet-harbor.md"
+        let plan = try timeline([
+            (
+                0, "acp",
+                #"{"sessionUpdate":"tool_call","toolCallId":"p","title":"Write \#(file)","kind":"edit","status":"completed","locations":[{"path":"\#(file)"}]}"#
+            )
+        ])
+        #expect(plan.steps.map(StepText.title) == ["Wrote the plan"])
     }
 
     /// An answer of only whitespace between a thought and its step isn't a block, so the card stays whole.

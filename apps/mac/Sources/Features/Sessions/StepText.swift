@@ -22,6 +22,11 @@ enum StepText {
         if let tool = tool(step.title) { return tool }
         // Claude loading one of its own tools before using it (its todo tool, 2026-12-26).
         if step.title == "ToolSearch" { return "Loaded a tool" }
+        // Claude Code keeps the plan it writes in a file of its own, under the person's home folder: the row showed
+        // that whole path, as if it had written into their files (2027-01-01 walk).
+        if step.kind == .edit, step.paths.contains(where: { $0.contains("/.claude/plans/") }) {
+            return "Wrote the plan"
+        }
         // Antigravity names a file step "File README.md": the kind's verb says more.
         let named = step.title.hasPrefix("File ") && file(step) != nil
         let bare = step.kind != .execute && !step.title.contains(" ") && step.title == step.title.lowercased()
