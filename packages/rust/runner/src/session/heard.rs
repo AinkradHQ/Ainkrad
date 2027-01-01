@@ -3,12 +3,47 @@
 
 use ainkrad_protocol::api::{Ask, AskOption, SessionState, Update};
 use ainkrad_protocol::ids::LoginId;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use super::{Command, Heard, Session, Stop, readonly, relative};
 
+/// A provider's error as the Antigravity CLI words it: "agent executor error: generating and
+/// executing: Error 429, Message: You exceeded your current quota…, Status: RESOURCE_EXHAUSTED…".
+#[allow(
+    clippy::expect_used,
+    reason = "a constant pattern; the test below compiles it"
+)]
+static PROVIDER_ERROR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\A\s*(?:[^\n:]{1,40}: ){0,3}Error [45]\d\d, Message: ").expect("a valid pattern")
+});
+
+/// How much of a turn's words is kept to tell an error from an answer.
+const SAID: usize = 4096;
+
 impl Session {
+    /// The Core account the agent runs on, when it has one.
+    fn login_id(&self) -> Option<LoginId> {
+        (self.written.as_ref())
+            .and_then(crate::logins::Written::id)
+            .map(|id| LoginId::from(id.to_owned()))
+    }
+
+    /// A prompt the agent answered with nothing but its provider's error, ending the turn as if it
+    /// had worked: a refusal like any other. The Antigravity CLI does this on a 429, so its account
+    /// stayed "Ready" and the session was filed as done (2027-01-01 walk).
+    pub(super) fn refused_in_words(&mut self, result: Value) -> Result<Value, Stop> {
+        match (self.said.take()).filter(|said| PROVIDER_ERROR.is_match(said)) {
+            Some(error) => Err(Stop::Refused {
+                error,
+                login: self.login_id(),
+            }),
+            None => Ok(result),
+        }
+    }
+
     /// Sends a request and waits for its answer, taking everything else on the way.
     pub(super) async fn call(&mut self, method: &str, params: Value) -> Result<Value, Stop> {
         let id = self
@@ -32,9 +67,7 @@ impl Session {
                         Some(data) if !data.is_null() => format!("{said} {data}"),
                         _ => said.to_owned(),
                     };
-                    let login = (self.written.as_ref())
-                        .and_then(crate::logins::Written::id)
-                        .map(|id| LoginId::from(id.to_owned()));
+                    let login = self.login_id();
                     return Err(match method {
                         "session/prompt" => Stop::Refused { error: said, login },
                         "session/new" | "session/load" => Stop::Refused {
@@ -122,6 +155,18 @@ impl Session {
                 let mut update = msg["params"]["update"].clone();
                 if own_step(&update, &self.login_folder, &mut self.hidden) {
                     return;
+                }
+                match update["sessionUpdate"].as_str() {
+                    Some("agent_message_chunk") => {
+                        let text = update["content"]["text"].as_str();
+                        if let Some((said, text)) = self.said.as_mut().zip(text)
+                            && said.len() < SAID
+                        {
+                            said.push_str(text);
+                        }
+                    }
+                    Some("tool_call") => self.said = None,
+                    _ => {}
                 }
                 name_own_tool(&mut update);
                 self.redactor.json(&mut update);
@@ -301,5 +346,28 @@ mod own_step_tests {
             named("MCP Tool open_ticket"),
             "MCP Tool open_ticket (other)"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PROVIDER_ERROR;
+
+    #[test]
+    fn a_provider_error_is_told_from_an_answer() {
+        for error in [
+            "Error 429, Message: You exceeded your current quota, Status: RESOURCE_EXHAUSTED",
+            "agent executor error: generating and executing: Error 429, Message: You exceeded…",
+            "\nError 503, Message: The model is overloaded., Status: UNAVAILABLE",
+        ] {
+            assert!(PROVIDER_ERROR.is_match(error), "{error}");
+        }
+        for answer in [
+            "The API answers Error 429, Message: … when the quota is used up.",
+            "I fixed the retry: on `Error 429, Message: …` the client now waits.",
+            "Done.\nError 429, Message: was the cause.",
+        ] {
+            assert!(!PROVIDER_ERROR.is_match(answer), "{answer}");
+        }
     }
 }

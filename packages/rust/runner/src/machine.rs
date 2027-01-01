@@ -73,6 +73,7 @@ pub fn run(state: &State) -> Result<()> {
             sessions: outbox.marks(),
             slots: Some(said.load(Ordering::SeqCst)),
             memory_mb,
+            tools: Some(tools::found()),
             terminals: running.marks(),
             api: Some(ainkrad_protocol::API),
             update: crate::self_update::state(),
@@ -99,10 +100,17 @@ pub fn run(state: &State) -> Result<()> {
             }
             let mut every = tokio::time::interval(Duration::from_secs(600));
             every.tick().await;
+            let mut had = tools::found();
             loop {
                 every.tick().await;
                 let since = latest.installs();
                 latest.checked(agents::probe_all(&probed, &dir).await, since);
+                // A tool installed since (`gh`) is said without a restart.
+                let now = tools::found();
+                if now != had {
+                    had = now;
+                    let _ = tell.send(said_hello()).await;
+                }
             }
         });
         let frames = Frames {
@@ -362,6 +370,7 @@ mod tests {
                 sessions: vec![],
                 slots: Some(said.load(Ordering::SeqCst)),
                 memory_mb: None,
+                tools: None,
                 terminals: vec![],
                 api: None,
                 update: None,

@@ -47,6 +47,11 @@ pub enum Up {
         /// Its memory in MB; older machines leave it out. A small machine makes AI Sessions slow.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         memory_mb: Option<u64>,
+        /// The command-line tools an AI Session finds on its `PATH` there, of the ones the machine
+        /// looks for (`git`, `gh`); older machines leave it out. One that lacks `gh` opens no pull
+        /// request and reads no CI.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools: Option<Vec<String>>,
         /// The terminals it runs; Core ends the ones it doesn't list (machine restarted).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         terminals: Vec<term::Mark>,

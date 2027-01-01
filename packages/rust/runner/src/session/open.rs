@@ -117,6 +117,7 @@ impl Session {
             root: format!("{}/", work.display()),
             written: applied.written,
             switch: None,
+            said: None,
             notes: None,
             brief: None,
         };

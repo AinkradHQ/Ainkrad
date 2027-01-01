@@ -332,6 +332,9 @@ struct Session {
     written: Option<crate::logins::Written>,
     /// The account to run on from the next turn.
     switch: Option<Login>,
+    /// The agent's words in the turn that runs, while words are all it gave: `None` once it used a
+    /// tool, and between turns.
+    said: Option<String>,
     /// The notes tools' token file, removed when the agent goes.
     notes: Option<crate::mcp::TokenFile>,
     /// What the Brain tells the agent, until its next prompt carries it: once per agent session.
@@ -384,7 +387,9 @@ impl Session {
                 blocks.insert(0, json!({ "type": "text", "text": brief }));
             }
             let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
-            let result = match self.call("session/prompt", prompt).await {
+            self.said = Some(String::new());
+            let answered = self.call("session/prompt", prompt).await;
+            let result = match answered.and_then(|result| self.refused_in_words(result)) {
                 Ok(result) => result,
                 // A usage limit or a rejected login: Core may move the session to another account.
                 Err(Stop::Refused { error, login }) => {

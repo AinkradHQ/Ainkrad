@@ -294,6 +294,10 @@ pub struct Runner {
     /// Its memory in MB, from its last hello.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
+    /// The tools it found on its `PATH`, of the ones it looks for (`git`, `gh`), from its last
+    /// hello; older machines leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
     /// Its API is older than Core's: it gets no new AI Sessions until it updates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outdated: bool,

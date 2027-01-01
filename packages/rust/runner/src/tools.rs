@@ -145,6 +145,18 @@ pub fn path() -> String {
     }
 }
 
+/// The command-line tools an AI Session reaches for that are on an agent's `PATH` here, of the ones
+/// looked for. Core shows what a machine lacks: without `gh` every pull request and CI read there
+/// ended in `gh: not found`, and nothing said so before a session tried (2027-01-01 walk).
+pub fn found() -> Vec<String> {
+    let path = path();
+    ["git", "gh"]
+        .into_iter()
+        .filter(|tool| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file()))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn with_tools(tools: &Path, inherited: &str) -> String {
     let own = [
         tools.join("bin"),

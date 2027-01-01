@@ -71,6 +71,11 @@ token=$(awk -v o="$owner" '$1 == o {{ print $2 }}' "$dir/owners" 2>/dev/null)
 set -f; IFS=:; path=
 for d in $PATH; do [ "$d" = "$dir/bin" ] || path=${{path:+$path:}}$d; done
 unset IFS; PATH=$path
+command -v gh >/dev/null 2>&1 || {{
+  echo "gh isn't installed on this machine, so nothing here can reach GitHub's pull requests or CI." >&2
+  echo "Install it there (macOS: brew install gh; Debian or Ubuntu: sudo apt install gh), then try again." >&2
+  exit 127
+}}
 exec gh "$@"
 "#
     )
@@ -376,6 +381,25 @@ mod tests {
         assert_eq!(
             gh(&["auth", "status"]).split(' ').next(),
             Some("gho_secret")
+        );
+        // A machine without the real `gh`: the wrapper says so, with how to install it.
+        let only = root.path().join("only");
+        fs::create_dir_all(&only).unwrap();
+        for tool in ["sed", "tr", "awk"] {
+            let at = ["/usr/bin", "/bin"].map(|dir| Path::new(dir).join(tool));
+            let at = at.iter().find(|at| at.exists()).unwrap();
+            std::os::unix::fs::symlink(at, only.join(tool)).unwrap();
+        }
+        let missing = std::process::Command::new("gh")
+            .args(["pr", "list", "-R", "acme/api"])
+            .env("PATH", format!("{path}:{}", only.display()))
+            .output()
+            .unwrap();
+        assert_eq!(missing.status.code(), Some(127));
+        let said = String::from_utf8(missing.stderr).unwrap();
+        assert!(
+            said.contains("gh isn't installed on this machine"),
+            "{said}"
         );
 
         // A resumed session keeps it; a start without GitHub removes it.

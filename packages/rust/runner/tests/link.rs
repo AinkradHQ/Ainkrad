@@ -70,6 +70,7 @@ fn hello() -> Up {
         sessions: vec![],
         slots: Some(4),
         memory_mb: None,
+        tools: None,
         terminals: vec![],
         api: None,
         update: None,
