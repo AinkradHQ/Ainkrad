@@ -71,12 +71,18 @@ public struct SessionTimeline: Equatable, Sendable {
         return unquoted.split(whereSeparator: { "&|;\n".contains($0) }).contains { part in
             var words = part.split(whereSeparator: \.isWhitespace)[...]
             guard words.popFirst() == "git" else { return false }
-            while let word = words.first, word.hasPrefix("-") {
-                words.removeFirst()
-                if word == "-C" || word == "-c" { words = words.dropFirst() }
-            }
-            return words.first == "commit"
+            return gitCommand(words).first == "commit"
         }
+    }
+
+    /// The words after `git`'s own options (`-C dir`, `-c key=value`, `--no-pager`): its command and arguments.
+    public static func gitCommand<Word: StringProtocol>(_ words: ArraySlice<Word>) -> ArraySlice<Word> {
+        var words = words
+        while let word = words.first, word.hasPrefix("-") {
+            words = words.dropFirst()
+            if word == "-C" || word == "-c" { words = words.dropFirst() }
+        }
+        return words
     }
 
     /// Every row applied, by seq, so a late row can be put in its place.
@@ -220,6 +226,8 @@ public struct SessionTimeline: Equatable, Sendable {
         if let diffs = fields.diffs { step.diffs = diffs }
         if let output = fields.output { step.output = output }
         if let command = fields.command { step.command = command }
+        if let purpose = fields.purpose { step.purpose = purpose }
+        if let input = fields.input { step.input = input }
         if index < items.count {
             items[index].content = .step(step)
             items[index].updatedAt = at

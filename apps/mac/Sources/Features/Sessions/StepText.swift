@@ -16,28 +16,172 @@ enum StepText {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
-    /// The agent's title, or the kind's verb and the file when it sent none, or only its tool's bare name ("read",
-    /// "glob": OpenCode's).
+    /// The step in one plain sentence, for every agent: the agent's own description when it sends one, else what
+    /// the command or the file says, else its title. The thread and Projects both show this.
     static func title(_ step: SessionTimeline.Step) -> String {
         if let tool = tool(step.title) { return tool }
-        // Claude loading one of its own tools before using it (its todo tool, 2026-12-26).
-        if step.title == "ToolSearch" { return "Loaded a tool" }
         // Claude Code keeps the plan it writes in a file of its own, under the person's home folder: the row showed
         // that whole path, as if it had written into their files (2027-01-01 walk).
         if step.kind == .edit, step.paths.contains(where: { $0.contains("/.claude/plans/") }) {
             return "Wrote the plan"
         }
+        if step.kind == .other, let said = ownTool(step) { return said }
         // Antigravity names a file step "File README.md": the kind's verb says more.
         let named = step.title.hasPrefix("File ") && file(step) != nil
-        let bare = step.kind != .execute && !step.title.contains(" ") && step.title == step.title.lowercased()
-        // A row shows one line: a script's lines read as `a; b`, not just `a` (2026-12-26 live pass).
-        guard step.title.isEmpty || bare || named else {
-            guard step.kind == .execute, step.title.contains("\n") else { return step.title }
-            return step.title.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }.joined(separator: "; ")
+        // A tool's own name, `read` or `NotebookEdit`, says less than the kind and the file.
+        let bare =
+            !step.title.contains(" ") && step.title == step.title.lowercased()
+            || step.kind != .execute && step.title.wholeMatch(of: toolName) != nil
+        switch step.kind {
+        case .execute:
+            return purpose(step) ?? reading(step)?.sentence ?? verb(.execute)
+        case .edit:
+            if let file = file(step) { return "Changed \(file)" }
+            return step.title.isEmpty || bare ? "Changed a file" : step.title
+        case .read:
+            // Claude Code calls it "Read File" until it says which.
+            if step.title.isEmpty || bare || named || step.title == "Read File" {
+                return "Read \(file(step) ?? "a file")"
+            }
+        case .search:
+            if step.title.isEmpty || bare { return "Searched files" }
+            // Claude Code titles its searches as commands: `grep "name" src`, "Find `**/*.ts`".
+            if step.title.hasPrefix("Find ") { return "Looked for files" }
+            let command = step.title.hasPrefix("grep ") || step.title.hasPrefix("rg ")
+            return CommandReading.of(step.title)?.sentence ?? (command ? "Searched the code" : step.title)
+        case .fetch:
+            if step.title.contains("://") { return "Read a web page" }
+            if step.title.hasPrefix("\"") { return "Searched the web" }
+        default: break
         }
+        guard step.title.isEmpty || bare || named else { return step.title }
         if let file = file(step) { return "\(verb(step.kind)) \(file)" }
-        return step.kind == .search ? "Searched files" : verb(step.kind)
+        return verb(step.kind)
+    }
+
+    /// What a command step does, read from its words; nil for another kind, or when they don't tell.
+    static func reading(_ step: SessionTimeline.Step) -> CommandReading? {
+        step.kind == .execute ? CommandReading.of(step.command ?? step.title) : nil
+    }
+
+    /// What the agent really ran or called, whole: a command, or a tool's name over its arguments.
+    static func raw(_ step: SessionTimeline.Step) -> String? {
+        if let command = step.command { return command }
+        // An edit's arguments hold the whole file, which its diff already shows.
+        if !step.diffs.isEmpty {
+            return ([step.title] + step.diffs.map(\.path)).filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        if let input = step.input { return step.title.isEmpty ? input : "\(step.title)\n\(input)" }
+        guard !step.title.isEmpty, step.title != title(step) else { return nil }
+        // A bare tool name ("read") says nothing without the file it worked on.
+        guard !step.title.contains(" "), let path = step.paths.first else { return step.title }
+        return "\(step.title) \(path)"
+    }
+
+    private static func purpose(_ step: SessionTimeline.Step) -> String? {
+        let line = step.purpose?.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces)
+        guard let line, !line.isEmpty else { return nil }
+        return line.prefix(1).uppercased() + line.dropFirst()
+    }
+
+    /// An agent's own tool, which titles its step with its name ("ScheduleWakeup", #110).
+    private static func ownTool(_ step: SessionTimeline.Step) -> String? {
+        switch step.title {
+        // Claude loading one of its own tools before using it (its todo tool, 2026-12-26).
+        case "ToolSearch": "Loaded a tool"
+        case "ScheduleWakeup": purpose(step) ?? "Waiting before it goes on"
+        case "TaskOutput": "Checked a background task"
+        case "TaskStop", "KillShell": "Stopped a background task"
+        case "SendMessage": "Sent a message"
+        case "Skill": "Used a skill"
+        // Any other name written as one word, like `EnterWorktree` or `Monitor`.
+        default: step.title.wholeMatch(of: #/[A-Z][A-Za-z0-9]*/#) == nil ? nil : "Used a tool"
+        }
+    }
+
+    /// `NotebookEdit`, or a one-word tool of Claude Code's. Each part takes one kind of letter first, so it matches
+    /// in linear time.
+    private static var toolName: Regex<Substring> { #/[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*|Read|Write|Edit|Grep|Glob/# }
+
+    /// A finished run's one line, and what beside it did not go through. It never claims a step you declined or one
+    /// that never ran.
+    static func folded(_ rows: [ThreadBlock.Work]) -> (summary: String, notes: [String]) {
+        let asks = rows.compactMap { if case .ask(let ask) = $0 { ask } else { nil } }
+        let declined = asks.filter { !$0.allowed }
+        let failed = ThreadBlock.failed(rows).count
+        var notes: [String] = []
+        if !declined.isEmpty { notes.append("\(declined.count) declined") }
+        if failed > 0 { notes.append("\(failed) failed") }
+        let steps = rows.compactMap(\.step)
+        if steps.isEmpty {
+            return (asks.count == 1 ? "You answered a request" : "You answered \(asks.count) requests", notes)
+        }
+        let refused = Set(declined.compactMap(\.stepID))
+        let ran = steps.filter { $0.status != .pending && !refused.contains($0.id) }
+        if ran.isEmpty { return (notes.isEmpty ? "Nothing ran" : "", notes) }
+        return (summary(ran), notes)
+    }
+
+    /// A finished run in one line: "Read 3 files, searched, changed login.ts and ran the tests".
+    static func summary(_ steps: [SessionTimeline.Step]) -> String {
+        if steps.count == 1, let only = steps.first { return title(only) }
+        // Each part once, in the order it first came, with the files or steps behind it.
+        var parts: [(key: String, members: Set<String>, count: Int)] = []
+        func add(_ key: String, _ members: [String]) {
+            if let index = parts.firstIndex(where: { $0.key == key }) {
+                // One file however it is written: `src/a.ts` in a command, its full path from a file step.
+                for member in members
+                where !parts[index].members.contains(where: {
+                    $0 == member || $0.hasSuffix("/\(member)") || member.hasSuffix("/\($0)")
+                }) {
+                    parts[index].members.insert(member)
+                }
+                parts[index].count += 1
+            } else {
+                parts.append((key, Set(members), 1))
+            }
+        }
+        for step in steps {
+            switch (step.kind, reading(step)) {
+            case (.read, _): add("read", step.paths.isEmpty ? [step.id] : step.paths)
+            case (.edit, _) where title(step) != "Wrote the plan":
+                add("changed", step.paths.isEmpty ? [step.id] : step.paths)
+            case (_, .read(let files)?) where files.contains(where: { $0.contains("*") }): add("read files", [])
+            case (_, .read(let files)?):
+                // A variable names nothing: counted as the step's one file.
+                let named = files.map { CommandReading.fileName($0) == nil ? step.id : $0 }
+                add("read", named.isEmpty ? [step.id] : named)
+            case (.search, _), (_, .searched(_)?): add("searched", [])
+            case (_, .did(let sentence)?): add(lowered(sentence), [])
+            case (.execute, nil): add("ran", [])
+            default: add(lowered(title(step)), [])
+            }
+        }
+        var words = parts.map { part -> String in
+            switch part.key {
+            case "read", "changed":
+                let only = part.members.first.map { ($0 as NSString).lastPathComponent }
+                let name = part.members.count == 1 && steps.allSatisfy { $0.id != only } ? only : nil
+                let many = part.members.count == 1 ? "a file" : "\(part.members.count) files"
+                return "\(part.key) \(name ?? many)"
+            case "searched": return part.key
+            case "ran": return part.count == 1 ? "ran a command" : "ran \(part.count) commands"
+            default:
+                let times = part.count == 1 ? "" : part.count == 2 ? " twice" : " \(part.count) times"
+                return part.key + times
+            }
+        }
+        if words.count > 4 {
+            let more = parts.dropFirst(3).reduce(0) { $0 + $1.count }
+            words = Array(words.prefix(3)) + ["\(more) more steps"]
+        }
+        let last = words.popLast() ?? ""
+        let line = words.isEmpty ? last : "\(words.joined(separator: ", ")) and \(last)"
+        return line.prefix(1).uppercased() + line.dropFirst()
+    }
+
+    private static func lowered(_ sentence: String) -> String {
+        sentence.prefix(1).lowercased() + sentence.dropFirst()
     }
 
     /// A tool call ("MCP Tool get_issue" from Antigravity, "mcp__jira__get_issue" from Claude) as a sentence; nil
@@ -58,7 +202,8 @@ enum StepText {
     /// Session's is named for the session), which says nothing.
     private static func file(_ step: SessionTimeline.Step) -> String? {
         switch step.kind {
-        case .read, .edit, .delete, .move: step.paths.first.map { ($0 as NSString).lastPathComponent }
+        case .read, .edit, .delete, .move:
+            (step.paths.first ?? step.diffs.first?.path).map { ($0 as NSString).lastPathComponent }
         default: nil
         }
     }

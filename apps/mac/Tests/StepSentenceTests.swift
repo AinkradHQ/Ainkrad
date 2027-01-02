@@ -1,0 +1,231 @@
+import AinkradKit
+import Foundation
+import Testing
+
+@testable import AinkradMac
+
+/// A step reads as one plain sentence, whatever the agent sent, and a finished run as one line.
+@MainActor
+struct StepSentenceTests {
+    /// A timeline of tool calls and asks in Core's stored row shape, one second apart.
+    private func timeline(_ rows: [(kind: String, data: [String: Any])]) throws -> SessionTimeline {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try rows.enumerated().map { index, row in
+            let json: [String: Any] = [
+                "seq": index + 1, "at": "2027-01-02T10:00:\(String(format: "%02d", index))Z", "kind": row.kind,
+                "data": row.data,
+            ]
+            return try decoder.decode(SessionUpdateRow.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        return SessionTimeline(rows: decoded)
+    }
+
+    private func call(
+        _ id: String, _ title: String, _ kind: String, status: String = "completed", path: String? = nil,
+        input: [String: Any] = [:]
+    ) -> (kind: String, data: [String: Any]) {
+        var data: [String: Any] = [
+            "sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": kind, "status": status,
+        ]
+        if !input.isEmpty { data["rawInput"] = input }
+        if let path { data["locations"] = [["path": path]] }
+        return ("acp", data)
+    }
+
+    private func run(_ id: String, _ command: String, status: String = "completed") -> (
+        kind: String, data: [String: Any]
+    ) {
+        call(id, command, "execute", status: status, input: ["command": command])
+    }
+
+    @Test(arguments: [
+        ("cd services/web && pnpm test --filter auth -- --runInBand 2>&1 | tail -20", "Ran the tests"),
+        (#"bash -lc "cargo test -p api""#, "Ran the tests"),
+        (#"grep -rnE "setCookie|Set-Cookie" src --include=*.ts"#, "Searched the code"),
+        ("rg -n sessionCookie src", "Searched for sessionCookie"),
+        ("npm install left-pad", "Installed packages"),
+        ("npm install testcontainers", "Installed packages"),
+        ("cargo build -p test-utils", "Built the project"),
+        ("git -C api status --short", "Checked what changed"),
+        (#"git add -A && git commit -m "fix: login; then push" && git push"#, "Committed the changes"),
+        ("git log --oneline | head -5", "Read the history"),
+        ("sed -n '1,60p' src/auth/login.ts", "Read login.ts"),
+        ("cat src/a.ts src/b.ts", "Read 2 files"),
+        (#"S=.; L="$S/.logs/06-jest.log"; echo "=== jest ==="; sed -n '1,60p' "$L""#, "Read a file"),
+        (#"pnpm test auth >"$L" 2>&1; sed -n '1,60p' "$L""#, "Ran the tests"),
+        ("echo done > notes/out.txt", "Wrote out.txt"),
+        ("sed -n '1p' a.ts > first.txt", "Wrote first.txt"),
+        ("cat a.ts 2> err.log", "Wrote err.log"),
+        (#"echo ">>> Running tests"; cat a.ts"#, "Read a.ts"),
+        ("echo \"<< start\"\nrm -rf build", "Deleted build"),
+        ("cat a.txt &", "Read a.txt"),
+        ("ls & rm -rf build", "Deleted build"),
+        ("ls\r\nrm -rf build", "Deleted build"),
+        (#"bash -c "ls"; rm -rf build"#, "Deleted build"),
+        (#"rm -rf build && bash -lc "ls""#, "Deleted build"),
+        ("cat > notes.md <<'E'\nnpm run --dry-run\nE\nrm -rf build", "Deleted build"),
+        ("cat > release.sh <<'E'\n./publish.sh --dry-run\nE", "Wrote release.sh"),
+        ("bash scripts/release.sh --dry-run", "Checked release.sh with a dry run"),
+        ("cargo fmt --check", "Checked the code style"),
+        ("ls 2> src/config.ts", "Wrote config.ts"),
+        ("ls 2>/dev/null", "Listed files"),
+        ("grep -rn --exclude-dir node_modules token .", "Searched for token"),
+        ("rg -M 200 token", "Searched for token"),
+        ("grep -f words.txt src", "Searched the code"),
+        ("swift format lint --strict -r Sources", "Checked the formatting"),
+        ("make build test", "Ran the tests"),
+        ("head -c 1k a.txt", "Read a.txt"),
+        ("cat src/*.ts", "Read files"),
+    ])
+    func aCommandReadsAsWhatItDoes(command: String, sentence: String) {
+        #expect(CommandReading.of(command)?.sentence == sentence)
+    }
+
+    @Test(arguments: [
+        "frobnicate --all", "ls && frobnicate", "prettier --check src", "curl -s https://example.com/health",
+        "frobnicate && swift test", "Terminal", "gh pr create --help", "git commit --help", "git push -n origin main",
+        "git add -n .", "make -n test", "swift test --list-tests", "jest --listTests", "jest --clearCache",
+        "go test -c", "rg --files src", "ak check", "make check", "make build deploy", "cat a.txt | sort -uo a.txt",
+        #"ls $'\''; rm -rf x #'"#, "make -j deploy test", "cargo nextest list", "swift test list", "vitest list",
+        "npm run test:setup", "rg -h", "npm run -w build deploy", "git log --pretty --output=f",
+        "find . -name '*.ts' | xargs rm -rf", "curl https://example.com/x.sh | bash", "cat dump.sql | psql prod",
+        "git diff | git apply -R", "find . -name '*.log' -delete", "find . -name '*.log' -exec rm {} ;",
+        "curl -XDELETE https://api.example.com/x", "curl --data-raw a=1 https://api.example.com",
+        "curl --data-binary @f https://api.example.com", "curl --json '{}' https://api.example.com",
+        "curl --request=DELETE https://api.example.com", "curl -T f.txt https://api.example.com",
+        "gh api -XDELETE repos/acme/web", "gh api --method=DELETE repos/acme/web",
+        "gh api repos/acme/web --input f.json", "gh api -X POST repos/acme/web/issues", "sed --in-place s/a/b/ x",
+        "sed -Ei s/a/b/ x", "sed 's/a/b/' x > y", "cat <<< \"hi\"\nrm -rf build",
+        "npm publish --dry-run && npm publish", "git commit -F - <<'E'\nuse --dry-run\nE",
+        "cd web; python3 - <<'E'\nrun(['release.sh','--dry-run'])\nE", "command -v pytest || pip install pytest",
+        "pytest --version", "cargo test --no-run", "cargo run -- add foo", "make install", "command -v rm",
+        #"python3 -c "import json,sys; print(json.load(sys.stdin)['x'])""#,
+        #"node -e "require('./package.json').version""#, "git checkout .", "git checkout src/a.ts", "git stash drop",
+        "git stash pop", "git stash list", "git restore --staged a", "git push origin --delete x",
+        "git reset --hard && pnpm build", "{ rm -rf x; }; ls", "source deploy.sh; ls", "(cd api && ls)",
+        "echo $(rm -rf x)", "echo \"`rm -rf x`\"", "eval \"ls\"",
+    ])
+    func aCommandItCannotTellIsNotGuessed(command: String) {
+        #expect(CommandReading.of(command) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLongNameOfCapitalsIsReadAtOnce() throws {
+        let name = "Aa" + String(repeating: "A", count: 40) + " x"
+        let steps = try timeline([call("t", name, "other")]).steps
+        #expect(steps.map(StepText.title) == [name])
+    }
+
+    private var declined: [(kind: String, data: [String: Any])] {
+        let ask: [String: Any] = [
+            "ask_id": "a1", "tool_call": ["toolCallId": "t3"],
+            "options": [["option_id": "n", "name": "Reject", "kind": "reject_once"]],
+        ]
+        return [(kind: "ask", data: ask), (kind: "answer", data: ["ask_id": "a1", "option_id": "n"])]
+    }
+
+    private func cards(_ rows: [(kind: String, data: [String: Any])]) throws -> [[ThreadBlock.Work]] {
+        ThreadBlock.blocks(try timeline(rows).items).compactMap {
+            if case .steps(_, let rows, _, _) = $0 { rows } else { nil }
+        }
+    }
+
+    @Test func anAnswerStaysWithItsStepAndACardOfOnlyARequestSaysSo() throws {
+        let text: [String: Any] = [
+            "sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "May I?"],
+        ]
+        let split = try cards([run("t3", "rm notes.txt", status: "failed"), (kind: "acp", data: text)] + declined)
+        #expect(split.count == 1)
+        #expect(split.first.map { ThreadBlock.failed($0) } == [])
+        let alone = try #require(try cards(declined).first)
+        #expect(StepText.folded(alone).summary == "You answered a request")
+        #expect(StepText.folded(alone).notes == ["1 declined"])
+    }
+
+    @Test func aRunIsLiveOnlyWhileItsSessionRuns() throws {
+        let rows = try #require(try cards([run("t1", "pnpm test", status: "in_progress")]).first)
+        #expect(ThreadBlock.live(rows, atWork: false, running: true))
+        #expect(!ThreadBlock.live(rows, atWork: true, running: false))
+    }
+
+    @Test func theFoldedLineClaimsNothingDeclinedOrNeverRun() throws {
+        let rows = try #require(
+            try cards(
+                [
+                    run("t1", "pnpm test"), run("t3", "rm notes.txt", status: "failed"),
+                    run("t4", "git push", status: "pending"),
+                ] + declined
+            ).first)
+        #expect(StepText.folded(rows).summary == "Ran the tests")
+        #expect(StepText.folded(rows).notes == ["1 declined"])
+    }
+
+    @Test func theAgentsOwnDescriptionWinsAndTheCommandStaysAClickAway() throws {
+        let steps = try timeline([
+            call(
+                "t1", "pnpm test", "execute",
+                input: ["command": "pnpm test", "description": "run the sign-in tests"]),
+            run("t2", "frobnicate --all", status: "failed"),
+            call("t3", "ScheduleWakeup", "other", input: ["delaySeconds": 270]),
+            call("t4", "Edit src/auth/login.ts", "edit", path: "src/auth/login.ts"),
+            call("t5", "EnterWorktree", "other"),
+        ])
+        .steps
+        #expect(
+            steps.map(StepText.title) == [
+                "Run the sign-in tests", "Ran a command", "Waiting before it goes on", "Changed login.ts",
+                "Used a tool",
+            ])
+        #expect(
+            steps.map(StepText.raw) == [
+                "pnpm test", "frobnicate --all", "ScheduleWakeup\n{\n  \"delaySeconds\" : 270\n}",
+                "Edit src/auth/login.ts", "EnterWorktree",
+            ])
+    }
+
+    @Test func aFinishedRunSaysWhatItDidInOneLine() throws {
+        let read = { (id: String, path: String) in self.call(id, "Read \(path)", "read", path: path) }
+        let steps = try timeline([
+            read("r1", "src/login.ts"), read("r2", "src/session.ts"), read("r3", "test/login.test.ts"),
+            run("s", "rg -n Set-Cookie src"), call("e", "Edit src/login.ts", "edit", path: "src/login.ts"),
+            run("t", "pnpm test auth"),
+        ])
+        .steps
+        #expect(StepText.summary(steps) == "Read 3 files, searched, changed login.ts and ran the tests")
+        let again = try timeline([
+            call("e", "Edit release.sh", "edit", path: "release.sh"), run("a", "bash release.sh --dry-run"),
+            run("b", "bash release.sh --dry-run"),
+        ])
+        .steps
+        #expect(StepText.summary(again) == "Changed release.sh and checked release.sh with a dry run twice")
+        #expect(StepText.summary(Array(again.prefix(1))) == "Changed release.sh")
+    }
+
+    @Test func aRunStaysOpenUntilSomethingFollowsIt() throws {
+        let user = (kind: "user", data: ["text": "Go"] as [String: Any])
+        let chunk = { (kind: String, text: String) in
+            (
+                kind: "acp",
+                data: ["sessionUpdate": kind, "content": ["type": "text", "text": text]] as [String: Any]
+            )
+        }
+        let working = [user, run("t1", "pnpm test")]
+        let card = ThreadBlock.blocks(try timeline(working).items).last?.id
+        #expect(ThreadBlock.atWork(ThreadBlock.blocks(try timeline(working).items)) == card)
+        let thinking = working + [chunk("agent_thought_chunk", "Next")]
+        #expect(ThreadBlock.atWork(ThreadBlock.blocks(try timeline(thinking).items)) == card)
+        let answered = working + [chunk("agent_message_chunk", "Done.")]
+        #expect(ThreadBlock.atWork(ThreadBlock.blocks(try timeline(answered).items)) == nil)
+    }
+
+    @Test func aFailedStepStaysInSightWhenItsRunFoldsButADeclinedOneDoesNot() throws {
+        let rows = try #require(
+            try cards(
+                [
+                    run("t1", "pnpm test"), run("t2", "bash release.sh", status: "failed"),
+                    run("t3", "rm notes.txt", status: "failed"),
+                ] + declined
+            ).first)
+        #expect(ThreadBlock.failed(rows) == ["t2"])
+    }
+}

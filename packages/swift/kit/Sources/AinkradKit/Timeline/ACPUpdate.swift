@@ -1,3 +1,6 @@
+import Foundation
+import OpenAPIRuntime
+
 /// The parts of an ACP v1 `SessionUpdate` the thread shows (contracts §Session updates). Fields
 /// are read leniently: an agent may leave any of them out, and a value this build doesn't know
 /// is skipped rather than failing the row.
@@ -90,6 +93,10 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     let output: String?
     /// The command an `execute` step runs, from `rawInput`.
     let command: String?
+    /// What the agent says the step is for, from `rawInput` (Claude Code's `description`, its wait's `reason`).
+    let purpose: String?
+    /// The whole of `rawInput`, as pretty-printed JSON; `nil` while it is empty or when `command` holds it.
+    let input: String?
     /// The plan a "leave plan mode" request carries, from `rawInput` (Claude Code's `ExitPlanMode`).
     let plan: String?
 
@@ -105,9 +112,22 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
         self.diffs = diffs.isEmpty ? nil : diffs
         let text = content.compactMap(\.text)
         output = text.isEmpty ? nil : text.joined(separator: "\n")
-        let input = try? call.decodeIfPresent(RawInput.self, forKey: .rawInput)
-        command = input?.command
-        plan = input?.plan
+        // Each field on its own: a tool's `description` that isn't text must not lose the command.
+        let input = try? call.decodeIfPresent([String: AnyScalar].self, forKey: .rawInput)
+        command = input?["command"]?.string
+        purpose = input?["description"]?.string ?? input?["reason"]?.string
+        plan = input?["plan"]?.string
+        // A command says it already, and an agent sends `{}` first and fills it in later.
+        self.input =
+            command != nil || input?.isEmpty == true
+            ? nil : Self.text(try? call.decodeIfPresent(OpenAPIValueContainer.self, forKey: .rawInput))
+    }
+
+    private static func text(_ value: OpenAPIValueContainer?) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let value, let data = try? encoder.encode(value) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -115,10 +135,6 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     }
 
     private struct Location: Decodable { let path: String }
-    private struct RawInput: Decodable {
-        let command: String?
-        let plan: String?
-    }
 
     /// One item of a tool call's `content`: a `diff`, or `content` holding text.
     private struct Content: Decodable {

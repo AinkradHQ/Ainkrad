@@ -57,6 +57,10 @@ extension SessionTimeline {
         public internal(set) var output: String?
         /// The command an `execute` step runs.
         public internal(set) var command: String?
+        /// The agent's own words for what the step is for (`rawInput`'s description, or a wait's reason).
+        public internal(set) var purpose: String?
+        /// A tool's arguments as the agent sent them (`rawInput`), as pretty-printed JSON; a command is in `command`.
+        public internal(set) var input: String?
     }
 
     /// One of the agent's settings (ACP session config option): model, mode, effort, …

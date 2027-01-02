@@ -52,9 +52,9 @@ private struct ThreadScroll: View {
                             .frame(maxWidth: .infinity)
                             .help("Show the \(min(Self.page, blocks.count - limit)) messages before these")
                     }
-                    let lastSteps = blocks.last { if case .steps = $0 { true } else { false } }?.id
+                    let atWork = ThreadBlock.atWork(blocks)
                     ForEach(blocks.suffix(limit)) { block in
-                        ThreadBlockView(block: block, session: session, lastSteps: lastSteps, newest: blocks.last?.id)
+                        ThreadBlockView(block: block, session: session, atWork: atWork, newest: blocks.last?.id)
                             // Only the tint fades: the block keeps its place and size.
                             .background {
                                 coreShape(Radius.cardMac).fill(GlassInk.well).padding(-Space.s2)
@@ -203,8 +203,8 @@ extension View {
 private struct ThreadBlockView: View {
     let block: ThreadBlock
     let session: Session
-    /// The newest steps card: it shows the session's live state.
-    let lastSteps: Int?
+    /// The steps card still at work: it shows the session's live state and stays open.
+    let atWork: Int?
     /// The thread's last block: nothing came after it yet.
     let newest: Int?
     @Environment(SessionsModel.self) private var model
@@ -238,10 +238,10 @@ private struct ThreadBlockView: View {
         case .plan(_, let text, let approved, let choice):
             AnsweredPlan(text: text, approved: approved, choice: choice)
         case .steps(let id, let rows, let span, let waited):
-            let last = id == lastSteps
+            let last = id == atWork
             StepsCard(
                 rows: rows, span: span, waited: waited,
-                live: rows.contains { $0.step?.status == .inProgress } || (last && session.state == .working),
+                live: ThreadBlock.live(rows, atWork: last, running: session.state.isRunning),
                 waitingForYou: last && session.state == .asking)
         case .note(let id, let note):
             ThreadNoteView(note: note, session: session, last: id == newest)

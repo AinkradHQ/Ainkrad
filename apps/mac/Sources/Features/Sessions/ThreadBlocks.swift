@@ -121,6 +121,34 @@ enum ThreadBlock: Identifiable, Equatable {
         return blocks
     }
 
+    /// The steps card still at work while its session is: the last block, thinking after it aside. A card with an
+    /// answer or your message after it is finished.
+    static func atWork(_ blocks: [ThreadBlock]) -> Int? {
+        for block in blocks.reversed() {
+            switch block {
+            case .thought: continue
+            case .steps(let id, _, _, _): return id
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    /// A card is live only while its session runs: one cut off mid-step (the machine restarted) is finished.
+    static func live(_ rows: [Work], atWork: Bool, running: Bool) -> Bool {
+        running && (atWork || rows.contains { $0.step?.status == .inProgress })
+    }
+
+    /// The steps that failed, which stay in sight when their run folds. One you declined is no fault.
+    static func failed(_ rows: [Work]) -> Set<String> {
+        let declined = Set(
+            rows.compactMap { row -> String? in
+                guard case .ask(let ask) = row, !ask.allowed else { return nil }
+                return ask.stepID
+            })
+        return Set(rows.compactMap(\.step).filter { $0.status == .failed }.map(\.id)).subtracting(declined)
+    }
+
     /// The first row a steps card shows: a long run starts at its fourth-last step, with the thought before it.
     static func firstShown(_ rows: [Work]) -> Int {
         let stepRows = rows.indices.filter { rows[$0].step != nil }
@@ -134,13 +162,22 @@ enum ThreadBlock: Identifiable, Equatable {
         Int(item.updatedAt.timeIntervalSince(item.at).rounded())
     }
 
-    /// Adds a row to the steps card at the end, or starts one.
+    /// Adds a row to the steps card at the end, or starts one. An answer goes to the card that holds its step, even
+    /// with text in between: on its own it made a card with no step, and its declined step read as failed.
     private static func add(
         _ work: Work, _ item: SessionTimeline.Item, waited: TimeInterval, to blocks: inout [ThreadBlock]
     ) {
-        if case .steps(let id, let rows, let span, let before)? = blocks.last {
+        var home: Int?
+        if case .ask(let ask) = work, let step = ask.stepID {
+            home = blocks.lastIndex { block in
+                if case .steps(_, let rows, _, _) = block { rows.contains { $0.step?.id == step } } else { false }
+            }
+        }
+        if let index = home ?? blocks.indices.last,
+            case .steps(let id, let rows, let span, let before) = blocks[index]
+        {
             let end = max(span.upperBound, item.updatedAt)
-            blocks[blocks.count - 1] = .steps(
+            blocks[index] = .steps(
                 id: id, rows + [work], span: span.lowerBound...end, waited: before + waited)
         } else {
             blocks.append(.steps(id: item.id, [work], span: item.at...max(item.at, item.updatedAt), waited: waited))
@@ -172,4 +209,9 @@ enum ThreadBlock: Identifiable, Equatable {
         default: nil
         }
     }
+}
+
+extension SessionTimeline.Ask {
+    /// The user allowed it; an answer without a kind counts as yes.
+    var allowed: Bool { chosen?.kind.map { $0.rawValue.hasPrefix("allow") } ?? true }
 }

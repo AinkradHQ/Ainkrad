@@ -63,6 +63,16 @@ struct SessionTimelineTests {
         #expect(live == timeline)
     }
 
+    @Test(arguments: ["7", #"{"text":"x"}"#])
+    func aDescriptionThatIsNotTextDoesNotLoseTheCommand(description: String) throws {
+        let call =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t","rawInput":{"command":"ls","description":\#(description)}}"#
+        let step = try #require(SessionTimeline(rows: [try acp(1, call)]).steps.first)
+        #expect(step.command == "ls")
+        #expect(step.purpose == nil)
+        #expect(step.input == nil)
+    }
+
     @Test func lateRowsLandInSeqOrderAndRepeatsAreIgnored() throws {
         let rows = [
             try row(1, "user", #"{"text":"Go","attachments":[]}"#),

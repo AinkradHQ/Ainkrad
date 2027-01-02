@@ -121,16 +121,16 @@ struct SessionThreadTests {
         }
         let steps = rows.compactMap(\.step)
         #expect(steps.count == 3)
-        #expect(steps.map(StepText.title) == ["Read go.mod", "Searched files", "ls -la api/"])
+        #expect(steps.map(StepText.title) == ["Read go.mod", "Searched files", "Listed files"])
         #expect(steps.map(StepText.detail) == [nil, nil, nil])
-        // A two-line script shows both lines in its one-line row.
+        // A two-line script reads as one sentence.
         let script = try timeline([
             (
                 0, "acp",
                 #"{"sessionUpdate":"tool_call","toolCallId":"s","title":"ls\nwc -l README.md","kind":"execute","status":"completed"}"#
             )
         ])
-        #expect(script.steps.map(StepText.title) == ["ls; wc -l README.md"])
+        #expect(script.steps.map(StepText.title) == ["Listed files"])
         let search = try timeline([
             (
                 0, "acp",
