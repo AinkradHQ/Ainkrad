@@ -67,7 +67,7 @@ struct ProjectPage: View {
         HStack(alignment: .top, spacing: Space.s3) {
             ProjectRail(project: project)
             VStack(spacing: Space.s3) {
-                ProjectHeader(project: project, narrow: layout == .one, menu: menu)
+                ProjectHeader(project: project, narrow: width < ProjectLayout.roomy, menu: menu)
                 content.frame(maxHeight: .infinity, alignment: .top)
             }
         }
@@ -84,7 +84,7 @@ struct ProjectPage: View {
         switch model.page.section {
         case .overview: ProjectOverview(project: project, layout: layout)
         case .sessions: ProjectSessionsPage(project: project, narrow: layout == .one)
-        case .branches: ProjectBranchesPage(project: project, narrow: layout == .one)
+        case .branches: ProjectBranchesPage(project: project, narrow: width < ProjectLayout.roomy)
         case .settings: ProjectSettingsPage(project: project)
         }
     }
@@ -382,7 +382,7 @@ private struct FocusChip: View {
     }
 }
 
-/// Delete Branches…: names the count and the branches, from the Branches page or Pulse.
+/// Delete Branches…: names the count and the branches, and says what is lost: nothing, or which commits.
 private struct DeleteBranchesConfirm: View {
     let project: Project
     @Environment(ProjectsModel.self) private var model
@@ -390,21 +390,18 @@ private struct DeleteBranchesConfirm: View {
     @AppStorage(Prefs.staleDays) private var staleDays: Int
 
     var body: some View {
-        let picked = StaleBranch.all(
-            model.repoFacts[project.id], project: project, now: .now, after: Prefs.clampedStale(staleDays)
-        )
-        .filter { model.page.picked.contains($0.id) }
-        let names = Dictionary(grouping: picked, by: \.repo).sorted { $0.key < $1.key }
-            .map { "\($0.key): \($0.value.map(\.name).joined(separator: ", "))" }.joined(separator: "; ")
+        let stale = StaleBranch.all(
+            model.repoFacts[project.id], project: project, now: .now, after: Prefs.clampedStale(staleDays))
+        let picked = BranchItem.all(model.repoFacts[project.id], project: project, stale: stale, gone: model.page.gone)
+            .filter { $0.deletable && model.page.picked.contains($0.id) }
         Color.clear.coreConfirm(
             picked.count == 1 ? "Delete 1 Branch?" : "Delete \(picked.count) Branches?",
             isPresented: Bindable(model).page.confirmingDelete,
-            message: "They go from GitHub: \(names). No AI Session uses them, and this can't be undone.",
+            message: "\(BranchItem.loss(picked)) They go from GitHub: \(BranchItem.names(picked)). "
+                + "Undo brings each back at its last commit.",
             confirmTitle: picked.count == 1 ? "Delete Branch" : "Delete Branches", destructive: true
         ) {
-            let names = picked.map { BranchName(repo: $0.repo, name: $0.name) }
-            let pulse = model.page.pulseDelete
-            Task { await model.deleteBranches(names, in: project, fromPulse: pulse) }
+            Task { await model.deleteBranches(picked.map { BranchName(repo: $0.repo, name: $0.name) }, in: project) }
         }
     }
 }
@@ -420,6 +417,9 @@ private enum Rail {
 enum ProjectLayout {
     static let threeColumns: CGFloat = 1200
     static let twoColumns: CGFloat = 760
+    /// Below this the header's field and the Branches page's filters take a line of their own: side by side, a
+    /// third of a wide screen cut the title, the field and the branch names to stubs (2027-01-01 walk).
+    static let roomy: CGFloat = 1000
     /// The side column (Pulse, Repos) in three columns.
     static let side: CGFloat = 300
     /// The timeline row's height in three columns: two rows of tiles.

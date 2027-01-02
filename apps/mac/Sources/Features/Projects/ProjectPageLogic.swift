@@ -158,6 +158,86 @@ struct StaleBranch: Hashable, Identifiable, Sendable {
     }
 }
 
+/// What Branches & Pull Requests shows: every branch, those with a pull request (open or merged), or the stale ones.
+enum BranchKind: Hashable, Sendable { case all, pullRequests, stale }
+
+/// A branch as Branches & Pull Requests lists it, with what is known of its work: that decides whether it may go,
+/// and what deleting it loses.
+struct BranchItem: Identifiable {
+    var id: String { "\(repo)/\(name)" }
+    let repo: String
+    let name: String
+    let at: Date?
+    let pr: RepoFacts.OpenPullRequestsPayloadPayload?
+    /// Its pull request was merged.
+    let merged: Int?
+    /// The commits that exist only on it, when GitHub said.
+    let ahead: Int?
+    let stale: StaleBranch?
+    let inSession: Bool
+
+    /// Deleting it loses nothing: its pull request was merged, or every commit on it is on the default branch too.
+    var safe: Bool { merged != nil || ahead == 0 }
+    /// It may go: its work is safe or it went stale, and no live AI Session has it.
+    var deletable: Bool { !inSession && (stale != nil || safe) }
+
+    /// Every branch of every repo that answered, the branches committed to last first. The default branch leaves,
+    /// and so do the ones just deleted here (`gone`).
+    static func all(_ facts: ProjectFacts?, project: Project, stale: [StaleBranch], gone: Set<String> = [])
+        -> [BranchItem]
+    {
+        let defaults = Dictionary(project.repoList.map { ($0.name, $0.defaultBranch) }, uniquingKeysWith: { a, _ in a })
+        let staleByID = Dictionary(stale.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return (facts?.repos ?? []).filter { $0.fetchState == .ok }.flatMap { repo in
+            repo.branches.filter {
+                $0.name != (defaults[repo.repo] ?? nil) ?? "main" && !gone.contains("\(repo.repo)/\($0.name)")
+            }
+            .map { branch in
+                let pr = repo.openPullRequests.first { $0.branch == branch.name }
+                return BranchItem(
+                    repo: repo.repo, name: branch.name, at: branch.lastCommitAt, pr: pr,
+                    merged: pr == nil ? repo.mergedPullRequests?.first { $0.branch == branch.name }?.number : nil,
+                    ahead: branch.ahead, stale: staleByID["\(repo.repo)/\(branch.name)"], inSession: branch.inSession)
+            }
+        }
+        .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
+    }
+
+    /// "3 commits", "1 commit".
+    static func commits(_ count: Int) -> String { count == 1 ? "1 commit" : "\(count) commits" }
+
+    /// What deleting `items` loses, in a sentence or two: "All 3 are merged. Nothing is lost.", or "2 are merged.
+    /// 1 is not merged: its commits exist only there." `numbered` adds the merged pull requests ("(#35, #34)").
+    static func loss(_ items: [BranchItem], numbered: Bool = false) -> String {
+        let lost = items.filter { !$0.safe }
+        let kept = items.count - lost.count
+        let numbers = items.compactMap(\.merged).map { "#\($0)" }.joined(separator: ", ")
+        let from = numbered && !numbers.isEmpty ? " (\(numbers))" : ""
+        guard !lost.isEmpty else {
+            return "\(items.count == 1 ? "It is" : "All \(items.count) are") merged\(from). Nothing is lost."
+        }
+        let merged = kept == 0 ? "" : "\(kept) \(kept == 1 ? "is" : "are") merged\(from): nothing is lost there. "
+        // Without GitHub's count nobody knows whether the commits are elsewhere.
+        let only = lost.allSatisfy { $0.ahead != nil } ? "exist" : "may exist"
+        return merged
+            + "\(lost.count) \(lost.count == 1 ? "is" : "are") not merged: \(lost.count == 1 ? "its" : "their") commits "
+            + "\(only) only there."
+    }
+
+    /// Each branch by repo, the ones that are not merged marked: "web: fix/a, spike/b (not merged, 3 commits)".
+    static func names(_ items: [BranchItem]) -> String {
+        Dictionary(grouping: items, by: \.repo).sorted { $0.key < $1.key }
+            .map { repo, branches in
+                let list = branches.map { branch in
+                    let only = branch.ahead.map { ", \(commits($0))" } ?? ""
+                    return branch.safe ? branch.name : "\(branch.name) (not merged\(only))"
+                }
+                return "\(repo): \(list.joined(separator: ", "))"
+            }
+            .joined(separator: "; ")
+    }
+}
+
 extension Session {
     /// The repos it made branches in, by short name, first made first.
     var repoNames: [String] {

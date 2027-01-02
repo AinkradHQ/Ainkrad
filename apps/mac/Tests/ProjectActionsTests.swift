@@ -94,9 +94,8 @@ struct ProjectActionsTests {
     @Test func deletedBranchesAreNamedWhenOneElseCounted() {
         let one = [BranchName(repo: "api", name: "feat/old")]
         let three = ["a", "b", "c"].map { BranchName(repo: "web", name: $0) }
-        #expect(ProjectsModel.deletedWords(one, stale: true) == "Deleted feat/old in api")
-        #expect(ProjectsModel.deletedWords(three, stale: true) == "Deleted 3 stale branches")
-        #expect(ProjectsModel.deletedWords(three, stale: false) == "Deleted 3 branches")
+        #expect(ProjectsModel.deletedWords(one) == "Deleted feat/old in api")
+        #expect(ProjectsModel.deletedWords(three) == "Deleted 3 branches")
     }
 
     @Test func continueFromHereFocusesTheSessionsBranchInItsRepo() {

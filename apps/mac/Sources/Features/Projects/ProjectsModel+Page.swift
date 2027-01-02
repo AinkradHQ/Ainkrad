@@ -3,11 +3,14 @@ import AinkradUI
 import Foundation
 
 /// The open project's page, as the person left it: the section, the timeline loaded so far and where it is scrolled to,
-/// and the stale branches picked for deletion.
+/// and the branches picked for deletion.
 struct ProjectPageState: Equatable {
     var section = ProjectSection.overview
     var timeline = TimelineState()
+    /// The branches ticked on Branches & Pull Requests ("repo/name"); none until the person ticks one.
     var picked: Set<String> = []
+    /// Which branches that page shows.
+    var branchKind = BranchKind.all
     /// What the header's field starts from: the project, or a repo picked in Repos.
     var focus = StartFocus.project
     /// The pull request or branch row whose own field is open under it.
@@ -28,8 +31,6 @@ struct ProjectPageState: Equatable {
     var removing: Components.Schemas.ProjectRepo?
     /// Delete Project… is asking.
     var deleting = false
-    /// Delete Branches… was asked from Pulse: what it deletes becomes a done row there.
-    var pulseDelete = false
 }
 
 /// One of Pulse's done rows: what happened, and how to take it back when it can be.
@@ -233,6 +234,23 @@ extension ProjectsModel {
             try await archive(session, true, on: core)
             if let failed { try await archive(failed, false, on: core) }
         }
+    }
+
+    /// Reviewed: puts a session away, off "Ready to review" (Find still finds it), with Undo. Nothing ever left that
+    /// list but by the session's own ••• menu, so it grew to ten (2027-01-01 walk).
+    func archive(_ session: String) async {
+        let done = await send { core throws(CoreError) in try await archive(session, true, on: core) }
+        guard done else { return }
+        showToast(
+            ToastItem(
+                "AI Session archived", help: "Find still finds it",
+                action: .undo { [weak self] in
+                    Task {
+                        _ = await self?.send { core throws(CoreError) in
+                            try await self?.archive(session, false, on: core)
+                        }
+                    }
+                }))
     }
 
     /// Puts a session away, or brings it back.

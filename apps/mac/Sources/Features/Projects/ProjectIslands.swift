@@ -94,12 +94,16 @@ struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
     let link: URL?
     /// Delete this branch (trash on hover, and in the right-click menu); nil when it can't be deleted.
     var delete: (() -> Void)?
+    /// How the row's actions are laid out among its neighbours.
+    var actions = HereActions.own
     @Environment(ProjectsModel.self) private var model
 
     init(
-        project: Project, focus: StartFocus, title: String, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
-        @ViewBuilder trailing: () -> Trailing, link: () -> URL?, delete: () -> (() -> Void)? = { nil }
+        project: Project, focus: StartFocus, title: String, actions: HereActions = .own,
+        @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub, @ViewBuilder trailing: () -> Trailing,
+        link: () -> URL?, delete: () -> (() -> Void)? = { nil }
     ) {
+        self.actions = actions
         self.delete = delete()
         self.project = project
         self.focus = focus
@@ -120,18 +124,19 @@ struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
             } trailing: {
                 trailing
             } actions: {
-                CoreIconButton(symbol: "sparkle", label: "Start an AI Session \(what). It still gets every repo") {
-                    toggle()
-                }
-                if let link {
-                    CoreIconButton(symbol: "arrow.up.right.square", label: "Open it on GitHub") {
-                        NSWorkspace.shared.open(link)
+                if actions != .menuOnly {
+                    CoreIconButton(symbol: "sparkle", label: "Start an AI Session \(what). It still gets every repo") {
+                        toggle()
                     }
-                }
-                if let delete {
-                    CoreIconButton(
+                    if let link {
+                        CoreIconButton(symbol: "arrow.up.right.square", label: "Open it on GitHub") {
+                            NSWorkspace.shared.open(link)
+                        }
+                    }
+                    let trash = CoreIconButton(
                         symbol: "trash", label: "Delete this branch in \(focus.repo ?? "its repo") (Undo with ⌘Z)",
-                        action: delete)
+                        action: delete ?? {})
+                    if delete != nil { trash } else if actions == .aligned { trash.hidden() }
                 }
             }
             .coreContextMenu { menu }
@@ -170,6 +175,16 @@ extension HereRow where Trailing == EmptyView {
         self.init(
             project: project, focus: focus, title: title, lead: lead, sub: sub, trailing: { EmptyView() }, link: link)
     }
+}
+
+/// How a `HereRow` lays out its hover actions.
+enum HereActions {
+    /// Only the row's own: a list where no row, or every row, can be deleted.
+    case own
+    /// A row that can't be deleted keeps the trash's place, so columns line up with the rows that can.
+    case aligned
+    /// None on the row: they are in its right-click menu. Hidden at rest they still took a third of a narrow row.
+    case menuOnly
 }
 
 enum Rows {
@@ -287,11 +302,13 @@ struct PulseIsland: View {
         case .review(let repo, let number, let title, _, let since):
             return bold("#\(number) \(title)") + Text(" in \(repo) has waited \(BranchWords.span(since)) for review.")
         case .stale(let branches):
+            // What matters before deleting is whether the work is safe (2027-01-01 walk: the card only gave ages).
             let repos = Set(branches.map(\.repo)).sorted().joined(separator: " and ")
-            let names = branches.map { "\($0.repo): \($0.name)" }.joined(separator: ", ")
+            let items = BranchItem.all(model.repoFacts[project.id], project: project, stale: branches)
+                .filter { $0.stale != nil }
             return bold(branches.count == 1 ? "1 branch" : "\(branches.count) branches")
                 + Text(" in \(repos) had no commits in over \(Prefs.clampedStale(staleDays)) days. ")
-                + Text(names).foregroundStyle(GlassInk.tertiary)
+                + Text(BranchItem.loss(items, numbered: true))
         case .failed(_, let title, let at):
             return bold(title) + Text(" stopped with an error \(BranchWords.ago(at)).")
         case .checks(_, let title, let number, _, let words):
@@ -319,12 +336,13 @@ struct PulseIsland: View {
             .buttonStyle(small).disabled(model.startBlocker(project) != nil || model.starting)
             .help("Start an AI Session that reviews this pull request")
         case .stale(let branches):
-            Button(branches.count == 1 ? "Delete 1 Branch…" : "Delete \(branches.count) Branches…") {
-                model.page.picked = Set(branches.map(\.id))
-                model.page.pulseDelete = true
-                model.page.confirmingDelete = true
+            // It opens the list with nothing ticked: what goes is picked there, each branch's state in view.
+            Button(branches.count == 1 ? "Review 1 Branch…" : "Review \(branches.count) Branches…") {
+                model.page.branchKind = .stale
+                model.page.section = .branches
             }
             .buttonStyle(small)
+            .help("Show the stale branches in Branches & Pull Requests")
         case .failed(let id, _, _):
             HStack(spacing: Space.s2) {
                 Button("Try Again") { Task { await model.tryAgain(id, item: item.id) } }.buttonStyle(small)

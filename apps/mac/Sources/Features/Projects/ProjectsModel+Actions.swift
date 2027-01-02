@@ -83,9 +83,8 @@ extension ProjectsModel {
     // MARK: Branches
 
     /// Deletes branches on GitHub, repo by repo, and hides them at once. Core names a repo by its id in the path; the
-    /// facts by its short name. From Pulse the deletion becomes a done row; elsewhere a toast. Either offers Undo when
-    /// GitHub said each branch's last commit.
-    func deleteBranches(_ branches: [BranchName], in project: Project, fromPulse: Bool = false) async {
+    /// facts by its short name. The toast offers Undo when GitHub said each branch's last commit.
+    func deleteBranches(_ branches: [BranchName], in project: Project) async {
         guard let core, !branches.isEmpty else { return }
         page.gone.formUnion(branches.map(\.id))
         var deleted: [BranchName] = []
@@ -115,13 +114,10 @@ extension ProjectsModel {
         if !deleted.isEmpty {
             // Undo only when every deleted branch can come back: half an undo would surprise.
             let undo = restore.count == deleted.count ? PageUndo.restore(restore) : nil
-            let text = Self.deletedWords(deleted, stale: fromPulse)
-            if fromPulse {
-                pulseDone("stale", text, undo: undo)
-            } else if problem == nil {
+            if problem == nil {
                 showToast(
                     ToastItem(
-                        text,
+                        Self.deletedWords(deleted),
                         action: undo.map { u in .undo { [weak self] in Task { await self?.run(u, in: project.id) } } }
                     ))
             }
@@ -129,10 +125,10 @@ extension ProjectsModel {
         await refreshFacts(project.id)
     }
 
-    /// "Deleted feat/old in api", "Deleted 3 stale branches".
-    static func deletedWords(_ deleted: [BranchName], stale: Bool) -> String {
+    /// "Deleted feat/old in api", "Deleted 3 branches".
+    static func deletedWords(_ deleted: [BranchName]) -> String {
         if deleted.count == 1, let one = deleted.first { return "Deleted \(one.name) in \(one.repo)" }
-        return "Deleted \(deleted.count) \(stale ? "stale branches" : "branches")"
+        return "Deleted \(deleted.count) branches"
     }
 
     /// Makes deleted branches again at their last commits, then reads the facts again.

@@ -40,6 +40,49 @@ struct ProjectPageTests {
         #expect(StaleBranch.all(ProjectFacts(repos: [web], fetchedAt: now), project: atlas(), now: now).isEmpty)
     }
 
+    @MainActor @Test func aBranchMayGoWhenItsWorkIsSafeOrItWentStaleAndTheWordsSayWhatIsLost() throws {
+        var api = repo(
+            "api",
+            branches: [
+                ("main", 1, false), ("fix/a", 3, false), ("empty", 4, false), ("wip", 5, false), ("spike", 63, false),
+                ("old", 70, false), ("busy", 80, true),
+            ])
+        api.mergedPullRequests = [
+            .init(number: 36, url: "https://github.com/o/api/pull/36", branch: "fix/a", mergedAt: now)
+        ]
+        for (name, ahead) in [("empty", 0), ("wip", 2), ("spike", 3)] {
+            api.branches[try #require(api.branches.firstIndex { $0.name == name })].ahead = ahead
+        }
+        let facts = ProjectFacts(repos: [api], fetchedAt: now)
+        let stale = StaleBranch.all(facts, project: atlas(), now: now, after: 30)
+        let items = BranchItem.all(facts, project: atlas(), stale: stale)
+        let item = { (name: String) in try #require(items.first { $0.name == name }) }
+        // Newest commit first, without the default branch.
+        #expect(items.map(\.name) == ["fix/a", "empty", "wip", "spike", "old", "busy"])
+        // Merged, or nothing of its own: safe. Stale: may go, but its commits are named. In use or in work: stays.
+        #expect(try item("fix/a").safe && item("fix/a").deletable && item("fix/a").merged == 36)
+        #expect(try item("empty").safe && item("empty").deletable)
+        #expect(try !item("wip").safe && !item("wip").deletable)
+        #expect(try !item("spike").safe && item("spike").deletable)
+        #expect(try !item("busy").deletable)
+        #expect(BranchItem.all(facts, project: atlas(), stale: stale, gone: ["api/spike"]).count == 5)
+
+        #expect(BranchItem.loss([try item("fix/a")]) == "It is merged. Nothing is lost.")
+        #expect(BranchItem.loss([try item("fix/a"), try item("empty")]) == "All 2 are merged. Nothing is lost.")
+        #expect(
+            BranchItem.loss([try item("fix/a"), try item("spike")], numbered: true)
+                == "1 is merged (#36): nothing is lost there. 1 is not merged: its commits exist only there.")
+        // GitHub didn't say how many commits only "old" has: nobody knows they are lost.
+        #expect(
+            BranchItem.loss([try item("spike"), try item("old")])
+                == "2 are not merged: their commits may exist only there.")
+        #expect(
+            BranchItem.names([try item("fix/a"), try item("spike"), try item("old")])
+                == "api: fix/a, spike (not merged, 3 commits), old (not merged)")
+        #expect(ProjectBranchesPage.deleteTitle(1) == "Delete 1 Branch…")
+        #expect(ProjectBranchesPage.deleteTitle(4) == "Delete 4 Branches…")
+    }
+
     // MARK: Pulse
 
     @Test func pulseListsWhatWantsALookEachOnce() {
