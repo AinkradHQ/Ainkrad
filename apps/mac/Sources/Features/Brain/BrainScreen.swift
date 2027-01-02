@@ -165,6 +165,6 @@ enum BrainLayout {
     static let bars: CGFloat = 56
     /// A select in an opened memory.
     static let select: CGFloat = 200
-    /// The tallest the told page shows before it scrolls.
-    static let page: CGFloat = 320
+    /// The tallest each part of the told page shows before it scrolls: the two fit a sheet that doesn't.
+    static let page: CGFloat = 200
 }

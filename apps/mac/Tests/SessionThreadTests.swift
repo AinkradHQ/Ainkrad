@@ -20,6 +20,24 @@ struct SessionThreadTests {
         return SessionTimeline(rows: decoded)
     }
 
+    @Test func aLineOfTheHistoryIsFoundInTheBlockThatHoldsIt() throws {
+        let read =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a.ts","kind":"read","status":"completed"}"#
+        let said = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}"#
+        let blocks = ThreadBlock.blocks(
+            try timeline([
+                (0, "user", #"{"text":"Go"}"#), (1, "acp", read), (2, "acp", read), (3, "acp", said),
+                (9, "user", #"{"text":"Again"}"#),
+            ])
+            .items)
+        #expect(blocks.map(\.id) == [1, 2, 4, 5])
+        // A row inside a run of work lands on its card; one past the end, on the last block.
+        #expect(ThreadBlock.index(holding: 3, in: blocks) == 1)
+        #expect(ThreadBlock.index(holding: 5, in: blocks) == 3)
+        #expect(ThreadBlock.index(holding: 40, in: blocks) == 3)
+        #expect(ThreadBlock.index(holding: 0, in: blocks) == nil)
+    }
+
     @Test func thinkingAndWorkCarryHowLongTheyTook() throws {
         let thought = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Hmm"}}"#
         let more = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" ok"}}"#

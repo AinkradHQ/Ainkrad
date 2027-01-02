@@ -5,6 +5,8 @@ import SwiftUI
 /// One search, two lists: the memories that match, then what was said in past AI Sessions.
 struct ResultsIsland: View {
     @Environment(BrainModel.self) private var model
+    /// The hits that are a tool's output or a file, shown on request: they are noise next to what was said.
+    @State private var showsOutput = false
 
     var body: some View {
         let found = model.found
@@ -32,7 +34,23 @@ struct ResultsIsland: View {
                     } else if model.hits.isEmpty {
                         CoreIslandNote("Nothing said in an AI Session matches.")
                     } else {
-                        ForEach(Array(model.hits.enumerated()), id: \.offset) { _, hit in HitRow(hit: hit) }
+                        let (said, output) = RecordHit.split(model.hits)
+                        ForEach(Array(said.enumerated()), id: \.offset) { _, hit in HitRow(hit: hit) }
+                        if !output.isEmpty, !said.isEmpty {
+                            Button {
+                                showsOutput.toggle()
+                            } label: {
+                                Label(
+                                    "Also in command output and files · \(output.count)",
+                                    systemImage: showsOutput ? "chevron.down" : "chevron.right")
+                            }
+                            .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                            .help(showsOutput ? "Hide them" : "Show the lines a tool printed or a file held")
+                        }
+                        // With nothing said that matches, they are the only answer there is.
+                        if showsOutput || said.isEmpty {
+                            ForEach(Array(output.enumerated()), id: \.offset) { _, hit in HitRow(hit: hit) }
+                        }
                     }
                 }
             }
@@ -74,8 +92,9 @@ private struct HitRow: View {
                     .buttonStyle(CoreButtonStyle(.secondary, size: .small))
                     .help("Make it a memory. You can reword it first.")
             }
-            Button("Open Session") { model.openSession(hit.sessionId) }
+            Button("Open Session") { model.openSession(hit.sessionId, Int(hit.seq)) }
                 .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                .help("Open “\(hit.sessionTitle)” at this line")
         }
         .padding(Space.s2)
     }
@@ -87,5 +106,14 @@ private struct HitRow: View {
             BrainWords.day(hit.at),
         ]
         .compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+extension RecordHit {
+    /// What a person or an agent said, then what a tool printed, a file held or the web returned, each in the order
+    /// Core ranked them.
+    static func split(_ hits: [RecordHit]) -> (said: [RecordHit], output: [RecordHit]) {
+        let said: Set<RecordHit.OriginPayload> = [.typed, .pasted, .agent]
+        return (hits.filter { said.contains($0.origin) }, hits.filter { !said.contains($0.origin) })
     }
 }

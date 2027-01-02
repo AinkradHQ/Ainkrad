@@ -47,6 +47,11 @@ enum ThreadBlock: Identifiable, Equatable {
         }
     }
 
+    /// The block that holds the history row `seq`: the last one that started at or before it.
+    static func index(holding seq: Int, in blocks: [ThreadBlock]) -> Int? {
+        blocks.lastIndex { $0.id <= seq }
+    }
+
     static func blocks(_ items: [SessionTimeline.Item]) -> [ThreadBlock] {
         var blocks: [ThreadBlock] = []
         // A thought waits to see what follows: before a step it joins that step's card (agents like OpenCode think

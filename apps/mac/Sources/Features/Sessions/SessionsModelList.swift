@@ -159,6 +159,12 @@ extension SessionsModel {
         withAnimation(Motion.out(Motion.move)) { sidebarHidden = true }
     }
 
+    /// Shows a session at one of its lines: "Open Session" on a search hit or on a memory's source.
+    func show(_ id: String, at seq: Int) {
+        show(id)
+        landing = Landing(session: id, seq: seq)
+    }
+
     /// Shows a session with what it changed beside it: Review on a project's page.
     func review(_ id: String) {
         show(id)
@@ -169,4 +175,10 @@ extension SessionsModel {
     func showList() {
         if narrow { listOver = true } else { sidebarHidden = false }
     }
+}
+
+/// A line of a session to land on: the `seq` of the row in its history.
+struct Landing: Equatable {
+    let session: String
+    let seq: Int
 }

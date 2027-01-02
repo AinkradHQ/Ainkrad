@@ -12,7 +12,7 @@ struct AddMemorySheet: View {
         CoreSheet(
             "Add a Memory", symbol: "plus",
             subtitle:
-                "One sentence, as you would tell a colleague. New AI Sessions are told it before your first prompt."
+                "One sentence, as you would tell a colleague. New AI Sessions are told it before your first prompt, running ones with your next."
         ) {
             VStack(alignment: .leading, spacing: Space.s3) {
                 if let source = draft.source {
@@ -50,23 +50,41 @@ struct ToldSheet: View {
             width: CoreModalWidth.wide
         ) {
             VStack(alignment: .leading, spacing: Space.s3) {
-                ScrollView {
-                    Text(brief.text).coreFont(size: MacTextSize.detail, design: .monospaced)
-                        .foregroundStyle(GlassInk.secondary).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(Space.s3)
-                }
-                .frame(maxHeight: BrainLayout.page)
-                .background(GlassInk.well, in: coreShape(Radius.cardMac))
+                part("Your notes", brief.text)
                 VStack(alignment: .leading, spacing: Space.s1) {
                     CoreMeter(
                         Double(brief.words) / Double(max(brief.page, 1)), label: "Words used of the page")
                     Text(size).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 }
+                // What Ainkrad itself tells every agent: the sheet's name was only half true without it.
+                if let rules = brief.rules, !rules.isEmpty {
+                    part("Ainkrad’s own rules", rules)
+                    Text("Every AI Session is told these too, worded for its repos. They can’t be changed here.")
+                        .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         } footer: {
             CoreDialogFooter(
-                cancel: CoreAction("Copy") { CoreClipboard.copy(brief.text) },
+                cancel: CoreAction("Copy") {
+                    CoreClipboard.copy([brief.text, brief.rules].compactMap(\.self).joined(separator: "\n\n"))
+                },
                 primary: CoreAction("Done", key: .primary) { model.told = nil })
+        }
+    }
+
+    /// One part of what a session is told, under its name: the words as the agent reads them.
+    private func part(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: Space.s1h) {
+            Text(title).coreFont(size: MacTextSize.detail, weight: .semibold).foregroundStyle(GlassInk.secondary)
+            ScrollView {
+                Text(text).coreFont(size: MacTextSize.detail, design: .monospaced)
+                    .foregroundStyle(GlassInk.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(Space.s3)
+            }
+            // As tall as its text, up to a page: two boxes each took half the sheet, with a band under short rules.
+            .frame(maxHeight: BrainLayout.page).fixedSize(horizontal: false, vertical: true)
+            .background(GlassInk.well, in: coreShape(Radius.cardMac))
         }
     }
 

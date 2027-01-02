@@ -76,6 +76,10 @@ struct MemoriesIsland: View {
                 line:
                     "Type a rule above, or write “remember: …” in an AI Session. Every session after that is told it before your first prompt.",
                 framed: false)
+        } else if model.place == nil {
+            CoreStateCard(
+                symbol: "book", title: "Nothing saved for every project",
+                line: "Add a rule every AI Session should follow, in any project.", framed: false)
         } else {
             CoreStateCard(
                 symbol: "book", title: "Nothing saved for \(place)",
@@ -274,9 +278,9 @@ private struct MemoryDetail: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
                 fact("Source", "\(BrainWords.source(of: memory)), \(BrainWords.day(memory.createdAt))")
                 if let source = memory.source {
-                    Button("Open Session") { model.openSession(source.sessionId) }
+                    Button("Open Session") { model.openSession(source.sessionId, Int(source.seq)) }
                         .buttonStyle(CoreButtonStyle(.plain, size: .small))
-                        .help("Open “\(source.sessionTitle)”")
+                        .help("Open “\(source.sessionTitle)” at the line it came from")
                 }
             }
             fact("Use", use)
@@ -317,8 +321,10 @@ private struct MemoryDetail: View {
 
     private var use: String {
         let given = memory.lastGivenAt.map { "\(BrainWords.use(of: memory)), last on \(BrainWords.day($0))." }
-        return [given ?? "No AI Session was told it yet.", BrainWords.matched(memory), BrainWords.confirmed(memory)]
-            .compactMap(\.self).joined(separator: " ")
+        let matched = BrainWords.matched(memory)
+        // One a running session heard with a prompt was told, though no session started with it.
+        let none = matched == nil ? "No AI Session was told it yet." : nil
+        return [given ?? none, matched, BrainWords.confirmed(memory)].compactMap(\.self).joined(separator: " ")
     }
 
     private func fact(_ label: String, _ text: String) -> some View {

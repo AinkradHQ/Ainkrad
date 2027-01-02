@@ -42,6 +42,7 @@ struct MemoryStoreTests {
 
     @Test func aChangedMemoryOrSuggestionLoadsItsListAgain() {
         #expect(CoreStores.Part.reloaded(by: "memory.changed") == [.memories])
+        #expect(CoreStores.Part.reloaded(by: "memory.used") == [.memories])
         #expect(CoreStores.Part.reloaded(by: "suggestion.changed") == [.suggestions])
         #expect(CoreStores.Part.reloaded(by: "deciders.changed") == [.decisionModels])
     }

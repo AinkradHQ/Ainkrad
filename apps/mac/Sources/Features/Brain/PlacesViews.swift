@@ -65,12 +65,6 @@ struct WeekIsland: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if weeks.count > 1 { WeekBars(weeks: weeks) }
-                    HStack {
-                        Text("Prompts you typed that week").foregroundStyle(GlassInk.secondary)
-                        Spacer(minLength: Space.s2)
-                        Text("\(latest.typed)").foregroundStyle(GlassInk.primary).monospacedDigit()
-                    }
-                    .coreFont(size: MacTextSize.detail)
                 }
             } else {
                 CoreIslandNote(
@@ -81,10 +75,11 @@ struct WeekIsland: View {
         }
     }
 
-    /// "times you said something again, in the week of 28 Dec. 9 the week before."
+    /// Under the count: "of 29 prompts said again what an earlier AI Session was told, in the week of 28 Dec. 9
+    /// the week before." The count alone had no scale.
     static func words(_ week: BrainWeek, before: BrainWeek?) -> String {
-        let times = week.repeated == 1 ? "time" : "times"
-        let line = "\(times) you said something again, in the week of \(day(week.id))."
+        let prompts = week.typed == 1 ? "1 prompt" : "\(week.typed) prompts"
+        let line = "of \(prompts) said again what an earlier AI Session was told, in the week of \(day(week.id))."
         return before.map { "\(line) \($0.repeated) the week before." } ?? line
     }
 

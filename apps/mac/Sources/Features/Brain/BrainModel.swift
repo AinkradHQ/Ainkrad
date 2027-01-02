@@ -38,7 +38,8 @@ final class BrainModel {
     @ObservationIgnored private let connection: @MainActor () -> CoreConnection?
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Opens an AI Session in its window.
-    @ObservationIgnored var openSession: (String) -> Void = { _ in }
+    /// Opens a session at one of its lines (the `seq` of a hit or of a memory's source).
+    @ObservationIgnored var openSession: (String, Int) -> Void = { _, _ in }
 
     /// The project whose memories show; nil for Everywhere.
     var place: String?
@@ -235,9 +236,8 @@ final class BrainModel {
                 ).created.body.json
             }
             self.landed(saved, select: true)
-            let told =
-                draft.project == nil ? "Every new AI Session" : "New AI Sessions in \(self.name(of: draft.project))"
-            self.said("Saved. \(told) will be told.", undoing: saved)
+            let told = draft.project == nil ? "Every AI Session" : "AI Sessions in \(self.name(of: draft.project))"
+            self.said("Saved. \(told) will be told, running ones with their next prompt.", undoing: saved)
         }
     }
 

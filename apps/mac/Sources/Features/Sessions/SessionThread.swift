@@ -35,6 +35,8 @@ private struct ThreadScroll: View {
     @State private var atBottom = true
     /// How many of the newest blocks are drawn; "Show Earlier Messages" adds a page.
     @State private var limit = Self.page
+    /// The block a search hit or a memory's source landed on, marked for a moment.
+    @State private var marked: Int?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -52,6 +54,12 @@ private struct ThreadScroll: View {
                     let lastSteps = blocks.last { if case .steps = $0 { true } else { false } }?.id
                     ForEach(blocks.suffix(limit)) { block in
                         ThreadBlockView(block: block, session: session, lastSteps: lastSteps, newest: blocks.last?.id)
+                            // Only the tint fades: the block keeps its place and size.
+                            .background {
+                                coreShape(Radius.cardMac).fill(GlassInk.well).padding(-Space.s2)
+                                    .opacity(marked == block.id ? 1 : 0)
+                                    .animation(Motion.out(Motion.move), value: marked)
+                            }
                     }
                     let waiting = model.waiting(session.id)
                     if waiting.isEmpty, session.takesPrompt, case .answer(_, let text)? = blocks.last,
@@ -86,6 +94,8 @@ private struct ThreadScroll: View {
             .onChange(of: blocks) { _, _ in
                 if atBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
+            // Again once the conversation has loaded: a session opened from a search starts empty.
+            .task(id: model.landing.map { "\($0.seq) \(blocks.isEmpty)" }) { await land(with: proxy) }
             // An ask grows the box below and pushed the question it answers out of view (2026-12-25 walk): the newest
             // line stays in sight, once the box has its new height; unless you scrolled up to read.
             .onChange(of: session.state.rawValue) { _, state in
@@ -117,6 +127,24 @@ private struct ThreadScroll: View {
                 .animation(Motion.out(Motion.ui), value: atBottom)
             }
         }
+    }
+
+    /// Brings the line a search hit or a memory came from into view, and marks it for a moment: it opened at the
+    /// thread's end, with the line far up and nothing to find it by (2027-01-01 walk).
+    private func land(with proxy: ScrollViewProxy) async {
+        guard let landing = model.landing, landing.session == session.id,
+            let index = ThreadBlock.index(holding: landing.seq, in: blocks)
+        else { return }
+        // Another landing that came meanwhile stays.
+        defer { if model.landing == landing { model.landing = nil } }
+        limit = max(limit, blocks.count - index)
+        // Once the earlier blocks are drawn.
+        try? await Task.sleep(for: .milliseconds(80))
+        guard !Task.isCancelled else { return }
+        proxy.scrollTo(blocks[index].id, anchor: .center)
+        marked = blocks[index].id
+        try? await Task.sleep(for: .seconds(2))
+        marked = nil
     }
 
     /// Without animation, and only on a change: reaching or leaving the bottom must never move the layout.

@@ -113,11 +113,14 @@ enum BrainWords {
         }
     }
 
-    /// "Given to 14 sessions", or that no session was told it yet.
+    /// "Given to 14 sessions", or that no session was told it yet. One that only running sessions heard, with a
+    /// prompt, was given too.
     static func use(of memory: BrainMemory) -> String {
-        switch memory.given {
-        case 0: "Not given yet"
-        case 1: "Given to 1 session"
+        switch (memory.given, memory.matched ?? 0) {
+        case (0, 0): "Not given yet"
+        case (0, 1): "Given to 1 session, with a prompt"
+        case (0, let prompts): "Given to \(prompts) sessions, with a prompt"
+        case (1, _): "Given to 1 session"
         default: "Given to \(memory.given) sessions"
         }
     }

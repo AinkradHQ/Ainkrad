@@ -209,7 +209,10 @@ struct AinkradMacApp: App {
         }
         let brain = BrainModel(stores: account.stores) { [account] in account.connection }
         brain.showToast = { [shell] toast in shell.toast = toast }
-        brain.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
+        brain.openSession = { [shell, windows] id, seq in
+            shell.perform(.openSession(id: id))
+            windows.frontSessions.show(id, at: seq)
+        }
         account.stores.onEvent = { [weak account, projects, machines, windows, hosts, settingsModel, decisions] event in
             account?.heard(event)
             projects.heard(event)

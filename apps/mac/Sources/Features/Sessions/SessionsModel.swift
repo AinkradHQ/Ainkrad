@@ -70,6 +70,8 @@ final class SessionsModel {
     }
     /// Messages Core accepted that the agent hasn't picked up yet: shown at once, until its own copy arrives.
     private(set) var pending: [String: [PendingMessage]] = [:]
+    /// The line of a session to bring into view, until its thread did.
+    var landing: Landing?
     /// The side panel's open tab, or nil when it is closed.
     var panel: SidePanel? {
         didSet { if let panel { lastPanel = panel } }
