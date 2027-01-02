@@ -75,6 +75,9 @@ struct DecisionModelsTests: DecisionModelFixtures {
         #expect(IdleRule.change(autonomy(away: true, by: .idle), idle: 2) == false, "the first input ends it")
         #expect(IdleRule.change(autonomy(away: true, by: .idle), idle: 20 * 60) == nil, "still idle")
         #expect(IdleRule.change(autonomy(away: true, by: .you), idle: 2) == nil, "the person's own Away stays")
+        // Said back from another device while this Mac sat idle: Away waits for a key or pointer here.
+        #expect(IdleRule.change(autonomy(), idle: 20 * 60, sinceBack: 20) == nil)
+        #expect(IdleRule.change(autonomy(), idle: 15 * 60, sinceBack: 15 * 60 + 3) == true, "touched, then idle again")
     }
 
     @Test func comingBackSaysWhatHappenedMeanwhile() throws {
@@ -94,11 +97,17 @@ struct DecisionModelsTests: DecisionModelFixtures {
         // This Mac's clock behind Core's: still a summary, never a range built backwards.
         let behind = AwayStretch(since: stretch.since, until: stretch.since.addingTimeInterval(-90))
         #expect(
-            model.answered(during: behind) == 2 && AwayWords.back(behind, in: model).hasPrefix("Away for 1 minute."))
+            model.answered(during: behind) == 2
+                && AwayWords.back(behind, in: model)?.hasPrefix("Away for 1 minute.") == true)
         #expect(
             AwayWords.back(stretch, in: model)
-                == "Away for 12 minutes. Ainkrad answered 2 requests for you, and 1 waits. Each answer is in Recent, "
-                + "with its reason.")
+                == "Away for 12 minutes. Ainkrad answered 2 requests for you. 1 decision waits. Each answer is in "
+                + "Recent, with its reason.")
+        #expect(
+            AwayWords.waits((2, 1)) == "2 AI Sessions need you and 1 decision waits" && AwayWords.waits((0, 0)) == nil)
+        // Away again: the welcome leaves, and the notice says who turned it on.
+        model.took(autonomy(away: true, by: .idle), at: now)
+        #expect(model.back == nil && AwayWords.title(autonomy(away: true, by: .idle)).contains("after 15 min without"))
     }
 
     @Test func aTypesModelSaysWhatItDoesThere() throws {

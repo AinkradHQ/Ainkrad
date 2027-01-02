@@ -234,7 +234,7 @@ extension DecisionsModel {
         took(next)
         // Idle turns it on without a word: the person is not there to read it. Back, they are told what happened
         // wherever they are; Decisions keeps it in view.
-        if !away, let back { showToast(ToastItem(AwayWords.back(back, in: self), kind: .info)) }
+        if !away, let back, let words = AwayWords.back(back, in: self) { showToast(ToastItem(words, kind: .info)) }
     }
 
     /// Changes the day's limits for models or what Away may do; what is left out stays.

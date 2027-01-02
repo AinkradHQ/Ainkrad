@@ -12,9 +12,14 @@ struct WaitingIsland: View {
             if !waiting.isEmpty { KeyHints() }
         } content: {
             if waiting.isEmpty {
+                // A session's own request is answered in its session: "nothing waits" here read as nothing at all.
+                let sessions = model.needing.sessions
                 CoreStateCard(
-                    symbol: "checkmark", title: "Nothing waits for you",
-                    line: "Suggestions and blind checks show here when Ainkrad needs your answer.", framed: false)
+                    symbol: "checkmark", title: sessions == 0 ? "Nothing waits for you" : "No decision waits",
+                    line: sessions == 0
+                        ? "Suggestions and blind checks show here when Ainkrad needs your answer."
+                        : "\(AwayWords.waits((sessions, 0)) ?? ""): the bell lists what they ask.",
+                    framed: false)
             } else {
                 VStack(spacing: Space.s2) {
                     ForEach(waiting) { decision in
@@ -162,10 +167,8 @@ private struct WaitingCard: View {
 
     @ViewBuilder private var reveal: some View {
         let same = decision.right == true
-        let pick = DecisionWords.label(decision.pick, in: decision) ?? "another option"
         CoreNotice(
-            symbol: same ? "checkmark" : "exclamationmark.triangle",
-            title: same ? "Ainkrad picked the same." : "Ainkrad picked \(pick).",
+            symbol: same ? "checkmark" : "exclamationmark.triangle", title: DecisionWords.reveal(decision),
             text: "Counted as a checked decision for \(DecisionWords.name(of: decision.kind, in: model.kinds)).",
             tone: same ? .positive : .caution
         ) {
@@ -176,12 +179,13 @@ private struct WaitingCard: View {
     }
 }
 
-/// One option of a waiting decision: its name, its own line, and the key that picks it.
-private struct OptionButton: View {
+/// One option of a waiting decision: its name, its own line, and the key that picks it (none where keys are typed
+/// into a message).
+struct OptionButton: View {
     let title: String
     let note: String
     let pick: Bool
-    let keys: String
+    var keys: String?
     let action: () -> Void
 
     var body: some View {
@@ -198,7 +202,7 @@ private struct OptionButton: View {
                 .lineLimit(1)
                 Spacer(minLength: Space.s2)
                 if pick { CoreChip("Ainkrad’s pick", compact: true) }
-                CoreKeycap(keys)
+                if let keys { CoreKeycap(keys) }
             }
             .padding(.horizontal, Space.s3).padding(.vertical, Space.s2)
             .frame(maxWidth: .infinity, minHeight: MacSize.controlLg + Space.s3)

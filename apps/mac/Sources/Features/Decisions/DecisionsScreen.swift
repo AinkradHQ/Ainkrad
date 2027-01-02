@@ -37,7 +37,8 @@ struct DecisionsScreen: View {
                                     CoreTab(.trust, "Trust"),
                                 ], selection: $model.tab)
                             Spacer(minLength: Space.s2)
-                            AwayButton()
+                            // While away, the notice above holds the one way back.
+                            if model.autonomy?.away != true { AwayButton() }
                         }
                         if model.tab == .forYou { forYou } else { TrustIsland() }
                     }
@@ -106,7 +107,7 @@ struct DecisionsScreen: View {
                 height: MacSize.controlLg)
         } action: {
             HStack(spacing: Space.s2) {
-                if wide { AwayButton() }
+                if wide, model.autonomy?.away != true { AwayButton() }
                 PauseButton()
             }
         }

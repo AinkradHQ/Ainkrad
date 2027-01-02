@@ -137,10 +137,14 @@ enum DecisionWords {
 
     // MARK: A decision
 
-    /// The options that can be used, Ainkrad's pick first.
+    /// The options that can be used: Ainkrad's pick first when it is shown.
     static func options(of decision: CoreDecision) -> [Components.Schemas.DecisionCandidate] {
         let usable = decision.candidates.filter { $0.rejected == nil }
-        guard decision.asked == .suggest else { return usable }
+        guard decision.asked == .suggest else {
+            // Its pick is hidden: where a session starts is listed by name, so the order gives no hint of it.
+            guard [machine, account, model].contains(decision.kind) else { return usable }
+            return usable.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        }
         return usable.filter { $0.id == decision.pick } + usable.filter { $0.id != decision.pick }
     }
 
@@ -173,6 +177,12 @@ enum DecisionWords {
         default:
             return spot ? "What would you have picked for “\(subject)”?" : "What should “\(subject)” get?"
         }
+    }
+
+    /// After a blind answer: whether Ainkrad picked the same.
+    static func reveal(_ decision: CoreDecision) -> String {
+        decision.right == true
+            ? "Ainkrad picked the same." : "Ainkrad picked \(label(decision.pick, in: decision) ?? "another option")."
     }
 
     /// Under a question whose pick isn't marked: what Ainkrad did already, or that it has a pick.

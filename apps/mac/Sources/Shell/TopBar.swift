@@ -20,6 +20,7 @@ struct TopBar: View {
             TabRow().padding(.leading, !shell.fullScreen || lightsShown ? MainWindow.lightsInset : Space.s4)
             Spacer(minLength: Space.s3)
             StripMap().padding(.trailing, 6)
+            AwayChip()
             ForEach(StatusMenu.allCases, id: \.self) { StatusIcon(menu: $0) }
         }
         .padding(.trailing, Space.s4)
