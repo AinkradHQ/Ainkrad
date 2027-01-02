@@ -8,7 +8,7 @@ struct WaitingIsland: View {
 
     var body: some View {
         let waiting = model.waiting
-        CoreIsland("Waiting for you", count: waiting.isEmpty ? nil : waiting.count, fill: false) {
+        CoreIsland("Waiting for you", count: model.waitingCount == 0 ? nil : model.waitingCount, fill: false) {
             if !waiting.isEmpty { KeyHints() }
         } content: {
             if waiting.isEmpty {

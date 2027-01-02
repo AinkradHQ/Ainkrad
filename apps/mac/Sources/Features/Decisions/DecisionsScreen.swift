@@ -30,17 +30,18 @@ struct DecisionsScreen: View {
                         }
                     } else {
                         HStack(spacing: Space.s2) {
+                            // One row of tabs: "Trust" held a second "Trust | Models" switch inside it.
                             CoreTabs(
                                 "Decisions",
                                 tabs: [
-                                    CoreTab(.forYou, "Waiting and Recent", count: waitingCount, attention: true),
-                                    CoreTab(.trust, "Trust"),
-                                ], selection: $model.tab)
+                                    CoreTab(Top.forYou, "Waiting and Recent", count: waitingCount, attention: true),
+                                    CoreTab(Top.trust, "Trust"), CoreTab(Top.models, "Models"),
+                                ], selection: top)
                             Spacer(minLength: Space.s2)
                             // While away, the notice above holds the one way back.
                             if model.autonomy?.away != true { AwayButton() }
                         }
-                        if model.tab == .forYou { forYou } else { TrustIsland() }
+                        if model.tab == .forYou { forYou } else { TrustIsland(switcher: false) }
                     }
                 }
                 .padding(Space.s6)
@@ -97,7 +98,19 @@ struct DecisionsScreen: View {
 
     private var focused: Bool { shell.takesKeys(.decisions) }
 
-    private var waitingCount: String? { model.waiting.isEmpty ? nil : "\(model.waiting.count)" }
+    /// The narrow layout's tabs: the Trust column's two sides are a tab each.
+    private enum Top { case forYou, trust, models }
+
+    private var top: Binding<Top> {
+        Binding {
+            model.tab == .forYou ? .forYou : model.side == .models ? .models : .trust
+        } set: { top in
+            model.tab = top == .forYou ? .forYou : .trust
+            model.side = top == .models ? .models : .trust
+        }
+    }
+
+    private var waitingCount: String? { model.waitingCount == 0 ? nil : "\(model.waitingCount)" }
 
     /// Narrow, the header has room for one button beside the search: Away moves to the tabs' row.
     private func header(wide: Bool) -> some View {
@@ -117,7 +130,7 @@ struct DecisionsScreen: View {
     private var summary: String {
         if model.paused == true { return "Autonomy is paused: everything asks you first" }
         if model.autonomy?.away == true { return "You’re away: Ainkrad answers what your rules allow" }
-        let waiting = model.waiting.count { $0.open }
+        let waiting = model.waitingCount
         let acting = model.kinds.count { $0.level == .act }
         return [
             waiting == 0 ? "Nothing waiting" : "\(waiting) waiting for you",

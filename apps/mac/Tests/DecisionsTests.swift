@@ -218,6 +218,31 @@ struct DecisionWordsTests: DecisionFixtures {
             DecisionWords.notReady(kind("k", "t", level: .suggest, checked: 70, right: 66, atLeast: 87))
                 == "It can act once it is at least 95% right. Now: at least 87%.")
     }
+
+    @Test func whatIsMissingComesWithHowLongItTakesAtThePersonsPace() {
+        let machine = kind(DecisionWords.machine, "t", level: .suggest, checked: 6, right: 6, atLeast: 60)
+        // Seven checked in the last two weeks; one older, one of another kind and one unchecked don't count.
+        let recent = (1...7).map { decision("d\($0)", minutesAgo: Double($0) * 1440, right: true) }
+        let others = [
+            decision("old", minutesAgo: 20 * 1440, right: true),
+            decision("acct", kind: DecisionWords.account, right: false), decision("open", open: true),
+        ]
+        let pace = DecisionWords.pace(of: machine, in: recent + others, now: now)
+        #expect(pace == 0.5)
+        #expect(
+            DecisionWords.notReady(machine, pace: pace)
+                == "53 more checked decisions before it can act: about 4 months at your pace.")
+        #expect(
+            DecisionWords.notReady(machine, pace: 4)
+                == "53 more checked decisions before it can act: about 2 weeks at your pace.")
+        #expect(
+            DecisionWords.notReady(machine, pace: 10)
+                == "53 more checked decisions before it can act: about 6 days at your pace.")
+        #expect(
+            DecisionWords.notReady(machine, pace: 60)
+                == "53 more checked decisions before it can act: about a day at your pace.")
+        #expect(DecisionWords.notReady(machine) == "53 more checked decisions before it can act.")
+    }
 }
 
 @MainActor

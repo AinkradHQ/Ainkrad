@@ -125,14 +125,32 @@ enum DecisionWords {
             : "checked decisions were right. Agreeing with a pick you were shown never counts."
     }
 
-    /// What stands between a kind and acting.
-    static func notReady(_ kind: DecisionKind) -> String {
+    /// What stands between a kind and acting, and how long that takes at `pace` checked decisions a day.
+    static func notReady(_ kind: DecisionKind, pace: Double = 0) -> String {
         let evidence = kind.evidence
         let missing = evidence.needed - evidence.checked
         if missing > 0 {
-            return "\(missing) more checked \(missing == 1 ? "decision" : "decisions") before it can act."
+            let more = "\(missing) more checked \(missing == 1 ? "decision" : "decisions") before it can act"
+            guard pace > 0 else { return "\(more)." }
+            let days = Int((Double(missing) / pace).rounded(.up))
+            let span =
+                switch days {
+                case ...1: "a day"
+                case ..<14: "\(days) days"
+                case ..<60: "\((days + 3) / 7) weeks"
+                default: "\((days + 15) / 30) months"
+                }
+            return "\(more): about \(span) at your pace."
         }
         return "It can act once it is at least \(evidence.target)% right. Now: at least \(evidence.atLeast)%."
+    }
+
+    /// How many decisions of `kind` the person checked a day, over the last two weeks.
+    // ponytail: counted from the decisions this Mac holds (the newest few hundred). Core could say it exactly.
+    static func pace(of kind: DecisionKind, in decisions: [CoreDecision], now: Date = .now) -> Double {
+        let span: TimeInterval = 14 * 86_400
+        let checked = decisions.count { $0.kind == kind.id && $0.right != nil && now.timeIntervalSince($0.at) < span }
+        return Double(checked) / 14
     }
 
     // MARK: A decision

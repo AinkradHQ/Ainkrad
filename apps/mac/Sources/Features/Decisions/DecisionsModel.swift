@@ -77,6 +77,9 @@ final class DecisionsModel {
         return (revealed.map { [$0] } ?? []) + open
     }
 
+    /// How many wait for an answer: a blind check just answered stays in view, but waits for nothing.
+    var waitingCount: Int { waiting.count { $0.open } }
+
     /// The waiting decision shown in full.
     var current: CoreDecision? { waiting.first { $0.id == selection } ?? waiting.first }
 
