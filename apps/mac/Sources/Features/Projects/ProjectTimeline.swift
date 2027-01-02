@@ -104,7 +104,7 @@ struct TimelineIsland: View {
 
     /// The "Working now" tile of a session working right now: its step once its thread is loaded, else its agent.
     private func liveEvent(_ session: Session, at now: Date) -> TimelineEvent {
-        let step = model.stores.histories[session.id]?.steps.last.map(StepText.title)
+        let step = model.stores.histories[session.id]?.steps.last.map { StepText.row($0) }
         return TimelineEvent(
             at: now, kind: .working, sessionId: session.id, sessionTitle: session.title,
             detail: step ?? model.stores.agentName(session))

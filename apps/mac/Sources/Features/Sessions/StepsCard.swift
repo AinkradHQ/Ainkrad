@@ -63,7 +63,7 @@ struct StepsCard: View {
                     EmptyView()
                 case .step(let step):
                     StepRow(
-                        step: step, answer: answers[step.id], thought: thought(before: index),
+                        step: step, answer: answers[step.id], thought: thought(before: index), live: live,
                         open: open.contains(step.id)
                     ) {
                         withAnimation(Motion.out(Motion.ui)) {
@@ -177,10 +177,12 @@ private struct StepRow: View {
     var answer: SessionTimeline.Ask?
     /// What it thought before it.
     var thought: String?
+    /// Whether its card is still at work.
+    let live: Bool
     let open: Bool
     let toggle: () -> Void
 
-    private var sentence: String { StepText.row(step, declined: answer?.allowed == false) }
+    private var sentence: String { StepText.row(step, declined: answer?.allowed == false, live: live) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {

@@ -216,6 +216,22 @@ struct StepSentenceTests {
         #expect(StepText.row(steps[2], declined: false) == "Changed README.md")
     }
 
+    /// "Ran the tests" beside a spinner read as done (2027-01-02 pictures).
+    @Test func aStepStillRunningReadsInThePresent() throws {
+        let steps = try timeline([
+            run("t1", "pnpm test", status: "in_progress"),
+            call("t2", "Edit", "edit", status: "in_progress", path: "/work/README.md"),
+            run("t3", "./deploy.sh --force", status: "in_progress"),
+            run("t4", "pnpm test"),
+        ]).steps
+        #expect(
+            steps.map { StepText.row($0) } == [
+                "Running the tests", "Changing README.md", "Running deploy.sh", "Ran the tests",
+            ])
+        // Cut off mid-step (the machine restarted): its session no longer runs, so it is finished.
+        #expect(StepText.row(steps[0], live: false) == "Ran the tests")
+    }
+
     @Test func aRunStaysOpenUntilSomethingFollowsIt() throws {
         let user = (kind: "user", data: ["text": "Go"] as [String: Any])
         let chunk = { (kind: String, text: String) in

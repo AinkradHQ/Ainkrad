@@ -60,9 +60,11 @@ enum StepText {
     }
 
     /// A row's sentence. A step that still waits, or that you declined, did not happen, so it never reads as done:
-    /// "Wants to change README.md", "Wanted to change README.md" (2027-01-02 walk).
-    static func row(_ step: SessionTimeline.Step, declined: Bool) -> String {
+    /// "Wants to change README.md", "Wanted to change README.md". One still running reads in the present: "Running
+    /// the tests" (2027-01-02 walk). `live` is whether its session still runs: one cut off mid-step is finished.
+    static func row(_ step: SessionTimeline.Step, declined: Bool = false, live: Bool = true) -> String {
         let done = title(step)
+        if live, step.status == .inProgress, !declined { return running(done) }
         guard declined || step.status == .pending, done != "Wrote the plan" else { return done }
         let lead = declined ? "Wanted to" : "Wants to"
         switch step.kind {
@@ -76,6 +78,22 @@ enum StepText {
         default: return done
         }
     }
+
+    /// A finished sentence in the present. Ours all start with one of these verbs; an agent's own words that start
+    /// with another stay as they are.
+    private static func running(_ done: String) -> String {
+        guard let verb = done.split(separator: " ").first, let now = present[String(verb)] else { return done }
+        return now + done.dropFirst(verb.count)
+    }
+
+    private static let present = [
+        "Built": "Building", "Changed": "Changing", "Checked": "Checking", "Committed": "Committing",
+        "Counted": "Counting", "Deleted": "Deleting", "Edited": "Editing", "Fetched": "Fetching",
+        "Formatted": "Formatting", "Installed": "Installing", "Listed": "Listing", "Loaded": "Loading",
+        "Looked": "Looking", "Moved": "Moving", "Opened": "Opening", "Pulled": "Pulling", "Pushed": "Pushing",
+        "Ran": "Running", "Read": "Reading", "Searched": "Searching", "Sent": "Sending", "Staged": "Staging",
+        "Stopped": "Stopping", "Thought": "Thinking", "Used": "Using", "Worked": "Working", "Wrote": "Writing",
+    ]
 
     /// What a command step does, read from its words; nil for another kind, or when they don't tell.
     static func reading(_ step: SessionTimeline.Step) -> CommandReading? {

@@ -155,7 +155,7 @@ private struct NowIsland: View {
         let when = SessionRow.ago(s.updatedAt, now: .now)
         let ago = s.needsYou ? "waiting \(BranchWords.span(s.updatedAt))" : when
         // A working row leads with the step it is on, once its thread is loaded (the mockup's live step).
-        let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map(StepText.title) : nil
+        let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map { StepText.row($0) } : nil
         // Ready, on a branch, and nothing on GitHub to review yet: the row says so.
         let unopened = s.phase == .ready && s.branch != nil && s.pullRequests.isEmpty ? "no pull request yet" : nil
         // What it needs leads its row: "Blocked: Its account is at its usage limit…".

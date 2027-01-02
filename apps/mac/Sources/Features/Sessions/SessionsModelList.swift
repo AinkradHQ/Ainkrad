@@ -43,9 +43,10 @@ extension SessionsModel {
 
     /// What a session did last, from its conversation once loaded: its newest step, or the start of its newest answer.
     func lastAction(_ id: String) -> String? {
+        let live = stores.sessions[id]?.state.isRunning == true
         for item in (stores.histories[id]?.items ?? []).reversed() {
             switch item.content {
-            case .step(let step): return StepText.title(step)
+            case .step(let step): return StepText.row(step, live: live)
             case .message(let message):
                 if let sentence = Self.firstSentence(message.text) { return sentence }
             default: continue
