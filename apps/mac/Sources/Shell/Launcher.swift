@@ -73,6 +73,14 @@ enum Launcher {
                     id: "do.allow.\(ask.id)", title: "Allow once: \(ask.title)", symbol: "bubble.left", group: .act,
                     keywords: ["approve", "question", ask.detail], target: .action(.answer(id: ask.id, allow: true))))
         }
+        for ask in shell.asks ?? [] {
+            guard let decision = ask.decision else { continue }
+            all.append(
+                LauncherEntry(
+                    id: "do.decide.\(decision)", title: "Answer: \(ask.title)", symbol: Route.decisions.symbol,
+                    group: .act, keywords: ["decision", "decide", "waiting", ask.detail],
+                    target: .action(.openDecision(id: decision))))
+        }
         for command in ShellShortcut.allCases where command.route == nil && command != .goTo {
             all.append(
                 LauncherEntry(

@@ -135,6 +135,10 @@ struct AinkradMacApp: App {
                 return model
             })
         shell.openSession = { [windows] id in windows.frontSessions.show(id) }
+        projects.reviewSession = { [shell, windows] id in
+            shell.perform(.openSession(id: id))
+            windows.frontSessions.review(id)
+        }
         shell.detachTerminal = { [windows] in
             let terminals = windows.frontTerminals
             guard terminals.openID != nil else { return false }
@@ -177,6 +181,8 @@ struct AinkradMacApp: App {
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
         let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
         decisions.showToast = { [shell] toast in shell.toast = toast }
+        shell.showDecision = { [decisions] id in decisions.show(id) }
+        decisions.bringToFront = { [shell] in shell.go(.decisions) }
         account.onSignedOut = { [settingsModel, decisions] in
             settingsModel.thisMac.left()
             decisions.left()
@@ -221,9 +227,7 @@ struct AinkradMacApp: App {
             return NSApp.isActive && shell.stripInFront && windows.sessions(window).selection == id
         }
         alerts.isShowingDecisions = { [shell] in NSApp.isActive && shell.takesKeys(.decisions) }
-        alerts.question = { [decisions] decision in
-            DecisionWords.question(decision, subject: decisions.subject(of: decision))
-        }
+        updates.notify = { [alerts] words in alerts.coreUpdated(words) }
         alerts.openTerminal = { [shell, windows] id in
             windows.frontTerminals.open(id)
             shell.go(.terminals)

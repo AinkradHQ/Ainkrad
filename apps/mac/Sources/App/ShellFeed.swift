@@ -29,6 +29,11 @@ final class ShellFeed {
         let sessions = stores.sessions.records
         // Then the pull requests whose checks failed or hang: nothing said so while one hung for an hour (2027-01-01).
         let checks = sessions.filter { $0.archived != true && !$0.needsYou && $0.checked()?.words.wantsALook == true }
+        // Then the decisions that wait: a start held for one only looked slow, with "Nothing needs you" on the bell
+        // (2027-01-01 walk). A permission request is its session's row above.
+        let decisions = stores.decisions.records
+            .filter { $0.open && $0.kind != DecisionWords.permission && DecisionWords.shows($0, in: stores) }
+            .sorted { $0.at < $1.at }
         shell.asks =
             sessions.filter(\.needsYou).map { session in
                 // A request that can be answered right there shows all of what it would run.
@@ -36,7 +41,8 @@ final class ShellFeed {
                 var row = item(session, title: (inPlace ? session.askInFull : nil) ?? session.needLine ?? session.title)
                 row.answerable = inPlace
                 return row
-            } + checks.map { item($0, title: "\($0.checksLabel() ?? ""): \($0.title)") }
+            } + checks.map { item($0, title: "\($0.checksLabel() ?? ""): \($0.title)") } + decisions.map { item($0) }
+        shell.ready = sessions.count { $0.archived != true && $0.phase == .ready }
         // Waiting on you is still running: the bar said "No AI Sessions running" beside "1 needs you" (2026-12-25 walk).
         shell.running = sessions.filter { $0.state.isRunning || $0.state == .asking }.map { item($0, title: $0.title) }
         shell.projects = stores.projects.records.map {
@@ -48,6 +54,14 @@ final class ShellFeed {
         }
         shell.machinesTotal = stores.runners.records.count
         shell.machinesOnline = stores.runners.records.count(where: \.online)
+    }
+
+    /// A waiting decision's question, over where its AI Session is, as Decisions words both.
+    private func item(_ decision: CoreDecision) -> ShellItem {
+        ShellItem(
+            id: "decision \(decision.id)",
+            title: DecisionWords.question(decision, subject: stores.subject(of: decision)),
+            detail: stores.context(of: decision), decision: decision.id)
     }
 
     /// "Orbit · Claude Code · studio-mac" under the title. A session held for the person's answer has no machine

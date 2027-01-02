@@ -1,6 +1,20 @@
 import AinkradUI
 import SwiftUI
 
+/// One thing the shell lists by name: an open question, a running AI Session or a project.
+struct ShellItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    /// The quiet second line: "Harbor · claude · studio".
+    let detail: String
+    /// A permission request that can be answered where it is listed: the bell's Deny and Allow once, the launcher's
+    /// Allow once. A question, a plan, a blocked or failed session and failed checks are opened instead.
+    var answerable = false
+    /// A decision that waits for the person (a machine, an account, a model, a lesson), not a session: opening the
+    /// row opens Decisions on it.
+    var decision: String?
+}
+
 /// A window's content: a 13/600 heading with its icon and its own actions on the right, then the content.
 struct ScreenCard<Content: View, Actions: View>: View {
     let title: String

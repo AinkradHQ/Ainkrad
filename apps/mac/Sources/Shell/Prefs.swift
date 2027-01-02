@@ -43,7 +43,7 @@ enum Prefs {
 
     /// Notifications and machine alerts: one switch per kind.
     enum Alert: String, CaseIterable, Sendable {
-        case needsYou, finished, failed, machineOffline, agentLoggedOut, decisionWaits
+        case needsYou, finished, failed, checksFailed, decisionWaits, machineOffline, agentLoggedOut, coreUpdated
 
         /// Every kind starts on, except an agent logging out (the mockup's seed).
         var pref: Pref<Bool> { Pref(key: "mac.alerts.\(rawValue)", initial: self != .agentLoggedOut) }

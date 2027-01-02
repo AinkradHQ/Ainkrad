@@ -191,19 +191,20 @@ private struct StartupSection: View {
 private struct NotificationsSection: View {
     var body: some View {
         GlassSection(
-            "Notifications", sub: "When Ainkrad tells you about an AI Session", symbol: "bell", hue: .accent, index: 0
+            "Notifications", sub: "When Ainkrad tells you about something", symbol: "bell", hue: .accent, index: 0
         ) {
             VStack(alignment: .leading, spacing: Space.s1) {
-                AlertSwitches(kinds: [.needsYou, .finished, .failed])
+                // Every kind in one place: they were spread over General, Decisions and Machines (2027-01-01 walk).
+                AlertSwitches(kinds: Prefs.Alert.allCases)
                 SettingsFoot(symbol: "info.circle", text: "macOS asks for permission the first time Ainkrad sends one.")
             }
         }
     }
 }
 
-/// Alert switches (General's notifications, Machines' alerts), one per kind, with the picture of a sample banner: the
-/// kind flipped last, else the first that is on. Turning one on asks macOS for permission the first time.
-struct AlertSwitches: View {
+/// Alert switches, one per kind, with the picture of a sample banner: the kind flipped last, else the first that is
+/// on. Turning one on asks macOS for permission the first time.
+private struct AlertSwitches: View {
     let kinds: [Prefs.Alert]
     @State private var on: [Prefs.Alert: Bool] = [:]
     @State private var last: Prefs.Alert?
@@ -242,6 +243,8 @@ extension Prefs.Alert {
         case .needsYou: "An AI Session needs you"
         case .finished: "An AI Session finished"
         case .failed: "An AI Session failed or stopped"
+        case .checksFailed: "A pull request's checks failed"
+        case .coreUpdated: "Core updated itself"
         case .machineOffline: "A machine goes offline"
         case .agentLoggedOut: "An agent stops working on a machine"
         case .decisionWaits: "A decision waits for you"
@@ -250,7 +253,9 @@ extension Prefs.Alert {
 
     var line: String? {
         switch self {
-        case .needsYou: "A question, a plan to approve or a permission"
+        case .needsYou: "A question, a plan to approve, a permission, or it is blocked"
+        case .checksFailed: "Or they have run far longer than checks do"
+        case .coreUpdated: "While Ainkrad wasn't in front"
         case .decisionWaits: "Once per decision: a machine, an account, a model or a lesson to keep"
         default: nil
         }
@@ -262,6 +267,9 @@ extension Prefs.Alert {
         case .needsYou: .init(title: "Needs you", line: "Fix the login redirect · studio-mac", tone: .caution)
         case .finished: .init(title: "Finished", line: "Fix the login redirect · studio-mac", tone: .positive)
         case .failed: .init(title: "Stopped", line: "Update dependencies · lab-box", tone: .critical)
+        case .checksFailed:
+            .init(title: "Checks failed: Fix the login redirect", line: "Northwind Atlas · #42", tone: .critical)
+        case .coreUpdated: .init(title: "Core updated to 0.4.2", line: "Its machines follow", tone: .positive)
         case .machineOffline: .init(title: "lab-box went offline", line: "2 AI Sessions paused", tone: .critical)
         case .agentLoggedOut:
             .init(title: "Codex stopped working", line: "on lab-box · see why in Machines", tone: .caution)

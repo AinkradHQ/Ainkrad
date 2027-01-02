@@ -74,10 +74,6 @@ struct DecisionsSettings: View {
                 }
             }
             .settingsCard("away")
-            GlassSection(
-                "Notifications", sub: "When Ainkrad tells you about a decision", symbol: "bell", hue: .accent, index: 2
-            ) { AlertSwitches(kinds: [.decisionWaits]) }
-            .settingsCard("notifications")
         }
         // Until Core says how it is set.
         .disabled(autonomy == nil)

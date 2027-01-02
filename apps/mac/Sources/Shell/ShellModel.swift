@@ -2,17 +2,6 @@ import AinkradUI
 import Foundation
 import Observation
 
-/// One thing the shell lists by name: an open question, a running AI Session or a project.
-struct ShellItem: Identifiable, Equatable, Sendable {
-    let id: String
-    let title: String
-    /// The quiet second line: "Harbor · claude · studio".
-    let detail: String
-    /// A permission request that can be answered where it is listed: the bell's Deny and Allow once, the launcher's
-    /// Allow once. A question, a plan, a blocked or failed session and failed checks are opened instead.
-    var answerable = false
-}
-
 /// The Core link as the top bar's Core icon shows it.
 enum CoreLink: Equatable, Sendable {
     case notConnected, connected, reconnecting, updateCore
@@ -105,6 +94,8 @@ final class ShellModel {
     @ObservationIgnored var stripSize = CGSize.zero
 
     var asks: [ShellItem]?
+    /// How many AI Sessions finished their turn and wait for a look: the desktop says so.
+    var ready = 0
     var running: [ShellItem]?
     var projects: [ShellItem]?
     var hosts: [ShellItem]?
@@ -126,6 +117,8 @@ final class ShellModel {
     @ObservationIgnored var newTerminal: (@MainActor (Bool) -> Void)?
     /// Opens one AI Session; set by the app.
     @ObservationIgnored var openSession: (@MainActor (String) -> Void)?
+    /// Puts one waiting decision in view in Decisions; set by the app.
+    @ObservationIgnored var showDecision: (@MainActor (String) -> Void)?
     /// Opens Machines on one machine's page, or on the map when nil; set by the app. Every "no agent ready" button
     /// goes there, where a machine installs its agents.
     @ObservationIgnored var openMachine: (@MainActor (String?) -> Void)?
@@ -437,6 +430,9 @@ final class ShellModel {
             } else {
                 go(.sessions)
             }
+        case .openDecision(let id):
+            showDecision?(id)
+            go(.decisions)
         case .connectHost(let id):
             // Connecting opens the terminal in Terminals: Hosts never comes in front on the way.
             connectHost?(id)

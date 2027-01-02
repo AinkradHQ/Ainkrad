@@ -2,8 +2,8 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
-/// Machines: how many AI Sessions each machine runs at once, its alerts, this Mac (with the first release), and
-/// Machines' first view (the mockup's `machinesHTML`).
+/// Machines: how many AI Sessions each machine runs at once, this Mac (with the first release), and Machines' first
+/// view (the mockup's `machinesHTML`). Its alerts are with every other notification, in General.
 struct MachinesSettings: View {
     @Environment(SettingsModel.self) private var model
     @Environment(ShellModel.self) private var shell
@@ -12,15 +12,14 @@ struct MachinesSettings: View {
     var body: some View {
         VStack(spacing: Space.s4) {
             slots
-            alerts
             GlassSection(
                 "This Mac works too", sub: "Run AI Sessions on this Mac as well", symbol: "laptopcomputer",
-                hue: .accent, index: 2
+                hue: .accent, index: 1
             ) {
                 thisMac
             }
             GlassSection(
-                "Open Machines as", sub: "The first view of Machines", symbol: "macwindow", hue: .accent, index: 3
+                "Open Machines as", sub: "The first view of Machines", symbol: "macwindow", hue: .accent, index: 2
             ) {
                 CorePreviewSplit {
                     CoreSettingLine("View") {
@@ -74,12 +73,6 @@ struct MachinesSettings: View {
                 }
                 ForEach(runners) { runner in SlotsRow(runner: runner) }
             }
-        }
-    }
-
-    private var alerts: some View {
-        GlassSection("Alerts", sub: "When Ainkrad tells you about a machine", symbol: "bell", hue: .accent, index: 1) {
-            AlertSwitches(kinds: [.machineOffline, .agentLoggedOut])
         }
     }
 }

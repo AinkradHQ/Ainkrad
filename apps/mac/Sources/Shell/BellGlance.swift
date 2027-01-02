@@ -2,8 +2,8 @@ import AinkradUI
 import SwiftUI
 
 /// "Needs you": what waits on the person. A permission request is answered right here, under all of what it would
-/// run; anything else (a question, a plan, a blocked or failed session, failed checks) opens its session. Opens from
-/// the bell; Esc or a click outside closes it.
+/// run; anything else (a question, a plan, a blocked or failed session, failed checks) opens its session, and a
+/// waiting decision opens Decisions on it. Opens from the bell; Esc or a click outside closes it.
 struct BellGlance: View {
     @Environment(ShellModel.self) private var shell
 
@@ -19,8 +19,9 @@ struct BellGlance: View {
     }
 
     @ViewBuilder private func row(_ ask: ShellItem) -> some View {
+        let open = ask.decision.map(ShellAction.openDecision) ?? .openSession(id: ask.id)
         let label = Button {
-            shell.perform(.openSession(id: ask.id))
+            shell.perform(open)
         } label: {
             ItemLabel(item: ask, titleLines: ask.answerable ? 4 : 2)
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -44,9 +45,9 @@ struct BellGlance: View {
             } else {
                 HStack(spacing: Space.s3) {
                     label
-                    Button("Open") { shell.perform(.openSession(id: ask.id)) }
+                    Button(ask.decision == nil ? "Open" : "Answer…") { shell.perform(open) }
                         .buttonStyle(CoreButtonStyle(.secondary))
-                        .help("Open its AI Session")
+                        .help(ask.decision == nil ? "Open its AI Session" : "Answer it in Decisions")
                 }
             }
         }

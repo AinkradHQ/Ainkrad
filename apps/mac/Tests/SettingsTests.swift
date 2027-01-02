@@ -18,7 +18,7 @@ struct SettingsPrefsTests {
         #expect(Prefs.branchPrefix(defaults) == nil)
         #expect(
             Prefs.Alert.allCases.filter { $0.isOn(defaults) }
-                == [.needsYou, .finished, .failed, .machineOffline, .decisionWaits])
+                == [.needsYou, .finished, .failed, .checksFailed, .decisionWaits, .machineOffline, .coreUpdated])
         #expect(PermissionLane.allowList(defaults) == ["read"])
         #expect(SessionPreset.stored(defaults) == SessionPreset(agent: "claude", model: .standard, mode: .manual))
     }

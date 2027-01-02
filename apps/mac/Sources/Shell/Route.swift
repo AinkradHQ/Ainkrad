@@ -73,6 +73,8 @@ enum ShellAction: Hashable, Sendable {
     case answer(id: String, allow: Bool)
     /// Open one AI Session in its window.
     case openSession(id: String)
+    /// Open Decisions on one waiting decision.
+    case openDecision(id: String)
     /// Connect to a host (the launcher's Return on a host).
     case connectHost(id: String)
     /// Something in Lore, from the launcher anywhere or the shell's keys while Lore is in front.
