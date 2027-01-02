@@ -3064,6 +3064,7 @@ paths:
                 away_after: { type: integer, minimum: 0, maximum: 1440, description: "Minutes; 0: an app never turns Away on" }
                 away_edits: { type: boolean }
                 away_stop: { type: integer, minimum: 1, maximum: 20 }
+                target: { type: integer, minimum: 80, maximum: 95, description: "95, 90 or 80. A kind that acts on less goes back to suggesting; none starts acting by itself" }
       responses:
         "200":
           description: Changed
@@ -4212,6 +4213,7 @@ components:
         away_after: { type: integer, description: "Minutes without a key or pointer before an app turns Away on; 0: never. 15 until set" }
         away_edits: { type: boolean, description: "Edits inside a session's folder are answered while away; true until set" }
         away_stop: { type: integer, description: "Refusals in a row after which a session's requests all wait for the person; 3 until set" }
+        target: { type: integer, description: "95, 90 or 80. The percent right a kind must be counted on for before it may act; 95 until set. Each kind's `evidence` says the checked decisions that takes (59, 29 or 14). `ask.permission` always needs 95" }
     AwayBy:
       type: string
       enum: [you, idle]

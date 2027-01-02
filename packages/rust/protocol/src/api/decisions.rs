@@ -139,6 +139,14 @@ pub struct Autonomy {
     pub away_edits: bool,
     /// Refusals in a row after which a session's requests all wait for the person.
     pub away_stop: u32,
+    /// The percent right a kind must be counted on for before it may act: 95, 90 or 80. A
+    /// session's requests always need 95.
+    #[serde(default = "target")]
+    pub target: u8,
+}
+
+fn target() -> u8 {
+    95
 }
 
 /// Who turned Away on.

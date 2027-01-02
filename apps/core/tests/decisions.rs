@@ -459,7 +459,7 @@ async fn pausing_autonomy_makes_an_acting_kind_ask_and_keeps_its_level(app: Appl
     assert_eq!(
         app.get("/api/autonomy").token(&token).await.json(),
         json!({ "paused": false, "daily": 500, "budget_usd": 1.0, "asked": 0, "spent_usd": 0.0,
-            "away": false, "away_after": 15, "away_edits": true, "away_stop": 3 })
+            "away": false, "away_after": 15, "away_edits": true, "away_stop": 3, "target": 95 })
     );
     let paused = app
         .patch("/api/autonomy")

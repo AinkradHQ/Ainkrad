@@ -150,8 +150,13 @@ pub async fn said(machine: &mut Socket, session: &str, first: u64, rows: &[Value
 /// Lets `kind` act: 59 checked decisions the person agreed with, then the level. No spot checks
 /// after it, so what the kind decides happens at once.
 pub async fn acting(app: &Application, token: &str, kind: &str) {
+    acting_on(app, token, kind, 59).await;
+}
+
+/// [`acting`], on `checks` checked decisions: as few as the person's target lets a kind act on.
+pub async fn acting_on(app: &Application, token: &str, kind: &str, checks: u32) {
     use app::models::{Ask, Decision, Level};
-    for count in 0..59 {
+    for count in 0..checks {
         laravel::model::create!(Decision {
             // Sorts before real ids, so the newest decision is still a real one.
             id: format!("dec_00_{kind}_{count}"),

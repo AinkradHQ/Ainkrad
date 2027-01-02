@@ -20,6 +20,8 @@ pub struct EditAutonomy {
     away_edits: Option<bool>,
     #[validate(min_value(1), max_value(20))]
     away_stop: Option<u32>,
+    #[validate(min_value(80), max_value(95))]
+    target: Option<u32>,
 }
 
 /// `GET /api/autonomy`.
@@ -34,6 +36,9 @@ pub async fn update(Valid(input): Valid<EditAutonomy>) -> laravel::Result<Json<a
         .map(|by| serde_json::from_value(by.into()))
         .transpose()
         .map_err(|_| problem(422, "Away is turned on by `you` or by `idle`."))?;
+    if let Some(target) = input.target {
+        trust::set_target(u8::try_from(target).unwrap_or_default()).await?;
+    }
     if let Some(paused) = input.paused {
         trust::set_paused(paused).await?;
     }
