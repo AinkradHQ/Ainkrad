@@ -267,11 +267,11 @@ private struct PullRequestsIsland: View {
         let at: Date?
     }
 
-    /// The four branches committed to last, across repos, leaving each repo's default branch out.
+    /// The four branches committed to last, across repos, leaving each repo's default and base branches out.
     private func recentBranches(_ facts: ProjectFacts?) -> [Recent] {
-        let defaults = Dictionary(project.repoList.map { ($0.name, $0.defaultBranch) }, uniquingKeysWith: { a, _ in a })
-        return (facts?.repos ?? []).flatMap { repo in
-            repo.branches.filter { $0.name != (defaults[repo.repo] ?? nil) ?? "main" }
+        return (facts?.repos ?? []).flatMap { repo -> [Recent] in
+            let held = project.heldBranches(of: repo.repo)
+            return repo.branches.filter { !held.contains($0.name) }
                 .map { Recent(repo: repo.repo, name: $0.name, at: $0.lastCommitAt) }
         }
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }

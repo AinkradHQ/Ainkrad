@@ -101,6 +101,11 @@ struct AinkradMacApp: App {
             projects.open = id
             shell.go(.projects)
         }
+        sessions.openProjectSettings = { [shell, projects] id in
+            projects.open = id
+            projects.page.section = .settings
+            shell.go(.projects)
+        }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { machines.preview() }
         #endif
@@ -131,10 +136,11 @@ struct AinkradMacApp: App {
                 model.notifyBell = { [alerts] item in alerts.terminalBell(item) }
                 return model
             },
-            makeSessions: { [shell, account] window in
+            makeSessions: { [shell, sessions, account] window in
                 let model = SessionsModel(stores: account.stores, remembers: false) { [account] in account.connection }
                 model.showToast = { [shell] toast in shell.toast = toast }
                 model.openMachine = { [shell] id in shell.openMachine?(id) }
+                model.openProjectSettings = { [sessions] id in sessions.openProjectSettings(id) }
                 model.aloneOnScreen = { [shell] in shell.strip.isAlone(window) }
                 // A New AI Session asked for before the window opened isn't its to answer.
                 model.answerNewSession(shell.newSessionRequest, starts: false)

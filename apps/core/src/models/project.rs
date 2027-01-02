@@ -19,6 +19,13 @@ pub struct Project {
     pub needs: Option<serde_json::Value>,
     /// What its repos' languages say it needs (`[String]`), from the last read of its facts.
     pub needs_read: Option<serde_json::Value>,
+    /// The base branch of every repo without its own (see [`ProjectRepo::starts_from`]).
+    pub base_branch: Option<String>,
+    /// Told to its AI Sessions to start new branch names with; `""` for nothing, null while the
+    /// app that starts one sends its own.
+    pub branch_prefix: Option<String>,
+    /// Its pull requests open as drafts unless asked otherwise; null for the app's own choice.
+    pub pr_draft: Option<bool>,
 
     /// Load with [`Project::repos_in_order`]: the relation itself has no order.
     #[has_many]
@@ -31,21 +38,28 @@ impl Project {
         Self::repos.query(|repos| repos.order_by(ProjectRepo::position))
     }
 
-    /// The project as the API shows it, with its repos (loaded) in order. `repo_url` and
-    /// `default_branch` are the first repo's, for clients from before repos.
+    /// The project as the API shows it, with its repos (loaded) in order. `repo_url`,
+    /// `default_branch` and `base` are the first repo's.
     pub fn to_api(&self) -> api::Project {
-        let first = self.repos.first();
+        let repos: Vec<api::ProjectRepo> = (self.repos.iter())
+            .map(|repo| repo.to_api(self.base_branch.as_deref()))
+            .collect();
+        let first = repos.first();
         api::Project {
             id: self.id.clone().into(),
             name: self.name.clone(),
             repo_url: first.map(|repo| repo.repo_url.clone()),
             default_branch: first.and_then(|repo| repo.default_branch.clone()),
+            base: first.and_then(|repo| repo.base.clone()),
             created_at: self.created_at,
             updated_at: self.updated_at,
-            repos: self.repos.iter().map(ProjectRepo::to_api).collect(),
+            repos,
             needs: self.needed(),
             needs_read: list(self.needs_read.as_ref()),
             needs_own: self.needs.is_some(),
+            base_branch: self.base_branch.clone(),
+            branch_prefix: self.branch_prefix.clone(),
+            pr_draft: self.pr_draft,
         }
     }
 

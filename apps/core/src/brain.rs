@@ -20,4 +20,5 @@ pub mod remind;
 pub mod search;
 mod signals;
 pub mod suggest;
+pub mod undo;
 pub mod writer;

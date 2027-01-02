@@ -43,7 +43,8 @@ fn branch_instructions(start: &SessionStart) -> Option<String> {
     }?;
     Some(match &start.branch_prefix {
         Some(prefix) => format!(
-            "{text} Start every branch name with `{prefix}`, like `{prefix}fix/login-redirect`."
+            "{text} Start every new branch name with `{prefix}`, before the repo's own naming, \
+             like `{prefix}fix/login-redirect`."
         ),
         None => text,
     })
@@ -146,7 +147,8 @@ mod tests {
         let mut prefixed = start(json!([]), None);
         prefixed.branch_prefix = Some("ahmed/".into());
         assert!(instructions(&prefixed).ends_with(&format!(
-            "Start every branch name with `ahmed/`, like `ahmed/fix/login-redirect`. {PLAN} {STOPPED}"
+            "Start every new branch name with `ahmed/`, before the repo's own naming, like \
+             `ahmed/fix/login-redirect`. {PLAN} {STOPPED}"
         )));
     }
 }

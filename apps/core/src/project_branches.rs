@@ -12,7 +12,7 @@ use laravel::http::client;
 
 use crate::github::{self, API};
 use crate::http::errors::problem;
-use crate::models::{ProjectRepo, Session, State};
+use crate::models::{Project, ProjectRepo, Session, State};
 use crate::project_facts;
 
 const NOT_FOUND: &str = "GitHub has no such repo, or the login can't see it.";
@@ -65,6 +65,8 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
     let token = github::require_token_for(Some(&owner)).await?;
     let used = used_in(&live_sessions(&repo.project_id).await?, &repo.repo_url);
     let (default, protected) = kept(&owner, &name, &token).await?;
+    let project = Project::find(&repo.project_id).await?;
+    let base = repo.starts_from(project.as_ref().and_then(|p| p.base_branch.as_deref()));
     let refused: Vec<String> = (names.iter())
         .filter_map(|branch| {
             let why = if used.contains(branch) {
@@ -73,6 +75,8 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
                 || Some(branch) == repo.default_branch.as_ref()
             {
                 "it's the repo's default branch"
+            } else if Some(branch.as_str()) == base {
+                "it's the base branch in Project Settings"
             } else if protected.contains(branch) {
                 "it's protected"
             } else {

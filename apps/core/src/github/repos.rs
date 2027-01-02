@@ -3,12 +3,13 @@
 
 use ainkrad_protocol::api::{GitHubBranch, GitHubBranches, GitHubRepo};
 use laravel::http::client;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 
 use super::connections::{expire, token_for, tokens};
 use super::{API, NAME, github_repo, plain};
-use crate::event_log;
 use crate::http::errors::problem;
+use crate::{branch_names, event_log};
 
 /// The most repos a search looks through, and the most branches `branches` lists: GitHub pages
 /// both by [`PER_PAGE`].
@@ -185,6 +186,13 @@ pub async fn branches(owner: &str, repo: &str) -> laravel::Result<GitHubBranches
     })
 }
 
+/// What a branch name keeps as it is in a URL's path.
+const IN_PATH: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'/');
+
 /// The branch a project on `url` should store (E2-11): GitHub's default branch when `given` is
 /// `None`, or `given` once GitHub confirms the repo has it (422 when it doesn't; a repo nobody
 /// pushed to has no branch yet, and keeps its default branch's name). `None` means
@@ -198,9 +206,11 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
         return Ok(None);
     };
     let path = match given {
-        // Branch names hold `/`; anything git wouldn't allow isn't checked, only stored.
-        Some(branch) if !plain(branch, true) => return Ok(Some(branch.to_owned())),
-        Some(branch) => format!("{API}/repos/{owner}/{repo}/branches/{branch}"),
+        Some(branch) => {
+            // Encoded but for the `/` branch names hold, so `#` or `?` stays part of the name.
+            let branch = utf8_percent_encode(branch, IN_PATH);
+            format!("{API}/repos/{owner}/{repo}/branches/{branch}")
+        }
         None => format!("{API}/repos/{owner}/{repo}"),
     };
     let response = match client::get(path).token(&token).accept_json().await {
@@ -228,12 +238,27 @@ pub async fn branch_for(url: &str, given: Option<&str>) -> laravel::Result<Optio
             }
             Err(problem(
                 422,
-                "The repo has no branch with that name. Leave the branch empty to use its default.",
+                format!(
+                    "{owner}/{repo} has no branch `{branch}`. Give the repo a base branch it has \
+                     (Project Settings)."
+                ),
             ))
         }
-        (None, 200) => Ok(response.json::<Value>()?["default_branch"]
-            .as_str()
-            .map(str::to_owned)),
+        (None, 200) => {
+            let about = response.json::<Value>()?;
+            let found = about["default_branch"].as_str();
+            // GitHub's word is no more trusted than a typed one: it reaches a session too.
+            if let Some(name) = found.filter(|name| !branch_names::ok(name)) {
+                return Err(problem(
+                    422,
+                    format!(
+                        "{owner}/{repo}'s default branch `{name}` has characters Ainkrad doesn't \
+                         take in a branch name. Rename it on GitHub, then try again."
+                    ),
+                ));
+            }
+            Ok(found.map(str::to_owned))
+        }
         // Signed in, and GitHub says no such repo: a project on it would never fetch, branch or open a pull request.
         (None, 404) => Err(problem(
             422,

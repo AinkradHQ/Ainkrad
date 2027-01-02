@@ -3,7 +3,7 @@ import AinkradUI
 import SwiftUI
 
 /// New Project (the mockup's `wizard.js`): pick one or more repos from GitHub, or paste a link, then confirm the name and
-/// each repo's default branch. Return continues and creates, Escape cancels.
+/// each repo's base branch. Return continues and creates, Escape cancels.
 struct NewProjectSheet: View {
     @Environment(ProjectsModel.self) private var model
 
@@ -337,7 +337,7 @@ private struct RepoRow: View {
     }
 }
 
-/// Step 2: the project's picture, its name, and each repo's default branch.
+/// Step 2: the project's picture, its name, and each repo's base branch.
 private struct ProjectDetails: View {
     let draft: NewProjectDraft
     @Environment(ProjectsModel.self) private var model
@@ -368,7 +368,7 @@ private struct ProjectDetails: View {
                     }
                 }
                 GridRow(alignment: .top) {
-                    label("Default branches").padding(.top, Space.s2)
+                    label("Base branches").padding(.top, Space.s2)
                     VStack(spacing: Space.s2 - 2) {
                         ForEach(draft.picks) { pick in BranchRow(pick: pick, list: draft.branchLists[pick.fullName]) }
                     }

@@ -280,7 +280,7 @@ private struct ComposerFooter: View {
 
     var body: some View {
         HStack(spacing: Space.s3) {
-            let base = model.stores.projects[session.projectId]?.defaultBranch
+            let base = model.stores.projects[session.projectId]?.startsFrom
             let line = BranchLine(session: session, base: base)
             CoreToolLabel(symbol: "arrow.triangle.branch", title: line.title)
                 .help(line.help)

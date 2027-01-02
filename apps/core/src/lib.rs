@@ -5,6 +5,7 @@ mod app;
 pub mod background;
 pub mod backups;
 pub mod brain;
+pub mod branch_names;
 pub mod config;
 mod console;
 pub mod decisions;

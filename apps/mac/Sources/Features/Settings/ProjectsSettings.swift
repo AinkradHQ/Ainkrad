@@ -5,8 +5,8 @@ import SwiftUI
 /// GitHub's symbol across Settings (SF Symbols has no GitHub mark; Projects signs in with the same one).
 let githubSymbol = "person.badge.key"
 
-/// Projects: what New Project fills in, how pull requests open, when a branch is stale, and the GitHub owners New
-/// Project shows (the mockup's `projectsHTML`).
+/// Projects: what each project starts with, how pull requests open, when a branch is stale, and the GitHub owners
+/// New Project shows (the mockup's `projectsHTML`).
 struct ProjectsSettings: View {
     @Environment(SettingsModel.self) private var model
     @Environment(ShellModel.self) private var shell
@@ -33,17 +33,17 @@ struct ProjectsSettings: View {
 
     private var defaults: some View {
         GlassSection(
-            "New project defaults", sub: "What New Project fills in", symbol: Route.projects.symbol, hue: .accent,
-            index: 0
+            "Starting values", sub: "Each project can set its own in Project Settings",
+            symbol: Route.projects.symbol, hue: .accent, index: 0
         ) {
             CorePreviewSplit {
-                CoreSettingLine("Base branch") {
+                CoreSettingLine("Base branch", sub: "A new project starts from it, when the repo has it") {
                     CoreTextField("", placeholder: Prefs.baseBranch.initial, text: $base).frame(
                         width: SettingsControl.width
                     )
                     .accessibilityLabel("Base branch")
                 }
-                CoreSettingLine("Branch prefix", sub: "Every AI Session branch starts with it") {
+                CoreSettingLine("Branch prefix", sub: "AI Sessions are told to start new branch names with it") {
                     CoreTextField("", placeholder: "ainkrad/", text: $prefix, error: Prefs.prefixProblem(prefix))
                         .frame(width: SettingsControl.width)
                         .accessibilityLabel("Branch prefix")
@@ -66,7 +66,7 @@ struct ProjectsSettings: View {
             "Pull requests", sub: "When an AI Session opens one", symbol: "arrow.triangle.pull", hue: .accent, index: 1
         ) {
             CorePreviewSplit {
-                SwitchLine(title: "Open as drafts", sub: "Mark them ready after you look", isOn: $draft)
+                SwitchLine(title: "Open as drafts", sub: "Until a project chooses for itself", isOn: $draft)
                 CoreSettingLine("Request review from") {
                     CoreTextField("", placeholder: "@team", text: $reviewers).frame(width: SettingsControl.width)
                         .accessibilityLabel("Request review from")

@@ -245,6 +245,9 @@ pub struct Memory {
     /// What it said before, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<MemoryVersion>,
+    /// It is its project's note: how the project works, on several lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
 }
 
 /// What saving, changing or deleting a memory answers, and what the `memory.changed` event
@@ -268,7 +271,7 @@ pub struct Brief {
     pub memories: u64,
     /// Those that didn't fit on the page.
     pub left_out: u64,
-    /// The words of its memories.
+    /// The words of its memories, the project's note apart.
     pub words: u64,
     /// The most words of memories a page holds.
     pub page: u64,
@@ -276,6 +279,9 @@ pub struct Brief {
     /// branch and commit, to share its plan, to say when it stops short.
     #[serde(default)]
     pub rules: String,
+    /// The words of the project's note in it; they take none of the page.
+    #[serde(default)]
+    pub note_words: u64,
 }
 
 /// Why the Brain thinks something the person typed lasts.

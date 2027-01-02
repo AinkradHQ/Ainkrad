@@ -7,6 +7,14 @@ typealias RecordHit = Components.Schemas.RecordHit
 
 /// The Brain's words: what each kind of memory is called and how a memory's source and use read.
 enum BrainWords {
+    /// "212 of 600 words · 12 memories", the project's note counted apart, and what didn't fit.
+    static func pageSize(_ brief: Components.Schemas.Brief) -> String {
+        let memories = brief.memories == 1 ? "1 memory" : "\(brief.memories) memories"
+        var size = "\(brief.words) of \(brief.page) words · \(memories)"
+        if let note = brief.noteWords, note > 0 { size += " · project note: \(note) words more" }
+        return brief.leftOut == 0 ? size : "\(size) · \(brief.leftOut) left out: the page is full"
+    }
+
     static func name(_ kind: MemoryKind) -> String {
         switch kind {
         case .rule: "Rule"
@@ -69,10 +77,11 @@ enum BrainWords {
     /// "Rule · You said it in “Fix the login redirect” · 12 Dec"; for one that needs a recheck, what put it in
     /// doubt: "Fact · compose.yaml changed 30 Dec"; for an archived one, since when: "Fact · Not told since 30 Dec".
     static func line(of memory: BrainMemory) -> String {
+        let kind = memory.note == true ? "Project Note" : name(memory.kind)
         let rest =
             memory.archivedAt.map { ["Not told since \(day($0))"] }
             ?? memory.recheck.map { ["\($0.file) changed \(day($0.at))"] }
-        return ([name(memory.kind)] + (rest ?? [source(of: memory), day(memory.createdAt)])).joined(separator: " · ")
+        return ([kind] + (rest ?? [source(of: memory), day(memory.createdAt)])).joined(separator: " · ")
     }
 
     /// The state of a memory an agent's change put in doubt.

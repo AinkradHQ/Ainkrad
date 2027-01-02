@@ -46,7 +46,7 @@ private struct ProjectNeedsCards: View {
 
     var body: some View {
         let needs = edit.list ?? project.toolNeeds
-        GlassSection("What it needs", symbol: "wrench.and.screwdriver", hue: .accent, index: 2) {
+        GlassSection("What it needs", symbol: "wrench.and.screwdriver", hue: .accent, index: 4) {
             Text(ProjectNeedsSections.source(of: project)).coreFont(size: MacTextSize.meta)
                 .foregroundStyle(GlassInk.tertiary)
         } content: {
@@ -63,7 +63,7 @@ private struct ProjectNeedsCards: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        GlassSection("Machines", symbol: "desktopcomputer", hue: .accent, index: 3) {
+        GlassSection("Machines", symbol: "desktopcomputer", hue: .accent, index: 5) {
             let connected = MachineFacts.sorted(model.stores.runners.records).filter(\.online)
             VStack(spacing: Space.s1) {
                 if connected.isEmpty {

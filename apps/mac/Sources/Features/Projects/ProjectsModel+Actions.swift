@@ -187,7 +187,8 @@ extension ProjectsModel {
 
     func addBack(_ repo: Components.Schemas.ProjectRepo, to project: String) async {
         let body = Components.Schemas.NewProjectRepo(
-            url: repo.repoUrl, name: repo.name, defaultBranch: repo.defaultBranch)
+            url: repo.repoUrl, name: repo.name, defaultBranch: repo.defaultBranch,
+            baseBranch: repo.baseBranch)
         let added = await send { core throws(CoreError) in
             _ = try await core.call { try await $0.addProjectRepo(path: .init(id: project), body: .json(body)).created }
         }

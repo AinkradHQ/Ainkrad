@@ -46,7 +46,7 @@ extension SessionsModel {
     }
 
     /// What the sheet starts with: the session's title, its last report as the description, the branch its own
-    /// grew from, and a draft when Settings say so or the change is large.
+    /// grew from, and a draft when the project (or Settings) say so or the change is large.
     func pullRequestStart(_ ask: PullRequestAsk) -> PullRequestWords {
         guard let session = stores.sessions[ask.session] else { return PullRequestWords() }
         let name = ask.branch ?? session.branch
@@ -56,12 +56,17 @@ extension SessionsModel {
         if case .loaded(let files) = changes[ask.session] { large = files.count > PullRequestWords.large }
         return PullRequestWords(
             title: session.title, body: stores.lastReport(of: ask.session) ?? "",
-            base: ask.kind == .open ? grewFrom ?? "" : "", draft: Prefs.prDraft.read(defaults) || large)
+            base: ask.kind == .open ? grewFrom ?? "" : "",
+            draft: ProjectHow.drafts(of: stores.projects[session.projectId], defaults) || large)
     }
 
     /// The sheet's Push and Open. A draft choice the person changed is kept as Settings → Projects' own.
     func openPullRequest(from ask: PullRequestAsk, _ words: PullRequestWords) async {
-        if words.draft != pullRequestStart(ask).draft { defaults.set(words.draft, forKey: Prefs.prDraft.key) }
+        // A project with its own choice keeps it: one sheet's answer isn't the starting value for all of them.
+        let own = stores.sessions[ask.session].flatMap { stores.projects[$0.projectId] }?.prDraft
+        if own == nil, words.draft != pullRequestStart(ask).draft {
+            defaults.set(words.draft, forKey: Prefs.prDraft.key)
+        }
         pullRequestAsk = nil
         if ask.kind == .openAll {
             await openPullRequests(ask.session, words: words)

@@ -307,7 +307,9 @@ final class BrainModel {
         let (project, name) = (place, placeName)
         send("Couldn't read what AI Sessions are told") { core in
             let brief = try await core.call {
-                try await $0.getBrief(query: .init(project: project)).ok.body.json
+                try await $0.getBrief(
+                    query: .init(project: project, branchPrefix: Prefs.branchPrefix(.standard))
+                ).ok.body.json
             }
             self.told = ToldPage(place: name, brief: brief)
         }

@@ -80,8 +80,11 @@ pub async fn told(session_id: &str, picked: &Picked) {
 
 async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>> {
     let session_id = session.id.as_str();
+    // A note changed since it was told is told again: it is how the project works now.
     let told = db::query!(
-        "SELECT memory_id AS id FROM brain_matches WHERE session_id = {session_id} AND matched_at IS NOT NULL"
+        "SELECT b.memory_id AS id FROM brain_matches b JOIN memories m ON m.id = b.memory_id
+         WHERE b.session_id = {session_id} AND b.matched_at IS NOT NULL
+           AND NOT (m.note AND m.updated_at > b.matched_at)"
     )
     .select_as::<Id>()
     .await?;
@@ -92,11 +95,20 @@ async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>
     let (new, notes): (Vec<_>, Vec<_>) = applying(&rows, Some(&session.project_id))
         .filter(|row| !told.iter().any(|told| told.id == row.id))
         .partition(|row| {
-            row.created_at > session.created_at
-                && row.source_session_id.as_deref() != Some(session_id)
+            // The project's note also goes when it was rewritten since.
+            let since = if row.note {
+                row.updated_at
+            } else {
+                row.created_at
+            };
+            since > session.created_at && row.source_session_id.as_deref() != Some(session_id)
         });
     let new: Vec<_> = new.into_iter().take(NEW).collect();
-    let notes: Vec<_> = notes.into_iter().take(NOTES).collect();
+    // The note is in every brief: the writer is never asked whether it bears on a prompt.
+    let notes: Vec<_> = (notes.into_iter())
+        .filter(|row| !row.note)
+        .take(NOTES)
+        .collect();
     let picks = bearing(session_id, text, &notes).await?;
     let ids = ids(&new);
     db::query!(

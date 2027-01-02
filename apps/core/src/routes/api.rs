@@ -101,6 +101,12 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}/timeline", project_page::timeline);
             route.post("/projects/{project}/repos", project_repos::store);
             route
+                .patch(
+                    "/projects/{project}/repos/{project_repo}",
+                    project_repos::update,
+                )
+                .scope_bindings();
+            route
                 .delete(
                     "/projects/{project}/repos/{project_repo}",
                     project_repos::destroy,

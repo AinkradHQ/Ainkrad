@@ -306,3 +306,45 @@ async fn an_open_pull_request_is_read_edited_and_made_ready(app: Application) {
         .await
         .assert_status(409);
 }
+
+/// Opens the pull request of a session whose project opens drafts, with `asked` as the request,
+/// and checks whether it was opened as one.
+async fn opens_as(app: Application, asked: serde_json::Value, draft: bool) {
+    let http = client::fake()
+        .with("github.com/login/device/code", json!({ "device_code": "dc-1", "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0 }))
+        .with("github.com/login/oauth/access_token", json!({ "access_token": "gho_test_token", "scope": "repo" }))
+        .with("api.github.com/user", json!({ "login": "octo-tester" }))
+        .with("api.github.com/repos/example/demo/pulls", json!({ "html_url": "https://github.com/example/demo/pull/1" }))
+        .prevent_stray_requests();
+    let (token, mut machine, id) = waiting_session(&app).await;
+    let session = app.get(format!("/api/sessions/{id}")).token(&token).await;
+    let project = session.json()["project_id"].as_str().unwrap().to_owned();
+    app.patch(format!("/api/projects/{project}"))
+        .token(&token)
+        .json(json!({ "pr_draft": true }))
+        .await
+        .assert_ok();
+    let (opened, _) = tokio::join!(
+        app.post(format!("/api/sessions/{id}/pr"))
+            .token(&token)
+            .json(asked),
+        pushes(
+            &mut machine,
+            json!({ "current": "fix/login", "names": ["fix/login"] })
+        )
+    );
+    opened.assert_ok();
+    http.assert_sent(|request| {
+        request.url().ends_with("/repos/example/demo/pulls") && request.data()["draft"] == draft
+    });
+}
+
+#[laravel::test]
+async fn a_pull_request_that_says_nothing_of_drafts_follows_its_project(app: Application) {
+    opens_as(app, json!({ "branch": "fix/login" }), true).await;
+}
+
+#[laravel::test]
+async fn a_pull_request_that_says_no_draft_wins_over_its_project(app: Application) {
+    opens_as(app, json!({ "branch": "fix/login", "draft": false }), false).await;
+}

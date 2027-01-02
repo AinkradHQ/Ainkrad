@@ -299,8 +299,7 @@ extension ProjectsModel {
         defer { creating = false }
         var added: [String] = []
         for pick in draft.picks {
-            let branch = pick.branch.trimmingCharacters(in: .whitespaces)
-            let body = Components.Schemas.NewProjectRepo(url: pick.url, defaultBranch: branch.isEmpty ? nil : branch)
+            let body = pick.request
             do {
                 _ = try await core.call {
                     try await $0.addProjectRepo(path: .init(id: project), body: .json(body)).created

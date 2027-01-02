@@ -436,6 +436,8 @@ final class SessionsModel {
     @ObservationIgnored var aloneOnScreen: () -> Bool = { true }
     /// Opens a machine's page in Machines (the start page's "No agent is ready on …").
     @ObservationIgnored var openMachine: (String) -> Void = { _ in }
+    /// Opens a project's settings in Projects (what the start page says a session will use).
+    @ObservationIgnored var openProjectSettings: (String) -> Void = { _ in }
     /// The session whose name is being edited in the header.
     var renaming: String?
 

@@ -2,6 +2,7 @@ use ainkrad_protocol::api;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::branch_names::{self, BranchName};
 use crate::http::errors::problem;
 use crate::models::{Device, Kind, Project, Session, State};
 use crate::{session_machine, sessions};
@@ -95,7 +96,7 @@ pub struct OpenPr {
     /// Which of its branches; the one checked out when left out. Named, when it has none yet.
     #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
     pub branch: Option<String>,
-    /// Open it as a draft.
+    /// Open it as a draft; left out, as the project says.
     pub draft: Option<bool>,
     /// Its title and description, as the person wrote them before it opens.
     #[validate(max_length(256))]
@@ -103,7 +104,7 @@ pub struct OpenPr {
     #[validate(max_length(65536))]
     pub body: Option<String>,
     /// The branch it goes into.
-    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(BranchName)]
     pub base: Option<String>,
     /// GitHub logins, or teams as `org/team`, asked to review it.
     #[validate(bail, max_items(15), each(regex(r"\A[A-Za-z0-9-]{1,39}(/[A-Za-z0-9._-]{1,100})?\z").message("A reviewer is a GitHub login, or a team as org/team.")))]
@@ -184,9 +185,9 @@ pub async fn store(
         (input.branch_prefix.map(|p| p.trim().to_owned())).filter(|p| !p.is_empty());
     if branch_prefix
         .as_deref()
-        .is_some_and(|p| !sessions::branch_prefix_ok(p))
+        .is_some_and(|p| !branch_names::prefix_ok(p))
     {
-        invalid!("branch_prefix" => "Use a prefix git accepts at the start of a branch name, like ahmed/.");
+        invalid!("branch_prefix" => branch_names::BAD_PREFIX);
     }
     let login = match &input.login_id {
         Some(id) => match crate::logins::readable(id).await {
@@ -250,15 +251,21 @@ pub async fn pr(
     session: Session,
     Valid(input): Valid<OpenPr>,
 ) -> laravel::Result<Json<api::Session>> {
+    let session = live(session)?;
+    let draft = match input.draft {
+        Some(draft) => draft,
+        None => (Project::find(&session.project_id).await?)
+            .and_then(|project| project.pr_draft)
+            .unwrap_or(false),
+    };
     let choice = session_machine::PrChoice {
         title: input.title,
         body: input.body,
         base: input.base,
-        draft: input.draft.unwrap_or(false),
+        draft,
         reviewers: input.reviewers.unwrap_or_default(),
     };
-    let session =
-        session_machine::open_pr(live(session)?, input.repo, input.branch, choice).await?;
+    let session = session_machine::open_pr(session, input.repo, input.branch, choice).await?;
     Ok(Json(session.to_api()))
 }
 

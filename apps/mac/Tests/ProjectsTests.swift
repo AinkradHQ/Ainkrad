@@ -209,11 +209,13 @@ struct NewProjectDraftTests {
                 "https://github.com/orbit/ledger-api.git", "https://github.com/orbit/ledger-docs",
             ])
         // An empty branch is left for Core to take from GitHub.
-        #expect(request.repos?.map(\.defaultBranch) == ["release", nil])
+        // A branch other than GitHub's default is the repo's own base.
+        #expect(request.repos?.map(\.defaultBranch) == [nil, nil])
+        #expect(request.repos?.map(\.baseBranch) == ["release", nil])
         #expect(request.repoUrl == nil)
         let json = try #require(String(data: try JSONEncoder().encode(request), encoding: .utf8))
         // A project has no machine: Core picks one for each session.
-        #expect(!json.contains("runner_id") && json.contains(#""default_branch":"release""#))
+        #expect(!json.contains("runner_id") && json.contains(#""base_branch":"release""#))
         draft.name = " "
         #expect(!draft.canCreate)
     }
@@ -232,7 +234,8 @@ struct NewProjectDraftTests {
         draft.setBranch("release", of: "orbit/ledger-api")
         // Loading again never overrides a branch already picked; a failed load keeps it too.
         draft.keep(.failed("Can't find that repo."), of: "orbit/ledger-api")
-        #expect(draft.request.repos?.map(\.defaultBranch) == ["release", "trunk"])
+        #expect(draft.request.repos?.map(\.defaultBranch) == [nil, "trunk"])
+        #expect(draft.request.repos?.map(\.baseBranch) == ["release", nil])
     }
 
     @Test func sshLinksReadAsGitHubLinks() {

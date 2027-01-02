@@ -37,7 +37,7 @@ pub struct NewSession {
     pub start: Option<String>,
     /// Tool kinds answered without asking.
     pub allow: Vec<String>,
-    /// Checked with [`branch_prefix_ok`].
+    /// Checked with [`crate::branch_names::prefix_ok`].
     pub branch_prefix: Option<String>,
     /// One of the agent's accounts the person pinned; else its first usable one.
     pub login: Option<crate::models::Login>,
@@ -100,7 +100,12 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
         // Read under the project's lock, so a repo can't be removed while a session starts on it.
         project_repos::lock(&new.project).await?;
         new.project.load(Project::repos_in_order()).await?;
-        let mut repos = session_repos(&new.project.repos);
+        let mut repos = session_repos(&new.project);
+        // The project's own prefix, else the one the app sent (its Settings → Projects).
+        let branch_prefix = match &new.project.branch_prefix {
+            Some(own) => Some(own.clone()).filter(|prefix| !prefix.is_empty()),
+            None => new.branch_prefix.clone(),
+        };
         // Without one, the agent makes its own branches as it works, named the way the repo names them.
         let mut branch = new.branch.clone();
         if let Some(name) = &branch {
@@ -141,7 +146,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
             repos: Json(repos.clone()),
             focus: new.focus.clone(),
             allow: Json(new.allow.clone()),
-            branch_prefix: new.branch_prefix.clone(),
+            branch_prefix,
             login_id: login_id.clone(),
             login_pinned,
             model_pinned,
@@ -178,14 +183,14 @@ pub(crate) async fn start(hub: &Hub, session: &Session) -> laravel::Result<()> {
 }
 
 /// The project's repos as a session starts on them.
-fn session_repos(repos: &[ProjectRepo]) -> Vec<SessionRepo> {
-    repos
-        .iter()
+fn session_repos(project: &Project) -> Vec<SessionRepo> {
+    (project.repos.iter())
         .map(|repo| SessionRepo {
             name: repo.name.clone(),
             url: repo.repo_url.clone(),
             // `HEAD` is the repo's default branch, for a repo that names none.
-            base: repo.default_branch.clone().unwrap_or_else(|| "HEAD".into()),
+            base: (repo.starts_from(project.base_branch.as_deref()))
+                .map_or_else(|| "HEAD".into(), str::to_owned),
             current: None,
             start: None,
         })
@@ -430,22 +435,6 @@ async fn branches_on_repo(
     Ok(names)
 }
 
-/// Whether git accepts a branch name that starts with `prefix` (`git check-ref-format --branch`):
-/// no spaces, controls, `~^:?*[\`, backticks (they would reach the agent's instructions), `..`,
-/// `@{` or `//`, no part starting with `.` or ending with `.lock`, and not starting with `-` or
-/// `/`.
-pub fn branch_prefix_ok(prefix: &str) -> bool {
-    let name = format!("{prefix}x");
-    !name.starts_with(['-', '/'])
-        && !name
-            .chars()
-            .any(|c| c.is_ascii_control() || " ~^:?*[\\`".contains(c))
-        && !["..", "@{", "//", ".lock/"]
-            .iter()
-            .any(|bad| name.contains(bad))
-        && !name.split('/').any(|part| part.starts_with('.'))
-}
-
 /// The prompt's first line, at most 60 characters.
 pub fn title_for(prompt: &str) -> String {
     let line = prompt.trim().lines().next().unwrap_or_default().trim();
@@ -463,18 +452,5 @@ mod tests {
     fn titles_come_from_the_prompt() {
         assert_eq!(title_for("  Fix the login\nmore detail"), "Fix the login");
         assert_eq!(title_for(&"é".repeat(70)), format!("{}…", "é".repeat(60)));
-    }
-
-    #[test]
-    fn a_branch_prefix_must_start_a_name_git_accepts() {
-        for good in ["ahmed/", "ai-", "team/ahmed/", "x.y_z/"] {
-            assert!(branch_prefix_ok(good), "{good}");
-        }
-        for bad in [
-            "-x", "/x", "a b/", "a..b", "a//", ".hidden/", "a/.b", "x.lock/", "a~", "a:b", "a@{",
-            "a`b", "a\\b",
-        ] {
-            assert!(!branch_prefix_ok(bad), "{bad}");
-        }
     }
 }

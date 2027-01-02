@@ -177,10 +177,9 @@ async fn resolve(new: &NewTerminal) -> laravel::Result<(Folder, String)> {
                 id: id.clone(),
                 repo: found.name.clone(),
                 url: found.repo_url.clone(),
-                base: found
-                    .default_branch
-                    .clone()
-                    .unwrap_or_else(|| "HEAD".into()),
+                base: (found.starts_from(project.base_branch.as_deref()))
+                    .unwrap_or("HEAD")
+                    .to_owned(),
             };
             Ok((folder, title))
         }

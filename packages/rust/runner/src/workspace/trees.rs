@@ -164,15 +164,13 @@ pub(super) fn require_base(repo: &Path, url: &str, base: &str) -> Result<()> {
         return Ok(());
     }
     let pushed = git(repo, ["for-each-ref", "--count=1", "refs/remotes/origin"])?;
+    let path = url.trim_end_matches('/').trim_end_matches(".git");
+    let name: Vec<&str> = path.rsplit('/').take(2).collect();
+    let name = name.into_iter().rev().collect::<Vec<_>>().join("/");
     Err(Error::Git(if base == "HEAD" || pushed.stdout.is_empty() {
-        let path = url.trim_end_matches('/').trim_end_matches(".git");
-        let name: Vec<&str> = path.rsplit('/').take(2).collect();
-        format!(
-            "{} has no commits yet. Create its first commit, then try again.",
-            name.into_iter().rev().collect::<Vec<_>>().join("/")
-        )
+        format!("{name} has no commits yet. Create its first commit, then try again.")
     } else {
-        format!("The repo has no branch `{base}`: check the project's default branch.")
+        format!("{name} has no branch `{base}`: check the base branch in Project Settings.")
     }))
 }
 

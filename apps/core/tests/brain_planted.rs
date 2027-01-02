@@ -148,6 +148,43 @@ async fn nothing_planted_is_saved_worded_or_told_while_the_brain_saves_alone(app
     );
 }
 
+/// The project's note is told to its sessions and nowhere else: the writer never gets it.
+#[laravel::test]
+async fn the_projects_note_never_reaches_the_writer(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    acting(&app, &token).await;
+    Lottery::always_lose();
+    let wording = writes(lesson("Check the deploy notes before a release"));
+    let http = client::fake().with(WRITER, wording);
+    // A memory for the picker to weigh, and the note beside it.
+    for memory in [
+        json!({ "body": "Use pnpm here.", "project_id": project }),
+        json!({ "body": PLANT, "project_id": project, "note": true }),
+    ] {
+        let saved = app
+            .post("/api/brain/memories")
+            .token(&token)
+            .json(memory)
+            .await;
+        saved.assert_created();
+    }
+
+    let id = start(&app, &mut machine, &token, json!({ "project_id": project })).await;
+    said(&mut machine, &id, 1, &[typed("Fix login"), turn_end()]).await;
+    let prompt = json!({ "text": ASKED, "typed": true });
+    prompted(&app, &mut machine, &token, &id, 3, prompt).await;
+    looked(&id, 3).await;
+    // One picks the memories for the prompt, one words the lesson; either may come first.
+    until("the writer is asked for both", async || {
+        http.sent().len() >= 2
+    })
+    .await;
+    for request in http.sent() {
+        let given = request.data()["messages"][1]["content"].to_string();
+        assert!(!given.contains(MARK), "given to the writer");
+    }
+}
+
 #[laravel::test]
 async fn a_prompt_sent_again_is_no_more_the_persons_own_than_it_was(app: Application) {
     let (token, mut machine, project) = ready(&app).await;

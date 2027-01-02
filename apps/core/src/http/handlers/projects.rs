@@ -2,6 +2,7 @@ use ainkrad_protocol::api;
 use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
 
+use crate::branch_names::BranchName;
 use crate::http::errors::problem;
 use crate::http::handlers::project_repos::NewRepo;
 use crate::models::{Project, Session};
@@ -19,7 +20,7 @@ pub struct NewProject {
     #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z").message("Use a repo address that starts with https://, ssh:// or git@."), prohibits(repos).message("Send the repos in repos, or one in repo_url, not both."))]
     pub repo_url: Option<String>,
     #[fill(skip)]
-    #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
+    #[validate(BranchName)]
     pub default_branch: Option<String>,
     /// Its repos, first to last; at most [`MAX_REPOS`] (see `rules`).
     #[fill(skip)]
@@ -52,7 +53,7 @@ pub struct EditProject {
     #[validate(max_length(2000), regex(r"\A(https?://|ssh://|git@)[^\s-][^\s]*\z").message("Use a repo address that starts with https://, ssh:// or git@."))]
     pub repo_url: Sometimes<Option<String>>,
     #[fill(skip)]
-    #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
+    #[validate(BranchName)]
     pub default_branch: Sometimes<Option<String>>,
     /// The tools its AI Sessions need; `null` follows the repos again (see `projects::edit`).
     #[fill(skip)]
@@ -60,6 +61,22 @@ pub struct EditProject {
     /// `false` is `needs: null`, for a client whose JSON leaves a null out.
     #[fill(skip)]
     pub needs_own: Sometimes<bool>,
+    /// Of every repo without its own; `""` or `null` goes back to each repo's default.
+    #[fill(skip)]
+    #[validate(BranchName)]
+    pub base_branch: Sometimes<Option<String>>,
+    /// `""` or `null`: no prefix (see `projects::edit`).
+    #[fill(skip)]
+    #[validate(max_length(40))]
+    pub branch_prefix: Sometimes<Option<String>>,
+    /// `false` takes the app's own prefix again.
+    #[fill(skip)]
+    pub branch_prefix_own: Sometimes<bool>,
+    #[fill(skip)]
+    pub pr_draft: Sometimes<bool>,
+    /// `false` takes the app's own draft choice again.
+    #[fill(skip)]
+    pub pr_draft_own: Sometimes<bool>,
 }
 
 /// `GET /api/projects`: oldest first.

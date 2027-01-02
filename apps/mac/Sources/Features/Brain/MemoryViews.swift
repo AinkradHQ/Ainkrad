@@ -238,18 +238,29 @@ private struct MemoryEditor: View {
 
     var body: some View {
         @Bindable var model = model
+        // A project's note has lines: Return starts one, and ⌘⏎ saves.
+        let note = model.editing.flatMap { model.stores.memories[$0] }?.note == true
         VStack(alignment: .leading, spacing: Space.s2) {
-            CoreTextField("", placeholder: "The memory, as one sentence", text: $model.draft)
-                .focused(by: $focused)
-                .onSubmit { model.saveEdit() }
+            if note {
+                CoreTextArea(nil, placeholder: "How this project works", text: $model.draft)
+            } else {
+                CoreTextField("", placeholder: "The memory, as one sentence", text: $model.draft)
+                    .focused(by: $focused)
+                    .onSubmit { model.saveEdit() }
+            }
             HStack(spacing: Space.s2) {
                 Text("Saved as a new version. The one before stays under History.")
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 Spacer(minLength: Space.s2)
                 Button("Cancel") { model.editing = nil }
                     .buttonStyle(CoreButtonStyle(.secondary, size: .small)).environment(\.coreKeycap, "esc")
-                Button("Save") { model.saveEdit() }
-                    .buttonStyle(CoreButtonStyle(.prominent, size: .small)).environment(\.coreKeycap, "⏎")
+                if note {
+                    Button("Save") { model.saveEdit() }
+                        .buttonStyle(CoreButtonStyle(.prominent, size: .small)).coreShortcut(.command)
+                } else {
+                    Button("Save") { model.saveEdit() }
+                        .buttonStyle(CoreButtonStyle(.prominent, size: .small)).environment(\.coreKeycap, "⏎")
+                }
             }
         }
         .padding(Space.s2)
@@ -284,18 +295,21 @@ private struct MemoryDetail: View {
                 }
             }
             fact("Use", use)
-            HStack(alignment: .top, spacing: Space.s3) {
-                CoreSelect(
-                    "Kind", selection: Binding(get: { memory.kind }, set: { model.setKind($0, of: memory) }),
-                    options: BrainWords.kinds
-                )
-                .frame(width: BrainLayout.select)
-                CoreSelect(
-                    "Applies to",
-                    selection: Binding(get: { memory.projectId }, set: { model.move(memory, to: $0) }),
-                    options: model.places
-                )
-                .frame(width: BrainLayout.select)
+            // A project's note is always its project's, and has no kind to pick.
+            if memory.note != true {
+                HStack(alignment: .top, spacing: Space.s3) {
+                    CoreSelect(
+                        "Kind", selection: Binding(get: { memory.kind }, set: { model.setKind($0, of: memory) }),
+                        options: BrainWords.kinds
+                    )
+                    .frame(width: BrainLayout.select)
+                    CoreSelect(
+                        "Applies to",
+                        selection: Binding(get: { memory.projectId }, set: { model.move(memory, to: $0) }),
+                        options: model.places
+                    )
+                    .frame(width: BrainLayout.select)
+                }
             }
             if let history = memory.history, !history.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s1) {

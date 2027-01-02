@@ -87,6 +87,9 @@ struct SessionStart: View {
                             .foregroundStyle(GlassInk.tertiary)
                             .accessibilityElement(children: .combine)
                         }
+                        if let project = model.draft.project(in: model.stores) {
+                            SessionStartValues(project: project)
+                        }
                     }
                     if !first { PickUp() }
                 }

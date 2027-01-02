@@ -160,7 +160,7 @@ struct NewTerminalSheet: View {
                 return repos.map { repo in
                     Choice(
                         id: "\(project.id)/\(repo.name)", title: "\(project.name) / \(repo.name)",
-                        detail: repo.defaultBranch.map { "On \($0)" } ?? "Checked out on the machine",
+                        detail: repo.startsFrom.map { "On \($0)" } ?? "Checked out on the machine",
                         folder: .init(kind: .project, id: project.id, repo: repo.name))
                 }
             }

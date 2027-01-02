@@ -364,6 +364,11 @@ paths:
                   description: "The tools its AI Sessions need, of the ones machines look for (422 for another); null follows what the repos say again"
                   items: { type: string }
                 needs_own: { type: boolean, description: "false follows what the repos say again, like needs: null; for a client whose JSON leaves a null out" }
+                base_branch: { type: [string, "null"], maxLength: 255, description: "The project's base branch, checked on GitHub in each repo without its own (422, naming the repo, if one lacks it); \"\" (or null) goes back to each repo's default" }
+                branch_prefix: { type: [string, "null"], maxLength: 40, description: "Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). \"\" (or null) is no prefix" }
+                branch_prefix_own: { type: boolean, description: "false takes the prefix of Settings → Projects again" }
+                pr_draft: { type: boolean, description: "Its pull requests open as drafts" }
+                pr_draft_own: { type: boolean, description: "false takes the draft choice of Settings → Projects again" }
       responses:
         "200":
           description: Updated
@@ -470,6 +475,28 @@ paths:
     parameters:
       - { $ref: "#/components/parameters/Id" }
       - { name: repo, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateProjectRepo
+      tags: [Projects]
+      summary: Set or clear a repo's own base branch; appends project.updated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                base_branch: { type: [string, "null"], maxLength: 255, description: "Checked on GitHub (422 if the repo lacks it); \"\" (or null) follows the project's again, which is checked too; left out changes nothing" }
+            example: { base_branch: main }
+      responses:
+        "200":
+          description: The project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
     delete:
       operationId: removeProjectRepo
       tags: [Projects]
@@ -1064,7 +1091,7 @@ paths:
                 mode: { type: string }
                 model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one (five such sessions in a row that are on a faster model and finished a turn by themselves, since the last one that got stuck). A session on Auto whose last three steps failed is moved to a stronger model once that kind acts. A model the person chose (here, by answering the decision, or later with `/sessions/{id}/config`) is never moved: that it got stuck is only recorded" }
                 login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
-                branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
+                branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). A project's own branch_prefix takes its place. Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
                 allow:
                   type: array
                   items: { type: string, enum: [read, edit, execute] }
@@ -1152,10 +1179,10 @@ paths:
               properties:
                 repo: { type: string, description: "Which of its repos, by name; required across repos" }
                 branch: { type: string, description: "One of its branches in that repo; the one checked out when left out. In a worktree with no branch yet, the name for a new one" }
-                draft: { type: boolean, default: false, description: "Open it as a draft" }
+                draft: { type: boolean, description: "Open it as a draft. Left out: the project's pr_draft, else ready for review" }
                 title: { type: string, maxLength: 256, description: "Its title, as the person wrote it before it opens" }
                 body: { type: string, maxLength: 65536, description: "Its description (markdown), as the person wrote it" }
-                base: { type: string, maxLength: 200, description: "The branch it goes into" }
+                base: { type: string, maxLength: 255, description: "The branch it goes into" }
                 reviewers:
                   type: array
                   maxItems: 15
@@ -2643,7 +2670,8 @@ paths:
       summary: Save a memory; sessions started from now on are told it
       description: |
         `body` becomes one line and its secrets are masked before it is stored. With no `project_id` it is for
-        every project. A prompt that is nothing but one line, "remember: …" (also "remember this: …";
+        every project. With `note` it is the project's note, how the project works: it keeps its lines, may
+        hold 3000 characters, needs a `project_id`, and a project has one (a second is a 409). A prompt that is nothing but one line, "remember: …" (also "remember this: …";
         "remember everywhere: …" for every project), saves a rule the same way: only a prompt sent through Core,
         from the words the person typed, never from what they pasted, and once for each time it was sent. A
         memory that says the same for the same place (whatever its case or last full stop) is not kept twice:
@@ -2658,13 +2686,14 @@ paths:
               type: object
               required: [body]
               properties:
-                body: { type: string, minLength: 1, maxLength: 500 }
+                body: { type: string, minLength: 1, maxLength: 3000, description: "At most 500 characters unless it is a note" }
                 kind: { $ref: "#/components/schemas/MemoryKind" }
                 project_id: { type: string }
                 why: { type: string, maxLength: 500 }
                 via: { type: string, enum: [app, cli], default: app }
                 session_id: { type: string, description: "The AI Session of the prompt it is saved from (a line of `GET /brain/record`), with `seq`: the memory's `source`" }
                 seq: { type: integer, format: int64, minimum: 1, description: "With `session_id`: both or neither" }
+                note: { type: boolean, default: false, description: "Save it as the project's note" }
             example: { body: "Use merge commits; never squash.", why: "Squashing lost history." }
       responses:
         "201":
@@ -2684,7 +2713,8 @@ paths:
       tags: [Brain]
       summary: Change a memory; only the fields sent change
       description: |
-        The memory keeps its id; what it said before is kept in its `history`. `project_id` "" (or null) makes
+        The memory keeps its id; what it said before is kept in its `history`. A project's note keeps its lines
+        and stays with its project (422 for another). `project_id` "" (or null) makes
         it for every project; `why` "" (or null) takes the reason away. A change that changes nothing is a 422; one
         that would say what another memory for the same place says is a 409.
       requestBody:
@@ -2694,7 +2724,7 @@ paths:
             schema:
               type: object
               properties:
-                body: { type: string, minLength: 1, maxLength: 500 }
+                body: { type: string, minLength: 1, maxLength: 3000, description: "At most 500 characters unless it is a note" }
                 kind: { $ref: "#/components/schemas/MemoryKind" }
                 project_id: { type: [string, "null"], description: "A live project; \"\" (or null) for every project. Clients whose generated code drops a null send \"\"" }
                 why: { type: [string, "null"], maxLength: 500 }
@@ -2859,11 +2889,13 @@ paths:
       description: |
         The memories for every project, then those of `project`, as the lines the agent reads, under a short
         introduction. The machine puts it in front of the first prompt of a new session; it is never part of the
-        session's history. A page holds about `page` words: memories past it are `left_out`, a project's own last.
+        session's history. A page holds about `page` words: memories past it are `left_out`, a project's own last. The project's
+        note is always told and counted apart (`note_words`); its own limit is its length.
         A memory that needs a recheck is told with the date of its words and the file that changed. A memory for
         every project is left out for the project that has one told in its place (`instead_of`).
       parameters:
         - { name: project, in: query, description: "The project the session would start in. Without it, or with one Core doesn't know, the page holds the memories for every project only", schema: { type: string } }
+        - { name: branch_prefix, in: query, description: "The prefix the app would send with that session, shown in `rules` unless the project has its own", schema: { type: string, maxLength: 40 } }
       responses:
         "200":
           description: OK
@@ -3432,6 +3464,10 @@ components:
           description: "What its repos' languages say it needs, as last read with GET /projects/{id}/facts"
           items: { type: string }
         needs_own: { type: boolean, description: "The person set needs themself, so it no longer follows the repos" }
+        base_branch: { type: string, description: "The branch new work starts from and pull requests target, in every repo without its own; left out while each repo uses its own default" }
+        branch_prefix: { type: string, description: "AI Sessions are told to start new branch names with it. \"\": no prefix. Left out while the app starting a session sends its own (Settings → Projects)" }
+        pr_draft: { type: boolean, description: "Its pull requests open as drafts unless the request says otherwise; left out while the app's own choice (Settings → Projects) applies" }
+        base: { type: string, description: "The first repo's base: the branch new work starts from and pull requests target there; left out while nothing says" }
     ProjectRepo:
       type: object
       required: [id, name, repo_url, default_branch, position]
@@ -3439,8 +3475,10 @@ components:
         id: { type: string }
         name: { type: string, description: "Short and unique in the project, like api" }
         repo_url: { type: string }
-        default_branch: { type: [string, "null"], description: "The branch sessions start from; the repo's default when null" }
+        default_branch: { type: [string, "null"], description: "The repo's own default branch, as GitHub or whoever added it said; not where work starts when a base_branch is set (see base)" }
         position: { type: integer, description: "Its place in the project, from 0" }
+        base_branch: { type: string, description: "The base branch set for this repo alone; left out while it follows the project's" }
+        base: { type: string, description: "The base in force: the repo's base_branch, else the project's, else default_branch. Sessions start from it and pull requests target it; left out while nothing says" }
     NewProjectRepo:
       type: object
       required: [url]
@@ -3448,6 +3486,7 @@ components:
         url: { type: string, description: "https://, ssh:// or git@" }
         name: { type: string, description: "Letters, digits, ., _ and -; the last part of the URL without .git when left out" }
         default_branch: { type: string, description: "On a https://github.com repo with a GitHub login on Core: filled from GitHub when left out, and checked there (422 if the repo lacks it)" }
+        base_branch: { type: string, maxLength: 255, description: "The repo's own base branch, as an undone removal sends it back" }
     ProjectFacts:
       type: object
       required: [repos, fetched_at]
@@ -4382,6 +4421,7 @@ components:
         instead_of: { type: string, description: "What the memory for every project says that its project's sessions are told this one in place of; that one stays for every other project" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, description: "When the person last changed or confirmed it" }
+        note: { type: boolean, description: "It is its project's note: how the project works, on several lines, told to every AI Session there" }
         history:
           type: array
           description: "What it said before each change of its words, newest first; left out when they never changed"
@@ -4473,9 +4513,10 @@ components:
         text: { type: string, description: "The notes as the agent reads them" }
         memories: { type: integer, format: int64, description: "The memories in it" }
         left_out: { type: integer, format: int64, description: "Those that didn't fit on the page" }
-        words: { type: integer, format: int64, description: "The words of its memories" }
+        words: { type: integer, format: int64, description: "The words of its memories, the project's note apart" }
         page: { type: integer, format: int64, description: "The most words of memories a page holds" }
         rules: { type: string, description: "Ainkrad's own rules, word for word as a new session's machine tells its agent: how to branch and commit in the project's repos, to share its plan, to say when it stops short" }
+        note_words: { type: integer, format: int64, description: "The words of the project's note in it; they take none of the page" }
       example: { text: "Notes from Ainkrad, kept for the person you are working for. …\n\nAbout this project:\n- Use pnpm here, never npm.", memories: 1, left_out: 0, words: 5, page: 600 }
     Decision:
       type: object

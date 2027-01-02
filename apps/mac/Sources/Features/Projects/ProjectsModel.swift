@@ -192,10 +192,15 @@ final class ProjectsModel {
     }
 
     private func loadBranches(of fullName: String) async {
+        let list = await branches(of: fullName)
+        draft?.keep(list, of: fullName)
+    }
+
+    /// A GitHub repo's branches ("owner/name"), or why they can't be listed.
+    func branches(of fullName: String) async -> NewProjectDraft.BranchList {
         let parts = fullName.split(separator: "/", maxSplits: 1).map(String.init)
         guard parts.count == 2, let core = connection() else {
-            draft?.keep(.failed("Connect to your Core to pick a branch."), of: fullName)
-            return
+            return .failed("Connect to your Core to pick a branch.")
         }
         let list: NewProjectDraft.BranchList
         do {
@@ -210,7 +215,7 @@ final class ProjectsModel {
         } catch {
             list = .failed("Unable to load the branches. Check that your Core is running.")
         }
-        draft?.keep(list, of: fullName)
+        return list
     }
 
     /// Creates the project, then opens it.

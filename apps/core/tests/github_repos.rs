@@ -203,12 +203,12 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
     create(json!({ "name": "d", "repo_url": "https://github.com/example/demo.git", "default_branch": "master" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // The default branch's name alone isn't enough: the repo has branches, and not that one.
     create(json!({ "name": "j", "repo_url": "https://github.com/example/demo.git", "default_branch": "development" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // GitHub didn't say which branches there are: the branch is kept as given, not refused.
     create(json!({ "name": "k", "repo_url": "https://github.com/example/busy", "default_branch": "main" }))
         .await
@@ -222,7 +222,7 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
     create(json!({ "name": "i", "repo_url": "https://github.com/example/empty", "default_branch": "other" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // A repo GitHub can't find is refused: a project on it could never fetch, branch or open a pull request.
     create(json!({ "name": "g", "repos": [{ "url": "https://github.com/example/gone" }] }))
         .await
@@ -241,7 +241,7 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
         .json(json!({ "url": "https://github.com/example/demo", "name": "again", "default_branch": "master" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // Other hosts aren't asked.
     create(json!({ "name": "e", "repo_url": "https://gitlab.com/example/demo.git", "default_branch": "master" }))
         .await

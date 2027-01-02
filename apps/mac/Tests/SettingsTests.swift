@@ -102,10 +102,19 @@ struct SettingsPrefsTests {
         for good in ["ahmed/", "ai-", "team/ahmed/", "x.y_z/", ""] {
             #expect(Prefs.prefixProblem(good) == nil, "\(good)")
         }
-        for bad in ["-x", "/x", "a b/", "a..b", "a//", ".hidden/", "a/.b", "x.lock/", "a~", "a:b", "a@{", "a\\b"] {
+        for bad in [
+            "-x", "/x", "a b/", "a..b", "a//", ".hidden/", "a/.b", "x.lock/", "a~", "a:b", "a@{", "a\\b", "a`b",
+            "a$b", "a;b", "a|b", "a'b", "a\"b", "a\u{A0}b", "a\u{200B}b", "a\u{202E}b",
+        ] {
             #expect(Prefs.prefixProblem(bad) != nil, "\(bad)")
         }
         #expect(Prefs.prefixProblem(String(repeating: "a", count: 41)) != nil)
+        for good in ["main", "release/2.0", "release#1", "feat+x", ""] {
+            #expect(Prefs.branchProblem(good) == nil, "\(good)")
+        }
+        for bad in ["@", "a/", "a.", "x.lock", "main$(id)", "a b", String(repeating: "a", count: 256)] {
+            #expect(Prefs.branchProblem(bad) != nil, "\(bad)")
+        }
         defaults.set("bad prefix", forKey: Prefs.branchPrefix.key)
         #expect(Prefs.branchPrefix(defaults) == nil)
     }

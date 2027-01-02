@@ -88,11 +88,5 @@ struct ToldSheet: View {
         }
     }
 
-    /// "212 of 600 words · 12 memories", and what didn't fit.
-    private var size: String {
-        let brief = page.brief
-        let fit =
-            "\(brief.words) of \(brief.page) words · \(brief.memories == 1 ? "1 memory" : "\(brief.memories) memories")"
-        return brief.leftOut == 0 ? fit : "\(fit) · \(brief.leftOut) left out: the page is full"
-    }
+    private var size: String { BrainWords.pageSize(page.brief) }
 }

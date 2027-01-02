@@ -68,7 +68,7 @@ fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("The repo has no branch `master`: check the project's default branch."),
+        error.contains("has no branch `master`: check the base branch in Project Settings."),
         "{error}"
     );
     assert!(!workspace.worktree("ses_4").exists());

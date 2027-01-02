@@ -5,7 +5,7 @@ typealias GitHubRepo = Operations.ListGithubRepos.Output.Ok.Body.JsonPayloadPayl
 typealias GitHubBranches = Operations.ListGithubBranches.Output.Ok.Body.JsonPayload
 
 /// New Project while it is being filled in (Ahmed, 2026-12-12, the mockup's two-step sheet): 1) pick one or more repos,
-/// by search or by a pasted GitHub link; 2) confirm the name and each repo's default branch.
+/// by search or by a pasted GitHub link; 2) confirm the name and each repo's base branch.
 struct NewProjectDraft: Equatable {
     enum Step: Equatable { case repos, confirm }
 
@@ -18,6 +18,17 @@ struct NewProjectDraft: Equatable {
         let isPrivate: Bool
         /// The branch new AI Sessions start from: GitHub's default, or the one picked; empty lets Core ask GitHub.
         var branch: String
+        /// GitHub's default branch, once known.
+        var githubDefault = ""
+
+        /// What Core is asked to add. A branch other than GitHub's default is the repo's own base, so the repo's
+        /// default stays what GitHub says.
+        var request: Components.Schemas.NewProjectRepo {
+            let branch = self.branch.trimmingCharacters(in: .whitespaces)
+            let own = !branch.isEmpty && branch != githubDefault
+            return .init(
+                url: url, defaultBranch: own || branch.isEmpty ? nil : branch, baseBranch: own ? branch : nil)
+        }
     }
 
     /// A picked repo's branches, loaded once when the second step opens.
@@ -77,7 +88,10 @@ struct NewProjectDraft: Equatable {
 
     /// Adds a repo from the list, or takes it out when it is in already. A pasted link that was picked clears the field.
     mutating func toggle(_ repo: GitHubRepo) {
-        toggle(Pick(fullName: repo.fullName, url: repo.cloneUrl, isPrivate: repo._private, branch: repo.defaultBranch))
+        toggle(
+            Pick(
+                fullName: repo.fullName, url: repo.cloneUrl, isPrivate: repo._private, branch: repo.defaultBranch,
+                githubDefault: repo.defaultBranch))
     }
 
     /// Adds the repo the pasted link names; its branch is left for Core to fill from GitHub.
@@ -111,6 +125,7 @@ struct NewProjectDraft: Equatable {
         branchLists[fullName] = list
         guard case .loaded(let main, let names) = list, let at = picks.firstIndex(where: { $0.fullName == fullName })
         else { return }
+        picks[at].githubDefault = main
         if picks[at].branch.isEmpty { picks[at].branch = main }
         let base = (preferredBase ?? "").trimmingCharacters(in: .whitespaces)
         if !base.isEmpty, base != main, names.contains(base), picks[at].branch == main { picks[at].branch = base }
@@ -152,12 +167,7 @@ struct NewProjectDraft: Equatable {
 
     /// The create request: the name and each repo with its branch (left out when empty).
     var request: Operations.CreateProject.Input.Body.JsonPayload {
-        .init(
-            name: trimmedName,
-            repos: picks.map { pick in
-                let branch = pick.branch.trimmingCharacters(in: .whitespaces)
-                return .init(url: pick.url, defaultBranch: branch.isEmpty ? nil : branch)
-            })
+        .init(name: trimmedName, repos: picks.map(\.request))
     }
 
     // MARK: Reading the field

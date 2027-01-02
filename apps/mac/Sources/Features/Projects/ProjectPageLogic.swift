@@ -90,11 +90,11 @@ struct StartFocus: Hashable, Sendable {
         guard let repo else {
             let repos = project.repoList
             return repos.count == 1
-                ? "\(project.name) · \(repos[0].defaultBranch ?? "default branch")" : "\(project.name) · all repos"
+                ? "\(project.name) · \(repos[0].startsFrom ?? "default branch")" : "\(project.name) · all repos"
         }
         if let pr { return "PR #\(pr) · \(repo)" }
         if let branch { return "\(branch) · \(repo)" }
-        let base = project.repoList.first { $0.name == repo }?.defaultBranch
+        let base = project.repoList.first { $0.name == repo }?.startsFrom
         return base.map { "\(repo) · \($0)" } ?? repo
     }
 
@@ -137,18 +137,17 @@ struct StaleBranch: Hashable, Identifiable, Sendable {
     let days: Int
 
     /// Every repo's stale branches, oldest first: older than `after` days (Settings → Projects → Stale after), never one a live AI Session has, never the
-    /// repo's default branch, never one with an open pull request.
+    /// repo's default or base branch, never one with an open pull request.
     static func all(_ facts: ProjectFacts?, project: Project, now: Date, after: Int = Prefs.staleDays.initial)
         -> [StaleBranch]
     {
         guard let facts else { return [] }
-        let defaults = Dictionary(project.repoList.map { ($0.name, $0.defaultBranch) }, uniquingKeysWith: { a, _ in a })
         return facts.repos.filter { $0.fetchState == .ok }.flatMap { repo -> [StaleBranch] in
-            // ponytail: a repo without a stored default branch guards "main"; Core refuses the real default anyway.
-            let keep = (defaults[repo.repo] ?? nil) ?? "main"
+            let held = project.heldBranches(of: repo.repo)
             let open = Set(repo.openPullRequests.map(\.branch))
             return repo.branches.compactMap { branch in
-                guard !branch.inSession, branch.name != keep, !open.contains(branch.name), let at = branch.lastCommitAt
+                guard !branch.inSession, !held.contains(branch.name), !open.contains(branch.name),
+                    let at = branch.lastCommitAt
                 else { return nil }
                 let days = Int(now.timeIntervalSince(at) / 86_400)
                 return days > after ? StaleBranch(repo: repo.repo, name: branch.name, days: days) : nil
@@ -181,24 +180,23 @@ struct BranchItem: Identifiable {
     /// It may go: its work is safe or it went stale, and no live AI Session has it.
     var deletable: Bool { !inSession && (stale != nil || safe) }
 
-    /// Every branch of every repo that answered, the branches committed to last first. The default branch leaves,
-    /// and so do the ones just deleted here (`gone`).
+    /// Every branch of every repo that answered, the branches committed to last first. The default and base branches
+    /// leave, and so do the ones just deleted here (`gone`).
     static func all(_ facts: ProjectFacts?, project: Project, stale: [StaleBranch], gone: Set<String> = [])
         -> [BranchItem]
     {
-        let defaults = Dictionary(project.repoList.map { ($0.name, $0.defaultBranch) }, uniquingKeysWith: { a, _ in a })
         let staleByID = Dictionary(stale.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return (facts?.repos ?? []).filter { $0.fetchState == .ok }.flatMap { repo in
-            repo.branches.filter {
-                $0.name != (defaults[repo.repo] ?? nil) ?? "main" && !gone.contains("\(repo.repo)/\($0.name)")
-            }
-            .map { branch in
-                let pr = repo.openPullRequests.first { $0.branch == branch.name }
-                return BranchItem(
-                    repo: repo.repo, name: branch.name, at: branch.lastCommitAt, pr: pr,
-                    merged: pr == nil ? repo.mergedPullRequests?.first { $0.branch == branch.name }?.number : nil,
-                    ahead: branch.ahead, stale: staleByID["\(repo.repo)/\(branch.name)"], inSession: branch.inSession)
-            }
+        return (facts?.repos ?? []).filter { $0.fetchState == .ok }.flatMap { repo -> [BranchItem] in
+            let held = project.heldBranches(of: repo.repo)
+            return repo.branches.filter { !held.contains($0.name) && !gone.contains("\(repo.repo)/\($0.name)") }
+                .map { branch in
+                    let pr = repo.openPullRequests.first { $0.branch == branch.name }
+                    return BranchItem(
+                        repo: repo.repo, name: branch.name, at: branch.lastCommitAt, pr: pr,
+                        merged: pr == nil ? repo.mergedPullRequests?.first { $0.branch == branch.name }?.number : nil,
+                        ahead: branch.ahead, stale: staleByID["\(repo.repo)/\(branch.name)"],
+                        inSession: branch.inSession)
+                }
         }
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
     }
