@@ -232,29 +232,44 @@ impl Session {
         // The model, like the mode, is a preference: one the agent doesn't offer is skipped. Agents
         // that list models without a `model` config option take ACP `session/set_model`.
         let offers = crate::agents::Offers::from_session(&answer);
-        if let Some(model) = start
-            .model
-            .clone()
-            .filter(|model| offers.models.iter().any(|m| &m.id == model))
-        {
+        let asked = start.model.as_ref();
+        let offered = asked.and_then(|model| offers.models.iter().find(|m| &m.id == model));
+        if let Some(model) = offered {
             let acp_id = &session.meta.acp_id;
             let (method, params) = match offers.model_option {
                 Some(config_id) => (
                     "session/set_config_option",
-                    json!({ "sessionId": acp_id, "configId": config_id, "value": model }),
+                    json!({ "sessionId": acp_id, "configId": config_id, "value": model.id }),
                 ),
                 None => (
                     "session/set_model",
-                    json!({ "sessionId": acp_id, "modelId": model }),
+                    json!({ "sessionId": acp_id, "modelId": model.id }),
                 ),
             };
             match session.call(method, params).await {
                 Err(Stop::Failed(why)) => {
-                    tracing::warn!(session = %session.id, %why, "model not set")
+                    tracing::warn!(session = %session.id, %why, "model not set");
+                    let text = format!(
+                        "Couldn't set the model to {}: this session runs on the agent's own.",
+                        model.name
+                    );
+                    session.emit(Update::Note { text });
                 }
                 Err(stop) => return Err(stop),
+                // The agent answers with every setting as it is now. Left unsaid, the session kept
+                // what the agent reported when its mode was set, before the model: a session
+                // started on Sonnet read "Default" from its first row (2027-01-01 walk).
+                Ok(set) if set["configOptions"].is_array() => {
+                    let update = json!({ "sessionUpdate": "config_option_update", "configOptions": set["configOptions"] });
+                    session.emit(Update::Acp(update));
+                }
                 Ok(_) => {}
             }
+        } else if let Some(model) = asked {
+            // Chosen by the person or by Core: a start on another model than asked says so.
+            let text =
+                format!("This agent doesn't offer the model {model} here: it runs on its own.");
+            session.emit(Update::Note { text });
         }
         session.set_state(SessionState::Working);
         Ok(session)

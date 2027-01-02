@@ -89,6 +89,49 @@ async fn a_mode_the_agent_lacks_is_skipped_not_fatal() {
     );
 }
 
+/// The agent reports every setting when its mode is set, the model still its default; the model is
+/// set after that, and what the agent answers then has to reach Core too.
+#[tokio::test]
+async fn a_start_says_which_model_it_runs_on() {
+    // Reads rows until one satisfies `found`; the recorded turn then waits on a request.
+    async fn until(machine: &mut Machine, found: impl Fn(&Update) -> bool) {
+        loop {
+            if let Up::SessionEvents { events, .. } = machine.next().await
+                && events.iter().any(|row| found(&row.update))
+            {
+                return;
+            }
+        }
+    }
+    let mut machine = machine(4);
+    let (_, mut frame) = start("claude", "Add a line saying hello to README.md");
+    if let Down::SessionStart(start) = &mut frame {
+        start.mode = Some("default".into());
+        start.model = Some("sonnet".into());
+    }
+    machine.sessions.handle(frame);
+    until(&mut machine, |update| {
+        let Update::Acp(acp) = update else {
+            return false;
+        };
+        let mut options = acp["configOptions"].as_array().into_iter().flatten();
+        options.any(|option| option["id"] == "model" && option["currentValue"] == "sonnet")
+    })
+    .await;
+
+    // A model the agent doesn't offer: the session runs, and says it is on the agent's own.
+    let mut machine = self::machine(4);
+    let (_, mut frame) = start("claude", "Add a line saying hello to README.md");
+    if let Down::SessionStart(start) = &mut frame {
+        start.model = Some("opus-9".into());
+    }
+    machine.sessions.handle(frame);
+    until(&mut machine, |update| {
+        matches!(update, Update::Note { text } if text == "This agent doesn't offer the model opus-9 here: it runs on its own.")
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_start_sent_twice_runs_once() {
     let mut machine = machine(4);
