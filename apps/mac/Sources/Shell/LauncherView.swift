@@ -9,10 +9,11 @@ struct LauncherOverlay: View {
 
     var body: some View {
         GeometryReader { g in
+            let top = g.size.height * Launcher.topInset
             ZStack(alignment: .top) {
                 Scrim(opacity: Scrim.popup) { shell.launcherOpen = false }
-                LauncherPanel()
-                    .padding(.top, g.size.height * 0.12)
+                LauncherPanel(room: g.size.height - top)
+                    .padding(.top, top)
                     .coreModalEntrance()
             }
         }
@@ -23,6 +24,8 @@ struct LauncherOverlay: View {
 /// The launcher, as the old Core app drew it: the A mark and a large field, then the rows, each an icon tile, its title
 /// (the matched letters in the accent) and its keys, with one highlight that glides between rows; hints at the foot.
 private struct LauncherPanel: View {
+    /// The window's height under the panel's top: the list and the command box have to fit in it.
+    let room: CGFloat
     @Environment(ShellModel.self) private var shell
     @Environment(SessionsModel.self) private var sessions
     @Environment(ProjectsModel.self) private var projects
@@ -36,17 +39,24 @@ private struct LauncherPanel: View {
     @State private var pickedAt = Date.distantPast
     /// The height of the whole command in the box, and the row it was measured for.
     @State private var measured: (row: String, height: CGFloat)?
+    /// Where the command box ends, from the panel's top: past `room` it is cut off by the window.
+    @State private var boxBottom = CGFloat.infinity
+    /// The rows for the query, kept until the query or something they were read from changes: ranking everything on
+    /// each arrow key and hover was too much.
+    @State private var found: [LauncherRow]?
+    /// Bumped when something the rows were read from changes.
+    @State private var changes = 0
     /// When the keyboard last moved the selection: rows scrolling under a still pointer must not take it back.
     @State private var keyAt = Date.distantPast
     @Namespace private var glide
     @FocusState private var typing: Bool
 
-    private var rows: [LauncherRow] {
+    private var ranked: [LauncherRow] {
         Launcher.rank(Launcher.entries(shell, stores: sessions.stores, query: query), query: query)
     }
 
     var body: some View {
-        let rows = rows
+        let rows = found ?? ranked
         let at = Launcher.selection(rows, picked: picked)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s3) {
@@ -73,7 +83,7 @@ private struct LauncherPanel: View {
                     list(rows, on: at).padding(.horizontal, Space.s2)
                 }
                 .scrollIndicators(.never)
-                .frame(height: Self.listHeight(rows))
+                .frame(height: Self.listHeight(rows, max: listRoom(rows)))
                 .onChange(of: picked) {
                     guard let picked, Date().timeIntervalSince(keyAt) < 0.3 else { return }
                     withAnimation(reduce ? nil : Motion.out(Motion.ui)) { proxy.scrollTo(picked) }
@@ -84,10 +94,12 @@ private struct LauncherPanel: View {
             footer
         }
         .frame(width: 640)
+        .coordinateSpace(.named(Self.space))
         .coreFrame(radius: Radius.pane + Space.s1)
-        .onAppear { pickFirst(rows) }
+        .onAppear { pickFirst(refresh()) }
         .coreTypesOnAppear($typing)
-        .onChange(of: query) { pickFirst(self.rows) }
+        .onChange(of: query) { pickFirst(refresh()) }
+        .onChange(of: changes) { _ = refresh() }
         .coreEscape {
             shell.launcherOpen = false
             return true
@@ -97,6 +109,25 @@ private struct LauncherPanel: View {
     }
 
     static let fieldHeight: CGFloat = 60
+    private nonisolated static let space = "launcher"
+
+    /// Ranks again, and watches what that read so the next change ranks once more.
+    private func refresh() -> [LauncherRow] {
+        let rows = withObservationTracking {
+            ranked
+        } onChange: {
+            Task { @MainActor in changes += 1 }
+        }
+        found = rows
+        return rows
+    }
+
+    /// The list's most: what the window leaves after the field and the footer, and after the command box while any
+    /// row has one, so the rows never move when it appears.
+    private func listRoom(_ rows: [LauncherRow]) -> CGFloat {
+        let box = rows.contains { $0.entry.ask != nil } ? Self.commandHeight + Space.s2 + Space.s3 * 2 + Space.s8 : 0
+        return max(0, min(440, room - Self.fieldHeight - Self.footerHeight - box))
+    }
 
     /// All of the command the selected Allow or Deny row answers: the row itself has room for one line.
     private func command(_ text: String, row: String) -> some View {
@@ -121,6 +152,11 @@ private struct LauncherPanel: View {
         }
         .padding(Space.s3)
         .coreWell(radius: Radius.control)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .named(Self.space)).maxY
+        } action: {
+            boxBottom = $0
+        }
         .padding(.horizontal, Space.s2)
         .padding(.top, Space.s2)
     }
@@ -147,7 +183,7 @@ private struct LauncherPanel: View {
                         Item(row: row, on: n == at, glide: glide) {
                             if Date().timeIntervalSince(keyAt) > 0.3 { pick(Launcher.hover(row.entry, picked: picked)) }
                         } action: {
-                            press(row, selected: n == at, clickedAfter: Date().timeIntervalSince(pickedAt))
+                            press(row, selected: n == at)
                         }
                     }
                     .id(row.id)
@@ -211,10 +247,15 @@ private struct LauncherPanel: View {
         pick(Launcher.selection(rows, picked: nil).map { rows[$0].id })
     }
 
-    /// Return, or a click `clickedAfter` seconds after the selection last moved.
-    private func press(_ row: LauncherRow, selected: Bool, clickedAfter: TimeInterval? = nil) {
-        let whole = measured.map { $0.row == row.id && $0.height <= Self.commandHeight } == true
-        switch Launcher.press(row.entry, selected: selected, shownWhole: whole, clickedAfter: clickedAfter) {
+    /// Return or a click.
+    private func press(_ row: LauncherRow, selected: Bool) {
+        let whole =
+            measured.map {
+                $0.row == row.id
+                    && Launcher.shownWhole(text: $0.height, box: Self.commandHeight, bottom: boxBottom, room: room)
+            } == true
+        let pickedFor = Date().timeIntervalSince(pickedAt)
+        switch Launcher.press(row.entry, selected: selected, shownWhole: whole, pickedFor: pickedFor) {
         case .run: run(row)
         case .select: pick(row.id)
         case .ignore: break

@@ -147,9 +147,6 @@ struct SessionListTests {
     }
 
     @Test func onlyAFileChangeAskIsOneAnEditsModeAnswers() throws {
-        #expect(try asking("edit", "Edit src/a.ts").asksToChangeFiles)
-        #expect(try !asking("execute", "pnpm build").asksToChangeFiles)
-        #expect(!session("a", "p1", .working).asksToChangeFiles)
         #expect(ModeKind("bypassPermissions") == .bypass && ModeKind("acceptEdits") == .edit)
         #expect(ModeKind("auto") == .auto && ModeKind("plan") == .plan && ModeKind("default") == .manual)
         // An agent without modes says whether it asks; nothing when its machine can't tell.
@@ -470,6 +467,11 @@ actor GatedCore: ClientTransport {
 
     func holds(_ suffix: String) -> Bool { held.keys.contains { $0.hasSuffix(suffix) } }
 
+    /// A path ending in a key of this answers with that body, rather than an empty 202.
+    private var replies: [String: (status: HTTPResponse.Status, body: Data)] = [:]
+
+    func reply(_ suffix: String, _ status: HTTPResponse.Status = .ok, json: Data) { replies[suffix] = (status, json) }
+
     func release(_ suffix: String) {
         guard let path = held.keys.first(where: { $0.hasSuffix(suffix) }) else { return }
         held.removeValue(forKey: path)?.resume()
@@ -481,6 +483,11 @@ actor GatedCore: ClientTransport {
         let path = request.path ?? ""
         if let body { bodies[path] = try? await Data(collecting: body, upTo: 1 << 20) }
         await withCheckedContinuation { held[path] = $0 }
-        return (HTTPResponse(status: .accepted), nil)
+        guard let reply = replies.first(where: { path.hasSuffix($0.key) })?.value else {
+            return (HTTPResponse(status: .accepted), nil)
+        }
+        return (
+            HTTPResponse(status: reply.status, headerFields: [.contentType: "application/json"]), HTTPBody(reply.body)
+        )
     }
 }

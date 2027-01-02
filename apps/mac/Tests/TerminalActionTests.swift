@@ -111,6 +111,16 @@ struct TerminalActionTests: TerminalFixtures {
         #expect(typed() == ["pwd"])
     }
 
+    @Test func aScreenLineSetAsSelectedTextIsNeverTypedBack() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        surface.feed(Data("rm -rf build\r\n".utf8), history: false)
+        _ = read(surface)
+        surface.container.setAccessibilitySelectedText("rm -rf build")
+        surface.container.setAccessibilitySelectedText("ls")
+        #expect(typed() == ["ls"])
+    }
+
     @Test func aValueThatDoesNotStartWithWhatWasReadIsTypedOnlyAsOneLine() {
         let (surface, typed) = assistive()
         defer { surface.stop() }
@@ -131,6 +141,16 @@ struct TerminalActionTests: TerminalFixtures {
         surface.container.setAccessibilityValue("ls")
         surface.container.setAccessibilityValue("rm -rf build")
         #expect(typed() == ["ls"])
+    }
+
+    @Test func theScreenSetAfterAShortWriteOfItsOwnIsNeverTypedBack() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        surface.feed(Data("git status\r\nnothing to commit\r\n".utf8), history: false)
+        let seen = read(surface)
+        surface.container.setAccessibilityValue("git")
+        surface.container.setAccessibilityValue(seen + "pwd")
+        #expect(typed() == ["git"])
     }
 
     @Test func newlinesSetByAnAssistiveToolNeverPressReturn() {

@@ -148,7 +148,7 @@ struct EvidenceFacts: View {
             InfoRow(nil, "Before it may act", "\(evidence.needed) checked, at least \(evidence.target)% right") {
                 // A session's requests keep the full bar, whatever Settings says.
                 if kind.id != DecisionWords.permission {
-                    Button("Change…") { shell.settings.open(.decisions) }
+                    Button("Change…") { shell.showSettings(.decisions) }
                         .buttonStyle(CoreButtonStyle(.plain, size: .small))
                         .help("How sure Ainkrad must be, in Settings › Decisions")
                 }

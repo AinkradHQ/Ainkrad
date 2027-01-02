@@ -6,8 +6,12 @@ import SwiftUI
 struct LoreSlidePanel: View {
     let slide: LoreModel.Slide
     @Environment(LoreModel.self) private var model
+    /// The links out as counted when the tab or the note last changed: the Linked tab's badge while another tab
+    /// shows, so typing never parses the note for it.
+    @State private var counted = 0
 
     var body: some View {
+        let out = slide == .linked ? model.linksTo : []
         VStack(alignment: .leading, spacing: Space.s2) {
             HStack(spacing: Space.s1h) {
                 CoreTabs(
@@ -16,7 +20,8 @@ struct LoreSlidePanel: View {
                         CoreTab(
                             tab, tab.title,
                             count: tab == .linked
-                                ? "\(model.linksTo.count + (model.note(model.currentID)?.linkedCount ?? 0))" : nil)
+                                ? "\((slide == .linked ? out.count : counted) + (model.note(model.currentID)?.linkedCount ?? 0))"
+                                : nil)
                     },
                     selection: Binding(get: { slide }, set: { model.toggle($0) }))
                 Spacer(minLength: 0)
@@ -26,7 +31,7 @@ struct LoreSlidePanel: View {
                 VStack(alignment: .leading, spacing: Space.half) {
                     switch slide {
                     case .outline: outline
-                    case .linked: linked
+                    case .linked: linked(out)
                     case .history: history
                     }
                 }
@@ -36,6 +41,7 @@ struct LoreSlidePanel: View {
         }
         .padding(Space.s2h)
         .frame(maxHeight: .infinity, alignment: .top)
+        .onChange(of: [slide.rawValue, model.currentID ?? ""], initial: true) { counted = model.linksTo.count }
     }
 
     private func label(_ text: String) -> some View {
@@ -67,8 +73,7 @@ struct LoreSlidePanel: View {
 
     // MARK: Linked
 
-    @ViewBuilder private var linked: some View {
-        let out = model.linksTo
+    @ViewBuilder private func linked(_ out: [NoteItem]) -> some View {
         if out.isEmpty && model.linked.isEmpty && model.mentions.isEmpty {
             HStack(spacing: Space.s1) {
                 Text("No notes link here yet. Type")
@@ -78,7 +83,7 @@ struct LoreSlidePanel: View {
             .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
             .padding(Space.s2)
         } else {
-            label("Links to \(LoreWords.notes(out.count))")
+            if !out.isEmpty { label("Links to \(LoreWords.notes(out.count))") }
             ForEach(out) { note in
                 Button {
                     model.open(note.id)
@@ -87,8 +92,8 @@ struct LoreSlidePanel: View {
                 }
                 .buttonStyle(.plain)
             }
-            label("Linked from \(LoreWords.notes(model.linked.count))")
             if !model.linked.isEmpty {
+                label("Linked from \(LoreWords.notes(model.linked.count))")
                 ForEach(model.linked) { link in
                     Button {
                         model.open(link.note.id)

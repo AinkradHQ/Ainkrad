@@ -38,7 +38,8 @@ struct MachineToolsTests {
 
     @Test func theInstallLineNamesEachSystemsPackages() {
         let tools = ["gh", "go", "pnpm", "cargo", "swift", "docker"]
-        #expect(MachineTools.installLine(tools, platform: "macos-arm64") == "brew install gh go pnpm rust docker")
+        #expect(
+            MachineTools.installLine(tools, platform: "macos-arm64") == "brew install gh go pnpm rust docker-desktop")
         #expect(
             MachineTools.installLine(tools, platform: "linux-x86_64") == "sudo apt install gh golang cargo docker.io")
         #expect(MachineTools.installLine(["swift", "pnpm"], platform: "linux-x86_64") == nil)

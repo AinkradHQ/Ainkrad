@@ -88,8 +88,8 @@ private struct NowIsland: View {
                 )
             }
             group("Needs you", need, caution: true) { session in
-                if session.pendingAsk != nil {
-                    AnswerToggle(key: "\(session.id) now")
+                if session.askOnTheBell != nil {
+                    AnswerToggle(session, "now")
                 } else {
                     Button(session.phase == .asks ? "Answer…" : "Open") { model.openSession(session.id) }
                         .buttonStyle(CoreButtonStyle(.secondary, size: .small))
@@ -142,7 +142,7 @@ private struct NowIsland: View {
                     in: coreShape(Radius.control)
                 )
                 .animation(reduce ? nil : Motion.out(Motion.ui), value: model.page.fresh)
-                if model.page.answering == "\(session.id) now" {
+                if model.page.answering == AnswerToggle.key(session, "now") {
                     AnswerChoices(session: session, numbered: true).padding(.leading, Space.s6)
                 }
             }
@@ -167,35 +167,6 @@ private struct NowIsland: View {
 
 private enum Fresh {
     static let opacity: Double = 0.22
-}
-
-/// "#41 tiles  #88 web": a session's pull requests, each with its repo when the project has several.
-struct PullRequestChips: View {
-    let prs: [SessionPullRequest]
-    let multi: Bool
-    @Environment(\.corePalette) private var palette
-
-    var body: some View {
-        HStack(spacing: Space.s2) {
-            ForEach(prs.indices, id: \.self) { i in
-                let checks = prs[i].checks.map { CheckWords($0) }
-                HStack(spacing: Space.s1) {
-                    Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
-                    // The number stays whole in a tight row ("#2" was clipped to "#:"); the repo chip gives way.
-                    Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary).fixedSize()
-                    if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
-                    // Its checks as a mark in their tone; the words are its tooltip and what VoiceOver reads.
-                    if let checks {
-                        Image(systemName: checks.symbol).foregroundStyle(palette.tone(checks.tone))
-                            .accessibilityLabel(checks.label)
-                    }
-                }
-                .help(
-                    checks.map { "Pull request #\(prs[i].number): \($0.sentence)" } ?? "Pull request #\(prs[i].number)")
-            }
-        }
-        .coreFont(size: MacTextSize.detail, weight: .medium)
-    }
 }
 
 // MARK: Pull requests and branches
@@ -281,42 +252,6 @@ private struct PullRequestsIsland: View {
     static let recent = 4
 }
 
-/// How a branch row speaks of itself.
-enum BranchWords {
-    /// "Working · Speed up route search" for a session's branch, else "Last commit 34 days ago".
-    static func line(session: Session?, lastCommit: Date?) -> String {
-        if let session { return "\(session.phaseLabel) · \(session.title)" }
-        guard let lastCommit else { return "No commits yet" }
-        return "Last commit \(ago(lastCommit))"
-    }
-
-    /// "4 min ago", "yesterday", "just now", "on 10 Dec": for the middle of a sentence.
-    static func ago(_ date: Date, now: Date = .now) -> String {
-        let short = SessionRow.ago(date, now: now)
-        if short == "now" { return "just now" }
-        if short == "Yesterday" { return "yesterday" }
-        return short.hasSuffix("min") || short.hasSuffix(" h") || short.hasSuffix("days")
-            ? "\(short) ago" : "on \(short)"
-    }
-
-    /// "22 min", "3 days", "a day": how long something has waited.
-    static func span(_ since: Date, now: Date = .now) -> String {
-        let short = SessionRow.ago(since, now: now)
-        if short == "now" { return "under a minute" }  // "waiting a moment" read as vague (2026-12-25 walk)
-        if short == "Yesterday" { return "a day" }
-        if short.hasSuffix("min") || short.hasSuffix(" h") || short.hasSuffix("days") { return short }
-        return "over a week"
-    }
-
-    /// The branch on GitHub, for a GitHub repo.
-    static func url(project: Project, repo: String, branch: String) -> URL? {
-        guard let full = project.repoList.first(where: { $0.name == repo }).map({ Project.fullName($0.repoUrl) }) else {
-            return nil
-        }
-        return URL(string: "https://github.com/\(full)/tree/\(branch)")
-    }
-}
-
 // MARK: Repos
 
 /// Repos (the mockup's `reposIsl`): each repo with its default branch and last commit, what it is written in and how
@@ -359,6 +294,7 @@ private struct RepoRow: View {
     let repo: Components.Schemas.ProjectRepo
     let facts: RepoFacts?
     @Environment(ProjectsModel.self) private var model
+    @State private var committing = false
 
     var body: some View {
         // The mockup's row: the main language's colour, the name and the default branch's last commit. The languages
@@ -419,9 +355,14 @@ private struct RepoRow: View {
             if facts?.isEmpty == true {
                 FaultLine("Empty") {
                     Button("Create the First Commit") {
-                        Task { await model.createFirstCommit(in: repo, of: project.id) }
+                        committing = true
+                        Task {
+                            await model.createFirstCommit(in: repo, of: project.id)
+                            committing = false
+                        }
                     }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                    .disabled(committing)
                     .help(
                         "Add a README as its first commit. AI Sessions and terminals can’t start in a repo with no commits"
                     )

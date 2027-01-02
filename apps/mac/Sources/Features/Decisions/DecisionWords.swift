@@ -329,18 +329,34 @@ enum DecisionWords {
             : "Nothing spoke against allowing it once."
     }
 
+    /// The session in which an open permission request is answered, and only there: Decisions shows neither the whole
+    /// command nor the diff or file. A spot check answers no request: its edit is made.
+    static func sessionToAnswerIn(_ decision: CoreDecision) -> String? {
+        decision.kind == permission && decision.open && decision.asked != .spot ? decision.subject : nil
+    }
+
     /// Ainkrad's pick for the request `session` waits on, when it may show: the newest decision about one of its
     /// requests, while nobody answered it. A request put to the person as a decision stays hidden, as in Waiting:
     /// their answer is what checks the pick. So this is a command's.
-    // ponytail: a decision doesn't name its request. Core records one per request under the session's lock, so the
-    // newest one is the open request's; a request Core couldn't record shows the one before while that one is
-    // unanswered. Core would have to send the request's id with the decision to close that.
+    // ponytail: a decision doesn't name its request, only its command (`pick(for:command:in:)` checks that). Core
+    // would have to send the request's id with the decision to name it.
     static func pick(for session: String, in decisions: [CoreDecision]) -> CoreDecision? {
         let newest = decisions.filter { $0.kind == permission && $0.subject == session }.max { $0.at < $1.at }
         guard let newest, newest.answer == nil, !newest.open, newest.level == .suggest, newest.pick != nil else {
             return nil
         }
         return newest
+    }
+
+    /// `pick`, beside the request that shows `command`, only when it is about that request: Core names a command's
+    /// decision by its first line, at most 200 characters (`about`), and a file change's by nothing.
+    static func pick(for session: String, command: String?, in decisions: [CoreDecision]) -> CoreDecision? {
+        let about = command.map { command in
+            var line = command.unicodeScalars.prefix { $0 != "\n" }
+            if line.last == "\r" { line = line.dropLast() }
+            return String(String.UnicodeScalarView(line.prefix(200)))
+        }
+        return pick(for: session, in: decisions).flatMap { $0.about == about ? $0 : nil }
     }
 
     /// A lesson shows once its sentence is loaded: it is never asked about unseen.

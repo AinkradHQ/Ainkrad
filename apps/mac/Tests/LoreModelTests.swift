@@ -19,6 +19,16 @@ struct LoreModelTests {
         return (model, source)
     }
 
+    @Test func theLinksOutAreEachNoteOnceAndNeverItself() async {
+        let (model, _) = await model()
+        guard let other = model.note("rb")?.title, let own = model.note(model.currentID)?.title else {
+            Issue.record("no notes")
+            return
+        }
+        model.edit("See [[\(other)]], [[\(other.uppercased())]], [[\(own)]] and [[Not a note yet]].")
+        #expect(model.linksTo.map(\.id) == ["rb"])
+    }
+
     private func saves(_ source: FakeLoreSource) -> [String] { source.asked.filter { $0.hasPrefix("save") } }
 
     @Test func itOpensOnTodaysNote() async {

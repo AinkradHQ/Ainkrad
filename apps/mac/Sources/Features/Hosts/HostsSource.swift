@@ -22,6 +22,8 @@ protocol HostsSource: AnyObject {
     func hostKeys(_ id: String, from machineID: String, trust: [String]) async throws(CoreError) -> HostKeys
     /// Opens a terminal running ssh to the host on a machine; its id. The terminal is in the terminal store already.
     func connect(_ id: String, from machineID: String, cols: Int, rows: Int) async throws(CoreError) -> String
+    /// Ends a terminal `connect` opened that nobody waits for any more.
+    func endTerminal(_ id: String) async throws(CoreError)
     /// A host's recent sessions, newest first, as last loaded (`loadSessions`).
     func sessions(of id: String) -> [HostSession]
     /// Loads a host's recent sessions; a view that lists them asks when it shows.

@@ -58,7 +58,7 @@ struct ModelCatalog: View {
                 .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Space.s2)
-                Button("Limits…") { shell.settings.open(.decisions) }
+                Button("Limits…") { shell.showSettings(.decisions) }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help("Set the day’s limits in Settings")
             }

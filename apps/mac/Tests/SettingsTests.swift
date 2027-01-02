@@ -269,3 +269,33 @@ struct MachineAlertTests {
             agents: [.init(id: "codex", name: "Codex", ready: ready, error: error)], version: "0.1.0", lastSeenAt: nil)
     }
 }
+
+/// This Mac leaving its Core takes that Core's permission rules with it.
+@MainActor
+struct SettingsRulesResetTests {
+    @Test func aResetForgetsTheRules() async {
+        let model = PermissionRulesTests.FakeCore([PermissionRulesTests.rule("r1", "cargo test")]).model()
+        await model.load()
+        model.reset()
+        #expect(model.rules.isEmpty)
+    }
+}
+
+/// The guard's note rings once: a session already guarded when Ainkrad starts has said nothing new.
+@MainActor
+struct SessionAlertsGuardTests {
+    @Test func aSessionGuardedAtLaunchIsAlreadySeen() {
+        let stores = CoreStores()
+        var session = Session(
+            id: "s1", projectId: "p1", runnerId: "r", agent: "claude", title: "Harbor move", state: .working,
+            branch: nil, branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil),
+            error: nil, archived: false, createdAt: .now, updatedAt: .now)
+        session.workingSince = Date.now.addingTimeInterval(-SessionGuard.long - 60)
+        stores.sessions.load([session])
+        let scratch = Scratch()
+        let alerts = SessionAlerts(
+            shell: ShellModel(defaults: scratch.defaults), stores: stores, defaults: scratch.defaults)
+        alerts.start()
+        #expect(alerts.seenGuarded == ["s1"])
+    }
+}

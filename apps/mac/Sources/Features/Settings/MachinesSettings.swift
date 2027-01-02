@@ -2,7 +2,7 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
-/// Machines: how many AI Sessions each machine runs at once, this Mac (with the first release), and Machines' first
+/// Machines: how many AI Sessions each machine runs at once, this Mac (when it runs a machine), and Machines' first
 /// view (the mockup's `machinesHTML`). Its alerts are with every other notification, in General.
 struct MachinesSettings: View {
     @Environment(SettingsModel.self) private var model
@@ -38,7 +38,8 @@ struct MachinesSettings: View {
     /// This Mac's own machine, when it runs one: the row read "Not available yet" beside a switch that was off, three
     /// rows under this Mac running a session (2027-01-01 walk).
     @ViewBuilder private var thisMac: some View {
-        if let mine = model.stores.runners.records.first(where: { $0.id == TerminalLocal.machineID }) {
+        let here = TerminalLocal.machineID
+        if let mine = model.stores.runners.records.first(where: { $0.id == here }) {
             CoreSettingLine(
                 "This Mac is a machine", sub: "It runs AI Sessions as “\(mine.name)”. Its slots are above."
             ) {
@@ -94,7 +95,8 @@ private struct SlotsRow: View {
 
     var body: some View {
         let total = asked ?? runner.slots ?? 1
-        VStack(alignment: .leading, spacing: 0) {
+        let note = problem ?? MachineFacts.shortOfMemory(runner) ?? tooMany(total)
+        return VStack(alignment: .leading, spacing: 0) {
             CoreSettingLine(runner.name, symbol: runner.platform.hasPrefix("macos") ? "laptopcomputer" : "server.rack")
             {
                 CoreStatusLine(
@@ -109,14 +111,14 @@ private struct SlotsRow: View {
                         noun: "AI Sessions at once on \(runner.name)")
                 }
             }
-            if let problem = problem ?? MachineFacts.shortOfMemory(runner) ?? tooMany(total) {
-                Text(verbatim: problem).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.amberInk)
+            if let note {
+                Text(verbatim: note).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.amberInk)
                     .padding(.leading, Space.s8 + Space.s3)
                     .padding(.bottom, Space.s2)
                     .transition(.opacity)
             }
         }
-        .animation(Motion.out(Motion.hover), value: problem ?? MachineFacts.shortOfMemory(runner) ?? tooMany(total))
+        .animation(Motion.out(Motion.hover), value: note)
         // The machine took the new count: what it says is the truth again.
         .onChange(of: runner.slots) { asked = nil }
     }

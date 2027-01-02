@@ -75,14 +75,24 @@ struct LauncherAnswerTests: BrainFixtures {
         let found = rows([try asking("a")], "allow")
         let allow = try #require(found.first(where: \.entry.answers)?.entry)
         #expect(Launcher.hover(allow, picked: "lore.search") == "lore.search")
-        #expect(Launcher.press(allow, selected: false, shownWhole: true, clickedAfter: 9) == .select)
-        #expect(Launcher.press(allow, selected: true, shownWhole: true, clickedAfter: 0.2) == .ignore)
-        #expect(Launcher.press(allow, selected: true, shownWhole: true, clickedAfter: 0.6) == .run)
-        #expect(Launcher.press(allow, selected: true, shownWhole: true) == .run)
-        #expect(Launcher.press(allow, selected: true, shownWhole: false) == .open(session: "a"))
+        #expect(Launcher.press(allow, selected: false, shownWhole: true, pickedFor: 9) == .select)
+        #expect(Launcher.press(allow, selected: true, shownWhole: true, pickedFor: 0.2) == .ignore)
+        #expect(Launcher.press(allow, selected: true, shownWhole: true, pickedFor: 0.6) == .run)
+        #expect(Launcher.press(allow, selected: true, shownWhole: false, pickedFor: 9) == .open(session: "a"))
         let other = try #require(found.first { !$0.entry.answers }?.entry)
         #expect(Launcher.hover(other, picked: nil) == other.id)
-        #expect(Launcher.press(other, selected: false, shownWhole: false, clickedAfter: 0) == .run)
+        #expect(Launcher.press(other, selected: false, shownWhole: false, pickedFor: 0) == .run)
+    }
+
+    /// At the shell's lowest window a box under a long list ends below the window: that command wasn't read.
+    @Test func aCommandBoxCutOffByTheWindowCannotBeAnswered() throws {
+        let allow = try #require(rows([try asking("a")], "allow").first(where: \.entry.answers)?.entry)
+        let room = 640 * (1 - Launcher.topInset)
+        #expect(Launcher.shownWhole(text: 40, box: 160, bottom: room, room: room))
+        let cut = Launcher.shownWhole(text: 40, box: 160, bottom: room + 1, room: room)
+        #expect(!cut)
+        #expect(Launcher.press(allow, selected: true, shownWhole: cut, pickedFor: 9) == .open(session: "a"))
+        #expect(!Launcher.shownWhole(text: 161, box: 160, bottom: 300, room: room))
     }
 
     /// What the bell and the launcher answer in place: a permission, with all of what it would do.
@@ -96,11 +106,24 @@ struct LauncherAnswerTests: BrainFixtures {
         let tooLong = try asking(
             "a", call: #"{"toolCallId":"t","title":"Terminal","kind":"execute","rawInput":{"command":"\#(endless)"}}"#)
         #expect(tooLong.answersInPlace && tooLong.askOnTheBell == nil, "the bell opens what it can't show whole")
-        let fetch = try asking("a", call: #"{"toolCallId":"t","title":"Fetch https://example.com/a","kind":"fetch"}"#)
-        #expect(fetch.askInFull == "Wants to read a web page: Fetch https://example.com/a")
+        let fetch = try asking(
+            "a",
+            call:
+                #"{"toolCallId":"t","title":"Fetch docs","kind":"fetch","rawInput":{"url":"https://example.com/a"}}"#)
+        #expect(fetch.askInFull == "Wants to read a web page: https://example.com/a")
+        // Codex names a folder with every command, and Claude Code a `prompt` with every fetch.
+        let inAFolder = try asking(
+            "a", call: #"{"toolCallId":"t","kind":"execute","rawInput":{"command":"make","cwd":"/work/app"}}"#)
+        #expect(inAFolder.answersInPlace && inAFolder.askInFull == "Wants to run make in /work/app")
+        let asked = #""url":"https://example.com/a","prompt":"Summarize it""#
+        #expect(try asking("a", call: #"{"toolCallId":"t","kind":"fetch","rawInput":{\#(asked)}}"#).answersInPlace)
+        let tall = String(repeating: #"make\n"#, count: 12) + "make"
+        let thirteen = try asking(
+            "a", call: #"{"toolCallId":"t","title":"Terminal","kind":"execute","rawInput":{"command":"\#(tall)"}}"#)
+        #expect(thirteen.answersInPlace && thirteen.askOnTheBell == nil, "the bell opens a tall command")
         for call in [
             #"{"toolCallId":"t","title":"npm test","kind":"execute"}"#,
-            #"{"toolCallId":"t","title":"Fetch","kind":"fetch"}"#,
+            #"{"toolCallId":"t","title":"Fetch https://example.com/a","kind":"fetch"}"#,
             #"{"toolCallId":"t","title":"Edit src/a.ts","kind":"edit"}"#,
             #"{"toolCallId":"t","title":"Deploy","kind":"other"}"#,
             #"{"toolCallId":"t","kind":"switch_mode"}"#,
@@ -110,6 +133,16 @@ struct LauncherAnswerTests: BrainFixtures {
         var stopped = run
         stopped.state = .interrupted
         #expect(!stopped.answersInPlace)
+    }
+
+    @Test func aRequestWithMoreThanItsCommandIsOpenedNotAnswered() throws {
+        for extra in [#""host":"prod""#, #""dangerouslyDisableSandbox":true"#, #""run_in_background":true"#] {
+            let call = #"{"toolCallId":"t","kind":"execute","rawInput":{"command":"systemctl stop db",\#(extra)}}"#
+            let session = try asking("a", call: call)
+            #expect(session.askInFull == nil && !session.answersInPlace, "\(extra)")
+        }
+        let quiet = #""command":"make","description":"Build","timeout":5,"run_in_background":false"#
+        #expect(try asking("a", call: #"{"toolCallId":"t","kind":"execute","rawInput":{\#(quiet)}}"#).answersInPlace)
     }
 
     @Test func allowIsNeverAnAlwaysAndDenyIsNeverAnApproval() throws {

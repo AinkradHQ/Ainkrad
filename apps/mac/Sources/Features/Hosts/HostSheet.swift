@@ -2,11 +2,11 @@ import AinkradUI
 import SwiftUI
 
 /// Add Host and Edit Host, one sheet (Ahmed, 2026-12-19: "an enhanced visualized UI, with the same data and features as
-/// the old app", Leyline's connection editor): a live picture of the host at the top (this Mac → the host, filling in as
-/// you type), then Name, Host and Port, User, and how it signs in (a key or a password). Pasting `user@host:port` or a
-/// whole `ssh …` line into Host splits it. Edit adds the folded Advanced (group, projects, jump host, forwards, options);
-/// Add takes the group from the shelf's filter and offers the projects, the filter's one already on. Return adds (or saves), ⌘Return adds and connects, Esc
-/// cancels. Each problem is said under its own field.
+/// the old app", Leyline's connection editor): a live picture of the host at the top (this Mac → the host, filling in
+/// as you type), then Name, Host and Port, User, and how it signs in (a key or a password). Pasting `user@host:port` or
+/// a whole `ssh …` line into Host splits it. Edit adds the folded Advanced (group, projects, jump host, forwards,
+/// options); Add takes the group from the shelf's filter and offers the projects, the filter's one already on. Return
+/// adds (or saves), ⌘Return adds and connects, Esc cancels. Each problem is said under its own field.
 struct HostSheet: View {
     @Environment(HostsModel.self) private var model
     @State private var newGroup = false

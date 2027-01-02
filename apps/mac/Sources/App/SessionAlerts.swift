@@ -15,7 +15,7 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     /// Where each session stood when last seen; nil until the first load, so old asks don't all ring at launch.
     private var seen: [String: SessionPhase]?
     /// The sessions the load guard had a note for when last seen (`SessionGuard`): each rings once.
-    private var seenGuarded: Set<String> = []
+    private(set) var seenGuarded: Set<String> = []
     /// Each machine as last seen: online, and its agents that were ready; nil until the first load.
     private var seenRunners: [String: RunnerLook]?
     /// The decisions that waited when last seen; nil until the first load.
@@ -55,9 +55,13 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         // ponytail: checks that hang ring at the next change of any session after they pass the limit, not on the
         // minute; a timer would close that.
         let checks = sessions.filter { $0.archived != true && $0.checked()?.words.wantsALook == true }
+        let guarded = sessions.compactMap { session in
+            SessionGuard.note(session, on: stores.runners[session.runnerId], now: .now).map { (session, $0) }
+        }
         defer {
             seen = Dictionary(sessions.map { ($0.id, $0.phase) }, uniquingKeysWith: { $1 })
             seenChecks = Set(checks.map(\.id))
+            seenGuarded = Set(guarded.map(\.0.id))
         }
         guard let seen else { return }
         for session in checks
@@ -66,14 +70,10 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
                 session, title: "\(session.checksLabel() ?? "Checks failed"): \(session.title)",
                 body: "Its pull request needs a look.", kind: "checks")
         }
-        let guarded = sessions.compactMap { session in
-            SessionGuard.note(session, on: stores.runners[session.runnerId], now: .now).map { (session, $0) }
-        }
         for (session, note) in guarded
         where !seenGuarded.contains(session.id) && Prefs.Alert.needsYou.isOn(defaults) && !isShowing(session.id) {
             post(session, title: "\(session.title) may need you", body: note)
         }
-        seenGuarded = Set(guarded.map(\.0.id))
         for session in sessions where seen[session.id] != session.phase && !isShowing(session.id) {
             let needs = session.need?.line ?? ""
             switch session.phase {

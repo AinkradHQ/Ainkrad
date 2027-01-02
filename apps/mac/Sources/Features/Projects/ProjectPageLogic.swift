@@ -136,8 +136,8 @@ struct StaleBranch: Hashable, Identifiable, Sendable {
     let name: String
     let days: Int
 
-    /// Every repo's stale branches, oldest first: older than `after` days (Settings → Projects → Stale after), never one a live AI Session has, never the
-    /// repo's default or base branch, never one with an open pull request.
+    /// Every repo's stale branches, oldest first: older than `after` days (Settings → Projects → Stale after), never
+    /// one a live AI Session has, never the repo's default or base branch, never one with an open pull request.
     static func all(_ facts: ProjectFacts?, project: Project, now: Date, after: Int = Prefs.staleDays.initial)
         -> [StaleBranch]
     {
@@ -168,7 +168,7 @@ struct BranchItem: Identifiable {
     let name: String
     let at: Date?
     let pr: RepoFacts.OpenPullRequestsPayloadPayload?
-    /// Its pull request was merged.
+    /// Its pull request was merged, and no commit came to it since.
     let merged: Int?
     /// The commits that exist only on it, when GitHub said.
     let ahead: Int?
@@ -193,12 +193,19 @@ struct BranchItem: Identifiable {
                     let pr = repo.openPullRequests.first { $0.branch == branch.name }
                     return BranchItem(
                         repo: repo.repo, name: branch.name, at: branch.lastCommitAt, pr: pr,
-                        merged: pr == nil ? repo.mergedPullRequests?.first { $0.branch == branch.name }?.number : nil,
+                        merged: pr == nil ? mergedPullRequest(of: branch, in: repo) : nil,
                         ahead: branch.ahead, stale: staleByID["\(repo.repo)/\(branch.name)"],
                         inSession: branch.inSession)
                 }
         }
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
+    }
+
+    /// The merged pull request that holds all of the branch. A name used again has commits newer than the merge; a
+    /// branch without a commit date can't be told, so neither counts.
+    private static func mergedPullRequest(of branch: RepoFacts.BranchesPayloadPayload, in repo: RepoFacts) -> Int? {
+        guard let at = branch.lastCommitAt else { return nil }
+        return repo.mergedPullRequests?.first { $0.branch == branch.name && at <= $0.mergedAt }?.number
     }
 
     /// "3 commits", "1 commit".

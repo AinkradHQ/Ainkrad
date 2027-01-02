@@ -366,23 +366,23 @@ final class SurfaceContainer: NSView {
 
     override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {
         guard let text = accessibilitySelectedText else { return }
-        MainActor.assumeIsolated { surface?.type(text) }
+        MainActor.assumeIsolated {
+            guard !holdsScreenLine(text) else { return }
+            surface?.type(text)
+        }
     }
 
     /// A tool that sets the whole value sends what it read with its words at the end: only the words are typed. Any
-    /// other value is typed only as one line that holds no line of the screen. Words put before the blank lines that
-    /// end the screen are dropped so (accepted).
+    /// other value, also one that only begins with what the tool last wrote, is typed only as one line that holds no
+    /// line of the screen. Words put before the blank lines that end the screen are dropped so (accepted).
     override func setAccessibilityValue(_ accessibilityValue: Any?) {
         guard let value = accessibilityValue as? String else { return }
         MainActor.assumeIsolated {
-            let text: String
-            if !lastValue.isEmpty, value.hasPrefix(lastValue) {
-                text = String(value.dropFirst(lastValue.count))
-            } else if !value.contains(where: \.isNewline), !holdsScreenLine(value) {
-                text = value
-            } else {
-                return
-            }
+            let grows = !lastValue.isEmpty && value.hasPrefix(lastValue)
+            // After a short write of its own, a value that grows from it may be the screen's old output.
+            let onRead = grows && !lastRead.isEmpty && lastValue.hasPrefix(lastRead)
+            guard onRead || (!value.contains(where: \.isNewline) && !holdsScreenLine(value)) else { return }
+            let text = grows ? String(value.dropFirst(lastValue.count)) : value
             lastValue = value
             surface?.type(text)
         }

@@ -47,6 +47,9 @@ final class PermissionRulesModel {
             toast: { context.toast($0) })
     }
 
+    /// This Mac left its Core: its rules are not the next one's, whose list may not load.
+    func reset() { rules = [] }
+
     func load() async {
         if let found = try? await list() { rules = found }
     }

@@ -57,7 +57,10 @@ struct SessionPanel: View {
                 // A terminal scrolls itself.
                 case .terminal: SessionTerminalTab(session: session)
                 case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits(in: session.id) ?? []) }
-                case .plan: scrolled { PlanTab(plan: SessionPlan(timeline)) }
+                case .plan:
+                    let plan = SessionPlan(timeline)
+                    // Keyed by request: one plan's end in view never counts for the next one's.
+                    scrolled { PlanTab(plan: plan) }.id(SessionsModel.askKey(session.id, plan.waitingAsk ?? ""))
                 case .files:
                     scrolled { FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id)) }
                 case .usage: scrolled { UsageTab(session: session, timeline: timeline) }

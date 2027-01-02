@@ -34,7 +34,7 @@ struct PullRequestWords: Equatable {
 
 typealias PullRequestText = Components.Schemas.PullRequestText
 
-/// A pull request is looked at before it opens, and can be fixed after (Ahmed, 2027-01-01: "the sheet every time").
+/// A pull request is looked at before it opens, and can be fixed after (2027-01-01 walk: "the sheet every time").
 /// On the walk one opened at a click with a commit subject as its title and 541 commits behind it.
 extension SessionsModel {
     /// Opens the sheet for a session's branch: to open its pull request, or to edit the open one.
@@ -42,6 +42,8 @@ extension SessionsModel {
         _ id: String, repo: String? = nil, branch: String? = nil, kind: PullRequestAsk.Kind = .open
     ) {
         selection = id
+        // The sheet shows why a push failed: never an earlier failure.
+        problem = nil
         pullRequestAsk = PullRequestAsk(session: id, repo: repo, branch: branch, kind: kind)
     }
 
@@ -55,24 +57,27 @@ extension SessionsModel {
         var large = false
         if case .loaded(let files) = changes[ask.session] { large = files.count > PullRequestWords.large }
         return PullRequestWords(
-            title: session.title, body: stores.lastReport(of: ask.session) ?? "",
+            title: session.title,
+            body: SessionActions.lastAnswer(stores.histories[ask.session]?.items ?? []) ?? "",
             base: ask.kind == .open ? grewFrom ?? "" : "",
             draft: ProjectHow.drafts(of: stores.projects[session.projectId], defaults) || large)
     }
 
-    /// The sheet's Push and Open. A draft choice the person changed is kept as Settings → Projects' own.
+    /// The sheet's Push and Open. A draft choice the person changed is kept as Settings → Projects' own. The sheet
+    /// closes once it opened: a push that failed keeps it, with the words written there.
     func openPullRequest(from ask: PullRequestAsk, _ words: PullRequestWords) async {
         // A project with its own choice keeps it: one sheet's answer isn't the starting value for all of them.
         let own = stores.sessions[ask.session].flatMap { stores.projects[$0.projectId] }?.prDraft
         if own == nil, words.draft != pullRequestStart(ask).draft {
             defaults.set(words.draft, forKey: Prefs.prDraft.key)
         }
-        pullRequestAsk = nil
+        let opened: Bool
         if ask.kind == .openAll {
-            await openPullRequests(ask.session, words: words)
+            opened = await openPullRequests(ask.session, words: words)
         } else {
-            await openPullRequest(ask.session, repo: ask.repo, branch: ask.branch, words: words)
+            opened = await openPullRequest(ask.session, repo: ask.repo, branch: ask.branch, words: words)
         }
+        if opened, pullRequestAsk == ask { pullRequestAsk = nil }
     }
 
     /// The open pull request as GitHub has it now, for the sheet that edits it.
@@ -106,14 +111,5 @@ extension SessionsModel {
                     ready ? "Pull request #\(text.number) is ready for review" : "Pull request #\(text.number) saved"))
         }
         return text
-    }
-}
-
-extension CoreStores {
-    /// The last thing a session's agent said: its report of what it did, which starts a pull request's description.
-    func lastReport(of id: String) -> String? {
-        (histories[id]?.items ?? []).reversed().lazy.compactMap { item -> String? in
-            if case .message(let message) = item.content { message.text } else { nil }
-        }.first
     }
 }

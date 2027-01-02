@@ -289,22 +289,19 @@ final class SessionsModel {
     /// The requests just answered here: their card leaves at the click, and comes back if the answer didn't go out.
     /// It stayed, dimmed and with live-looking buttons, until Core said so (2027-01-01 walk).
     private(set) var answered: Set<String> = []
+    /// The plan requests whose plan was on screen to its end (`askKey`).
+    var readPlans: Set<String> = []
 
     /// Switches the open session's mode (an id the agent offered). It stays in that session: the mode new sessions
     /// start in is Settings' alone (one session switched to Auto made every later one start in Auto, 2027-01-01 walk).
-    func setMode(_ mode: String) async {
-        guard let id = selection else { return }
-        let sent = await send { core throws(CoreError) in
+    /// A mode change answers no request: the one open keeps waiting for its own buttons.
+    func setMode(_ mode: String, of session: String? = nil) async {
+        guard let id = session ?? selection else { return }
+        await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.setSessionMode(path: .init(id: id), body: .json(.init(mode: mode))).accepted
             }
         }
-        guard sent, let session = stores.sessions[id] else { return }
-        let kind = ModeKind(mode)
-        // A mode that wouldn't have asked answers what waits now: Bypass any ask, an edits-on-its-own mode only a
-        // file change.
-        let answers = kind == .bypass || ([.auto, .edit].contains(kind) && session.asksToChangeFiles)
-        if answers, let ask = session.pendingAsk { _ = await answerFromBell(id, allow: true, ask: ask.askId) }
     }
 
     /// Changes one of the open session's agent settings, like its model; the agent reports the result.
@@ -367,7 +364,7 @@ final class SessionsModel {
     @discardableResult
     func answer(_ askID: String, option: String, of session: String? = nil) async -> Bool {
         guard let id = session ?? selection else { return false }
-        return await answering(askID) { core throws(CoreError) in
+        return await answering(askID, of: id) { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.answerSession(path: .init(id: id), body: .json(.init(askId: askID, optionId: option)))
                     .accepted
@@ -376,10 +373,13 @@ final class SessionsModel {
     }
 
     /// Sends what answers a request: its card leaves at the click, and comes back if the answer didn't go.
-    func answering(_ askID: String, _ request: (CoreConnection) async throws(CoreError) -> Void) async -> Bool {
-        answered.insert(askID)
+    func answering(
+        _ askID: String, of session: String, _ request: (CoreConnection) async throws(CoreError) -> Void
+    ) async -> Bool {
+        let key = Self.askKey(session, askID)
+        answered.insert(key)
         let sent = await send(request)
-        if !sent { answered.remove(askID) }
+        if !sent { answered.remove(key) }
         return sent
     }
 
@@ -416,7 +416,9 @@ final class SessionsModel {
             return "It offers no “\(allow ? "Allow once" : "Deny")”. Open the AI Session to answer it."
         }
         guard let connection = connection() else { return "This Mac isn't connected to a Core yet." }
-        answered.insert(ask.askId)
+        // One answer a request: a second click while the first is on its way sends nothing.
+        let key = Self.askKey(id, ask.askId)
+        guard answered.insert(key).inserted else { return nil }
         do {
             _ = try await connection.call { core in
                 try await core.answerSession(
@@ -425,7 +427,7 @@ final class SessionsModel {
             }
             return nil
         } catch {
-            answered.remove(ask.askId)
+            answered.remove(key)
             return error.line
         }
     }

@@ -24,9 +24,16 @@ struct PullRequestSheetTests {
         let report =
             #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Sign-in now lands on the page you came from."}}"#
         let row = #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"acp","data":\#(report)}"#
+        // A step, then a message of only spaces: the report stays the last thing it said.
+        let call = #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"ls","kind":"execute"}"#
+        let blank = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"  "}}"#
+        let later = [(2, call), (3, blank)].map { seq, data in
+            #"{"seq":\#(seq),"at":"2027-01-01T00:00:00Z","kind":"acp","data":\#(data)}"#
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        stores.histories.load("a", rows: [try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))])
+        stores.histories.load(
+            "a", rows: try ([row] + later).map { try decoder.decode(SessionUpdateRow.self, from: Data($0.utf8)) })
         return SessionsModel(stores: stores, defaults: defaults, remembers: false) { connection }
     }
 
@@ -56,6 +63,16 @@ struct PullRequestSheetTests {
         words.title = "Land sign-in where it started"
         words.body = " "
         words.draft = false
+        // A push that fails (here, an answer with no session) keeps the sheet, and says why.
+        let failing = Task { await model.openPullRequest(from: ask, words) }
+        _ = try await sent(core, "/pr")
+        await core.release("/pr")
+        await failing.value
+        #expect(model.pullRequestAsk == ask && model.problem != nil)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        await core.reply("/pr", json: try encoder.encode(try #require(model.stores.sessions["a"])))
         let opening = Task { await model.openPullRequest(from: ask, words) }
         let body = try await sent(core, "/pr")
         #expect(body["title"] as? String == "Land sign-in where it started" && body["body"] == nil)

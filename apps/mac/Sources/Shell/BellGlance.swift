@@ -6,6 +6,8 @@ import SwiftUI
 /// waiting decision opens Decisions on it. Opens from the bell; Esc or a click outside closes it.
 struct BellGlance: View {
     @Environment(ShellModel.self) private var shell
+    /// When the requests listed last changed: a row moves up under the pointer when the one above is answered.
+    @State private var changedAt = Date.now
 
     var body: some View {
         GlancePanel(title: "Needs you", width: 380 - Space.s4) {
@@ -16,6 +18,12 @@ struct BellGlance: View {
             }
         }
         .coreAnimation(Motion.out(Motion.ui), value: shell.asks)
+        .onChange(of: shell.asks) { changedAt = .now }
+    }
+
+    private func answer(_ id: String, _ request: String, allow: Bool) {
+        guard Settle.passed(since: changedAt) else { return }
+        shell.perform(.answer(id: id, ask: request, allow: allow))
     }
 
     @ViewBuilder private func row(_ ask: ShellItem) -> some View {
@@ -34,13 +42,14 @@ struct BellGlance: View {
                 VStack(alignment: .trailing, spacing: Space.s2) {
                     label
                     HStack(spacing: Space.s2) {
-                        Button("Deny") { shell.perform(.answer(id: ask.id, ask: request, allow: false)) }
+                        Button("Deny") { answer(ask.id, request, allow: false) }
                             .buttonStyle(CoreButtonStyle(.secondary))
                             .help("Deny it this once")
-                        Button("Allow once") { shell.perform(.answer(id: ask.id, ask: request, allow: true)) }
+                        Button("Allow once") { answer(ask.id, request, allow: true) }
                             .buttonStyle(CoreButtonStyle(.prominent))
                             .help("Allow it this once")
                     }
+                    .disabled(shell.answering.contains(SessionsModel.askKey(ask.id, request)))
                 }
             } else {
                 HStack(spacing: Space.s3) {

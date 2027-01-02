@@ -239,13 +239,8 @@ private struct ProjectHeader: View {
                 .layoutPriority(1)
                 Spacer(minLength: Space.s3)
                 if !narrow && !fresh { HereField(project: project, header: true).frame(maxWidth: Rail.field) }
-                CoreDropdown(items: menu) {
-                    Image(systemName: "ellipsis").coreFont(size: MacTextSize.body, weight: .medium)
-                        .foregroundStyle(GlassInk.secondary)
-                        .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                        .contentShape(coreShape(Radius.control))
-                }
-                .help("More for this project: Rename, Add Repo, Remove Repo, Project Settings, Delete")
+                CoreDropdown(items: menu) { CoreIconLabel("ellipsis") }
+                    .help("More for this project: Rename, Add Repo, Remove Repo, Project Settings, Delete")
             }
             if narrow && !fresh { HereField(project: project, header: true) }
         }

@@ -67,17 +67,18 @@ extension SessionsModel {
         }
     }
 
-    /// The header's button across repos: opens each repo's pull request, one after the other, without asking; a repo
-    /// whose pull request is open already just shows it.
-    func openPullRequests(_ id: String, words: PullRequestWords? = nil) async {
-        guard let session = stores.sessions[id] else { return }
+    /// The sheet's Push and Open across repos: opens each repo's pull request, one after the other; a repo whose pull
+    /// request is open already just shows it. Stops at the first that fails, so its reason stays. True when all have one.
+    func openPullRequests(_ id: String, words: PullRequestWords? = nil) async -> Bool {
+        guard let session = stores.sessions[id] else { return false }
         for head in session.repoHeads {
             if let url = head.prUrl.flatMap(URL.init(string:)) {
                 NSWorkspace.shared.open(url)
-            } else {
-                await openPullRequest(id, repo: head.repo, branch: head.name, words: words)
+            } else if !(await openPullRequest(id, repo: head.repo, branch: head.name, words: words)) {
+                return false
             }
         }
+        return true
     }
 
     /// Its open pull request may lack changes, so the header and ••• offer Push New Changes: the thread shows an edit

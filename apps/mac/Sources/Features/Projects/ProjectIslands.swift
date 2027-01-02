@@ -289,8 +289,8 @@ struct PulseIsland: View {
             text(item).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             action(item)
-            if case .waiting(let id, _, _) = item, model.page.answering == "\(id) pulse",
-                let session = model.stores.sessions[id]
+            if case .waiting(let id, _, _) = item, let session = model.stores.sessions[id],
+                model.page.answering == AnswerToggle.key(session, "pulse")
             {
                 AnswerChoices(session: session, numbered: false)
             }
@@ -346,8 +346,8 @@ struct PulseIsland: View {
         case .cantFetch:
             Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }.buttonStyle(small)
         case .waiting(let id, _, _):
-            if model.stores.sessions[id]?.pendingAsk != nil {
-                AnswerToggle(key: "\(id) pulse")
+            if let session = model.stores.sessions[id], session.askOnTheBell != nil {
+                AnswerToggle(session, "pulse")
             } else {
                 Button("Answer…") { model.openSession(id) }.buttonStyle(small).help("Open it to answer its question")
             }
@@ -386,6 +386,35 @@ struct PulseIsland: View {
                 }
             }
         }
+    }
+}
+
+/// "#41 tiles  #88 web": a session's pull requests, each with its repo when the project has several.
+struct PullRequestChips: View {
+    let prs: [SessionPullRequest]
+    let multi: Bool
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            ForEach(prs.indices, id: \.self) { i in
+                let checks = prs[i].checks.map { CheckWords($0) }
+                HStack(spacing: Space.s1) {
+                    Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
+                    // The number stays whole in a tight row ("#2" was clipped to "#:"); the repo chip gives way.
+                    Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary).fixedSize()
+                    if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
+                    // Its checks as a mark in their tone; the words are its tooltip and what VoiceOver reads.
+                    if let checks {
+                        Image(systemName: checks.symbol).foregroundStyle(palette.tone(checks.tone))
+                            .accessibilityLabel(checks.label)
+                    }
+                }
+                .help(
+                    checks.map { "Pull request #\(prs[i].number): \($0.sentence)" } ?? "Pull request #\(prs[i].number)")
+            }
+        }
+        .coreFont(size: MacTextSize.detail, weight: .medium)
     }
 }
 

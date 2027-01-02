@@ -38,20 +38,20 @@ struct PermissionRulesTests {
     }
 
     @Test func removingARuleSaysSoAndUndoPutsItBack() async throws {
-        let core = FakeCore([Self.rule("r1", "gh run view --log", used: 12), Self.rule("r2", "cargo test")])
+        let core = FakeCore([Self.rule("r1", "gh run rerun --failed", used: 12), Self.rule("r2", "cargo test")])
         let model = core.model()
         await model.load()
         await model.remove(model.rules[0])
         #expect(model.rules.map(\.id) == ["r2"] && core.rules.map(\.id) == ["r2"])
         let toast = try #require(core.toasts.last)
-        #expect(toast.message == "Removed: gh run view --log asks again")
+        #expect(toast.message == "Removed: gh run rerun --failed asks again")
         guard case .undo(let undo)? = toast.action else {
             Issue.record("The toast offers no Undo")
             return
         }
         undo()
         try await until { model.rules.count == 2 }
-        #expect(core.rules.map(\.kind).sorted() == ["cargo test", "gh run view --log"])
+        #expect(core.rules.map(\.kind).sorted() == ["cargo test", "gh run rerun --failed"])
     }
 
     @Test func aRuleCoreCouldNotRemoveStays() async {
@@ -73,9 +73,58 @@ struct PermissionRulesTests {
         try await until { model.rules.count == 1 }
     }
 
-    private func until(_ done: @MainActor () -> Bool) async throws {
-        for _ in 0..<300 where !done() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(done())
+    private func until(_ done: @MainActor () async -> Bool) async throws {
+        for _ in 0..<300 where !(await done()) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await done())
+    }
+
+    // MARK: Always, from the request
+
+    /// Answers "Always" on an open request for `cargo test`, and returns what was said.
+    private func alwaysAllowed(_ core: GatedCore) async throws -> (model: SessionsModel, toasts: [ToastItem]) {
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let model = SessionsModel(stores: CoreStores(), defaults: Scratch().defaults, remembers: false) { connection }
+        model.selection = "a"
+        var toasts: [ToastItem] = []
+        model.showToast = { toasts.append($0) }
+        let row =
+            #"{"seq":1,"at":"2027-01-01T00:00:00Z","kind":"ask","data":{"ask_id":"q1","tool_call":{"toolCallId":"t1","kind":"execute","rawInput":{"command":"cargo test"}},"options":[],"always":"cargo test"}}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let rows = [try decoder.decode(SessionUpdateRow.self, from: Data(row.utf8))]
+        let ask = try #require(SessionTimeline(rows: rows).openAsk)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        await core.reply("/permission-rules", .created, json: try encoder.encode(Self.rule("r1", "cargo test")))
+        let saving = Task { await model.alwaysAllow(ask) }
+        try await until { await core.holds("/permission-rules") }
+        await core.release("/permission-rules")
+        await saving.value
+        return (model, toasts)
+    }
+
+    @Test func alwaysAllowSavesARuleForTheRequestAndSaysWhat() async throws {
+        let core = GatedCore()
+        let (model, toasts) = try await alwaysAllowed(core)
+        let body = try #require(await core.sent("/permission-rules"))
+        #expect(String(decoding: body, as: UTF8.self).contains("\"q1\""))
+        #expect(model.answered.contains(SessionsModel.askKey("a", "q1")))
+        #expect(toasts.map(\.message) == ["Saved: always allow cargo test"])
+    }
+
+    @Test func undoTakesTheRuleBack() async throws {
+        let core = GatedCore()
+        // The model is kept: the toast's Undo holds it weakly.
+        let (model, toasts) = try await alwaysAllowed(core)
+        guard case .undo(let undo)? = toasts.last?.action else {
+            Issue.record("The toast offers no Undo")
+            return
+        }
+        undo()
+        try await until { await core.holds("/permission-rules/r1") }
+        await core.release("/permission-rules/r1")
+        #expect(model.problem == nil)
     }
 
     // MARK: Pictures
@@ -115,7 +164,7 @@ struct PermissionRulesTests {
 
     @Test(.enabled(if: folder != nil)) func theCardWithRulesAndWithout() async throws {
         let rules = [
-            Self.rule("r1", "gh run view --log", used: 12), Self.rule("r2", "cargo test", used: 1),
+            Self.rule("r1", "gh run rerun --failed", used: 12), Self.rule("r2", "cargo test", used: 1),
             Self.rule("r3", "pnpm test --filter --reporter"),
         ]
         for night in [true, false] {

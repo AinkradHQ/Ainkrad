@@ -64,7 +64,8 @@ private struct ThisCoreSection: View {
 
     private var macName: String { model.thisMac.me?.name ?? Host.current().localizedName ?? "This Mac" }
     private var machineName: String? {
-        model.stores.runners.records.first { $0.id == TerminalLocal.machineID }?.name
+        let mine = TerminalLocal.machineID
+        return model.stores.runners.records.first { $0.id == mine }?.name
     }
 
     var body: some View {
@@ -201,7 +202,7 @@ private struct NotificationsSection: View {
         ) {
             VStack(alignment: .leading, spacing: Space.s1) {
                 // Every kind in one place: they were spread over General, Decisions and Machines (2027-01-01 walk).
-                AlertSwitches(kinds: Prefs.Alert.allCases)
+                AlertSwitches()
                 SettingsFoot(symbol: "info.circle", text: "macOS asks for permission the first time Ainkrad sends one.")
             }
         }
@@ -211,7 +212,7 @@ private struct NotificationsSection: View {
 /// Alert switches, one per kind, with the picture of a sample banner: the kind flipped last, else the first that is
 /// on. Turning one on asks macOS for permission the first time.
 private struct AlertSwitches: View {
-    let kinds: [Prefs.Alert]
+    private let kinds = Prefs.Alert.allCases
     @State private var on: [Prefs.Alert: Bool] = [:]
     @State private var last: Prefs.Alert?
 

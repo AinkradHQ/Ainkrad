@@ -177,6 +177,7 @@ final class DecisionsModel {
     /// Sends the person's choice. A blind answer stays in view until [`dismiss`]; given `inPlace` (outside
     /// Decisions, on a session's card), a toast says whether Ainkrad picked the same, with the way to the why.
     func answer(_ decision: CoreDecision, with candidate: String, inPlace: Bool = false) {
+        guard DecisionWords.sessionToAnswerIn(decision) == nil else { return }
         // One answer per decision: a second key press while the first is on its way is dropped.
         guard answering.insert(decision.id).inserted else { return }
         send("Couldn't send your answer") { core in
@@ -209,9 +210,16 @@ final class DecisionsModel {
         showToast(ToastItem(DecisionWords.reveal(answered), kind: .info, action: why))
     }
 
+    /// When another decision came into view, under the keys and the pointer.
+    @ObservationIgnored private var changedAt = Date.distantPast
+
+    func inViewChanged() { changedAt = .now }
+
     /// Accepts Ainkrad's pick of the decision in view, when it was shown.
     func acceptPick() {
-        guard let decision = current, decision.open, decision.asked == .suggest, let pick = decision.pick else {
+        guard Settle.passed(since: changedAt), let decision = current, decision.open, decision.asked == .suggest,
+            let pick = decision.pick
+        else {
             return
         }
         answer(decision, with: pick)
@@ -219,7 +227,7 @@ final class DecisionsModel {
 
     /// Answers the decision in view with its `number`th usable option, counted from 1.
     func choose(_ number: Int) {
-        guard let decision = current, decision.open else { return }
+        guard Settle.passed(since: changedAt), let decision = current, decision.open else { return }
         let options = DecisionWords.options(of: decision)
         if options.indices.contains(number - 1) { answer(decision, with: options[number - 1].id) }
     }
@@ -307,8 +315,6 @@ final class DecisionsModel {
 }
 
 extension CoreStores {
-    /// A decision about this AI Session waits for the person, so its start is held and its machine and account are
-    /// still open.
     /// The lesson a `brain.keep` decision is about, while Core lists it.
     func suggestion(of decision: CoreDecision) -> BrainSuggestion? {
         decision.kind == DecisionWords.keep ? decision.subject.flatMap { suggestions[$0] } : nil
@@ -333,6 +339,8 @@ extension CoreStores {
             .compactMap(\.self).joined(separator: " · ")
     }
 
+    /// A decision about this AI Session waits for the person, so its start is held and its machine and account are
+    /// still open.
     func held(_ session: String) -> Bool { holding(session) != nil }
 
     /// The waiting decision that holds this AI Session's start: the oldest, as Decisions lists them.

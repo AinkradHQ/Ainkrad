@@ -13,13 +13,14 @@ enum QuestionChoices {
         var options: [String] = []
         var span = 0..<0
         for (index, line) in lines.enumerated() {
-            guard let option = numbered(line, expecting: options.count + 1) else {
-                // Only one run of numbers counts: a later list starts over.
-                if !options.isEmpty, numbered(line, expecting: 1) != nil { options = [] }
-                continue
+            if let option = numbered(line, expecting: options.count + 1) {
+                span = (options.isEmpty ? index : span.lowerBound)..<(index + 1)
+                options.append(option)
+            } else if !options.isEmpty, let first = numbered(line, expecting: 1) {
+                // Only one run of numbers counts: a later list starts over, with this line.
+                span = index..<(index + 1)
+                options = [first]
             }
-            span = (options.isEmpty ? index : span.lowerBound)..<(index + 1)
-            options.append(option)
         }
         guard (2...6).contains(options.count) else { return nil }
         // The question leads into its options, and nothing is asked after them. A numbered list above a question

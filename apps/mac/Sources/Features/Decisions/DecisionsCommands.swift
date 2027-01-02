@@ -20,7 +20,9 @@ struct DecisionsMenuState: Equatable {
         wide = model.wide
         let shown = inFront && (model.wide || model.tab == .forYou)
         let current = shown ? model.current : nil
-        canAccept = current?.open == true && current?.asked == .suggest && current?.pick != nil
+        canAccept =
+            current?.open == true && current?.asked == .suggest && current?.pick != nil
+            && current.flatMap(DecisionWords.sessionToAnswerIn) == nil
         let waiting = shown ? model.waiting : []
         let at = waiting.firstIndex { $0.id == current?.id }
         canNext = at.map { $0 < waiting.count - 1 } == true

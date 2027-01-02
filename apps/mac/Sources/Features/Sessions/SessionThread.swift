@@ -78,7 +78,12 @@ private struct ThreadScroll: View {
                         }
                     }
                     if session.state.isRunning && waiting.isEmpty { WorkingLine() }
-                    if let note = model.guardNote(session) { SessionGuardNotice(note: note, session: session) }
+                    // It comes with time alone: a silent long run redraws nothing else.
+                    TimelineView(.everyMinute) { context in
+                        if let note = model.guardNote(session, now: context.date) {
+                            SessionGuardNotice(note: note, session: session)
+                        }
+                    }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
                 .frame(maxWidth: SessionStart.width, alignment: .leading)

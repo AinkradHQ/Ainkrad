@@ -84,6 +84,8 @@ struct SessionTerminalTab: View {
             model.style = style
             model.panelWell = CGSize(width: $0.width, height: max(0, $0.height - Self.around))
         }
+        // A font change in Settings leaves the size as it is.
+        .onChange(of: style) { _, style in model.style = style }
         // None yet: one is made, once (again when what it waits on changes: the list loads, the machine comes back).
         .task(id: [session.id, "\(model.loaded)", "\(machine?.online == true)", "\(found == nil)"]) {
             await model.openForPanel(session)

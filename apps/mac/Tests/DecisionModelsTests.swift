@@ -244,6 +244,16 @@ struct DecisionModelsTests: DecisionModelFixtures {
         #expect(stores.decisionModels.records.count == 2)
     }
 
+    @Test func cancelWhileANewModelIsBeingSavedKeepsTheSheet() {
+        let model = DecisionsModel(stores: CoreStores()) { nil }
+        var draft = ModelDraft()
+        (draft.name, draft.address, draft.version) = ("Quick Finch", "https://finch.example/v1", "finch-1")
+        model.editing = draft
+        model.saveModel(test: true)
+        model.cancelModel()
+        #expect(model.editing != nil, "closed now, the saved try would stay in the catalog")
+    }
+
     private func until(_ done: @MainActor () -> Bool) async throws {
         for _ in 0..<300 where !done() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(done())

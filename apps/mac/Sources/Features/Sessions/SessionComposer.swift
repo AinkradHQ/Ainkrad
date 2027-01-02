@@ -13,6 +13,8 @@ private let suggestionPadding: CGFloat = Space.s1 + 2
 struct SessionComposer: View {
     let session: Session
     @Environment(SessionsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
+    @Environment(\.appWindow) private var window
     @FocusState private var focused: Bool
     /// Settings → AI Sessions → Send with.
     @AppStorage(Prefs.sendKey) private var sendKey: CoreSendKey
@@ -41,8 +43,12 @@ struct SessionComposer: View {
             if let ask = openAsk(timeline) {
                 AskDock(
                     ask: ask, project: model.stores.projects[session.projectId]?.name,
-                    pick: DecisionWords.pick(for: session.id, in: model.stores.decisions.records),
-                    acceptEdits: model.stores.modes(of: session, timeline).first { ModeKind($0.id) == .edit }?.id)
+                    pick: DecisionWords.pick(for: session.id, command: ask.command, in: model.stores.decisions.records),
+                    acceptEdits: model.stores.modes(of: session, timeline).first { ModeKind($0.id) == .edit }?.id,
+                    takesKeys: shell.answersKeys(window), writing: focused || !model.reply.isEmpty
+                )
+                // Nothing the card remembers carries over to another request.
+                .id(SessionsModel.askKey(session.id, ask.id))
             }
             let attached = model.attachments[session.id] ?? []
             if !attached.isEmpty {
@@ -132,9 +138,9 @@ struct SessionComposer: View {
 
     /// The request to show: the open one, until it is answered here.
     private func openAsk(_ timeline: SessionTimeline?) -> SessionTimeline.Ask? {
-        guard session.pendingAsk != nil, let ask = timeline?.openAsk, !model.answered.contains(ask.id) else {
-            return nil
-        }
+        guard session.pendingAsk != nil, let ask = timeline?.openAsk,
+            !model.answered.contains(SessionsModel.askKey(session.id, ask.id))
+        else { return nil }
         return ask
     }
 }

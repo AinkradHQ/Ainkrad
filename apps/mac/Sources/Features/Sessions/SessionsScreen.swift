@@ -55,7 +55,7 @@ struct SessionsScreen: View {
 
     private func move(_ delta: Int) -> KeyPress.Result {
         // While a text box has focus the arrows move its cursor, never the list.
-        guard focused, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+        guard focused, NSApp.keyWindow?.isTyping != true else { return .ignored }
         model.move(delta)
         return .handled
     }

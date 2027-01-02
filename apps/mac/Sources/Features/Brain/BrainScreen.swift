@@ -113,8 +113,7 @@ struct BrainScreen: View {
             symbol: "exclamationmark.triangle", title: "Not learning from your sessions", text: why, tone: .caution
         ) {
             Button("Open Settings") {
-                shell.settings.open(.brain)
-                if !shell.settingsOpen { shell.go(.settings) }
+                shell.showSettings(.brain)
             }
             .buttonStyle(CoreButtonStyle(.secondary, size: .small))
             .help("Settings → Brain, where its writer is set")

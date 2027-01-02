@@ -9,7 +9,7 @@ extension SessionsModel {
     func alwaysAllow(_ ask: SessionTimeline.Ask) async {
         guard let id = selection, let kind = ask.always else { return }
         var rule: Components.Schemas.PermissionRule?
-        let sent = await answering(ask.id) { core throws(CoreError) in
+        let sent = await answering(ask.id, of: id) { core throws(CoreError) in
             rule = try await core.call {
                 try await $0.createPermissionRule(body: .json(.init(sessionId: id, askId: ask.id))).created.body.json
             }

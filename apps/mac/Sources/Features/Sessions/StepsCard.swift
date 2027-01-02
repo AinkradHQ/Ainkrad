@@ -203,7 +203,7 @@ private struct StepRow: View {
                     }
                     // Declined, "You declined" says it all: "Waiting" and then a red "Failed" beside it read as a fault.
                     if answer?.allowed != false {
-                        StepStatusView(status: step.status)
+                        StepStatusView(status: step.status, live: live)
                     }
                     if expandable {
                         CoreDisclosureChevron(open: open).foregroundStyle(GlassInk.tertiary)

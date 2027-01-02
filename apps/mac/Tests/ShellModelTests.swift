@@ -22,6 +22,18 @@ struct ShellModelTests {
         #expect(shell.route == .sessions)
     }
 
+    @Test func noKeyAnswersUnderAMenuOrTheOverview() {
+        let scratch = Scratch()
+        let shell = ShellModel(defaults: scratch.defaults)
+        shell.go(.projects)
+        #expect(shell.answersKeys(Route.projects) && shell.answersKeys(AppWindow.projects))
+        shell.openMenu = .asks
+        #expect(!shell.answersKeys(Route.projects) && !shell.answersKeys(AppWindow.projects))
+        shell.openMenu = nil
+        shell.toggleOverview()
+        #expect(shell.strip.overview && !shell.answersKeys(AppWindow.projects))
+    }
+
     @Test func unknownCountsStayQuiet() {
         let shell = ShellModel()
         #expect(shell.link == .notConnected)
@@ -68,6 +80,36 @@ struct ShellModelTests {
         #expect(StatusLook(.machines, shell, updates).mark == GlassInk.amber)
         shell.machinesOnline = 0
         #expect(StatusLook(.machines, shell, updates).mark == GlassInk.red)
+    }
+
+    @MainActor private final class Sent { var all: [Bool] = [] }
+
+    @Test func aSecondClickOnAnAnswerSendsNothing() async throws {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        let sent = Sent()
+        shell.answerAsk = { _, _, allow in
+            sent.all.append(allow)
+            return nil
+        }
+        shell.perform(.answer(id: "s1", ask: "a1", allow: true))
+        #expect(shell.answering == ["s1/a1"], "its buttons wait")
+        shell.perform(.answer(id: "s1", ask: "a1", allow: false))
+        // Request ids are counted per session: another session's "a1" is another request.
+        shell.perform(.answer(id: "s2", ask: "a1", allow: true))
+        for _ in 0..<300 where !shell.answering.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sent.all == [true, true])
+    }
+
+    @Test func settingsOpenOnThePageAskedFor() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.showSettings(.decisions)
+        #expect(shell.settingsOpen && shell.settings.page == .decisions)
+    }
+
+    @Test func aWaitingDecisionOpensTheBellNotAISessions() {
+        #expect(!Greeting.opensBell(items(2)))
+        let decision = ShellItem(id: "d", title: "t", detail: "", decision: "d1")
+        #expect(Greeting.opensBell(items(1) + [decision]))
     }
 
     @Test func aDropOnNothingFloatsBackAndOnAWindowStacks() {

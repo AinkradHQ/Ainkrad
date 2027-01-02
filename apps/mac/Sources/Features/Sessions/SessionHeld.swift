@@ -20,7 +20,7 @@ struct HeldCard: View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack(alignment: .top, spacing: Space.s3) {
                 IconTile(DecisionWords.symbol(of: decision.kind), hue: .accent, size: MacSize.controlMd)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Space.half) {
                     Text(DecisionWords.question(decision, subject: title))
                         .coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
                     Text(suggested ? DecisionWords.why(decision) : DecisionWords.unshown(decision))

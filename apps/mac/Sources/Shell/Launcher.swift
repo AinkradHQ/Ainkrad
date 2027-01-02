@@ -225,14 +225,23 @@ enum Launcher {
         case open(session: String)
     }
 
-    /// What Return, or a click `clickedAfter` seconds after the row was selected, does. An Allow or Deny answers only
+    /// How far down the window the launcher starts, as a share of its height.
+    static let topInset: CGFloat = 0.12
+
+    /// A command is on screen whole when its text fits the box and the box ends inside the window (`bottom` and `room`
+    /// are both measured from the launcher's top).
+    static func shownWhole(text: CGFloat, box: CGFloat, bottom: CGFloat, room: CGFloat) -> Bool {
+        text <= box && bottom <= room
+    }
+
+    /// What Return or a click, `pickedFor` seconds after the row was selected, does. An Allow or Deny answers only
     /// once selected, with its command whole in the box.
     static func press(
-        _ entry: LauncherEntry, selected: Bool, shownWhole: Bool, clickedAfter: TimeInterval? = nil
+        _ entry: LauncherEntry, selected: Bool, shownWhole: Bool, pickedFor: TimeInterval
     ) -> Press {
         guard case .action(.answer(let session, _, _)) = entry.target else { return .run }
         guard selected else { return .select }
-        if let clickedAfter, clickedAfter < 0.5 { return .ignore }
+        if pickedFor < Settle.time { return .ignore }
         return shownWhole ? .run : .open(session: session)
     }
 
@@ -371,6 +380,6 @@ enum Fuzzy {
 
     private static func find(_ q: [Character], in t: [Character]) -> Int? {
         guard q.count <= t.count else { return nil }
-        return (0...(t.count - q.count)).first { Array(t[$0..<($0 + q.count)]) == q }
+        return (0...(t.count - q.count)).first { t[$0..<($0 + q.count)].elementsEqual(q) }
     }
 }

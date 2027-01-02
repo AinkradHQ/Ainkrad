@@ -106,11 +106,10 @@ extension ProjectsModel {
     /// Saves the project's own branch and draft choices. Only what is passed changes: `""` clears the base (or
     /// means no prefix), and `prefixOwn` or `draftOwn` false takes Settings' again (the client's JSON leaves a nil
     /// out, so a reset can't be a null).
-    @discardableResult
     func setBranches(
         _ project: String, base: String? = nil, prefix: String? = nil, prefixOwn: Bool? = nil,
         draft: Bool? = nil, draftOwn: Bool? = nil
-    ) async -> Bool {
+    ) async {
         await send { core throws(CoreError) in
             let updated = try await core.call {
                 try await $0.updateProject(

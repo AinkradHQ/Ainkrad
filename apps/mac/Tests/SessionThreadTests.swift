@@ -255,6 +255,27 @@ struct SessionThreadTests {
         #expect(Session.askLine(kind: open.kind?.rawValue, title: open.title) == "Has a plan, and wants to start on it")
     }
 
+    @Test func aPlanAnswerNamesAModeOnlyWhenTheAgentsWordsDo() throws {
+        let options =
+            #"[{"option_id":"a","name":"Yes, and auto-accept edits","kind":"allow_always"},{"option_id":"b","name":"Yes, and don't ask again","kind":"allow_always"}]"#
+        let ask = #"{"ask_id":"q1","tool_call":{"toolCallId":"t1","kind":"switch_mode"},"options":\#(options)}"#
+        let open = try #require(try timeline([(0, "ask", ask)]).openAsk)
+        #expect(open.options.map { PlanAnswer($0).title } == ["Approve and accept edits", "Yes, and don't ask again"])
+    }
+
+    @Test func theCardHoldsAWholePlanOnlyWhenItIsShort() {
+        #expect(PlanExcerpt.isWhole("1\n2\n\n3\n4\n5"))
+        #expect(!PlanExcerpt.isWhole("1\n2\n3\n4\n5\n6"))
+        #expect(!PlanExcerpt.isWhole(String(repeating: "word ", count: 90)))
+        #expect(!PlanExcerpt.isWhole("Run\n```\nrm -rf x\n```"))
+        #expect(!PlanExcerpt.isWhole("| a |\n|---|"))
+        #expect(
+            PlanPiece.split("Run\n```sh\nrm -rf x\n```\nDone") == [
+                PlanPiece(text: "Run", isCode: false), PlanPiece(text: "rm -rf x", isCode: true),
+                PlanPiece(text: "Done", isCode: false),
+            ])
+    }
+
     /// Sending a plan back is the person's answer, not a fault: no failed step, no "You stopped it."
     @Test func aPlanSentBackIsOneCalmLine() throws {
         let call =

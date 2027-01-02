@@ -271,6 +271,20 @@ struct DecisionsModelTests: DecisionFixtures {
         #expect(model.context(of: model.waiting[0]) == "Northwind Atlas · claude")
     }
 
+    @Test func aSessionsOpenRequestIsAnsweredOnlyInItsSession() {
+        let request = decision("d1", kind: DecisionWords.permission, asked: .suggest, open: true)
+        #expect(DecisionWords.sessionToAnswerIn(request) == "s1")
+        // A spot check answers no request: the edit is made.
+        let spot = decision("d2", kind: DecisionWords.permission, asked: .spot, open: true)
+        #expect(DecisionWords.sessionToAnswerIn(spot) == nil)
+        #expect(DecisionWords.sessionToAnswerIn(decision("d3", asked: .suggest, open: true)) == nil)
+    }
+
+    @Test func aDecisionThatJustCameIntoViewTakesNoKeyForAMoment() {
+        #expect(!Settle.passed(since: now, now: now.addingTimeInterval(0.2)))
+        #expect(Settle.passed(since: now, now: now.addingTimeInterval(Settle.time)))
+    }
+
     @Test func actingAsksFirstAndOnlyWithTheEvidence() {
         let model = DecisionsModel(stores: stores(decisions: [])) { nil }
         var toasts: [String] = []

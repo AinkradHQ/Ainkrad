@@ -1,6 +1,5 @@
 import AinkradKit
 import AinkradUI
-import AppKit
 import SwiftUI
 import Testing
 
@@ -128,23 +127,7 @@ struct ProjectSettingsShotsTests {
         .environment(ProjectsModel(stores: stores) { nil })
         .environment(SessionsModel(stores: stores, defaults: Scratch().defaults, remembers: false) { nil })
         .environment(ShellModel(defaults: Scratch().defaults))
-        .coreTheme()
-        .frame(width: width, height: Self.height)
-        let window = NSWindow(
-            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: Self.height), styleMask: [.borderless],
-            backing: .buffered, defer: false)
-        // Closed by the test, released by Swift: AppKit must not release it too.
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: night ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: root)
-        window.contentView = host
-        window.orderFrontRegardless()
-        defer { window.close() }
-        try await Task.sleep(for: .milliseconds(800))
-        guard let folder = Self.folder, let png = try await WindowShot.png(host) else { return }
-        try png.write(
-            to: URL(fileURLWithPath: folder).appending(
-                path: "project-settings-\(Int(width))-\(night ? "night" : "day").png"))
+        try await WindowShot.write(root, as: "project-settings", width: width, height: Self.height, night: night)
     }
 
     @Test(.enabled(if: folder != nil)) func projectSettingsDrawsAtEachWidth() async throws {

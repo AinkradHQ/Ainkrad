@@ -117,8 +117,10 @@ final class ShellModel {
     private(set) var addMachineRequest = 0
     /// Bumped by Add Host…: Hosts answers it by opening its sheet.
     private(set) var addHostRequest = 0
-    /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
+    /// Answers an AI Session's open question (its id, the request's id, allow or reject), returning why it failed; set by the app.
     @ObservationIgnored var answerAsk: (@MainActor (String, String, Bool) async -> String?)?
+    /// The requests whose answer is on its way: one answer each, and their buttons wait.
+    private(set) var answering: Set<String> = []
     /// Makes a terminal at once (false) or opens the New Terminal sheet (true); set by the app.
     @ObservationIgnored var newTerminal: (@MainActor (Bool) -> Void)?
     /// Opens one AI Session; set by the app.
@@ -267,9 +269,12 @@ final class ShellModel {
     }
 
     /// ⌘/: Settings at their Keyboard page.
-    func showKeyboardShortcuts() {
-        settings.open(.keyboard)
-        go(.settings)
+    func showKeyboardShortcuts() { showSettings(.keyboard) }
+
+    /// Opens Settings on a page; already up as the overlay, only the page changes.
+    func showSettings(_ page: SettingsPage, tab: SettingsTab? = nil) {
+        settings.open(page, tab: tab)
+        if !settingsOpen { go(.settings) }
     }
 
     /// Every command, from the menu bar, the keys (`ShellKeys`) or the launcher.
@@ -412,7 +417,10 @@ final class ShellModel {
             addHostRequest += 1
             go(.hosts)
         case .answer(let id, let request, let allow):
+            let key = SessionsModel.askKey(id, request)
+            guard answering.insert(key).inserted else { return }
             Task {
+                defer { answering.remove(key) }
                 if let problem = await answerAsk?(id, request, allow) {
                     toast = ToastItem(problem, kind: .info)
                 } else {

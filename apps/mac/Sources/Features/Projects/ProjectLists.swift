@@ -110,14 +110,9 @@ struct ProjectBranchesPage: View {
         CoreIsland("Branches & Pull Requests", fill: true) {
             if narrow {
                 // A third of the screen keeps the title whole: the filters go under it, the actions into the menu.
-                CoreDropdown(items: more(picked, stale: staleHere)) {
-                    Image(systemName: "ellipsis").coreFont(size: MacTextSize.body, weight: .medium)
-                        .foregroundStyle(GlassInk.secondary)
-                        .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                        .contentShape(coreShape(Radius.control))
-                }
-                .help("More: Select Stale, Delete Branches")
-                .accessibilityLabel("More")
+                CoreDropdown(items: more(picked, stale: staleHere)) { CoreIconLabel("ellipsis") }
+                    .help("More: Select Stale, Delete Branches")
+                    .accessibilityLabel("More")
             } else {
                 if !picked.isEmpty {
                     Button(Self.deleteTitle(picked.count)) { confirm(picked) }

@@ -40,6 +40,19 @@ struct ProjectPageTests {
         #expect(StaleBranch.all(ProjectFacts(repos: [web], fetchedAt: now), project: atlas(), now: now).isEmpty)
     }
 
+    @MainActor @Test func aBranchUsedAgainAfterItsMergeIsNotSaidToBeSafe() throws {
+        var api = repo("api", branches: [("main", 1, false), ("fix/a", 3, false)])
+        api.mergedPullRequests = [
+            .init(
+                number: 36, url: "https://github.com/o/api/pull/36", branch: "fix/a",
+                mergedAt: now.addingTimeInterval(-5 * 86_400))
+        ]
+        let facts = ProjectFacts(repos: [api], fetchedAt: now)
+        let item = try #require(BranchItem.all(facts, project: atlas(), stale: []).first)
+        #expect(item.merged == nil && !item.safe && !item.deletable)
+        #expect(BranchItem.loss([item]) == "1 is not merged: its commits may exist only there.")
+    }
+
     @MainActor @Test func aBranchMayGoWhenItsWorkIsSafeOrItWentStaleAndTheWordsSayWhatIsLost() throws {
         var api = repo(
             "api",

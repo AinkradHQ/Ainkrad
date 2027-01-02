@@ -65,7 +65,7 @@ struct DecisionsScreen: View {
         }
         .onKeyPress(.return, phases: .down) { press in
             press.modifiers.held.isEmpty
-                ? key { model.revealedInView ? model.dismiss() : model.acceptPick() } : .ignored
+                ? key { model.revealedInView ? model.dismiss() : accept() } : .ignored
         }
         .onKeyPress(characters: .decimalDigits, phases: .down) { press in
             guard press.modifiers.held.isEmpty, let number = Int(press.characters) else { return .ignored }
@@ -82,6 +82,7 @@ struct DecisionsScreen: View {
             return true
         }
         .background { keys }
+        .onChange(of: model.current?.id) { model.inViewChanged() }
         .onChange(of: findFocused) { model.searching = findFocused }
         .coreModal(item: $model.promoting) { kind in PromoteSheet(kind: kind) }
         // The sheet stays while Core tries the model: the try goes on, and it would decide behind a closed sheet.
@@ -156,9 +157,18 @@ struct DecisionsScreen: View {
         }
     }
 
-    /// A key on the waiting decisions, only while no text is being edited.
+    /// Return: takes Ainkrad's pick, or opens the session where the request is answered.
+    private func accept() {
+        if let session = model.current.flatMap(DecisionWords.sessionToAnswerIn) {
+            shell.perform(.openSession(id: session))
+        } else {
+            model.acceptPick()
+        }
+    }
+
+    /// A key on the waiting decisions, only while no text is being edited and nothing lies over them.
     private func key(_ act: () -> Void) -> KeyPress.Result {
-        guard focused, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+        guard shell.answersKeys(Route.decisions), NSApp.keyWindow?.isTyping != true else { return .ignored }
         act()
         return .handled
     }

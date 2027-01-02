@@ -28,12 +28,15 @@ struct SessionDetail: View {
     private func open(_ session: Session) -> some View {
         let row = SidePanelWidth.row(window: window, panelOpen: model.panel != nil, listHidden: model.sidebarHidden)
         let beside = SidePanelWidth.beside(tile: row, wanted: panelWidth)
-        let waiting = model.stores.histories[session.id]?.openAsk.flatMap { ask in ask.plan.map { (ask.id, $0) } }
+        let waiting = model.stores.histories[session.id]?.openAsk.flatMap { ask in ask.readablePlan.map { (ask.id, $0) }
+        }
         // No room beside the conversation: the plan that waits is read in its place, over its answers.
         let inPlace = model.panel == .plan && beside == nil ? waiting?.1 : nil
         let full = model.panel != nil && beside == nil && inPlace == nil
         // The composer holds the request, so without it the panel would hide that the session waits.
-        let asks = full && session.pendingAsk.map { !model.answered.contains($0.askId) } == true
+        let asks =
+            full
+            && session.pendingAsk.map { !model.answered.contains(SessionsModel.askKey(session.id, $0.askId)) } == true
         return VStack(spacing: 0) {
             SessionHeader(session: session)
             SessionToolsNotice(session: session)
@@ -47,7 +50,11 @@ struct SessionDetail: View {
                 if !full {
                     VStack(spacing: 0) {
                         Group {
-                            if let inPlace { PlanReader(plan: inPlace) } else { SessionThread(session: session) }
+                            if let inPlace, let waiting {
+                                PlanReader(plan: inPlace, ask: waiting.0)
+                            } else {
+                                SessionThread(session: session)
+                            }
                         }
                         .frame(maxHeight: .infinity)
                         SessionComposer(session: session)
@@ -273,8 +280,8 @@ private struct ChangesButton: View {
     }
 }
 
-/// Opens a pull request from the branch checked out; then opens that pull request. Changes made without a branch go up
-/// at once on a branch named from the title (`suggestedBranch`); ••• Rename Branch… renames it. While the agent works
+/// Opens a pull request from the branch checked out, after its sheet; then opens that pull request. Changes made
+/// without a branch go up on a branch named from the title (`suggestedBranch`); ••• Rename Branch… renames it. While the agent works
 /// on the files Core takes no push, so the button waits (and says why), and an open pull request can still be viewed.
 private struct PullRequestButton: View {
     let session: Session

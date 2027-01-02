@@ -103,13 +103,15 @@ extension Session {
 
     /// All of what the open request would do: the whole command, or the address it would read. Nil when that isn't
     /// known here (an edit, a tool of the agent's own, no command given): it is then opened, never answered unread
-    /// from the bell or the launcher.
+    /// from the bell or the launcher. The same when the request carries more than that.
     var askInFull: String? {
-        guard let ask = openRequest else { return nil }
+        guard let ask = openRequest, ask.input == nil else { return nil }
         switch ask.kind {
-        case .execute: return ask.command.flatMap { $0.isEmpty ? nil : "Wants to run \($0)" }
-        // An agent names the address in the step's title, which the ask card shows under its question.
-        case .fetch: return ask.title.contains("://") ? "Wants to read a web page: \(ask.title)" : nil
+        case .execute:
+            guard let command = ask.command, !command.isEmpty else { return nil }
+            return "Wants to run \(command)" + (ask.folder.map { " in \($0)" } ?? "")
+        // The address from its arguments, never the title: that is the agent's words.
+        case .fetch: return ask.url.map { "Wants to read a web page: \($0)" }
         default: return nil
         }
     }
@@ -127,15 +129,19 @@ extension Session {
     /// Its open request can be answered in place, without reading more: all of it can be shown, and it offers "allow
     /// once" and a refusal. A plan is read first.
     var answersInPlace: Bool {
-        planToSendBack == nil && askInFull != nil && answerOption(allow: true) != nil
-            && answerOption(allow: false) != nil
+        !asksAPlan && askInFull != nil && answerOption(allow: true) != nil && answerOption(allow: false) != nil
     }
 
-    /// What the bell shows whole above "Deny" and "Allow once": nil when the request isn't answered in place, or is
+    /// The open request is a plan to approve.
+    var asksAPlan: Bool { pendingAsk?.toolCall.value["kind"] as? String == "switch_mode" }
+
+    /// What the bell and the project page show whole above "Deny" and "Allow once": nil when the request isn't answered in place, or is
     /// too long to read there (it is then opened).
     var askOnTheBell: String? {
-        // ponytail: a fixed length, not a measured height; the launcher measures its own box.
-        guard answersInPlace, let whole = askInFull, whole.count <= 400 else { return nil }
+        // ponytail: a fixed length and line count, not a measured height; the launcher measures its own box.
+        guard answersInPlace, let whole = askInFull, whole.count <= 400,
+            whole.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count <= 12
+        else { return nil }
         return whole
     }
 
@@ -147,17 +153,11 @@ extension Session {
         return (options.first { $0.kind == "reject_once" } ?? options.first { $0.kind.hasPrefix("reject") })?.optionId
     }
 
-    /// The open question asks to change files (an edit, delete or move), not to run a command or read a page.
-    var asksToChangeFiles: Bool {
-        ["edit", "delete", "move"].contains(pendingAsk?.toolCall.value["kind"] as? String ?? "")
-    }
-
-    /// The open question is a plan to approve, with the answer that sends it back: its "keep planning" option.
+    /// The open question is a plan to approve, with the answer that sends it back: its "keep planning" option. Nil
+    /// for a plan that offers no refusal: typed words never approve one.
     var planToSendBack: (askID: String, option: String)? {
-        guard let ask = pendingAsk, ask.toolCall.value["kind"] as? String == "switch_mode",
-            let back = ask.options.first(where: { $0.kind.hasPrefix("reject") }) ?? ask.options.last
-        else { return nil }
-        return (ask.askId, back.optionId)
+        guard asksAPlan, let ask = pendingAsk, let back = answerOption(allow: false) else { return nil }
+        return (ask.askId, back)
     }
 
     /// One sentence for what an ask wants, used by the row, the bell and the ask card alike.

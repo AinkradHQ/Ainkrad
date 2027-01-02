@@ -37,13 +37,17 @@ struct PullRequestSheet: View {
                 }
                 CoreSwitch("Open as a draft", isOn: $words.draft)
                     .help("A draft asks nobody for a review until you mark it ready")
+                if let problem = model.problem {
+                    CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
+                }
             }
         } footer: {
             CoreDialogFooter(
                 cancel: CoreAction("Cancel", key: .cancel) { model.pullRequestAsk = nil },
                 primary: CoreAction("Push and Open", key: .primary) {
                     Task { await model.openPullRequest(from: ask, words) }
-                })
+                },
+                busy: model.sending)
         }
         .onAppear {
             start = model.pullRequestStart(ask)
@@ -83,6 +87,9 @@ struct PullRequestEditSheet: View {
                 if text != nil {
                     CoreTextField("Title", placeholder: "What this change does", text: $title)
                     CoreTextArea("Description", placeholder: "What changed, and what was checked", text: $description)
+                    if let problem = model.problem {
+                        CoreNotice(symbol: "exclamationmark.triangle", title: problem, tone: .critical)
+                    }
                 } else if failed {
                     CoreNotice(
                         symbol: "exclamationmark.triangle", title: "GitHub didn’t send the pull request",

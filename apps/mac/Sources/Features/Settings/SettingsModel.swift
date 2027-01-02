@@ -41,9 +41,10 @@ final class SettingsModel {
         backups = BackupsModel(context: context)
         rules = PermissionRulesModel(context: context)
         logins.deviceID = { [thisMac] in thisMac.me?.id }
-        thisMac.onLeave = { [logins, gitHub, flash] in
+        thisMac.onLeave = { [logins, gitHub, rules, flash] in
             logins.reset()
             gitHub.reset()
+            rules.reset()
             flash.stop()
         }
     }
@@ -78,8 +79,7 @@ final class SettingsModel {
     private func showLogins(_ sheet: PendingSheet) {
         let shell = context.shell
         let shown = shell.settingsOpen && shell.settings.page == .logins
-        shell.settings.open(.logins)
-        if !shell.settingsOpen { shell.go(.settings) }
+        shell.showSettings(.logins)
         if shown { open(sheet) } else { pendingSheet = sheet }
     }
 

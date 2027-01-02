@@ -39,7 +39,8 @@ struct ThreadNoteView: View {
                         .buttonStyle(CoreButtonStyle(.plain, size: .small))
                         .help("The machine’s own words about what went wrong")
                 }
-                // A session that broke may fare better elsewhere: the first such place, the rest are in its ••• menu.
+                // A session that broke may fare better elsewhere: the last such place (another agent on its machine when
+                // one is ready, else another machine); the rest are in its ••• menu.
                 if last, critical, let place = RunPlace.all(for: session, in: model.stores).last {
                     Button(place.title) { Task { await model.runAgain(session.id, at: place) } }
                         .buttonStyle(CoreButtonStyle(.plain, size: .small))

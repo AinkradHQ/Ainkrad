@@ -37,7 +37,6 @@ final class BrainModel {
     let stores: CoreStores
     @ObservationIgnored private let connection: @MainActor () -> CoreConnection?
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
-    /// Opens an AI Session in its window.
     /// Opens a session at one of its lines (the `seq` of a hit or of a memory's source).
     @ObservationIgnored var openSession: (String, Int) -> Void = { _, _ in }
 

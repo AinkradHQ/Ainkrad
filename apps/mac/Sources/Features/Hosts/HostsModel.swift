@@ -192,15 +192,35 @@ final class HostsModel {
                     return
                 }
                 let size = openingSize()
-                let terminal = try await source.connect(host.id, from: machine.id, cols: size.cols, rows: size.rows)
-                // ponytail: cancelled while Core was already opening it, the terminal stays listed in Terminals.
-                guard !Task.isCancelled else { return }
+                // Its own task: cancelling the request would lose the id of a terminal Core had already opened.
+                let request = Task { () async -> Result<String, CoreError> in
+                    do throws(CoreError) {
+                        return .success(
+                            try await source.connect(host.id, from: machine.id, cols: size.cols, rows: size.rows))
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+                let terminal = try await request.value.get()
+                guard !Task.isCancelled else { return end(terminal, to: host.name) }
                 defaults.set(machine.id, forKey: Prefs.hostsMachine.key)
                 quickID = nil
                 openTerminal(terminal)
             } catch {
                 guard !Task.isCancelled else { return }
                 showToast(ToastItem("Unable to connect to \(host.name). \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// Ends the ssh session a cancelled connect opened. In its own task: the cancelled one can't ask Core anything.
+    private func end(_ terminal: String, to name: String) {
+        Task {
+            do throws(CoreError) {
+                try await source.endTerminal(terminal)
+            } catch {
+                let words = "Unable to end the cancelled connection to \(name): it is still open in Terminals."
+                showToast(ToastItem("\(words) \(error.line)", kind: .error))
             }
         }
     }
@@ -225,7 +245,8 @@ final class HostsModel {
         }
     }
 
-    /// Cancel beside "Connecting…": nothing opens, and no failure is said.
+    /// Cancel beside "Connecting…": nothing opens (a terminal Core had already opened is ended), and no failure is
+    /// said.
     func cancelConnect(_ id: String) {
         attempts[id]?.cancel()
         connecting.remove(id)

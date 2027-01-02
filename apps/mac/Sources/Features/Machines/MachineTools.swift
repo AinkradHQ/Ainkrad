@@ -9,7 +9,8 @@ enum MachineTools {
     ]
     private static let brew = [
         "git": "git", "gh": "gh", "go": "go", "node": "node", "pnpm": "pnpm", "cargo": "rust", "python3": "python",
-        "docker": "docker", "make": "make",
+        // The `docker` formula is the command-line client alone; Docker Desktop brings the engine.
+        "docker": "docker-desktop", "make": "make",
     ]
     private static let apt = [
         "git": "git", "gh": "gh", "go": "golang", "node": "nodejs", "cargo": "cargo", "python3": "python3",

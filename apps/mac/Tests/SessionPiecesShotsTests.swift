@@ -158,7 +158,7 @@ struct SessionPiecesShotsTests {
         let run = { (id: String, command: String) in
             #"{"toolCallId":"\#(id)","title":"\#(command)","kind":"execute","rawInput":{"command":"\#(command)"}}"#
         }
-        let one = try ask(run("t1", "gh run view 4821 --log"), more: #","always":"gh run view --log""#)
+        let one = try ask(run("t1", "gh run rerun 4821 --failed"), more: #","always":"gh run rerun --failed""#)
         let parts = [
             ("git fetch origin", false), ("git switch -c chore/ci-cache", false), ("git status --short", true),
             ("git log --oneline -5", true),
@@ -193,7 +193,7 @@ struct SessionPiecesShotsTests {
         let open = try #require(SessionTimeline(rows: [try row("ask", data)]).openAsk)
         return VStack(alignment: .leading, spacing: Space.s4) {
             AskDock(ask: open, project: "Lanterna")
-            PlanReader(plan: open.plan ?? "").frame(height: 300)
+            PlanReader(plan: open.plan ?? "", ask: open.id).frame(height: 300)
         }
         .padding(Space.s4)
         .frame(maxHeight: .infinity, alignment: .top)

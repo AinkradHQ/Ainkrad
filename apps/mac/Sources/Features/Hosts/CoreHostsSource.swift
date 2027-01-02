@@ -92,6 +92,11 @@ final class CoreHostsSource: HostsSource, CoreSourced {
         return terminal.id
     }
 
+    func endTerminal(_ id: String) async throws(CoreError) {
+        _ = try await connection().call { try await $0.deleteTerminal(path: .init(id: id)) }
+        stores.terminals.remove(id)
+    }
+
     /// Each shown host's recent sessions, from Core's connection history (it outlives the terminals, which Core removes
     /// an hour after they end).
     private var connections: [String: [HostSession]] = [:]

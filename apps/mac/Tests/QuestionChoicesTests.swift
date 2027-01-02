@@ -21,6 +21,11 @@ struct QuestionChoicesTests {
         #expect(QuestionChoices.parse("Want this?\n1. Yes") == nil)
     }
 
+    @Test func aSecondListStartsOverFromItsFirstLine() {
+        let text = "Done:\n1. Added shout\n2. Added tests\n\nWhich next?\n1. Ship it\n2. Wait"
+        #expect(QuestionChoices.parse(text) == ["Ship it", "Wait"])
+    }
+
     /// A numbered list is what to answer with only when the question leads into it.
     @Test func aListTheQuestionIsAboutIsNotAChoice() {
         let review = """

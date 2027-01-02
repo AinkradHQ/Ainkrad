@@ -107,7 +107,9 @@ extension DecisionsModel {
     }
 
     /// Closes the sheet. A model Core holds only because Test saved it goes away again: only Add Model adds one.
+    /// Not while Core is asked: a new model still being saved would stay in the catalog behind the closed sheet.
     func cancelModel() {
+        guard !asking else { return }
         let tried = editing.flatMap { $0.tried ? $0.model : nil }
         editing = nil
         guard let tried else { return }

@@ -98,6 +98,9 @@ struct Greeting: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// A waiting decision is not in AI Sessions: the bell lists all that waits, so it opens then.
+    static func opensBell(_ asks: [ShellItem]) -> Bool { asks.contains { $0.decision != nil } }
+
     @Environment(ShellModel.self) private var shell
     @Environment(SetupModel.self) private var setup
     @ObservedObject private var shortcuts = ShortcutStore.shared
@@ -127,10 +130,13 @@ struct Greeting: View {
                         .opacity(0.85)
                     }
                     if !setup.visible, let waits = Self.waits(needing: shell.asks?.count ?? 0, ready: shell.ready) {
-                        Button(waits) { shell.go(.sessions) }
-                            .buttonStyle(CoreButtonStyle(.plain))
-                            .coreFont(size: MacTextSize.row)
-                            .help("Open AI Sessions")
+                        let bell = Self.opensBell(shell.asks ?? [])
+                        Button(waits) {
+                            if bell { shell.openMenu = .asks } else { shell.go(.sessions) }
+                        }
+                        .buttonStyle(CoreButtonStyle(.plain))
+                        .coreFont(size: MacTextSize.row)
+                        .help(bell ? "See what needs you" : "Open AI Sessions")
                     }
                     if !setup.visible { GetStarted().padding(.top, Space.s6) }
                 }
