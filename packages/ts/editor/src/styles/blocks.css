@@ -414,6 +414,12 @@
   color: var(--ink2);
 }
 
+/* A template's placeholder: a field to type over. */
+.doc .field {
+  background: var(--well);
+  border-radius: var(--r6);
+}
+
 /* --- diff, jump, drag ------------------------------------------------------------------------------------------ */
 .doc .dadd {
   background: var(--addf);
