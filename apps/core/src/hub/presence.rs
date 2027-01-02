@@ -83,6 +83,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
         slots,
         memory_mb,
         tools,
+        renews_github,
         api,
         update,
         ..
@@ -111,6 +112,7 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
             slots: slots.and_then(|n| i32::try_from(n).ok()),
             memory_mb: memory_mb.and_then(|n| i32::try_from(n).ok()),
             tools: tools.and_then(|tools| serde_json::to_value(tools).ok()),
+            renews_github,
             last_seen_at: Some(seen_now())
         })
         .await?;

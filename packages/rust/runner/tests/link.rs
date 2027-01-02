@@ -71,6 +71,7 @@ fn hello() -> Up {
         slots: Some(4),
         memory_mb: None,
         tools: None,
+        renews_github: None,
         terminals: vec![],
         api: None,
         update: None,

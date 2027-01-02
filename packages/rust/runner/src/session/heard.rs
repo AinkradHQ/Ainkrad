@@ -129,6 +129,11 @@ impl Session {
                 }
                 self.stop_background().await;
             }
+            Command::GitHub(github) => {
+                for token in github.owners.values().chain([&github.token]) {
+                    self.redactor.known("github_token", token);
+                }
+            }
             // Its answer is skipped like any answer nobody waits for.
             Command::Mode(mode) => {
                 let params = json!({ "sessionId": self.meta.acp_id, "modeId": mode });

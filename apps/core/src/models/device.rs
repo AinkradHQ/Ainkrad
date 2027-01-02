@@ -54,6 +54,9 @@ pub struct Device {
     pub memory_mb: Option<i32>,
     /// The tools a machine found on its `PATH`, from its last hello: `[String]`.
     pub tools: Option<serde_json::Value>,
+    /// It takes a new GitHub token while a session runs, from its last hello; older machines
+    /// don't say.
+    pub renews_github: Option<bool>,
     pub last_seen_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
     /// The API a machine speaks, from its last hello; older machines don't say (API 1).

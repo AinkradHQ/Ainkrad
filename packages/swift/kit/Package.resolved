@@ -1,5 +1,5 @@
 {
-  "originHash" : "c3f28fbbeb162a45e3d1badf0083856443969bfcfb77029e3cea695f5157e54c",
+  "originHash" : "7e11888157996e2aa2bc2fbbcade3abd5c59caccc312159697932dac8885a975",
   "pins" : [
     {
       "identity" : "openapikit",
@@ -8,15 +8,6 @@
       "state" : {
         "revision" : "5b72eb9a6b23b1fec439d9a0bf38f115400421f9",
         "version" : "6.4.0"
-      }
-    },
-    {
-      "identity" : "sparkle",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sparkle-project/Sparkle",
-      "state" : {
-        "revision" : "7653e0fd5fedeac1951de8059ca891396f8b808c",
-        "version" : "2.11.1"
       }
     },
     {
@@ -89,14 +80,6 @@
       "state" : {
         "revision" : "c97e0f0187d95542b4a254f5bb4dc67f43bf73c9",
         "version" : "1.4.0"
-      }
-    },
-    {
-      "identity" : "swiftterm",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/AhmedMElhalaby/SwiftTerm",
-      "state" : {
-        "revision" : "7aea211cf292b8f74431d5f34da9418c08b05c84"
       }
     },
     {

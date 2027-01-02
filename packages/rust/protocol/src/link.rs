@@ -55,6 +55,10 @@ pub enum Up {
         /// request and reads no CI.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tools: Option<Vec<String>>,
+        /// It takes a new GitHub token while a session runs ([`Up::SessionGitHub`]); older
+        /// machines leave it out, and get the person's own token rather than one that ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        renews_github: Option<bool>,
         /// The terminals it runs; Core ends the ones it doesn't list (machine restarted).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         terminals: Vec<term::Mark>,
@@ -103,6 +107,13 @@ pub enum Up {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<ReplyError>,
     },
+    /// The GitHub token the machine holds for a running session is about to end: Core answers with
+    /// [`Down::SessionGitHub`].
+    #[serde(rename = "session.github")]
+    SessionGitHub {
+        /// The session.
+        session_id: SessionId,
+    },
     /// Terminal bytes; a binary frame, never JSON.
     #[serde(skip)]
     TermOutput(term::Output),
@@ -140,35 +151,6 @@ pub enum Up {
     /// A frame type this build does not know. Skip it.
     #[serde(other)]
     Unknown,
-}
-
-/// Why a request failed, in [`Up::Reply`]: Core turns each into its own sentence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReplyError {
-    /// The session has no repo (or no worktree) on this machine.
-    NoRepo,
-    /// A push from a worktree with no branch, and none was named.
-    NoBranchName,
-    /// A branch with that name is there already.
-    BranchExists,
-    /// A name git doesn't accept as a branch.
-    BadBranchName,
-    /// The session has no branch with that name.
-    NoSuchBranch,
-    /// The branch the session started from, which a push or rename never touches.
-    BaseBranch,
-    /// The branch checked out isn't the one Core expected.
-    BranchMoved,
-    /// A patch to take back no longer matches the files.
-    PatchMismatch,
-    /// A session across repos was asked to change one without naming which.
-    RepoRequired,
-    /// The session has no repo with that name.
-    NoSuchRepo,
-    /// Anything else, or a code this build does not know.
-    #[serde(other)]
-    Other,
 }
 
 /// Core → machine.
@@ -233,6 +215,14 @@ pub enum Down {
         session_id: SessionId,
         /// What the agent is told: a sentence, or the notes that bear on the next prompt.
         text: String,
+    },
+    /// A running session's GitHub token again, in the answer to [`Up::SessionGitHub`].
+    #[serde(rename = "session.github")]
+    SessionGitHub {
+        /// The session.
+        session_id: SessionId,
+        /// What replaces the token it holds.
+        github: GitHub,
     },
     /// Stop the current turn.
     #[serde(rename = "session.cancel")]

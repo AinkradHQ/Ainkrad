@@ -101,6 +101,8 @@ pub struct Session {
     pub working_since: Option<Timestamp>,
     /// What it needs from the person, once it stopped without finishing ([`api::Needs`]).
     pub needs: Option<serde_json::Value>,
+    /// What its job reaches GitHub with, in a sentence, once Core's GitHub App is set up.
+    pub github_access: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -171,6 +173,7 @@ impl Session {
                 .and_then(|why| serde_json::from_value(why.into()).ok()),
             working_since: self.working_since.filter(|_| self.state == State::Working),
             needs: (self.needs.clone()).and_then(|needs| serde_json::from_value(needs).ok()),
+            github_access: self.github_access.clone(),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

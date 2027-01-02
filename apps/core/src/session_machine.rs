@@ -132,7 +132,8 @@ pub async fn open_pr(
     let message = session.title.clone();
     let on = to_machine(&session, Some(&repo));
     let owner = crate::github::github_repo(&repo.url).map(|(owner, _)| owner);
-    let github = crate::github::for_start(owner.as_deref()).await?;
+    let owners: Vec<String> = owner.into_iter().collect();
+    let github = crate::github::for_push(&session, &owners).await?;
     let reply = request(&session, PUSH_WITHIN, |req| Down::SessionPush {
         req,
         session_id,
@@ -428,6 +429,10 @@ fn said(code: Option<ReplyError>) -> Option<&'static str> {
         }
         ReplyError::RepoRequired => REPO_REQUIRED,
         ReplyError::NoSuchRepo => NO_SUCH_REPO,
+        ReplyError::WorkflowRefused => {
+            "GitHub refused this push because it changes a workflow file, which Ainkrad's one-hour \
+             token may not do. Push that commit from your own computer."
+        }
         ReplyError::Other => return None,
     })
 }

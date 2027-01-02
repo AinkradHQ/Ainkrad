@@ -17,9 +17,11 @@ use crate::event_log;
 use crate::http::errors::problem;
 use crate::models::Device;
 
+mod app_token;
 pub mod connections;
 mod pulls;
 mod repos;
+pub use app_token::{check_key, for_push, for_session_start, refresh};
 pub use connections::for_start;
 pub use pulls::{edit_pr, read_pr};
 pub use repos::{branch_for, branches, open_pr, repos};

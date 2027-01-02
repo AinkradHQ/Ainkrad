@@ -85,6 +85,9 @@ pub struct Session {
     /// Since when it has been working without a pause; absent unless it is working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_since: Option<Timestamp>,
+    /// What it reaches GitHub with, in a sentence; absent unless Core has a GitHub App.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_access: Option<String>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.

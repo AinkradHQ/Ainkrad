@@ -40,7 +40,8 @@ const SHAPE_LIST: &[(&str, &str)] = &[
     ("openai_key", r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}"),
     (
         "github_token",
-        r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,})",
+        // A GitHub App's installation token is `ghs_` and a JWT, dots and all, so it goes first.
+        r"\b(?:ghs_[A-Za-z0-9._-]{36,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,})",
     ),
     ("device_token", r"\bak_(?:app|run)_[A-Za-z0-9_-]{32,}"),
     ("google_key", r"\bAIza[A-Za-z0-9_-]{30,}"),

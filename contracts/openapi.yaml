@@ -3792,6 +3792,12 @@ components:
             kind: { type: string, enum: [question, blocked, failed] }
             text: { type: string, description: "One line for the person: the question, what blocks it, or what broke" }
         working_since: { type: string, format: date-time, description: "Since when it has been working without a pause; left out unless it is working" }
+        github_access:
+          type: string
+          description: >-
+            What its job reaches GitHub with, in a sentence for the person ("GitHub: a one-hour token for harbor-api",
+            or "GitHub: your account. The GitHub App isn't installed on example/demo."); left out unless Core has a
+            GitHub App.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Checks:
@@ -3913,6 +3919,8 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
+            github.session_token (subject: the session; data: {kind: app, repos}, {kind: person or failed, reason} or {kind: none};
+            written when Core makes a new App token for it, or when what it has changes; never a token),
             memory.changed (data: MemoryChanged), memory.used (data: {session_id}: the session was told memories, at its start or with a prompt; load GET /brain/memories again), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), permission_rules.changed (data: {id}; load GET /permission-rules again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:

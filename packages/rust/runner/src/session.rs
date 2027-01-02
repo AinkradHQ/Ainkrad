@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use ainkrad_protocol::api::{SessionState, Update};
 use ainkrad_protocol::ids::{LoginId, SessionId};
-use ainkrad_protocol::link::{Down, Login, SessionStart, Up};
+use ainkrad_protocol::link::{Down, GitHub, Login, SessionStart, Up};
 use ainkrad_redact::Redactor;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore, mpsc};
@@ -66,6 +66,8 @@ enum Command {
         rule: Option<String>,
     },
     Cancel,
+    /// A new GitHub token was written: hide it in the session's rows and logs.
+    GitHub(GitHub),
     Mode(String),
     Config {
         id: String,
@@ -119,7 +121,9 @@ impl Sessions {
             park: Notify::new(),
             said: Mutex::new(HashMap::new()),
             told: Mutex::new(HashMap::new()),
+            asked: Mutex::new(HashMap::new()),
         });
+        tokio::spawn(slots::keep_github_fresh(Arc::downgrade(&shared)));
         let mut live = HashMap::new();
         for (id, meta) in restored {
             let (commands, receiver) = mpsc::unbounded_channel();
@@ -185,6 +189,18 @@ impl Sessions {
                 login,
                 note,
             } => self.send(&session_id, Command::Login { login, note }),
+            // Written here, not by the session's task, which may be parked or waiting for a slot.
+            Down::SessionGitHub { session_id, github } => {
+                self.shared.answered_github(Some(&session_id));
+                if self.live.contains_key(&session_id) {
+                    let folder = crate::github::folder(&self.shared.dir, session_id.as_str());
+                    if let Err(error) = crate::github::apply(&folder, Some(&github), false) {
+                        let session = session_id.as_str();
+                        tracing::warn!(%session, %error, "couldn't write the new GitHub token");
+                    }
+                    self.send(&session_id, Command::GitHub(github));
+                }
+            }
             Down::SessionMode { session_id, mode } => self.send(&session_id, Command::Mode(mode)),
             Down::SessionConfig {
                 session_id,
@@ -205,7 +221,10 @@ impl Sessions {
                 self.shared.outbox.end(&session_id);
                 self.shared.forget(session_id.as_str());
             }
-            Down::Welcome { ack, .. } => self.shared.outbox.welcome(&ack),
+            Down::Welcome { ack, .. } => {
+                self.shared.answered_github(None);
+                self.shared.outbox.welcome(&ack);
+            }
             Down::Ack(ack) => self.shared.outbox.ack(&ack),
             Down::SessionDiff {
                 req,

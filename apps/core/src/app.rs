@@ -34,6 +34,7 @@ pub fn configure() -> ApplicationBuilder {
 /// `every` (a minute; tests shorten it).
 pub fn serving(builder: ApplicationBuilder, every: std::time::Duration) -> ApplicationBuilder {
     builder.booted(async move |_| {
+        crate::github::check_key().await;
         crate::background::start(every);
         Ok(())
     })

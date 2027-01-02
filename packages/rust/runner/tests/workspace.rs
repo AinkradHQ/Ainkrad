@@ -108,6 +108,25 @@ fn bad_names_and_unreachable_repos_say_so() {
 }
 
 #[test]
+fn a_push_github_refuses_for_a_workflow_file_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = origin(&tmp.path().join("origin"));
+    let hook = tmp.path().join("origin/.git/hooks/pre-receive");
+    let said = "refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` \
+                without `workflows` permission";
+    fs::write(&hook, format!("#!/bin/sh\necho '{said}' >&2\nexit 1\n")).unwrap();
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let ws = Workspace::at(tmp.path().join("state"));
+    ws.prepare("ses_1", Some(&url), Some("ainkrad/ci"), "main")
+        .unwrap();
+    let refused = ws.push("ses_1", None, None, "x", &Default::default());
+    assert!(
+        matches!(refused, Err(Error::WorkflowRefused)),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_push_commits_what_is_left_and_sends_the_branch() {
     let tmp = tempfile::tempdir().unwrap();
     let url = origin(&tmp.path().join("origin"));

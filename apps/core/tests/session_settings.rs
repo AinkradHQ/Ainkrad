@@ -55,6 +55,7 @@ async fn linked(app: &Application, token: &str) -> Socket {
         slots: None,
         memory_mb: None,
         tools: None,
+        renews_github: None,
         terminals: vec![],
         api: None,
         update: None,

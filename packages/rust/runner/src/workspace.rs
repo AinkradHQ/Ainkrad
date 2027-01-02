@@ -365,6 +365,10 @@ fn run<'a>(
         return Ok(output);
     }
     let said = String::from_utf8_lossy(&output.stderr);
+    // GitHub says why above git's last line, which only says the push failed.
+    if said.contains("without `workflows` permission") {
+        return Err(Error::WorkflowRefused);
+    }
     let said = said.trim().lines().last().unwrap_or("it failed");
     Err(Error::Git(format!(
         "git {} failed: {said}",

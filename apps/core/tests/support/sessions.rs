@@ -42,6 +42,16 @@ pub async fn linked(app: &Application, token: &str) -> Socket {
 
 /// A machine's link that reports `agents`, has said hello and read its welcome.
 pub async fn linked_with(app: &Application, token: &str, agents: Value) -> Socket {
+    link(app, token, agents, Some(true)).await
+}
+
+/// A link from a machine that can't take a new GitHub token while a session runs.
+pub async fn linked_old(app: &Application, token: &str) -> Socket {
+    let agents = serde_json::json!([{ "id": "codex", "name": "Codex", "ready": true }]);
+    link(app, token, agents, None).await
+}
+
+async fn link(app: &Application, token: &str, agents: Value, renews: Option<bool>) -> Socket {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/api/runner/link", listener.local_addr().unwrap());
     let router = app.clone().into_router();
@@ -59,6 +69,7 @@ pub async fn linked_with(app: &Application, token: &str, agents: Value) -> Socke
         slots: None,
         memory_mb: None,
         tools: None,
+        renews_github: renews,
         terminals: vec![],
         api: None,
         update: None,

@@ -76,3 +76,34 @@ pub struct SessionMark {
     /// Its state on the machine.
     pub state: SessionState,
 }
+
+/// Why a request failed, in [`Up::Reply`](super::Up::Reply): Core turns each into its own sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyError {
+    /// The session has no repo (or no worktree) on this machine.
+    NoRepo,
+    /// A push from a worktree with no branch, and none was named.
+    NoBranchName,
+    /// A branch with that name is there already.
+    BranchExists,
+    /// A name git doesn't accept as a branch.
+    BadBranchName,
+    /// The session has no branch with that name.
+    NoSuchBranch,
+    /// The branch the session started from, which a push or rename never touches.
+    BaseBranch,
+    /// The branch checked out isn't the one Core expected.
+    BranchMoved,
+    /// A patch to take back no longer matches the files.
+    PatchMismatch,
+    /// A session across repos was asked to change one without naming which.
+    RepoRequired,
+    /// The session has no repo with that name.
+    NoSuchRepo,
+    /// GitHub refused a push that changes a workflow file: the token may not write workflows.
+    WorkflowRefused,
+    /// Anything else, or a code this build does not know.
+    #[serde(other)]
+    Other,
+}

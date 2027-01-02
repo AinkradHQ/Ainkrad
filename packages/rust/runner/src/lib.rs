@@ -137,6 +137,9 @@ pub enum Error {
     /// The session has no repo with the name.
     #[error("This AI Session has no repo `{0}`.")]
     NoSuchRepo(String),
+    /// GitHub refused a push that changes a workflow file, for a token that may not write them.
+    #[error("GitHub refused the push: its token may not change workflow files.")]
+    WorkflowRefused,
     /// A repo name that can't be a folder name, or one that is there twice.
     #[error(
         "`{0}` can't name a repo's folder: use letters, digits, `-`, `_` and `.`, each name once."
@@ -170,6 +173,7 @@ impl Error {
             Self::PatchMismatch(_) => ReplyError::PatchMismatch,
             Self::RepoRequired => ReplyError::RepoRequired,
             Self::NoSuchRepo(_) => ReplyError::NoSuchRepo,
+            Self::WorkflowRefused => ReplyError::WorkflowRefused,
             _ => ReplyError::Other,
         }
     }

@@ -118,6 +118,7 @@ pub fn machine_from(
             slots: None,
             memory_mb: None,
             tools: None,
+            renews_github: None,
             terminals: marks.marks(),
             api: None,
             update: None,

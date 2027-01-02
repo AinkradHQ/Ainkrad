@@ -175,11 +175,31 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
 
 /// Sends `session`'s start to its machine. Offline: it stays `starting` and goes out on the
 /// machine's next hello.
-pub(crate) async fn start(hub: &Hub, session: &Session) -> laravel::Result<()> {
-    let (frame, told) = start_frame(session).await?;
-    hub.send(&session.runner_id, frame).await;
-    crate::brain::brief::given(&session.id, &told).await;
+pub async fn start(hub: &Hub, session: &Session) -> laravel::Result<()> {
+    if let Some(told) = send_start(hub, session).await? {
+        crate::brain::brief::given(&session.id, &told).await;
+    }
     Ok(())
+}
+
+/// Builds and sends `session`'s start; the memories it told, `None` when it was no longer owed.
+async fn send_start(hub: &Hub, session: &Session) -> laravel::Result<Option<Vec<String>>> {
+    // Boxed: building a start is a large future, which every caller up to the route would hold on
+    // its stack once more.
+    let (mut frame, told) = Box::pin(start_frame(session)).await?;
+    // Building it waits on GitHub: the person may have ended or deleted the session meanwhile,
+    // and the machine has had that news already.
+    let owed = (Session::find(&session.id).await?)
+        .filter(|now| now.deleted_at.is_none() && now.state == State::Starting);
+    let Some(now) = owed else {
+        return Ok(None);
+    };
+    // Changed meanwhile, and the machine, without the session yet, dropped that news.
+    if let Down::SessionStart(start) = &mut frame {
+        (start.mode, start.model) = (now.mode, now.model);
+    }
+    hub.send(&now.runner_id, frame).await;
+    Ok(Some(told))
 }
 
 /// The project's repos as a session starts on them.
@@ -252,23 +272,23 @@ async fn check_branch(project_id: &str, repos: &[SessionRepo], name: &str) -> la
     Ok(())
 }
 
-/// The starts a machine still owes: its `starting` sessions, oldest first, less those that wait
-/// for the person's answer. A start can reach a machine twice (sent at create while it was
+/// Sends the starts a machine is still owed: its `starting` sessions, oldest first, less those
+/// that wait for the person's answer. A start can reach a machine twice (sent at create while it was
 /// relinking); the machine ignores a session it has.
-pub async fn pending_starts(runner_id: &str) -> laravel::Result<Vec<Down>> {
+pub async fn send_pending_starts(runner_id: &str) -> laravel::Result<()> {
+    let hub = laravel::resolve::<Hub>().await?;
     let waiting = decisions::waiting().await?;
     let sessions = Session::query()
         .filter(Session::runner_id.eq(runner_id) & Session::state.eq(State::Starting))
         .oldest(Session::created_at)
         .get()
         .await?;
-    let mut frames = Vec::with_capacity(sessions.len());
     for session in sessions {
         if !waiting.contains(&session.id) {
-            frames.push(start_frame(&session).await?.0);
+            send_start(&hub, &session).await?;
         }
     }
-    Ok(frames)
+    Ok(())
 }
 
 /// Read fresh at every send, so a resend carries the newest login. With the memories the start
@@ -307,7 +327,7 @@ async fn start_frame(session: &Session) -> laravel::Result<(Down, Vec<String>)> 
         model: session.model.clone(),
         env: Default::default(),
         login,
-        github: crate::github::connections::for_owners(&owners).await?,
+        github: crate::github::for_session_start(session, &owners).await?,
         resume: None,
         branch_prefix: session.branch_prefix.clone(),
         notes: crate::lore::settings::get().await?.ai_access,

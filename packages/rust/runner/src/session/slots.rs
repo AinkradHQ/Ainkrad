@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use ainkrad_protocol::api::{SessionState, Update};
 use ainkrad_protocol::ids::{LoginId, SessionId};
@@ -64,6 +65,12 @@ impl super::Sessions {
     }
 }
 
+/// How often the sessions' GitHub tokens are checked for their end.
+const GITHUB_CHECK: Duration = Duration::from_secs(60);
+/// How long an ask Core hasn't answered stands before it is made again, a little less than a check
+/// so the next one does.
+const ASK_AGAIN: Duration = Duration::from_secs(50);
+
 /// What a session gave up its agent with.
 type Parked = (Meta, mpsc::UnboundedReceiver<Command>);
 
@@ -91,6 +98,8 @@ pub(crate) struct Shared {
     /// What Ainkrad did in a session's worktree that its agent should hear at its next turn, like
     /// a push: the agent said "no pull request exists yet" after Ainkrad opened two (2026-12-25 walk).
     pub(super) told: Mutex<HashMap<String, Vec<String>>>,
+    /// When each session's token was asked for, until Core answers or the link comes back.
+    pub(super) asked: Mutex<HashMap<SessionId, Instant>>,
 }
 
 impl Shared {
@@ -115,6 +124,34 @@ impl Shared {
         self.wanted
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
+    }
+
+    /// Asks Core for `session`'s GitHub token again, if the one it holds is near its end. One
+    /// ask per session waits for its answer; with none (Core had no new token) it is made again
+    /// after [`ASK_AGAIN`], but not while earlier frames still wait for the link.
+    fn renew_github(&self, session: &SessionId) {
+        if !crate::github::ending(&crate::github::folder(&self.dir, session.as_str())) {
+            return;
+        }
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = asked.get(session)
+            && (at.elapsed() < ASK_AGAIN || self.up.capacity() < self.up.max_capacity())
+        {
+            return;
+        }
+        let session_id = session.clone();
+        if self.up.try_send(Up::SessionGitHub { session_id }).is_ok() {
+            asked.insert(session.clone(), Instant::now());
+        }
+    }
+
+    /// Core answered `session`'s ask, or, with `None`, the link is new and no ask is on its way.
+    pub(super) fn answered_github(&self, session: Option<&SessionId>) {
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        match session {
+            Some(session) => drop(asked.remove(session)),
+            None => asked.clear(),
+        }
     }
 
     /// Forgets an ended session's branches.
@@ -254,6 +291,19 @@ async fn serve(
     told: bool,
 ) -> Option<(Parked, Option<Login>, VecDeque<Turn>)> {
     let id = start.session_id.clone();
+    // Before the wait for a slot, which can outlast a token that ends: on disk, it is renewed.
+    let github = crate::github::folder(&shared.dir, id.as_str());
+    if let Err(e) = crate::github::apply(&github, start.github.as_ref(), start.resume.is_some()) {
+        forget(&shared, &id);
+        fail(
+            &shared,
+            &id,
+            format!("Couldn't write the GitHub login: {e}"),
+            None,
+        );
+        return None;
+    }
+    shared.renew_github(&id);
     let _slot = shared.slot().await;
     let mut session = match Session::open(Arc::clone(&shared), &start, commands, told).await {
         Ok(session) => session,
@@ -312,6 +362,28 @@ async fn serve(
     }
 }
 
+/// Asks Core for the GitHub token of every session here whose token is near its end: an App's
+/// lasts an hour, less than a turn or a parked session (whose folder a terminal uses) can. Ends
+/// with the sessions.
+// ponytail: parked sessions are renewed too, so one with a terminal open in its folder keeps
+// working; skipping the others needs the sessions to know of the terminals.
+pub(super) async fn keep_github_fresh(shared: Weak<Shared>) {
+    let mut tick = tokio::time::interval(GITHUB_CHECK);
+    loop {
+        tick.tick().await;
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let jobs = std::fs::read_dir(shared.dir.join("github"));
+        for job in jobs.into_iter().flatten().flatten() {
+            // A push's, a clean's and a terminal's own folders aren't sessions.
+            if let Some(id) = job.file_name().to_str().and_then(SessionId::parse) {
+                shared.renew_github(&id);
+            }
+        }
+    }
+}
+
 /// Removes what Core lent a session, its login and GitHub tokens, once it is done with them, and
 /// what its agent was still to hear.
 fn forget(shared: &Shared, id: &SessionId) {
@@ -331,7 +403,7 @@ mod tests {
             if sessions.shared.slots.available_permits() == want {
                 return;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!(
             "{} slots, not {want}",
@@ -363,6 +435,36 @@ mod tests {
         settles(&sessions, 8).await;
         sessions.resize(12);
         settles(&sessions, 12).await;
+    }
+
+    #[tokio::test]
+    async fn one_ask_for_a_token_waits_for_its_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            max_sessions: 1,
+            agents: Default::default(),
+        };
+        let (up, mut from) = mpsc::channel(8);
+        let sessions = Sessions::new(dir.path(), config, "ak_run_secret", up);
+        let shared = &sessions.shared;
+        let id = SessionId::generate();
+        let folder = crate::github::folder(dir.path(), id.as_str());
+        let ending = ainkrad_protocol::link::GitHub {
+            token: "ghs_made_up".into(),
+            expires_at: Some(1),
+            ..Default::default()
+        };
+        crate::github::apply(&folder, Some(&ending), false).unwrap();
+        shared.renew_github(&id);
+        shared.renew_github(&id);
+        assert!(from.try_recv().is_ok());
+        assert!(from.try_recv().is_err(), "asked once");
+        shared.answered_github(Some(&id));
+        shared.renew_github(&id);
+        assert!(from.try_recv().is_ok());
+        shared.answered_github(None);
+        shared.renew_github(&id);
+        assert!(from.try_recv().is_ok(), "asked again on a new link");
     }
 
     #[tokio::test]

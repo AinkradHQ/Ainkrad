@@ -13,6 +13,9 @@ pub fn configure() -> ApplicationBuilder {
         // The framework's own test fallbacks (memory cache, sync queue, …) cover the rest.
         .with_envs([
             ("CORE_NAME", "Test Core"),
+            // No GitHub App, whatever a developer's `.env` sets; tests that mint name their own.
+            ("GITHUB_APP_ID", ""),
+            ("GITHUB_APP_PRIVATE_KEY_PATH", ""),
             // No daily backup from the tests' ticks; tests that back up name their own folder.
             ("BACKUP_HOUR", "99"),
             // No daily look for a release either; tests that look name their own address.

@@ -93,6 +93,10 @@ private struct ChangesTab: View {
                     Task { await model.loadChanges(session.id) }
                 }
             }
+            if let github = session.githubAccess {
+                Text(github).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             switch model.changes[session.id] {
             case nil:
                 ForEach(0..<3, id: \.self) { _ in CoreSkeleton().frame(height: Space.s6) }

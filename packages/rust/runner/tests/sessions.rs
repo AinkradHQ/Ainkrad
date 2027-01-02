@@ -424,41 +424,6 @@ async fn a_session_isnt_ended_from_its_start_until_core_ends_it() {
     assert!(!folder.exists());
 }
 
-/// GitHub is Core's: a session's token sits in its own folder only while it runs, never a
-/// machine-wide one.
-#[tokio::test]
-async fn a_sessions_github_token_is_its_own_and_goes_with_it() {
-    let mut machine = machine(2);
-    let (id, mut frame) = start("codex", "hello");
-    if let Down::SessionStart(start) = &mut frame {
-        start.github = Some(ainkrad_protocol::link::GitHub {
-            token: "gho_core_token_0123456789".into(),
-            ..Default::default()
-        });
-    }
-    machine.sessions.handle(frame);
-    machine.turn().await;
-    let dir = machine._dir.path();
-    let token = dir.join("github").join(id.as_str()).join("token");
-    assert_eq!(
-        std::fs::read_to_string(&token).unwrap(),
-        "gho_core_token_0123456789"
-    );
-    assert!(
-        !dir.join("logins/github").exists(),
-        "no machine-wide GitHub login"
-    );
-
-    machine.sessions.handle(Down::SessionEnd { session_id: id });
-    for _ in 0..100 {
-        if !token.exists() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("the GitHub token outlived its session");
-}
-
 /// Logins of older versions, kept per agent and a machine-wide GitHub one, go when the machine
 /// starts; a login being captured stays.
 #[tokio::test]

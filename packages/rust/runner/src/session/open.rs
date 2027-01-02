@@ -36,9 +36,8 @@ impl Session {
                 config.name
             )));
         }
+        // Written by `serve`, and renewed since if it was near its end.
         let github = crate::github::folder(&shared.dir, start.session_id.as_str());
-        crate::github::apply(&github, start.github.as_ref(), start.resume.is_some())
-            .map_err(|e| Stop::Failed(format!("Couldn't write the GitHub login: {e}")))?;
         let work = {
             let (shared, start) = (Arc::clone(&shared), start.clone());
             tokio::task::spawn_blocking(move || shared.workspace.prepare_start(&start))
