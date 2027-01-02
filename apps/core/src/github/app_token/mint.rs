@@ -1,6 +1,6 @@
 //! Asking GitHub for the App's installation token on one owner's repos: one ask at a time per App,
-//! owner and repos, so a burst of the same question makes one token, and a failure is remembered
-//! for a minute, so a GitHub that is down is not asked again at every turn.
+//! person, owner and repos, so a burst of the same question makes one token, and a failure is
+//! remembered for a minute, so a GitHub that is down is not asked again at every turn.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
@@ -16,6 +16,7 @@ use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde_json::{Value, json};
 
 use super::super::API;
+use super::super::repos::refused;
 
 /// What the App's token may do: push branches, open pull requests, read issues, and read their
 /// checks, commit statuses and workflow runs (`gh pr checks`, `gh run view --log`). The App must be
@@ -46,7 +47,7 @@ struct Slot {
     failed: Option<(i64, String)>,
 }
 
-/// The answers, by App, owner and repos.
+/// The answers, by App, person, owner and repos.
 #[derive(Default)]
 pub struct Minted(Mutex<HashMap<String, Arc<tokio::sync::Mutex<Slot>>>>);
 
@@ -63,19 +64,20 @@ pub(super) struct Token {
 }
 
 /// The App's token on `repos` (names of one `owner`'s repos), or why there is none, in a sentence.
-/// Before it asks, `person`, the person's own token, must be able to push to every one: the App may
-/// reach a repo the person no longer can. No error here ever holds the key, the JWT or a token.
+/// `person` is a connection's id and its token. The token must be able to push to every repo, also
+/// before a token made earlier is used again: the App may reach a repo the person no longer can.
+/// No error here ever holds the key, the JWT or a token.
 pub(super) async fn token(
     app: &str,
     key: &str,
-    person: &str,
+    (id, person): (&str, &str),
     owner: &str,
     repos: &[String],
 ) -> Result<Token, String> {
     let mut names: Vec<String> = repos.iter().map(|repo| repo.to_lowercase()).collect();
     names.sort_unstable();
     names.dedup();
-    let place = format!("{app}/{}/{}", owner.to_lowercase(), names.join(","));
+    let place = format!("{app}/{id}/{}/{}", owner.to_lowercase(), names.join(","));
     let cache = laravel::resolve::<Minted>()
         .await
         .map_err(|_| NO_ANSWER.to_owned())?;
@@ -95,36 +97,38 @@ pub(super) async fn token(
     let mut slot = slot.lock().await;
     // Read again: the wait for another's ask may have taken a while.
     let now = now();
-    if let Some((token, ends)) = &slot.token
-        && ends - now > REUSE_ABOVE
-    {
-        let (token, ends) = (token.clone(), *ends);
-        return Ok(Token {
-            token,
-            ends,
-            new: false,
-        });
-    }
     if let Some((at, why)) = &slot.failed
         && now - at < REMEMBER
     {
         return Err(why.clone());
     }
-    match make(app, key, person, owner, repos, &names, now).await {
-        Ok((token, ends)) => {
-            slot.token = Some((token.clone(), ends));
-            slot.failed = None;
-            Ok(Token {
+    let answer = match &slot.token {
+        Some((token, ends)) if ends - now > REUSE_ABOVE => {
+            let (token, ends) = (token.clone(), *ends);
+            let pushes = can_push_all(person, owner, repos).await;
+            pushes.map(|()| Token {
+                token,
+                ends,
+                new: false,
+            })
+        }
+        _ => {
+            let made = make(app, key, person, owner, repos, &names, now).await;
+            made.map(|(token, ends)| Token {
                 token,
                 ends,
                 new: true,
             })
         }
-        Err(why) => {
-            slot.failed = Some((self::now(), why.clone()));
-            Err(why)
+    };
+    match &answer {
+        Ok(made) => {
+            slot.token = Some((made.token.clone(), made.ends));
+            slot.failed = None;
         }
+        Err(why) => slot.failed = Some((self::now(), why.clone())),
     }
+    answer
 }
 
 fn now() -> i64 {
@@ -171,10 +175,15 @@ async fn make(
     };
     let pem = read_key(key).await?;
     let jwt = app_jwt(app, &pem, now).ok_or_else(|| BAD_KEY.to_owned())?;
+    can_push_all(person, owner, repos).await?;
+    ask(&jwt, owner, first, names).await
+}
+
+async fn can_push_all(person: &str, owner: &str, repos: &[String]) -> Result<(), String> {
     for repo in repos {
         can_push(person, owner, repo).await?;
     }
-    ask(&jwt, owner, first, names).await
+    Ok(())
 }
 
 /// The person's own token can push to `owner/repo`.
@@ -194,7 +203,12 @@ async fn can_push(person: &str, owner: &str, repo: &str) -> Result<(), String> {
                 Err(format!("Your GitHub account can't push to {owner}/{repo}."))
             }
         }
-        401 => Err("GitHub refused your account's token.".to_owned()),
+        401 => {
+            if let Err(error) = refused(person).await {
+                tracing::warn!(%error, "couldn't mark a refused GitHub connection");
+            }
+            Err("GitHub refused your account's token.".to_owned())
+        }
         403 => Err(format!(
             "GitHub refused the check of your access to {owner}/{repo}."
         )),

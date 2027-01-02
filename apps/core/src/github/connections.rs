@@ -185,6 +185,13 @@ pub(crate) async fn expire(token: &str) -> laravel::Result<Option<String>> {
     Ok(None)
 }
 
+/// The id of the connection holding `token`, to tell one person's answers from another's.
+pub(crate) async fn id_of(token: &str) -> laravel::Result<Option<String>> {
+    Ok((rows().await?.into_iter())
+        .find(|row| token_of(row).as_deref() == Some(token))
+        .map(|row| row.id))
+}
+
 /// The token for a `session.start` on a repo of `owner`, if a connection has one.
 pub async fn for_start(owner: Option<&str>) -> laravel::Result<Option<StartGitHub>> {
     let wanted: Vec<String> = owner.map(str::to_owned).into_iter().collect();

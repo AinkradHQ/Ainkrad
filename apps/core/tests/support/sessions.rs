@@ -175,7 +175,7 @@ pub async fn acting_on(app: &Application, token: &str, kind: &str, checks: u32) 
             subject: None::<String>,
             level: Level::Suggest,
             decider: "rules",
-            rules: 1,
+            rules: app::decisions::kind(kind).unwrap().rules,
             facts: json!({}),
             candidates: laravel::db::Json(vec![]),
             chosen: Some("a".to_owned()),

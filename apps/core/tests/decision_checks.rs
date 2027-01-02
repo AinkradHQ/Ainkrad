@@ -222,6 +222,20 @@ async fn a_machine_with_the_projects_tools_is_picked_first(app: Application) {
     assert_eq!(start().await, json!(bare));
 }
 
+/// At the level the kind starts at, too.
+#[laravel::test]
+async fn a_machine_short_of_memory_is_not_picked_over_one_with_enough(app: Application) {
+    let (token, [short, enough], _links) = two_machines(&app).await;
+    db::query!("UPDATE devices SET low_memory = true, slots = 4 WHERE id = {short}")
+        .update()
+        .await
+        .unwrap();
+    assert_eq!(
+        post(&app, &token, json!({})).await["runner_id"],
+        json!(enough)
+    );
+}
+
 #[laravel::test]
 async fn a_machine_asked_for_over_the_pick_counts_against_the_pick(app: Application) {
     let (token, [first, second], _links) = two_machines(&app).await;

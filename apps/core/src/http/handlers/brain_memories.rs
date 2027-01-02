@@ -135,7 +135,7 @@ pub async fn undo(Params(change): Params<u64>) -> laravel::Result<Json<api::Memo
     Ok(Json(undoing::undo(change).await?))
 }
 
-/// `GET /api/brain/brief?project`.
+/// `GET /api/brain/brief?project&branch_prefix`.
 pub async fn brief(Query(input): Query<Told>) -> laravel::Result<Json<api::Brief>> {
     let prefix = input.branch_prefix.as_deref().map(str::trim);
     Ok(Json(brief::brief(input.project.as_deref(), prefix).await?))

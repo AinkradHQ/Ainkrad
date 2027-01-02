@@ -85,7 +85,10 @@ async fn app_login(
     let (mut ends, mut new) = (i64::MAX, false);
     for (owner, names) in &owners {
         let own = person.owners.get(owner).unwrap_or(&person.token);
-        let made = mint::token(&app, &key, own, owner, names).await?;
+        let Ok(Some(id)) = connections::id_of(own).await else {
+            return Err("No GitHub account is connected and ready.".to_owned());
+        };
+        let made = mint::token(&app, &key, (&id, own), owner, names).await?;
         ends = ends.min(made.ends);
         new |= made.new;
         tokens.insert(owner.clone(), made.token);

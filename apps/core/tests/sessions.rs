@@ -257,6 +257,8 @@ async fn core_picks_a_machine_that_fits(app: Application) {
         json!({ "project_id": "prj_nope", "agent": "claude", "prompt": "Hi" }),
         json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": app_id }),
         json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "branch": "a..b" }),
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "branch": "a$(id)" }),
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "focus": { "repo": "demo", "branch": "a;b" } }),
     ] {
         app.post("/api/sessions")
             .token(&token)

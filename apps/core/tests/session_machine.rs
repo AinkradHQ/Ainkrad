@@ -8,6 +8,7 @@ use ainkrad_protocol::link::{Down, Up};
 use futures_util::{SinkExt, StreamExt};
 use laravel::http::client;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::Value;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
@@ -306,6 +307,18 @@ async fn an_open_pull_request_is_read_edited_and_made_ready(app: Application) {
         .json(json!({ "branch": "fix/other", "title": "x" }))
         .await
         .assert_status(409);
+
+    // The project page drops its cached facts once the words changed.
+    let facts = app::project_facts::cache_key("example", "demo");
+    laravel::cache::put(&facts, "old", 10.minutes())
+        .await
+        .unwrap();
+    app.patch(&pr)
+        .token(&token)
+        .json(json!({ "title": "Fix the login redirect" }))
+        .await
+        .assert_ok();
+    assert_eq!(laravel::cache::get::<String>(&facts).await.unwrap(), None);
 }
 
 /// Opens the pull request of a session whose project opens drafts, with `asked` as the request,
@@ -348,4 +361,67 @@ async fn a_pull_request_that_says_nothing_of_drafts_follows_its_project(app: App
 #[laravel::test]
 async fn a_pull_request_that_says_no_draft_wins_over_its_project(app: Application) {
     opens_as(app, json!({ "branch": "fix/login", "draft": false }), false).await;
+}
+
+#[laravel::test]
+async fn what_github_refuses_of_a_pull_request_is_said(app: Application) {
+    let _http = client::fake()
+        .with("github.com/login/device/code", json!({ "device_code": "dc-1", "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0 }))
+        .with("github.com/login/oauth/access_token", json!({ "access_token": "gho_test_token", "scope": "repo" }))
+        .with("api.github.com/user", json!({ "login": "octo-tester" }))
+        .with("api.github.com/repos/example/demo/pulls", json!({ "html_url": "https://github.com/example/demo/pull/1" }))
+        .with("api.github.com/repos/example/demo/pulls/1", move |request: &client::Request| {
+            match request.method().as_str() {
+                "PATCH" => client::response().json(json!({ "number": 1, "html_url": "https://github.com/example/demo/pull/1",
+                    "node_id": "PR_1", "title": "x", "body": null, "draft": true })),
+                _ => client::response().status(404),
+            }
+        })
+        .with("api.github.com/graphql", json!({ "errors": [{ "message": "no" }] }));
+    let (token, mut machine, id) = waiting_session(&app).await;
+    let pr = format!("/api/sessions/{id}/pr");
+    let branches = json!({ "current": "fix/login", "names": ["fix/login"] });
+    let (opened, _) = tokio::join!(
+        app.post(&pr).token(&token).json(json!({})),
+        pushes(&mut machine, branches)
+    );
+    opened.assert_ok();
+
+    app.get(&pr).token(&token).await.assert_not_found();
+    app.patch(&pr)
+        .token(&token)
+        .json(json!({ "title": "x", "ready": true }))
+        .await
+        .assert_status(502)
+        .assert_see("Your text was saved");
+}
+
+/// A heartbeat that arrives after the machine was revoked says nothing: `runner.online` would put
+/// it back on every list.
+#[laravel::test]
+async fn a_revoked_machines_late_heartbeat_says_nothing(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner) = paired(&app, app::models::Kind::Runner).await;
+    let mut machine = linked(&app, &runner_token).await;
+    let online = async || {
+        let events = app.get("/api/events").token(&token).await.json();
+        (events.as_array().unwrap().iter())
+            .filter(|event| event["kind"] == "runner.online")
+            .count()
+    };
+    let before = online().await;
+    // Revoked with its link still up, as when the heartbeat was already on its way.
+    laravel::db::table("devices")
+        .filter(laravel::db::col("id").eq(&runner))
+        .update(laravel::db::values! { "revoked_at": laravel::now() })
+        .await
+        .unwrap();
+    let short = Up::Pong {
+        free_memory_mb: Some(512),
+        low_memory: Some(true),
+    };
+    up(&mut machine, serde_json::to_value(short).unwrap()).await;
+    // Nothing answers a heartbeat, so it is given the time to be handled.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(online().await, before);
 }

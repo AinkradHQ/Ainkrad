@@ -188,7 +188,7 @@ async fn idle(stored: &Stored) -> laravel::Result<Option<String>> {
 }
 
 /// Whether the writer, as it is set, has answered a turn in a way code could read.
-pub(super) async fn worked() -> laravel::Result<bool> {
+async fn worked() -> laravel::Result<bool> {
     let worked = settings::get(WORKED).await?;
     Ok(worked.and_then(|worked| worked.as_bool()).unwrap_or(false))
 }

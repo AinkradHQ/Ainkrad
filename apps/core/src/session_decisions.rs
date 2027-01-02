@@ -211,9 +211,10 @@ async fn pick_runner_before(
     let knows = |runner: &Device| ran.contains(&runner.id);
     let needs = machine::needs(project).await?;
     let equipped = |runner: &Device| machine::lacks(runner, &needs).is_empty();
+    let has_memory = |runner: &Device| runner.low_memory != Some(true);
     fit.sort_by(|a, b| {
-        (equipped(b), free(b), knows(b))
-            .cmp(&(equipped(a), free(a), knows(a)))
+        (equipped(b), has_memory(b), free(b), knows(b))
+            .cmp(&(equipped(a), has_memory(a), free(a), knows(a)))
             .then_with(|| a.name.cmp(&b.name))
     });
     Ok(fit.swap_remove(0))

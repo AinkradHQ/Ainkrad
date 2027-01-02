@@ -137,3 +137,33 @@ async fn machines_cant_manage_projects(app: Application) {
         .await
         .assert_status(401);
 }
+
+#[laravel::test]
+async fn what_the_repos_need_is_told_with_the_project_as_it_is_stored(app: Application) {
+    let (token, _) = paired(&app, "app").await;
+    let created = app
+        .post("/api/projects")
+        .token(&token)
+        .json(json!({ "name": "demo", "repo_url": "https://github.com/example/demo.git" }))
+        .await;
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    // The project as it was before GitHub was asked.
+    let mut held = app::models::Project::find(&id).await.unwrap().unwrap();
+    (app.patch(format!("/api/projects/{id}")).token(&token))
+        .json(json!({ "name": "renamed" }))
+        .await
+        .assert_ok();
+
+    let facts = serde_json::from_value(json!({ "fetched_at": "2026-12-10T09:00:00Z",
+        "repos": [{ "repo": "demo", "fetch_state": "ok", "languages": [{ "name": "Rust", "share": 1.0 }] }] }));
+    app::projects::read_needs(&mut held, &facts.unwrap())
+        .await
+        .unwrap();
+
+    let events = app.get("/api/events").token(&token).await.json();
+    let last = (events.as_array().unwrap().iter())
+        .rfind(|e| e["kind"] == "project.updated")
+        .unwrap();
+    assert_eq!(last["data"]["name"], "renamed");
+    assert_eq!(last["data"]["needs_read"], json!(["cargo"]));
+}

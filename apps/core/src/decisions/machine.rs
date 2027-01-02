@@ -15,7 +15,7 @@ use crate::models::{Device, Kind as DeviceKind, Level, Project, Session, State};
 pub const KIND: Kind = Kind {
     id: "session.machine",
     title: "Which machine an AI Session runs on",
-    rules: 1,
+    rules: 2,
     first: Level::Watch,
     shown: false,
     asks: None,
@@ -156,8 +156,8 @@ pub(crate) async fn ran(ids: &[String], project: &str) -> laravel::Result<Vec<St
         .await
 }
 
-/// The person asked for a machine the rules could have used, and the rules pick another: their
-/// own choice, made without seeing the pick, says the pick was wrong. Agreeing says nothing:
+/// The person asked for a machine the rules could have used, and the rules pick another that
+/// scores differently (between equals the pick is only the first name): their own choice, made without seeing the pick, says the pick was wrong. Agreeing says nothing:
 /// the machine asked for may be a default, sent with every session.
 pub fn overrode(facts: &Facts) -> bool {
     let Some(asked) = &facts.asked else {
@@ -165,9 +165,11 @@ pub fn overrode(facts: &Facts) -> bool {
     };
     let ranking = rules(&facts.agent).rank(&facts.machines);
     let usable = |id: &String| {
-        (ranking.candidates.iter()).any(|machine| &machine.id == id && machine.rejected.is_none())
+        (ranking.candidates.iter()).find(|machine| &machine.id == id && machine.rejected.is_none())
     };
-    ranking.chosen.as_ref().is_some_and(|pick| pick != asked) && usable(asked)
+    (ranking.chosen.as_ref().and_then(usable))
+        .zip(usable(asked))
+        .is_some_and(|(pick, asked)| pick.scores != asked.scores)
 }
 
 /// The facts for a session of `agent` on `project`, with the machines they are about.
@@ -375,6 +377,11 @@ mod tests {
             vec![machine("a", 1), machine("b", 3)]
         )));
         assert!(!overrode(&facts(vec![machine("a", 1), machine("b", 3)])));
+        // A machine that scores the same as the pick is as good as the pick.
+        assert!(!overrode(&asked(
+            "dev_b",
+            vec![machine("a", 2), machine("b", 2)]
+        )));
         let offline = Machine {
             online: false,
             ..machine("a", 1)

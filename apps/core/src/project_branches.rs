@@ -29,6 +29,17 @@ pub async fn live_sessions(project_id: &str) -> laravel::Result<Vec<Session>> {
         .await
 }
 
+/// [`live_sessions`] of every project: a machine keeps one clone per repo address, whichever
+/// project its sessions belong to.
+pub async fn all_live_sessions() -> laravel::Result<Vec<Session>> {
+    Session::query()
+        .filter(
+            Session::state.is_not_in([State::Ended, State::Failed]) & Session::deleted_at.is_null(),
+        )
+        .get()
+        .await
+}
+
 /// Every branch `sessions` made or have checked out in the repo at `url`.
 pub fn used_in(sessions: &[Session], url: &str) -> HashSet<String> {
     let mut used = HashSet::new();

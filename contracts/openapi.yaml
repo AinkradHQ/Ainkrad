@@ -1214,6 +1214,7 @@ paths:
               schema: { $ref: "#/components/schemas/PullRequestText" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "That branch has no pull request, or GitHub isn't connected" }
+        "422": { $ref: "#/components/responses/Invalid" }
         "502": { description: "GitHub refused or didn't answer" }
     patch:
       operationId: updateSessionPullRequest
@@ -3135,11 +3136,13 @@ paths:
       tags: [Sessions]
       summary: The commands the person always allows, per project
       description: |
-        The person's own standing answers, made from a request ("Always allow `gh run view` in this project").
-        A session's request for one plain command of a rule's kind, in the rule's project, is answered with its
-        allow-once option at once, in every mode: its answer row carries `rule`. Nothing else is ever covered: not
-        a bundle of commands, a pipe or a redirect, not a command given another folder to run in or a path outside
-        the session's folder, and never an edit.
+        The person's own standing answers, made from a request ("Always allow `gh pr merge --squash` in this
+        project"). A rule covers a command word for word: only a number and the text of a commit's message or a
+        pull request's title and body may differ. A session's request for such a command, in the rule's project,
+        is answered with its allow-once option at once, in every mode: its answer row carries `rule`. Nothing else
+        is ever covered: not a bundle of commands, a pipe or a redirect, not a command with any other quoted
+        word, one given another folder to run in or a path outside the session's folder, and never an edit. Once
+        a session took in text from outside its folder, no rule answers it.
       responses:
         "200":
           description: OK, by project, newest first
@@ -3865,10 +3868,11 @@ components:
         always:
           type: string
           description: >-
-            The command's kind (`gh run view --log`: its program, subcommand and option names, without what
-            it is run on), when the person can always allow it: `POST /permission-rules`. Said by Core, for
-            one plain command that runs inside the session's folder; never for a bundle, a pipe, a redirect,
-            a program without a subcommand, or a path outside the folder.
+            What a rule for the command would cover (`gh pr merge --squash`: the command word for word,
+            without a number and without what a commit or a pull request says), when the person can always
+            allow it: `POST /permission-rules`. Said by Core, for one plain command that runs inside the
+            session's folder; never for a bundle, a pipe, a redirect, a program without a subcommand, a
+            quoted word of any other kind, or a path outside the folder.
         options:
           type: array
           items:
@@ -3884,7 +3888,7 @@ components:
       properties:
         id: { type: string }
         project_id: { type: string }
-        kind: { type: string, description: "The kind of command it allows: `gh run view --log`" }
+        kind: { type: string, description: "The command it allows, word for word: `gh pr merge --squash`" }
         session_id: { type: string, description: "The session whose request it was made from, while that session exists" }
         used: { type: integer, description: "How many requests it has answered" }
         used_at: { type: string, format: date-time }

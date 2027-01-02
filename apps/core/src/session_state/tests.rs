@@ -212,13 +212,13 @@ fn the_machine_reports_failure_and_restarts() {
 #[test]
 fn a_title_keeps_the_repos_own_case() {
     assert_eq!(
-        repo_case("Ainkrad-sandbox src file overview", &["ainkrad-sandbox"]),
-        "ainkrad-sandbox src file overview"
+        repo_case("Lanterna-sandbox src file overview", &["lanterna-sandbox"]),
+        "lanterna-sandbox src file overview"
     );
     assert_eq!(repo_case("Fix the login", &[]), "Fix the login");
     assert_eq!(
-        repo_case("Live-pass.txt in ainkrad-sandbox", &["ainkrad-sandbox"]),
-        "live-pass.txt in ainkrad-sandbox"
+        repo_case("Live-pass.txt in lanterna-sandbox", &["lanterna-sandbox"]),
+        "live-pass.txt in lanterna-sandbox"
     );
     assert_eq!(repo_case("README.md cleanup", &[]), "README.md cleanup");
     assert_eq!(repo_case("Fix e.g. typos", &[]), "Fix e.g. typos");

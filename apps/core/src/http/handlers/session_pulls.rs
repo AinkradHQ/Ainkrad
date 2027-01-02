@@ -1,6 +1,7 @@
-use ainkrad_protocol::api;
+use ainkrad_protocol::api::{self, SessionBranch};
 use laravel::prelude::*;
 
+use super::sessions::live;
 use crate::github;
 use crate::http::errors::problem;
 use crate::models::Session;
@@ -31,6 +32,7 @@ pub async fn show(
     session: Session,
     Query(which): Query<Which>,
 ) -> laravel::Result<Json<api::PullRequestText>> {
+    let session = live(session)?;
     let url = address(&session, which.repo.as_deref(), which.branch.as_deref())?;
     Ok(Json(github::read_pr(url).await?))
 }
@@ -40,6 +42,7 @@ pub async fn update(
     session: Session,
     Valid(input): Valid<Edit>,
 ) -> laravel::Result<Json<api::PullRequestText>> {
+    let session = live(session)?;
     let url = address(&session, input.repo.as_deref(), input.branch.as_deref())?;
     let (title, body) = (input.title.as_deref(), input.body.as_deref());
     let ready = input.ready.unwrap_or(false);
@@ -47,24 +50,33 @@ pub async fn update(
 }
 
 /// The web address of a pull request the session opened: the one of `branch` (in `repo`, when
-/// its branches span repos); with no branch named, the one of the branch checked out, or its
-/// only one.
+/// its branches span repos); with no branch named, its only one, or the one of the branch checked
+/// out, the focused repo's first.
 fn address<'a>(
     session: &'a Session,
     repo: Option<&str>,
     branch: Option<&str>,
 ) -> laravel::Result<&'a str> {
-    let open: Vec<(&str, &str)> = (session.branches.0.iter())
+    let open: Vec<&SessionBranch> = (session.branches.0.iter())
+        .filter(|b| b.pr_url.is_some())
         .filter(|b| repo.is_none_or(|repo| b.repo.as_deref() == Some(repo)))
-        .filter_map(|b| Some((b.name.as_str(), b.pr_url.as_deref()?)))
         .collect();
-    let named = |wanted: &str| open.iter().find(|(name, _)| *name == wanted);
-    let found = match (branch, open.as_slice()) {
-        (Some(branch), _) => named(branch),
-        (None, [only]) => Some(only),
-        (None, _) => session.branch.as_deref().and_then(named),
+    let wanted = match (branch, open.as_slice()) {
+        (None, [only]) => Some(only.name.as_str()),
+        _ => branch.or(session.branch.as_deref()),
     };
-    found
-        .map(|(_, url)| *url)
+    let mut found: Vec<_> = (open.into_iter())
+        .filter(|b| Some(b.name.as_str()) == wanted)
+        .collect();
+    if branch.is_none() && found.iter().any(|b| b.repo == session.focus) {
+        found.retain(|b| b.repo == session.focus);
+    }
+    if found.len() > 1 {
+        return Err(problem(
+            422,
+            "More than one repo has a pull request from that branch. Say which repo.",
+        ));
+    }
+    (found.first().and_then(|b| b.pr_url.as_deref()))
         .ok_or_else(|| problem(409, "That branch has no pull request open."))
 }

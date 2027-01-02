@@ -33,6 +33,12 @@ pub struct Project {
 }
 
 impl Project {
+    /// What its AI Sessions start new branch names with: its own prefix (an empty one says
+    /// none), else `app`'s, the one the app that starts a session sends.
+    pub fn prefix_or<'a>(&'a self, app: Option<&'a str>) -> Option<&'a str> {
+        (self.branch_prefix.as_deref().or(app)).filter(|prefix| !prefix.is_empty())
+    }
+
     /// Its repos, first to last: pass to `with` or `load`.
     pub fn repos_in_order() -> Eager<Self, ProjectRepo> {
         Self::repos.query(|repos| repos.order_by(ProjectRepo::position))

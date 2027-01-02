@@ -26,7 +26,7 @@ pub struct NewSession {
     typed: Option<bool>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     runner_id: Option<String>,
-    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(max_length(200), BranchName)]
     branch: Option<String>,
     #[validate(max_length(100))]
     mode: Option<String>,
@@ -73,7 +73,7 @@ impl Allow {
 pub struct Focus {
     #[validate(required, max_length(100))]
     pub repo: String,
-    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(max_length(200), BranchName)]
     pub branch: Option<String>,
     #[validate(min_value(1))]
     pub pr: Option<u64>,
@@ -94,7 +94,7 @@ pub struct OpenPr {
     #[validate(max_length(100))]
     pub repo: Option<String>,
     /// Which of its branches; the one checked out when left out. Named, when it has none yet.
-    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(max_length(200), BranchName)]
     pub branch: Option<String>,
     /// Open it as a draft; left out, as the project says.
     pub draft: Option<bool>,
@@ -117,7 +117,7 @@ pub struct NameBranch {
     /// Which of its repos, by name; needed across repos.
     #[validate(max_length(100))]
     pub repo: Option<String>,
-    #[validate(required, max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(required, max_length(200), BranchName)]
     pub name: String,
 }
 
@@ -297,7 +297,7 @@ pub async fn restore(mut session: Session) -> laravel::Result<Json<api::Session>
     Ok(Json(session.to_api()))
 }
 
-fn live(session: Session) -> laravel::Result<Session> {
+pub(super) fn live(session: Session) -> laravel::Result<Session> {
     match session.deleted_at {
         None => Ok(session),
         Some(_) => Err(problem(404, "Session not found.")),

@@ -222,11 +222,7 @@ fn stopped(error: Option<&str>, asked: Option<&api::Needs>) -> Option<api::Needs
         ),
         // The agent's own words, one line of them: the whole of it stays in the turn's row.
         None => {
-            let line = error.trim().lines().next().unwrap_or_default().trim();
-            let text = match line.char_indices().nth(FAILURE) {
-                Some((end, _)) => format!("{}…", line[..end].trim_end()),
-                None => line.to_owned(),
-            };
+            let text = crate::sessions::first_line(error, FAILURE);
             (NeedsKind::Failed, text)
         }
     };
@@ -234,7 +230,7 @@ fn stopped(error: Option<&str>, asked: Option<&api::Needs>) -> Option<api::Needs
 }
 
 /// Each word that is one of the session's repo names in another case gets the repo's own: agents
-/// start a title with a capital, so "ainkrad-sandbox" read "Ainkrad-sandbox" (2026-12-25 walk). A
+/// start a title with a capital, so "lanterna-sandbox" read "Lanterna-sandbox" (2026-12-25 walk). A
 /// first word that is a file or path ("Live-pass.txt") gets its small letter back the same way.
 fn repo_case(title: &str, repos: &[&str]) -> String {
     title

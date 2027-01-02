@@ -80,15 +80,15 @@ fn apply(branches: &mut [SessionBranch], open: &[(String, Vec<OpenPullRequest>)]
             None => open.first().filter(|_| open.len() == 1),
         };
         let Some((_, pulls)) = pulls else { continue };
-        let pull = match &branch.pr_url {
-            Some(url) => pulls.iter().find(|pull| &pull.url == url),
-            // A fork's pull request may carry the same branch name: it is not this session's.
-            None => (pulls.iter()).find(|pull| pull.branch == branch.name && !pull.from_fork),
-        };
+        let tied = (pulls.iter()).find(|pull| branch.pr_url.as_ref() == Some(&pull.url));
+        // The tied one merged or closed, the agent may have opened another from the same branch.
+        // A fork's pull request may carry that name too: it is not this session's.
+        let pull = tied
+            .or_else(|| (pulls.iter()).find(|pull| pull.branch == branch.name && !pull.from_fork));
         let before = branch.clone();
         match pull {
             Some(pull) => {
-                if branch.pr_url.is_none() {
+                if branch.pr_url.as_ref() != Some(&pull.url) {
                     // The agent opened it: it goes where the agent sent it.
                     branch.pr_url = Some(pull.url.clone());
                     branch.base = Some(pull.base.clone());
@@ -173,6 +173,17 @@ mod tests {
         assert_eq!(branches[2].pr_url, None);
         // Nothing new: nothing to save.
         assert!(!apply(&mut branches, &open));
+        // Closed, and another opened from the same branch: that one is tied.
+        let next = [(
+            "api".to_owned(),
+            vec![pull(8, "fix/b", ChecksState::Passed)],
+        )];
+        assert!(apply(&mut branches, &next));
+        assert_eq!(
+            branches[1].pr_url.as_deref(),
+            Some("https://github.com/o/api/pull/8")
+        );
+        assert_eq!(branches[1].base.as_deref(), Some("release/2"));
         // Merged or closed: its link stays, its checks go.
         assert!(apply(&mut branches, &[("api".to_owned(), Vec::new())]));
         assert!(branches[0].pr_url.is_some() && branches.iter().all(|b| b.checks.is_none()));

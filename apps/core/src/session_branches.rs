@@ -41,7 +41,8 @@ impl Snapshot {
 
     /// One repo's branches: new ones join the end of the list, gone ones leave it unless they
     /// have a pull request, which outlives its local branch. A base the machine names replaces
-    /// the one known; a machine that names none (an older one) leaves it.
+    /// the one known, but not a pull request's: that is where it really goes. A machine that
+    /// names none (an older one) leaves it.
     fn take(
         &mut self,
         repo: Option<&str>,
@@ -64,7 +65,9 @@ impl Snapshot {
             }
         }
         for branch in self.branches.iter_mut().filter(|b| here(b)) {
-            if let Some(base) = bases.get(&branch.name) {
+            if let Some(base) = bases.get(&branch.name)
+                && (branch.pr_url.is_none() || branch.base.is_none())
+            {
                 branch.base = Some(base.clone());
             }
         }
@@ -135,6 +138,11 @@ mod tests {
         // fix/b grew from another branch than the session's base, and says so.
         let bases: Vec<_> = s.branches.iter().map(|b| b.base.as_deref()).collect();
         assert_eq!(bases, [None, Some("release/2"), None]);
+        // A pull request's base is where it goes, not where the branch grew from.
+        s.branches[0].base = Some("main".into());
+        let grew = BTreeMap::from([("feat/a".to_owned(), "release/2".to_owned())]);
+        s.branches(None, &names(&["feat/a"]), &grew, &[]);
+        assert_eq!(s.branches[0].base.as_deref(), Some("main"));
         s.branches(None, &[], &BTreeMap::new(), &[]);
         assert_eq!(s.branches.len(), 1);
         assert_eq!(s.branch, None);

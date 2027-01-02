@@ -106,9 +106,10 @@ async fn rules(project: Option<&str>, prefix: Option<&str>) -> laravel::Result<S
     };
     let base = found.as_ref().and_then(|p| p.base_branch.as_deref());
     // As `sessions::create` picks it: the project's own, else the app's.
-    let prefix = (found.as_ref().and_then(|p| p.branch_prefix.as_deref()))
-        .or(prefix)
-        .filter(|prefix| !prefix.is_empty() && branch_names::prefix_ok(prefix));
+    let prefix = (found
+        .as_ref()
+        .map_or(prefix, |project| project.prefix_or(prefix)))
+    .filter(|prefix| branch_names::prefix_ok(prefix));
     let repos: Vec<StartRepo> = match project {
         Some(project) => ProjectRepo::query()
             .filter(ProjectRepo::project_id.eq(project))

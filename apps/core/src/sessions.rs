@@ -102,10 +102,8 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
         new.project.load(Project::repos_in_order()).await?;
         let mut repos = session_repos(&new.project);
         // The project's own prefix, else the one the app sent (its Settings → Projects).
-        let branch_prefix = match &new.project.branch_prefix {
-            Some(own) => Some(own.clone()).filter(|prefix| !prefix.is_empty()),
-            None => new.branch_prefix.clone(),
-        };
+        let branch_prefix =
+            (new.project.prefix_or(new.branch_prefix.as_deref())).map(str::to_owned);
         // Without one, the agent makes its own branches as it works, named the way the repo names them.
         let mut branch = new.branch.clone();
         if let Some(name) = &branch {
@@ -235,7 +233,7 @@ async fn go_on_with(
     if &repo.base == branch {
         return Ok(None);
     }
-    let live = project_branches::live_sessions(&new.project.id).await?;
+    let live = project_branches::all_live_sessions().await?;
     if project_branches::used_in(&live, &repo.url).contains(branch) {
         return Ok(None);
     }
@@ -457,8 +455,13 @@ async fn branches_on_repo(
 
 /// The prompt's first line, at most 60 characters.
 pub fn title_for(prompt: &str) -> String {
-    let line = prompt.trim().lines().next().unwrap_or_default().trim();
-    match line.char_indices().nth(60) {
+    first_line(prompt, 60)
+}
+
+/// `text`'s first line, cut to `most` characters and an ellipsis when it is longer.
+pub fn first_line(text: &str, most: usize) -> String {
+    let line = text.trim().lines().next().unwrap_or_default().trim();
+    match line.char_indices().nth(most) {
         Some((end, _)) => format!("{}…", line[..end].trim_end()),
         None => line.to_owned(),
     }

@@ -418,3 +418,48 @@ async fn a_renewal_says_when_the_persons_account_is_gone(app: Application) {
         )
     );
 }
+
+#[laravel::test(app = with_app)]
+async fn a_token_made_for_one_account_is_not_handed_to_the_next(app: Application) {
+    const OTHER: &str = "gho_made_up_other_account_token_0123";
+    let _http = client::fake()
+        .with("repos/example/demo/installation", json!({ "id": 77 }))
+        .with("app/installations/77/access_tokens", made(FIRST, 3600))
+        .with(
+            "repos/example/demo",
+            client::sequence()
+                .push(client::response().json(json!({ "permissions": { "push": true } })))
+                .push(client::response().json(json!({ "permissions": { "push": false } }))),
+        );
+    let (token, mut machine) = ready(&app).await;
+    let (_, github) = start(&app, &token, &mut machine, &["example/demo"]).await;
+    assert_eq!(github.unwrap().token, FIRST);
+
+    let (_, device) = paired(&app, app::models::Kind::App).await;
+    (app::models::Login::find("lgn_example")
+        .await
+        .unwrap()
+        .unwrap())
+    .delete()
+    .await
+    .unwrap();
+    connect(OTHER, "elsewhere", &device).await;
+    let (_, github) = start(&app, &token, &mut machine, &["example/demo"]).await;
+    assert_eq!(github.unwrap().token, OTHER);
+    assert_eq!(
+        reasons(&app, &token).await,
+        ["Your GitHub account can't push to example/demo."]
+    );
+}
+
+#[laravel::test(app = with_app)]
+async fn a_token_github_refuses_marks_its_account_expired(app: Application) {
+    let _http = client::fake().with("repos/example/demo", 401);
+    let (token, mut machine) = ready(&app).await;
+    start(&app, &token, &mut machine, &["example/demo"]).await;
+    let login = app::models::Login::find("lgn_example")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(login.state, app::models::AccountState::Expired);
+}

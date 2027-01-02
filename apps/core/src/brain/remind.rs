@@ -109,7 +109,13 @@ async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>
         .filter(|row| !row.note)
         .take(NOTES)
         .collect();
-    let picks = bearing(session_id, text, &notes).await?;
+    // A writer that is down picks nothing; what was kept since the session began still goes.
+    let picks = bearing(session_id, text, &notes)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(session = session_id, %error, "couldn't pick the memories for a prompt");
+            Vec::new()
+        });
     let ids = ids(&new);
     db::query!(
         "INSERT INTO brain_matches (session_id, memory_id)

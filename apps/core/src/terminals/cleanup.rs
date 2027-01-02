@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ainkrad_protocol::ids::TerminalId;
 use ainkrad_protocol::link::Down;
-use ainkrad_protocol::link::term::unix_ms;
+use ainkrad_protocol::link::term::{CLOSE_IDLE_WITHIN, unix_ms};
 use laravel::model::update;
 use laravel::prelude::*;
 
@@ -97,7 +97,7 @@ pub async fn sweep_with(limits: Limits) -> laravel::Result<()> {
 }
 
 /// How long the machine has to say whether the shell was idle; past it the terminal is kept.
-const IDLE_WITHIN: Duration = Duration::from_secs(3);
+const IDLE_WITHIN: Duration = CLOSE_IDLE_WITHIN.saturating_add(Duration::from_secs(1));
 
 /// Ends a terminal only if its machine, asked now, finds its shell idle and ends it. Offline,
 /// silent, too old to know the frame or busy: it is left as it is.
@@ -110,8 +110,7 @@ pub async fn end_if_idle(terminal: &mut Terminal) -> laravel::Result<()> {
     let reply = hub
         .request_within(&terminal.runner_id, IDLE_WITHIN, |req| {
             // A second early: the machine still has to end the shell and answer in time.
-            let wait =
-                u64::try_from((IDLE_WITHIN - Duration::from_secs(1)).as_millis()).unwrap_or(0);
+            let wait = u64::try_from(CLOSE_IDLE_WITHIN.as_millis()).unwrap_or(0);
             Down::TermCloseIdle {
                 req,
                 term_id,

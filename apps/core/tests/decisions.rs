@@ -50,7 +50,7 @@ async fn checked(times: usize) {
                 subject: None::<String>,
                 level: Level::Suggest,
                 decider: "rules",
-                rules: 1,
+                rules: app::decisions::kind(kind).unwrap().rules,
                 facts: json!({}),
                 candidates: Json(vec![]),
                 chosen: Some("a".to_owned()),

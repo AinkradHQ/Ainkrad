@@ -1,7 +1,9 @@
 //! A memory's use: the apps hear when a session was told memories, and a memory kept while a
-//! session runs goes with that session's next prompt. The writer is a fake that is never asked.
+//! session runs goes with that session's next prompt, also when the writer is down. The writer is a
+//! fake.
 #![allow(clippy::unwrap_used)]
 
+use laravel::db;
 use laravel::http::client;
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -88,4 +90,26 @@ async fn a_memory_kept_while_a_session_runs_goes_with_its_next_prompt(app: Appli
         None
     );
     http.assert_sent_count(0);
+}
+
+#[laravel::test]
+async fn a_writer_that_is_down_does_not_hold_back_what_was_kept_since(app: Application) {
+    let (token, mut machine, project) = ready(&app).await;
+    let http = client::fake().with(WRITER, client::response().status(500));
+    app.travel((-1).minutes());
+    let id = waiting(&app, &mut machine, &token, &project, "Done.").await;
+    app.travel(1.minutes());
+    // An older memory the session wasn't told, so there is something for the writer to pick from.
+    let old = "Run the linter before every commit.";
+    let old = remember(&app, &token, json!({ "body": old, "project_id": project })).await;
+    db::query!("UPDATE memories SET created_at = created_at - interval '1 hour' WHERE id = {old}")
+        .update()
+        .await
+        .unwrap();
+    remember(&app, &token, json!({ "body": PRS, "project_id": project })).await;
+
+    let ask = json!({ "text": "please add a test for the login page" });
+    let told = prompted(&app, &mut machine, &token, &id, 4, ask).await;
+    assert!(told.unwrap().contains(PRS));
+    http.assert_sent_count(1);
 }

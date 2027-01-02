@@ -198,7 +198,13 @@ pub async fn read_needs(project: &mut Project, facts: &api::ProjectFacts) -> lar
     }
     db::transaction(async |_| {
         update!(project { needs_read: read }).await?;
-        event_log::append("project.updated", &project.id, &project.to_api()).await?;
+        // Read again: a change saved while GitHub was asked must not go back to the apps.
+        if let Some(mut stored) = Project::find(&project.id).await?
+            && stored.deleted_at.is_none()
+        {
+            stored.load(Project::repos_in_order()).await?;
+            event_log::append("project.updated", &stored.id, &stored.to_api()).await?;
+        }
         Ok(())
     })
     .await

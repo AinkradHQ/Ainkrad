@@ -1,20 +1,25 @@
 //! One pull request's own words on GitHub: read them, change them, and take it out of draft.
 
 use ainkrad_protocol::api::PullRequestText;
+use laravel::cache;
 use laravel::http::client;
 use serde_json::{Value, json};
 
 use super::repos::{refused, require_token_for};
 use super::{API, github_repo};
 use crate::http::errors::problem;
+use crate::project_facts;
 
 const NO_ANSWER: &str = "GitHub didn't answer about the pull request. Try again.";
 const NOT_CHANGED: &str = "GitHub didn't take the change to the pull request. Try again.";
+const NOT_READY: &str = "GitHub didn't take the pull request out of draft. Try again.";
+const SAVED_NOT_READY: &str =
+    "Your text was saved, but GitHub didn't take the pull request out of draft. Try again.";
 const READY: &str = "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }";
 
 /// The pull request at `url` (its web address), as GitHub has it now.
 pub async fn read_pr(url: &str) -> laravel::Result<PullRequestText> {
-    let (at, token) = place(url).await?;
+    let (at, token, _) = place(url).await?;
     let response = client::get(&at).token(&token).accept_json().await?;
     Ok(text(answer(response, &token, NO_ANSWER).await?)?.0)
 }
@@ -27,8 +32,9 @@ pub async fn edit_pr(
     body: Option<&str>,
     ready: bool,
 ) -> laravel::Result<PullRequestText> {
-    let (at, token) = place(url).await?;
-    let response = if title.is_none() && body.is_none() {
+    let (at, token, facts) = place(url).await?;
+    let changes = title.is_some() || body.is_some();
+    let response = if !changes {
         client::get(&at).token(&token).accept_json().await?
     } else {
         // Only what is given: a title alone leaves the description as it is.
@@ -42,6 +48,10 @@ pub async fn edit_pr(
             .await?
     };
     let (mut pr, node) = text(answer(response, &token, NOT_CHANGED).await?)?;
+    // The project page's facts list open pull requests: drop the cached ones after a change.
+    if changes {
+        cache::forget(&facts).await?;
+    }
     if ready && pr.draft {
         let asked = json!({ "query": READY, "variables": { "id": node } });
         let response = client::post(format!("{API}/graphql"))
@@ -49,16 +59,19 @@ pub async fn edit_pr(
             .accept_json()
             .json(asked)
             .await?;
-        let said = answer(response, &token, NOT_CHANGED).await?;
+        let failed = if changes { SAVED_NOT_READY } else { NOT_READY };
+        let said = answer(response, &token, failed).await?;
         // GraphQL answers 200 with `errors` when it refuses.
         let draft = &said["data"]["markPullRequestReadyForReview"]["pullRequest"]["isDraft"];
-        pr.draft = draft.as_bool().ok_or_else(|| problem(502, NOT_CHANGED))?;
+        pr.draft = draft.as_bool().ok_or_else(|| problem(502, failed))?;
+        cache::forget(&facts).await?;
     }
     Ok(pr)
 }
 
-/// GitHub's API address of the pull request at web address `url`, and the token to ask with.
-async fn place(url: &str) -> laravel::Result<(String, String)> {
+/// GitHub's API address of the pull request at web address `url`, the token to ask with, and
+/// the cache key of its repo's facts.
+async fn place(url: &str) -> laravel::Result<(String, String, String)> {
     let found = url
         .rsplit_once("/pull/")
         .and_then(|(repo, number)| Some((github_repo(repo)?, number.parse::<u64>().ok()?)));
@@ -66,7 +79,8 @@ async fn place(url: &str) -> laravel::Result<(String, String)> {
         return Err(problem(409, "That isn't a pull request on GitHub."));
     };
     let token = require_token_for(Some(&owner)).await?;
-    Ok((format!("{API}/repos/{owner}/{repo}/pulls/{number}"), token))
+    let at = format!("{API}/repos/{owner}/{repo}/pulls/{number}");
+    Ok((at, token, project_facts::cache_key(&owner, &repo)))
 }
 
 /// GitHub's answer as JSON; a refused token marks its connection expired.
@@ -80,7 +94,14 @@ async fn answer(
     }
     if !response.successful() {
         tracing::warn!(status = %response.status(), "GitHub refused a pull request call");
-        return Err(problem(502, failed));
+        return Err(match response.status().as_u16() {
+            404 => problem(
+                404,
+                "Can't find that pull request, or your GitHub account can't open it.",
+            ),
+            422 => problem(422, "GitHub didn't accept that change to the pull request."),
+            _ => problem(502, failed),
+        });
     }
     response.json().map_err(|_| problem(502, failed))
 }

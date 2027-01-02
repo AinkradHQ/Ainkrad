@@ -425,3 +425,67 @@ async fn sessions_from_before_repos_get_their_projects_first(app: Application) {
         (1, API)
     );
 }
+
+#[laravel::test]
+async fn a_branch_a_live_session_of_another_project_has_is_not_gone_on_with(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner) = paired(&app, app::models::Kind::Runner).await;
+    let mut machine = linked(&app, &runner_token).await;
+    let mut starts = vec![];
+    for _ in 0..2 {
+        let project = two_repos(&app, &token).await;
+        let body = json!({ "project_id": project, "agent": "claude", "prompt": "Go on", "runner_id": runner, "focus": { "repo": "web", "branch": "feat/cache" } });
+        let (_, start) = self::start(&app, &mut machine, &token, body).await;
+        starts.push(start.repos[1].start.clone());
+    }
+    assert_eq!(starts, [Some("feat/cache".to_owned()), None]);
+}
+
+#[laravel::test]
+async fn a_pull_request_of_a_branch_two_repos_share_needs_its_repo(app: Application) {
+    let (token, _) = paired(&app, app::models::Kind::App).await;
+    let (runner_token, runner) = paired(&app, app::models::Kind::Runner).await;
+    let project = two_repos(&app, &token).await;
+    let mut machine = linked(&app, &runner_token).await;
+    let body =
+        json!({ "project_id": project, "agent": "claude", "prompt": "Fix", "runner_id": runner });
+    let (id, _) = self::start(&app, &mut machine, &token, body).await;
+    let mut session = app::models::Session::find(&id).await.unwrap().unwrap();
+    let branches = ["api", "web"].map(|repo| ainkrad_protocol::api::SessionBranch {
+        repo: Some(repo.into()),
+        name: "fix/login".into(),
+        pr_url: Some(format!("https://github.com/example/lanterna-{repo}/pull/1")),
+        base: None,
+        checks: None,
+    });
+    laravel::model::update!(session {
+        branches: laravel::db::Json(branches.to_vec())
+    })
+    .await
+    .unwrap();
+
+    let pr = format!("/api/sessions/{id}/pr");
+    app.get(format!("{pr}?branch=fix/login"))
+        .token(&token)
+        .await
+        .assert_unprocessable()
+        .assert_see("Say which repo.");
+    // Named, the pull request is found; with no GitHub login it goes no further.
+    app.get(format!("{pr}?repo=web&branch=fix/login"))
+        .token(&token)
+        .await
+        .assert_status(409)
+        .assert_see("Log in to GitHub first.");
+
+    // A deleted session has no pull request to read or edit.
+    set_state(&id, "ended").await;
+    app.delete(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await;
+    app.get(&pr).token(&token).await.assert_not_found();
+    app.patch(&pr)
+        .token(&token)
+        .json(json!({ "title": "x" }))
+        .await
+        .assert_not_found();
+}
