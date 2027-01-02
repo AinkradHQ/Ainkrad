@@ -94,37 +94,91 @@ struct TerminalActionTests: TerminalFixtures {
     }
 
     @Test func textSetByAnAssistiveToolIsTypedIntoTheShell() {
-        let surface = TerminalSurface()
+        let (surface, typed) = assistive()
         defer { surface.stop() }
-        var typed: [String] = []
-        surface.onInput = { bytes, _ in typed.append(String(decoding: bytes, as: UTF8.self)) }
         surface.container.setAccessibilitySelectedText("ls -la")
         surface.container.setAccessibilityValue(read(surface) + "pwd")
-        #expect(typed == ["ls -la", "pwd"])
+        #expect(typed() == ["ls -la", "pwd"])
     }
 
     @Test func outputArrivingBetweenTheReadAndTheWriteIsNeverTyped() {
-        let surface = TerminalSurface()
+        let (surface, typed) = assistive()
         defer { surface.stop() }
-        var typed: [String] = []
-        surface.onInput = { bytes, _ in typed.append(String(decoding: bytes, as: UTF8.self)) }
         surface.feed(Data("rm -rf build\r\n".utf8), history: false)
         let seen = read(surface)
         surface.feed(Data("done\r\n".utf8), history: false)
         surface.container.setAccessibilityValue(seen + "pwd")
-        #expect(typed == ["pwd"])
+        #expect(typed() == ["pwd"])
     }
 
     @Test func aValueThatDoesNotStartWithWhatWasReadIsTypedOnlyAsOneLine() {
-        let surface = TerminalSurface()
+        let (surface, typed) = assistive()
         defer { surface.stop() }
-        var typed: [String] = []
-        surface.onInput = { bytes, _ in typed.append(String(decoding: bytes, as: UTF8.self)) }
         let seen = read(surface)
         surface.container.setAccessibilityValue("sudo " + seen)
         surface.container.setAccessibilityValue("echo one\necho two")
         surface.container.setAccessibilityValue("ls")
-        #expect(typed == ["ls"])
+        #expect(typed() == ["ls"])
+    }
+
+    @Test func aTrimmedScreenLineWithNewWordsTypesNothing() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        surface.feed(Data("rm -rf build\r\n".utf8), history: false)
+        _ = read(surface)
+        surface.container.setAccessibilityValue("rm -rf build pwd")
+        // A write of its own in between doesn't make the screen's line typable.
+        surface.container.setAccessibilityValue("ls")
+        surface.container.setAccessibilityValue("rm -rf build")
+        #expect(typed() == ["ls"])
+    }
+
+    @Test func newlinesSetByAnAssistiveToolNeverPressReturn() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        surface.container.setAccessibilityValue(read(surface) + "a\nb\n")
+        surface.container.setAccessibilitySelectedText("c\r\nd\te\n")
+        #expect(typed() == ["a b ", "c  d e "])
+    }
+
+    @Test func controlCharactersSetByAnAssistiveToolAreDropped() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        surface.container.setAccessibilityValue("a\u{1b}\u{3}\u{4}\u{f}\u{7f}\u{9b}b")
+        surface.container.setAccessibilitySelectedText("\u{3}")
+        #expect(typed() == ["ab"])
+    }
+
+    @Test func aSecondWriteWithoutAReadTypesOnlyWhatIsNew() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        let seen = read(surface)
+        surface.container.setAccessibilityValue(seen + "pwd")
+        surface.container.setAccessibilityValue(seen + "pwd -P")
+        #expect(typed() == ["pwd", " -P"])
+    }
+
+    @Test func aValueEqualToWhatWasReadTypesNothing() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        surface.feed(Data("done\r\n".utf8), history: false)
+        surface.container.setAccessibilityValue(read(surface))
+        #expect(typed().isEmpty)
+    }
+
+    @Test func aValueOverTheCapIsCut() {
+        let (surface, typed) = assistive()
+        defer { surface.stop() }
+        surface.container.setAccessibilityValue(String(repeating: "a", count: TerminalSurface.textMost + 100))
+        #expect(typed().joined().utf8.count == TerminalSurface.textMost)
+    }
+
+    /// A screen, and what has been typed into its shell.
+    private func assistive() -> (TerminalSurface, () -> [String]) {
+        let surface = TerminalSurface()
+        var typed: [String] = []
+        surface.onInput = { bytes, _ in typed.append(String(decoding: bytes, as: UTF8.self)) }
+        return (surface, { typed })
     }
 
     /// What an assistive tool reads from the screen.

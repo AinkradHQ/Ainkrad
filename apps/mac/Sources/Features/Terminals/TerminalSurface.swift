@@ -111,8 +111,11 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
     /// Clears the screen and scrollback (a ring replay follows).
     func reset() { feed(Data("\u{1b}c".utf8), history: true) }
 
+    /// The most text an assistive tool reads, and the most it types, in bytes.
+    nonisolated static let textMost = 4096
+
     /// The last of the screen and scrollback as text: for VoiceOver.
-    func visibleText(limit: Int = 4096) -> String {
+    func visibleText(limit: Int = textMost) -> String {
         String(decoding: term.getTerminal().getBufferAsData().suffix(limit), as: UTF8.self)
     }
 
@@ -146,9 +149,27 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
         return probe.size
     }
 
-    /// Text set by dictation or another assistive tool is typed, as keys are (2027-01-01 walk: it was dropped).
+    /// Text set by dictation or another assistive tool is typed at the prompt as plain text (2027-01-01 walk: it was
+    /// dropped). Nothing it sets presses Return or sends a control key: the person does.
     func type(_ text: String) {
-        term.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        let plain = Self.plain(text)
+        guard plain.contains(where: { !$0.isWhitespace }) else { return }
+        term.insertText(plain, replacementRange: NSRange(location: 0, length: 0))
+    }
+
+    /// `text` with newlines and tabs as spaces, no other control character, and at most `textMost` bytes. Its own
+    /// spaces stay: " status" dictated after "git" must not read "gitstatus".
+    nonisolated static func plain(_ text: String) -> String {
+        var plain = ""
+        for scalar in text.unicodeScalars {
+            if scalar.properties.isWhitespace {
+                plain.unicodeScalars.append(" ")
+            } else if scalar.properties.generalCategory != .control {
+                plain.unicodeScalars.append(scalar)
+            }
+        }
+        while plain.utf8.count > textMost { plain.unicodeScalars.removeLast() }
+        return plain
     }
 
     func focus() { container.window?.makeFirstResponder(term) }
@@ -227,8 +248,10 @@ final class SurfaceContainer: NSView {
     /// The thumb's least share of the height.
     private static let thumbLeast = 0.05
     private var fade: DispatchWorkItem?
-    /// The text an assistive tool was last given: what it writes back is typed without it.
+    /// The screen as an assistive tool last read it, which is never typed back; and that text or the value written
+    /// since, which a write is typed without. All tools share them: one's read can drop another's write (accepted).
     private var lastRead = ""
+    private var lastValue = ""
     /// The mockup's well: 12 pt above and below, 16 at the sides.
     private let inset = NSEdgeInsets(top: Space.s3, left: Space.s4, bottom: Space.s3, right: Space.s4)
 
@@ -335,30 +358,41 @@ final class SurfaceContainer: NSView {
     override func accessibilityValue() -> Any? {
         let text: String? = MainActor.assumeIsolated {
             lastRead = surface?.visibleText() ?? ""
+            lastValue = lastRead
             return surface == nil ? nil : lastRead
         }
         return text
     }
 
     override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {
-        guard let text = accessibilitySelectedText, !text.isEmpty else { return }
+        guard let text = accessibilitySelectedText else { return }
         MainActor.assumeIsolated { surface?.type(text) }
     }
 
     /// A tool that sets the whole value sends what it read with its words at the end: only the words are typed. Any
-    /// other value holds screen text if it spans lines, and would run it: only a single line is typed.
+    /// other value is typed only as one line that holds no line of the screen. Words put before the blank lines that
+    /// end the screen are dropped so (accepted).
     override func setAccessibilityValue(_ accessibilityValue: Any?) {
         guard let value = accessibilityValue as? String else { return }
         MainActor.assumeIsolated {
             let text: String
-            if !lastRead.isEmpty, value.hasPrefix(lastRead) {
-                text = String(value.dropFirst(lastRead.count))
-            } else if !value.contains(where: \.isNewline) {
+            if !lastValue.isEmpty, value.hasPrefix(lastValue) {
+                text = String(value.dropFirst(lastValue.count))
+            } else if !value.contains(where: \.isNewline), !holdsScreenLine(value) {
                 text = value
             } else {
                 return
             }
-            if !text.isEmpty { surface?.type(text) }
+            lastValue = value
+            surface?.type(text)
+        }
+    }
+
+    private func holdsScreenLine(_ value: String) -> Bool {
+        let value = TerminalSurface.plain(value)
+        return lastRead.split(whereSeparator: \.isNewline).contains {
+            let line = TerminalSurface.plain(String($0)).trimmingCharacters(in: .whitespaces)
+            return !line.isEmpty && value.contains(line)
         }
     }
 }
