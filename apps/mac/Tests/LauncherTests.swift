@@ -89,6 +89,11 @@ struct LauncherTests: BrainFixtures {
         }
         let all = found("harbor")
         #expect(all.contains(.action(.openSession(id: "s1"))))
+        // Its state and age, so two AI Sessions with one name can be told apart.
+        let later = now.addingTimeInterval(3 * 3600)
+        let row = Launcher.entries(ShellModel(), stores: stores, query: "harbor", now: later)
+            .first { $0.target == .action(.openSession(id: "s1")) }
+        #expect(row?.trailing == "Done · 3 h")
         #expect(all.contains(.action(.lore(.open("n1")))))
         #expect(all.contains(.memory("m1", project: nil)))
         #expect(all.contains(.terminal("harbor shell")))

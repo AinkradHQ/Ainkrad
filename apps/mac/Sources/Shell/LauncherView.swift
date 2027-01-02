@@ -267,8 +267,8 @@ private struct Item: View {
     var body: some View {
         Button(action: action) {
             CoreCommandRow(
-                symbol: row.entry.symbol, hue: hue, title: row.entry.title, matched: row.matched, key: row.entry.key,
-                on: on, glide: glide)
+                symbol: row.entry.symbol, hue: hue, title: row.entry.title, matched: row.matched,
+                trailing: row.entry.trailing, key: row.entry.key, on: on, glide: glide)
         }
         .buttonStyle(.plain)
         // Only a pointer that really moves selects: rows scrolling under a still one must not.
@@ -282,7 +282,7 @@ private struct Item: View {
             lastPoint = p
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(row.entry.ask ?? "")
+        .accessibilityValue(row.entry.ask ?? row.entry.trailing)
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 

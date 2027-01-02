@@ -42,10 +42,12 @@ struct LauncherEntry: Identifiable, Equatable {
     let target: Target
     /// A waiting command in full, shown while its Allow or Deny row is selected.
     let ask: String?
+    /// A quiet fact at the right that tells rows with one title apart ("Done · 3 h").
+    let trailing: String
 
     init(
         id: String, title: String, symbol: String, group: Group, key: String = "", keywords: [String] = [],
-        target: Target, ask: String? = nil
+        target: Target, ask: String? = nil, trailing: String = ""
     ) {
         self.id = id
         self.title = title
@@ -55,6 +57,7 @@ struct LauncherEntry: Identifiable, Equatable {
         self.keywords = keywords
         self.target = target
         self.ask = ask
+        self.trailing = trailing
     }
 
     /// An Allow or Deny row.
@@ -83,9 +86,9 @@ enum Launcher {
     /// Everything the launcher offers right now, in group order: Go to · Do · AI Sessions · Projects · Hosts (Return
     /// connects) · Terminals · Lore · Brain. Once something is typed, `stores` adds every AI Session, repo, terminal,
     /// note and memory by name.
-    @MainActor static func entries(_ shell: ShellModel, stores: CoreStores? = nil, query: String = "")
-        -> [LauncherEntry]
-    {
+    @MainActor static func entries(
+        _ shell: ShellModel, stores: CoreStores? = nil, query: String = "", now: Date = .now
+    ) -> [LauncherEntry] {
         let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
         var all = Route.allCases.map { route in
             LauncherEntry(
@@ -126,7 +129,11 @@ enum Launcher {
         }
         if let stores, typed {
             all += stores.sessions.records.map { session in
-                sessionEntry(session.id, session.title, detail: stores.projects[session.projectId]?.name ?? "")
+                // Two AI Sessions with one name looked the same here (2027-01-02 walk): its state and age, as its
+                // row in AI Sessions says them.
+                sessionEntry(
+                    session.id, session.title, detail: stores.projects[session.projectId]?.name ?? "",
+                    trailing: "\(session.phaseLabel) · \(RelativeAge.short(session.updatedAt, now: now))")
             }
         } else {
             all += (shell.running ?? []).map { sessionEntry($0.id, $0.title, detail: $0.detail) }
@@ -148,10 +155,12 @@ enum Launcher {
         return all
     }
 
-    private static func sessionEntry(_ id: String, _ title: String, detail: String) -> LauncherEntry {
+    private static func sessionEntry(_ id: String, _ title: String, detail: String, trailing: String = "")
+        -> LauncherEntry
+    {
         LauncherEntry(
             id: "session.\(id)", title: title, symbol: Route.sessions.symbol, group: .sessions, keywords: [detail],
-            target: .action(.openSession(id: id)))
+            target: .action(.openSession(id: id)), trailing: trailing)
     }
 
     /// Repos, running terminals, notes and memories, each found by its name.
