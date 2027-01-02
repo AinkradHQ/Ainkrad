@@ -33,6 +33,7 @@ mod pump;
 mod ring;
 mod session;
 mod startup;
+mod table;
 mod usage;
 
 use command::{pty_error, size, target};
@@ -401,7 +402,7 @@ impl Inner {
             .and_then(session::positive)
             .ok_or("The shell has no process id.")?;
         let mut reader = pty.master.try_clone_reader().map_err(pty_error)?;
-        let input = Input::start(pty.master.take_writer().map_err(pty_error)?);
+        let input = Input::start(pty.master.take_writer().map_err(pty_error)?, pid);
 
         let shared = Arc::new(Shared::new());
         let (cmds, cmds_rx) = mpsc::unbounded_channel();

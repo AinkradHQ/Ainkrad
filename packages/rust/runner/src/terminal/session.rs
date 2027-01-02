@@ -13,15 +13,31 @@ use ainkrad_protocol::api::EndReason;
 use ainkrad_protocol::ids::TerminalId;
 use ainkrad_protocol::link::Up;
 use ainkrad_protocol::link::term::{self, Exit, unix_ms};
-use rustix::process::{
-    Pid, Signal, WaitOptions, getsid, kill_process, kill_process_group, waitpid,
-};
+use rustix::process::{Pid, Signal, WaitOptions, kill_process, kill_process_group, waitpid};
 
 use super::input::Gate;
+use super::table::{Process, Table, processes};
 use super::{Slot, Terminals};
 
 /// How long the shell has to hang up its jobs before everything left is killed.
 pub(super) const GRACE: Duration = Duration::from_millis(200);
+
+/// How far apart two readings of one process's start may be: none on Linux, whose ticks are
+/// exact; elsewhere `ps` counts whole seconds.
+const SAME_START: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 0 } else { 2 });
+
+/// The other processes of a shell's session at one moment, each with when it started.
+pub(super) type Others = Vec<(Pid, Option<Duration>)>;
+
+/// What else runs in the session of the shell `sid` right now. Asked just before the first
+/// bytes are typed into the terminal, it is the shell's own startup (its prompt's helpers, what
+/// its startup files left running): nothing a person ran there.
+pub(super) fn others(sid: Pid) -> Others {
+    let table = processes();
+    (table.beside(sid, rustix::process::getpid()))
+        .map(|p| (p.pid, p.born))
+        .collect()
+}
 
 /// Asks the shell to hang up (it passes the hangup on to its jobs).
 pub(super) fn hang_up(sid: Pid) {
@@ -84,7 +100,7 @@ impl Terminals {
         std::thread::spawn(move || {
             // The time is read under the gate: waiting for it may have used up the wait.
             let ended = open.filter(|(sid, gate)| {
-                gate.close_if(|| unix_ms() < expires_at && idle(*sid, &shell))
+                gate.close_if(|startup| unix_ms() < expires_at && idle(*sid, &shell, startup))
             });
             if let Some((sid, _)) = &ended {
                 end(*sid);
@@ -102,26 +118,48 @@ impl Terminals {
 }
 
 /// Whether nothing but the shell, waiting at its prompt, is in session `sid` right now, so ending
-/// it loses no work.
-fn idle(sid: Pid, shell: &str) -> bool {
-    idle_among(&processes(), sid, rustix::process::getpid(), shell)
+/// it loses no work. `startup` is what ran there before anything was typed: `None` while nothing
+/// has been.
+fn idle(sid: Pid, shell: &str, startup: Option<&Others>) -> bool {
+    idle_among(&processes(), sid, rustix::process::getpid(), shell, startup)
 }
 
 /// [`idle`] for a process table: all of it was read, the shell has the terminal, still runs
 /// `shell` (not an `exec`'d program), and no other process shares its session (background and
-/// paused jobs included) but a prompt's [`helpers`].
-// ponytail: a loop or a `read` made of the shell's builtins alone looks idle; only the shell
-// itself could say (shell integration marking its prompt).
-fn idle_among(table: &Table, sid: Pid, me: Pid, shell: &str) -> bool {
+/// paused jobs included) but a prompt's [`helpers`] and what the shell's own startup left
+/// beside it: a copy of the shell, or its git helper, that was there before the first bytes
+/// were typed (Powerlevel10k keeps three copies for as long as the shell lives), or any such
+/// while none have been. A person's work starts with something typed, so it is never among
+/// those; a program a startup file still runs (`x=$(git clone …)`) is not one either, and
+/// keeps the shell.
+// ponytail: a loop or a `read` made of the shell's builtins alone looks idle, in front or left
+// in the background by a startup file (`( while …; done ) &` in `.zshrc` goes with the idle
+// shell, as it does when any terminal closes); only the shell itself could say (shell
+// integration marking its prompt).
+fn idle_among(table: &Table, sid: Pid, me: Pid, shell: &str, startup: Option<&Others>) -> bool {
     let shell = command_name(shell);
     let waiting = table.found.iter().any(|p| {
         p.pid == sid && !p.stopped && p.foreground == Some(sid) && command_name(&p.command) == shell
     });
-    let others: Vec<&Process> = (table.found.iter())
-        .filter(|p| p.pid != sid && p.pid != me && p.session == Some(sid))
-        .collect();
+    let others: Vec<&Process> = table.beside(sid, me).collect();
     let helpers = helpers(&others, sid, &shell);
-    table.complete && waiting && others.iter().all(|p| helpers.contains(&p.pid))
+    // The same pid with the same start: a later process that got a helper's pid is not it.
+    let from_startup = |p: &Process| {
+        let name = command_name(&p.command);
+        !p.stopped
+            && (name == shell || name.starts_with("gitstatusd"))
+            && startup.is_none_or(|known| {
+                known.iter().any(|(pid, born)| {
+                    *pid == p.pid
+                        && born
+                            .zip(p.born)
+                            .is_some_and(|(a, b)| a.abs_diff(b) <= SAME_START)
+                })
+            })
+    };
+    table.complete
+        && waiting
+        && (others.iter()).all(|p| helpers.contains(&p.pid) || from_startup(p))
 }
 
 /// Powerlevel10k's git helper, which lives as long as the prompt: a `gitstatusd*` the shell
@@ -181,144 +219,6 @@ pub(super) fn usage() -> HashMap<Pid, Usage> {
         }
     }
     sessions
-}
-
-/// The process table as far as it could be read.
-struct Table {
-    found: Vec<Process>,
-    /// No process that is still there was left out.
-    complete: bool,
-}
-
-struct Process {
-    pid: Pid,
-    parent: Option<Pid>,
-    /// The name of what it runs, as the system shows it.
-    command: String,
-    /// Its session: `None` when the system shows none (`0` for a process outside this view,
-    /// as in a container).
-    session: Option<Pid>,
-    /// State `T`: stopped by a signal.
-    stopped: bool,
-    /// The foreground process group of its controlling terminal.
-    foreground: Option<Pid>,
-    /// Its CPU time so far, user and system.
-    cpu: Duration,
-    /// Its memory in use (resident), in bytes.
-    memory: u64,
-}
-
-/// Every process with its state: `/proc/<pid>/stat` on Linux, `ps` elsewhere.
-fn processes() -> Table {
-    let mut table = Table {
-        found: Vec::new(),
-        complete: true,
-    };
-    if let Ok(entries) = std::fs::read_dir("/proc") {
-        let ticks = rustix::param::clock_ticks_per_second().max(1);
-        let page = rustix::param::page_size() as u64;
-        for entry in entries {
-            let Ok(entry) = entry else {
-                table.complete = false;
-                continue;
-            };
-            let Some(pid) = (entry.file_name().to_str()).and_then(|name| name.parse().ok()) else {
-                continue;
-            };
-            // Bytes, not text: a process may be named anything.
-            match std::fs::read(format!("/proc/{pid}/stat")) {
-                Ok(stat) => match proc_stat(pid, &String::from_utf8_lossy(&stat), ticks, page) {
-                    Some(process) => table.found.push(process),
-                    None => table.complete = false,
-                },
-                Err(error) => {
-                    let gone = error.kind() == std::io::ErrorKind::NotFound
-                        || error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error());
-                    table.complete &= gone;
-                }
-            }
-        }
-        return table;
-    }
-    // ponytail: runs `ps` (about 10 ms) for every usage report and paused check; read the
-    // process table directly if it ever shows up in a profile.
-    let out = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,stat=,tpgid=,time=,rss=,comm="])
-        .output();
-    let Ok(out) = out else {
-        table.complete = false;
-        return table;
-    };
-    table.complete = out.status.success();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        match ps_line(line) {
-            Some(mut process) => {
-                // macOS has no namespaces, so `getsid` answers for any process still there.
-                match getsid(Some(process.pid)) {
-                    Ok(sid) => process.session = Some(sid),
-                    Err(rustix::io::Errno::SRCH) => {}
-                    Err(_) => table.complete = false,
-                }
-                table.found.push(process);
-            }
-            None => table.complete = false,
-        }
-    }
-    table
-}
-
-/// One `/proc/<pid>/stat`: `pid (command) state ppid pgrp session tty tpgid … utime stime …
-/// rss …`, with state at 0 after the command's `)`.
-fn proc_stat(pid: i32, stat: &str, ticks: u64, page: u64) -> Option<Process> {
-    let (head, rest) = stat.rsplit_once(')')?;
-    let command = head.split_once('(')?.1.to_owned();
-    let fields: Vec<&str> = rest.split_whitespace().collect();
-    let number = |i: usize| {
-        fields
-            .get(i)
-            .and_then(|f| f.parse::<u64>().ok())
-            .unwrap_or(0)
-    };
-    Some(Process {
-        pid: positive(pid)?,
-        parent: fields.get(1)?.parse().ok().and_then(positive),
-        command,
-        session: fields.get(3)?.parse().ok().and_then(positive),
-        stopped: fields.first()?.starts_with('T'),
-        foreground: fields.get(5)?.parse().ok().and_then(positive),
-        cpu: Duration::from_secs_f64((number(11) + number(12)) as f64 / ticks as f64),
-        memory: number(21) * page,
-    })
-}
-
-/// One line of `ps`, without its session, which `ps` can't say.
-fn ps_line(line: &str) -> Option<Process> {
-    let mut fields = line.split_whitespace();
-    let pid = positive(fields.next()?.parse().ok()?)?;
-    Some(Process {
-        pid,
-        parent: fields.next()?.parse().ok().and_then(positive),
-        session: None,
-        stopped: fields.next()?.starts_with('T'),
-        foreground: fields.next()?.parse().ok().and_then(positive),
-        cpu: fields.next().and_then(cpu_time).unwrap_or_default(),
-        memory: fields
-            .next()
-            .and_then(|kb| kb.parse::<u64>().ok())
-            .unwrap_or(0)
-            * 1024,
-        // Last, as it may hold spaces.
-        command: fields.collect::<Vec<_>>().join(" "),
-    })
-}
-
-/// `ps`'s CPU time, like `0:01.23`, `12:34.56` or `1:02:03.45` (minutes may pass 59).
-fn cpu_time(text: &str) -> Option<Duration> {
-    let mut seconds = 0.0;
-    for part in text.split(':') {
-        seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
-    }
-    Some(Duration::from_secs_f64(seconds))
 }
 
 /// A process id from the system, or `None` for one that isn't a process: `/proc` and `ps` show
@@ -384,14 +284,6 @@ fn signal_name(number: i32) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn ps_cpu_time_reads_minutes_past_an_hour() {
-        assert_eq!(cpu_time("0:01.50"), Some(Duration::from_millis(1500)));
-        assert_eq!(cpu_time("125:00.00"), Some(Duration::from_secs(7500)));
-        assert_eq!(cpu_time("1:02:03.00"), Some(Duration::from_secs(3723)));
-        assert_eq!(cpu_time("-"), None);
-    }
-
     const SHELL: i32 = 10;
 
     fn process(raw: i32, parent: i32, command: &str, stopped: bool, foreground: i32) -> Process {
@@ -404,6 +296,16 @@ mod tests {
             foreground: positive(foreground),
             cpu: Duration::ZERO,
             memory: 0,
+            born: None,
+        }
+    }
+
+    /// A copy of the shell left by its startup files, as a prompt theme's worker is: its parent
+    /// gone, started at `born` seconds.
+    fn copy(raw: i32, born: u64) -> Process {
+        Process {
+            born: Some(Duration::from_secs(born)),
+            ..process(raw, 1, "/bin/zsh", false, SHELL)
         }
     }
 
@@ -412,16 +314,18 @@ mod tests {
         process(raw, SHELL, command, false, SHELL)
     }
 
-    fn idle(others: Vec<Process>, complete: bool) -> bool {
+    /// Whether the shell is idle beside `others`, with `startup` there before anything was typed.
+    fn idle_after(others: Vec<Process>, complete: bool, startup: Option<&Others>) -> bool {
         let mut found = vec![job(SHELL, "-zsh")];
         found.extend(others);
         let table = Table { found, complete };
-        idle_among(
-            &table,
-            positive(SHELL).unwrap(),
-            positive(1).unwrap(),
-            "/bin/zsh",
-        )
+        let (sid, me) = (positive(SHELL).unwrap(), positive(1).unwrap());
+        idle_among(&table, sid, me, "/bin/zsh", startup)
+    }
+
+    /// [`idle_after`] for a shell that started alone and was typed into.
+    fn idle(others: Vec<Process>, complete: bool) -> bool {
+        idle_after(others, complete, Some(&Vec::new()))
     }
 
     #[test]
@@ -441,7 +345,7 @@ mod tests {
                 complete: true,
             };
             let sid = positive(SHELL).unwrap();
-            idle_among(&table, sid, positive(1).unwrap(), "/bin/zsh")
+            idle_among(&table, sid, positive(1).unwrap(), "/bin/zsh", None)
         };
         assert!(!front("make"));
         assert!(!front("gitstatusd-x"), "a person's own program, in front");
@@ -450,7 +354,13 @@ mod tests {
             complete: true,
         };
         let sid = positive(SHELL).unwrap();
-        assert!(!idle_among(&exec, sid, positive(1).unwrap(), "/bin/zsh"));
+        assert!(!idle_among(
+            &exec,
+            sid,
+            positive(1).unwrap(),
+            "/bin/zsh",
+            None
+        ));
     }
 
     #[test]
@@ -462,6 +372,74 @@ mod tests {
         assert!(!idle(vec![helper(), job(13, "sleep")], true));
         let sleeping = process(13, 11, "sleep", false, SHELL);
         assert!(!idle(vec![job(11, "zsh"), copied(), sleeping], true));
+    }
+
+    /// Powerlevel10k leaves copies of the shell in its session for as long as it lives, their
+    /// parent gone: a shell that is only waiting was never ended with its panel (2027-01-02).
+    #[test]
+    fn what_the_shell_started_before_anything_was_typed_leaves_it_idle() {
+        let pid = |raw| positive(raw).unwrap();
+        let at = |seconds| Some(Duration::from_secs(seconds));
+        let workers = || vec![copy(11, 100), copy(12, 100)];
+        assert!(idle_after(workers(), true, None), "nothing was typed yet");
+        let unsure: Others = vec![(pid(11), at(100)), (pid(12), None)];
+        assert!(
+            !idle_after(workers(), true, Some(&unsure)),
+            "12's start is unknown"
+        );
+        let known: Others = vec![(pid(11), at(100)), (pid(12), at(100))];
+        assert!(idle_after(workers(), true, Some(&known)));
+        // `ps` counts whole seconds: a second apart is the same process there, not on Linux.
+        let near: Others = vec![(pid(11), at(101)), (pid(12), at(100))];
+        let same = !cfg!(target_os = "linux");
+        assert_eq!(idle_after(workers(), true, Some(&near)), same);
+        // A startup file's own program, still running: the shell is not done starting.
+        let cloning = || Process {
+            born: at(100),
+            ..job(14, "git")
+        };
+        assert!(!idle_after(vec![cloning()], true, None));
+        let with_clone: Others = vec![(pid(14), at(100))];
+        assert!(!idle_after(vec![cloning()], true, Some(&with_clone)));
+        // Its copies and the git helper one of them holds.
+        let helper = Process {
+            born: at(100),
+            ..process(15, 11, "gitstatusd-darwin", false, SHELL)
+        };
+        let mut prompt = workers();
+        prompt.push(helper);
+        let with_helper: Others = vec![(pid(11), at(100)), (pid(12), at(100)), (pid(15), at(100))];
+        assert!(idle_after(prompt, true, Some(&with_helper)));
+        // What a person ran after typing: another copy of the shell, in the background.
+        let mut with_loop = workers();
+        with_loop.push(copy(13, 400));
+        assert!(!idle_after(with_loop, true, Some(&known)));
+        // A helper died and a later process got its pid.
+        assert!(!idle_after(
+            vec![copy(11, 400), copy(12, 100)],
+            true,
+            Some(&known)
+        ));
+        let paused = Process {
+            stopped: true,
+            ..copy(11, 100)
+        };
+        assert!(
+            !idle_after(vec![paused, copy(12, 100)], true, Some(&known)),
+            "a paused job"
+        );
+        let paused = Process {
+            stopped: true,
+            ..copy(11, 100)
+        };
+        assert!(
+            !idle_after(vec![paused], true, None),
+            "paused, even with nothing typed"
+        );
+        assert!(
+            !idle_after(workers(), false, Some(&known)),
+            "a process couldn't be read"
+        );
     }
 
     #[test]

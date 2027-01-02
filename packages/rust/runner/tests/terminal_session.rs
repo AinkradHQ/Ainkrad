@@ -207,6 +207,72 @@ async fn the_idle_close_keeps_a_shell_just_typed_into_and_one_asked_too_late() {
     assert_eq!(machine.until_exit(&term).await.reason, EndReason::Ended);
 }
 
+/// A shell named `sh` that runs `startup` before it takes over as `/bin/sh`, as a shell runs its
+/// startup files. It says `started-42` once that is done.
+fn shell_starting_with(dir: &std::path::Path, startup: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let shell = dir.join("sh");
+    let script = format!("#!/bin/sh\n{startup}\necho started-42\nexec /bin/sh -i\n");
+    std::fs::write(&shell, script).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    shell
+}
+
+/// Powerlevel10k leaves copies of the shell beside it for as long as it lives: they go with an
+/// idle shell, but the same kind of copy started by something typed keeps it.
+#[tokio::test]
+async fn a_copy_the_shell_left_at_startup_goes_with_it_and_a_typed_one_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let waiting = |name: &str| {
+        let fifo = dir.path().join(name);
+        format!("mkfifo {f}; ( read line < {f} ) &", f = fifo.display())
+    };
+    let shell = shell_starting_with(dir.path(), &waiting("startup-$$"));
+    let mut machine = Machine::with(shell, Duration::from_secs(180));
+
+    let term = machine.open(Folder::Home);
+    machine.until_output(&term, "started-42").await;
+    machine.type_line(&term, "echo ready-$((1+1))");
+    machine.until_output(&term, "ready-2").await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    assert!(close_idle(&mut machine, &term, unix_ms() + 60_000).await);
+    assert_eq!(machine.until_exit(&term).await.reason, EndReason::Ended);
+
+    let term = machine.open(Folder::Home);
+    machine.until_output(&term, "started-42").await;
+    machine.type_line(&term, &format!("{} echo typed-$((1+1))", waiting("typed")));
+    machine.until_output(&term, "typed-2").await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let kept = !close_idle(&mut machine, &term, unix_ms() + 60_000).await;
+    assert!(kept, "a copy of the shell that something typed started");
+    machine.terminals.handle(Down::TermClose {
+        term_id: term.clone(),
+    });
+    machine.until_exit(&term).await;
+}
+
+/// A shell still running its startup files is not idle, even with nothing typed.
+#[tokio::test]
+async fn a_program_the_startup_still_runs_keeps_the_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = shell_starting_with(dir.path(), "x=$(sleep 47251)");
+    let mut machine = Machine::with(shell, Duration::from_secs(180));
+    let term = machine.open(Folder::Home);
+    for _ in 0..100 {
+        if sleeping(47251) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(sleeping(47251), "the startup didn't run");
+    assert!(!close_idle(&mut machine, &term, unix_ms() + 60_000).await);
+    machine.terminals.handle(Down::TermClose {
+        term_id: term.clone(),
+    });
+    machine.until_exit(&term).await;
+    assert!(all_gone(&[47251]).await);
+}
+
 /// Asks the machine to end `term` if idle, and says whether it did.
 async fn close_idle(
     machine: &mut Machine,
