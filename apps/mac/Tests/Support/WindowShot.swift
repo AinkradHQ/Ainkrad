@@ -7,7 +7,15 @@ import WebKit
 /// a web view's content, so each web view's own snapshot stands in for it while the picture is taken.
 @MainActor
 enum WindowShot {
+    /// The pictures folder (`TEST_RUNNER_AINKRAD_SHOTS=… ak test mac`), made once: the suite that drew first wrote
+    /// into a folder that was not there yet (2027-01-02).
+    private static let folderMade: Void = {
+        guard let folder = ProcessInfo.processInfo.environment["AINKRAD_SHOTS"] else { return }
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }()
+
     static func png(_ view: NSView) async throws -> Data? {
+        _ = folderMade
         var standIns: [NSView] = []
         for web in webViews(in: view) where !web.isHidden && web.window != nil {
             let picture = try await web.takeSnapshot(configuration: nil)
