@@ -4,7 +4,8 @@ import SwiftUI
 /// The strip (`Strip`, laid out by `StripLayout`): the desktop's greeting on page 0, then every window at its place.
 /// Windows are drawn flat, keyed by app, so any change glides each one from where it was to where it lands: a split,
 /// a close, a move or a stack. Full screen grows the window over its screen while the rest fade; the overview zooms
-/// the whole strip out and a click picks a window. Reduce Motion turns the glides into the short shell fade.
+/// every screen out into a named grid and a click picks a window. Reduce Motion turns the glides into the short shell
+/// fade.
 struct StripView: View {
     @Environment(ShellModel.self) private var shell
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -18,9 +19,13 @@ struct StripView: View {
             ZStack(alignment: .topLeading) {
                 if strip.overview {
                     DesktopTile(frame: layout.desktop) { shell.focusWindow(nil) }
-                    NewScreenTile(frame: layout.newScreen)
+                    NewScreenTile(frame: layout.arranged(layout.newScreen))
+                    ForEach(0..<strip.pageCount, id: \.self) { page in
+                        ScreenName(page: page, frame: layout.nameBand(page), scale: layout.overviewScale)
+                    }
                 }
                 Greeting().frame(width: g.size.width, height: g.size.height).allowsHitTesting(!strip.overview)
+                    .accessibilityHidden(strip.overview)
                 ForEach(layout.windows, id: \.app) { item in
                     let frame = frame(of: item.app, item.frame, layout)
                     let seen = seen(item.app, frame, layout, width: g.size.width)
@@ -28,13 +33,16 @@ struct StripView: View {
                         item.app, frame: frame, scale: zoom(layout), tiled: tiled(item.app, layout, width: g.size.width)
                     )
                     // A window on another page, or under a full-screen one, runs no loops and takes no pointer: every
-                    // mouse move hit-tested the hover areas of every window on the strip (2026-12-28 trace).
-                    .corePausesLoops(!seen)
+                    // mouse move hit-tested the hover areas of every window on the strip (2026-12-28 trace). In the
+                    // overview no window runs loops: each is a picture there.
+                    .corePausesLoops(!seen || strip.overview)
                     .allowsHitTesting(seen)
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-            .offset(x: strip.overview ? layout.overviewShift : -layout.pageOffset)
+            .offset(
+                x: strip.overview ? layout.overviewShift.width : -layout.pageOffset,
+                y: strip.overview ? layout.overviewShift.height : 0)
             .scaleEffect(zoom(layout))
             .coreAnimation(Motion.out(Motion.move), value: strip)
             .coreAnimation(Motion.out(Motion.move), value: shell.drag == nil)
@@ -76,11 +84,33 @@ struct StripView: View {
         let strip = shell.strip
         let dragged = shell.drag?.app == app ? shell.drag : nil
         let shown = strip.zoomed == nil || app == strip.zoomed || app == leaving
+        let screen = (strip.column(of: app).map { strip.places[$0].page } ?? 0) + 1
         return WindowSurface(app: app, focused: strip.focused == app && !strip.overview, tiled: tiled || strip.overview)
+            // In the overview a window is a picture of itself: its own buttons take no click and no VoiceOver press.
+            .allowsHitTesting(!strip.overview)
+            .accessibilityHidden(strip.overview)
             .frame(width: frame.width, height: frame.height)
             .overlay {
                 if strip.overview {
-                    OverviewPick { shell.focusWindow(app) }
+                    OverviewPick(name: "\(shell.title(app)), screen \(screen)") { shell.focusWindow(app) }
+                        .overlay(alignment: .bottom) {
+                            HStack(spacing: Space.s1) {
+                                Image(systemName: app.app.symbol)
+                                Text(shell.title(app)).lineLimit(1).truncationMode(.middle)
+                            }
+                            .coreFont(size: MacTextSize.body, weight: .medium)
+                            .foregroundStyle(GlassInk.primary)
+                            .padding(.horizontal, Space.s2)
+                            .padding(.vertical, Space.s1)
+                            .coreFrame(radius: Radius.cardMac)
+                            // A long name stays inside its window as it shows.
+                            .frame(maxWidth: frame.width * scale)
+                            // Read at the window's own size, whatever the overview's zoom.
+                            .scaleEffect(1 / scale, anchor: .bottom)
+                            .padding(.bottom, Space.s4)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
                         .overlay {
                             DragHandle(
                                 grab: shell.canDrag, changed: { shell.dragging(app, by: $0, at: $1) },
@@ -111,6 +141,7 @@ struct StripView: View {
     /// the mockup) over the old one, and nothing resizes.
     private func frame(of app: AppWindow, _ tile: CGRect, _ layout: StripLayout) -> CGRect {
         let strip = shell.strip
+        if strip.overview { return layout.arranged(tile) }
         guard let zoomed = strip.zoomed, let at = strip.tabs.firstIndex(of: app),
             let shown = strip.tabs.firstIndex(of: zoomed)
         else { return tile }
@@ -186,8 +217,27 @@ private struct DesktopTile: View {
     let action: () -> Void
 
     var body: some View {
-        OverviewTile(frame: frame) { OverviewPick(action: action) }
-            .accessibilityLabel(Route.home.title)
+        OverviewTile(frame: frame) { OverviewPick(name: "\(Route.home.title), screen 1", action: action) }
+    }
+}
+
+/// A screen's name over its windows in the overview, numbered as the top bar counts them.
+private struct ScreenName: View {
+    let page: Int
+    let frame: CGRect
+    let scale: CGFloat
+
+    var body: some View {
+        Text(page == 0 ? Route.home.title : "Screen \(page + 1)")
+            // Read at the title's size, but never taller than its band: with three rows it touched the window above.
+            .coreFont(size: min(MacTextSize.title / scale, frame.height * 0.7), weight: .semibold)
+            .foregroundStyle(GlassInk.primary)
+            .lineLimit(1)
+            .padding(.bottom, Space.s1)
+            .frame(width: frame.width, height: frame.height, alignment: .bottomLeading)
+            .offset(x: frame.minX, y: frame.minY)
+            .transition(.opacity)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -230,6 +280,8 @@ private struct OverviewTile<Content: View>: View {
 
 /// In the overview, a window (or the desktop) is one big button: hover rims it, a click goes there.
 private struct OverviewPick: View {
+    /// What VoiceOver calls the button: the window and its screen.
+    let name: String
     let action: () -> Void
     @State private var hover = false
 
@@ -243,7 +295,10 @@ private struct OverviewPick: View {
             .onTapGesture(perform: action)
             .onHover { hover = $0 }
             .animation(Motion.out(Motion.hover), value: hover)
+            .accessibilityElement()
+            .accessibilityLabel(name)
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, action)
     }
 }
 

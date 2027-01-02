@@ -70,9 +70,6 @@ struct StripLayout {
             height: size.height - TopBar.height - Self.edge)
     }
 
-    /// The strip's whole length: at least the desktop's page.
-    var length: CGFloat { max(size.width, (columnFrames.last?.maxX ?? 0) + Self.edge) }
-
     /// The overview's last tile, after the last screen: drop a window there and it gets a screen of its own.
     var newScreen: CGRect {
         CGRect(
@@ -80,37 +77,65 @@ struct StripLayout {
             height: size.height - top - Self.edge)
     }
 
-    /// The overview's zoom: the whole strip and the new-screen tile fit with room on both sides, never above 62%.
-    var overviewScale: CGFloat { min(0.62, (size.width - 96) / overviewLength) }
+    /// The overview shows every screen and the new-screen tile in a grid as near square as it goes, so it fills the
+    /// window: in one row they were a thin band across the middle.
+    private var gridColumns: Int { Int(Double(strip.pageCount + 1).squareRoot().rounded(.up)) }
+    private var gridRows: Int { (strip.pageCount + gridColumns) / gridColumns }
+    private var grid: CGSize {
+        CGSize(width: CGFloat(gridColumns) * size.width, height: CGFloat(gridRows) * size.height)
+    }
 
-    /// How far the overview moves the strip, before zooming, to centre it.
-    var overviewShift: CGFloat { (size.width - overviewLength) / 2 }
+    /// A rect in strip coordinates where the overview's grid puts its screen.
+    func arranged(_ r: CGRect) -> CGRect {
+        guard size.width > 0 else { return r }
+        let page = Int((r.midX / size.width).rounded(.down))
+        return r.offsetBy(
+            dx: CGFloat(page % gridColumns - page) * size.width, dy: CGFloat(page / gridColumns) * size.height)
+    }
 
-    private var overviewLength: CGFloat { newScreen.maxX + Self.edge }
+    /// The room above a screen's windows, as the overview places it: its name goes there.
+    func nameBand(_ page: Int) -> CGRect {
+        arranged(
+            CGRect(x: CGFloat(page) * size.width + Self.edge, y: 0, width: size.width - 2 * Self.edge, height: top))
+    }
 
-    /// A rect in strip coordinates as it shows in the view: the page in view, or in the overview the whole strip zoomed
-    /// about the view's centre (as `StripView` draws it).
+    /// The overview's zoom: the grid fits with room around it.
+    var overviewScale: CGFloat { min((size.width - 96) / grid.width, (size.height - 96) / grid.height) }
+
+    /// How far the overview moves the grid, before zooming, to centre it.
+    var overviewShift: CGSize {
+        CGSize(width: (size.width - grid.width) / 2, height: (size.height - grid.height) / 2)
+    }
+
+    /// A rect in strip coordinates as it shows in the view: the page in view, or in the overview its place in the grid,
+    /// zoomed about the view's centre (as `StripView` draws it).
     func viewRect(_ r: CGRect) -> CGRect {
         guard strip.overview else { return r.offsetBy(dx: -pageOffset, dy: 0) }
-        let s = overviewScale
+        let (s, placed, shift) = (overviewScale, arranged(r), overviewShift)
         return CGRect(
-            x: size.width / 2 + (r.minX + overviewShift - size.width / 2) * s,
-            y: size.height / 2 + (r.minY - size.height / 2) * s, width: r.width * s, height: r.height * s)
+            x: size.width / 2 + (placed.minX + shift.width - size.width / 2) * s,
+            y: size.height / 2 + (placed.minY + shift.height - size.height / 2) * s, width: r.width * s,
+            height: r.height * s)
     }
 
     /// A view point in strip coordinates: the reverse of `viewRect`.
     func stripPoint(_ p: CGPoint) -> CGPoint {
-        guard strip.overview else { return CGPoint(x: p.x + pageOffset, y: p.y) }
-        let s = overviewScale
-        return CGPoint(
-            x: (p.x - size.width / 2) / s + size.width / 2 - overviewShift,
-            y: (p.y - size.height / 2) / s + size.height / 2)
+        guard strip.overview, size.width > 0, size.height > 0 else { return CGPoint(x: p.x + pageOffset, y: p.y) }
+        let (s, shift) = (overviewScale, overviewShift)
+        let x = (p.x - size.width / 2) / s + size.width / 2 - shift.width
+        let y = (p.y - size.height / 2) / s + size.height / 2 - shift.height
+        let column = min(max(Int((x / size.width).rounded(.down)), 0), gridColumns - 1)
+        let row = min(max(Int((y / size.height).rounded(.down)), 0), gridRows - 1)
+        let page = row * gridColumns + column
+        // Held to its cell: a point in the grid's outer margin would land in another row's screen.
+        let held = min(max(x, CGFloat(column) * size.width), CGFloat(column + 1) * size.width)
+        return CGPoint(x: held + CGFloat(page - column) * size.width, y: y - CGFloat(row) * size.height)
     }
 
     /// What dropping `app` at `point` (view coordinates) would do. Over a window's middle it stacks; near a column's
     /// edge it goes in between; in the overview, over the new-screen tile, it gets a screen of its own; elsewhere
-    /// nothing, and the window floats back. Only x counts, as in the mockup: a tab dragged along the top bar lands on
-    /// the window under it.
+    /// nothing, and the window floats back. Within a screen only x counts, as in the mockup: a tab dragged along the
+    /// top bar lands on the window under it.
     func target(at point: CGPoint, dragging app: AppWindow) -> DropTarget? {
         let x = stripPoint(point).x
         if strip.overview, x >= newScreen.minX - Self.gap, x <= newScreen.maxX + Self.gap {

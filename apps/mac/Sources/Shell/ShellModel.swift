@@ -67,8 +67,14 @@ final class ShellModel {
     /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop. Every launch
     /// starts on the empty desktop: no window comes back.
     var strip = Strip() {
-        didSet { if !names.isEmpty { names = names.filter { strip.openApps.contains($0.key) } } }
+        didSet {
+            if !names.isEmpty { names = names.filter { strip.openApps.contains($0.key) } }
+            // The offer to undo a moved window ends once the windows are arranged again.
+            if let tileUndo, toast?.id == tileUndo.toast, oldValue.columns != strip.columns { toast = nil }
+        }
     }
+    /// The moved-window toast on show (`tiles`): which window was acted on and the strip its Undo puts back.
+    @ObservationIgnored var tileUndo: (toast: UUID, app: AppWindow, before: Strip)?
     /// The names given to windows (double-click a tab); a window keeps its name until it closes.
     private(set) var names: [AppWindow: String] = [:]
 
@@ -153,7 +159,7 @@ final class ShellModel {
             return
         }
         settingsOpen = false
-        strip.open(window)
+        tiles(acting: window, stays: true) { $0.open(window) }
     }
 
     /// The window `go` shows for `route`: the focused one when it is that app's, else its first open window, else its
@@ -171,7 +177,8 @@ final class ShellModel {
         settingsOpen = false
         launcherOpen = false
         openMenu = nil
-        strip.open(strip.newWindow(of: route))
+        let window = strip.newWindow(of: route)
+        tiles(acting: window, stays: true) { $0.open(window) }
     }
 
     /// ⌘,: opens Settings, or closes them when they are already in front (the overlay, or their focused window).
@@ -188,7 +195,7 @@ final class ShellModel {
     /// The overlay's "Open in a window": Settings move onto the strip this once.
     func openSettingsWindow() {
         settingsOpen = false
-        strip.open(AppWindow(.settings))
+        tiles(acting: AppWindow(.settings), stays: true) { $0.open(AppWindow(.settings)) }
     }
 
     /// The Settings window's "Show over the screen": Settings leave the strip and open as the overlay this once.
@@ -236,37 +243,22 @@ final class ShellModel {
     func focusNext(_ delta: Int) { arrange { $0.focusNext(delta) } }
 
     /// ⌘R: the focused window's next width.
-    func cycleWidth() { arrange { $0.cycleWidth() } }
+    func cycleWidth() { arrangeFocused(stays: true) { strip, _ in strip.cycleWidth() } }
 
     /// ⌃⌘← ⌃⌘→: the focused window moves to the screen before or after; past either end, to a new one.
-    func moveToScreen(_ delta: Int) {
-        guard let app = strip.focused else { return }
-        arrange { $0.moveToScreen(app, by: delta) }
-    }
+    func moveToScreen(_ delta: Int) { arrangeFocused { $0.moveToScreen($1, by: delta) } }
 
     /// ⌥⌘← ⌥⌘→: the focused window one place left or right; a stacked one steps out of its stack on that side.
-    func moveWindow(_ delta: Int) {
-        guard let app = strip.focused else { return }
-        arrange { $0.shift(app, by: delta) }
-    }
+    func moveWindow(_ delta: Int) { arrangeFocused { $0.shift($1, by: delta) } }
 
     /// ⌥⌘↓: the focused window stacks under the window beside it (left, or right for the first).
-    func stackWindow() {
-        guard let app = strip.focused else { return }
-        arrange { $0.stackBeside(app) }
-    }
+    func stackWindow() { arrangeFocused { $0.stackBeside($1) } }
 
     /// ⌥⌘↑: the focused window leaves its stack for a column of its own, just right of it.
-    func unstackWindow() {
-        guard let app = strip.focused else { return }
-        arrange { $0.unstack(app) }
-    }
+    func unstackWindow() { arrangeFocused { $0.unstack($1) } }
 
     /// ⌃⌘N: the focused window gets a screen of its own, at the end.
-    func moveToNewScreen() {
-        guard let app = strip.focused else { return }
-        arrange { $0.moveToNewScreen(app) }
-    }
+    func moveToNewScreen() { arrangeFocused { $0.moveToNewScreen($1) } }
 
     /// ⌥⇧⌘M, A, N, C: a status menu of the top bar, or closes it.
     func toggleMenu(_ menu: StatusMenu) {
@@ -371,10 +363,12 @@ final class ShellModel {
     func endDrag() {
         defer { drag = nil }
         guard let drag, let target = dropTarget else { return }
-        switch target.action {
-        case .move(let index): strip.move(drag.app, to: index)
-        case .stack(let index): strip.stack(drag.app, onto: index)
-        case .newScreen: strip.moveToNewScreen(drag.app)
+        tiles(acting: drag.app) { strip in
+            switch target.action {
+            case .move(let index): strip.move(drag.app, to: index)
+            case .stack(let index): strip.stack(drag.app, onto: index)
+            case .newScreen: strip.moveToNewScreen(drag.app)
+            }
         }
     }
 
@@ -382,6 +376,13 @@ final class ShellModel {
     private func arrange(_ change: (inout Strip) -> Void) {
         guard stripInFront else { return }
         change(&strip)
+        openMenu = nil
+    }
+
+    /// `arrange` for a command on the focused window.
+    private func arrangeFocused(stays: Bool = false, _ change: (inout Strip, AppWindow) -> Void) {
+        guard stripInFront, let app = strip.focused else { return }
+        tiles(acting: app, stays: stays) { change(&$0, app) }
         openMenu = nil
     }
 
@@ -426,7 +427,8 @@ final class ShellModel {
                 launcherOpen = false
                 openMenu = nil
                 settingsOpen = false
-                strip.open(window(for: .sessions), from: AppWindow(.projects))
+                let target = window(for: .sessions)
+                tiles(acting: target, stays: true) { $0.open(target, from: AppWindow(.projects)) }
             } else {
                 go(.sessions)
             }

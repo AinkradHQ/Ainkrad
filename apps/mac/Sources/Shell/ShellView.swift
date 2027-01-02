@@ -76,7 +76,8 @@ struct ShellView: View {
         }
         .coreAnimation(Motion.out(Motion.move), value: lock.state)
         .onChange(of: setup.visible || lock.locked, initial: true) { _, held in shell.locked = held }
-        .coreToast($shell.toast)
+        // Under the top bar: inside it, a toast sat on the tab titles.
+        .coreToast($shell.toast, top: TopBar.height)
         .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
         .background(ShellKeys(shell: shell))
     }

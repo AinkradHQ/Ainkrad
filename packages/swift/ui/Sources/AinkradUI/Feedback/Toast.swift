@@ -118,6 +118,8 @@ public struct CoreToast: View {
 
 private struct ToastHost: ViewModifier {
     @Binding var item: ToastItem?
+    /// How far below the window's top it shows: past whatever bar the window has there.
+    let top: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduce
     /// The pointer on a toast holds it open; it counts down again when the pointer leaves.
     @State private var hovering = false
@@ -141,9 +143,8 @@ private struct ToastHost: ViewModifier {
                     CoreToast(item) { self.item = nil }
                         .onHover { hovering = $0 }
                         .accessibilityFocused($toastFocused)
-                        // In the top bar's empty middle (it is 52 pt tall), so it covers no screen's title or controls; it
-                        // slides down into place, or only fades under Reduce Motion.
-                        .padding(.horizontal, Space.s4).padding(.top, Space.s2)
+                        // It slides down into place, or only fades under Reduce Motion.
+                        .padding(.horizontal, Space.s4).padding(.top, top)
                         .transition(
                             .asymmetric(
                                 insertion: .opacity.combined(with: .offset(y: coreMove(reduce, -Space.s4))),
@@ -178,8 +179,9 @@ private struct ToastHost: ViewModifier {
 }
 
 extension View {
-    /// Shows a toast at the top of the window; it leaves on its own after the item's `lifetime` (longer with an action).
-    public func coreToast(_ item: Binding<ToastItem?>) -> some View {
-        modifier(ToastHost(item: item))
+    /// Shows a toast at the top of the window, `top` points down; it leaves on its own after the item's `lifetime`
+    /// (longer with an action).
+    public func coreToast(_ item: Binding<ToastItem?>, top: CGFloat = Space.s2) -> some View {
+        modifier(ToastHost(item: item, top: top))
     }
 }

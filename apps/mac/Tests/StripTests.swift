@@ -50,6 +50,11 @@ struct StripTests {
         var alone = self.strip(.projects)
         alone.open(.sessions, from: .projects)
         #expect(alone.columns.count == 2)
+        // Three side by side: a fourth never stacks, even from a project.
+        var three = self.strip(.machines, .projects, .terminals)
+        three.open(.sessions, from: .projects)
+        #expect(three.columns.map(\.apps) == [[.machines], [.projects], [.terminals], [.sessions]])
+        #expect(three.places.map(\.page) == [1, 1, 1, 2])
     }
 
     @Test func aSecondAndThirdWindowSplitTheScreenEvenly() {
@@ -59,12 +64,12 @@ struct StripTests {
         #expect(widths(strip) == [0.33, 0.33, 0.33] && strip.pageCount == 2 && strip.focused == .machines)
     }
 
-    @Test func aFourthWindowStacksUnderTheFocusedOne() {
+    @Test func aFourthWindowTakesAScreenOfItsOwn() {
         var strip = strip(.sessions, .projects, .machines)
         strip.focus(.projects)
         strip.open(.settings)
-        #expect(strip.columns.map(\.apps) == [[.sessions], [.projects, .settings], [.machines]])
-        #expect(strip.pageCount == 2)
+        #expect(strip.columns.map(\.apps) == [[.sessions], [.projects], [.machines], [.settings]])
+        #expect(strip.places.map(\.page) == [1, 1, 1, 2] && strip.focused == .settings)
     }
 
     @Test func openingAnOpenAppOnlyFocusesIt() {
@@ -100,6 +105,7 @@ struct StripTests {
 
     @Test func closingAStackedWindowLeavesItsPartner() {
         var strip = strip(.sessions, .projects, .machines, .settings)
+        strip.stack(.settings, onto: 2)
         strip.close(.settings)
         #expect(strip.columns.map(\.apps) == [[.sessions], [.projects], [.machines]] && strip.focused == .machines)
     }
@@ -144,9 +150,50 @@ struct StripTests {
         // Full width: the other window takes a screen of its own before it.
         strip.cycleWidth()
         #expect(widths(strip) == [1, 1] && strip.places.map(\.page) == [1, 2])
-        // Narrower again, it keeps its own screen: nothing slides in from the one before.
+        // Back at the narrowest, it rejoins the screen it left.
         strip.cycleWidth()
-        #expect(widths(strip) == [1, 0.33] && strip.places.map(\.page) == [1, 2])
+        #expect(widths(strip) == [0.67, 0.33] && strip.places.map(\.page) == [1, 1])
+        strip.cycleWidth()
+        #expect(widths(strip) == [0.5, 0.5] && strip.places.map(\.page) == [1, 1])
+    }
+
+    @Test(arguments: [AppWindow.sessions, .projects, .machines])
+    func aWholeWidthCycleEndsAsItBegan(_ app: AppWindow) {
+        var strip = strip(.sessions, .projects, .machines)
+        strip.focus(app)
+        let began = strip.columns
+        for _ in Strip.widths { strip.cycleWidth() }
+        #expect(strip.columns == began && strip.focused == app)
+    }
+
+    @Test func theLastWindowGrowingKeepsItsNearestNeighbour() {
+        var strip = strip(.sessions, .projects, .machines)
+        strip.cycleWidth()
+        #expect(widths(strip) == [1, 0.5, 0.5] && strip.places.map(\.page) == [1, 2, 2])
+    }
+
+    @Test func aMoveThatPushesAWindowOffSaysSoEvenWhenItLandsAlone() {
+        var strip = strip(.sessions, .projects, .machines, .settings)
+        let before = strip
+        strip.shift(.settings, by: -1)
+        #expect(strip.pushed(from: before, acting: .settings, stays: false) == [.machines])
+    }
+
+    @Test func aMoveReportsTheWindowsItKnocksOnFromLaterScreens() {
+        var strip = strip(.sessions, .projects, .machines, .terminals, .hosts, .lore)
+        let before = strip
+        strip.move(.terminals, to: 0)
+        #expect(strip.pushed(from: before, acting: .terminals, stays: false) == [.machines, .lore])
+    }
+
+    @Test func undoKeepsFullScreenOnAWindowThatStaysOnItsScreen() {
+        let before = strip(.sessions, .projects, .machines)
+        var strip = before
+        strip.open(.settings)
+        strip.focus(.sessions)
+        strip.toggleZoom()
+        strip.restore(from: before)
+        #expect(strip.zoomed == .sessions && strip.focused == .sessions && !strip.openApps.contains(.settings))
     }
 
     @Test func aWidthChangeLeavesTheOtherScreensAlone() {
@@ -169,10 +216,28 @@ struct StripTests {
         #expect(widths(strip) == [0.5, 0.5, 1] && strip.places.map(\.page) == [1, 1, 2])
     }
 
+    @Test func aWiderWindowKeepsAsManyNeighboursAsFit() {
+        var strip = strip(.sessions, .projects, .machines)
+        strip.focus(.sessions)
+        let before = strip
+        strip.cycleWidth()
+        #expect(widths(strip) == [0.5, 0.5, 1] && strip.places.map(\.page) == [1, 1, 2])
+        #expect(strip.pushed(from: before, acting: .sessions, stays: true) == [.machines])
+    }
+
+    @Test func takingAWindowOutOfAStackSaysWhichOneItPushedOff() {
+        var strip = strip(.sessions, .projects, .machines, .settings)
+        strip.stack(.settings, onto: 1)
+        let before = strip
+        strip.unstack(.settings)
+        #expect(strip.pushed(from: before, acting: .settings, stays: false) == [.machines])
+    }
+
     @Test func arrowsReachTheWindowsOfAStack() {
         var strip = strip(.sessions, .projects, .machines)
         strip.focus(.projects)
         strip.open(.settings)
+        strip.stack(.settings, onto: 1)
         strip.focus(.projects)
         strip.focusNext(1)
         #expect(strip.focused == .settings)
@@ -239,6 +304,7 @@ struct StripTests {
 
     @Test func aMovedWindowThatWouldBeTooNarrowKeepsItsWidth() {
         var strip = strip(.sessions, .projects, .machines, .settings)
+        strip.stack(.settings, onto: 2)
         strip.move(.settings, to: 3)
         #expect(strip.columns.map(\.apps) == [[.sessions], [.projects], [.machines], [.settings]])
         let third = 1.0 / 3
@@ -290,6 +356,8 @@ struct StripLayoutTests {
     private func layout(_ apps: AppWindow...) -> StripLayout {
         var strip = Strip()
         for app in apps { strip.open(app) }
+        // The fourth goes under the third, for the tests of a stack.
+        if apps.count == 4 { strip.stack(apps[3], onto: 2) }
         return StripLayout(size: size, strip: strip)
     }
 
@@ -329,10 +397,24 @@ struct StripLayoutTests {
         #expect(abs(back.x - layout.newScreen.minX) < 0.001 && abs(back.y - layout.newScreen.minY) < 0.001)
     }
 
-    @Test func theOverviewFitsTheWholeStrip() {
-        let layout = layout(.sessions, .projects, .machines)
-        #expect(abs(layout.length - 2 * 1440) < 0.001)
-        #expect(layout.length * layout.overviewScale < 1440 - 95)
+    @Test func aDropInTheOverviewsMarginLandsOnNoOtherRow() {
+        var strip = Strip()
+        for app: AppWindow in [.sessions, .projects, .machines] { strip.open(app) }
+        strip.toggleOverview()
+        let layout = StripLayout(size: size, strip: strip)
+        let row = layout.viewRect(layout.desktop).midY
+        #expect(layout.target(at: CGPoint(x: 1430, y: row), dragging: .sessions) == nil)
+    }
+
+    @Test func theOverviewFillsTheWindowWithEveryScreen() {
+        var strip = Strip()
+        for app: AppWindow in [.sessions, .projects, .machines] { strip.open(app) }
+        strip.toggleOverview()
+        let layout = StripLayout(size: size, strip: strip)
+        let tiles = (layout.windows.map(\.frame) + [layout.desktop, layout.newScreen]).map(layout.viewRect)
+        let all = tiles.dropFirst().reduce(tiles[0]) { $0.union($1) }
+        #expect(CGRect(origin: .zero, size: size).contains(all))
+        #expect(all.width > size.width * 0.8 && all.height > size.height * 0.8)
     }
 }
 

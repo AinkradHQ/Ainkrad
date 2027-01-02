@@ -84,6 +84,77 @@ struct ShellModelTests {
         #expect(shell.strip.columns.map(\.apps) == [[.sessions, .projects]])
     }
 
+    private func undo(_ shell: ShellModel) {
+        guard case .undo(let run) = shell.toast?.action else { return }
+        run()
+    }
+
+    @Test func aFourthWindowSaysItMovedAndUndoTakesItBack() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        #expect(shell.toast == nil)
+        shell.go(.brain)
+        #expect(shell.toast?.message == "Brain moved to screen 3")
+        undo(shell)
+        #expect(shell.strip.tabs == [.sessions, .projects, .machines] && !shell.strip.openApps.contains(.brain))
+    }
+
+    @Test func undoAfterTwoWidthStepsPutsTheNeighbourBack() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.focusWindow(.sessions)
+        let before = shell.strip.columns
+        shell.cycleWidth()
+        shell.cycleWidth()
+        #expect(shell.toast?.message == "Machines moved to screen 3")
+        undo(shell)
+        #expect(shell.strip.columns == before)
+    }
+
+    @Test func theToastNamesTheWindowThatChangedScreen() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.cycleWidth()
+        shell.cycleWidth()
+        #expect(shell.toast?.message == "Projects moved to screen 3")
+    }
+
+    @Test func changingANewWindowsWidthNeverOffersToCloseIt() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.go(.brain)
+        shell.cycleWidth()
+        #expect(shell.toast == nil && shell.strip.openApps.contains(.brain))
+    }
+
+    @Test func undoLeavesTheOverviewOpen() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.go(.brain)
+        shell.toggleOverview()
+        undo(shell)
+        #expect(shell.strip.overview && !shell.strip.openApps.contains(.brain))
+    }
+
+    @Test func arrangingAgainEndsTheOfferToUndo() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.go(.brain)
+        shell.close(.sessions)
+        #expect(shell.toast == nil)
+    }
+
     @Test func aTabInFullScreenSwapsTheFullScreenWindow() {
         let shell = ShellModel(defaults: Scratch().defaults)
         shell.go(.sessions)
