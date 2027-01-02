@@ -389,12 +389,13 @@ final class ShellModel {
     func perform(_ action: ShellAction) {
         launcherOpen = false
         switch action {
-        case .newSession:
-            // AI Sessions picks this up and shows its start screen with the cursor in the box.
+        case .newSession, .newSessionAdvanced:
+            // AI Sessions picks this up and shows its start screen with the cursor in the box. The advanced item
+            // opens it too: the start screen is where every choice is (project, branch, machine, agent, account,
+            // mode, model), and the item answered "isn't built yet" (2027-01-01 walk).
             newSessionRequest += 1
             newSessionWindow = window(for: .sessions)
             go(.sessions)
-        case .newSessionAdvanced: say("New AI Session (advanced) isn't built yet")
         case .addMachine:
             addMachineRequest += 1
             go(.machines)
