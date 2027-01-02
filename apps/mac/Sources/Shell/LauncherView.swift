@@ -85,10 +85,8 @@ private struct LauncherPanel: View {
         }
         .frame(width: 640)
         .coreFrame(radius: Radius.pane + Space.s1)
-        .onAppear {
-            typing = true
-            pickFirst(rows)
-        }
+        .onAppear { pickFirst(rows) }
+        .coreTypesOnAppear($typing)
         .onChange(of: query) { pickFirst(self.rows) }
         .coreEscape {
             shell.launcherOpen = false

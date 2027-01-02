@@ -121,7 +121,7 @@ private struct LorePalettePanel: View {
             .frame(height: Space.s8 + Space.s1)
         }
         .coreIsland(radius: Radius.pane)
-        .onAppear { typing = true }
+        .coreTypesOnAppear($typing)
         .onChange(of: query) { selected = 0 }
         .onChange(of: model.paletteHits.map(\.id)) { selected = 0 }
         .accessibilityElement(children: .contain)

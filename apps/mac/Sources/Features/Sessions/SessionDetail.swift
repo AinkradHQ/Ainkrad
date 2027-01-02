@@ -409,12 +409,8 @@ private struct TitleField: View {
             .frame(height: MacSize.controlSm)
             .coreFieldSurface(focused: focused)
             .onAppear { text = session.title }
-            // Once the menu that asked has closed: asked for while it closed, the field got no cursor (2027-01-01
-            // walk). A Mac text field selects its words as it takes the cursor.
-            .task {
-                try? await Task.sleep(for: .milliseconds(80))
-                focused = true
-            }
+            // A Mac text field selects its words as it takes the cursor.
+            .coreTypesOnAppear($focused)
             .onSubmit { Task { await model.rename(session.id, to: text) } }
             .onExitCommand { model.renaming = nil }
             .onChange(of: focused) { _, now in if !now { model.renaming = nil } }
