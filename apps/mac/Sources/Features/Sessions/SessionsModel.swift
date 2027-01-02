@@ -78,6 +78,8 @@ final class SessionsModel {
     }
     /// Each session's changes against its base, as the machine last reported them.
     private(set) var changes: [String: Changes] = [:]
+    /// Bumped by each message you send: the thread goes to it, wherever you were reading.
+    private(set) var sends = 0
     /// A start or a send is on its way to Core.
     private(set) var sending = false
     /// Why the last start or send failed, shown over the box until the next try.
@@ -190,6 +192,7 @@ final class SessionsModel {
         let (text, pasted) = Attachment.words(
             raw.trimmingCharacters(in: .whitespacesAndNewlines), pasted: pasted, with: attached)
         guard !text.isEmpty else { return }
+        sends += 1
         let names = attached.map(\.name)
         var message = PendingMessage(text: text, attachments: attached, names: names, pasted: pasted)
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {

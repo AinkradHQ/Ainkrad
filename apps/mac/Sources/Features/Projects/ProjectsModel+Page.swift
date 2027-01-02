@@ -159,9 +159,9 @@ extension ProjectsModel {
 
     // MARK: Starting from here
 
-    /// Why an AI Session can't start in the project now, or nil when it can.
-    func startBlocker(_ project: Project) -> String? {
-        let draft = SessionDraft(project: project.id, preset: .stored(defaults))
+    /// Why an AI Session can't start in the project now, with what was `picked` beside the box, or nil when it can.
+    func startBlocker(_ project: Project, picked: SessionDraft? = nil) -> String? {
+        let draft = picked ?? SessionDraft(project: project.id, preset: .stored(defaults))
         guard let runner = draft.runner(in: stores) else { return "Add a machine first: AI Sessions run on one." }
         guard runner.online else { return "\(runner.name) is offline. AI Sessions can start once it's back." }
         // Short: the header's field is narrow, and Open Machines beside it says what to do.
@@ -177,10 +177,14 @@ extension ProjectsModel {
     /// Starts an AI Session in the project, focused where it was started from, and shows it in Overview's Now, where it
     /// is highlighted for a moment. The toast opens it, or takes it back (stops and archives it); a caller that says
     /// its own words (Pulse) passes `toast: false`. The session when it started.
+    /// `picked` holds what was chosen beside the box (agent, mode, machine); without one, Settings' defaults.
     @discardableResult
-    func start(_ prompt: String, focus: StartFocus, in project: Project, toast: Bool = true) async -> Session? {
+    func start(
+        _ prompt: String, focus: StartFocus, in project: Project, picked: SessionDraft? = nil, toast: Bool = true
+    ) async -> Session? {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let draft = SessionDraft(project: project.id, preset: .stored(defaults))
+        var draft = picked ?? SessionDraft(preset: .stored(defaults))
+        draft.project = project.id
         guard !text.isEmpty, !starting, let core, let agent = draft.agent(in: stores) else { return nil }
         starting = true
         defer { starting = false }

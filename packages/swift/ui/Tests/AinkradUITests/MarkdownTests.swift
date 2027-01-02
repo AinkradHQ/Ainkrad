@@ -51,6 +51,16 @@ struct MarkdownTests {
                 .quote("Note"),
             ])
     }
+
+    @Test func aTableAsksForRoomToReadItsColumns() {
+        let long = String(repeating: "word ", count: 40)
+        let short = MarkdownBlock.tableWidth(header: ["a", "b"], rows: [["1", "2"]])
+        let noted = MarkdownBlock.tableWidth(header: ["a", "Note"], rows: [["1", long], ["2"]])
+        // A short table fits anywhere; a long note keeps a readable column, and no more than that.
+        #expect(short < 100)
+        #expect(noted > 240 && noted < 320)
+        #expect(MarkdownBlock.tableWidth(header: [], rows: []) < 100)
+    }
 }
 
 /// Diffs show what changed, with a little context, from text pairs or a git patch.

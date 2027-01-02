@@ -169,7 +169,8 @@ private struct SessionHeader: View {
             ) {
                 model.togglePanel()
             }
-            CoreDropdown(items: SessionActions.items(session, model)) {
+            // Commands, not a list to search, however many apply.
+            CoreDropdown(items: SessionActions.items(session, model), searchable: false) {
                 Image(systemName: "ellipsis").coreFont(size: MacTextSize.body, weight: .medium)
                     .foregroundStyle(GlassInk.secondary)
                     .frame(width: MacSize.controlMd, height: MacSize.controlMd)
@@ -403,8 +404,15 @@ private struct TitleField: View {
             .coreFont(size: MacTextSize.title, weight: .semibold)
             .foregroundStyle(GlassInk.primary)
             .focused($focused)
-            .onAppear {
-                text = session.title
+            // A field's surface, so it shows that the title can be typed in now.
+            .padding(.horizontal, Space.s2)
+            .frame(height: MacSize.controlSm)
+            .coreFieldSurface(focused: focused)
+            .onAppear { text = session.title }
+            // Once the menu that asked has closed: asked for while it closed, the field got no cursor (2027-01-01
+            // walk). A Mac text field selects its words as it takes the cursor.
+            .task {
+                try? await Task.sleep(for: .milliseconds(80))
                 focused = true
             }
             .onSubmit { Task { await model.rename(session.id, to: text) } }

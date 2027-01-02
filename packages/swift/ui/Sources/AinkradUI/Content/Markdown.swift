@@ -144,6 +144,9 @@ private let lineGap: CGFloat = 3
 private let itemGap: CGFloat = Space.s1 + 2
 /// The bar at a quote's left edge.
 private let quoteBar: CGFloat = 3
+/// About one character of body text, and the most a table's column asks for before it wraps.
+private let characterWidth: CGFloat = 7
+private let columnWidth: CGFloat = 240
 
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
@@ -178,21 +181,28 @@ private struct MarkdownBlockView: View {
         case .code(_, let code):
             CodeBlock(code: code)
         case .table(let header, let rows):
-            Grid(alignment: .leading, horizontalSpacing: Space.s4, verticalSpacing: Space.s2) {
-                GridRow {
-                    ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                        inline(cell).coreFont(size: MacTextSize.detail, weight: .semibold)
-                            .foregroundStyle(GlassInk.secondary)
-                    }
-                }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+            // Wider than its place, it scrolls sideways: squeezed, a sentence ran down a column eight characters wide
+            // (2027-01-01 walk).
+            let least = MarkdownBlock.tableWidth(header: header, rows: rows)
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: Space.s4, verticalSpacing: Space.s2) {
                     GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in inline(cell) }
+                        ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                            inline(cell).coreFont(size: MacTextSize.detail, weight: .semibold)
+                                .foregroundStyle(GlassInk.secondary)
+                        }
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in inline(cell) }
+                        }
                     }
                 }
+                .padding(Space.s3)
+                .coreWell(radius: Radius.control)
+                .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in max(width, least) }
             }
-            .padding(Space.s3)
-            .coreWell(radius: Radius.control)
+            .scrollIndicators(.visible)
         case .rule:
             Color.clear.frame(height: Space.s2)
         }
@@ -203,6 +213,19 @@ private struct MarkdownBlockView: View {
 }
 
 extension MarkdownBlock {
+    /// The narrowest a table is drawn before it scrolls: each column as wide as its longest cell, a long one no less
+    /// than a readable line.
+    // ponytail: guessed from the character count, measure the cells if a table still squeezes.
+    static func tableWidth(header: [String], rows: [[String]]) -> CGFloat {
+        let all = [header] + rows
+        let columns = all.map(\.count).max() ?? 0
+        let widths = (0..<columns).map { column in
+            let longest = all.compactMap { $0.indices.contains(column) ? $0[column].count : nil }.max() ?? 0
+            return min(CGFloat(longest) * characterWidth, columnWidth)
+        }
+        return widths.reduce(0, +) + CGFloat(max(columns - 1, 0)) * Space.s4 + Space.s3 * 2
+    }
+
     /// The parsed line. A link to a file (an agent's `[README.md](file:///…)` or a bare path) opens nothing here,
     /// so it reads as `code`, like the paths around it.
     static func inlineText(_ text: String) -> AttributedString {
@@ -229,7 +252,8 @@ private struct CodeBlock: View {
             Text(code).coreFont(size: MacTextSize.detail, design: .monospaced).foregroundStyle(GlassInk.primary)
                 .padding(Space.s3)
         }
-        .scrollIndicators(.never)
+        // Shown, so a line that runs on says it can be scrolled to (2027-01-01 walk).
+        .scrollIndicators(.visible)
         .frame(maxWidth: .infinity, alignment: .leading)
         .coreWell(radius: Radius.control)
         .overlay(alignment: .topTrailing) {

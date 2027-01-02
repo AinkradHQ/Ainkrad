@@ -2,8 +2,7 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
-/// Advanced: the `ainkrad` command (with the first release), logs and diagnostics, and resets (the mockup's
-/// `advancedHTML`).
+/// Advanced: logs and diagnostics, and resets (the mockup's `advancedHTML`).
 struct AdvancedSettings: View {
     @Environment(ShellModel.self) private var shell
     @Environment(SettingsModel.self) private var model
@@ -20,27 +19,7 @@ struct AdvancedSettings: View {
 
     var body: some View {
         VStack(spacing: Space.s4) {
-            GlassSection("Command line", sub: "Ainkrad in Terminal", symbol: "terminal", hue: .accent, index: 0) {
-                CorePreviewSplit {
-                    CoreSettingLine(
-                        "Install the ainkrad command",
-                        sub: "Links it into /usr/local/bin. Not available yet."
-                    ) {
-                        Button("Install…") {
-                            shell.toast = ToastItem("Installing the ainkrad command isn't available yet", kind: .info)
-                        }
-                        .buttonStyle(CoreButtonStyle(.secondary))
-                    }
-                    CoreCommand("ainkrad status", layout: .scrolls).padding(.top, Space.s1)
-                } preview: {
-                    TerminalPreview(
-                        lines: TerminalPreview.answer(
-                            core: shell.coreName, link: shell.link.label, runners: model.stores.runners.records,
-                            sessions: model.stores.sessions.records))
-                }
-            }
-            .settingsCard("command")
-            GlassSection("Logs and diagnostics", sub: "For a bug report", symbol: "doc.text", hue: .accent, index: 1) {
+            GlassSection("Logs and diagnostics", sub: "For a bug report", symbol: "doc.text", hue: .accent, index: 0) {
                 CorePreviewSplit {
                     CoreSettingLine("Log folder") {
                         Text(verbatim: Diagnostics.logFolderShown).coreFont(
@@ -76,7 +55,7 @@ struct AdvancedSettings: View {
                 }
             }
             .settingsCard("logs")
-            GlassSection("Reset", sub: "Start a part over", symbol: "arrow.counterclockwise", hue: .accent, index: 2) {
+            GlassSection("Reset", sub: "Start a part over", symbol: "arrow.counterclockwise", hue: .accent, index: 1) {
                 CorePreviewSplit {
                     CoreSettingLine("Window layout", sub: "Where windows sit on the strip and their sizes") {
                         Button("Reset Window Layout", action: resetLayout).buttonStyle(CoreButtonStyle(.secondary))

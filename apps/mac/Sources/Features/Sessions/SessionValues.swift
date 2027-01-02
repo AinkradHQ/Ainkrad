@@ -65,11 +65,30 @@ extension Session {
     func usageLine(cost withCost: Bool) -> String? {
         let tokens = usage.input + usage.output
         guard tokens > 0 else { return nil }
-        let count =
-            tokens >= 1000
-            ? "\((Double(tokens) / 1000).formatted(.number.precision(.fractionLength(1))))k" : "\(tokens)"
+        let count = Self.count(tokens)
         let cost = withCost ? usage.costUsd.map { " · " + $0.formatted(.currency(code: "USD")) } ?? "" : ""
         return "\(count) tokens\(cost)"
+    }
+
+    /// The Usage tab's one count, the same a row says, and a sentence on what it is made of; nil before a turn ended.
+    /// Three raw counts meant little to a person (2027-01-01 walk).
+    var tokenWords: (total: String, note: String)? {
+        guard usage.input + usage.output > 0 else { return nil }
+        let cached = usage.cached ?? 0
+        let note =
+            cached > 0
+            ? "Plus \(Self.count(cached)) through the prompt cache, mostly re-read at a lower price."
+            : "\(Self.count(usage.input)) read, \(Self.count(usage.output)) written."
+        return (Self.count(usage.input + usage.output), note)
+    }
+
+    /// "63", "18.1k", "2.2M".
+    private static func count(_ tokens: Int) -> String {
+        guard tokens >= 1000 else { return "\(tokens)" }
+        // From here "k" would round up to "1,000.0k".
+        let million = tokens >= 999_950
+        let value = Double(tokens) / (million ? 1_000_000 : 1000)
+        return value.formatted(.number.precision(.fractionLength(1))) + (million ? "M" : "k")
     }
 
     /// Core takes a new message now: it waits for one, or was interrupted.

@@ -273,9 +273,10 @@ private struct ProjectHeader: View {
     }
 }
 
-/// "Start an AI Session here…" (the mockup's `Here()`): the focus as a chip, the task, Return starts. In the header the
-/// chip is a menu of the project and each repo; under a row it names that branch or pull request, and Escape closes it.
-/// When the machine is offline or has no agent, the field is off and says why.
+/// "Start an AI Session here…" (the mockup's `Here()`): the focus as a chip, the task, Return starts. The box grows
+/// with the task, and once there is one it shows the agent, mode and machine under it. In the header the chip is a menu
+/// of the project and each repo; under a row it names that branch or pull request, and Escape closes it. When the
+/// machine is offline or has no agent, the field is off and says why.
 struct HereField: View {
     let project: Project
     /// The header's field: its focus comes from the page and its chip is a menu.
@@ -288,12 +289,39 @@ struct HereField: View {
     @Environment(ProjectsModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @State private var text = ""
+    @State private var draft = SessionDraft()
     @FocusState private var typing: Bool
 
     var body: some View {
-        let focus = self.focus ?? model.page.focus
         let blocker = model.startBlocker(project)
-        HStack(spacing: Space.s2) {
+        VStack(alignment: .leading, spacing: 0) {
+            line(blocker)
+                .frame(minHeight: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg + Space.s1)
+            if !text.isEmpty {
+                CoreFlow(spacing: Space.s1, lineSpacing: Space.s1) {
+                    AgentPicker(draft: $draft, stores: model.stores)
+                    ModePicker(draft: $draft, stores: model.stores)
+                    MachinePicker(draft: $draft, stores: model.stores)
+                }
+                .lineLimit(1)
+                .padding(.bottom, Space.s1)
+            }
+        }
+        .padding(.horizontal, Space.s2)
+        .background(GlassInk.well, in: coreShape(Radius.control))
+        .help(blocker ?? "")
+        .onAppear {
+            draft.preset = .stored(model.defaults)
+            if close != nil || big { typing = true }
+        }
+        // Read again as a task begins: a default changed in Settings since the box appeared counts.
+        .onChange(of: text.isEmpty) { _, empty in if !empty { draft.preset = .stored(model.defaults) } }
+        .onChange(of: model.page.focusRequest) { if header { typing = true } }
+    }
+
+    private func line(_ blocker: String?) -> some View {
+        let focus = self.focus ?? model.page.focus
+        return HStack(spacing: Space.s2) {
             if header && project.repoList.count > 1 {
                 CoreDropdown(items: focusItems(focus)) { FocusChip(focus: focus, project: project, menu: true) }
                     .help("Pick what the AI Session is about. It still gets every repo.")
@@ -301,7 +329,10 @@ struct HereField: View {
             } else {
                 FocusChip(focus: focus, project: project, menu: false)
             }
-            TextField(blocker ?? placeholder ?? focus.placeholder, text: $text)
+            // Wraps and grows: one line showed the first eight words of a long task (2027-01-01 walk).
+            TextField(blocker ?? placeholder ?? focus.placeholder, text: $text, axis: .vertical)
+                .lineLimit(1...6)
+                .padding(.vertical, Space.s1)
                 .textFieldStyle(.plain)
                 .coreFont(size: MacTextSize.body)
                 .focused($typing)
@@ -323,27 +354,25 @@ struct HereField: View {
                     .help("Open Machines to add a machine or install an agent")
             }
             if !text.isEmpty {
+                let reason = model.startBlocker(project, picked: draft)
                 Button(model.starting ? "Starting…" : "Start") { start() }
                     .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.starting))
                     .environment(\.coreKeycap, "⏎")
                     .fixedSize()
-                    .help("Start the AI Session (Return)")
+                    .disabled(reason != nil)
+                    .help(reason ?? "Start the AI Session (Return)")
             }
         }
-        .padding(.horizontal, Space.s2)
-        .frame(height: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg + Space.s1)
-        .background(GlassInk.well, in: coreShape(Radius.control))
-        .help(blocker ?? "")
-        .onAppear { if close != nil || big { typing = true } }
-        .onChange(of: model.page.focusRequest) { if header { typing = true } }
     }
 
     private func start() {
         let prompt = text
         let focus = self.focus ?? model.page.focus
         Task {
-            if await model.start(prompt, focus: focus, in: project) != nil {
+            if await model.start(prompt, focus: focus, in: project, picked: draft) != nil {
                 text = ""
+                // The picks were for that one; the next starts as Settings say.
+                draft = SessionDraft(preset: .stored(model.defaults))
                 // The header's repo focus was for this one AI Session; the next starts from the whole project again.
                 if self.focus == nil { model.page.focus = .project }
                 close?()

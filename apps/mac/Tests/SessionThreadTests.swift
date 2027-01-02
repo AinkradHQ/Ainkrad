@@ -20,6 +20,35 @@ struct SessionThreadTests {
         return SessionTimeline(rows: decoded)
     }
 
+    @Test func theLastAnswerIsWhatCopyTakes() throws {
+        let first = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"First."}}"#
+        let last = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"All **done**."}}"#
+        let items = try timeline([
+            (0, "user", #"{"text":"Go"}"#), (1, "acp", first), (2, "user", #"{"text":"Again"}"#), (3, "acp", last),
+            (4, "user", #"{"text":"Thanks"}"#),
+        ])
+        .items
+        #expect(SessionActions.lastAnswer(items) == "All **done**.")
+        #expect(SessionActions.lastAnswer([]) == nil)
+    }
+
+    @Test func usageReadsAsOneCountAndASentence() {
+        func session(input: Int, output: Int, cached: Int?) -> Session {
+            let at = Date(timeIntervalSince1970: 1_797_087_600)
+            return Session(
+                id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: .waiting,
+                branch: nil, branches: [], mode: nil, pendingAsk: nil,
+                usage: .init(input: input, output: output, cached: cached, costUsd: nil), error: nil, archived: false,
+                createdAt: at, updatedAt: at)
+        }
+        let words = session(input: 63, output: 18_044, cached: 2_171_890).tokenWords
+        #expect(words?.total == "18.1k")
+        #expect(words?.note == "Plus 2.2M through the prompt cache, mostly re-read at a lower price.")
+        #expect(session(input: 63, output: 12, cached: nil).tokenWords?.note == "63 read, 12 written.")
+        #expect(session(input: 0, output: 0, cached: nil).tokenWords == nil)
+        #expect(session(input: 999_999, output: 0, cached: nil).tokenWords?.total == "1.0M")
+    }
+
     @Test func aLineOfTheHistoryIsFoundInTheBlockThatHoldsIt() throws {
         let read =
             #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a.ts","kind":"read","status":"completed"}"#

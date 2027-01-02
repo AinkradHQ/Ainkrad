@@ -41,14 +41,19 @@ struct SessionPanel: View {
                 Spacer(minLength: 0)
                 CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
             }
-            switch tab {
-            // A terminal scrolls itself.
-            case .terminal: SessionTerminalTab(session: session)
-            case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits(in: session.id) ?? []) }
-            case .plan: scrolled { PlanTab(plan: SessionPlan(timeline)) }
-            case .files: scrolled { FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id)) }
-            case .usage: scrolled { UsageTab(session: session, timeline: timeline) }
+            // No crossfade between tabs: the old one's text showed through the new one (2027-01-01 walk).
+            Group {
+                switch tab {
+                // A terminal scrolls itself.
+                case .terminal: SessionTerminalTab(session: session)
+                case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits(in: session.id) ?? []) }
+                case .plan: scrolled { PlanTab(plan: SessionPlan(timeline)) }
+                case .files:
+                    scrolled { FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id)) }
+                case .usage: scrolled { UsageTab(session: session, timeline: timeline) }
+                }
             }
+            .transition(.identity)
         }
         .padding(Space.s3)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -271,14 +276,13 @@ private struct UsageTab: View {
             }
             if let effort = timeline?.setting("thought_level")?.current?.name { Row(title: "Effort", value: effort) }
             // The agent reports its tokens when a turn ends: before that there is no count, and "0" would be a wrong one.
-            if session.usage.input + session.usage.output > 0 {
-                Row(title: "Tokens in", value: session.usage.input.formatted())
-                Row(title: "Tokens out", value: session.usage.output.formatted())
+            if let words = session.tokenWords {
+                VStack(alignment: .leading, spacing: Space.s1) {
+                    Row(title: "Tokens", value: words.total)
+                    Text(words.note).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                }
             } else {
                 Row(title: "Tokens", value: "Counted when a turn ends")
-            }
-            if let cached = session.usage.cached, cached > 0 {
-                Row(title: "Tokens from cache", value: cached.formatted())
             }
             if let cost = session.usage.costUsd ?? timeline?.usage?.cost {
                 if model.stores.onPlan(session) {

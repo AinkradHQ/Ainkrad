@@ -67,6 +67,44 @@ struct ProjectActionsTests {
         #expect(model.page.done.first?.undo == .takeBack(session: "b", restoring: "a"))
     }
 
+    /// What was picked beside the project's start box wins over Settings; the project is always the page's.
+    @Test func thePicksBesideTheBoxStartTheSession() async throws {
+        let core = FakeCore([
+            "/sessions": [
+                .json(
+                    201,
+                    #"{"id":"n","project_id":"p1","runner_id":"r2","agent":"codex","title":"Task","state":"starting","branch":null,"mode":null,"usage":{"input":0,"output":0},"archived":false,"created_at":"2027-01-01T00:00:00Z","updated_at":"2027-01-01T00:00:00Z"}"#
+                )
+            ]
+        ])
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let scratch = Scratch()
+        scratch.defaults.set("claude", forKey: Prefs.agent.key)
+        scratch.defaults.set("r1", forKey: Prefs.sessionMachine.key)
+        let model = ProjectsModel(stores: CoreStores(), defaults: scratch.defaults) { connection }
+        model.stores.runners.load(
+            ["r1", "r2"].map { id in
+                Runner(
+                    id: id, name: id, platform: "x", online: true,
+                    agents: [
+                        .init(id: "claude", name: "Claude", ready: true),
+                        .init(id: "codex", name: "Codex", ready: true),
+                    ], version: nil, lastSeenAt: nil)
+            })
+        var picked = SessionDraft(preset: .stored(scratch.defaults))
+        (picked.project, picked.agent, picked.runner, picked.mode) = ("elsewhere", "codex", "r2", "plan")
+        let project = Project(id: "p1", name: "Atlas", repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at)
+        let session = await model.start("Task", focus: .project, in: project, picked: picked, toast: false)
+        #expect(session?.id == "n")
+        let data = try #require(await core.bodies["/sessions"])
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(body?["project_id"] as? String == "p1")
+        #expect(body?["agent"] as? String == "codex")
+        #expect(body?["runner_id"] as? String == "r2")
+        #expect(body?["mode"] as? String == "plan")
+    }
+
     @Test func aToastsUndoLeavesAnotherProjectsDoneRowAlone() {
         let (model, box) = model()
         model.open = "p1"

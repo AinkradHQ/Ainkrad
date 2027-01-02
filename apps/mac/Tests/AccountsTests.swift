@@ -100,12 +100,9 @@ struct AccountsTests {
         #expect(Plural.of(1, "machine") == "1 machine" && Plural.of(2, "account") == "2 accounts")
     }
 
-    @Test func theTerminalAndLogUseRealFacts() {
+    @Test func theLogUsesRealFacts() {
         let runner = Runner(
             id: "a", name: "studio-mac", platform: "x", online: true, agents: [], version: nil, lastSeenAt: now)
-        #expect(
-            TerminalPreview.answer(core: "river-core", link: "Connected", runners: [runner], sessions: [])
-                == ["river-core · connected", "1 machine · 0 working"])
         let lines = LogPreview.lines(runners: [runner], sessions: [])
         #expect(lines.count == 1 && lines[0].text == "studio-mac online")
         #expect(!LogPreview.lines(runners: [], sessions: []).isEmpty)

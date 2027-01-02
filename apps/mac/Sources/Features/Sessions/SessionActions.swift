@@ -11,7 +11,7 @@ enum SessionActions {
             + elsewhere(session, model) + keeping(session, model)
     }
 
-    /// Stop, Review Changes, Rename… and Copy Branch Name.
+    /// Stop, Review Changes, Copy Last Answer, Open Terminal, Rename… and Copy Branch Name.
     private static func work(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
         var items: [CoreDropdownItem] = []
         // Waiting for an answer is still its turn: Stop ends it without answering.
@@ -25,6 +25,19 @@ enum SessionActions {
                     model.open(.changes)
                 })
         }
+        // Once its conversation is loaded.
+        if let answer = lastAnswer(model.stores.histories[session.id]?.items ?? []) {
+            items.append(
+                CoreDropdownItem("Copy Last Answer", symbol: "doc.on.doc") {
+                    CoreClipboard.copy(answer)
+                    model.showToast(ToastItem("Copied its last answer"))
+                })
+        }
+        items.append(
+            CoreDropdownItem("Open Terminal", symbol: "terminal") {
+                model.selection = session.id
+                model.open(.terminal)
+            })
         items.append(
             CoreDropdownItem("Rename…", symbol: "pencil") {
                 model.selection = session.id
@@ -35,6 +48,16 @@ enum SessionActions {
                 CoreDropdownItem("Copy Branch Name", symbol: "arrow.triangle.branch") { CoreClipboard.copy(branch) })
         }
         return items
+    }
+
+    /// What it said last, as written (Markdown); nil before it answered.
+    static func lastAnswer(_ items: [SessionTimeline.Item]) -> String? {
+        for item in items.reversed() {
+            guard case .message(let message) = item.content else { continue }
+            let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        return nil
     }
 
     /// The pull request of the branch it is on: open it, view it and push to it, and rename the branch before it opens.

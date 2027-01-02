@@ -54,7 +54,7 @@ enum SettingsPage: String, CaseIterable, Sendable {
         case .brain: "The model that words what Ainkrad proposes to remember"
         case .decisions: "The day’s limits for decision models, and what Away answers"
         case .logins: "One login for every machine"
-        case .advanced: "The command line, logs and resets"
+        case .advanced: "Logs and resets"
         }
     }
 

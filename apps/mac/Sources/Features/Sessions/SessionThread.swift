@@ -40,6 +40,7 @@ private struct ThreadScroll: View {
 
     var body: some View {
         ScrollViewReader { proxy in
+            let waiting = model.waiting(session.id)
             ScrollView {
                 // A plain stack: a lazy one guessed row heights (1756 to 7148 pt for one thread) and a restored session
                 // opened on rows it never built, blank until "Jump to latest" (2026-12-27 live pass). Only the newest
@@ -61,7 +62,6 @@ private struct ThreadScroll: View {
                                     .animation(Motion.out(Motion.move), value: marked)
                             }
                     }
-                    let waiting = model.waiting(session.id)
                     if waiting.isEmpty, session.takesPrompt, case .answer(_, let text)? = blocks.last,
                         let options = QuestionChoices.parse(text)
                     {
@@ -90,21 +90,30 @@ private struct ThreadScroll: View {
             }
             .scrollIndicators(.automatic)
             .threadAnchors()
-            .onBottomChange { setAtBottom($0) }
+            .onReachChange { was, now in
+                // A layout change at the end stays at the end: tiles moved, or an ask grew the box below and pushed
+                // the question it answers out of view (2026-12-25 and 2027-01-01 walks).
+                if atBottom && was.size != now.size {
+                    proxy.scrollTo(Self.end, anchor: .bottom)
+                } else {
+                    setAtBottom(now.atBottom)
+                }
+            }
             .onChange(of: blocks) { _, _ in
+                if atBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
+            }
+            // What you just sent comes into view, even if you were reading higher up; its bubble is no block yet, so
+            // it landed half under the box (2027-01-01 walk).
+            .onChange(of: model.sends) { _, _ in proxy.scrollTo(Self.end, anchor: .bottom) }
+            .onChange(of: waiting.count) { _, _ in
+                if atBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
+            }
+            // A turn's end can add the answer's choices under it, with no new block.
+            .onChange(of: session.state) { _, _ in
                 if atBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
             // Again once the conversation has loaded: a session opened from a search starts empty.
             .task(id: model.landing.map { "\($0.seq) \(blocks.isEmpty)" }) { await land(with: proxy) }
-            // An ask grows the box below and pushed the question it answers out of view (2026-12-25 walk): the newest
-            // line stays in sight, once the box has its new height; unless you scrolled up to read.
-            .onChange(of: session.state.rawValue) { _, state in
-                guard atBottom, state == "asking" || state == "waiting" else { return }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(80))
-                    proxy.scrollTo(Self.end, anchor: .bottom)
-                }
-            }
             .overlay(alignment: .bottom) {
                 // The fade is scoped to the button: animating the whole thread on `atBottom` moved the end marker in
                 // and out of view, which flipped `atBottom` again, and the app hung (2026-12-25 walk).
@@ -159,15 +168,23 @@ private struct ThreadScroll: View {
     private static let page = 60
 }
 
+/// Whether the scroll view shows its last points, and its size.
+private struct ScrollReach: Equatable {
+    let atBottom: Bool
+    let size: CGSize
+}
+
 extension View {
-    /// Whether the scroll view shows its last points. In a plain stack every row "appears" at once, so the end marker's
-    /// `onAppear` can't tell; on macOS 14 it reads as always at the bottom (it follows new content, no "Jump to latest").
-    @ViewBuilder fileprivate func onBottomChange(_ action: @escaping (Bool) -> Void) -> some View {
+    /// In a plain stack every row "appears" at once, so the end marker's `onAppear` can't tell where you are; on macOS
+    /// 14 it reads as always at the bottom (it follows new content, no "Jump to latest").
+    @ViewBuilder fileprivate func onReachChange(_ action: @escaping (ScrollReach, ScrollReach) -> Void) -> some View {
         if #available(macOS 15, *) {
-            onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - Space.s8 - Space.s4
-            } action: { _, atBottom in
-                action(atBottom)
+            onScrollGeometryChange(for: ScrollReach.self) { g in
+                ScrollReach(
+                    atBottom: g.contentOffset.y + g.containerSize.height >= g.contentSize.height - Space.s8 - Space.s4,
+                    size: g.containerSize)
+            } action: { was, now in
+                action(was, now)
             }
         } else {
             self
