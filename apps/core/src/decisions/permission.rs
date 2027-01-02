@@ -62,6 +62,8 @@ impl Choice for Answer {
 enum Tool {
     Edit,
     Command,
+    /// The agent's plan, to approve before it starts on it.
+    Plan,
     Other,
 }
 
@@ -109,6 +111,9 @@ pub fn decide(facts: &Facts) -> Ranking {
 /// Why the request isn't allowed for the person.
 fn why_not(facts: &Facts) -> Option<String> {
     let why = match (facts.stopped.as_deref(), facts.tool) {
+        // Said first: a plan waits for the person whatever the session did before, and "took
+        // something in from outside" read as the reason a plan wasn't approved for them.
+        (_, Tool::Plan) => "A plan is yours to approve",
         (Some(OUTSIDE), _) => "This session took something in from outside its folder",
         (Some(_), _) => "You refused this session's requests too often",
         (None, _) if facts.plans => {
@@ -145,6 +150,7 @@ async fn facts(session: &Session, ask: &api::Ask) -> laravel::Result<Facts> {
     let command = (call["rawInput"]["command"].as_str()).filter(|_| call["kind"] == "execute");
     let tool = match (call["kind"].as_str(), command) {
         (Some("edit"), _) => Tool::Edit,
+        (Some("switch_mode"), _) => Tool::Plan,
         (_, Some(_)) => Tool::Command,
         _ => Tool::Other,
     };
@@ -572,6 +578,16 @@ mod tests {
             ..facts(Tool::Edit)
         }));
         assert!(!allows(&facts(Tool::Other)));
+        // A plan is the person's to approve, and says so even in a session that is stopped.
+        let plan = Facts {
+            stopped: Some(OUTSIDE.into()),
+            ..facts(Tool::Plan)
+        };
+        assert!(!allows(&plan));
+        assert_eq!(
+            why_not(&plan).as_deref(),
+            Some("A plan is yours to approve")
+        );
         // Plan mode: a write asks, wherever the file is.
         assert!(plans(Some("Plan")) && !plans(Some("acceptEdits")) && !plans(None));
         assert!(!allows(&Facts {
