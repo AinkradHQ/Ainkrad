@@ -17,6 +17,9 @@ public struct SessionTimeline: Equatable, Sendable {
     public private(set) var config: [ConfigOption] = []
     /// How full the context is and what it has cost, as last reported.
     public private(set) var usage: ContextUsage?
+    /// The tokens each model used, in the order the session came to them. A turn counts for the model the agent
+    /// was on when it ended: a model picked while it worked is taken after that turn.
+    public private(set) var modelUse: [ModelUse] = []
     /// The `/` commands the agent offers.
     public private(set) var commands: [AgentCommand] = []
     /// The names of the images and files sent with a message, by the message item's id.
@@ -158,7 +161,14 @@ public struct SessionTimeline: Equatable, Sendable {
             items[index].content = .ask(ask)
             // When it was answered: the time between asking and answering was spent waiting for the user.
             items[index].updatedAt = row.at
-        case .turnEnd(let end): append(.turnEnd(end), seq: row.seq, at: row.at)
+        case .turnEnd(let end):
+            if let used = end.usage, let on = setting("model")?.currentValue {
+                let place = modelUse.firstIndex { $0.model == on } ?? modelUse.endIndex
+                if place == modelUse.endIndex { modelUse.append(ModelUse(model: on)) }
+                modelUse[place].input += used.inputTokens
+                modelUse[place].output += used.outputTokens
+            }
+            append(.turnEnd(end), seq: row.seq, at: row.at)
         case .state(let state, let error): append(.state(state, error: error), seq: row.seq, at: row.at)
         case .gap(let range): append(.gap(range), seq: row.seq, at: row.at)
         case .note(let text): append(.note(text), seq: row.seq, at: row.at)

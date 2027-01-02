@@ -277,6 +277,13 @@ extension SessionTimeline {
         case refusal, cancelled, error
     }
 
+    /// What the turns on one model used: `model` is the value of the agent's model setting.
+    public struct ModelUse: Equatable, Sendable {
+        public let model: String
+        public var input = 0
+        public var output = 0
+    }
+
     /// ACP `Usage` of one turn, as the agent reported it.
     public struct Usage: Decodable, Equatable, Sendable {
         public let inputTokens: Int

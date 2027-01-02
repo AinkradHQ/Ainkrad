@@ -246,6 +246,28 @@ struct SessionTimelineTests {
         #expect(old.always == nil && old.parts.isEmpty)
     }
 
+    /// A session that started on one model and ended on another says what each used (2027-01-01 walk).
+    @Test func eachModelKeepsTheTokensOfItsOwnTurns() throws {
+        func model(_ seq: Int, _ value: String) throws -> SessionUpdateRow {
+            try acp(
+                seq,
+                #"{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","name":"Model","category":"model","currentValue":"\#(value)","options":[{"name":"Opus 5.5","value":"opus"},{"name":"Sonnet 5.5","value":"sonnet"}]}]}"#
+            )
+        }
+        func turn(_ seq: Int, _ input: Int, _ output: Int) throws -> SessionUpdateRow {
+            let usage = #"{"inputTokens":\#(input),"outputTokens":\#(output),"totalTokens":\#(input + output)}"#
+            return try row(seq, "turn_end", #"{"stop_reason":"end_turn","usage":\#(usage)}"#)
+        }
+        // The pick came while the first turn ran: the agent took it once that turn had ended.
+        let rows = [
+            try model(0, "opus"), try turn(1, 100, 10), try model(2, "sonnet"), try turn(3, 40, 4), try turn(4, 2, 1),
+        ]
+        let used = SessionTimeline(rows: rows).modelUse
+        #expect(used.map(\.model) == ["opus", "sonnet"])
+        #expect(used.map(\.input) == [100, 42])
+        #expect(used.map(\.output) == [10, 5])
+    }
+
     @Test func rowsThisBuildCantReadAreSkipped() throws {
         let timeline = SessionTimeline(rows: [
             try row(1, "summary", #"{"text":"Done"}"#),
