@@ -125,7 +125,8 @@ struct AlwaysAllowedSection: View {
     private func words(_ rule: PermissionRule) -> String {
         let from = rule.sessionId.flatMap { stores.sessions[$0]?.title }.map { " from “\($0)”" } ?? ""
         let saved = rule.createdAt.formatted(date: .abbreviated, time: .omitted)
-        let answered = rule.used == 0 ? "not used yet" : rule.used == 1 ? "answered once" : "answered \(rule.used) times"
+        let answered =
+            rule.used == 0 ? "not used yet" : rule.used == 1 ? "answered once" : "answered \(rule.used) times"
         return "In \(project(rule)) · saved \(saved)\(from) · \(answered)"
     }
 }
