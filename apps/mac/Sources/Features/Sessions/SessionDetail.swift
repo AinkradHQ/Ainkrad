@@ -33,6 +33,7 @@ struct SessionDetail: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     SessionHeader(session: session)
+                    SessionToolsNotice(session: session)
                     Group {
                         if let inPlace { PlanReader(plan: inPlace) } else { SessionThread(session: session) }
                     }

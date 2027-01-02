@@ -246,15 +246,6 @@ enum MachineFacts {
     /// How many AI Sessions a machine's memory carries at once, at about 4 GB each (an agent and what it builds); nil
     /// when an older machine didn't say its memory.
     static func comfortable(_ runner: Runner) -> Int? { runner.memoryMb.map { max(1, $0 / 4096) } }
-
-    /// The machine looked for GitHub's `gh` and didn't find it: its AI Sessions open no pull request and read no CI.
-    /// An older machine that doesn't say its tools makes no claim.
-    static func lacksGh(_ runner: Runner) -> Bool { runner.tools.map { !$0.contains("gh") } ?? false }
-
-    /// The one line that installs `gh` on a machine of this platform.
-    static func installGh(_ platform: String) -> String {
-        platform.hasPrefix("macos") ? "brew install gh" : "sudo apt install gh"
-    }
 }
 
 /// Add Machine: a code is made, the line is copied, the machine joins, or the code runs out first.

@@ -159,7 +159,7 @@ private struct WaitingCard: View {
         ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
             let pick = shown && option.id == decision.pick
             OptionButton(
-                title: option.label, note: DecisionWords.note(option, kind: decision.kind), pick: pick,
+                title: option.label, note: model.note(option, of: decision), pick: pick,
                 keys: pick ? "⏎" : "\(index + 1)"
             ) { model.answer(decision, with: option.id) }
         }

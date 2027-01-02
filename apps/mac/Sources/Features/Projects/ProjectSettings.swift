@@ -38,9 +38,10 @@ struct ProjectSettingsPage: View {
                         ForEach(repos, id: \.id) { repo in row(repo, removable: repos.count > 1) }
                     }
                 }
+                ProjectNeedsSections(project: project)
                 GlassSection(
                     "Delete Project", sub: "Its AI Sessions are kept, and its repos stay on GitHub.", symbol: "trash",
-                    hue: .red, index: 2
+                    hue: .red, index: 4
                 ) {
                     Button("Delete Project…") { model.page.deleting = true }
                         .buttonStyle(CoreButtonStyle(.quietDanger, size: .small))

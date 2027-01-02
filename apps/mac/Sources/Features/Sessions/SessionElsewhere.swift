@@ -46,7 +46,8 @@ extension SessionsModel {
     }
 
     /// Starts a session's task again at `place`: its first message, in a new session. One that failed is put away,
-    /// as Try Again does; any other stays as it is, to look at or to end.
+    /// as Try Again does; one still at work is stopped, so the task doesn't run twice; any other stays as it is, to
+    /// look at or to end.
     func runAgain(_ id: String, at place: RunPlace) async {
         guard let session = stores.sessions[id] else { return }
         guard let text = session.prompt, !text.isEmpty else {
@@ -58,8 +59,12 @@ extension SessionsModel {
             problem = "That task's images and files weren't kept. Start a new AI Session with them attached."
             return
         }
-        if await startAgain(session, text, at: place), session.state == .failed {
+        // Stopped only after the new one started: a refused start leaves the old one running.
+        guard await startAgain(session, text, at: place) else { return }
+        if session.state == .failed {
             await edit(id, .init(archived: true))
+        } else if stores.sessions[id]?.state.isBusy == true {
+            await stop(id)
         }
     }
 }

@@ -192,12 +192,15 @@ actor FakeCore: ClientTransport {
     private var replies: [String: [Reply]]
     /// The body of the last request to each path.
     private(set) var bodies: [String: Data] = [:]
+    /// Every request's path, in order.
+    private(set) var paths: [String] = []
     init(_ replies: [String: [Reply]]) { self.replies = replies }
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (
         HTTPResponse, HTTPBody?
     ) {
         let path = request.path ?? ""
+        paths.append(path)
         if let body { bodies[path] = try? await Data(collecting: body, upTo: 1 << 20) }
         guard var queue = replies[path], let reply = queue.first else { throw URLError(.cannotConnectToHost) }
         if queue.count > 1 { queue.removeFirst() }

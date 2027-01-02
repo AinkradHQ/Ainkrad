@@ -147,23 +147,7 @@ struct MachinePlace: View {
                         "AI Sessions on \(runner.name) get slow. New ones go to another machine when one is free; stop one here to give it room.",
                     tone: .caution)
             }
-            if runner.online, MachineFacts.lacksGh(runner) {
-                let line = MachineFacts.installGh(runner.platform)
-                CoreNotice(
-                    symbol: "exclamationmark.triangle", title: "gh isn’t installed on \(runner.name)",
-                    text:
-                        "AI Sessions here can’t open pull requests or read CI without GitHub’s gh. Install it on \(runner.name) with: \(line)",
-                    tone: .caution
-                ) {
-                    Button("Copy Line") {
-                        CoreClipboard.copy(line)
-                        model.showToast(ToastItem("Copied: \(line)"))
-                    }
-                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                    .help("Copy “\(line)” to run on \(runner.name)")
-                }
-                .padding(.bottom, Space.s1)
-            }
+            MachineNeedsMore(runner: runner)
             heading("Slots", slots.total.map { "\(MachineFacts.plural($0, "AI Session")) at once" + free(slots) } ?? "")
             Tree(inset: Space.s8 + Space.s1, trunk: MapSize.pageBranch - 1, tail: MapSize.pageTail) {
                 ForEach(slots.running, id: \.id) { SlotBranch(runner: runner, session: $0) }
@@ -233,6 +217,7 @@ struct MachinePlace: View {
                 }
                 InfoRow("Machine ID", runner.id).help("Select and press ⌘C to copy")
             }
+            MachineToolsSections(runner: runner)
             let projects = model.projects(on: runner)
             // In the column whenever the strip has no fan for it: below 1100, or when no project runs here at all.
             if !wide || projects.isEmpty {

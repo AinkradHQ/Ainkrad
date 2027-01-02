@@ -296,6 +296,13 @@ enum DecisionWords {
         }
         guard let pick = decision.candidates.first(where: { $0.id == decision.pick }) else { return "" }
         if options(of: decision).count == 1 { return "The only one that can be used now." }
+        // A machine picked for its tools may not be the freest one.
+        let lacking = { (option: Components.Schemas.DecisionCandidate) in
+            option.scores?.contains { $0.name == "has_tools" && $0.value == 0 } == true
+        }
+        if decision.kind == machine, !lacking(pick), options(of: decision).contains(where: lacking) {
+            return "It isn’t missing a tool the project needs, and another machine is."
+        }
         return reason(pick, kind: decision.kind)
     }
 
@@ -379,6 +386,7 @@ enum DecisionWords {
             case (machine, "free_slots"): score.value == 1 ? "1 free slot" : "\(score.value) free slots"
             case (machine, "ran_project"): score.value == 1 ? "ran this project" : nil
             case (machine, "has_memory"): score.value == 1 ? nil : "short of memory"
+            case (machine, "has_tools"): score.value == 1 ? nil : "missing a needed tool"
             case (account, "priority"): "Number \(-score.value) in your order"
             case (model, "fit"):
                 ["Fastest", "Balanced", "Strongest", "Fits a small task"][Int(min(max(score.value, 0), 3))]

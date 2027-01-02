@@ -50,7 +50,7 @@ struct HeldCard: View {
         let all = DecisionWords.options(of: decision)
         ForEach(all.prefix(Self.shown), id: \.id) { option in
             OptionButton(
-                title: option.label, note: DecisionWords.note(option, kind: decision.kind),
+                title: option.label, note: decisions.note(option, of: decision),
                 pick: suggested && option.id == decision.pick
             ) { answer(option.id) }
         }
@@ -58,8 +58,7 @@ struct HeldCard: View {
         if !rest.isEmpty {
             CoreDropdown(
                 items: rest.map { option in
-                    CoreDropdownItem(option.label, id: option.id, note: DecisionWords.note(option, kind: decision.kind))
-                    {
+                    CoreDropdownItem(option.label, id: option.id, note: decisions.note(option, of: decision)) {
                         answer(option.id)
                     }
                 }
