@@ -15,7 +15,7 @@ use serde_json::Value;
 use sessions::{Socket, linked, next, paired, said, start};
 use suggestions::{list, until};
 
-const KEPT: &str = "gh run view --log";
+const KEPT: &str = "gh run rerun --failed";
 
 /// A request to run `command`, as a session row; `inside`: its machine says it runs in the
 /// session's folder.
@@ -88,20 +88,20 @@ async fn a_kind_the_person_always_allows_is_answered_by_their_rule_and_nothing_e
     let keep = |body: Value| app.post("/api/permission-rules").token(&token).json(body);
 
     // A bundle has no kind to keep, and neither has a command given another folder.
-    let bundle = command("c1", "gh run view 41 --log; rm -rf build", true);
+    let bundle = command("c1", "gh run rerun 41 --failed; rm -rf build", true);
     said(&mut machine, &session, 1, &[bundle]).await;
     let asked = json!({ "session_id": session, "ask_id": "c1" });
     keep(asked).await.assert_status(422);
     let open = waits(&app, &token, &mut machine, (&session, "c1"), 1).await;
     assert_eq!(open.get("always"), None);
-    let elsewhere = command("c2", "gh run view 41 --log", false);
+    let elsewhere = command("c2", "gh run rerun 41 --failed", false);
     said(&mut machine, &session, 2, &[elsewhere]).await;
     let open = waits(&app, &token, &mut machine, (&session, "c2"), 2).await;
     assert_eq!(open.get("always"), None);
 
     // One plain command inside the folder says what "always" covers. Keeping it allows this
     // one, as the person's own answer.
-    let plain = command("c3", "gh run view 41 --log", true);
+    let plain = command("c3", "gh run rerun 41 --failed", true);
     said(&mut machine, &session, 3, &[plain]).await;
     until("the request is open", async || {
         let shown = app.get(format!("/api/sessions/{session}")).token(&token);
@@ -119,7 +119,7 @@ async fn a_kind_the_person_always_allows_is_answered_by_their_rule_and_nothing_e
     );
 
     // The next one of that kind is answered by the rule, which says so on the answer.
-    let again = command("c4", "gh run view 57 --log", true);
+    let again = command("c4", "gh run rerun 57 --failed", true);
     said(&mut machine, &session, 4, &[again]).await;
     assert_eq!(
         answer_sent(&mut machine).await,
@@ -131,30 +131,34 @@ async fn a_kind_the_person_always_allows_is_answered_by_their_rule_and_nothing_e
     .await;
 
     // Another kind asks, and so does the same kind as part of a bundle, or in another project.
-    let other = command("c5", "gh run rerun 57", true);
+    let other = command("c5", "gh run cancel 57", true);
     said(&mut machine, &session, 5, &[other]).await;
     waits(&app, &token, &mut machine, (&session, "c5"), 4).await;
-    let bundle = command("c6", "gh run view 57 --log && git push origin main", true);
+    let bundle = command(
+        "c6",
+        "gh run rerun 57 --failed && git push origin main",
+        true,
+    );
     said(&mut machine, &session, 6, &[bundle]).await;
     waits(&app, &token, &mut machine, (&session, "c6"), 5).await;
     let stranger = start(&app, &mut machine, &token, json!({})).await;
-    let same = command("d1", "gh run view 57 --log", true);
+    let same = command("d1", "gh run rerun 57 --failed", true);
     said(&mut machine, &stranger, 1, &[same]).await;
     waits(&app, &token, &mut machine, (&stranger, "d1"), 6).await;
 
-    // Removed, it asks again; put back, it answers again. Only a command's kind can be put back.
+    // Removed, it asks again; put back, it answers again. Only one plain command can be put back.
     let id = rule["id"].as_str().unwrap();
     let removed = app.delete(format!("/api/permission-rules/{id}"));
     removed.token(&token).await.assert_status(204);
     assert!(rules(&app, &token).await.is_empty());
-    let after = command("c7", "gh run view 58 --log", true);
+    let after = command("c7", "gh run rerun 58 --failed", true);
     said(&mut machine, &session, 7, &[after]).await;
     waits(&app, &token, &mut machine, (&session, "c7"), 7).await;
     let project = rule["project_id"].as_str().unwrap();
     for not_a_kind in [
         "rm -rf build",
-        "gh run view 41 --log",
-        "gh run view; rm -rf .",
+        "gh run rerun 'x y'",
+        "gh run rerun; rm -rf .",
     ] {
         let back = json!({ "project_id": project, "kind": not_a_kind });
         keep(back).await.assert_status(422);
@@ -164,10 +168,78 @@ async fn a_kind_the_person_always_allows_is_answered_by_their_rule_and_nothing_e
         .assert_status(422);
     let back = json!({ "project_id": project, "kind": KEPT });
     keep(back).await.assert_created();
-    let back = command("c8", "gh run view 59 --log", true);
+    let back = command("c8", "gh run rerun 59 --failed", true);
     said(&mut machine, &session, 8, &[back]).await;
     assert_eq!(
         answer_sent(&mut machine).await,
         ("c8".to_owned(), "yes".to_owned(), Some(KEPT.to_owned()))
     );
+}
+
+#[laravel::test]
+async fn a_rule_answers_nothing_once_a_sessions_answers_are_stopped(app: Application) {
+    let (token, _) = paired(&app, Kind::App).await;
+    let (runner_token, _) = paired(&app, Kind::Runner).await;
+    let mut machine = linked(&app, &runner_token).await;
+    let session = start(&app, &mut machine, &token, json!({})).await;
+    let shown = app.get(format!("/api/sessions/{session}")).token(&token);
+    let project = shown.await.json()["project_id"].clone();
+    let rule = json!({ "project_id": project, "kind": KEPT });
+    let kept = app.post("/api/permission-rules").token(&token).json(rule);
+    kept.await.assert_created();
+
+    laravel::db::table("sessions")
+        .filter(laravel::db::col("id").eq(&session))
+        .update(laravel::db::values! { "answers_stopped": "outside" })
+        .await
+        .unwrap();
+    let plain = command("c1", "gh run rerun 41 --failed", true);
+    said(&mut machine, &session, 1, &[plain]).await;
+    waits(&app, &token, &mut machine, (&session, "c1"), 1).await;
+
+    // Refusals stop what Ainkrad answers, not the person's own rule.
+    laravel::db::table("sessions")
+        .filter(laravel::db::col("id").eq(&session))
+        .update(laravel::db::values! { "answers_stopped": "refused" })
+        .await
+        .unwrap();
+    let again = command("c2", "gh run rerun 42 --failed", true);
+    said(&mut machine, &session, 2, &[again]).await;
+    assert_eq!(
+        answer_sent(&mut machine).await,
+        ("c2".to_owned(), "yes".to_owned(), Some(KEPT.to_owned()))
+    );
+
+    // Text from outside outranks the refusals: the rule stops with it.
+    app::decisions::permission::took_in(&session).await.unwrap();
+    let third = command("c3", "gh run rerun 43 --failed", true);
+    said(&mut machine, &session, 3, &[third]).await;
+    waits(&app, &token, &mut machine, (&session, "c3"), 2).await;
+}
+
+#[laravel::test]
+async fn a_deleted_projects_rules_answer_nothing_and_are_not_listed_or_put_back(app: Application) {
+    let (token, _) = paired(&app, Kind::App).await;
+    let (runner_token, _) = paired(&app, Kind::Runner).await;
+    let mut machine = linked(&app, &runner_token).await;
+    let session = start(&app, &mut machine, &token, json!({})).await;
+    let shown = app.get(format!("/api/sessions/{session}")).token(&token);
+    let project = shown.await.json()["project_id"].clone();
+    let rule = json!({ "project_id": project, "kind": KEPT });
+    let keep = || {
+        let kept = app.post("/api/permission-rules").token(&token);
+        kept.json(rule.clone())
+    };
+    keep().await.assert_created();
+
+    laravel::db::table("projects")
+        .filter(laravel::db::col("id").eq(project.as_str().unwrap()))
+        .update(laravel::db::values! { "deleted_at": laravel::now().timestamp() })
+        .await
+        .unwrap();
+    assert!(rules(&app, &token).await.is_empty());
+    keep().await.assert_status(404);
+    let plain = command("c1", "gh run rerun 41 --failed", true);
+    said(&mut machine, &session, 1, &[plain]).await;
+    waits(&app, &token, &mut machine, (&session, "c1"), 1).await;
 }

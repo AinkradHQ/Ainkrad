@@ -24,7 +24,12 @@ use crate::{session_actions, session_state};
 
 /// Every rule, by project, newest first.
 pub async fn list() -> laravel::Result<Vec<api::PermissionRule>> {
+    let live: Vec<String> = db::table("projects")
+        .filter(db::col("deleted_at").is_null())
+        .pluck("id")
+        .await?;
     let rules = PermissionRule::query()
+        .filter(PermissionRule::project_id.is_in(&live))
         .order_by(PermissionRule::project_id)
         .order_by(PermissionRule::created_at.desc())
         .get()
@@ -47,6 +52,9 @@ pub async fn keep(session_id: &str, ask_id: &str) -> laravel::Result<api::Permis
             "Only one plain command that runs in the session's folder can always be allowed.",
         ));
     };
+    if !live(&session.project_id).await? {
+        return Err(problem(404, "Project not found."));
+    }
     let (project, option) = (session.project_id.clone(), once.option_id.clone());
     session_actions::answer(session, ask.ask_id.clone(), option).await?;
     kept(&project, &kind, Some(session_id)).await
@@ -54,7 +62,7 @@ pub async fn keep(session_id: &str, ask_id: &str) -> laravel::Result<api::Permis
 
 /// Puts back a rule the person removed.
 pub async fn restore(project_id: &str, kind: &str) -> laravel::Result<api::PermissionRule> {
-    if Project::find(project_id).await?.is_none() {
+    if !live(project_id).await? {
         return Err(problem(404, "Project not found."));
     }
     if !permission::is_kind(kind) {
@@ -63,13 +71,14 @@ pub async fn restore(project_id: &str, kind: &str) -> laravel::Result<api::Permi
     kept(project_id, kind, None).await
 }
 
-/// The rule for `kind` in `project`: the one there is, else a new one.
+/// The rule for `kind` in `project`: the one there is, else a new one. Of two calls at once the
+/// second finds the first's.
 async fn kept(
     project: &str,
     kind: &str,
     session: Option<&str>,
 ) -> laravel::Result<api::PermissionRule> {
-    db::transaction(async |_| {
+    let made = db::transaction(async |_| {
         if let Some(rule) = find(project, kind).await? {
             return Ok(rule.to_api());
         }
@@ -85,28 +94,47 @@ async fn kept(
         changed(&rule.id).await?;
         Ok(rule.to_api())
     })
-    .await
+    .await;
+    match made {
+        Err(error) if db::is_unique_violation(&error) => {
+            let rule = find(project, kind).await?.ok_or(error)?;
+            Ok(rule.to_api())
+        }
+        made => made,
+    }
 }
 
 /// Commands of the rule's kind ask again.
 pub async fn remove(id: &str) -> laravel::Result<()> {
-    let rule = (PermissionRule::query()
-        .filter(PermissionRule::id.eq(id))
-        .first()
-        .await?)
-        .ok_or_else(|| problem(404, "There is no such rule."))?;
-    rule.delete().await?;
-    changed(id).await
+    db::transaction(async |_| {
+        let rule = (PermissionRule::query()
+            .filter(PermissionRule::id.eq(id))
+            .first()
+            .await?)
+            .ok_or_else(|| problem(404, "There is no such rule."))?;
+        rule.delete().await?;
+        changed(id).await
+    })
+    .await
 }
 
-/// The person's rule that answers `ask` of `session`, and the option to answer it with.
+/// The person's rule that answers `ask` of `session`, and the option to answer it with. None
+/// does once the session took something in from outside its folder ([`permission::took_in`]):
+/// the command may be that text's idea. Requests the person refused stop Ainkrad's answers,
+/// not their own rules.
 pub async fn answering(
     session: &Session,
     ask: &api::Ask,
 ) -> laravel::Result<Option<(PermissionRule, String)>> {
+    if permission::took_outside_text(session) {
+        return Ok(None);
+    }
     let (Some(kind), Some(once)) = (permission::kind(ask), permission::once(ask)) else {
         return Ok(None);
     };
+    if !live(&session.project_id).await? {
+        return Ok(None);
+    }
     let rule = find(&session.project_id, &kind).await?;
     Ok(rule.map(|rule| (rule, once.option_id.clone())))
 }
@@ -119,6 +147,13 @@ pub async fn used(mut rule: PermissionRule) -> laravel::Result<()> {
     })
     .await?;
     changed(&rule.id).await
+}
+
+/// Whether `project` is still there: a deleted one's rules answer nothing, and it takes no new
+/// one.
+async fn live(project: &str) -> laravel::Result<bool> {
+    let project = Project::find(project).await?;
+    Ok(project.is_some_and(|project| project.deleted_at.is_none()))
 }
 
 async fn find(project: &str, kind: &str) -> laravel::Result<Option<PermissionRule>> {
