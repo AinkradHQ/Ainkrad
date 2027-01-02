@@ -50,10 +50,14 @@ private struct ProjectBranchCard: View {
                         .accessibilityLabel("Branch prefix")
                 }
                 // Under the row: words beside the field would widen it, move it and drop its focus.
-                problem(Prefs.prefixProblem(prefix.text))
-                Text(ProjectHow.prefixHelp(prefix.text))
-                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                let refused = Prefs.prefixProblem(prefix.text)
+                problem(refused)
+                // A refused prefix is told to no session: its example would read as if it were.
+                if refused == nil {
+                    Text(ProjectHow.prefixHelp(prefix.text))
+                        .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 SwitchLine(
                     title: "Open pull requests as drafts", sub: "You mark them ready after you look.",
                     isOn: Binding(
