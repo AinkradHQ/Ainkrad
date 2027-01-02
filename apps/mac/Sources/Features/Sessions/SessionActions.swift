@@ -7,7 +7,8 @@ import AppKit
 enum SessionActions {
     /// Only what applies now: a menu hides the rest rather than greying it out.
     static func items(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
-        work(session, model) + pullRequests(session, model) + otherBranches(session, model) + keeping(session, model)
+        work(session, model) + pullRequests(session, model) + otherBranches(session, model)
+            + elsewhere(session, model) + keeping(session, model)
     }
 
     /// Stop, Review Changes, Rename… and Copy Branch Name.
@@ -135,6 +136,17 @@ enum SessionActions {
                 "Open Pull Request for \(other.name)…", symbol: "arrow.triangle.pull", enabled: model.pushing == nil
             ) {
                 model.askPullRequest(session.id, repo: across ? other.repo : nil, branch: other.name)
+            }
+        }
+    }
+
+    /// Its task again somewhere else: on another machine that has its agent, or with another agent on its machine.
+    /// Not while it works: Stop comes first.
+    static func elsewhere(_ session: Session, _ model: SessionsModel) -> [CoreDropdownItem] {
+        guard !session.state.isRunning else { return [] }
+        return RunPlace.all(for: session, in: model.stores).map { place in
+            CoreDropdownItem(place.title, id: "again \(place.id)", symbol: place.symbol) {
+                Task { await model.runAgain(session.id, at: place) }
             }
         }
     }

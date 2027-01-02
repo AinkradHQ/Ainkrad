@@ -104,6 +104,10 @@ struct PastedTextTests {
         #expect(body.pasted == [[0, text.unicodeScalars.count]])
         #expect(body.typed == false)
         #expect(body.projectId == "p1" && body.runnerId == "r" && body.prompt == text)
+        // Run again elsewhere: the same message, with another agent on another machine.
+        let moved = Operations.CreateSession.Input.Body.JsonPayload.again(
+            failed, text, agent: "codex", runner: "r2", defaults: defaults, in: CoreStores())
+        #expect(moved.agent == "codex" && moved.runnerId == "r2" && moved.prompt == text && moved.typed == false)
     }
 
     @Test func onlyWhatThePromptBoxEditsCanBePasted() {
