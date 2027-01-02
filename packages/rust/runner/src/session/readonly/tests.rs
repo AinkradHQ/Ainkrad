@@ -135,6 +135,26 @@ fn looking_runs_and_changing_asks() {
         "cat =ls",
         // A variable of the shell's own, a written file, names read from a list.
         "printf -v PATH %s bin",
+        "printf abc%n HOME",
+        "printf %d HOME=3",
+        // zsh can read `cd +1` as "the folder before this one".
+        "cd +1 && ls",
+        // A blank that parts words for a program and not for the shell.
+        "sed -n '1,9p;'\rw\r.git/config cfg.txt",
+        "cat a\u{b}b",
+        "cat a\u{a0}b",
+        // Patterns where zsh is set to read them.
+        "rg data ^foo",
+        "cat a#",
+        // Links followed out of the folder.
+        "grep -rS x .",
+        "ls -RL .",
+        "du -aL .",
+        "tree -l",
+        "diff a b",
+        // Another server, named the way git does.
+        "gh pr list -R git@evil.example:o/r -S text",
+        "gh repo view git@evil.example:o/r",
         "uniq - -s",
         "uniq - --pre=sh",
         "find src -name 1 -rm",
@@ -296,6 +316,13 @@ fn a_link_inside_the_worktree_and_a_repo_laid_out_in_it_ask() {
     assert!(!only_reads(&shell("cat b/c/l/../../sec"), &root));
     // And the shell by name: after a `cd` through a link the two mean different places.
     assert!(!only_reads(&shell("cd b/c/l && cat ../x"), &root));
+
+    // Git reads its paths from where `-C` leads, not from where it was started.
+    let moved = json!({ "kind": "execute", "rawInput": { "command": "git -C .. diff ../sec1 ../sec2", "cwd": "a" } });
+    assert!(!only_reads(&moved, &root));
+    let stays =
+        json!({ "kind": "execute", "rawInput": { "command": "git -C .. diff a/x", "cwd": "a" } });
+    assert!(only_reads(&stays, &root));
 
     // A folder laid out like a repo of its own has settings git would run.
     std::fs::write(at("docs/x/HEAD"), "ref: refs/heads/main").unwrap();

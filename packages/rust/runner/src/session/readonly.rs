@@ -101,6 +101,7 @@ pub(super) fn parts(tool_call: &Value, root: &str) -> Vec<AskPart> {
 // command always asks.
 const RUNS_BY_ITSELF: &[&str] = &[
     ".git",
+    ".gitconfig",
     ".gitmodules",
     ".gitattributes",
     ".githooks",

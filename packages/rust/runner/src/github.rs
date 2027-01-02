@@ -291,6 +291,14 @@ pub fn env(folder: Option<&Path>, exe: &Path) -> BTreeMap<String, String> {
     env
 }
 
+/// Adds one git setting to the `GIT_CONFIG_*` variables in `env`.
+pub(crate) fn set(env: &mut BTreeMap<String, String>, key: &str, value: &str) {
+    let count: usize = (env.get("GIT_CONFIG_COUNT")).map_or(0, |count| count.parse().unwrap_or(0));
+    env.insert(format!("GIT_CONFIG_KEY_{count}"), key.to_owned());
+    env.insert(format!("GIT_CONFIG_VALUE_{count}"), value.to_owned());
+    env.insert("GIT_CONFIG_COUNT".into(), (count + 1).to_string());
+}
+
 /// For a shell: one argument, whatever the path holds.
 pub(crate) fn quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))

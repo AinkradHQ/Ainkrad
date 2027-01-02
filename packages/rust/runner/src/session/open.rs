@@ -90,6 +90,9 @@ impl Session {
             redactor.known("github_token", &token);
         }
         env.extend(crate::github::env(Some(&github), &exe));
+        // A folder laid out like a repo is none to the agent's git: its settings could name a
+        // program to run.
+        crate::github::set(&mut env, "safe.bareRepository", "explicit");
         let log = shared.logs.join(format!("{}.log", start.session_id));
         let agent = Agent::spawn(&config.command, &work, &env, &log)
             .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;

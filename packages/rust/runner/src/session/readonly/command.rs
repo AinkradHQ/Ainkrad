@@ -17,6 +17,8 @@ pub(super) fn read_parts(command: &str, root: &Path, cwd: PathBuf) -> Option<Vec
     let parts = parts(command)?;
     // Where each part may run: a `cd` might fail, or run in a pipe's subshell, so the folders
     // before it stay possible too. Each is a plain folder ([`folder`]).
+    // ponytail: the check starts from the folder the command is given. An agent's shell that a
+    // command before left somewhere else in `root` reads a relative path from there.
     let mut cwds = vec![folder(".", root, &cwd)?];
     // A `cd` may have left `root`: nothing after it is a look inside, whatever it names.
     let mut left = false;
@@ -25,8 +27,9 @@ pub(super) fn read_parts(command: &str, root: &Path, cwd: PathBuf) -> Option<Vec
         let words: Vec<&str> = part.iter().map(String::as_str).collect();
         let (program, args) = match words.as_slice() {
             [] => continue,
-            // `cd -` goes back to where the shell was before: unknown here.
-            ["cd", to] if !to.starts_with('-') => {
+            // `cd -` goes back to where the shell was before, and zsh can read `cd +1` the same
+            // way: unknown here.
+            ["cd", to] if !to.starts_with(['-', '+']) => {
                 let moved: Vec<PathBuf> =
                     (cwds.iter().filter_map(|cwd| folder(to, root, cwd))).collect();
                 left |= moved.len() != cwds.len();
@@ -53,7 +56,12 @@ pub(super) fn read_parts(command: &str, root: &Path, cwd: PathBuf) -> Option<Vec
         // the flags that read one.
         let reads_inside =
             |cwd: &PathBuf| program == "gh" || args.iter().all(|arg| arg_inside(arg, root, cwd));
-        let in_a_checkout = |cwd: &PathBuf| program != "git" || finds_the_checkout(args, root, cwd);
+        // Git reads its paths from where its `-C`s lead.
+        let in_a_checkout = |cwd: &PathBuf| {
+            program != "git"
+                || checkout(args, root, cwd)
+                    .is_some_and(|(at, paths)| paths.iter().all(|arg| arg_inside(arg, root, &at)))
+        };
         let reads = !left
             && part_only_reads(program, args)
             && cwds
@@ -66,7 +74,7 @@ pub(super) fn read_parts(command: &str, root: &Path, cwd: PathBuf) -> Option<Vec
 
 /// The `rtk` subcommands that run the program of the same name with the words after them. Its
 /// others run something of their own: `rtk test <command>` runs that command.
-const RTK_RUNS: &[&str] = &["git", "gh", "ls", "tree", "find", "rg", "wc", "diff"];
+const RTK_RUNS: &[&str] = &["git", "gh", "ls", "tree", "find", "rg", "wc"];
 /// Where errors may go without anything being written: dropped, or where the output goes.
 const QUIET: &[&str] = &["&1", "/dev/null"];
 
@@ -74,7 +82,8 @@ const QUIET: &[&str] = &["&1", "/dev/null"];
 /// taken off. `None` when the shell would do more than run them: redirect, substitute, expand
 /// braces or a pattern, run what brackets hold or escape, which make it read a path or run a
 /// program the words don't show (`cat </etc/x`, `cat {/etc/x,y}`, `cat =(id)`, `cat \/etc/x`,
-/// `rg x --pr*`), or when a quote never closes.
+/// `rg x --pr*`), when a quote never closes, or when it holds a blank that parts words for a
+/// program and not for the shell.
 // ponytail: `$`, a backtick and `\` ask inside single quotes too, where they are plain text.
 fn parts(command: &str) -> Option<Vec<Vec<String>>> {
     let mut parts = vec![Vec::new()];
@@ -87,7 +96,15 @@ fn parts(command: &str) -> Option<Vec<Vec<String>>> {
             continue;
         }
         match (quote, letter) {
-            (_, '`' | '$' | '\\' | '\n') => return None,
+            (_, '`' | '$' | '\\') => return None,
+            // Only a space or a tab parts words for the shell. Any other blank sits inside a
+            // word there and would part two here: `sed -n '1p;'\rw\r.git/config x` writes a file.
+            (_, _)
+                if !matches!(letter, ' ' | '\t')
+                    && (letter.is_whitespace() || letter.is_control()) =>
+            {
+                return None;
+            }
             (Some(open), _) if letter == open => quote = None,
             (Some(_), _) => word.get_or_insert_default().push(letter),
             (None, '\'' | '"') => {
@@ -107,8 +124,9 @@ fn parts(command: &str) -> Option<Vec<Vec<String>>> {
                 read_to = command.len() - after.len();
             }
             // A pattern becomes the names that match it, which nobody checked: `--pr*` a file
-            // named `--pre=sh`, `.?` the folder above. And zsh reads `=ls` as that program's path.
-            (None, '>' | '<' | '{' | '(' | ')' | '*' | '?' | '[') => return None,
+            // named `--pre=sh`, `.?` the folder above, and `^x` or `x#` where zsh is set to read
+            // them as one. And zsh reads `=ls` as that program's path.
+            (None, '>' | '<' | '{' | '(' | ')' | '*' | '?' | '[' | '^' | '#') => return None,
             (None, '=') if word.is_none() => return None,
             (None, '|' | ';' | '&') => {
                 parts.last_mut()?.extend(word.take());
@@ -190,19 +208,19 @@ const FINDS: &[&str] = &[
 
 fn part_only_reads(program: &str, args: &[&str]) -> bool {
     match program {
-        "pwd" | "ls" | "cat" | "head" | "tail" | "stat" | "which" | "echo" | "basename"
-        | "dirname" | "realpath" | "true" | "false" | "test" | "cut" | "tr" | "nl" | "column" => {
-            true
-        }
-        // `-v` sets a variable of the shell's own: its `PATH`, its `HOME`.
-        "printf" => !args.first().is_some_and(|first| first.starts_with('-')),
+        // Not `printf`: `-v`, `%n` and zsh's `%d` set a variable of the shell's own, its
+        // `PATH` or its `HOME`.
+        "pwd" | "cat" | "head" | "tail" | "stat" | "which" | "echo" | "basename" | "dirname"
+        | "realpath" | "true" | "false" | "test" | "cut" | "tr" | "nl" | "column" => true,
         // `-C` writes a file, and names read from a list (`-f`, `--files0-from`) aren't checked
         // here: a pipe can hand it any path on the machine.
         "file" => !has_flag(args, "Cf", &["compile", "files-from"]),
-        "wc" | "du" => !has_flag(args, "", &["files0-from"]),
-        // Links followed out of the folder.
-        "grep" => !has_flag(args, "R", &["dereference-recursive"]),
-        "diff" => !has_flag(args, "r", &["recursive"]),
+        "wc" => !has_flag(args, "", &["files0-from"]),
+        // Links followed out of the folder, by what goes through folders. `diff` does it for
+        // two folders with no flag at all, so it asks.
+        "ls" => !has_flag(args, "L", &["dereference"]),
+        "du" => !has_flag(args, "L", &["files0-from", "dereference"]),
+        "grep" => !has_flag(args, "RS", &["dereference-recursive"]),
         // A filter kept in a file isn't read here, and a module may hold what is refused here.
         "jq" => {
             !reads_environment(args)
@@ -212,8 +230,8 @@ fn part_only_reads(program: &str, args: &[&str]) -> bool {
         // Flags that make a looking program write a file, run another one or follow links out.
         "rg" => !has_flag(args, "L", &["pre", "hostname-bin", "follow"]),
         "sort" => !has_flag(args, "o", &["output", "compress-program", "files0-from"]),
-        // `-R` runs it again in every folder with `-o`.
-        "tree" => !has_flag(args, "oR", &[]),
+        // `-R` runs it again in every folder with `-o`, `-l` follows links.
+        "tree" => !has_flag(args, "oRl", &[]),
         "find" => args.iter().all(|arg| {
             let number = |arg: &str| arg[1..].bytes().all(|digit| digit.is_ascii_digit());
             !arg.starts_with('-') || FINDS.contains(arg) || number(arg)
@@ -304,21 +322,22 @@ fn git_only_reads(args: &[&str]) -> bool {
         && !(moved && has_flag(rest, "", &["no-index", "contents"]))
 }
 
-/// Whether `git`, started in `cwd` and moved by its `-C`s, finds the checkout that folder is in:
-/// on its way up to `root` it meets a `.git` before any folder laid out like a repo of its own
-/// (one that holds a `HEAD`), whose settings may name a program for git to run.
-fn finds_the_checkout(args: &[&str], root: &Path, cwd: &Path) -> bool {
+/// Where `git`, started in `cwd`, is moved to by its `-C`s, with the words after them, when it
+/// finds the checkout that folder is in: on its way up to `root` it meets a `.git` before any
+/// folder laid out like a repo of its own (one that holds a `HEAD`), whose settings may name a
+/// program for git to run.
+fn checkout<'a>(args: &'a [&'a str], root: &Path, cwd: &Path) -> Option<(PathBuf, &'a [&'a str])> {
     let mut at = cwd.to_owned();
-    let mut words = args.iter();
-    while let Some(word) = words.next() {
-        match *word {
-            "--no-pager" => {}
-            "-C" => match words.next().and_then(|to| folder(to, root, &at)) {
-                Some(to) => at = to,
-                None => return false,
-            },
+    let mut rest = args;
+    loop {
+        rest = match rest {
+            ["--no-pager", rest @ ..] => rest,
+            ["-C", to, rest @ ..] => {
+                at = folder(to, root, &at)?;
+                rest
+            }
             _ => break,
-        }
+        };
     }
     let found = (at.ancestors().take_while(|at| at.starts_with(root))).find_map(|at| {
         let head = at.join("HEAD").symlink_metadata();
@@ -328,7 +347,7 @@ fn finds_the_checkout(args: &[&str], root: &Path, cwd: &Path) -> bool {
             at.join(".git").exists().then_some(true)
         }
     });
-    found.unwrap_or(false)
+    found.unwrap_or(false).then_some((at, rest))
 }
 
 /// What a GET on the API may carry besides its path. Any other flag may make it more than a
@@ -360,9 +379,13 @@ fn gh_only_reads(args: &[&str]) -> bool {
         ]
         | ["run" | "workflow" | "release", "view" | "list", ..]
         | ["repo", "view", ..] => {
-            // A full address, or a repo named with its server (`host/owner/repo`), asks another
-            // server than GitHub.
-            let elsewhere = |arg: &&str| arg.contains("://") || arg.matches('/').count() > 1;
+            // A full address, or a repo named with its server (`host/owner/repo`,
+            // `git@host:owner/repo`), asks another server than GitHub.
+            let elsewhere = |arg: &&str| {
+                let names_a_server =
+                    (arg.split_once('/')).is_some_and(|(owner, _)| owner.contains([':', '@']));
+                arg.contains("://") || arg.matches('/').count() > 1 || names_a_server
+            };
             !has_flag(args, "w", &["web"]) && !args.iter().any(elsewhere)
         }
         ["api", rest @ ..] => {

@@ -166,8 +166,14 @@ fn the_helper_answers_for_github_only() {
     assert!(!gone.exists());
     // No job at all (`ainkrad machine clean`): only the machine's own helper is cleared, and
     // no file is read from wherever it runs.
-    let none = env(None, Path::new("/x"));
+    let mut none = env(None, Path::new("/x"));
     assert_eq!(none.len(), 3, "{none:?}");
+    assert_eq!(none["GIT_CONFIG_VALUE_0"], "");
+    // One more setting goes after the ones there.
+    set(&mut none, "safe.bareRepository", "explicit");
+    assert_eq!(none["GIT_CONFIG_COUNT"], "2");
+    assert_eq!(none["GIT_CONFIG_KEY_1"], "safe.bareRepository");
+    assert_eq!(none["GIT_CONFIG_VALUE_1"], "explicit");
     assert_eq!(none["GIT_CONFIG_VALUE_0"], "");
 }
 
