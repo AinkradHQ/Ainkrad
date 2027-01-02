@@ -57,8 +57,8 @@ struct AdvancedSettings: View {
             .settingsCard("logs")
             GlassSection("Reset", sub: "Start a part over", symbol: "arrow.counterclockwise", hue: .accent, index: 1) {
                 CorePreviewSplit {
-                    CoreSettingLine("Window layout", sub: "Where windows sit on the strip and their sizes") {
-                        Button("Reset Window Layout", action: resetLayout).buttonStyle(CoreButtonStyle(.secondary))
+                    CoreSettingLine("Tile layout", sub: "Where tiles sit on the strip and their sizes") {
+                        Button("Reset Tile Layout", action: resetLayout).buttonStyle(CoreButtonStyle(.secondary))
                             .onHover { hoveringReset = $0 }
                     }
                     CoreSettingLine("Shortcuts", sub: "Every shortcut back to the one it came with") {
@@ -91,7 +91,7 @@ struct AdvancedSettings: View {
         layoutReset = true
         let settled = $layoutReset
         shell.toast = ToastItem(
-            "Reset the window layout",
+            "Reset the tile layout",
             action: .undo { [weak shell] in
                 shell?.strip = was
                 settled.wrappedValue = false

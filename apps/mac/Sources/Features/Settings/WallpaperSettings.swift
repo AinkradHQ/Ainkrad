@@ -13,7 +13,7 @@ struct WallpaperTab: View {
     var body: some View {
         VStack(spacing: Space.s4) {
             GlassSection(
-                "Wallpaper", sub: "Behind every window. A wallpaper downloads the first time you pick it.",
+                "Wallpaper", sub: "Behind every tile. A wallpaper downloads the first time you pick it.",
                 symbol: "photo", hue: .accent, index: 0
             ) {
                 Text(chosenTitle).coreFont(size: MacTextSize.meta, weight: .semibold)

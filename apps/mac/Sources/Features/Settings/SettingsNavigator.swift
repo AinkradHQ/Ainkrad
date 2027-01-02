@@ -42,7 +42,7 @@ enum SettingsPage: String, CaseIterable, Sendable {
     var subtitle: String {
         switch self {
         case .general: "This Core, startup, notifications and updates"
-        case .appearance: "Night, day, accent, wallpaper and the window"
+        case .appearance: "Night, day, accent, wallpaper and the tiles"
         case .keyboard: "Every shortcut, in one place"
         case .lock: "Touch ID before Ainkrad shows anything"
         case .sessions: "How new AI Sessions start and look"

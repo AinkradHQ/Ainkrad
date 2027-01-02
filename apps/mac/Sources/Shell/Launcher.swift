@@ -1,9 +1,10 @@
+import AinkradKit
 import Foundation
 
 /// One launcher row: where it goes or what it does.
 struct LauncherEntry: Identifiable, Equatable {
     enum Group: Int, CaseIterable, Comparable {
-        case goTo, act, sessions, projects, hosts, lore
+        case goTo, act, sessions, projects, hosts, terminals, lore, brain
 
         var title: String {
             switch self {
@@ -12,7 +13,9 @@ struct LauncherEntry: Identifiable, Equatable {
             case .sessions: "AI Sessions"
             case .projects: "Projects"
             case .hosts: "Hosts"
+            case .terminals: "Terminals"
             case .lore: "Lore"
+            case .brain: "Brain"
             }
         }
 
@@ -23,6 +26,11 @@ struct LauncherEntry: Identifiable, Equatable {
         case route(Route)
         case action(ShellAction)
         case command(ShellShortcut)
+        case terminal(String)
+        case project(String)
+        case memory(String, project: String?)
+        /// Allow once or Deny for one request of one AI Session: the request that was on show, not a later one.
+        case answer(session: String, ask: String, allow: Bool)
     }
 
     let id: String
@@ -34,10 +42,12 @@ struct LauncherEntry: Identifiable, Equatable {
     /// Extra words that find it ("screen", "agent").
     let keywords: [String]
     let target: Target
+    /// A waiting command in full, shown while its Allow or Deny row is selected.
+    let ask: String?
 
     init(
         id: String, title: String, symbol: String, group: Group, key: String = "", keywords: [String] = [],
-        target: Target
+        target: Target, ask: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -46,6 +56,18 @@ struct LauncherEntry: Identifiable, Equatable {
         self.key = key
         self.keywords = keywords
         self.target = target
+        self.ask = ask
+    }
+
+    /// An Allow or Deny row.
+    var answers: Bool { if case .answer = target { true } else { false } }
+
+    /// A note or a memory: whole sentences, where initials and scattered letters fit almost anything.
+    var prose: Bool {
+        switch target {
+        case .memory, .action(.lore(.open)): true
+        default: false
+        }
     }
 }
 
@@ -54,24 +76,39 @@ struct LauncherRow: Identifiable, Equatable {
     let entry: LauncherEntry
     let matched: [Int]
     var score: Double = 0
+    /// Only scattered letters matched: it shows when nothing fits better.
+    var loose = false
     var id: String { entry.id }
 }
 
 enum Launcher {
     /// Everything the launcher offers right now, in group order: Go to · Do · AI Sessions · Projects · Hosts (Return
-    /// connects).
-    @MainActor static func entries(_ shell: ShellModel, query: String = "") -> [LauncherEntry] {
+    /// connects) · Terminals · Lore · Brain. Once something is typed, `stores` adds every AI Session, repo, terminal,
+    /// note and memory by name.
+    @MainActor static func entries(_ shell: ShellModel, stores: CoreStores? = nil, query: String = "")
+        -> [LauncherEntry]
+    {
+        let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
         var all = Route.allCases.map { route in
             LauncherEntry(
                 id: "go.\(route.rawValue)", title: route.title, symbol: route.symbol, group: .goTo, key: route.key,
                 keywords: ["screen", "open"], target: .route(route))
         }
         // What needs an answer first, then every command, with its keys: anything the app does is a few letters away.
-        for ask in shell.asks ?? [] where ask.answerable {
-            all.append(
-                LauncherEntry(
-                    id: "do.allow.\(ask.id)", title: "Allow once: \(ask.title)", symbol: "bubble.left", group: .act,
-                    keywords: ["approve", "question", ask.detail], target: .action(.answer(id: ask.id, allow: true))))
+        for row in shell.asks ?? [] where row.answerable {
+            // The name, the command and the request's id come from one record, so they can't disagree.
+            guard let session = stores?.sessions[row.id], let request = session.pendingAsk,
+                asks(query, for: session.title)
+            else { continue }
+            for allow in [true, false] {
+                all.append(
+                    LauncherEntry(
+                        id: "do.\(allow ? "allow" : "deny").\(row.id).\(request.askId)",
+                        title: "\(allow ? "Allow once" : "Deny"): \(session.title)",
+                        symbol: allow ? "bubble.left" : "xmark", group: .act, keywords: verbs,
+                        target: .answer(session: row.id, ask: request.askId, allow: allow),
+                        ask: session.askInFull ?? row.title))
+            }
         }
         for ask in shell.asks ?? [] {
             guard let decision = ask.decision else { continue }
@@ -85,19 +122,23 @@ enum Launcher {
             all.append(
                 LauncherEntry(
                     id: "do.\(command.rawValue)", title: command.title, symbol: command.symbol, group: .act,
-                    key: command.keys, keywords: keywords[command] ?? [], target: .command(command)))
+                    key: command.keys,
+                    // "Window" still finds the tile commands: the Mac's word for them.
+                    keywords: (keywords[command] ?? []) + (command.group == .windows ? ["window"] : []),
+                    target: .command(command)))
         }
-        for session in shell.running ?? [] {
-            all.append(
-                LauncherEntry(
-                    id: "session.\(session.id)", title: session.title, symbol: Route.sessions.symbol,
-                    group: .sessions, keywords: [session.detail], target: .route(.sessions)))
+        if let stores, typed {
+            all += stores.sessions.records.map { session in
+                sessionEntry(session.id, session.title, detail: stores.projects[session.projectId]?.name ?? "")
+            }
+        } else {
+            all += (shell.running ?? []).map { sessionEntry($0.id, $0.title, detail: $0.detail) }
         }
         for project in shell.projects ?? [] {
             all.append(
                 LauncherEntry(
                     id: "project.\(project.id)", title: project.title, symbol: Route.projects.symbol,
-                    group: .projects, keywords: [project.detail], target: .route(.projects)))
+                    group: .projects, keywords: [project.detail], target: .project(project.id)))
         }
         for host in shell.hosts ?? [] {
             all.append(
@@ -105,8 +146,60 @@ enum Launcher {
                     id: "host.\(host.id)", title: host.title, symbol: Route.hosts.symbol, group: .hosts,
                     keywords: ["ssh", "connect", host.detail], target: .action(.connectHost(id: host.id))))
         }
+        if let stores, typed { all += named(stores) }
         all += lore(query)
         return all
+    }
+
+    private static func sessionEntry(_ id: String, _ title: String, detail: String) -> LauncherEntry {
+        LauncherEntry(
+            id: "session.\(id)", title: title, symbol: Route.sessions.symbol, group: .sessions, keywords: [detail],
+            target: .action(.openSession(id: id)))
+    }
+
+    /// Repos, running terminals, notes and memories, each found by its name.
+    @MainActor private static func named(_ stores: CoreStores) -> [LauncherEntry] {
+        var rows = stores.projects.records.flatMap { project in
+            project.repoList.map { repo in
+                LauncherEntry(
+                    id: "repo.\(project.id).\(repo.id)", title: Project.fullName(repo.repoUrl), symbol: "shippingbox",
+                    group: .projects, keywords: [project.name], target: .project(project.id))
+            }
+        }
+        rows += stores.terminals.records.filter { $0.state != .ended }.map { terminal in
+            LauncherEntry(
+                id: "terminal.\(terminal.id)", title: stores.terminalLines.title(terminal.id) ?? terminal.title,
+                symbol: Route.terminals.symbol, group: .terminals,
+                keywords: [terminal.path, stores.runners[terminal.runnerId]?.name].compactMap { $0 },
+                target: .terminal(terminal.id))
+        }
+        rows += stores.notes.records.map { note in
+            LauncherEntry(
+                id: "note.\(note.id)", title: note.title, symbol: Route.lore.symbol, group: .lore,
+                target: .action(.lore(.open(note.id))))
+        }
+        rows += stores.memories.records.map { memory in
+            LauncherEntry(
+                id: "memory.\(memory.id)", title: memory.body, symbol: Route.brain.symbol, group: .brain,
+                keywords: [memory.why ?? ""], target: .memory(memory.id, project: memory.projectId))
+        }
+        return rows
+    }
+
+    static let verbs = ["allow", "approve", "deny"]
+
+    /// A waiting command is answered from here only when asked for: a whole verb ("allow", "approve", "deny"), with any
+    /// other words naming its AI Session, or the session's full title. Less than that ("all" on the way to "All Notes",
+    /// "port") listed "Allow once", one Return from approving a command nobody had read (2027-01-01 walk).
+    static func asks(_ query: String, for session: String) -> Bool {
+        let split = { (text: String) in text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+        let name = split(session)
+        let words = split(query)
+        if !name.isEmpty && words == name { return true }
+        let known = { (word: String) in
+            Launcher.verbs.contains(word) || word == "once" || name.contains { $0.hasPrefix(word) }
+        }
+        return words.contains(where: verbs.contains) && words.allSatisfy(known)
     }
 
     /// Lore from anywhere: New Note, Today's Note, All Notes, and a full-text search for what was typed.
@@ -141,7 +234,7 @@ enum Launcher {
         .newProject: ["repository", "repo", "create"],
         .keyboardShortcuts: ["keys", "help"], .away: ["back", "idle", "leave", "permissions"],
         .showNotifications: ["bell", "asks", "questions"],
-        .fullScreen: ["zoom", "maximize"], .overview: ["all", "screens", "mission"],
+        .fullScreen: ["full", "screen", "zoom", "maximize"], .overview: ["all", "screens", "mission"],
         .cycleWidth: ["resize", "size"], .stackWindow: ["split", "vertical"], .unstackWindow: ["split", "column"],
     ]
 
@@ -152,24 +245,32 @@ enum Launcher {
         if words.isEmpty {
             return entries.sorted { $0.group < $1.group }.map { LauncherRow(entry: $0, matched: []) }
         }
+        let verb = words.contains(where: verbs.contains)
         var hits: [LauncherRow] = []
         for e in entries {
             var total = 0.0
             var at: [Int] = []
             var ok = true
+            var loose = false
             for w in words {
-                if let m = Fuzzy.score(e.title, w) {
+                if let m = Fuzzy.score(e.title, w, prose: e.prose) {
                     total += m.score
                     at += m.at
-                } else if let m = Fuzzy.score(e.keywords.joined(separator: " "), w) {
+                    loose = loose || m.loose
+                } else if let m = Fuzzy.score(e.keywords.joined(separator: " "), w, prose: e.prose) {
                     total += m.score * 0.5
+                    loose = loose || m.loose
                 } else {
                     ok = false
                     break
                 }
             }
-            if ok { hits.append(LauncherRow(entry: e, matched: at, score: total)) }
+            // Without a whole verb an answer never leads: it sorts under everything else that fits.
+            if e.answers && !verb { total = -1 }
+            if ok { hits.append(LauncherRow(entry: e, matched: at, score: total, loose: loose)) }
         }
+        // "Search notes for …" holds whatever was typed, so it doesn't count as a fit.
+        if hits.contains(where: { !$0.loose && $0.entry.id != "lore.search" }) { hits.removeAll(where: \.loose) }
         var best: [LauncherEntry.Group: Double] = [:]
         for h in hits { best[h.entry.group] = max(best[h.entry.group] ?? -.infinity, h.score) }
         return hits.sorted { a, b in
@@ -183,17 +284,20 @@ enum Launcher {
 }
 
 /// Fuzzy ranking, ported from the old app's launcher (`LauncherModel.swift`, from the prototype's `shell-glance.js`):
-/// word starts beat prefixes beat substrings beat scattered letters. "trm" finds Terminals, "ns" finds New AI Session.
+/// word starts beat prefixes beat substrings; scattered letters show only when nothing else fits. "trm" finds
+/// Terminals, "ns" finds New AI Session. `prose` takes only substrings and word starts.
 enum Fuzzy {
-    static func score(_ text: String, _ query: String) -> (score: Double, at: [Int])? {
+    static func score(_ text: String, _ query: String, prose: Bool = false)
+        -> (score: Double, at: [Int], loose: Bool)?
+    {
         let t = Array(text.lowercased())
         let q = Array(query.lowercased())
-        guard !q.isEmpty else { return (0, []) }
+        guard !q.isEmpty else { return (0, [], false) }
         func isWordChar(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
         let starts = t.indices.filter { k in isWordChar(t[k]) && (k == 0 || !isWordChar(t[k - 1])) }
-        if q.count > 1 && q.count <= starts.count {
+        if !prose && q.count > 1 && q.count <= starts.count {
             for o in 0...(starts.count - q.count) where q.indices.allSatisfy({ t[starts[o + $0]] == q[$0] }) {
-                return (75 - Double(o) * 2, (0..<q.count).map { starts[o + $0] })
+                return (75 - Double(o) * 2, (0..<q.count).map { starts[o + $0] }, false)
             }
             var pick: [Int] = []
             var si = 0
@@ -203,12 +307,13 @@ enum Fuzzy {
                 pick.append(starts[si])
                 si += 1
             }
-            if pick.count == q.count { return (65 - ((pick[0] > 0) ? 4 : 0), pick) }
+            if pick.count == q.count { return (65 - ((pick[0] > 0) ? 4 : 0), pick, false) }
         }
         if let sub = find(q, in: t) {
             let base: Double = sub == 0 ? 70 : (isWordChar(t[sub - 1]) ? 25 : 60)
-            return (base - Double(sub) * 0.2, Array(sub..<(sub + q.count)))
+            return (base - Double(sub) * 0.2, Array(sub..<(sub + q.count)), false)
         }
+        if prose { return nil }
         var pos = 0
         var s: Double = 0
         var at: [Int] = []
@@ -228,7 +333,7 @@ enum Fuzzy {
             at.append(f)
             pos = f + 1
         }
-        return (s, at)
+        return (s, at, true)
     }
 
     private static func find(_ q: [Character], in t: [Character]) -> Int? {

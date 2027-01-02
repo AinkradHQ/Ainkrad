@@ -83,5 +83,7 @@ enum ShellAction: Hashable, Sendable {
     enum Lore: Hashable, Sendable {
         case newNote, today, allNotes, palette, shortcuts
         case search(String)
+        /// One note, by id (the launcher's note rows).
+        case open(String)
     }
 }

@@ -48,7 +48,10 @@ struct DecisionsScreen: View {
                 .frame(width: proxy.size.width, alignment: .topLeading)
             }
             // Narrowed onto Waiting and Recent: the models left the view, as when their tab is left.
-            .onChange(of: wide, initial: true) { if !wide, model.tab != .trust { model.side = .trust } }
+            .onChange(of: wide, initial: true) {
+                model.wide = wide
+                if !wide, model.tab != .trust { model.side = .trust }
+            }
         }
         .focusable()
         .focusEffectDisabled()

@@ -24,7 +24,7 @@ struct WindowBackgroundSection: View {
     var body: some View {
         @Bindable var prefs = prefs
         GlassSection(
-            "Window background", sub: "Behind every app, so its header and buttons read over the wallpaper.",
+            "Tile background", sub: "Behind every app, so its header and buttons read over the wallpaper.",
             symbol: "macwindow", hue: .accent, index: index
         ) {
             SurfaceModeTabs(mode: $prefs.look.mode)
@@ -47,13 +47,13 @@ struct AppWindowBackgroundSection: View {
         let look = Binding(
             get: { prefs.look(for: app.rawValue) }, set: { prefs.setCustom($0, for: app.rawValue) })
         GlassSection(
-            "Window background",
+            "Tile background",
             sub: own.wrappedValue
                 ? "\(app.title) has its own."
-                : "As Appearance → Window background. Turn on to give \(app.title) its own.",
+                : "As Appearance → Tile background. Turn on to give \(app.title) its own.",
             symbol: "macwindow", hue: .accent, index: index
         ) {
-            CoreSwitch(isOn: own).accessibilityLabel("Own window background")
+            CoreSwitch(isOn: own).accessibilityLabel("Own tile background")
         } content: {
             if own.wrappedValue {
                 VStack(alignment: .leading, spacing: Space.s3) {

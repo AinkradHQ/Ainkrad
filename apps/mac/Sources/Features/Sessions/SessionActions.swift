@@ -18,7 +18,7 @@ enum SessionActions {
         if session.state.isRunning || session.state == .asking {
             items.append(CoreDropdownItem("Stop", symbol: "stop") { Task { await model.stop(session.id) } })
         }
-        if session.state != .starting, model.changeCounts(session.id) != nil {
+        if session.state != .starting, model.hasChanges(session.id) {
             items.append(
                 CoreDropdownItem("Review Changes", symbol: "plusminus") {
                     model.selection = session.id
@@ -149,14 +149,17 @@ enum SessionActions {
                 ? !heads.contains { $0.name == branch.name && $0.repo == branch.repo } : branch.name != session.branch
         }
         .compactMap { other in
+            // Two repos can hold a branch of one name: the repo keeps their items apart.
+            let id = "\(other.repo ?? "") \(other.name)"
             if let url = other.prUrl.flatMap(URL.init(string:)) {
-                return CoreDropdownItem("View Pull Request for \(other.name)", symbol: "arrow.up.right.square") {
-                    NSWorkspace.shared.open(url)
-                }
+                return CoreDropdownItem(
+                    "View Pull Request for \(other.name)", id: "view \(id)", symbol: "arrow.up.right.square"
+                ) { NSWorkspace.shared.open(url) }
             }
             guard free else { return nil }
             return CoreDropdownItem(
-                "Open Pull Request for \(other.name)…", symbol: "arrow.triangle.pull", enabled: model.pushing == nil
+                "Open Pull Request for \(other.name)…", id: "open \(id)", symbol: "arrow.triangle.pull",
+                enabled: model.pushing == nil
             ) {
                 model.askPullRequest(session.id, repo: across ? other.repo : nil, branch: other.name)
             }

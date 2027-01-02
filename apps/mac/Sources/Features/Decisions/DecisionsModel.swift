@@ -41,6 +41,8 @@ final class DecisionsModel {
     var promoting: DecisionKind?
     /// A blind answer just given: it stays in view to show whether Ainkrad picked the same.
     private(set) var revealed: CoreDecision?
+    /// The screen shows both columns, set from its width: the tab then hides nothing.
+    var wide = false
     /// The narrow layout's tab.
     var tab = DecisionsTab.forYou {
         // The models are out of view with the Trust tab: ⌘N is a new session again.

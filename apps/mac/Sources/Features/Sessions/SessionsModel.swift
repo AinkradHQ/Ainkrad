@@ -411,9 +411,10 @@ final class SessionsModel {
     }
 
     /// Answers a session's open request from outside its window (the bell): allow once, or deny once. Returns why
-    /// it failed, if it did.
-    func answerFromBell(_ id: String, allow: Bool) async -> String? {
+    /// it failed, if it did. `askID` is the request that was on show: a later one is never answered unread.
+    func answerFromBell(_ id: String, allow: Bool, ask askID: String? = nil) async -> String? {
         guard let ask = stores.sessions[id]?.pendingAsk else { return "It no longer asks anything." }
+        if let askID, askID != ask.askId { return "It asks something else now. Open the AI Session to read it." }
         let wanted = allow ? "allow_once" : "reject_once"
         let option =
             ask.options.first { $0.kind == wanted }

@@ -23,7 +23,7 @@ struct TerminalsSettings: View {
     var body: some View {
         VStack(spacing: Space.s4) {
             GlassSection(
-                "Theme", sub: "Colours inside every terminal. The window stays glass.",
+                "Theme", sub: "Colours inside every terminal. The tile stays glass.",
                 symbol: "circle.lefthalf.filled",
                 hue: .accent, index: 0
             ) {
@@ -43,7 +43,7 @@ struct TerminalsSettings: View {
                 }
             }
             GlassSection(
-                "Background", sub: "The theme's colour behind the text: solid, or see-through over the window.",
+                "Background", sub: "The theme's colour behind the text: solid, or see-through over the tile.",
                 symbol: "square.on.square", hue: .accent, index: 1
             ) {
                 SurfaceModeTabs(mode: $look)

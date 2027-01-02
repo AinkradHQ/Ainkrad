@@ -42,7 +42,8 @@ struct StripView: View {
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
             .offset(
                 x: strip.overview ? layout.overviewShift.width : -layout.pageOffset,
-                y: strip.overview ? layout.overviewShift.height : 0)
+                y: strip.overview ? layout.overviewShift.height : 0
+            )
             .scaleEffect(zoom(layout))
             .coreAnimation(Motion.out(Motion.move), value: strip)
             .coreAnimation(Motion.out(Motion.move), value: shell.drag == nil)
@@ -251,7 +252,7 @@ private struct NewScreenTile: View {
             VStack(spacing: Space.s4) {
                 Image(systemName: "plus").font(.system(size: 88, weight: .light))
                 Text("New screen").coreFont(size: 52, weight: .semibold)
-                Text("Drop a window here").coreFont(size: 32).foregroundStyle(GlassInk.secondary)
+                Text("Drop a tile here").coreFont(size: 32).foregroundStyle(GlassInk.secondary)
             }
             .foregroundStyle(GlassInk.primary)
         }
@@ -355,7 +356,7 @@ private struct WindowGrip: ViewModifier {
                                 tapped: { shell.focusWindow(app) })
                         }
                         .onHover { gripHover = $0 }
-                        .help("Drag to move this window")
+                        .help("Drag to move this tile")
                         .transition(.opacity)
                         .accessibilityHidden(true)
                 }

@@ -12,7 +12,6 @@ struct ProjectPage: View {
     @Environment(ProjectsModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @State private var width: CGFloat = 0
-    @State private var renaming = false
     @State private var newName = ""
 
     var body: some View {
@@ -40,7 +39,8 @@ struct ProjectPage: View {
         .task(id: "\(project.id) \(model.page.timeline.days)") {
             await model.loadTimeline(project.id, days: model.page.timeline.days)
         }
-        .coreModal(isPresented: $renaming) { renameSheet }
+        .coreModal(isPresented: $model.page.renaming) { renameSheet }
+        .onChange(of: model.page.renaming) { if model.page.renaming { newName = project.name } }
         .coreModal(isPresented: signingIn) { GitHubSignInSheet() }
         .background {
             Color.clear.coreConfirm(
@@ -93,10 +93,7 @@ struct ProjectPage: View {
 
     private var menu: [CoreDropdownItem] {
         var items = [
-            CoreDropdownItem("Rename…", symbol: "pencil") {
-                newName = project.name
-                renaming = true
-            },
+            CoreDropdownItem("Rename…", symbol: "pencil") { model.page.renaming = true },
             CoreDropdownItem("Add Repo…", symbol: "plus") { model.startAddRepo(project) },
         ]
         let repos = project.repoList
@@ -137,15 +134,15 @@ struct ProjectPage: View {
             CoreTextField("Name", placeholder: project.name, text: $newName).onSubmit(rename)
         } footer: {
             CoreDialogFooter(
-                cancel: CoreAction("Cancel", key: .cancel) { renaming = false },
+                cancel: CoreAction("Cancel", key: .cancel) { model.page.renaming = false },
                 primary: CoreAction("Rename", key: .primary, run: rename))
         }
     }
 
     /// The field's Return and the Rename button's both land here: only the first renames.
     private func rename() {
-        guard renaming else { return }
-        renaming = false
+        guard model.page.renaming else { return }
+        model.page.renaming = false
         Task { await model.rename(project.id, to: newName) }
     }
 

@@ -41,7 +41,7 @@ private struct LookTab: View {
         @Bindable var textSize = textSize
         VStack(spacing: Space.s4) {
             GlassSection(
-                "Night or day", sub: "Every window, the strip and the menus", symbol: "circle.lefthalf.filled",
+                "Night or day", sub: "Every tile, the strip and the menus", symbol: "circle.lefthalf.filled",
                 hue: .accent, index: 0
             ) {
                 Text(caption).coreFont(size: MacTextSize.meta, weight: .semibold).foregroundStyle(GlassInk.secondary)
@@ -69,7 +69,7 @@ private struct LookTab: View {
                 CoreAccentPicker(selection: $accent.accent)
             }
             GlassSection(
-                "Text size", sub: "How large the words are in every window. 100% is the usual size.",
+                "Text size", sub: "How large the words are in every tile. 100% is the usual size.",
                 symbol: "textformat.size", hue: .accent, index: 2
             ) {
                 Text(textSize.scale.formatted(.percent.precision(.fractionLength(0))))
@@ -151,7 +151,7 @@ private struct ThemeTile: View {
 }
 
 extension AppTheme {
-    fileprivate var tileTitle: String {
+    var tileTitle: String {
         switch self {
         case .system: "Follow the Mac"
         case .night: "Night"

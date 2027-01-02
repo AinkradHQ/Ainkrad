@@ -71,6 +71,7 @@ extension LoreModel {
     func run(_ action: ShellAction.Lore) {
         switch action {
         case .newNote: newNote()
+        case .open(let id): open(id)
         case .today: openToday()
         case .allNotes: showAll(.all)
         case .palette:

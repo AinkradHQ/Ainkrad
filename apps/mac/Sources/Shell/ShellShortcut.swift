@@ -22,7 +22,7 @@ enum ShellShortcut: String, CaseIterable, Sendable {
             case .anywhere: "Anywhere"
             case .apps: "Apps"
             case .topBar: "Top bar"
-            case .windows: "Windows"
+            case .windows: "Tiles"
             case .screens: "Screens"
             }
         }
@@ -32,8 +32,8 @@ enum ShellShortcut: String, CaseIterable, Sendable {
             case .anywhere: "Find, create and set up. ⌃⌘ and its first letter makes a project or a machine."
             case .apps: "⇧⌘ and the app's first letter, as in Finder's Go menu."
             case .topBar: "⌥⇧⌘ and the same letter: the app's menu in the top bar, not the app."
-            case .windows: "⌘ and an arrow moves between windows; ⌥⌘ and an arrow moves the window."
-            case .screens: "⌃⌘ and an arrow takes the window to another screen."
+            case .windows: "⌘ and an arrow moves between tiles; ⌥⌘ and an arrow moves the tile."
+            case .screens: "⌃⌘ and an arrow takes the tile to another screen."
             }
         }
 
@@ -91,22 +91,22 @@ enum ShellShortcut: String, CaseIterable, Sendable {
         case .showRunning: "Running AI Sessions Menu"
         case .showNotifications: "Notifications"
         case .showCore: "Home Core Menu"
-        case .newWindow: "New Window"
-        case .closeWindow: "Close Window"
-        case .nextWindow: "Next Window"
-        case .previousWindow: "Previous Window"
-        case .cycleWidth: "Change Width"
-        case .fullScreen: "Full Screen"
+        case .newWindow: "New Tile"
+        case .closeWindow: "Close Tile"
+        case .nextWindow: "Next Tile"
+        case .previousWindow: "Previous Tile"
+        case .cycleWidth: "Change Tile Width"
+        case .fullScreen: "Expand Tile"
         case .overview: "Overview"
-        case .moveWindowLeft: "Move Window Left"
-        case .moveWindowRight: "Move Window Right"
-        case .stackWindow: "Stack with the Window Beside"
-        case .unstackWindow: "Take Window out of Its Stack"
+        case .moveWindowLeft: "Move Tile Left"
+        case .moveWindowRight: "Move Tile Right"
+        case .stackWindow: "Stack with the Tile Beside"
+        case .unstackWindow: "Take Tile out of Its Stack"
         case .nextScreen: "Next Screen"
         case .previousScreen: "Previous Screen"
-        case .moveToNextScreen: "Move Window to Next Screen"
-        case .moveToPreviousScreen: "Move Window to Previous Screen"
-        case .moveToNewScreen: "Move Window to a New Screen"
+        case .moveToNextScreen: "Move Tile to Next Screen"
+        case .moveToPreviousScreen: "Move Tile to Previous Screen"
+        case .moveToNewScreen: "Move Tile to a New Screen"
         }
     }
 
@@ -239,6 +239,6 @@ enum ShellShortcut: String, CaseIterable, Sendable {
     /// Its keys as the Mac writes them ("⇧⌘]"), or "" when it has none.
     @MainActor var keys: String { combo?.display ?? "" }
 
-    /// The title with its keys, for a tooltip or a hint: "Close Window (⌘W)".
+    /// The title with its keys, for a tooltip or a hint: "Close Tile (⌘W)".
     @MainActor var help: String { keys.isEmpty ? title : "\(title) (\(keys))" }
 }

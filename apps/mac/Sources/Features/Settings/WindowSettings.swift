@@ -27,14 +27,14 @@ struct SettingsPlaceSection: View {
 
     var body: some View {
         GlassSection(
-            "Open Settings", sub: "Over the screen, or as a window beside your other windows.",
+            "Open Settings", sub: "Over the screen, or as a tile beside your other tiles.",
             symbol: "macwindow", hue: .accent, index: index
         ) {
             CoreSegmented(
                 "Open Settings",
                 segments: [
                     CoreSegment(SettingsPlace.overlay, "Overlay", symbol: "square.on.square"),
-                    CoreSegment(.window, "Window", symbol: "macwindow"),
+                    CoreSegment(.window, "Tile", symbol: "macwindow"),
                 ],
                 selection: $place)
         } content: {

@@ -173,7 +173,7 @@ final class ShellModel {
     /// in view, empty until you open something in it.
     func newWindow() {
         guard !locked, !modalOpen else { return }
-        guard route.hasWindows else { return say("New Window works in Terminals and AI Sessions") }
+        guard route.hasWindows else { return say("New Tile works in Terminals and AI Sessions") }
         settingsOpen = false
         launcherOpen = false
         openMenu = nil
@@ -192,7 +192,7 @@ final class ShellModel {
         }
     }
 
-    /// The overlay's "Open in a window": Settings move onto the strip this once.
+    /// The overlay's "Open in a tile": Settings move onto the strip this once.
     func openSettingsWindow() {
         settingsOpen = false
         tiles(acting: AppWindow(.settings), stays: true) { $0.open(AppWindow(.settings)) }

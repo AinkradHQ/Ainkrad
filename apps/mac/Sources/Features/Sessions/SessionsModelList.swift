@@ -88,11 +88,18 @@ extension SessionsModel {
         return DiffLine.total(files.map { DiffLine.counts(DiffLine.lines(patch: $0.patch)) })
     }
 
+    /// Whether there is anything to review: the machine's diff once read, else any edit in the conversation. Counting
+    /// the lines is `changeCounts`, which costs far more.
+    func hasChanges(_ id: String) -> Bool {
+        if case .loaded(let files) = changes[id] { return !files.isEmpty }
+        return stores.histories[id]?.edits(in: id).isEmpty == false
+    }
+
     /// Whether its branch may hold work to push: the machine's diff says so once read; before that (a row whose AI
     /// Session was never opened), its edits or a branch it made.
     func mayHaveChanges(_ session: Session) -> Bool {
-        if case .loaded(let files) = changes[session.id] { return !files.isEmpty }
-        return editCounts(session.id) != nil || session.branch != nil
+        if case .loaded = changes[session.id] { return hasChanges(session.id) }
+        return hasChanges(session.id) || session.branch != nil
     }
 
     /// The size of a session's edits, once its conversation is loaded.

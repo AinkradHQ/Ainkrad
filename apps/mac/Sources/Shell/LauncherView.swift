@@ -24,18 +24,26 @@ struct LauncherOverlay: View {
 /// (the matched letters in the accent) and its keys, with one highlight that glides between rows; hints at the foot.
 private struct LauncherPanel: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(SessionsModel.self) private var sessions
+    @Environment(ProjectsModel.self) private var projects
+    @Environment(BrainModel.self) private var brain
+    @Environment(AppWindows.self) private var windows
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var query = ""
-    @State private var selected = 0
+    /// The selected row's entry, so a row that sorts ahead never puts another command under Return.
+    @State private var picked: String?
     /// When the keyboard last moved the selection: rows scrolling under a still pointer must not take it back.
     @State private var keyAt = Date.distantPast
     @Namespace private var glide
     @FocusState private var typing: Bool
 
-    private var rows: [LauncherRow] { Launcher.rank(Launcher.entries(shell, query: query), query: query) }
+    private var rows: [LauncherRow] {
+        Launcher.rank(Launcher.entries(shell, stores: sessions.stores, query: query), query: query)
+    }
 
     var body: some View {
         let rows = rows
+        let at = selection(rows)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s3) {
                 AinkradMark().frame(width: 22, height: 22)
@@ -49,30 +57,35 @@ private struct LauncherPanel: View {
                 .coreFont(size: MacTextSize.large)
                 .foregroundStyle(GlassInk.primary)
                 .focused($typing)
-                .onSubmit { run(rows) }
-                .onKeyPress(.downArrow) { move(1, rows.count) }
-                .onKeyPress(.upArrow) { move(-1, rows.count) }
+                .onSubmit { run(at.map { rows[$0] }) }
+                .onKeyPress(.downArrow) { move(1, rows) }
+                .onKeyPress(.upArrow) { move(-1, rows) }
                 .accessibilityLabel("Go to or do anything")
             }
             .padding(.horizontal, Space.s4)
             .frame(height: Self.fieldHeight)
             ScrollViewReader { proxy in
                 ScrollView {
-                    list(rows).padding(.horizontal, Space.s2)
+                    list(rows, on: at).padding(.horizontal, Space.s2)
                 }
                 .scrollIndicators(.never)
                 .frame(height: Self.listHeight(rows))
-                .onChange(of: selected) {
-                    guard Date().timeIntervalSince(keyAt) < 0.3 else { return }
-                    withAnimation(reduce ? nil : Motion.out(Motion.ui)) { proxy.scrollTo(selected) }
+                .onChange(of: picked) {
+                    guard let picked, Date().timeIntervalSince(keyAt) < 0.3 else { return }
+                    withAnimation(reduce ? nil : Motion.out(Motion.ui)) { proxy.scrollTo(picked) }
                 }
             }
+            // Under the list, so the rows never move when the box appears or grows.
+            if let at, let ask = rows[at].entry.ask { command(ask) }
             footer
         }
         .frame(width: 640)
         .coreFrame(radius: Radius.pane + Space.s1)
-        .onAppear { typing = true }
-        .onChange(of: query) { selected = 0 }
+        .onAppear {
+            typing = true
+            picked = rows.first?.id
+        }
+        .onChange(of: query) { picked = self.rows.first?.id }
         .coreEscape {
             shell.launcherOpen = false
             return true
@@ -83,7 +96,29 @@ private struct LauncherPanel: View {
 
     static let fieldHeight: CGFloat = 60
 
-    @ViewBuilder private func list(_ rows: [LauncherRow]) -> some View {
+    /// All of the command the selected Allow or Deny row answers: the row itself has room for one line.
+    private func command(_ text: String) -> some View {
+        let words = Text(text).coreFont(size: MacTextSize.detail, design: .monospaced)
+            .foregroundStyle(GlassInk.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        return ViewThatFits(in: .vertical) {
+            words
+            VStack(alignment: .leading, spacing: Space.s1) {
+                ScrollView { words }
+                Text("More of the command follows. Scroll to read it.").coreFont(size: MacTextSize.meta)
+                    .foregroundStyle(GlassInk.secondary)
+            }
+        }
+        .modifier(CapHeight(max: Self.commandHeight))
+        .padding(Space.s3)
+        .coreWell(radius: Radius.control)
+        .padding(.horizontal, Space.s2)
+        .padding(.top, Space.s2)
+    }
+
+    private static let commandHeight: CGFloat = 160
+
+    @ViewBuilder private func list(_ rows: [LauncherRow], on at: Int?) -> some View {
         if rows.isEmpty {
             VStack(alignment: .leading, spacing: Space.s1) {
                 Text("Nothing matches “\(query)”").coreFont(size: MacTextSize.headline, weight: .semibold)
@@ -100,17 +135,18 @@ private struct LauncherPanel: View {
                         if n == 0 || rows[n - 1].entry.group != row.entry.group {
                             GroupTitle(text: row.entry.group.title)
                         }
-                        Item(row: row, on: n == selected, glide: glide) {
-                            if Date().timeIntervalSince(keyAt) > 0.3 { selected = n }
+                        Item(row: row, on: n == at, glide: glide) {
+                            if Date().timeIntervalSince(keyAt) > 0.3 { picked = row.id }
                         } action: {
-                            selected = n
-                            run(rows)
+                            // A click on an Allow or Deny row that isn't selected only shows its command.
+                            picked = row.id
+                            if n == at || !row.entry.answers { run(row) }
                         }
                     }
-                    .id(n)
+                    .id(row.id)
                 }
             }
-            .coreAnimation(Motion.out(Motion.hover), value: selected)
+            .coreAnimation(Motion.out(Motion.hover), value: at)
         }
     }
 
@@ -150,21 +186,45 @@ private struct LauncherPanel: View {
         return height
     }
 
-    private func move(_ step: Int, _ count: Int) -> KeyPress.Result {
-        guard count > 0 else { return .handled }
+    /// The selected row; when its entry is gone, the first row that answers nothing.
+    private func selection(_ rows: [LauncherRow]) -> Int? {
+        rows.firstIndex { $0.id == picked } ?? rows.firstIndex { !$0.entry.answers }
+    }
+
+    private func move(_ step: Int, _ rows: [LauncherRow]) -> KeyPress.Result {
+        guard !rows.isEmpty else { return .handled }
         keyAt = Date()
-        selected = (selected + step + count) % count
+        let next = selection(rows).map { ($0 + step + rows.count) % rows.count }
+        picked = rows[next ?? (step > 0 ? 0 : rows.count - 1)].id
         return .handled
     }
 
-    private func run(_ rows: [LauncherRow]) {
-        guard rows.indices.contains(selected) else { return }
-        switch rows[selected].entry.target {
+    private func run(_ row: LauncherRow?) {
+        guard let row else { return }
+        switch row.entry.target {
         case .route(let route): shell.go(route)
         case .action(let action): shell.perform(action)
         case .command(let command):
             shell.launcherOpen = false
             shell.run(command)
+        case .terminal(let id):
+            windows.frontTerminals.open(id)
+            shell.go(.terminals)
+        case .project(let id):
+            projects.open = id
+            shell.go(.projects)
+        case .memory(let id, let project):
+            brain.show(project)
+            brain.toggle(id)
+            shell.go(.brain)
+        case .answer(let id, let ask, let allow):
+            shell.launcherOpen = false
+            // The bell drops it at once, as it does for its own buttons.
+            shell.asks?.removeAll { $0.id == id }
+            Task {
+                let problem = await sessions.answerFromBell(id, allow: allow, ask: ask)
+                shell.toast = ToastItem(problem ?? (allow ? "Allowed once" : "Denied"), kind: .info)
+            }
         }
     }
 }
@@ -208,11 +268,12 @@ private struct Item: View {
             lastPoint = p
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(row.entry.ask ?? "")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
     private var hue: Hue {
-        if case .action(.answer) = row.entry.target { return .amber }
+        if row.entry.answers { return .amber }
         return row.entry.group == .act ? .slate : .accent
     }
 }

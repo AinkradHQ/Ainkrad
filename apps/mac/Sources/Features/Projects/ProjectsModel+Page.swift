@@ -17,6 +17,8 @@ struct ProjectPageState: Equatable {
     var inline: StartFocus?
     /// Delete Branches… is asking.
     var confirmingDelete = false
+    /// Rename…'s sheet, from the ••• menu or the menu bar.
+    var renaming = false
     /// The header field asks for the cursor (a repo's "Start from here").
     var focusRequest = 0
     /// The waiting session whose choices are open under its row: "<id> now" or "<id> pulse".

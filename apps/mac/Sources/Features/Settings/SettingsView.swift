@@ -169,7 +169,7 @@ private struct OverlayButtons: View {
 
     var body: some View {
         HStack(spacing: Space.s1) {
-            CoreIconButton(symbol: "macwindow", label: "Open in a window") { shell.openSettingsWindow() }
+            CoreIconButton(symbol: "macwindow", label: "Open in a tile") { shell.openSettingsWindow() }
             CoreIconButton(symbol: "xmark", label: "Close Settings (Esc)") { shell.settingsOpen = false }
         }
     }
