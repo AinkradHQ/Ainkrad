@@ -127,14 +127,31 @@ private struct PhotoTile: View {
     let selected: Bool
     let downloading: Bool
     let action: () -> Void
+    @Environment(Wallpapers.self) private var wallpapers
+    @State private var preview: NSImage?
+    @State private var failed = false
 
     var body: some View {
         TileButton(title: photo.author, selected: selected, badge: downloading ? .downloading : nil, action: action) {
-            AsyncImage(url: Picsum.thumb(photo.id)) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                GlassInk.well
+            if let preview {
+                Image(nsImage: preview).resizable().scaledToFill()
+            } else {
+                GlassInk.well.overlay {
+                    if failed {
+                        Image(systemName: "photo").coreFont(size: MacTextSize.title, weight: .medium)
+                            .foregroundStyle(GlassInk.tertiary)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                }
             }
+        }
+        // Runs again when the tile comes back into view, so one that failed gets another go.
+        .task(id: photo.id) {
+            guard preview == nil else { return }
+            failed = false
+            preview = await wallpapers.thumbnail(photo.id)
+            failed = preview == nil && !Task.isCancelled
         }
         .help("Photo by \(photo.author) on Unsplash")
         .accessibilityLabel("Photo by \(photo.author)")

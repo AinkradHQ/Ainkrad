@@ -1,3 +1,4 @@
+import AinkradKit
 import AinkradUI
 import ServiceManagement
 import SwiftUI
@@ -62,6 +63,9 @@ private struct ThisCoreSection: View {
     @Environment(\.corePalette) private var palette
 
     private var macName: String { model.thisMac.me?.name ?? Host.current().localizedName ?? "This Mac" }
+    private var machineName: String? {
+        model.stores.runners.records.first { $0.id == TerminalLocal.machineID }?.name
+    }
 
     var body: some View {
         GlassSection(
@@ -131,7 +135,9 @@ private struct ThisCoreSection: View {
                 return true
             }
         } else {
-            CoreSettingLine(macName, sub: "This Mac, as Machines and Devices show it", symbol: "laptopcomputer") {
+            CoreSettingLine(
+                macName, sub: ThisMacModel.line(name: macName, machine: machineName), symbol: "laptopcomputer"
+            ) {
                 Button("Rename…") { renaming = macName }
                     .buttonStyle(CoreButtonStyle(.secondary))
                     .disabled(model.thisMac.me == nil)

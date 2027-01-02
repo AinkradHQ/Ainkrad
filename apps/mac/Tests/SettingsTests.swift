@@ -201,6 +201,15 @@ struct SettingsPrefsTests {
     }
 }
 
+/// The line under this Mac's name in Settings.
+@MainActor
+struct ThisMacTests {
+    @Test func thisMacSaysTheNameItsMachineGoesBy() {
+        #expect(ThisMacModel.line(name: "Studio Mac", machine: "studio").contains("“studio”"))
+        #expect(ThisMacModel.line(name: "studio", machine: "studio") == ThisMacModel.line(name: "studio", machine: nil))
+    }
+}
+
 /// Copy Diagnostics never carries a secret.
 struct DiagnosticsTests {
     @Test func redactsTokensAndURLSecrets() {

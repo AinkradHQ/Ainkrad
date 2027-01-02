@@ -46,15 +46,18 @@ struct SettingsView: View {
                 }
                 // The scroller runs to the panel's right edge: the page's margin is inside it.
                 ScrollViewReader { scroller in
-                    ScrollView {
-                        SettingsContent(page: navigator.page, tab: navigator.tab)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, margin)
-                            .padding(.bottom, Space.s5)
-                            .id("\(navigator.page)-\(navigator.tab?.rawValue ?? "")")
-                            .transition(.opacity)
+                    // One scroll view per page and tab, so each opens at its top; stacked, so the two cross-fade.
+                    ZStack {
+                        ScrollView {
+                            SettingsContent(page: navigator.page, tab: navigator.tab)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, margin)
+                                .padding(.bottom, Space.s5)
+                        }
+                        .scrollIndicators(.automatic)
+                        .id("\(navigator.page)-\(navigator.tab?.rawValue ?? "")")
+                        .transition(.opacity)
                     }
-                    .scrollIndicators(.automatic)
                     .padding(.horizontal, -margin)
                     .onChange(of: navigator.scrollTarget) {
                         guard let card = navigator.scrollTarget else { return }
